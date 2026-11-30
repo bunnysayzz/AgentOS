@@ -1,0 +1,19 @@
+review_profile: chill
+severity_threshold: medium
+max_findings_per_file: 8
+instructions: "AgentOS Studio is FastAPI + React + Firestore or local SQLite. Review for correctness, security, and tests. Flag any change that breaks local no-auth mode or hardcodes Firestore."
+rules:
+  - "No secrets, API keys, or tokens in code or diffs. Env and config only."
+  - "New logic paths need tests. Flag test gaps."
+  - "Keep the storage backend pluggable. Do not hardcode Firestore in new code."
+  - "Do not break the local no-auth mode. Any auth change must keep LOCAL_MODE working."
+ignore_globs:
+  - "frontend/dist/**"
+  - "**/generated/**"
+  - "docs/assets/**"
+path_instructions:
+  "**/backend/app/api/**": "Public API surface. Flag any breaking change."
+  "**/backend/app/core/**": "Auth and storage core. Flag any logic change, even small."
+  "**/backend/app/services/**": "Flag unhandled errors, leaked secrets, and missing tests."
+categories:
+  style: false
