@@ -1,0 +1,493 @@
+import { useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import {
+  ActivityIcon, ArrowLeftIcon, BotIcon, GlobeIcon, MessageSquareIcon,
+  PauseIcon, PlayIcon, RefreshCwIcon, RocketIcon, StopIcon, WrenchIcon, KeyIcon,
+  Trash2Icon, CheckIcon, XIcon, PlusIcon,
+} from '@/components/Icons'
+import api from '@/services/api'
+import { apiErrorMessage, apiErrorDetail, AgentConfig, AgentExecution, SecretSummary } from '@/types/api'
+import RequireWorkspace from '@/components/RequireWorkspace'
+import { useWorkspaceId } from '@/hooks/useWorkspaceId'
+import { useIsGuest } from '@/utils/guest'
+import DemoChat from '@/components/DemoChat'
+import { type DemoAgent } from '@/services/demo'
+import ChatInterface from '@/components/ChatInterface'
+import TabBar, { type TabItem } from '@/components/TabBar'
+import { toast } from '@/components/Toast'
+import { cn } from '@/utils/cn'
+
+interface Agent {
+  id: string; name: string; description?: string; system_prompt?: string;
+  status: string; model_name: string; model_provider?: string;
+  tool_ids?: string[]; config?: AgentConfig; created_at: string;
+  published?: boolean; published_at?: string | null
+}
+
+interface Tool {
+  id: string; name: string; slug: string; tool_type: string; description?: string
+}
+
+type AgentTab = 'chat' | 'executions' | 'tools' | 'publish'
+
+const AGENT_DETAIL_TABS: TabItem<AgentTab>[] = [
+  { id: 'chat', label: 'Chat', icon: MessageSquareIcon },
+  { id: 'executions', label: 'Executions', icon: ActivityIcon },
+  { id: 'tools', label: 'Tools & Secrets', icon: WrenchIcon },
+  { id: 'publish', label: 'Publish', icon: GlobeIcon },
+]
+
+const VALID_TABS: AgentTab[] = ['chat', 'executions', 'tools', 'publish']
+
+export default function AgentDetail() {
+  const wsId = useWorkspaceId()
+  return (
+    <RequireWorkspace title="Agents" description="Select a workspace to view agents" wsId={wsId}>
+      {(wsId) => <AgentDetailContent wsId={wsId} />}
+    </RequireWorkspace>
+  )
+}
+
+function AgentDetailContent({ wsId }: { wsId: string }) {
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+  const isGuest = useIsGuest()
+  const [chatAgent, setChatAgent] = useState<DemoAgent | null>(null)
+  const { id: agentId, workspaceId: paramWsId } = useParams<{ id?: string; workspaceId?: string }>()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const tabParam = searchParams.get('tab')
+  const agentDetailTab: AgentTab = VALID_TABS.includes(tabParam as AgentTab)
+    ? (tabParam as AgentTab)
+    : 'chat'
+  const setAgentDetailTab = (tab: AgentTab) => {
+    setSearchParams(tab === 'chat' ? {} : { tab }, { replace: true })
+  }
+  const backPath = paramWsId ? `/workspaces/${paramWsId}/agents` : '/agents'
+
+  const { data: agents, isLoading: agentsLoading } = useQuery({
+    queryKey: ['agents', wsId],
+    queryFn: () => api.get(`/workspaces/${wsId}/agents/`).then((r) => r.data),
+    enabled: !!wsId,
+  })
+
+  const { data: executions } = useQuery({
+    queryKey: ['agent-executions', agentId],
+    queryFn: () => api.get<AgentExecution[]>(`/workspaces/${wsId}/agents/${agentId}/executions`).then((r) => r.data),
+    enabled: !!agentId && !!wsId,
+    // Poll while any execution is still in flight so the background engine's
+    // result (output/tokens/status) shows up automatically. 5s interval
+    // (was 2s) - still live for run feedback, far gentler on the API.
+    refetchInterval: (query) => {
+      const rows: AgentExecution[] = query.state.data || []
+      return rows.some((e) => ['pending', 'running', 'paused'].includes(e.status)) ? 5000 : false
+    },
+  })
+
+  // ── Available tools for binding ──
+  const { data: availableTools } = useQuery({
+    queryKey: ['tools', wsId],
+    queryFn: () => api.get(`/workspaces/${wsId}/tools`).then((r) => r.data),
+    enabled: !!wsId,
+  })
+
+  // ── Available secrets for injection ──
+  const { data: availableSecrets } = useQuery({
+    queryKey: ['secrets', wsId],
+    queryFn: () => api.get<SecretSummary[]>(`/workspaces/${wsId}/secrets/`).then((r) => r.data),
+    enabled: !!wsId,
+  })
+
+  // ── Gallery publish / unpublish ──
+  const { mutate: togglePublish } = useMutation({
+    mutationFn: ({ id, publish }: { id: string; publish: boolean }) =>
+      (publish ? api.post : api.delete)(`/workspaces/${wsId}/agents/${id}/publish`).then((r) => r.data),
+    onSuccess: (_data, { publish }) => {
+      qc.invalidateQueries({ queryKey: ['agents', wsId] })
+      toast.success('Gallery updated', publish
+        ? 'The agent was published to the community gallery.'
+        : 'The agent was removed from the community gallery.')
+    },
+    onError: (err: unknown) =>
+      toast.error('Could not update gallery', apiErrorMessage(err, 'Failed to update the gallery.')),
+  })
+
+  const [executeError, setExecuteError] = useState<string | null>(null)
+
+  const { mutate: execute } = useMutation({
+    mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${id}/execute`).then((r) => r.data),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['agent-executions', agentId] }); setExecuteError(null) },
+    onError: (err: unknown) => setExecuteError(apiErrorMessage(err, 'Failed to execute agent')),
+  })
+
+  const execMutations = {
+    start: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${agentId}/executions/${id}/start`).then((r) => r.data), onSuccess: () => qc.invalidateQueries({ queryKey: ['agent-executions', agentId] }) }),
+    pause: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${agentId}/executions/${id}/pause`).then((r) => r.data), onSuccess: () => qc.invalidateQueries({ queryKey: ['agent-executions', agentId] }) }),
+    resume: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${agentId}/executions/${id}/resume`).then((r) => r.data), onSuccess: () => qc.invalidateQueries({ queryKey: ['agent-executions', agentId] }) }),
+    cancel: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${agentId}/executions/${id}/cancel`).then((r) => r.data), onSuccess: () => qc.invalidateQueries({ queryKey: ['agent-executions', agentId] }) }),
+  }
+
+  // ── Tool binding mutation ──
+  const { mutate: updateAgentTools } = useMutation({
+    mutationFn: ({ agentId: id, tool_ids }: { agentId: string; tool_ids: string[] }) =>
+      api.patch(`/workspaces/${wsId}/agents/${id}`, { tool_ids }).then((r) => r.data),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['agents', wsId] }); toast.success('Tools updated', 'Agent tools have been updated.') },
+    onError: (err: unknown) => toast.error('Failed to update tools', apiErrorDetail(err)),
+  })
+
+  // ── Secret injection mutation ──
+  const { mutate: injectSecret } = useMutation({
+    mutationFn: ({ agentId: id, secret_id }: { agentId: string; secret_id: string }) => {
+      const agent = list.find((a) => a.id === id)
+      const injectedSecrets = agent?.config?.injected_secrets || []
+      return api.patch(`/workspaces/${wsId}/agents/${id}`, {
+        config: { ...agent?.config, injected_secrets: [...injectedSecrets, secret_id] }
+      }).then((r) => r.data)
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['agents', wsId] }); toast.success('Secret injected', 'Secret has been injected into the agent.') },
+    onError: (err: unknown) => toast.error('Failed to inject secret', apiErrorDetail(err)),
+  })
+
+  const { mutate: removeInjectedSecret } = useMutation({
+    mutationFn: ({ agentId: id, secret_id }: { agentId: string; secret_id: string }) => {
+      const agent = list.find((a) => a.id === id)
+      const injectedSecrets = agent?.config?.injected_secrets || []
+      return api.patch(`/workspaces/${wsId}/agents/${id}`, {
+        config: { ...agent?.config, injected_secrets: injectedSecrets.filter((s: string) => s !== secret_id) }
+      }).then((r) => r.data)
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['agents', wsId] }); toast.success('Secret removed', 'Secret has been removed from the agent.') },
+  })
+
+  const list: Agent[] = Array.isArray(agents) ? agents : []
+  const execList: AgentExecution[] = Array.isArray(executions) ? executions : []
+  const toolsList: Tool[] = Array.isArray(availableTools) ? availableTools : []
+  const secretsList: SecretSummary[] = Array.isArray(availableSecrets) ? availableSecrets : []
+
+
+  if (agentsLoading) {
+    return (
+      <div className="space-y-6">
+        <div className="h-5 w-32 bg-surface-800 rounded animate-pulse" />
+        <div className="h-8 w-64 bg-surface-800 rounded animate-pulse" />
+        <div className="glass-panel p-6 animate-pulse"><div className="h-64 bg-surface-800/60 rounded-xl" /></div>
+      </div>
+    )
+  }
+
+  const agent = list.find((a) => a.id === agentId)
+  if (!agent) {
+    return (
+      <div className="space-y-4">
+        <button onClick={() => navigate(backPath)} className="inline-flex items-center gap-1.5 text-sm text-surface-400 hover:text-surface-200 transition-colors">
+          <ArrowLeftIcon size={14} />Back to agents
+        </button>
+        <p className="text-surface-400">Agent not found in this workspace.</p>
+      </div>
+    )
+  }
+
+  const agentToolIds = agent.tool_ids || []
+  const assignedTools = toolsList.filter((t) => agentToolIds.includes(t.id))
+  const unassignedTools = toolsList.filter((t) => !agentToolIds.includes(t.id))
+
+  const injectedSecretIds: string[] = agent.config?.injected_secrets || []
+  const injectedSecrets = secretsList.filter((s) => injectedSecretIds.includes(s.id))
+  const unassignedSecrets = secretsList.filter((s) => !injectedSecretIds.includes(s.id))
+
+  const memoryMode: string = agent.config?.memory_mode || 'off'
+
+  return (
+    <div className="space-y-6">
+      <button onClick={() => navigate(backPath)} className="inline-flex items-center gap-1.5 text-sm text-surface-400 hover:text-surface-200 transition-colors">
+        <ArrowLeftIcon size={14} />Back to agents
+      </button>
+      <div className="flex items-start justify-between">
+        <div>
+          <h1 className="text-2xl font-bold">{agent.name}</h1>
+          <p className="text-surface-400 text-sm mt-1">{agent.description || 'No description'}</p>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap justify-end">
+          <span className={cn('chip', agent.status === 'active' ? 'text-emerald-400 bg-emerald-500/10' : 'text-surface-400')}>{agent.status}</span>
+          {agent.model_provider && <span className="chip">{agent.model_provider}</span>}
+          <span className="chip">{agent.model_name}</span>
+          {memoryMode !== 'off' && <span className="chip">memory: {memoryMode}</span>}
+        </div>
+      </div>
+
+      {/* Tab switcher */}
+      <TabBar
+        tabs={AGENT_DETAIL_TABS}
+        active={agentDetailTab}
+        onChange={setAgentDetailTab}
+      />
+
+      {/* ── Chat Tab ── */}
+      {/* Guests chat through the capped demo endpoint, not the MCP
+          gateway (which now needs a signed-in account): the demo chat
+          modal below. Signed-in users get the full chat interface. */}
+      {agentDetailTab === 'chat' && isGuest ? (
+        <div className="glass-panel p-6 text-center">
+          <BotIcon className="w-10 h-10 text-surface-600 mx-auto mb-2" />
+          <p className="text-surface-400 text-sm">Guest chat runs on the demo provider key - capped, no tools, nothing saved.</p>
+          <button
+            onClick={() => setChatAgent({ id: agent.id, name: agent.name, description: agent.description ?? null, model_provider: agent.model_provider ?? 'agentrouter', model_name: agent.model_name })}
+            className="btn-primary mt-4"
+          >
+            Chat with {agent.name}
+          </button>
+        </div>
+      ) : agentDetailTab === 'chat' ? (
+        <ChatInterface
+          systemPrompt={agent.system_prompt}
+          defaultModel={agent.model_name || 'gpt-4o-mini'}
+          workspaceId={wsId!}
+          title={agent.name}
+          height="500px"
+        />
+      ) : null}
+      {chatAgent && <DemoChat agent={chatAgent} onClose={() => setChatAgent(null)} />}
+
+      {/* ── Executions Tab ── */}
+      {agentDetailTab === 'executions' && (
+        <div className="glass-panel p-5">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="font-medium">Execution History</h3>
+            <div className="flex items-center gap-2">
+              <button onClick={() => qc.invalidateQueries({ queryKey: ['agent-executions', agentId] })}
+                className="p-1.5 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-all" title="Refresh">
+                <RefreshCwIcon size={14} />
+              </button>
+              {isGuest ? (
+                <button
+                  onClick={() => setChatAgent({ id: agent.id, name: agent.name, description: agent.description ?? null, model_provider: agent.model_provider ?? 'agentrouter', model_name: agent.model_name })}
+                  className="btn-primary flex items-center gap-2 text-sm py-1.5 px-3"
+                >
+                  <BotIcon size={14} />Chat with demo agent
+                </button>
+              ) : (
+                <button onClick={() => execute(agent.id)} className="btn-primary flex items-center gap-2 text-sm py-1.5 px-3">
+                  <PlayIcon size={14} />Execute
+                </button>
+              )}
+            </div>
+          </div>
+          {executeError && (
+            <div className="mb-3 p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-sm text-red-300">
+              {executeError}
+            </div>
+          )}
+          {execList.length === 0 ? (
+            <div className="py-8 text-center">
+              <BotIcon className="w-10 h-10 text-surface-600 mx-auto mb-2" />
+              <p className="text-surface-500 text-sm">No executions yet. Click "Execute" to start one.</p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {execList.map((ex) => (
+                <div key={ex.id} className="py-2 px-3 rounded-xl bg-surface-800/50">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <ActivityIcon size={14} className={cn(ex.status === 'completed' ? 'text-emerald-400' : ex.status === 'failed' ? 'text-red-400' : 'text-amber-400')} />
+                      <span className="text-sm capitalize">{ex.status}</span>
+                      {ex.total_tokens != null && (
+                        <span className="text-xs text-surface-500">{ex.total_tokens} tokens · ${Number(ex.cost_usd || 0).toFixed(5)}</span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-surface-500">{ex.created_at?.slice(0, 10)}</span>
+                      {ex.status === 'pending' && (
+                        <button onClick={() => execMutations.start.mutate(ex.id)} className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-all" title="Start"><PlayIcon size={12} /></button>
+                      )}
+                      {ex.status === 'running' && (
+                        <>
+                          <button onClick={() => execMutations.pause.mutate(ex.id)} className="p-1.5 rounded-lg bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 transition-all" title="Pause"><PauseIcon /></button>
+                          <button onClick={() => execMutations.cancel.mutate(ex.id)} className="p-1.5 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/20 transition-all" title="Cancel"><StopIcon /></button>
+                        </>
+                      )}
+                      {ex.status === 'paused' && (
+                        <button onClick={() => execMutations.resume.mutate(ex.id)} className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-all" title="Resume"><PlayIcon size={12} /></button>
+                      )}
+                    </div>
+                  </div>
+                  {(ex.status === 'completed' || ex.status === 'failed') && (
+                    <div className="mt-2 pl-7">
+                      <Link
+                        to={`/workspaces/${wsId}/graphs?execution=${encodeURIComponent(ex.id)}`}
+                        className="inline-flex items-center gap-1 text-xs text-primary-400 hover:text-primary-300 mb-1.5 transition-colors"
+                      >
+                        View node-level graph &rarr;
+                      </Link>
+
+                      {ex.error_message ? (
+                        <p className="text-xs text-red-300/90 bg-red-500/5 border border-red-500/10 rounded-lg p-2 break-words">{ex.error_message}</p>
+                      ) : ex.output_data?.response ? (
+                        <p className="text-xs text-surface-300 bg-surface-900/40 border border-surface-700/20 rounded-lg p-2 break-words whitespace-pre-wrap">{String(ex.output_data.response).slice(0, 600)}</p>
+                      ) : null}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── Tools & Secrets Tab ── */}
+      {agentDetailTab === 'tools' && (
+        <div className="space-y-6">
+          {/* ── Tool Binding ── */}
+          <div className="glass-panel p-5">
+            <h3 className="font-medium mb-3 flex items-center gap-2">
+              <WrenchIcon size={16} className="text-primary-400" />
+              Assigned Tools ({assignedTools.length})
+            </h3>
+            {assignedTools.length === 0 && unassignedTools.length === 0 && (
+              <p className="text-sm text-surface-500 py-3">No tools available. Create tools in the Tools page first.</p>
+            )}
+            {assignedTools.length === 0 && unassignedTools.length > 0 && (
+              <p className="text-sm text-surface-500 py-3">No tools assigned. Select tools below to assign them.</p>
+            )}
+            {assignedTools.length > 0 && (
+              <div className="space-y-2 mb-4">
+                {assignedTools.map((tool) => (
+                  <div key={tool.id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-primary-500/5 border border-primary-500/10">
+                    <div className="flex items-center gap-3">
+                      <CheckIcon size={14} className="text-emerald-400" />
+                      <span className="text-sm font-medium">{tool.name}</span>
+                      <span className="chip text-[10px]">{tool.tool_type}</span>
+                    </div>
+                    <button
+                      onClick={() => updateAgentTools({
+                        agentId: agent.id,
+                        tool_ids: agentToolIds.filter((id) => id !== tool.id)
+                      })}
+                      className="p-1.5 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
+                      title="Remove tool"
+                    >
+                      <XIcon size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {unassignedTools.length > 0 && (
+              <>
+                <p className="text-xs text-surface-500 mb-2">Available tools | click to assign:</p>
+                <div className="flex flex-wrap gap-2">
+                  {unassignedTools.map((tool) => (
+                    <button
+                      key={tool.id}
+                      onClick={() => updateAgentTools({
+                        agentId: agent.id,
+                        tool_ids: [...agentToolIds, tool.id]
+                      })}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-800 border border-surface-700/30 hover:bg-surface-700 hover:border-primary-500/30 transition-all text-xs"
+                    >
+                      <PlusIcon size={10} className="text-primary-400" />
+                      {tool.name}
+                      <span className="text-surface-500">({tool.tool_type})</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* ── Secret Injection ── */}
+          <div className="glass-panel p-5">
+            <h3 className="font-medium mb-3 flex items-center gap-2">
+              <KeyIcon size={16} className="text-amber-400" />
+              Injected Secrets ({injectedSecrets.length})
+            </h3>
+            {injectedSecrets.length === 0 && unassignedSecrets.length === 0 && (
+              <p className="text-sm text-surface-500 py-3">No secrets available. Create secrets in the Secrets page first.</p>
+            )}
+            {injectedSecrets.length === 0 && unassignedSecrets.length > 0 && (
+              <p className="text-sm text-surface-500 py-3">No secrets injected. Click a secret below to inject it into this agent.</p>
+            )}
+            {injectedSecrets.length > 0 && (
+              <div className="space-y-2 mb-4">
+                {injectedSecrets.map((sec) => (
+                  <div key={sec.id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-amber-500/5 border border-amber-500/10">
+                    <div className="flex items-center gap-3">
+                      <KeyIcon size={14} className="text-amber-400" />
+                      <span className="text-sm font-medium">{sec.name}</span>
+                      <span className="chip text-[10px]">{sec.environment || 'any'}</span>
+                    </div>
+                    <button
+                      onClick={() => removeInjectedSecret({ agentId: agent.id, secret_id: sec.id })}
+                      className="p-1.5 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
+                      title="Remove secret"
+                    >
+                      <Trash2Icon size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {unassignedSecrets.length > 0 && (
+              <>
+                <p className="text-xs text-surface-500 mb-2">Available secrets | click to inject:</p>
+                <div className="flex flex-wrap gap-2">
+                  {unassignedSecrets.map((sec) => (
+                    <button
+                      key={sec.id}
+                      onClick={() => injectSecret({ agentId: agent.id, secret_id: sec.id })}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-800 border border-surface-700/30 hover:bg-surface-700 hover:border-amber-500/30 transition-all text-xs"
+                    >
+                      <PlusIcon size={10} className="text-amber-400" />
+                      {sec.name}
+                      <span className="text-surface-500">/{sec.slug}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ── Publish Tab ── */}
+      {agentDetailTab === 'publish' && (
+        <div className="glass-panel p-5">
+          <h3 className="font-medium mb-1 flex items-center gap-2">
+            <GlobeIcon size={16} className="text-primary-400" />
+            Community Gallery
+          </h3>
+          <p className="text-sm text-surface-500 mb-4">
+            {agent.published
+              ? 'This agent is live in the community gallery. Anyone can inspect its system prompt and clone it into their own workspace.'
+              : 'Publish this agent to share it with the community. Its name, description, system prompt and model become public; secrets and tool bindings stay in your workspace.'}
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            {agent.published ? (
+              <>
+                <span className="chip text-emerald-400 bg-emerald-500/10 border-emerald-500/20">
+                  Published{agent.published_at ? ` · ${agent.published_at.slice(0, 10)}` : ''}
+                </span>
+                <button
+                  onClick={() => togglePublish({ id: agent.id, publish: false })}
+                  className="btn-secondary flex items-center gap-2 text-sm"
+                >
+                  Unpublish from gallery
+                </button>
+              </>
+            ) : (
+              <button
+                onClick={() => togglePublish({ id: agent.id, publish: true })}
+                className="btn-primary flex items-center gap-2 text-sm"
+              >
+                <RocketIcon size={15} />
+                Publish to gallery
+              </button>
+            )}
+            <Link to="/gallery" className="text-sm text-primary-400 hover:text-primary-300 transition-colors">
+              View gallery &rarr;
+            </Link>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

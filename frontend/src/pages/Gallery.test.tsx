@@ -39,6 +39,7 @@ function renderGallery(initialEntries = ['/gallery']) {
           <Route path="/gallery" element={<Gallery />} />
           <Route path="/login" element={<div>login-marker</div>} />
           <Route path="/agents" element={<div>agents-marker</div>} />
+          <Route path="/agents/:id" element={<div>agent-detail-marker</div>} />
         </Routes>
       </QueryClientProvider>
     </MemoryRouter>,
@@ -106,7 +107,8 @@ describe('Gallery', () => {
     await user.click(await screen.findByRole('button', { name: /use this agent/i }))
 
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/gallery/agent-1/clone'))
-    expect(await screen.findByText('agents-marker')).toBeInTheDocument()
+    // Clone lands on the new agent's real detail route
+    expect(await screen.findByText('agent-detail-marker')).toBeInTheDocument()
   })
 
   it('shows an empty state when nothing is published yet', async () => {

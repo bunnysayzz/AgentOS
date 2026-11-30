@@ -1,26 +1,32 @@
 import { useMemo, useState } from 'react'
-import { useParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { LayersIcon, MessageSquareIcon, SearchIcon, Trash2Icon } from '@/components/Icons'
 import api from '@/services/api'
-import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useIsGuest } from '@/utils/guest'
-import WorkspaceSelector from '@/components/WorkspaceSelector'
-import WorkspaceRequired from '@/components/WorkspaceRequired'
+import { apiErrorMessage, apiErrorDetail } from '@/types/api'
+import PageHeader from '@/components/PageHeader'
+import { Skeleton } from '@/components/Skeleton'
+import RequireWorkspace from '@/components/RequireWorkspace'
+import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { confirm } from '@/components/ConfirmDialog'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
-import { apiErrorDetail } from '../utils/apiError'
 
 interface Entry { id: string; session_id: string; role: string; content: string; memory_type: string; importance?: number; importance_score?: number; created_at: string }
 
 const importanceOf = (e: Entry) => Number(e.importance_score ?? e.importance ?? 0)
 
 export default function Memory() {
+  const wsId = useWorkspaceId()
+  return (
+    <RequireWorkspace title="Memory" description="Select a workspace to browse memory" wsId={wsId}>
+      {(wsId) => <MemoryContent wsId={wsId} />}
+    </RequireWorkspace>
+  )
+}
+
+function MemoryContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
-  const { workspaceId: paramWsId } = useParams<{ workspaceId?: string }>()
-  const storeWsId = useWorkspaceStore((s) => s.selectedWorkspaceId)
-  const wsId = paramWsId || storeWsId
   const [sessionId, setSessionId] = useState('')
   const isGuest = useIsGuest()
   const [searchQuery, setSearchQuery] = useState('')
@@ -69,7 +75,7 @@ export default function Memory() {
       session_id: sessionId, role: 'user', content, memory_type: 'conversation'
     }).then((r) => r.data),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['session-memory', wsId, sessionId] }); setNewEntry('') },
-    onError: (err) => { const msg = apiErrorDetail(err) || 'Failed to save entry'; console.error(msg); },
+    onError: (err: unknown) => { const msg = apiErrorMessage(err, 'Failed to save entry'); console.error(msg); },
   })
 
   const { mutate: deleteEntry } = useMutation({
@@ -79,7 +85,7 @@ export default function Memory() {
       qc.invalidateQueries({ queryKey: ['memory-recent', wsId] })
       toast.success('Entry deleted', 'Memory entry removed.')
     },
-    onError: (err) => toast.error('Delete failed', apiErrorDetail(err)),
+    onError: (err: unknown) => toast.error('Delete failed', apiErrorDetail(err)),
   })
 
   const { mutate: consolidate, isPending: consolidating } = useMutation({
@@ -90,14 +96,14 @@ export default function Memory() {
   const entryList: Entry[] = Array.isArray(entries) ? entries : []
   const searchList: Entry[] = Array.isArray(searchResults) ? searchResults : []
 
-  if (!wsId) return <WorkspaceRequired title="Memory" description="Select a workspace to browse memory" />
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div><h1 className="text-2xl font-bold">Memory</h1><p className="text-surface-400 text-sm mt-1">Conversation & session memory</p></div>
-        <WorkspaceSelector />
-      </div>
+      <PageHeader
+        title="Memory"
+        subtitle="Conversation & session memory"
+        workspacePicker
+      />
 
       {/* SearchIcon */}
       <div className="glass-panel p-5">
@@ -168,7 +174,7 @@ export default function Memory() {
           </div>
         )}
         {isLoading ? (
-          <div className="space-y-2">{Array.from({ length: 5 }).map((_, i) => <div key={i} className="h-12 bg-surface-800 rounded-xl animate-pulse" />)}</div>
+          <div className="space-y-2">{[1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-12 rounded-xl" />)}</div>
         ) : sessionId && entryList.length === 0 ? (
           <p className="text-sm text-surface-500 py-4 text-center">No memory entries for this session</p>
         ) : (

@@ -1,17 +1,16 @@
 import { useState } from 'react'
-import { useParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   ServerIcon, DownloadIcon, CopyIcon, CheckIcon, RefreshCwIcon, SendIcon,
   CheckCircleIcon, XCircleIcon, AlertTriangleIcon, CodeIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
-import { useWorkspaceStore } from '@/stores/workspaceStore'
-import WorkspaceSelector from '@/components/WorkspaceSelector'
-import WorkspaceRequired from '@/components/WorkspaceRequired'
+import { apiErrorDetail } from '@/types/api'
+import PageHeader from '@/components/PageHeader'
+import RequireWorkspace from '@/components/RequireWorkspace'
+import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
-import { apiErrorDetail } from '../utils/apiError'
 
 interface IaCManifest {
   agentos_version: string
@@ -58,10 +57,16 @@ function fmtDate(iso?: string) {
 }
 
 export default function IaC() {
+  const wsId = useWorkspaceId()
+  return (
+    <RequireWorkspace title="Infrastructure as Code" description="Select a workspace to export or import IaC manifests" wsId={wsId}>
+      {(wsId) => <IaCContent wsId={wsId} />}
+    </RequireWorkspace>
+  )
+}
+
+function IaCContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
-  const { workspaceId: paramWsId } = useParams<{ workspaceId?: string }>()
-  const storeWsId = useWorkspaceStore((s) => s.selectedWorkspaceId)
-  const wsId = paramWsId || storeWsId
 
   const [tab, setTab] = useState<ImportTab>('json')
   const [manifestText, setManifestText] = useState(DEFAULT_JSON)
@@ -91,7 +96,7 @@ export default function IaC() {
         toast.error('Import had errors', data.error || 'See result below')
       }
     },
-    onError: (err) => toast.error('Import failed', apiErrorDetail(err)),
+    onError: (err: unknown) => toast.error('Import failed', apiErrorDetail(err)),
   })
 
   const { mutate: importYaml, isPending: importingYaml } = useMutation({
@@ -108,7 +113,7 @@ export default function IaC() {
         toast.error('Import had errors', data.error || 'See result below')
       }
     },
-    onError: (err) => toast.error('Import failed', apiErrorDetail(err)),
+    onError: (err: unknown) => toast.error('Import failed', apiErrorDetail(err)),
   })
 
   const handleImport = () => {
@@ -159,7 +164,6 @@ export default function IaC() {
     }
   }
 
-  if (!wsId) return <WorkspaceRequired title="Infrastructure as Code" description="Select a workspace to export or import IaC manifests" />
 
   const summaryItems: { label: string; count: number }[] = exportJson
     ? [
@@ -175,13 +179,11 @@ export default function IaC() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Infrastructure as Code</h1>
-          <p className="text-surface-400 text-sm mt-1">Export workspace resources as manifests, or import them</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <WorkspaceSelector />
+      <PageHeader
+        title="Infrastructure as Code"
+        subtitle="Export workspace resources as manifests, or import them"
+        workspacePicker
+        actions={
           <button
             onClick={() => qc.invalidateQueries({ queryKey: ['iac-export', wsId] })}
             className="p-2 rounded-xl text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-all"
@@ -189,8 +191,8 @@ export default function IaC() {
           >
             <RefreshCwIcon size={16} />
           </button>
-        </div>
-      </div>
+        }
+      />
 
       {/* Export */}
       <div className="glass-panel p-5 space-y-4">

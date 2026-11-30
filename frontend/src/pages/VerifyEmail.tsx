@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { CheckCircleIcon, LogoIcon, MailIcon, RefreshCwIcon, AlertCircleIcon, ArrowRightIcon } from '@/components/Icons'
+import { CheckCircleIcon, MailIcon, RefreshCwIcon, AlertCircleIcon, ArrowRightIcon } from '@/components/Icons'
+import { apiErrorMessage, errorCode } from '@/types/api'
+import AuthLayout from '@/components/AuthLayout'
 import { firebaseAuth, resendVerificationEmail, reloadFirebaseUser } from '@/services/firebase'
 import { useAuthStore } from '@/stores/authStore'
-import { errorCode, errorMessage } from '../utils/apiError'
 
 const POLL_INTERVAL_MS = 3000
 const SUCCESS_PAUSE_MS = 1400
@@ -92,11 +93,11 @@ export default function VerifyEmail() {
       await resendVerificationEmail()
       setResendSent(true)
     } catch (err: unknown) {
-      const code: string = errorCode(err) || ''
+      const code: string = errorCode(err)
       if (code.includes('too-many-requests')) {
         setError('Too many requests. Please wait a minute before resending.')
       } else {
-        setError(errorMessage(err) || 'Could not send the verification email. Please try again.')
+        setError(apiErrorMessage(err, 'Could not send the verification email. Please try again.'))
       }
     } finally {
       setSending(false)
@@ -104,25 +105,18 @@ export default function VerifyEmail() {
   }
 
   return (
-    <div className="min-h-screen relative flex items-center justify-center p-4">
-      <div className="stage" aria-hidden />
-      <div className="w-full max-w-md relative">
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-[#16151a] to-[#08080b] border border-primary-600/40 shadow-lg shadow-primary-500/25 mb-5">
-            <LogoIcon size={30} />
+    <AuthLayout eyebrow="AgentOS Studio | one last step" title={verified ? 'Email verified!' : 'Verify your email'} subtitle={verified ? 'Your account is ready. Taking you to your dashboard…' : 'We sent a verification link to your inbox.'}
+      footer={(
+          <div className="flex items-center justify-center gap-1.5 mt-5 text-xs text-surface-500">
+            <AlertCircleIcon size={12} />
+            <span>
+              Want to use a different email?{' '}
+              <Link to="/profile" className="text-primary-400 hover:text-primary-300 transition-colors">
+                Manage your account
+              </Link>
+            </span>
           </div>
-          <p className="microlabel mb-3">AgentOS Studio | one last step</p>
-          <h1 className="text-4xl font-semibold tracking-tight text-surface-100">
-            {verified ? 'Email verified!' : 'Verify your email'}
-          </h1>
-          <p className="text-surface-400 text-sm mt-2">
-            {verified
-              ? 'Your account is ready. Taking you to your dashboard…'
-              : 'We sent a verification link to your inbox.'}
-          </p>
-        </div>
-
-        <div className="glass-strong rounded-2xl p-6 space-y-5 shadow-glass">
+        )}>
           {verified ? (
             <div className="flex flex-col items-center py-4 space-y-3">
               <div className="w-16 h-16 rounded-full bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
@@ -207,18 +201,6 @@ export default function VerifyEmail() {
               <ArrowRightIcon size={14} />
             </Link>
           </div>
-        </div>
-
-        <div className="flex items-center justify-center gap-1.5 mt-5 text-xs text-surface-500">
-          <AlertCircleIcon size={12} />
-          <span>
-            Want to use a different email?{' '}
-            <Link to="/profile" className="text-primary-400 hover:text-primary-300 transition-colors">
-              Manage your account
-            </Link>
-          </span>
-        </div>
-      </div>
-    </div>
+    </AuthLayout>
   )
 }

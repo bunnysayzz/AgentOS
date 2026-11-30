@@ -32,6 +32,17 @@
     --stage-gold: 0.10;
     --stage-info: 0.09;
     --stage-bull: 0.07;
+
+    /* Brand accents - same hues as dark; only the surfaces lighten.
+       (These were missing here, so text-gold / bg-bull etc. resolved to
+       nothing whenever the light theme was active.) */
+    --gold: 253 68% 61%;
+    --gold-bright: 251 75% 72%;
+    --bull: 154 62% 41%;
+    --bull-bright: 152 63% 55%;
+    --bear: 1 66% 58%;
+    --bear-bright: 0 80% 71%;
+    --info: 228 54% 66%;
   }
 
   /* ─── Dark theme (default) - neutral slate ramp ────── */
@@ -165,6 +176,18 @@
     -webkit-backdrop-filter: blur(18px);
   }
 
+  /* Light theme: white-on-dark glass is invisible on light surfaces, so
+     the same panels use dark ink at the same low alphas instead. */
+  :root.light .glass {
+    background: rgba(15, 23, 42, 0.04);
+    border: 1px solid rgba(15, 23, 42, 0.10);
+  }
+
+  :root.light .glass-strong {
+    background: rgba(15, 23, 42, 0.06);
+    border: 1px solid rgba(15, 23, 42, 0.14);
+  }
+
   .glass-panel {
     @apply bg-surface-900/50 backdrop-blur-xl border border-surface-700/40 rounded-2xl;
     box-shadow: 0 8px 40px -12px rgba(0, 0, 0, 0.5);
@@ -189,6 +212,14 @@
 
   .glass-panel:hover::before {
     opacity: 1;
+  }
+
+  /* Light theme: the panel base comes from --surface-900 (near-black in
+     both ramps), so without this the panel stays dark on a light page. */
+  :root.light .glass-panel {
+    background: hsl(var(--surface-50) / 0.75);
+    border-color: hsl(var(--surface-300) / 0.6);
+    box-shadow: 0 8px 40px -12px rgba(15, 23, 42, 0.18);
   }
 
   /* ─── Fine caps label - the AgentOS micro-label ───── */

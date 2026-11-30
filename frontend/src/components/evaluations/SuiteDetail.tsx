@@ -1,0 +1,173 @@
+import { useState } from 'react'
+import { EyeIcon, PlayIcon, PlusIcon } from '@/components/Icons'
+import { cn } from '@/utils/cn'
+import { EVAL_STATUS_COLOR, type EvalAgent, type EvalRun, type EvalSuite } from '@/components/evaluations/types'
+
+interface SuiteDetailProps {
+  suite: EvalSuite | null
+  agents: EvalAgent[]
+  runs: EvalRun[]
+  selectedRunId: string | null
+  onSelectRun: (id: string | null) => void
+  onAddTestCase: (d: { input: string; expected_output?: string; criteria?: string }) => Promise<unknown>
+  addingTc: boolean
+  onCreateRun: (d: { suite_id: string; agent_id?: string; model_name?: string }) => Promise<unknown>
+  creatingRun: boolean
+}
+
+/** Right column: the selected suite's test cases + runs. Owns both mini-forms. */
+export default function SuiteDetail({
+  suite, agents, runs, selectedRunId, onSelectRun,
+  onAddTestCase, addingTc, onCreateRun, creatingRun,
+}: SuiteDetailProps) {
+  // New test case form
+  const [tcInput, setTcInput] = useState('')
+  const [tcExpected, setTcExpected] = useState('')
+  const [tcCriteria, setTcCriteria] = useState('')
+  // New run form
+  const [runAgentId, setRunAgentId] = useState('')
+  const [runModel, setRunModel] = useState('')
+
+  return (
+    <div className="glass-panel p-5">
+      {!suite ? (
+        <div className="py-12 text-center">
+          <EyeIcon className="w-10 h-10 text-surface-600 mx-auto mb-2" />
+          <p className="text-surface-500 text-sm">Select a suite to manage test cases and runs</p>
+        </div>
+      ) : (
+        <div className="space-y-5">
+          <div>
+            <h3 className="font-medium">{suite.name}</h3>
+            {suite.description && <p className="text-xs text-surface-500 mt-0.5">{suite.description}</p>}
+          </div>
+
+          {/* Test cases */}
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <p className="text-xs font-medium text-surface-400 uppercase tracking-wide">Test cases ({suite.test_cases?.length || 0})</p>
+            </div>
+            <div className="space-y-2 max-h-[200px] overflow-y-auto">
+              {(suite.test_cases || []).map((tc) => (
+                <div key={tc.id} className="p-3 rounded-xl bg-surface-800/50 border border-surface-700/30">
+                  <p className="text-sm text-surface-200">{tc.input}</p>
+                  {tc.expected_output && <p className="text-xs text-surface-500 mt-1"><span className="text-surface-400">Expected:</span> {tc.expected_output}</p>}
+                  {(tc.tags || []).length > 0 && (
+                    <div className="flex gap-1.5 mt-1.5 flex-wrap">
+                      {tc.tags!.map((t) => (
+                        <span key={t} className="chip text-[10px]">{t}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {/* Add test case */}
+            <div className="mt-3 space-y-2">
+              <textarea
+                value={tcInput}
+                onChange={(e) => setTcInput(e.target.value)}
+                placeholder="Test case input…"
+                className="input-field font-mono text-sm min-h-[60px] resize-y"
+                rows={2}
+              />
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                <input
+                  value={tcExpected}
+                  onChange={(e) => setTcExpected(e.target.value)}
+                  placeholder="Expected output (optional)"
+                  className="input-field text-sm"
+                />
+                <input
+                  value={tcCriteria}
+                  onChange={(e) => setTcCriteria(e.target.value)}
+                  placeholder="Criteria (optional)"
+                  className="input-field text-sm"
+                />
+              </div>
+              <button
+                onClick={() => {
+                  // Clear only on success - a failed save keeps the typed input.
+                  onAddTestCase({ input: tcInput, expected_output: tcExpected || undefined, criteria: tcCriteria || undefined }).then(
+                    () => { setTcInput(''); setTcExpected(''); setTcCriteria('') },
+                    () => {},
+                  )
+                }}
+                disabled={!tcInput.trim() || addingTc}
+                className="btn-secondary text-xs py-1.5 px-3 flex items-center gap-1"
+              >
+                {addingTc ? <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <PlusIcon size={12} />}
+                Add test case
+              </button>
+            </div>
+          </div>
+
+          {/* Runs */}
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <p className="text-xs font-medium text-surface-400 uppercase tracking-wide">Runs ({runs.length})</p>
+              <button
+                onClick={() => {
+                  onCreateRun({ suite_id: suite.id, agent_id: runAgentId || undefined, model_name: runModel || undefined }).then(
+                    () => { setRunAgentId(''); setRunModel('') },
+                    () => {},
+                  )
+                }}
+                disabled={creatingRun}
+                className="btn-secondary text-xs py-1.5 px-3 flex items-center gap-1"
+              >
+                {creatingRun ? <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <PlayIcon size={12} />}
+                New Run
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
+              <select value={runAgentId} onChange={(e) => setRunAgentId(e.target.value)} className="input-field text-sm">
+                <option value="">Agent: none</option>
+                {agents.map((a) => (
+                  <option key={a.id} value={a.id}>{a.name}</option>
+                ))}
+              </select>
+              <input
+                value={runModel}
+                onChange={(e) => setRunModel(e.target.value)}
+                placeholder="Model (optional, e.g. gpt-4o)"
+                className="input-field text-sm"
+              />
+            </div>
+
+            <div className="space-y-2 max-h-[200px] overflow-y-auto">
+              {runs.length === 0 ? (
+                <p className="text-xs text-surface-600 py-4 text-center">No runs yet - click “New Run”</p>
+              ) : (
+                runs.map((run) => (
+                  <div
+                    key={run.id}
+                    onClick={() => onSelectRun(run.id)}
+                    className={cn(
+                      'p-3 rounded-xl cursor-pointer transition-all border',
+                      selectedRunId === run.id
+                        ? 'bg-primary-500/10 border-primary-500/30'
+                        : 'bg-surface-800/50 border-transparent hover:bg-surface-800',
+                    )}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className={cn('chip text-[10px]', EVAL_STATUS_COLOR[run.status] || 'bg-surface-800 text-surface-400')}>{run.status}</span>
+                      <span className="text-[11px] text-surface-600 font-mono">{run.id.slice(0, 8)}</span>
+                    </div>
+                    <div className="flex items-center gap-3 mt-1.5 text-[11px] text-surface-500">
+                      {run.summary && <span>Pass rate: <span className="text-surface-300">{run.summary.pass_rate}%</span></span>}
+                      {run.summary && <span>Avg score: <span className="text-surface-300">{run.summary.avg_score}</span></span>}
+                      <span>{run.results?.length || 0} results</span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

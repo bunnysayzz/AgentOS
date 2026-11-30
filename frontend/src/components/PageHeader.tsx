@@ -1,4 +1,5 @@
 import { type ReactNode } from 'react'
+import WorkspaceSelector from '@/components/WorkspaceSelector'
 
 interface PageHeaderProps {
   title: string
@@ -6,13 +7,15 @@ interface PageHeaderProps {
   icon?: ReactNode
   actions?: ReactNode
   right?: ReactNode
+  /** Render the workspace picker in the action row (workspace-scoped pages). */
+  workspacePicker?: boolean
 }
 
 /**
  * Standard page header - every content page uses the same title / subtitle /
  * action row so the app feels like one product instead of a patchwork.
  */
-export default function PageHeader({ title, subtitle, icon, actions, right }: PageHeaderProps) {
+export default function PageHeader({ title, subtitle, icon, actions, right, workspacePicker }: PageHeaderProps) {
   return (
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="flex items-center gap-3 min-w-0">
@@ -27,6 +30,7 @@ export default function PageHeader({ title, subtitle, icon, actions, right }: Pa
         </div>
       </div>
       <div className="flex items-center gap-2 flex-shrink-0 flex-wrap">
+        {workspacePicker && <WorkspaceSelector />}
         {actions}
         {right}
       </div>

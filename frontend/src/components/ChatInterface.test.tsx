@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
 import ChatInterface from './ChatInterface'
 import { useAuthStore } from '@/stores/authStore'
 
@@ -17,9 +18,11 @@ const queryClient = new QueryClient({
 
 function renderChat() {
   return render(
-    <QueryClientProvider client={queryClient}>
-      <ChatInterface title="Test Chat" placeholder="Type a message..." />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <ChatInterface title="Test Chat" placeholder="Type a message..." />
+      </QueryClientProvider>
+    </MemoryRouter>,
   )
 }
 
@@ -80,6 +83,8 @@ describe('ChatInterface', () => {
     renderChat()
     const input = await screen.findByPlaceholderText('Configure a provider first...')
     expect(input).toBeDisabled()
+    // The no-provider state links to provider setup instead of dead-ending.
+    expect(screen.getByRole('link', { name: /configure a provider first/i })).toHaveAttribute('href', '/providers')
   })
 
   it('clears the chat history', async () => {

@@ -30,7 +30,7 @@ export default [
       // TypeScript compiler is the authority on undefined identifiers
       'no-undef': 'off',
       '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],
-      '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/no-explicit-any': 'error',
     },
   },
   // Test files legitimately use `any` for mocking - keep them warning-free

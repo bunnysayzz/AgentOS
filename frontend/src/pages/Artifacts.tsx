@@ -1,12 +1,15 @@
 import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArchiveIcon, ArrowLeftIcon, ChevronRightIcon, CodeIcon, FileIcon, ImageIcon, PlusIcon } from '@/components/Icons'
 import api from '@/services/api'
-import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useIsGuest } from '@/utils/guest'
-import WorkspaceSelector from '@/components/WorkspaceSelector'
-import WorkspaceRequired from '@/components/WorkspaceRequired'
+import PageHeader from '@/components/PageHeader'
+import EmptyState from '@/components/EmptyState'
+import CreateModal from '@/components/CreateModal'
+import { SkeletonCard } from '@/components/Skeleton'
+import RequireWorkspace from '@/components/RequireWorkspace'
+import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { cn } from '@/utils/cn'
 
 interface Artifact { id: string; name: string; content_type: string; size_bytes: number; version: number; checksum?: string; created_at: string }
@@ -18,10 +21,16 @@ function contentTypeIcon(ct: string) {
 }
 
 export default function Artifacts() {
+  const wsId = useWorkspaceId()
+  return (
+    <RequireWorkspace title="Artifacts" description="Select a workspace to view artifacts" wsId={wsId}>
+      {(wsId) => <ArtifactsContent wsId={wsId} />}
+    </RequireWorkspace>
+  )
+}
+
+function ArtifactsContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
-  const { workspaceId: paramWsId } = useParams<{ workspaceId?: string }>()
-  const storeWsId = useWorkspaceStore((s) => s.selectedWorkspaceId)
-  const wsId = paramWsId || storeWsId
   const [showCreate, setShowCreate] = useState(false)
   const isGuest = useIsGuest()
   const [detailId, setDetailId] = useState<string | null>(null)
@@ -41,7 +50,6 @@ export default function Artifacts() {
 
   const list: Artifact[] = Array.isArray(artifacts) ? artifacts : []
 
-  if (!wsId) return <WorkspaceRequired title="Artifacts" description="Select a workspace to view artifacts" />
 
   if (detailId) {
     const a = list.find((x) => x.id === detailId)
@@ -64,10 +72,12 @@ export default function Artifacts() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div><h1 className="text-2xl font-bold">Artifacts</h1><p className="text-surface-400 text-sm mt-1">{list.length} artifact{list.length !== 1 ? 's' : ''}</p></div>
-        <div className="flex items-center gap-3"><WorkspaceSelector />{isGuest ? (<Link to="/login?next=/artifacts&reason=Creating+artifacts+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating artifacts needs an account"><PlusIcon size={16} />New Artifact</Link>) : (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Artifact</button>)}</div>
-      </div>
+      <PageHeader
+        title="Artifacts"
+        subtitle={`${list.length} artifact${list.length !== 1 ? 's' : ''}`}
+        workspacePicker
+        actions={isGuest ? (<Link to="/login?next=/artifacts&reason=Creating+artifacts+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating artifacts needs an account"><PlusIcon size={16} />New Artifact</Link>) : (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Artifact</button>)}
+      />
 
       <div className="flex gap-2 items-center">
         {['', 'image/', 'application/json', 'text/'].map((ct) => (
@@ -78,9 +88,14 @@ export default function Artifacts() {
       </div>
 
       {isLoading ? (
-        <div className="grid gap-3">{Array.from({ length: 3 }).map((_, i) => <div key={i} className="card animate-pulse"><div className="h-5 w-48 bg-surface-800 rounded mb-2" /><div className="h-4 w-32 bg-surface-800 rounded" /></div>)}</div>
+        <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
       ) : list.length === 0 ? (
-        <div className="glass-panel p-12 text-center"><ArchiveIcon className="w-12 h-12 text-surface-600 mx-auto mb-3" /><h3 className="text-lg font-medium text-surface-400">No artifacts yet</h3></div>
+        <EmptyState
+          icon={<ArchiveIcon size={24} />}
+          title="No artifacts yet"
+          description="Register your first artifact to track files produced by agents"
+          action={<button onClick={() => setShowCreate(true)} className="btn-primary">New Artifact</button>}
+        />
       ) : (
         <div className="grid gap-3">{list.map((a) => (
           <div key={a.id} onClick={() => setDetailId(a.id)} className="card flex items-center justify-between group cursor-pointer">
@@ -93,22 +108,22 @@ export default function Artifacts() {
         ))}</div>
       )}
       {showCreate && !isGuest && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={() => setShowCreate(false)}>
-          <div className="w-full max-w-md glass-panel p-6" onClick={(e) => e.stopPropagation()}>
-            <h2 className="text-lg font-semibold mb-4">Register Artifact</h2>
-            <div className="space-y-4">
+        <CreateModal
+          title="Register Artifact"
+          onClose={() => setShowCreate(false)}
+          footer={
+            <>
+              <button onClick={() => setShowCreate(false)} className="btn-secondary flex-1">Cancel</button>
+              <button onClick={() => create(form)} disabled={!form.name.trim() || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
+                {creating ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><PlusIcon size={16} />Create</>}
+              </button>
+            </>
+          }
+        >
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label><input type="text" placeholder="my-file.json" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input-field" /></div>
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Content Type</label><select value={form.content_type} onChange={(e) => setForm({ ...form, content_type: e.target.value })} className="input-field"><option value="application/octet-stream">Binary</option><option value="application/json">JSON</option><option value="text/plain">Text</option><option value="image/png">PNG Image</option><option value="text/yaml">YAML</option></select></div>
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Metadata (JSON)</label><textarea placeholder='{"key": "value"}' value={form.metadata} onChange={(e) => setForm({ ...form, metadata: e.target.value })} className="input-field min-h-[60px] resize-none font-mono text-sm" rows={2} /></div>
-              <div className="flex gap-3 pt-2">
-                <button onClick={() => setShowCreate(false)} className="btn-secondary flex-1">Cancel</button>
-                <button onClick={() => create(form)} disabled={!form.name.trim() || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
-                  {creating ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><PlusIcon size={16} />Create</>}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        </CreateModal>
       )}
     </div>
   )

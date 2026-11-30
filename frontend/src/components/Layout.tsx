@@ -8,6 +8,7 @@ import ConfirmDialog from './ConfirmDialog'
 import ErrorBoundary from './ErrorBoundary'
 import CommandPalette from './CommandPalette'
 import GuestBanner from './GuestBanner'
+import { SkeletonPage } from './Skeleton'
 import { useUIStore } from '@/stores/uiStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useIsGuest } from '@/utils/guest'
@@ -15,20 +16,6 @@ import { fetchDemoWorkspace } from '@/services/demo'
 import api from '@/services/api'
 import { cn } from '@/utils/cn'
 import { MenuIcon, SunIcon, MoonIcon } from '@/components/Icons'
-
-function PageSkeleton() {
-  return (
-    <div className="space-y-4 animate-pulse">
-      <div className="h-8 w-48 bg-surface-800/60 rounded-lg" />
-      <div className="h-4 w-72 bg-surface-800/40 rounded-md" />
-      <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {[1, 2, 3].map((i) => (
-          <div key={i} className="h-32 bg-surface-800/40 rounded-xl border border-surface-700/20" />
-        ))}
-      </div>
-    </div>
-  )
-}
 
 export default function Layout() {
   const collapsed = useUIStore((s) => s.sidebarCollapsed)
@@ -150,7 +137,7 @@ export default function Layout() {
               exit={{ opacity: 0, y: -4, transition: { duration: 0.12, ease: 'easeOut' } }}
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             >
-              <Suspense fallback={<PageSkeleton />}>
+              <Suspense fallback={<SkeletonPage />}>
                 <Outlet />
               </Suspense>
             </motion.div>

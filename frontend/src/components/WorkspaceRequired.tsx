@@ -1,5 +1,6 @@
+import { Link } from 'react-router-dom'
 import WorkspaceSelector from '@/components/WorkspaceSelector'
-import { LayersIcon } from '@/components/Icons'
+import { LayersIcon, PlusIcon } from '@/components/Icons'
 
 interface WorkspaceRequiredProps {
   title: string
@@ -22,8 +23,12 @@ export default function WorkspaceRequired({ title, description }: WorkspaceRequi
         <p className="text-sm text-surface-400 mt-1 mb-6">
           {description || 'Pick a workspace to get started.'}
         </p>
-        <div className="flex justify-center">
+        <div className="flex flex-col items-center gap-3">
           <WorkspaceSelector />
+          <Link to="/workspaces" className="btn-primary flex items-center gap-2">
+            <PlusIcon size={16} />
+            Create workspace
+          </Link>
         </div>
       </div>
     </div>
