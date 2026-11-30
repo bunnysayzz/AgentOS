@@ -1,6 +1,11 @@
 """Application configuration via environment variables."""
 
+import sys
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.core.secrets_gen import ensure_generated_secrets
 
 
 class Settings(BaseSettings):
@@ -18,8 +23,24 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
 
+    # Run mode: "shared" (Firebase + multi-user, the default) or "local"
+    # (single-user on this machine: synthetic local user, SQLite storage,
+    # no Firebase project needed). LOCAL_MODE=1 is shorthand for local.
+    AGENTOS_MODE: str = "shared"
+    LOCAL_MODE: bool = False
+
+    # Storage backend: "sqlite" | "firestore". Empty means auto: sqlite in
+    # local mode, firestore otherwise.
+    STORAGE_BACKEND: str = ""
+    # SQLite file for local mode (default backend/data/agentos.db). Relative
+    # paths resolve against the backend/ directory.
+    SQLITE_PATH: str = ""
+
     # Firebase & Google Cloud
-    FIREBASE_PROJECT_ID: str = "agentos-7f01e"
+    # No hardcoded default: a Firebase project id is required only when the
+    # Firestore backend / Firebase auth is actually used (see
+    # require_firebase_project_id); local mode never needs one.
+    FIREBASE_PROJECT_ID: str = ""
     FIREBASE_USER_EMAIL: str = ""
     FIREBASE_CLIENT_ID: str = ""
     FIREBASE_REFRESH_TOKEN: str = ""
@@ -181,5 +202,60 @@ class Settings(BaseSettings):
     # Optional shared secret for MCP HTTP auth (when unset, API keys are used)
     MCP_ACCESS_TOKEN: str = ""
 
+    # ─── Derived mode helpers ──────────────────────────────────────
+
+    @property
+    def is_local_mode(self) -> bool:
+        """True when running single-user local mode."""
+        return bool(self.LOCAL_MODE) or self.AGENTOS_MODE.strip().lower() == "local"
+
+    @property
+    def effective_storage_backend(self) -> str:
+        """'sqlite' or 'firestore' (explicit STORAGE_BACKEND wins, else auto)."""
+        explicit = (self.STORAGE_BACKEND or "").strip().lower()
+        if explicit:
+            if explicit not in ("sqlite", "firestore"):
+                raise ValueError(
+                    f"Invalid STORAGE_BACKEND {explicit!r}: use 'sqlite' or 'firestore'"
+                )
+            return explicit
+        return "sqlite" if self.is_local_mode else "firestore"
+
+    @property
+    def sqlite_path(self) -> Path:
+        """Filesystem path of the SQLite file used in local mode."""
+        backend_dir = Path(__file__).resolve().parents[2]
+        configured = (self.SQLITE_PATH or "").strip()
+        if configured:
+            path = Path(configured)
+            if not path.is_absolute():
+                path = backend_dir / path
+            return path
+        return backend_dir / "data" / "agentos.db"
+
+    def require_firebase_project_id(self) -> str:
+        """Return the Firebase project id or raise a clear error.
+
+        Only call this on a code path that really needs Firebase (Firestore
+        backend / Firebase token verification). Local mode never calls it,
+        so local runs work with no Firebase project configured.
+        """
+        project_id = (self.FIREBASE_PROJECT_ID or "").strip()
+        if project_id:
+            return project_id
+        raise RuntimeError(
+            "FIREBASE_PROJECT_ID is not set. Set it to your Firebase project id "
+            "to use Firestore / Firebase auth, or run in local mode "
+            "(AGENTOS_MODE=local or LOCAL_MODE=1), which uses SQLite and "
+            "needs no Firebase project."
+        )
+
+
+# First-run secret generation: replace the shipped placeholder SECRET_KEY /
+# ENCRYPTION_KEY with strong random values persisted to backend/.env (never
+# overwriting a real value). Skipped under pytest so the test suite never
+# writes to the checkout; the helper stays directly callable/testable.
+if "pytest" not in sys.modules:
+    ensure_generated_secrets()
 
 settings = Settings()

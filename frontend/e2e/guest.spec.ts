@@ -5,10 +5,18 @@ import { expect, test } from '@playwright/test'
  * These flows need no Firebase credentials: guests can browse every page
  * (nothing is locked behind a login wall), so these double as a smoke test
  * for the app shell, routing, and public pages.
+ *
+ * Guest vs local mode: guest mode is browse-only on the public demo, while
+ * local mode (VITE_LOCAL_MODE=1) has no guest hero and no sign-in form:
+ * the user is already the local user. Tests that assert guest-only UI skip
+ * in local mode; the rest (routing, gallery, 404) hold in both modes.
  */
+
+const isLocalMode = process.env.VITE_LOCAL_MODE === '1'
 
 test.describe('guest flows', () => {
   test('dashboard renders the guest hero and app shell', async ({ page }) => {
+    test.skip(isLocalMode, 'local mode has no guest hero or sign-in links')
     await page.goto('/')
 
     // App shell: sidebar branding + navigation sections
@@ -57,6 +65,7 @@ test.describe('guest flows', () => {
   })
 
   test('login page renders the sign-in form', async ({ page }) => {
+    test.skip(isLocalMode, 'local mode has no sign-in form')
     await page.goto('/login')
 
     await expect(page.getByPlaceholder('you@example.com')).toBeVisible()

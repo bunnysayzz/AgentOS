@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from app.core.config import settings
 from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.api.deps import get_current_active_user
@@ -34,6 +35,15 @@ async def get_workspace_or_404(
     """Get a workspace and verify the user has access."""
     workspace = await workspace_service.get_workspace_by_id(db, workspace_id)
     if workspace is None:
+        # Local mode has exactly one workspace: any lookup resolves to the
+        # auto-created default (slug "local") instead of 404ing — the
+        # client may not know its generated UUID yet. Shared mode keeps
+        # the strict 404. require_workspace_role delegates here, so it is
+        # covered too.
+        if settings.is_local_mode:
+            return await workspace_service.get_or_create_default_workspace(
+                db, current_user
+            )
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
 
     # Check membership

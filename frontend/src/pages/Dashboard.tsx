@@ -10,6 +10,7 @@ import {
 import api from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { isLocalMode } from '@/utils/localMode'
 import { cn } from '@/utils/cn'
 
 const QUICK_ACTIONS = [
@@ -313,7 +314,10 @@ export default function Dashboard() {
       )}
 
       {/* ── Guest hero — marketing surface, shown to visitors ─────── */}
-      {!isAuthenticated && (
+      {/* Local mode has no sign-in: the local user is always signed in, so
+          the "Sign in to save your work" / "Create an account" CTAs never
+          render here. */}
+      {!isAuthenticated && !isLocalMode() && (
         <motion.div
           className="relative overflow-hidden rounded-3xl border border-white/[0.06] bg-gradient-to-br from-white/[0.04] to-transparent p-6 sm:p-10"
           initial={{ opacity: 0, y: 20 }}
@@ -423,7 +427,7 @@ export default function Dashboard() {
             <SparklesIcon size={16} className="text-primary-400" />
             <h2 className="microlabel">Getting Started</h2>
             <div className="ml-auto flex items-center gap-2">
-              {isAuthenticated ? (
+              {isAuthenticated || isLocalMode() ? (
                 <span className="chip">{stepsDone}/{checklistSteps.length} complete</span>
               ) : (
                 <span className="text-[11px] text-surface-500">Sign in to unlock creation</span>

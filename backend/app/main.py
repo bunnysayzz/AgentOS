@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.core.config import settings
-from app.core.db import FirestoreDB
+from app.core.db import FirestoreDB, SQLiteDB, make_db
 from app.api import router as api_router
 
 
@@ -64,10 +64,15 @@ async def lifespan(app: FastAPI):
     """
     warmup_tasks = [
         _spawn_bounded_warmup("model registry seed", _seed_models_sync),
-        _spawn_bounded_warmup("firebase cert warmup", _warm_certs_sync),
         _spawn_bounded_warmup("execution reaper", _reap_sync),
         _spawn_bounded_warmup("agentrouter provider seed", _seed_agentrouter_sync),
     ]
+    if not settings.is_local_mode:
+        # Firebase cert warmup fetches Google signing certs — meaningless
+        # without Firebase, so local mode skips it entirely.
+        warmup_tasks.insert(
+            1, _spawn_bounded_warmup("firebase cert warmup", _warm_certs_sync)
+        )
 
     # Cron scheduler for schedule-triggered workflows (runs while the process
     # is alive; cancelled cleanly on shutdown).
@@ -76,7 +81,7 @@ async def lifespan(app: FastAPI):
         try:
             from app.core.scheduler import run_scheduler
             scheduler_task = asyncio.create_task(
-                run_scheduler(FirestoreDB(), settings.SCHEDULER_INTERVAL_SECONDS)
+                run_scheduler(make_db(), settings.SCHEDULER_INTERVAL_SECONDS)
             )
         except Exception as e:
             print(f"⚠️  Workflow scheduler skipped: {e}")
@@ -121,7 +126,7 @@ def _seed_models_sync() -> None:
 
     try:
         from app.services.mcp_service import seed_default_models
-        _asyncio.run(seed_default_models(FirestoreDB()))
+        _asyncio.run(seed_default_models(make_db()))
     except Exception as e:
         print(f"⚠️  Model registry seed skipped: {e}")
 
@@ -136,7 +141,7 @@ def _seed_agentrouter_sync() -> None:
     from app.schemas.mcp import ProviderConfigCreate
     from app.models.mcp import LLMProvider
 
-    db = FirestoreDB()
+    db = make_db()
     seeded = 0
 
     # Map of env var -> (LLMProvider, base_url override, default_model override)
@@ -253,7 +258,7 @@ def _reap_sync() -> None:
     _asyncio.run(_reap_orphaned_executions())
 
 
-async def _reap_orphaned_executions(db: FirestoreDB | None = None) -> None:
+async def _reap_orphaned_executions(db: FirestoreDB | SQLiteDB | None = None) -> None:
     """Fail executions still in-flight from before a restart.
 
     Pass a ``db`` handle for tests; defaults to the live Firestore wrapper.
@@ -264,7 +269,7 @@ async def _reap_orphaned_executions(db: FirestoreDB | None = None) -> None:
     from app.models.workflow import WorkflowExecutionStatus
     from app.services import agent_service, workflow_service
 
-    db = db or FirestoreDB()
+    db = db or make_db()
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
     reaped = 0
 
@@ -352,9 +357,9 @@ def _mcp_auth_middleware(mcp_app):
         if shared:
             # Constant-time compare — never leak the shared secret via timing.
             valid = bool(token) and hmac.compare_digest(token, shared)
-        elif token.startswith("agos_"):  # cheap pre-check before touching Firestore
+        elif token.startswith("agos_"):  # cheap pre-check before touching the store
             from app.services import api_key_service
-            db = FirestoreDB()
+            db = make_db()
             valid = api_key_service.verify_api_key(db, token) is not None
         else:
             valid = False
@@ -389,8 +394,14 @@ if settings.MCP_ENABLED:
 # Chrome 115+, Firefox 109+) break cross-origin Google sign-in; proxying makes
 # the auth iframe same-origin so sign-in works everywhere. MUST be registered
 # before the SPA /{full_path:path} catch-all below.
-from app.core.auth_proxy import register_auth_proxy
-register_auth_proxy(app)
+# Local mode has no Firebase project and no Google sign-in, so the proxy is
+# skipped entirely there (it would otherwise point at a nonexistent
+# project); shared mode registers it exactly as before.
+if settings.is_local_mode:
+    print("ℹ️  Local mode: Firebase auth proxy skipped (no Firebase project)")
+else:
+    from app.core.auth_proxy import register_auth_proxy
+    register_auth_proxy(app)
 
 
 @app.middleware("http")

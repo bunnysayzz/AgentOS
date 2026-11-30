@@ -41,7 +41,7 @@ graph TB
         direction TB
         R[API Layer<br/>14 route modules]
         SRV[Service Layer<br/>12 service modules]
-        MDL[Data Models<br/>18 SQLAlchemy models]
+        MDL[Data Models<br/>Enum definitions (schema compat)]
         SCH[Pydantic Schemas<br/>Request/Response validation]
         AUTH[Auth & Security<br/>JWT + BCrypt]
     end
@@ -239,7 +239,7 @@ graph LR
 
 ## 🗄️ Data Model Relationships
 
-> These relationships are **conceptual** — everything is stored as Firestore documents/collections (no SQL tables, no migrations).
+> These relationships are **conceptual**: everything is stored as Firestore documents/collections in shared mode (no SQL tables, no migrations); local mode stores the same model in SQLite instead.
 
 ```mermaid
 erDiagram

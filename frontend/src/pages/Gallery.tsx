@@ -7,6 +7,7 @@ import {
 } from '@/components/Icons'
 import api from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
+import { isLocalMode } from '@/utils/localMode'
 import { toast } from '@/components/Toast'
 
 interface GalleryAgent {
@@ -71,7 +72,9 @@ export default function Gallery() {
 
   const handleUse = (agent: GalleryAgent) => {
     setCloneError('')
-    if (!isAuthenticated) {
+    // Local mode: the local user is always signed in — clone straight away
+    // instead of redirecting guests to /login.
+    if (!isAuthenticated && !isLocalMode()) {
       navigate('/login?redirect=/gallery')
       return
     }
@@ -153,7 +156,7 @@ export default function Gallery() {
           <p className="text-sm text-surface-500 mt-1 max-w-sm mx-auto">
             The gallery grows from the community. Publish an active agent from the Agents page and it will appear here.
           </p>
-          {isAuthenticated && (
+          {(isAuthenticated || isLocalMode()) && (
             <Link to="/agents" className="inline-flex items-center gap-2 mt-5 px-4 py-2 rounded-xl text-sm font-semibold text-white" style={{ background: 'linear-gradient(120deg, #7c3aed, #a78bfa)' }}>
               <RocketIcon size={15} />
               Publish your first agent
@@ -325,7 +328,7 @@ export default function Gallery() {
             )}
 
             <div className="mt-5 flex items-center gap-3">
-              {isAuthenticated ? (
+              {isAuthenticated || isLocalMode() ? (
                 <button
                   onClick={() => clone(detail.id)}
                   disabled={cloning}
@@ -353,7 +356,7 @@ export default function Gallery() {
                 Cancel
               </button>
             </div>
-            {isAuthenticated && (
+            {(isAuthenticated || isLocalMode()) && (
               <p className="text-[11px] text-surface-600 mt-3 text-center">
                 Secrets and tool bindings stay in the original workspace. The clone arrives as a draft you review first.
               </p>

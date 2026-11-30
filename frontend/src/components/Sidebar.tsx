@@ -4,6 +4,7 @@ import { cn } from '@/utils/cn'
 import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, FileTextIcon, GitBranchIcon, GlobeIcon, KeyIcon, LogInIcon, LogoIcon, LogOutIcon, ServerIcon, SettingsIcon, TrendingUpIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
 import { useAuthStore } from '@/stores/authStore'
 import { useUIStore } from '@/stores/uiStore'
+import { isLocalMode } from '@/utils/localMode'
 import { firebaseAuth, firebaseSignOut } from '@/services/firebase'
 import { CommandPaletteTrigger } from '@/components/CommandPalette'
 import { useState } from 'react'
@@ -273,7 +274,11 @@ export default function Sidebar() {
 
         {/* Footer */}
         <div className={cn('border-t border-surface-700/30 py-3 flex-shrink-0', collapsed ? 'px-2' : 'px-3')}>
-          {isAuthenticated ? (
+          {/* Local mode: the local user is always signed in, so the guest
+              "Sign in to save your work" card and the Sign in / Create
+              account buttons never render. There is also nothing to sign
+              out of, so the Sign out button is hidden too — Settings stays. */}
+          {isAuthenticated || isLocalMode() ? (
             <>
               <button
                 onClick={() => navigate('/profile')}
@@ -287,17 +292,19 @@ export default function Sidebar() {
                 {!collapsed && <span>Settings</span>}
               </button>
 
-              <button
-                onClick={handleSignOut}
-                className={cn(
-                  'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-200',
-                  'text-surface-400 hover:text-red-400 hover:bg-red-500/10',
-                  collapsed && 'justify-center px-2',
-                )}
-              >
-                <LogOutIcon size={18} />
-                {!collapsed && <span>Sign out</span>}
-              </button>
+              {!isLocalMode() && (
+                <button
+                  onClick={handleSignOut}
+                  className={cn(
+                    'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-200',
+                    'text-surface-400 hover:text-red-400 hover:bg-red-500/10',
+                    collapsed && 'justify-center px-2',
+                  )}
+                >
+                  <LogOutIcon size={18} />
+                  {!collapsed && <span>Sign out</span>}
+                </button>
+              )}
             </>
           ) : (
             <div className={cn('space-y-1.5', collapsed && 'flex flex-col items-center')}>

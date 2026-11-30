@@ -31,7 +31,9 @@ class WorkspaceUpdate(BaseModel):
 
 class WorkspaceResponse(WorkspaceBase):
     id: UUID
-    owner_id: UUID
+    # Plain str, not UUID: in local mode the owner is the synthetic user
+    # "local-user" (see app/api/deps.py); UUID strings are unaffected.
+    owner_id: str
     created_at: datetime
     updated_at: datetime | None
     member_count: int = 0
@@ -44,7 +46,8 @@ class WorkspaceResponse(WorkspaceBase):
 
 class WorkspaceMemberResponse(BaseModel):
     id: UUID
-    user_id: UUID
+    # Plain str, not UUID: local mode memberships carry user_id "local-user".
+    user_id: str
     role: MembershipRole
     username: str = ""
     email: str = ""
