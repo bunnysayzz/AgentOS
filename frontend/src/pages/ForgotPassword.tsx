@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowLeftIcon, CheckCircleIcon, LogoIcon, MailIcon, RefreshCwIcon } from '@/components/Icons'
+import { ArrowLeftIcon, CheckCircleIcon, MailIcon, RefreshCwIcon } from '@/components/Icons'
+import { apiErrorMessage, errorCode } from '@/types/api'
+import AuthLayout from '@/components/AuthLayout'
 import { sendPasswordResetEmailWrapper } from '@/services/firebase'
-import { errorCode, errorMessage } from '../utils/apiError'
 
 export default function ForgotPassword() {
   const [email, setEmail] = useState('')
@@ -23,7 +24,7 @@ export default function ForgotPassword() {
       await send(email.trim())
       setSubmitted(true)
     } catch (err: unknown) {
-      const code: string = errorCode(err) || ''
+      const code: string = errorCode(err)
       // Anti-enumeration: unknown accounts (auth/user-not-found) show the
       // same success screen as real ones - never reveal which emails exist.
       if (code.includes('user-not-found')) {
@@ -33,7 +34,7 @@ export default function ForgotPassword() {
       } else if (code.includes('too-many-requests')) {
         setError('Too many requests. Please wait a minute and try again.')
       } else {
-        setError(errorMessage(err) || 'Could not send the reset email. Please try again.')
+        setError(apiErrorMessage(err, 'Could not send the reset email. Please try again.'))
       }
     } finally {
       setLoading(false)
@@ -46,13 +47,13 @@ export default function ForgotPassword() {
     try {
       await send(email.trim())
     } catch (err: unknown) {
-      const code: string = errorCode(err) || ''
+      const code: string = errorCode(err)
       if (code.includes('invalid-email')) {
         setError('Please enter a valid email address.')
       } else if (code.includes('too-many-requests')) {
         setError('Too many requests. Please wait a minute and try again.')
       } else if (!code.includes('user-not-found')) {
-        setError(errorMessage(err) || 'Could not resend the email. Please try again.')
+        setError(apiErrorMessage(err, 'Could not resend the email. Please try again.'))
       }
     } finally {
       setResending(false)
@@ -60,25 +61,7 @@ export default function ForgotPassword() {
   }
 
   return (
-    <div className="min-h-screen relative flex items-center justify-center p-4">
-      <div className="stage" aria-hidden />
-      <div className="w-full max-w-md relative">
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-[#16151a] to-[#08080b] border border-primary-600/40 shadow-lg shadow-primary-500/25 mb-5">
-            <LogoIcon size={30} />
-          </div>
-          <p className="microlabel mb-3">AgentOS Studio | account recovery</p>
-          <h1 className="text-4xl font-semibold tracking-tight text-surface-100">
-            {submitted ? 'Check your inbox' : 'Reset your password'}
-          </h1>
-          <p className="text-surface-400 text-sm mt-2">
-            {submitted
-              ? 'A password reset link is on its way.'
-              : 'Enter your email and we\'ll send you a link to set a new password.'}
-          </p>
-        </div>
-
-        <div className="glass-strong rounded-2xl p-6 space-y-4 shadow-glass">
+    <AuthLayout eyebrow="AgentOS Studio | account recovery" title={submitted ? 'Check your inbox' : 'Reset your password'} subtitle={submitted ? 'A password reset link is on its way.' : "Enter your email and we'll send you a link to set a new password."}>
           {submitted ? (
             <div className="flex flex-col items-center py-4 space-y-4">
               <div className="w-16 h-16 rounded-full bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
@@ -152,8 +135,6 @@ export default function ForgotPassword() {
               </p>
             </>
           )}
-        </div>
-      </div>
-    </div>
+    </AuthLayout>
   )
 }

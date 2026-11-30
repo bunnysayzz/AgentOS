@@ -1,0 +1,73 @@
+export interface TestCase {
+  id: string
+  input: string
+  expected_output?: string | null
+  criteria?: string | null
+  tags?: string[]
+  created_at: string
+}
+
+export interface EvalSuite {
+  id: string
+  name: string
+  description?: string | null
+  test_cases: TestCase[]
+  created_at: string
+  updated_at: string
+}
+
+export interface EvalResult {
+  id: string
+  test_case_id: string
+  input: string
+  actual_output: string
+  score: number
+  judge_reasoning?: string | null
+  passed: boolean
+  created_at: string
+}
+
+export interface EvalRun {
+  id: string
+  suite_id: string
+  agent_id?: string | null
+  model_name?: string | null
+  status: string
+  results: EvalResult[]
+  summary?: {
+    total: number
+    passed: number
+    failed: number
+    pass_rate: number
+    avg_score: number
+    min_score: number
+    max_score: number
+  } | null
+  created_at: string
+  completed_at?: string | null
+}
+
+export interface Regression {
+  regression_detected: boolean
+  current_pass_rate?: number
+  previous_pass_rate?: number
+  threshold?: number
+  message: string
+}
+
+export interface EvalAgent {
+  id: string
+  name: string
+}
+
+export const EVAL_STATUS_COLOR: Record<string, string> = {
+  pending: 'bg-amber-500/10 text-amber-400',
+  running: 'bg-blue-500/10 text-blue-400',
+  completed: 'bg-emerald-500/10 text-emerald-400',
+  failed: 'bg-red-500/10 text-red-400',
+}
+
+export function fmtDate(iso?: string | null) {
+  if (!iso) return '-'
+  return new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+}

@@ -1,12 +1,14 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
+import { apiErrorDetail } from '@/types/api'
 import { toast } from '@/components/Toast'
 import { confirm } from '@/components/ConfirmDialog'
 import { SkeletonTable } from '@/components/Skeleton'
+import PageHeader from '@/components/PageHeader'
+import EmptyState from '@/components/EmptyState'
 import { KeyIcon, PlusIcon, CopyIcon, EyeIcon, EyeOffIcon, Trash2Icon, CheckCircleIcon } from '@/components/Icons'
 import { cn } from '@/utils/cn'
-import { apiErrorDetail } from '../utils/apiError'
 
 interface ApiKey {
   id: string
@@ -46,7 +48,7 @@ export default function ApiKeys() {
       setKeyName('')
       setShowCreate(false)
     },
-    onError: (err) => {
+    onError: (err: unknown) => {
       toast.error('Failed to create key', apiErrorDetail(err))
     },
   })
@@ -58,7 +60,7 @@ export default function ApiKeys() {
       qc.invalidateQueries({ queryKey: ['api-keys'] })
       qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
     },
-    onError: (err) => {
+    onError: (err: unknown) => {
       toast.error('Failed to revoke key', apiErrorDetail(err))
     },
   })
@@ -81,20 +83,19 @@ export default function ApiKeys() {
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between flex-wrap gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-surface-100">API Keys</h1>
-          <p className="text-surface-400 mt-1">Manage API keys for programmatic access</p>
-        </div>
-        <button
-          onClick={() => { setShowCreate(true); setCreatedKey(null) }}
-          className="btn-primary flex items-center gap-2"
-        >
-          <PlusIcon size={16} />
-          Create Key
-        </button>
-      </div>
+      <PageHeader
+        title="API Keys"
+        subtitle="Manage API keys for programmatic access"
+        actions={
+          <button
+            onClick={() => { setShowCreate(true); setCreatedKey(null) }}
+            className="btn-primary flex items-center gap-2"
+          >
+            <PlusIcon size={16} />
+            Create Key
+          </button>
+        }
+      />
 
       {/* Create Form */}
       {showCreate && !createdKey && (
@@ -174,13 +175,20 @@ export default function ApiKeys() {
             <SkeletonTable rows={3} />
           </div>
         ) : keyList.length === 0 ? (
-          <div className="p-8 text-center">
-            <div className="w-12 h-12 rounded-2xl bg-surface-800 border border-surface-700/30 flex items-center justify-center mx-auto mb-3">
-              <KeyIcon size={22} className="text-surface-500" />
-            </div>
-            <p className="text-surface-400 text-sm">No API keys yet</p>
-            <p className="text-surface-600 text-xs mt-1">Create one to access the API programmatically</p>
-          </div>
+          <EmptyState
+            icon={<KeyIcon size={24} />}
+            title="No API keys yet"
+            description="Create one to access the API programmatically"
+            action={
+              <button
+                onClick={() => { setShowCreate(true); setCreatedKey(null) }}
+                className="btn-primary flex items-center gap-2 mx-auto"
+              >
+                <PlusIcon size={16} />
+                Create Key
+              </button>
+            }
+          />
         ) : (
           <div>
             {keyList.map((key) => (

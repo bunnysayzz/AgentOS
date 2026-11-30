@@ -1,17 +1,16 @@
 import { useState } from 'react'
-import { useParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   WebhookIcon, PlayIcon, RefreshCwIcon, EyeIcon, CopyIcon, CheckIcon,
   ArrowRightIcon, ClockIcon, AlertTriangleIcon, SendIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
-import { useWorkspaceStore } from '@/stores/workspaceStore'
-import WorkspaceSelector from '@/components/WorkspaceSelector'
-import WorkspaceRequired from '@/components/WorkspaceRequired'
+import { apiErrorDetail } from '@/types/api'
+import PageHeader from '@/components/PageHeader'
+import RequireWorkspace from '@/components/RequireWorkspace'
+import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
-import { apiErrorDetail } from '../utils/apiError'
 
 interface WebhookLog {
   id: string
@@ -29,10 +28,16 @@ interface WebhookLog {
 }
 
 export default function WebhookDebugger() {
+  const wsId = useWorkspaceId()
+  return (
+    <RequireWorkspace title="Webhook Debugger" description="Select a workspace to debug webhooks" wsId={wsId}>
+      {(wsId) => <WebhookDebuggerContent wsId={wsId} />}
+    </RequireWorkspace>
+  )
+}
+
+function WebhookDebuggerContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
-  const { workspaceId: paramWsId } = useParams<{ workspaceId?: string }>()
-  const storeWsId = useWorkspaceStore((s) => s.selectedWorkspaceId)
-  const wsId = paramWsId || storeWsId
   const [testUrl, setTestUrl] = useState('')
   const [testMethod, setTestMethod] = useState('POST')
   const [testBody, setTestBody] = useState('{\n  "event": "test",\n  "data": {}\n}')
@@ -59,7 +64,7 @@ export default function WebhookDebugger() {
       setSelectedLog(data)
       toast.success('Webhook sent', `Status: ${data.status_code || 'error'}`)
     },
-    onError: (err) => toast.error('Test failed', apiErrorDetail(err)),
+    onError: (err: unknown) => toast.error('Test failed', apiErrorDetail(err)),
   })
 
   const { mutate: retryWebhook, isPending: retrying } = useMutation({
@@ -70,7 +75,7 @@ export default function WebhookDebugger() {
       setSelectedLog(data)
       toast.success('Webhook retried', `Status: ${data.status_code || 'error'}`)
     },
-    onError: (err) => toast.error('Retry failed', apiErrorDetail(err)),
+    onError: (err: unknown) => toast.error('Retry failed', apiErrorDetail(err)),
   })
 
   const logList: WebhookLog[] = Array.isArray(logs) ? logs : []
@@ -92,17 +97,14 @@ export default function WebhookDebugger() {
     }
   }
 
-  if (!wsId) return <WorkspaceRequired title="Webhook Debugger" description="Select a workspace to debug webhooks" />
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Webhook Debugger</h1>
-          <p className="text-surface-400 text-sm mt-1">Test, inspect, and retry webhook calls</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <WorkspaceSelector />
+      <PageHeader
+        title="Webhook Debugger"
+        subtitle="Test, inspect, and retry webhook calls"
+        workspacePicker
+        actions={
           <button
             onClick={() => setShowTestPanel(!showTestPanel)}
             className={cn('flex items-center gap-2 px-4 py-2 rounded-xl font-medium transition-all', showTestPanel ? 'bg-emerald-500 text-white' : 'btn-primary')}
@@ -110,8 +112,8 @@ export default function WebhookDebugger() {
             <SendIcon size={16} />
             {showTestPanel ? 'Close Tester' : 'Test Webhook'}
           </button>
-        </div>
-      </div>
+        }
+      />
 
       {/* Test Panel */}
       {showTestPanel && (
@@ -201,7 +203,10 @@ export default function WebhookDebugger() {
             <div className="py-8 text-center">
               <WebhookIcon className="w-10 h-10 text-surface-600 mx-auto mb-2" />
               <p className="text-surface-500 text-sm">No webhook logs yet</p>
-              <p className="text-xs text-surface-600 mt-1">Send a test webhook to see logs here</p>
+              <p className="text-xs text-surface-600 mt-1 mb-4">Send a test webhook to see logs here</p>
+              <button onClick={() => setShowTestPanel(true)} className="btn-primary inline-flex items-center gap-2">
+                <SendIcon size={16} />Send a test webhook
+              </button>
             </div>
           ) : (
             <div className="space-y-2 max-h-[600px] overflow-y-auto">

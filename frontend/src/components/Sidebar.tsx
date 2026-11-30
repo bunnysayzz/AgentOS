@@ -1,7 +1,8 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useEffect } from 'react'
 import { cn } from '@/utils/cn'
-import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, FileTextIcon, GitBranchIcon, GlobeIcon, KeyIcon, LogInIcon, LogoIcon, LogOutIcon, ServerIcon, SettingsIcon, TrendingUpIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
+import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, FileTextIcon, GitBranchIcon, GlobeIcon, KeyIcon, LogInIcon, LogoIcon, LogOutIcon, ServerIcon, SettingsIcon, TrendingUpIcon, UserIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
+import type { IconProps } from '@/components/Icons'
 import { useAuthStore } from '@/stores/authStore'
 import { useUIStore } from '@/stores/uiStore'
 import { isLocalMode } from '@/utils/localMode'
@@ -14,7 +15,7 @@ import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 
 // ─── Navigation, grouped like industry tools (Overview / Build / …) ──
-const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon: React.FC<{ size?: number; className?: string }> }[] }[] = [
+const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon: React.FC<IconProps> }[] }[] = [
   {
     label: 'Overview',
     items: [
@@ -30,26 +31,16 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
       { label: 'Workflows', path: '/workflows', icon: WorkflowIcon },
       { label: 'Prompts', path: '/prompts', icon: FileTextIcon },
       { label: 'Tools', path: '/tools', icon: WrenchIcon },
-    ],
-  },
-  {
-    label: 'Integrate',
-    items: [
       { label: 'MCP Gateway', path: '/mcp', icon: CpuIcon },
-      { label: 'Providers', path: '/providers', icon: GlobeIcon },
-      { label: 'API Keys', path: '/api-keys', icon: KeyIcon },
     ],
   },
   {
-    label: 'Observe',
+    label: 'Data',
     items: [
       { label: 'Memory', path: '/memory', icon: BrainIcon },
-      { label: 'Secrets', path: '/secrets', icon: KeyIcon },
       { label: 'Artifacts', path: '/artifacts', icon: ArchiveIcon },
       { label: 'Graphs', path: '/graphs', icon: GitBranchIcon },
       { label: 'Telemetry', path: '/telemetry', icon: ActivityIcon },
-      { label: 'Budget', path: '/budget', icon: WalletIcon },
-      { label: 'Webhook Debugger', path: '/webhook-debugger', icon: WebhookIcon },
     ],
   },
   {
@@ -58,6 +49,17 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
       { label: 'Evaluations', path: '/evaluations', icon: BarChart3Icon },
       { label: 'A/B Testing', path: '/ab-testing', icon: TrendingUpIcon },
       { label: 'Infrastructure', path: '/iac', icon: ServerIcon },
+      { label: 'Webhook Debugger', path: '/webhook-debugger', icon: WebhookIcon },
+      { label: 'Budget', path: '/budget', icon: WalletIcon },
+    ],
+  },
+  {
+    label: 'Settings',
+    items: [
+      { label: 'Profile', path: '/profile', icon: UserIcon },
+      { label: 'Providers', path: '/providers', icon: GlobeIcon },
+      { label: 'API Keys', path: '/api-keys', icon: KeyIcon },
+      { label: 'Secrets', path: '/secrets', icon: KeyIcon },
     ],
   },
 ]
@@ -355,8 +357,7 @@ export default function Sidebar() {
               )}
               <Link
                 to="/login"
-                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-[13px] font-semibold shadow-lg shadow-primary-500/20 transition-all duration-200 hover:shadow-primary-500/30"
-                style={{ color: '#fff', background: 'linear-gradient(120deg, #7c3aed, #a78bfa)' }}
+                className="btn-primary w-full flex items-center justify-center gap-2 !py-2.5 shadow-lg shadow-primary-500/20 hover:shadow-primary-500/30"
               >
                 <LogInIcon size={16} />
                 {!collapsed && <span>Sign in</span>}

@@ -1,13 +1,14 @@
 import { useState, useRef, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import api from '@/services/api'
+import { apiErrorMessage } from '@/types/api'
 import { useAuthStore } from '@/stores/authStore'
 import { useIsGuest } from '@/utils/guest'
 import { cn } from '@/utils/cn'
 import { SendIcon, StopIcon, BotIcon, UserIcon, Trash2Icon, ChevronDownIcon, CopyIcon, CheckIcon } from '@/components/Icons'
 import { toast } from '@/components/Toast'
 import Markdown from 'react-markdown'
-import { apiErrorDetail, errorMessage } from '../utils/apiError'
 
 const API_BASE = import.meta.env.VITE_API_URL
 
@@ -335,7 +336,7 @@ export default function ChatInterface({
         if (controller.signal.aborted) {
           // User pressed Stop: keep whatever already streamed, no error.
         } else {
-          streamError = errorMessage(e) || 'Stream interrupted'
+          streamError = apiErrorMessage(e, 'Stream interrupted')
         }
       }
       flushNow()
@@ -358,11 +359,11 @@ export default function ChatInterface({
       pendingRef.current = null
       setPendingId(null)
     },
-    onError: (err) => {
+    onError: (err: unknown) => {
       const pid = pendingRef.current
       pendingRef.current = null
       setPendingId(null)
-      const errorMsg = apiErrorDetail(err) || errorMessage(err) || 'Request failed'
+      const errorMsg = apiErrorMessage(err, 'Request failed')
       if (pid) {
         setMessages((prev) => prev.map((m) => m.id === pid ? { ...m, content: m.content || `Error: ${errorMsg}`, is_error: !m.content } : m))
       } else {
@@ -550,6 +551,15 @@ export default function ChatInterface({
             <a href="/gallery" className="text-primary-400 hover:text-primary-300">Gallery</a>{' '}
             or on the <a href="/dashboard" className="text-primary-400 hover:text-primary-300">Dashboard</a>.
             Sign in to chat with your own agents.
+          </p>
+        )}
+        {!isGuest && !hasProviders && (
+          <p className="text-xs text-surface-500 mb-2.5">
+            No provider configured yet.{' '}
+            <Link to="/providers" className="text-primary-400 hover:text-primary-300 font-medium underline underline-offset-2">
+              Configure a provider first
+            </Link>{' '}
+            to start chatting.
           </p>
         )}
         {/* Message input */}

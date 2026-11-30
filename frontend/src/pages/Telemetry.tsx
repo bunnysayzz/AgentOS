@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ActivityIcon, AlertTriangleIcon, BarChart3Icon, ClockIcon, DollarSignIcon, ListOrderedIcon, PlusIcon, SendIcon } from '@/components/Icons'
 import api from '@/services/api'
-import { useWorkspaceStore } from '@/stores/workspaceStore'
-import WorkspaceSelector from '@/components/WorkspaceSelector'
-import WorkspaceRequired from '@/components/WorkspaceRequired'
+import PageHeader from '@/components/PageHeader'
+import CreateModal from '@/components/CreateModal'
+import RequireWorkspace from '@/components/RequireWorkspace'
+import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import EmptyState from '@/components/EmptyState'
 import TabBar, { type TabItem } from '@/components/TabBar'
 import { cn } from '@/utils/cn'
@@ -48,10 +49,16 @@ const TELEMETRY_TABS: TabItem<'stats' | 'events' | 'audit'>[] = [
 ]
 
 export default function Telemetry() {
+  const wsId = useWorkspaceId()
+  return (
+    <RequireWorkspace title="Telemetry" description="Select a workspace to view telemetry" wsId={wsId}>
+      {(wsId) => <TelemetryContent wsId={wsId} />}
+    </RequireWorkspace>
+  )
+}
+
+function TelemetryContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
-  const { workspaceId: paramWsId } = useParams<{ workspaceId?: string }>()
-  const storeWsId = useWorkspaceStore((s) => s.selectedWorkspaceId)
-  const wsId = paramWsId || storeWsId
   const [tab, setTab] = useState<'stats' | 'events' | 'audit'>('stats')
   const [sevFilter, setSevFilter] = useState('')
   const [showCreateEvent, setShowCreateEvent] = useState(false)
@@ -88,14 +95,14 @@ export default function Telemetry() {
   const eventList: Event[] = Array.isArray(events) ? events : []
   const auditList: AuditLog[] = Array.isArray(auditLogs) ? auditLogs : []
 
-  if (!wsId) return <WorkspaceRequired title="Telemetry" description="Select a workspace to view telemetry" />
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div><h1 className="text-2xl font-bold">Telemetry & Observability</h1><p className="text-surface-400 text-sm mt-1">Events, audit logs & platform stats</p></div>
-        <WorkspaceSelector />
-      </div>
+      <PageHeader
+        title="Telemetry & Observability"
+        subtitle="Events, audit logs & platform stats"
+        workspacePicker
+      />
 
       <TabBar
         tabs={TELEMETRY_TABS}
@@ -134,7 +141,7 @@ export default function Telemetry() {
               )}
             </>
           ) : (
-            <div className="glass-panel p-12 text-center"><BarChart3Icon className="w-12 h-12 text-surface-600 mx-auto mb-3" /><h3 className="text-lg font-medium text-surface-400">No stats yet</h3></div>
+            <div className="glass-panel p-12 text-center"><BarChart3Icon className="w-12 h-12 text-surface-600 mx-auto mb-3" /><h3 className="text-lg font-medium text-surface-400">No stats yet</h3><p className="text-sm text-surface-500 mt-1 mb-4">Stats appear once your agents run. Start with an agent to generate activity.</p><Link to="/agents" className="btn-primary inline-flex items-center gap-2">Run an agent</Link></div>
           )}
         </div>
       )}
@@ -201,10 +208,18 @@ export default function Telemetry() {
 
           {/* Create Event Modal */}
           {showCreateEvent && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={() => setShowCreateEvent(false)}>
-              <div className="w-full max-w-md glass-panel p-6" onClick={(e) => e.stopPropagation()}>
-                <h3 className="font-semibold mb-4">Log Custom Event</h3>
-                <div className="space-y-4">
+            <CreateModal
+              title="Log Custom Event"
+              onClose={() => setShowCreateEvent(false)}
+              footer={
+                <>
+                  <button onClick={() => setShowCreateEvent(false)} className="btn-secondary flex-1">Cancel</button>
+                  <button onClick={() => createEvent()} disabled={!eventForm.event_name.trim() || creatingEvent} className="btn-primary flex-1 flex items-center justify-center gap-2">
+                    {creatingEvent ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><SendIcon size={14} />Log</>}
+                  </button>
+                </>
+              }
+            >
                   <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Event Name</label><input type="text" placeholder="user.login" value={eventForm.event_name} onChange={(e) => setEventForm({ ...eventForm, event_name: e.target.value })} className="input-field" /></div>
                   <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Type</label><input type="text" placeholder="custom" value={eventForm.event_type} onChange={(e) => setEventForm({ ...eventForm, event_type: e.target.value })} className="input-field" /></div>
                   <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Severity</label>
@@ -213,15 +228,7 @@ export default function Telemetry() {
                     </select>
                   </div>
                   <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Body (message)</label><textarea value={eventForm.body} onChange={(e) => setEventForm({ ...eventForm, body: e.target.value })} className="input-field min-h-[60px] resize-none" rows={2} /></div>
-                  <div className="flex gap-3 pt-2">
-                    <button onClick={() => setShowCreateEvent(false)} className="btn-secondary flex-1">Cancel</button>
-                    <button onClick={() => createEvent()} disabled={!eventForm.event_name.trim() || creatingEvent} className="btn-primary flex-1 flex items-center justify-center gap-2">
-                      {creatingEvent ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><SendIcon size={14} />Log</>}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
+            </CreateModal>
           )}
         </div>
       )}
@@ -232,6 +239,11 @@ export default function Telemetry() {
             icon={<ListOrderedIcon size={24} />}
             title="No audit logs yet"
             description="Every create, update and delete in your workspace is recorded here for a full audit trail."
+            action={
+              <button onClick={() => setTab('events')} className="btn-primary flex items-center gap-1.5">
+                <PlusIcon size={14} />Log your first event
+              </button>
+            }
           />
         ) : (
           <div className="glass-panel overflow-hidden">
