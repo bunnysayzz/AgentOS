@@ -4,6 +4,8 @@ All notable changes to AgentOS Studio are documented here.
 
 ## Unreleased
 
+- PRism config is now live on main (.prism.yml, merged in PR #44).
+
 ## v0.1.0 - 2026-12-01
 
 - Local mode: full use with no account and no Firebase. `LOCAL_MODE=1`
