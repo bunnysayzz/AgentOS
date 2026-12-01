@@ -1,0 +1,18 @@
+# AgentOS Studio - Heroku (container stack)
+#
+# The root Dockerfile builds the single-service image (React frontend +
+# FastAPI backend in one container). The image ENTRYPOINT
+# (backend/entrypoint.sh) starts uvicorn on $PORT, which Heroku sets.
+# No Procfile: on the container stack the Procfile is ignored, and a
+# Procfile web command would fight the image ENTRYPOINT.
+#
+# Deploy:
+#   heroku create <app-name>
+#   heroku stack:set container -a <app-name>
+#   heroku config:set SECRET_KEY=... ENCRYPTION_KEY=... FIREBASE_PROJECT_ID=... \
+#     FIREBASE_SERVICE_ACCOUNT_JSON='...' FIRST_SUPERUSER_EMAIL=you@example.com
+#   git push heroku feature/host-everywhere:main
+# Or click the Deploy to Heroku button in the README (uses app.json).
+build:
+  docker:
+    web: Dockerfile

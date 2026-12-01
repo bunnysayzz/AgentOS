@@ -212,3 +212,21 @@ pull requests.
 
 Questions about licensing or using this project commercially? Open an issue and the
 maintainers will help.
+
+---
+
+## Host it anywhere
+
+One container serves the whole app (frontend + backend) on a single URL, so it runs on any host that can run a Docker image. Full steps, env vars, and cost notes: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+[![Deploy to Heroku](https://www.herokucdn.com/deploy/button.svg)](https://heroku.com/deploy?template=https://github.com/bunnysayzz/AgentOS)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/bunnysayzz/AgentOS)
+
+- **Heroku** - container stack, see `heroku.yml` + `app.json`
+- **Render** - Blueprint (`render.yaml`) or Web Service from the root `Dockerfile`
+- **Railway** - deploy from the repo, see `railway.json`
+- **Fly.io** - `flyctl launch` with `fly.toml`
+- **Docker / self-host** - `docker run -p 8000:8000 agentos`, or `docker compose -f docker-compose.prod.yml up --build`
+- **Vercel / Netlify** - frontend only and browse-only, the API needs a backend host (see the docs)
+
+Every deploy needs the same env vars: `SECRET_KEY`, `ENCRYPTION_KEY`, Firebase credentials, and any LLM provider keys you want. Data lives in Cloud Firestore in production.

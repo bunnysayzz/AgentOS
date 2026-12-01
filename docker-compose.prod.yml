@@ -1,0 +1,21 @@
+# AgentOS Studio - single-service self-host (production compose)
+# Uses the root Dockerfile: one container serves the React frontend and the
+# FastAPI backend on one URL. Data lives in Cloud Firestore, so there is no
+# database container. This is different from docker-compose.yml, which is
+# the two-service local dev setup (backend + frontend on separate ports).
+#
+#   cp backend/.env.example backend/.env   # fill in the secrets
+#   docker compose -f docker-compose.prod.yml up --build -d
+#   # -> http://localhost:8000  (health: /health)
+services:
+  agentos:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${PORT:-8000}:${PORT:-8000}"
+    env_file:
+      - backend/.env
+    environment:
+      - PORT=${PORT:-8000}
+    restart: unless-stopped
