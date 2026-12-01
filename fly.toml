@@ -1,0 +1,30 @@
+# AgentOS Studio - Fly.io
+# Rename `app` below to your own app name, then:
+#   flyctl launch --no-deploy   # or: flyctl apps create <your-app-name>
+#   flyctl secrets set SECRET_KEY=... ENCRYPTION_KEY=... FIREBASE_PROJECT_ID=... \
+#     FIREBASE_SERVICE_ACCOUNT_JSON='...' FIRST_SUPERUSER_EMAIL=you@example.com
+#   flyctl deploy
+# The root Dockerfile builds the single-service image. The image ENTRYPOINT
+# (backend/entrypoint.sh) starts uvicorn on $PORT, which Fly sets from the
+# http_service internal_port below.
+app = "agentos-studio"
+primary_region = "sin"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8000"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+[[vm]]
+  memory = "1gb"
+  cpu_kind = "shared"
+  cpus = 1
