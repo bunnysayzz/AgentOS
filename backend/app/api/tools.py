@@ -1,8 +1,10 @@
 """Tool Registry API routes."""
 
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import ValidationError
 
 from app.core.db import FirestoreDB
 from app.core.database import get_db
@@ -20,6 +22,31 @@ from app.models.tool import Tool
 from app.services import tool_service
 
 router = APIRouter(tags=["Tools"], redirect_slashes=False)
+
+logger = logging.getLogger(__name__)
+
+
+def _safe_tool_responses(tools: list[dict]) -> list[ToolResponse]:
+    """Validate tool rows one by one, skipping legacy rows that fail.
+
+    One bad Firestore doc used to 500 the whole list: the seeded public
+    tool had a non-UUID id and missing source/version/updated_at, so
+    ToolResponse validation raised and /tools/public returned 500 for
+    everyone. Skip the bad row and log it instead; the repair script in
+    scripts/repair_public_tools.py fixes the stored doc.
+    """
+    out: list[ToolResponse] = []
+    for tool in tools:
+        try:
+            out.append(ToolResponse.model_validate(tool))
+        except ValidationError as exc:
+            logger.warning(
+                "Skipping tool row that fails validation: id=%s slug=%s errors=%s",
+                tool.get("id"),
+                tool.get("slug"),
+                exc.errors(),
+            )
+    return out
 
 
 # ─── Dependency ─────────────────────────────────────
@@ -72,7 +99,7 @@ async def list_tools(
     tools, total = await tool_service.list_workspace_tools(
         db, workspace.id, page=page, page_size=page_size
     )
-    return [ToolResponse.model_validate(t) for t in tools]
+    return _safe_tool_responses(tools)
 
 
 @router.post(
@@ -109,7 +136,7 @@ async def list_public_tools(
 ):
     """List all public/builtin tools."""
     tools, total = await tool_service.list_public_tools(db, page=page, page_size=page_size)
-    return [ToolResponse.model_validate(t) for t in tools]
+    return _safe_tool_responses(tools)
 
 
 @router.post("/tools", response_model=ToolResponse, status_code=status.HTTP_201_CREATED)

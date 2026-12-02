@@ -26,6 +26,11 @@
   </head>
   <body class="bg-surface-950 text-surface-100 antialiased">
     <div id="root"></div>
+    <!-- Runtime config: the backend serves Firebase web values at /config.js
+         as window.__AGENTOS_ENV__ (public client values only, no secrets).
+         Loaded before the bundle so sign-in works without Firebase build args.
+         Missing on local dev servers: the bundle falls back to build-time env. -->
+    <script src="/config.js"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

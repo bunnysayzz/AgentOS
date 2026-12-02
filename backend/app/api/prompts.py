@@ -1,8 +1,10 @@
 """Prompt Registry API routes."""
 
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import ValidationError
 
 from app.core.db import FirestoreDB
 from app.core.database import get_db
@@ -21,6 +23,28 @@ from app.models.prompt import Prompt
 from app.services import prompt_service
 
 router = APIRouter(tags=["Prompts"], redirect_slashes=False)
+
+logger = logging.getLogger(__name__)
+
+
+def _safe_prompt_responses(prompts: list[dict]) -> list[PromptResponse]:
+    """Validate prompt rows one by one, skipping legacy rows that fail.
+
+    Same failure mode as the tools list: one bad stored doc must not 500
+    the whole public list. Skip the bad row and log it.
+    """
+    out: list[PromptResponse] = []
+    for prompt in prompts:
+        try:
+            out.append(PromptResponse.model_validate(prompt))
+        except ValidationError as exc:
+            logger.warning(
+                "Skipping prompt row that fails validation: id=%s slug=%s errors=%s",
+                prompt.get("id"),
+                prompt.get("slug"),
+                exc.errors(),
+            )
+    return out
 
 
 # ─── Dependency ─────────────────────────────────────
@@ -122,7 +146,7 @@ async def list_public_prompts(
     prompts, total = await prompt_service.list_workspace_prompts(
         db, None, page=page, page_size=page_size
     )
-    return [PromptResponse.model_validate(p) for p in prompts]
+    return _safe_prompt_responses(prompts)
 
 
 # ─── Single Prompt Operations ───────────────────────

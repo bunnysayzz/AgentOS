@@ -36,6 +36,9 @@ mcp>=1.4,<2.0
 cryptography>=43.0.0
 orjson>=3.10.0
 
+### IaC YAML export/import (imported by app/api/iac.py and demo seeder)
+PyYAML>=6.0.0
+
 ### Dev
 pytest>=8.0.0
 pytest-asyncio>=0.24.0
