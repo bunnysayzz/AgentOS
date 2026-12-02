@@ -8,6 +8,7 @@ import {
   RocketIcon, SparklesIcon, UsersIcon, WorkflowIcon, WrenchIcon, DollarSignIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
+import { toast } from '@/components/Toast'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { isLocalMode } from '@/utils/localMode'
@@ -100,6 +101,20 @@ export default function Dashboard() {
       }
       setSelectedWorkspace(data.id, data.name)
       navigate(`/workspaces/${data.id}`)
+    },
+    onError: (err: any) => {
+      if (err?.response?.status === 401) {
+        toast.error(
+          'Sign in to load the demo workspace',
+          'The demo workspace needs an account. Sign in and try again.',
+        )
+        navigate('/login?redirect=/dashboard')
+      } else {
+        toast.error(
+          'Could not load the demo workspace',
+          err?.response?.data?.detail || err?.message || 'Please try again.',
+        )
+      }
     },
   })
 

@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { useToastStore } from '@/components/Toast'
 import Workspaces from './Workspaces'
 import { useAuthStore } from '@/stores/authStore'
 
@@ -89,6 +90,56 @@ describe('Workspaces — role chip', () => {
       expect(api.post).toHaveBeenCalledWith('/workspaces/', { name: 'Fresh', description: '' })
       // List is invalidated so the new workspace appears with an Owner chip.
       expect(api.get).toHaveBeenCalled()
+    })
+  })
+})
+
+describe('Workspaces — demo seed failure', () => {
+  beforeEach(() => {
+    queryClient.clear()
+    vi.clearAllMocks()
+    useToastStore.getState().clearToasts()
+  })
+
+  it('shows an error and sends a guest to /login when demo seed returns 401', async () => {
+    ;(api.get as any).mockResolvedValue({ data: [] })
+    ;(api.post as any).mockRejectedValue({
+      response: { status: 401, data: { detail: 'Not authenticated.' } },
+    })
+
+    let currentPath = '/workspaces'
+    function LocationProbe() {
+      const location = useLocation()
+      currentPath = `${location.pathname}${location.search}`
+      return null
+    }
+
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter initialEntries={['/workspaces']}>
+        <QueryClientProvider client={queryClient}>
+          <LocationProbe />
+          <Workspaces />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+
+    // Wait for the empty state (and its demo button) to render first.
+    await waitFor(() => {
+      expect(screen.getByText('No workspaces yet')).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByRole('button', { name: /load demo workspace/i }))
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/demo/seed')
+    })
+    await waitFor(() => {
+      // The button used to fail silently for guests; now it tells them
+      // why and sends them to sign in instead of leaving them stuck.
+      const toasts = useToastStore.getState().toasts
+      expect(toasts.some((t) => t.type === 'error' && /sign in/i.test(t.title))).toBe(true)
+      expect(currentPath).toBe('/login?redirect=/workspaces')
     })
   })
 })
