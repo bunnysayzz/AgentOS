@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.core.config import settings
@@ -427,6 +427,33 @@ async def health_check():
         "version": settings.VERSION,
         "service": settings.PROJECT_NAME,
     }
+
+
+@app.api_route("/config.js", methods=["GET", "HEAD"], include_in_schema=False)
+async def runtime_config():
+    """Serve the Firebase web config at runtime, not at build time.
+
+    The built frontend used to read VITE_FIREBASE_* from build args, so a
+    Heroku deploy baked empty values into the bundle and Google sign-in
+    never worked. This endpoint reads the same values from the runtime
+    environment on every request, and the SPA reads window.__AGENTOS_ENV__
+    before falling back to the build-time values. Only public client
+    values are served here, never secrets: no SECRET_KEY, no
+    ENCRYPTION_KEY, no API keys, no service-account JSON.
+    """
+    import json
+
+    public_config = {
+        "VITE_FIREBASE_API_KEY": settings.VITE_FIREBASE_API_KEY,
+        "VITE_FIREBASE_AUTH_DOMAIN": settings.VITE_FIREBASE_AUTH_DOMAIN,
+        "VITE_FIREBASE_PROJECT_ID": settings.VITE_FIREBASE_PROJECT_ID,
+        "VITE_FIREBASE_STORAGE_BUCKET": settings.VITE_FIREBASE_STORAGE_BUCKET,
+        "VITE_FIREBASE_MESSAGING_SENDER_ID": settings.VITE_FIREBASE_MESSAGING_SENDER_ID,
+        "VITE_FIREBASE_APP_ID": settings.VITE_FIREBASE_APP_ID,
+        "VITE_API_URL": settings.VITE_API_URL,
+    }
+    body = "window.__AGENTOS_ENV__ = " + json.dumps(public_config) + ";\n"
+    return PlainTextResponse(body, media_type="application/javascript")
 
 
 # ─── Single-service frontend hosting ───────────────────────────────

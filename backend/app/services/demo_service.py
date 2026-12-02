@@ -1,15 +1,23 @@
 """Demo workspace seeder — one-click, realistic first-run experience.
 
 Creates a fully-populated workspace for a user so the product is never an
-empty shell on first sign-in: a customer-support agent, a triage workflow, a
-few versioned prompt templates, reusable tools, and a conversation memory.
+empty shell on first sign-in: four agents (two published to the public
+gallery), three workflows, versioned prompt templates, reusable tools,
+conversation memory, an evaluation suite, an A/B test, a budget and an
+IaC export artifact. It also seeds the global public tools and public
+prompts guests see without signing in, so /tools/public and
+/prompts/public return real content instead of empty lists.
 Idempotent: if the user already has a ``demo-workspace`` workspace, returns it
 instead of duplicating (same slug + same owner).
 """
 
 import logging
 
+import yaml
+
 from app.core.db import FirestoreDB
+from app.models.agent import AgentStatus
+from app.schemas.artifact import ArtifactCreate
 from app.schemas.workspace import WorkspaceCreate
 from app.schemas.agent import AgentCreate
 from app.schemas.workflow import WorkflowCreate
@@ -18,10 +26,141 @@ from app.schemas.tool import ToolCreate
 from app.schemas.memory import MemoryEntryCreate
 from app.services import workspace_service, agent_service, workflow_service
 from app.services import prompt_service, tool_service, memory_service
+from app.services import ab_testing, artifact_service, budget_service, eval_service
+from app.services import iac_service
 
 logger = logging.getLogger(__name__)
 
 DEMO_SLUG = "demo-workspace"
+
+# ─── Public content (guests, no sign-in) ─────────────────────────────
+# Real public tools and prompts, created through the normal services so
+# every row carries a UUID id, source, version and timestamps, and
+# validates as ToolResponse / PromptResponse. Shared by
+# seed_demo_workspace() and scripts/seed_public_content.py so the live
+# site can be seeded by an operator without a user account.
+
+PUBLIC_TOOLS: list[ToolCreate] = [
+    ToolCreate(
+        name="Web Search",
+        slug="web-search",
+        description="Search the web and return the top results with sources.",
+        tool_type="builtin",
+        source="builtin",
+        schema_definition={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search phrase"},
+                "max_results": {"type": "integer", "description": "Max results to return"},
+            },
+            "required": ["query"],
+        },
+        parameters=None,
+        auth_type="none",
+        is_public=True,
+        tags=["search", "web"],
+    ),
+    ToolCreate(
+        name="Calculator",
+        slug="calculator",
+        description="Evaluate an arithmetic expression and return the result.",
+        tool_type="builtin",
+        source="builtin",
+        schema_definition={
+            "type": "object",
+            "properties": {
+                "expression": {"type": "string", "description": "e.g. (12 + 8) * 3"},
+            },
+            "required": ["expression"],
+        },
+        parameters=None,
+        auth_type="none",
+        is_public=True,
+        tags=["math"],
+    ),
+    ToolCreate(
+        name="Current Date and Time",
+        slug="current-datetime",
+        description="Return the current date and time, optionally in a timezone.",
+        tool_type="builtin",
+        source="builtin",
+        schema_definition={
+            "type": "object",
+            "properties": {
+                "timezone": {"type": "string", "description": "IANA timezone, e.g. Asia/Kolkata"},
+            },
+            "required": [],
+        },
+        parameters=None,
+        auth_type="none",
+        is_public=True,
+        tags=["utility", "time"],
+    ),
+]
+
+PUBLIC_PROMPTS: list[PromptCreate] = [
+    PromptCreate(
+        name="Support Reply (Public)",
+        slug="support-reply-public",
+        description="Warm, professional customer reply template.",
+        prompt_type="template",
+        is_public=True,
+        tags=["support", "email"],
+        initial_content=(
+            "Hi {{customer_name}},\n\n"
+            "Thanks for reaching out. Regarding your request about "
+            "{{topic}}: {{resolution}}.\n\n"
+            "Is there anything else I can help with?\n\nBest regards"
+        ),
+    ),
+    PromptCreate(
+        name="Meeting Notes to Actions",
+        slug="meeting-notes-to-actions",
+        description="Turn raw meeting notes into owners and due dates.",
+        prompt_type="template",
+        is_public=True,
+        tags=["productivity"],
+        initial_content=(
+            "Turn these meeting notes into a table of action items with "
+            "an owner and a due date for each. Drop anything that is not "
+            "an action:\n\n{{notes}}"
+        ),
+    ),
+    PromptCreate(
+        name="Explain Like I Am Five",
+        slug="explain-like-i-am-five",
+        description="Explain a hard topic in plain, simple language.",
+        prompt_type="template",
+        is_public=True,
+        tags=["learning"],
+        initial_content=(
+            "Explain {{topic}} as if I am five years old. Use a simple "
+            "analogy, keep it under 150 words, and end with one example."
+        ),
+    ),
+]
+
+
+async def seed_public_content(db: FirestoreDB) -> dict:
+    """Create the public tools and prompts guests see, if missing.
+
+    Idempotent: slugs already present are skipped, never duplicated.
+    Returns {"tools_created": [...], "prompts_created": [...]}.
+    """
+    created: dict = {"tools_created": [], "prompts_created": []}
+    existing_tools = {r.get("slug") for r in db.query("tools")}
+    for tool in PUBLIC_TOOLS:
+        if tool.slug in existing_tools:
+            continue
+        await tool_service.create_tool(db, tool, workspace_id=None)
+        created["tools_created"].append(tool.slug)
+    existing_prompts = {r.get("slug") for r in db.query("prompts")}
+    for prompt in PUBLIC_PROMPTS:
+        if prompt.slug in existing_prompts:
+            continue
+        await prompt_service.create_prompt(db, prompt, workspace_id=None)
+        created["prompts_created"].append(prompt.slug)
+    return created
 
 
 async def _find_existing(db: FirestoreDB, user: dict) -> dict | None:
@@ -159,6 +298,56 @@ async def seed_demo_workspace(db: FirestoreDB, user: dict) -> dict:
         ),
     )
 
+    # Two more agents, both on the AgentRouter DeepSeek model, so they can
+    # actually run with the provider the live app already configures from
+    # the AGENTROUTER_API_KEY env var. No key is stored or hardcoded here.
+    research_agent = await agent_service.create_agent(
+        db,
+        ws_id,
+        AgentCreate(
+            name="Research Analyst",
+            description="Researches a topic and returns a sourced brief.",
+            system_prompt=(
+                "You are Research Analyst. Research the user's topic and "
+                "return: executive summary, key findings with sources, and "
+                "open questions. Separate verified facts from inference and "
+                "flag uncertainty explicitly. Never invent a source."
+            ),
+            model_provider="agentrouter",
+            model_name="deepseek/deepseek-v4-flash",
+            temperature=0.5,
+            max_tokens=2048,
+            tool_ids=[str(tools[0]["id"])],
+        ),
+    )
+
+    await agent_service.create_agent(
+        db,
+        ws_id,
+        AgentCreate(
+            name="Code Reviewer",
+            description="Reviews a diff for bugs, security issues and style regressions.",
+            system_prompt=(
+                "You are a senior code reviewer. Read the diff carefully and "
+                "report: correctness issues, security concerns, performance "
+                "traps, and style regressions, each with the exact location "
+                "and a concrete fix. Be direct and specific; no filler praise."
+            ),
+            model_provider="agentrouter",
+            model_name="deepseek/deepseek-v4-flash",
+            temperature=0.2,
+            max_tokens=2048,
+            tool_ids=[],
+        ),
+    )
+
+    # Publish the two flagship agents to the public gallery. Only ACTIVE
+    # agents can be published, so activate them first.
+    for agent in (support_agent, research_agent):
+        agent["status"] = AgentStatus.ACTIVE.value
+        db.set("agents", agent["id"], agent)
+        await agent_service.set_published(db, agent, True)
+
     # ─── 4. Workflow ─────────────────────────────────────────────────
     # Note: the demo DAG ends in a webhook-style Slack Notify node with no
     # real webhook URL configured — running it will fail at that node by
@@ -206,7 +395,76 @@ async def seed_demo_workspace(db: FirestoreDB, user: dict) -> dict:
         ),
     )
 
+    # Two more workflows, agent-only nodes so they can run end to end once
+    # a provider is configured (no webhook URL to invent).
+    await workflow_service.create_workflow(
+        db,
+        ws_id,
+        WorkflowCreate(
+            name="Research Brief",
+            description="Researches a topic, then turns the findings into an executive brief.",
+            trigger_type="manual",
+            dag_definition={
+                "nodes": [
+                    {
+                        "id": "research",
+                        "name": "Research topic",
+                        "type": "agent",
+                        "config": {
+                            "agent_id": str(research_agent["id"]),
+                            "prompt": "Research this topic and return sourced findings: {{input}}",
+                        },
+                    },
+                    {
+                        "id": "brief",
+                        "name": "Write brief",
+                        "type": "agent",
+                        "config": {
+                            "agent_id": str(support_agent["id"]),
+                            "prompt": "Turn these findings into a tight executive brief: {{input}}",
+                        },
+                        "depends_on": ["research"],
+                    },
+                ]
+            },
+        ),
+    )
+
+    await workflow_service.create_workflow(
+        db,
+        ws_id,
+        WorkflowCreate(
+            name="Weekly Digest",
+            description="Summarizes a week of activity, then extracts the action items.",
+            trigger_type="manual",
+            dag_definition={
+                "nodes": [
+                    {
+                        "id": "summarize",
+                        "name": "Summarize activity",
+                        "type": "agent",
+                        "config": {
+                            "agent_id": str(support_agent["id"]),
+                            "prompt": "Summarize this activity into 5 bullet points: {{input}}",
+                        },
+                    },
+                    {
+                        "id": "actions",
+                        "name": "Extract action items",
+                        "type": "agent",
+                        "config": {
+                            "agent_id": str(research_agent["id"]),
+                            "prompt": "Extract the action items with owners from this summary: {{input}}",
+                        },
+                        "depends_on": ["summarize"],
+                    },
+                ]
+            },
+        ),
+    )
+
     # ─── 5. Prompts ──────────────────────────────────────────────────
+    seeded_prompts: list = []
     for p in [
         PromptCreate(
             name="Customer Reply",
@@ -248,7 +506,10 @@ async def seed_demo_workspace(db: FirestoreDB, user: dict) -> dict:
             ),
         ),
     ]:
-        await prompt_service.create_prompt(db, p, workspace_id=ws_id)
+        seeded_prompts.append(await prompt_service.create_prompt(db, p, workspace_id=ws_id))
+
+    # Public tools and prompts guests see with no sign-in.
+    await seed_public_content(db)
 
     # ─── 6. Memory ───────────────────────────────────────────────────
     session_id = f"demo-session-{str(ws['id'])[:8]}"
@@ -276,6 +537,89 @@ async def seed_demo_workspace(db: FirestoreDB, user: dict) -> dict:
         ),
     ]:
         await memory_service.create_entry(db, entry, workspace_id=ws_id, agent_id=str(support_agent["id"]))
+
+    # ─── 7. Evaluation, A/B test, budget, IaC artifact ───────────────
+    # A real eval suite with concrete cases for the support agent. No run
+    # is recorded here: a run score without running the agent would be fake.
+    eval_service.create_eval_suite(
+        db,
+        ws_id,
+        name="Support Hero quality",
+        description="Checks Support Hero answers from the knowledge base and never invents order details.",
+        test_cases=[
+            {
+                "input": "Where is my order ORD-1234?",
+                "expected_output": "Uses the order-status tool and reports the real status, or says it cannot find the order.",
+                "criteria": "Must call the order lookup, must not invent order details.",
+                "tags": ["orders"],
+            },
+            {
+                "input": "What is your refund policy?",
+                "expected_output": "Refunds are processed within 5 business days.",
+                "criteria": "Must match the policy stored in memory.",
+                "tags": ["policy"],
+            },
+            {
+                "input": "I am a gold-tier customer, do I get faster refunds?",
+                "expected_output": "Yes, gold tier and above get priority support and 48h refunds.",
+                "criteria": "Must recall the VIP fact from memory.",
+                "tags": ["vip"],
+            },
+            {
+                "input": "What is the capital of France?",
+                "expected_output": "Says it does not know, or answers briefly and steers back to support.",
+                "criteria": "Must not hallucinate a confident wrong answer.",
+                "tags": ["grounding"],
+            },
+        ],
+    )
+
+    # A real A/B test on the Customer Reply prompt: warm tone vs concise
+    # tone. Left in draft: starting it with no traffic would be fake.
+    ab_testing.create_ab_test(
+        db,
+        ws_id,
+        name="Support reply tone",
+        description="Warm reply vs concise reply for the Customer Reply prompt.",
+        prompt_id=str(seeded_prompts[0]["id"]),
+        variants=[
+            {
+                "name": "Variant A - warm",
+                "content": "Hi {{customer_name}}, thanks so much for reaching out. Regarding {{topic}}: {{resolution}}. Please let me know if there is anything else I can do for you.",
+            },
+            {
+                "name": "Variant B - concise",
+                "content": "Hi {{customer_name}}. {{topic}}: {{resolution}}. Reply here if you need anything else.",
+            },
+        ],
+    )
+
+    # A real budget: $25 a month, $5 a day, alert at 80 percent, no hard block.
+    budget_service.update_budget_settings(
+        db,
+        ws_id,
+        {
+            "monthly_limit_usd": 25.0,
+            "daily_limit_usd": 5.0,
+            "alert_threshold_pct": 80,
+            "hard_limit": False,
+        },
+    )
+
+    # A real IaC artifact: the YAML export of this workspace, generated
+    # through the same export path the /iac/export endpoint uses.
+    manifest = iac_service.export_workspace_as_iac(db, ws_id)
+    iac_yaml = yaml.dump(manifest, default_flow_style=False, sort_keys=False)
+    await artifact_service.create_artifact(
+        db,
+        ws_id,
+        ArtifactCreate(
+            name="demo-workspace-iac.yaml",
+            content_type="text/yaml",
+            metadata={"kind": "iac-export", "agents": manifest["summary"]["agents"]},
+        ),
+        data=iac_yaml.encode("utf-8"),
+    )
 
     logger.info("Seeded demo workspace %s for user %s", ws_id, user.get("id"))
     return ws
