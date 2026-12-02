@@ -17,7 +17,7 @@ AgentOS Studio is a **bring-your-own-key** control plane for AI agents — the p
 No per-seat pricing. No inference markup. No data leaving your infrastructure.
 
 > ### 🔗 Try it live — no signup required
-> [letsagentos.onrender.com](https://letsagentos.onrender.com) runs the real thing in guest mode. Explore every page, chat with a model, build an agent — nothing is locked behind a login wall.
+> [letsagentos.onrender.com](https://letsagentos.onrender.com) runs the real thing in guest mode: browse every page and the community gallery without an account. Guest mode is browse-only: saving work, creating agents, and chatting with a model need an account. For full use with no account at all, run it locally (see below).
 > [Browse the community agent gallery](https://letsagentos.onrender.com/gallery) and clone a proven agent into your workspace with one click.
 
 ---
@@ -60,7 +60,7 @@ AgentOS Studio turns that pile into one self-hosted control plane: **workspaces 
 
 ## Quick start (local dev)
 
-**Prereqs:** Python 3.11+, Node 20+, and a Firebase project (Firestore + Auth). No SQL database needed — all data lives in Cloud Firestore.
+**Prereqs:** Python 3.11+ and Node 20+. Storage is Cloud Firestore (shared mode) or local SQLite (default in local mode). No PostgreSQL, no migrations. A Firebase project (Firestore + Auth) is only needed for shared mode; local mode runs with no Firebase and no account (see below).
 
 ```bash
 # 1. Backend
@@ -81,6 +81,24 @@ npm run dev                   # → http://localhost:5173
 
 ---
 
+## Run locally with no Firebase / no account
+
+Local mode gives you full use (workspaces, agents, chat, gallery cloning) with no account and no Firebase project. Data lives in a local SQLite file, and signing/encryption keys are generated automatically.
+
+```bash
+# 1. Backend (in a terminal)
+cd backend
+LOCAL_MODE=1 STORAGE_BACKEND=sqlite uvicorn app.main:app --reload --port 8000
+
+# 2. Frontend (in a second terminal)
+cd frontend
+VITE_LOCAL_MODE=1 npm run dev   # → http://localhost:5173
+```
+
+Or copy the `.env.example` files and set `LOCAL_MODE=1` / `STORAGE_BACKEND=sqlite` (backend) and `VITE_LOCAL_MODE=1` (frontend). Local mode signs you in automatically as the local user (`local@agentos.local`, superuser) with a default `local` workspace. For shared, multi-user deployments, leave local mode off and configure Firebase as in [Quick start](#quick-start-local-dev). The two auth modes are compared in [docs/README.md](docs/README.md#auth-modes).
+
+---
+
 ## Deploy on Render (one service, one URL)
 
 The repo ships a [Render Blueprint](render.yaml) **and** a root [Dockerfile](Dockerfile). Either deploys in one click — the backend serves the built frontend, so **everything lives on a single URL**:
@@ -96,7 +114,7 @@ The repo ships a [Render Blueprint](render.yaml) **and** a root [Dockerfile](Doc
 1. Push this repo to GitHub (already at `bunnysayzz/AgentOS`).
 2. In Render: **New + → Blueprint** (recommended) and select the repo — or **New + → Web Service** and let it pick up the root `Dockerfile`.
 3. Set the env vars: `SECRET_KEY`, `ENCRYPTION_KEY`, Firebase credentials, and the `VITE_FIREBASE_*` web config if you want Google Sign-In.
-4. Deploy. **No database migrations** — everything is Cloud Firestore.
+4. Deploy. **No database migrations**: shared mode stores everything in Cloud Firestore (local mode uses SQLite instead).
 
 > **Free-tier note:** Render spins down free web services after ~15 min of inactivity; the first request after idle takes ~30–50 s to wake up.
 
@@ -108,8 +126,23 @@ The repo ships a [Render Blueprint](render.yaml) **and** a root [Dockerfile](Doc
 
 | Variable | Required | Description |
 |---|---|---|
-| `SECRET_KEY` | ✅ | JWT signing secret (`python -c "import secrets; print(secrets.token_urlsafe(32))"`) |
-| `ENCRYPTION_KEY` | ✅ | Secret-encryption key (32+ bytes) |
+| `LOCAL_MODE` | | `1` enables local mode: no Firebase, no account, full use as the local user |
+| `AGENTOS_MODE` | | `local` (same as `LOCAL_MODE=1`), `server`, `demo`, or `shared` (default). Pre-selects the first-run wizard mode and the posture defaults; see [docs/GUEST_MODE.md](docs/GUEST_MODE.md) |
+| `AGENTOS_AUTH_MODE` | | `local` / `first-admin` / `shared` (auto from mode). `sso` is not implemented and fails startup |
+| `AGENTOS_HOST` | | Bind host (default: `127.0.0.1` in local mode, `0.0.0.0` otherwise) |
+| `AGENTOS_PUBLIC_UNAUTHENTICATED_I_UNDERSTAND_THE_RISK` | | `true` allows local mode to bind `0.0.0.0` without auth (explicit opt-in only) |
+| `AGENTOS_SETUP_TOKEN` / `AGENTOS_INIT_PASSWORD` | | Gate for first-run `/setup` (else a token is generated and printed in the startup logs) |
+| `AGENTOS_ADMIN_EMAIL` / `AGENTOS_ADMIN_NAME` | | Headless setup: nominate the admin on first boot, skip the wizard |
+| `AGENTOS_CONFIG_FILE` | | Path to `agentos.yaml` (default: repo-root `agentos.yaml` when present) |
+| `AGENTOS_GUEST_ENABLED` / `AGENTOS_DEMO_ENABLED` / `AGENTOS_REGISTRATION_OPEN` / `AGENTOS_GALLERY_PUBLIC` | | Guest/demo/registration/gallery toggles (also in `agentos.yaml` and Admin Settings) |
+| `AGENTOS_DEFAULT_PROVIDER` / `AGENTOS_DEFAULT_MODEL` | | Default provider/model for new agents |
+| `AGENTOS_DEMO_BUDGET_MONTHLY_USD` / `AGENTOS_DEMO_BUDGET_DAILY_USD` | | Demo workspace budget caps (USD; default 25 / 5) |
+| `AGENTOS_GUEST_CHAT_PER_MINUTE` / `AGENTOS_GUEST_CHAT_PER_HOUR` | | Per-visitor demo-chat caps (default 5 / 20) |
+| `AGENTOS_ENABLE_PERSISTENT_CONFIG` | | `false` makes env vars authoritative; Admin UI edits are NOT saved |
+| `AGENTOS_RESET_SETTINGS_ON_START` | | `true` wipes stored deployment settings once at boot (lock-out recovery) |
+| `STORAGE_BACKEND` | | `sqlite` (default in local mode) or `firestore` (shared mode) |
+| `SECRET_KEY` | ✅ | JWT signing secret (`python -c "import secrets; print(secrets.token_urlsafe(32))"`) (generated automatically in local mode) |
+| `ENCRYPTION_KEY` | ✅ | Secret-encryption key (32+ bytes) (generated automatically in local mode) |
 | `CORS_ORIGINS` | | JSON list of allowed frontend origins |
 | `FIREBASE_PROJECT_ID` | | Firebase project |
 | `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY` | | Firebase service account (production Firestore access) |
@@ -121,6 +154,7 @@ The repo ships a [Render Blueprint](render.yaml) **and** a root [Dockerfile](Doc
 | Variable | Required | Description |
 |---|---|---|
 | `VITE_API_URL` | ✅ | Backend base URL (`http://localhost:8000/api/v1` dev, `/api/v1` prod) |
+| `VITE_LOCAL_MODE` | | `1` enables local mode in the frontend: no sign-in, local user |
 | `VITE_FIREBASE_API_KEY` | ⬜ | Firebase web API key — **optional**, only for Google Sign-In |
 | `VITE_FIREBASE_AUTH_DOMAIN` | ⬜ | e.g. `your-project.firebaseapp.com` |
 | `VITE_FIREBASE_PROJECT_ID` | ⬜ | Firebase project ID |
@@ -128,7 +162,7 @@ The repo ships a [Render Blueprint](render.yaml) **and** a root [Dockerfile](Doc
 | `VITE_FIREBASE_MESSAGING_SENDER_ID` | ⬜ | Firebase sender ID |
 | `VITE_FIREBASE_APP_ID` | ⬜ | Firebase web app ID |
 
-> Firebase is **optional**: email/password auth and the full agent engine work with zero Firebase config beyond Firestore itself. Google Sign-In activates only when the `VITE_FIREBASE_*` vars are present.
+> Firebase is **optional**: email/password auth and the full agent engine work with zero Firebase config beyond Firestore itself. Google Sign-In activates only when the `VITE_FIREBASE_*` vars are present. In local mode Firebase is not needed at all.
 
 ---
 
@@ -153,7 +187,7 @@ Backend tests run against an in-memory fake Firestore — they never touch your 
 
 ## Tech stack (for contributors)
 
-- **Backend:** Python 3.12 · FastAPI · Firebase Auth · Cloud Firestore (no SQL)
+- **Backend:** Python 3.12 · FastAPI · Firebase Auth (shared mode) · Cloud Firestore or local SQLite (no PostgreSQL)
 - **Frontend:** React 18 · TypeScript · Vite · Tailwind CSS · Zustand · TanStack Query
 - **Infra:** Docker · Render Blueprint · GitHub Actions CI
 - **Observability:** Sentry (optional, env-gated) · privacy-friendly analytics (optional)
@@ -176,7 +210,8 @@ AgentOS/
 ## Roadmap
 
 - [x] Agents, workflows, memory, tools, prompts, secrets, artifacts, MCP gateway, tracing, telemetry
-- [x] Guest mode (no login wall) + community agent gallery
+- [x] Guest mode (browse-only) + community agent gallery
+- [x] Local mode: full use with no account and no Firebase (SQLite storage)
 - [x] GDPR: account data export & deletion
 - [x] Agent evals & regression testing (trace-level scoring)
 - [x] Shared agent templates (one-click creation) & provider presets

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Workspaces from './Workspaces'
+import { useAuthStore } from '@/stores/authStore'
 
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -25,6 +26,12 @@ function renderList() {
 
 describe('Workspaces — role chip', () => {
   beforeEach(() => {
+    // These tests simulate a signed-in user (the list/create flow is
+    // auth-only); guests see the single demo-workspace card instead.
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true,
+      user: { id: 'u1', email: 'a@b.com', username: 'a', fullName: 'A' },
+    })
     queryClient.clear()
     vi.clearAllMocks()
   })

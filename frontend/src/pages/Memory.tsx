@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { LayersIcon, MessageSquareIcon, SearchIcon, Trash2Icon } from '@/components/Icons'
 import api from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { useIsGuest } from '@/utils/guest'
 import WorkspaceSelector from '@/components/WorkspaceSelector'
 import WorkspaceRequired from '@/components/WorkspaceRequired'
 import { confirm } from '@/components/ConfirmDialog'
@@ -20,6 +21,7 @@ export default function Memory() {
   const storeWsId = useWorkspaceStore((s) => s.selectedWorkspaceId)
   const wsId = paramWsId || storeWsId
   const [sessionId, setSessionId] = useState('')
+  const isGuest = useIsGuest()
   const [searchQuery, setSearchQuery] = useState('')
   const [searchTerm, setSearchTerm] = useState('')
   const [newEntry, setNewEntry] = useState('')
@@ -144,15 +146,17 @@ export default function Memory() {
           )}
           {sessionId && (
             <>
+              {!isGuest && (
               <button onClick={() => consolidate()} disabled={consolidating} className="btn-secondary flex items-center gap-1 text-xs">
                 {consolidating ? <div className="w-3 h-3 border-2 border-surface-400/30 border-t-surface-400 rounded-full animate-spin" /> : <LayersIcon size={14} />}
                 Compress
               </button>
-              <button onClick={() => confirm.danger('Clear Session?','This will permanently delete all memory entries for this session.',async () => clearSession())} className="btn-secondary flex items-center gap-1 text-red-400 hover:text-red-300"><Trash2Icon size={14} />Clear</button>
+              )}
+              {!isGuest && <button onClick={() => confirm.danger('Clear Session?','This will permanently delete all memory entries for this session.',async () => clearSession())} className="btn-secondary flex items-center gap-1 text-red-400 hover:text-red-300"><Trash2Icon size={14} />Clear</button>}
             </>
           )}
         </div>
-        {sessionId && (
+        {sessionId && !isGuest && (
           <div className="flex gap-2 mb-4">
             <input type="text" placeholder="Type a message to add to memory..." value={newEntry} onChange={(e) => setNewEntry(e.target.value)} className="input-field flex-1"
               onKeyDown={(e) => { if (e.key === 'Enter' && newEntry.trim() && sessionId) createEntry(newEntry.trim()) }} />
@@ -176,6 +180,7 @@ export default function Memory() {
                   {importanceOf(e) > 0 && <span className="text-[10px] text-amber-400">★ {importanceOf(e).toFixed(1)}</span>}
                 </div>
                 <p className="text-sm text-surface-300 whitespace-pre-wrap">{e.content}</p>
+                {!isGuest && (
                 <button
                   onClick={() => confirm.danger('Delete Entry?', 'This memory entry will be permanently removed.', async () => deleteEntry(e.id))}
                   className="absolute top-2.5 right-2 p-1.5 rounded-lg text-surface-600 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-red-400 hover:bg-red-500/10 transition-all"
@@ -184,6 +189,7 @@ export default function Memory() {
                 >
                   <Trash2Icon size={13} />
                 </button>
+                )}
               </div>
             ))}
           </div>

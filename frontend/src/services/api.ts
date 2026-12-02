@@ -1,6 +1,7 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios'
 import { useAuthStore } from '@/stores/authStore'
 import { firebaseAuth, firebaseSignOut, getCurrentIdToken } from '@/services/firebase'
+import { isLocalMode } from '@/utils/localMode'
 
 const API_BASE = import.meta.env.VITE_API_URL
 if (!API_BASE) throw new Error('[api] Missing env var: VITE_API_URL')
@@ -36,6 +37,10 @@ function processPendingRequests(token: string | null, error?: unknown) {
 let logoutTimer: ReturnType<typeof setTimeout> | null = null
 
 function debouncedLogout() {
+  // Local mode: there is no session to log out of — never clear auth or
+  // navigate away. (The local user is constant; see stores/authStore.ts.)
+  if (isLocalMode()) return
+
   if (logoutTimer) return // already scheduled
   logoutTimer = setTimeout(async () => {
     logoutTimer = null
@@ -56,6 +61,10 @@ function debouncedLogout() {
  * Exported so tests can invoke it without a live axios instance.
  */
 export function requestInterceptor(config: InternalAxiosRequestConfig): InternalAxiosRequestConfig {
+  // Local mode: the backend issues no token for the local user, so no
+  // Bearer header is ever attached — requests go out as plain axios.
+  if (isLocalMode()) return config
+
   const token = useAuthStore.getState().accessToken
   if (token && config.headers) {
     config.headers.Authorization = `Bearer ${token}`
@@ -76,6 +85,12 @@ export async function responseErrorInterceptor(error: AxiosError) {
   const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean }
 
   if (error.response?.status !== 401) {
+    return Promise.reject(error)
+  }
+
+  // Local mode: no Firebase token exists to refresh and no session to log
+  // out of — pass 401s straight through like the guest case below.
+  if (isLocalMode()) {
     return Promise.reject(error)
   }
 

@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.api.deps import get_current_active_user
-from app.api.workspaces import get_workspace_or_404, require_workspace_role
+from app.api.workspaces import get_workspace_for_guest_read, get_workspace_or_404, require_workspace_role
 from app.schemas.workflow import (
     WorkflowCreate, WorkflowUpdate, WorkflowResponse,
     WorkflowExecutionResponse,
@@ -29,7 +29,7 @@ router = APIRouter(
 
 async def get_workflow_or_404(
     workflow_id: UUID,
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
     db: FirestoreDB = Depends(get_db),
 ) -> Workflow:
     wf = await workflow_service.get_workflow_by_id(db, workflow_id)
@@ -44,7 +44,7 @@ async def get_workflow_or_404(
 @router.get("", response_model=list[WorkflowResponse])
 @router.get("/", response_model=list[WorkflowResponse])
 async def list_workflows(
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: FirestoreDB = Depends(get_db),
