@@ -1,0 +1,316 @@
+"""Guest role + demo workspace + guest chat + setup flow tests.
+
+Covers the P0 guest contract end to end on the fake Firestore:
+- GET /demo/workspace is public, auto-seeds, and idempotent.
+- Guests read the demo workspace (agents list) but get 403 on any other
+  workspace, 401 on mutations and on secrets.
+- Guests get demo stats from /dashboard/stats.
+- POST /demo/chat answers 503 with no demo provider key, 200 with a
+  mocked provider, and 429 over the per-IP cap.
+- Guest/demo/gallery/registration toggles gate the right surfaces.
+- First-run setup: token-gated, nominate-then-promote on sign-in, and the
+  Admin Settings API (source badges, locked keys, export).
+"""
+
+import os
+
+import pytest
+from httpx import AsyncClient
+
+from app.core.config import settings
+from app.services import mcp_service
+
+
+@pytest.fixture(autouse=True)
+def _reset_guest_chat_buckets():
+    """Demo-chat rate limits are module-global; reset per test so tests
+    never consume each other's 5/minute budget. The YAML config cache is
+    too: a stale file must never leak into the guest tests."""
+    from app.api import demo as demo_module
+    from app.core import deployment
+
+    demo_module._chat_hits.clear()
+    deployment.reset_config_file_cache()
+    yield
+    demo_module._chat_hits.clear()
+    deployment.reset_config_file_cache()
+
+
+async def _demo_workspace(client: AsyncClient) -> dict:
+    resp = await client.get("/api/v1/demo/workspace")
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+async def _own_workspace_id(client: AsyncClient, auth_headers: dict) -> str:
+    resp = await client.post("/api/v1/demo/seed", headers=auth_headers)
+    assert resp.status_code == 201, resp.text
+    return resp.json()["id"]
+
+
+async def test_demo_workspace_public_and_idempotent(client: AsyncClient):
+    first = await _demo_workspace(client)
+    assert first["counts"]["agents"] == 4
+    assert len(first["published_agents"]) >= 2
+    assert first["is_demo"] is True
+
+    second = await _demo_workspace(client)
+    assert second["id"] == first["id"]
+    assert second["counts"]["agents"] == 4
+
+
+async def test_guest_reads_demo_agents_but_not_other_workspaces(client: AsyncClient, auth_headers: dict):
+    demo = await _demo_workspace(client)
+    demo_id = demo["id"]
+
+    agents = await client.get(f"/api/v1/workspaces/{demo_id}/agents")
+    assert agents.status_code == 200, agents.text
+    assert len(agents.json()) == 4
+
+    own_id = await _own_workspace_id(client, auth_headers)
+    other = await client.get(f"/api/v1/workspaces/{own_id}/agents")
+    assert other.status_code == 403, other.text
+
+
+async def test_guest_mutations_and_secrets_are_denied(client: AsyncClient):
+    demo = await _demo_workspace(client)
+    demo_id = demo["id"]
+
+    create = await client.post(
+        f"/api/v1/workspaces/{demo_id}/agents",
+        json={"name": "Sneaky", "system_prompt": "x", "model_name": "gpt-4o-mini"},
+    )
+    assert create.status_code in (401, 403), create.text
+
+    secrets = await client.get(f"/api/v1/workspaces/{demo_id}/secrets")
+    assert secrets.status_code == 401, secrets.text
+
+
+async def test_guest_dashboard_stats(client: AsyncClient):
+    demo = await _demo_workspace(client)
+    resp = await client.get("/api/v1/dashboard/stats")
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["is_guest"] is True
+    assert data["workspace_count"] == 1
+    assert data["workspaces"][0]["id"] == demo["id"]
+    assert data["workspace"]["agent_count"] == 4
+
+
+async def test_demo_chat_no_provider_503(client: AsyncClient):
+    demo = await _demo_workspace(client)
+    agent_id = demo["published_agents"][0]["id"]
+    resp = await client.post(
+        "/api/v1/demo/chat",
+        json={"agent_id": agent_id, "messages": [{"role": "user", "content": "Hello"}]},
+    )
+    assert resp.status_code == 503, resp.text
+    assert "not configured" in resp.json()["detail"].lower()
+
+
+async def _configure_provider_for_agent(client: AsyncClient, auth_headers: dict, agent: dict, monkeypatch) -> None:
+    provider = agent["model_provider"]
+    resp = await client.put(
+        f"/api/v1/mcp/providers/{provider}",
+        json={"provider": provider, "api_key": "<redacted>", "default_model": agent["model_name"]},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200, resp.text
+
+    async def _fake(api_key, messages, model, temperature, max_tokens, base_url=None):
+        return {
+            "choices": [{"message": {"role": "assistant", "content": "Mock LLM response"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+        }
+
+    monkeypatch.setattr(mcp_service, "_call_openai_compatible", _fake)
+
+
+async def test_demo_chat_with_mocked_provider_200(client: AsyncClient, auth_headers: dict, monkeypatch):
+    demo = await _demo_workspace(client)
+    agent = demo["published_agents"][0]
+    await _configure_provider_for_agent(client, auth_headers, agent, monkeypatch)
+
+    resp = await client.post(
+        "/api/v1/demo/chat",
+        json={"agent_id": agent["id"], "messages": [{"role": "user", "content": "Hello"}]},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["choices"][0]["message"]["content"] == "Mock LLM response"
+
+
+async def test_demo_chat_rate_limit_429(client: AsyncClient, auth_headers: dict, monkeypatch):
+    demo = await _demo_workspace(client)
+    agent = demo["published_agents"][0]
+    await _configure_provider_for_agent(client, auth_headers, agent, monkeypatch)
+
+    body = {"agent_id": agent["id"], "messages": [{"role": "user", "content": "Hi"}]}
+    statuses = []
+    for _ in range(6):
+        resp = await client.post("/api/v1/demo/chat", json=body)
+        statuses.append(resp.status_code)
+    assert statuses[:5] == [200] * 5, statuses
+    assert statuses[5] == 429, statuses
+
+
+async def test_guest_mode_off_blocks_guest_reads(client: AsyncClient, monkeypatch):
+    demo = await _demo_workspace(client)
+    monkeypatch.setattr(settings, "AGENTOS_GUEST_ENABLED", False)
+
+    agents = await client.get(f"/api/v1/workspaces/{demo['id']}/agents")
+    assert agents.status_code == 401, agents.text
+
+    stats = await client.get("/api/v1/dashboard/stats")
+    assert stats.status_code == 401, stats.text
+
+    # The demo workspace itself is demo-mode content, gated by demo_enabled,
+    # not guest_enabled — it stays public while demo mode is on.
+    again = await client.get("/api/v1/demo/workspace")
+    assert again.status_code == 200, again.text
+
+
+async def test_demo_mode_off_blocks_demo_surfaces(client: AsyncClient, monkeypatch):
+    demo = await _demo_workspace(client)
+    monkeypatch.setattr(settings, "AGENTOS_DEMO_ENABLED", False)
+
+    resp = await client.get("/api/v1/demo/workspace")
+    assert resp.status_code == 403, resp.text
+
+    chat = await client.post(
+        "/api/v1/demo/chat",
+        json={"agent_id": demo["published_agents"][0]["id"], "messages": [{"role": "user", "content": "Hi"}]},
+    )
+    assert chat.status_code == 403, chat.text
+
+
+async def test_gallery_private_blocks_guests(client: AsyncClient, auth_headers: dict, monkeypatch):
+    await _demo_workspace(client)
+    monkeypatch.setattr(settings, "AGENTOS_GALLERY_PUBLIC", False)
+
+    public = await client.get("/api/v1/gallery")
+    assert public.status_code == 401, public.text
+
+    authed = await client.get("/api/v1/gallery", headers=auth_headers)
+    assert authed.status_code == 200, authed.text
+
+
+async def test_registration_closed_blocks_new_users_only(client: AsyncClient, auth_headers: dict, monkeypatch):
+    # The fixture user already exists; closing registration must not lock them out.
+    monkeypatch.setattr(settings, "AGENTOS_REGISTRATION_OPEN", False)
+
+    existing = await client.get("/api/v1/auth/me", headers=auth_headers)
+    assert existing.status_code == 200, existing.text
+
+    new_token = "Bearer firebase.newperson@example.com"
+    resp = await client.get("/api/v1/auth/me", headers={"Authorization": new_token})
+    assert resp.status_code == 401, resp.text
+    assert "Registration is closed" in resp.json()["detail"]
+
+
+async def test_setup_flow_token_gate_and_nominate_then_promote(client: AsyncClient, monkeypatch):
+    monkeypatch.setenv("AGENTOS_SETUP_TOKEN", "setup-test-token")
+
+    status = await client.get("/api/v1/admin/setup/status")
+    assert status.status_code == 200
+    assert status.json()["setup_available"] is True
+
+    # No token, wrong token: locked.
+    no_token = await client.post("/api/v1/admin/setup", json={"admin_email": "admin@example.com"})
+    assert no_token.status_code == 403, no_token.text
+    wrong = await client.post(
+        "/api/v1/admin/setup",
+        json={"admin_email": "admin@example.com", "setup_token": "nope"},
+    )
+    assert wrong.status_code == 403, wrong.text
+
+    # Right token + mode choice: setup completes, admin nominated.
+    done = await client.post(
+        "/api/v1/admin/setup",
+        json={
+            "admin_email": "admin@example.com",
+            "admin_name": "Admin",
+            "mode": "server",
+            "setup_token": "setup-test-token",
+            "settings": {"registration_open": False, "guest_enabled": True},
+        },
+    )
+    assert done.status_code == 201, done.text
+    assert done.json()["claimed"] is False
+    assert done.json()["mode"] == "server"
+
+    # Setup is once-per-install now.
+    again = await client.post(
+        "/api/v1/admin/setup",
+        json={"admin_email": "admin@example.com", "setup_token": "setup-test-token"},
+    )
+    assert again.status_code == 403, again.text
+
+    # The nominated admin is promoted to superuser on first sign-in, even
+    # though registration is closed (the admin is always exempt).
+    me = await client.get(
+        "/api/v1/auth/me", headers={"Authorization": "Bearer firebase.admin@example.com"}
+    )
+    assert me.status_code == 200, me.text
+    assert me.json()["is_superuser"] is True
+
+    # ...and a non-admin new user is still refused (registration closed).
+    stranger = await client.get(
+        "/api/v1/auth/me", headers={"Authorization": "Bearer firebase.stranger@example.com"}
+    )
+    assert stranger.status_code == 401, stranger.text
+
+
+async def test_admin_settings_api(client: AsyncClient, monkeypatch):
+    monkeypatch.setenv("AGENTOS_SETUP_TOKEN", "setup-test-token")
+    setup = await client.post(
+        "/api/v1/admin/setup",
+        json={"admin_email": "admin@example.com", "setup_token": "setup-test-token"},
+    )
+    assert setup.status_code == 201, setup.text
+    admin_headers = {"Authorization": "Bearer firebase.admin@example.com"}
+    me = await client.get("/api/v1/auth/me", headers=admin_headers)
+    assert me.json()["is_superuser"] is True
+
+    got = await client.get("/api/v1/admin/settings", headers=admin_headers)
+    assert got.status_code == 200, got.text
+    data = got.json()
+    assert data["settings"]["guest_enabled"]["value"] is True
+    assert data["settings"]["guest_enabled"]["source"] in ("default", "saved")
+
+    # Non-admins cannot read or write deployment settings.
+    user_headers = {"Authorization": "Bearer firebase.regular@example.com"}
+    await client.get("/api/v1/auth/me", headers=user_headers)
+    denied = await client.get("/api/v1/admin/settings", headers=user_headers)
+    assert denied.status_code == 403, denied.text
+
+    # Save a toggle: it applies immediately (guest reads now 401).
+    saved = await client.patch(
+        "/api/v1/admin/settings", json={"guest_enabled": False}, headers=admin_headers
+    )
+    assert saved.status_code == 200, saved.text
+    demo = await _demo_workspace(client)
+    agents = await client.get(f"/api/v1/workspaces/{demo['id']}/agents")
+    assert agents.status_code == 401, agents.text
+
+    # Env-locked keys are refused with a 400 naming them.
+    monkeypatch.setattr(settings, "AGENTOS_GUEST_ENABLED", True)
+    locked = await client.patch(
+        "/api/v1/admin/settings", json={"guest_enabled": True}, headers=admin_headers
+    )
+    assert locked.status_code == 400, locked.text
+    assert "guest_enabled" in locked.json()["detail"]
+
+    # Export is the effective config, secrets redacted by construction.
+    exported = await client.get("/api/v1/admin/settings/export", headers=admin_headers)
+    assert exported.status_code == 200, exported.text
+    assert exported.json()["settings"]["guest_enabled"]["value"] is True
+    assert "redacted" in exported.json()["secrets"]
+
+
+async def test_mcp_chat_requires_auth_now(client: AsyncClient):
+    """The open relay is closed: unauthenticated /mcp/chat/completions 401s."""
+    resp = await client.post(
+        "/api/v1/mcp/chat/completions",
+        json={"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "Hi"}]},
+    )
+    assert resp.status_code == 401, resp.text

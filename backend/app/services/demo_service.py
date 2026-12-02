@@ -33,6 +33,170 @@ logger = logging.getLogger(__name__)
 
 DEMO_SLUG = "demo-workspace"
 
+# ─── Public demo workspace (guests, no sign-in) ───────────────────────
+# One canonical demo workspace owned by a synthetic owner, flagged
+# ``is_demo``. Guests read it through the guest role; nobody owns it as a
+# personal workspace, so no real user's data ever lives in it. Slugs are
+# globally unique, so a signed-in user's own "demo-workspace" (different
+# owner) can force the public one onto a suffixed slug — lookup is by the
+# ``is_demo`` flag, never by slug alone.
+DEMO_OWNER_ID = "demo-owner"
+DEMO_OWNER: dict = {
+    "id": DEMO_OWNER_ID,
+    "email": "",
+    "username": "demo",
+    "full_name": "Demo",
+    "is_active": True,
+    "is_superuser": False,
+    "is_verified": True,
+}
+
+# Guards concurrent first-seed calls in one process: without it two guest
+# hits at once could each seed a demo workspace.
+_demo_seed_lock = None
+
+
+def _get_demo_seed_lock():
+    global _demo_seed_lock
+    if _demo_seed_lock is None:
+        import asyncio
+
+        _demo_seed_lock = asyncio.Lock()
+    return _demo_seed_lock
+
+
+async def get_demo_workspace(db: FirestoreDB) -> dict | None:
+    """Return the public demo workspace, if one is seeded.
+
+    Found by the ``is_demo`` flag (a suffixed slug is still the demo
+    workspace); falls back to slug + demo owner for rows seeded before the
+    flag existed.
+    """
+    for row in db.query("workspaces", "is_demo", True):
+        if not row.get("deleted_at"):
+            return row
+    for row in db.query("workspaces", "slug", DEMO_SLUG):
+        if (
+            str(row.get("owner_id") or "") == DEMO_OWNER_ID
+            and not row.get("deleted_at")
+        ):
+            return row
+    return None
+
+
+async def seed_public_demo_workspace(db: FirestoreDB) -> dict:
+    """Create (or return) the public demo workspace guests read.
+
+    Idempotent: an existing demo workspace is returned, never duplicated.
+    The workspace is flagged ``is_demo`` so guest reads can find it even
+    when its slug was suffixed. Content is the same real seed as a
+    signed-in user's demo workspace (4 agents, 2 published, 3 workflows,
+    prompts, tools, memory, eval suite, A/B draft, budget, IaC artifact).
+    """
+    existing = await get_demo_workspace(db)
+    if existing is not None:
+        if not existing.get("is_demo"):
+            existing["is_demo"] = True
+            db.set("workspaces", existing["id"], dict(existing))
+        return existing
+    ws = await seed_demo_workspace(db, DEMO_OWNER)
+    ws["is_demo"] = True
+    db.set("workspaces", ws["id"], dict(ws))
+    logger.info("Seeded public demo workspace %s", ws["id"])
+    return ws
+
+
+async def ensure_demo_workspace(db: FirestoreDB) -> dict:
+    """Return the demo workspace, seeding it on first use (locked)."""
+    existing = await get_demo_workspace(db)
+    if existing is not None:
+        return existing
+    async with _get_demo_seed_lock():
+        return await seed_public_demo_workspace(db)
+
+
+async def demo_workspace_summary(db: FirestoreDB) -> dict | None:
+    """Public summary of the demo workspace (counts + published agents).
+
+    Returns None when no demo workspace is seeded yet. Never includes
+    secrets, keys or budget settings — guests must not see those.
+    """
+    ws = await get_demo_workspace(db)
+    if ws is None:
+        return None
+    ws_id = str(ws["id"])
+    agents = db.query("agents", "workspace_id", ws_id)
+    published = [
+        {
+            "id": str(a["id"]),
+            "name": a.get("name"),
+            "description": a.get("description"),
+            "model_provider": a.get("model_provider"),
+            "model_name": a.get("model_name"),
+        }
+        for a in agents
+        if a.get("published") and a.get("status") == AgentStatus.ACTIVE.value
+    ]
+    return {
+        "id": ws_id,
+        "name": ws.get("name"),
+        "slug": ws.get("slug"),
+        "description": ws.get("description"),
+        "is_demo": True,
+        "counts": {
+            "agents": len(agents),
+            "workflows": len(db.query("workflows", "workspace_id", ws_id)),
+            "prompts": len(db.query("prompts", "workspace_id", ws_id)),
+            "tools": len(db.query("tools", "workspace_id", ws_id)),
+            "memory_entries": len(db.query("memory_entries", "workspace_id", ws_id)),
+            "artifacts": len(db.query("artifacts", "workspace_id", ws_id)),
+        },
+        "published_agents": published,
+    }
+
+
+async def reset_demo_workspace(db: FirestoreDB) -> dict:
+    """Delete the public demo workspace and re-seed it from scratch.
+
+    Removes the workspace doc, its membership rows and every doc the
+    seeder owns in that workspace (agents, workflows, prompts, tools,
+    memory, artifacts, eval suites/runs/results, A/B tests/variants/
+    results), then re-seeds. Budget settings live on the workspace doc,
+    so they go with it. Public tools/prompts (workspace_id None) are
+    shared content and are left alone. The demo workspace is read-only
+    for guests and unlisted for everyone else, so in practice this only
+    repairs operator drift — but the hourly reset job calls it, so the
+    banner's "data resets hourly" is literally true.
+    """
+    ws = await get_demo_workspace(db)
+    if ws is not None:
+        ws_id = str(ws["id"])
+        for coll in (
+            "agents",
+            "agent_executions",
+            "workflows",
+            "workflow_executions",
+            "prompts",
+            "prompt_versions",
+            "tools",
+            "tool_executions",
+            "memory_entries",
+            "artifacts",
+            "eval_suites",
+            "eval_runs",
+            "eval_results",
+            "ab_tests",
+            "ab_variants",
+            "ab_results",
+        ):
+            for row in db.query(coll, "workspace_id", ws_id):
+                db.delete(coll, str(row["id"]))
+        for row in db.query("workspace_members", "workspace_id", ws_id):
+            db.delete("workspace_members", str(row["id"]))
+        db.delete("workspaces", ws_id)
+        logger.info("Reset public demo workspace %s", ws_id)
+    return await seed_public_demo_workspace(db)
+
 # ─── Public content (guests, no sign-in) ─────────────────────────────
 # Real public tools and prompts, created through the normal services so
 # every row carries a UUID id, source, version and timestamps, and
@@ -194,11 +358,17 @@ async def seed_demo_workspace(db: FirestoreDB, user: dict) -> dict:
     ws_id = str(ws["id"])
 
     # ─── 2. Tools ────────────────────────────────────────────────────
+    # Tool slugs are GLOBAL (tool_service enforces uniqueness across all
+    # workspaces), so each seeded workspace gets its own suffix: without
+    # it, the second "Load demo workspace" (a guest-seeded public demo
+    # workspace, then a signed-in user's own demo) 500s on
+    # ToolSlugTakenError. Names stay human-readable; only slugs are scoped.
+    slug_suffix = ws_id[:8]
     tools = []
     for t in [
         ToolCreate(
             name="Search Knowledge Base",
-            slug="search-knowledge-base",
+            slug=f"search-knowledge-base-{slug_suffix}",
             description="Semantic search across the product knowledge base.",
             tool_type="custom",
             source="builtin",
@@ -216,7 +386,7 @@ async def seed_demo_workspace(db: FirestoreDB, user: dict) -> dict:
         ),
         ToolCreate(
             name="Get Order Status",
-            slug="get-order-status",
+            slug=f"get-order-status-{slug_suffix}",
             description="Look up a customer order by order ID.",
             tool_type="custom",
             source="builtin",
@@ -234,7 +404,7 @@ async def seed_demo_workspace(db: FirestoreDB, user: dict) -> dict:
         ),
         ToolCreate(
             name="Slack Notify",
-            slug="slack-notify",
+            slug=f"slack-notify-{slug_suffix}",
             description="Send a message to a Slack channel (webhook).",
             tool_type="webhook",
             source="builtin",
@@ -594,13 +764,18 @@ async def seed_demo_workspace(db: FirestoreDB, user: dict) -> dict:
         ],
     )
 
-    # A real budget: $25 a month, $5 a day, alert at 80 percent, no hard block.
+    # A real budget: monthly/daily caps from the deployment settings
+    # (AGENTOS_DEMO_BUDGET_MONTHLY_USD / DAILY, config file or Admin UI;
+    # $25 a month, $5 a day by default), alert at 80 percent, no hard block.
+    from app.core import deployment
+
+    _budget_values = deployment.effective_values(db)
     budget_service.update_budget_settings(
         db,
         ws_id,
         {
-            "monthly_limit_usd": 25.0,
-            "daily_limit_usd": 5.0,
+            "monthly_limit_usd": float(_budget_values.get("demo_budget_monthly_usd") or 25.0),
+            "daily_limit_usd": float(_budget_values.get("demo_budget_daily_usd") or 5.0),
             "alert_threshold_pct": 80,
             "hard_limit": False,
         },

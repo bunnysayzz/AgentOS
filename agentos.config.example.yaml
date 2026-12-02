@@ -1,0 +1,37 @@
+# AgentOS deployment config — example file.
+#
+# Copy to `agentos.yaml` (repo root) or set AGENTOS_CONFIG_FILE to its path.
+# This file holds NON-SECRET structural defaults only: never put keys or
+# passwords here. Secrets and infrastructure stay in env vars (.env).
+#
+# Precedence, highest first:
+#   explicit env var > Admin UI (DB, instance_settings) > this file > built-in default
+# An env var that is SET wins; an unset env var never overrides a value here
+# or in the Admin UI. Env/file-locked keys show as read-only in Admin Settings.
+#
+# Restart required after editing this file (most keys are read at boot).
+# Everything the Admin UI can change after install lives in the DB instead.
+
+# Guest access: visitors browse the demo workspace without an account.
+# guest_enabled: true
+
+# Demo mode: seed the demo workspace; guests can chat with demo agents.
+# demo_enabled: true
+
+# Registration: false means only the operator / invites create accounts.
+# registration_open: false
+
+# Gallery: true means published agents are visible without signing in.
+# gallery_public: true
+
+# Provider defaults for new agents (keys are NOT here — env or Providers page).
+# default_provider: agentrouter
+# default_model: deepseek-v4-flash
+
+# Demo workspace budget caps (USD).
+# demo_budget_monthly_usd: 25.0
+# demo_budget_daily_usd: 5.0
+
+# Guest chat caps (per visitor, per window) for the demo provider key.
+# guest_chat_per_minute: 5
+# guest_chat_per_hour: 20

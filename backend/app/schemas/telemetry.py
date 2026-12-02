@@ -38,7 +38,8 @@ class TelemetryEventResponse(BaseModel):
 class AuditLogResponse(BaseModel):
     id: UUID
     workspace_id: UUID | None
-    user_id: UUID | None
+    # Plain str, not UUID: local mode audit rows carry user_id "local-user".
+    user_id: str | None
     action: AuditAction
     resource_type: str
     resource_id: str | None

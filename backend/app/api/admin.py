@@ -1,0 +1,324 @@
+"""Admin + first-run setup API — deployment configuration.
+
+The operator picks the deployment posture in env vars, the YAML config
+file, or here (Admin UI / first-run setup). This router exposes:
+
+- ``GET /admin/setup/status`` (public): whether first-run setup is
+  required/available, plus the public flags the login/register pages
+  need (registration open, guest/demo on, gallery public).
+- ``POST /admin/setup`` (public while setup is incomplete, setup-token
+  gated): choose the mode, nominate the admin email, pick the toggles.
+  Firebase owns the account, so without an ID token the setup only
+  nominates: the admin is promoted to superuser on first sign-in of
+  that email. With a Firebase ID token for that email, admin is claimed
+  immediately.
+- ``GET /admin/settings`` (superuser): every setting with its value and
+  source (env / file / saved / default) and whether it is locked, plus
+  the mode, setup state and recent audit entries.
+- ``PATCH /admin/settings`` (superuser): save admin-chosen settings.
+  Keys locked by env or config file are refused with a 400 naming them.
+- ``GET /admin/settings/export`` (superuser): the effective config with
+  secrets redacted, for debugging "my env change did nothing".
+"""
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from pydantic import BaseModel, Field
+
+from app.core.config import settings
+from app.core.database import get_db
+from app.core import deployment, setup_token
+from app.api.deps import require_superuser
+from app.core.firebase import verify_firebase_token
+from app.services import auth_service
+
+router = APIRouter(prefix="/admin", tags=["Admin"])
+
+ADMIN_AUDIT = "admin_audit"
+
+
+def _any_superuser(db) -> bool:
+    """True when at least one superuser doc exists (setup is done)."""
+    try:
+        rows = db.query(auth_service.USERS)
+    except Exception:
+        return False
+    return any(bool(r.get("is_superuser")) for r in rows)
+
+
+def _audit(db, action: str, actor: str, detail: dict) -> None:
+    """Best-effort audit entry for an admin action (never breaks the call)."""
+    try:
+        from app.core.db import now_iso, stamp
+
+        db.add(ADMIN_AUDIT, stamp({
+            "action": action,
+            "actor": actor,
+            "detail": detail,
+        }))
+    except Exception:
+        pass
+
+
+class SetupSettings(BaseModel):
+    guest_enabled: bool | None = None
+    demo_enabled: bool | None = None
+    registration_open: bool | None = None
+    gallery_public: bool | None = None
+    default_provider: str | None = None
+    default_model: str | None = None
+    demo_budget_monthly_usd: float | None = None
+    demo_budget_daily_usd: float | None = None
+    guest_chat_per_minute: int | None = None
+    guest_chat_per_hour: int | None = None
+
+
+class SetupRequest(BaseModel):
+    admin_email: str = Field(..., min_length=3, max_length=254)
+    admin_name: str | None = None
+    # Mode chosen in the wizard: local | server | demo. Pre-selected from
+    # AGENTOS_MODE env when set; stored in the DB as instance.mode.
+    mode: str | None = None
+    settings: SetupSettings = SetupSettings()
+    # Setup token (Grist boot-key / Dify INIT_PASSWORD pattern). Required
+    # unless headless bootstrap already completed setup.
+    setup_token: str | None = None
+    # Optional Firebase ID token for the admin email: when present and
+    # valid, the admin is promoted immediately instead of on first sign-in.
+    id_token: str | None = None
+
+
+class DeploymentPatch(BaseModel):
+    guest_enabled: bool | None = None
+    demo_enabled: bool | None = None
+    registration_open: bool | None = None
+    gallery_public: bool | None = None
+    default_provider: str | None = None
+    default_model: str | None = None
+    demo_budget_monthly_usd: float | None = None
+    demo_budget_daily_usd: float | None = None
+    guest_chat_per_minute: int | None = None
+    guest_chat_per_hour: int | None = None
+
+
+def _public_flags(db) -> dict:
+    values = deployment.effective_values(db)
+    return {
+        "mode": deployment.effective_mode(db),
+        "auth_mode": settings.effective_auth_mode,
+        "storage_backend": settings.effective_storage_backend,
+        "registration_open": values["registration_open"],
+        "guest_enabled": values["guest_enabled"],
+        "demo_enabled": values["demo_enabled"],
+        "gallery_public": values["gallery_public"],
+        "default_provider": values["default_provider"],
+        "default_model": values["default_model"],
+    }
+
+
+@router.get("/setup/status")
+async def setup_status(db=Depends(get_db)):
+    """Public: is first-run setup required, and what is the posture?"""
+    if settings.is_local_mode:
+        return {**_public_flags(db), "setup_required": False, "setup_available": False, "setup_completed": True}
+    completed = deployment.is_setup_completed(db)
+    required = settings.effective_auth_mode == "first-admin" and not completed
+    return {
+        **_public_flags(db),
+        "setup_required": required,
+        "setup_available": not completed,
+        "setup_completed": completed,
+        "setup_token_required": not completed,
+    }
+
+
+@router.post("/setup", status_code=201)
+async def run_setup(
+    body: SetupRequest,
+    request: Request,
+    x_setup_token: str | None = Header(None, alias="X-Setup-Token"),
+    db=Depends(get_db),
+):
+    """First-run setup: choose the mode, nominate the admin, pick toggles.
+
+    Only while setup is incomplete, and only with the setup token (from
+    the startup logs, or AGENTOS_SETUP_TOKEN / AGENTOS_INIT_PASSWORD).
+    After setup this answers 403 — setup is a once-per-install step;
+    later changes go through the Admin UI. In local mode there is no
+    setup (no login at all).
+    """
+    if settings.is_local_mode:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Local mode has no accounts and no setup.",
+        )
+    if deployment.is_setup_completed(db):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Setup is already complete. Use the Admin UI to change deployment settings.",
+        )
+    token = body.setup_token or x_setup_token
+    if not setup_token.check_setup_token(token):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Setup is locked: pass the setup token from the server startup "
+                "logs (or set AGENTOS_SETUP_TOKEN / AGENTOS_INIT_PASSWORD)."
+            ),
+        )
+    admin_email = body.admin_email.strip().lower()
+    if "@" not in admin_email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="admin_email must be an email address.",
+        )
+    mode = (body.mode or "").strip().lower()
+    if mode and mode not in deployment.VALID_MODES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown mode {mode!r}: use 'local', 'server' or 'demo'.",
+        )
+
+    # Verify the ID token BEFORE saving anything: a bad token must fail
+    # setup instead of marking it complete with no admin claimed.
+    claims = None
+    if body.id_token:
+        try:
+            claims = verify_firebase_token(body.id_token)
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="id_token is invalid or expired.",
+            )
+        if (claims.get("email") or "").lower() != admin_email:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="id_token is for a different email than admin_email.",
+            )
+
+    # Save the chosen toggles (keys locked by env/file are skipped, not
+    # fatal: the operator chose those in env/file already).
+    chosen = {k: v for k, v in body.settings.model_dump().items() if v is not None}
+    locked = [
+        k for k in chosen
+        if deployment._env_value(k) is not None or k in deployment.load_config_file()
+    ]
+    for key in locked:
+        chosen.pop(key, None)
+    stored = deployment.get_stored_settings(db)
+    stored.update({k: deployment._coerce(k, v) for k, v in chosen.items()})
+    stored["admin_email"] = admin_email
+    if body.admin_name:
+        stored["admin_name"] = body.admin_name.strip()
+    if mode:
+        stored["mode"] = mode
+    db.set(deployment.DEPLOYMENT_SETTINGS, deployment.DEPLOYMENT_DOC_ID, stored)
+    deployment.mark_setup_completed(db)
+    _audit(db, "setup.completed", admin_email, {"mode": mode or deployment.effective_mode(db)})
+
+    claimed = False
+    if claims is not None:
+        user = auth_service.get_or_create_user_from_firebase(db, claims)
+        if not user.get("is_superuser"):
+            user["is_superuser"] = True
+            db.set(auth_service.USERS, user["id"], dict(user))
+        claimed = True
+
+    return {
+        "admin_email": admin_email,
+        "mode": mode or deployment.effective_mode(db),
+        "claimed": claimed,
+        "message": (
+            "Setup complete. Admin claimed."
+            if claimed
+            else "Setup complete. Sign in with the admin email to claim admin."
+        ),
+        "locked_keys_skipped": sorted(locked),
+    }
+
+
+@router.get("/settings")
+async def get_settings(
+    db=Depends(get_db),
+    current_user: dict = Depends(require_superuser),
+):
+    """Superuser: every deployment setting with value, source, locked flag."""
+    resolved = deployment.get_effective_settings(db)
+    file_values = deployment.load_config_file()
+    out = {}
+    for key, info in resolved.items():
+        out[key] = {
+            "value": info["value"],
+            "source": info["source"],
+            "locked": deployment._env_value(key) is not None or key in file_values,
+            "restart_required": False,
+        }
+    try:
+        audit_rows = db.query(ADMIN_AUDIT)
+        audit_rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+        audit = [
+            {"action": r.get("action"), "actor": r.get("actor"), "at": r.get("created_at"), "detail": r.get("detail") or {}}
+            for r in audit_rows[:20]
+        ]
+    except Exception:
+        audit = []
+    stored_mode = deployment.get_stored_mode(db)
+    return {
+        "mode": deployment.effective_mode(db),
+        "mode_source": "env" if (settings.AGENTOS_MODE or settings.LOCAL_MODE) else ("saved" if stored_mode else "default"),
+        "mode_change_note": (
+            "Changing mode after setup is a confirmed one-way migration and does not "
+            "migrate data: switching storage never moves stored data. Demo mode is "
+            "resettable by design."
+        ),
+        "auth_mode": settings.effective_auth_mode,
+        "storage_backend": settings.effective_storage_backend,
+        "persistent_config": settings.AGENTOS_ENABLE_PERSISTENT_CONFIG,
+        "setup_completed": deployment.is_setup_completed(db),
+        "admin_email": deployment.get_admin_email(db),
+        "settings": out,
+        "audit": audit,
+    }
+
+
+@router.patch("/settings")
+async def patch_settings(
+    body: DeploymentPatch,
+    db=Depends(get_db),
+    current_user: dict = Depends(require_superuser),
+):
+    """Superuser: save admin-chosen deployment settings."""
+    updates = {k: v for k, v in body.model_dump().items() if v is not None}
+    if not updates:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No settings provided.",
+        )
+    try:
+        stored = deployment.save_stored_settings(db, updates)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    _audit(db, "settings.updated", str(current_user.get("email") or current_user.get("id")), {"keys": sorted(updates)})
+    return {"settings": stored, "message": "Deployment settings saved."}
+
+
+@router.get("/settings/export")
+async def export_settings(
+    db=Depends(get_db),
+    current_user: dict = Depends(require_superuser),
+):
+    """Superuser: the effective config, secrets redacted.
+
+    Deployment settings never hold secrets by construction (keys live in
+    env only), so this dump is safe to paste into a bug report — it shows
+    values + sources, which is what debugs "my env change did nothing".
+    """
+    resolved = deployment.get_effective_settings(db)
+    return {
+        "mode": deployment.effective_mode(db),
+        "auth_mode": settings.effective_auth_mode,
+        "storage_backend": settings.effective_storage_backend,
+        "persistent_config": settings.AGENTOS_ENABLE_PERSISTENT_CONFIG,
+        "setup_completed": deployment.is_setup_completed(db),
+        "settings": {k: {"value": v["value"], "source": v["source"]} for k, v in resolved.items()},
+        "secrets": "redacted (deployment settings never hold secrets; keys live in env only)",
+    }

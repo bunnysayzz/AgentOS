@@ -6,6 +6,9 @@ import {
   PauseIcon, PlayIcon, PlusIcon, StopIcon, WrenchIcon, KeyIcon,
   Trash2Icon, CheckIcon, XIcon, RefreshCwIcon,
 } from '@/components/Icons'
+import { useIsGuest } from '@/utils/guest'
+import DemoChat from '@/components/DemoChat'
+import { type DemoAgent, fetchSetupStatus } from '@/services/demo'
 import api from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import WorkspaceSelector from '@/components/WorkspaceSelector'
@@ -34,6 +37,8 @@ const AGENT_DETAIL_TABS: TabItem<'chat' | 'executions' | 'tools'>[] = [
 
 export default function Agents() {
   const qc = useQueryClient()
+  const isGuest = useIsGuest()
+  const [chatAgent, setChatAgent] = useState<DemoAgent | null>(null)
   const { workspaceId: paramWsId } = useParams<{ workspaceId?: string }>()
   const storeWsId = useWorkspaceStore((s) => s.selectedWorkspaceId)
   const wsId = paramWsId || storeWsId
@@ -42,6 +47,21 @@ export default function Agents() {
   const [form, setForm] = useState({ name: '', description: '', system_prompt: '', model_name: 'gpt-4o' })
   const [agentDetailTab, setAgentDetailTab] = useState<'chat' | 'executions' | 'tools'>('chat')
   const [searchParams] = useSearchParams()
+
+  // Operator-configured default model (setup / Admin UI) seeds the New
+  // Agent form instead of the hardcoded gpt-4o.
+  const { data: setupStatus } = useQuery({
+    queryKey: ['setup-status'],
+    queryFn: fetchSetupStatus,
+    staleTime: 10 * 60_000,
+    retry: false,
+  })
+  const openCreate = () => {
+    if (setupStatus?.default_model) {
+      setForm((f) => ({ ...f, model_name: setupStatus.default_model! }))
+    }
+    setShowCreate(true)
+  }
 
   // Deep links: /agents?open=<id> (from Gallery clone) opens that agent.
   useEffect(() => {
@@ -233,7 +253,21 @@ export default function Agents() {
         />
 
         {/* ── Chat Tab ── */}
-        {agentDetailTab === 'chat' && (
+        {/* Guests chat through the capped demo endpoint, not the MCP
+            gateway (which now needs a signed-in account): the demo chat
+            modal below. Signed-in users get the full chat interface. */}
+        {agentDetailTab === 'chat' && isGuest ? (
+          <div className="glass-panel p-6 text-center">
+            <BotIcon className="w-10 h-10 text-surface-600 mx-auto mb-2" />
+            <p className="text-surface-400 text-sm">Guest chat runs on the demo provider key — capped, no tools, nothing saved.</p>
+            <button
+              onClick={() => setChatAgent({ id: agent.id, name: agent.name, description: agent.description ?? null, model_provider: agent.model_provider ?? 'agentrouter', model_name: agent.model_name })}
+              className="btn-primary mt-4"
+            >
+              Chat with {agent.name}
+            </button>
+          </div>
+        ) : agentDetailTab === 'chat' ? (
           <ChatInterface
             systemPrompt={agent.system_prompt}
             defaultModel={agent.model_name || 'gpt-4o-mini'}
@@ -241,7 +275,8 @@ export default function Agents() {
             title={agent.name}
             height="500px"
           />
-        )}
+        ) : null}
+        {chatAgent && <DemoChat agent={chatAgent} onClose={() => setChatAgent(null)} />}
 
         {/* ── Executions Tab ── */}
         {agentDetailTab === 'executions' && (
@@ -253,9 +288,18 @@ export default function Agents() {
                   className="p-1.5 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-all" title="Refresh">
                   <RefreshCwIcon size={14} />
                 </button>
-                <button onClick={() => execute(agent.id)} className="btn-primary flex items-center gap-2 text-sm py-1.5 px-3">
-                  <PlayIcon size={14} />Execute
-                </button>
+                {isGuest ? (
+                  <button
+                    onClick={() => setChatAgent({ id: agent.id, name: agent.name, description: agent.description ?? null, model_provider: agent.model_provider ?? 'agentrouter', model_name: agent.model_name })}
+                    className="btn-primary flex items-center gap-2 text-sm py-1.5 px-3"
+                  >
+                    <BotIcon size={14} />Chat with demo agent
+                  </button>
+                ) : (
+                  <button onClick={() => execute(agent.id)} className="btn-primary flex items-center gap-2 text-sm py-1.5 px-3">
+                    <PlayIcon size={14} />Execute
+                  </button>
+                )}
               </div>
             </div>
             {executeError && (
@@ -447,7 +491,13 @@ export default function Agents() {
         </div>
         <div className="flex items-center gap-3">
           <WorkspaceSelector />
-          <button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Agent</button>
+          {isGuest ? (
+            <Link to="/login?next=/agents&reason=Creating+agents+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating agents needs an account">
+              <PlusIcon size={16} />New Agent
+            </Link>
+          ) : (
+            <button onClick={openCreate} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Agent</button>
+          )}
         </div>
       </div>
       {isLoading ? (
@@ -457,7 +507,11 @@ export default function Agents() {
           <BotIcon className="w-12 h-12 text-surface-600 mx-auto mb-3" />
           <h3 className="text-lg font-medium text-surface-400">No agents yet</h3>
           <p className="text-sm text-surface-500 mt-1 mb-4">Create your first AI agent</p>
-          <button onClick={() => setShowCreate(true)} className="btn-primary">Create Agent</button>
+          {isGuest ? (
+            <Link to="/login?next=/agents&reason=Creating+agents+needs+an+account" className="btn-primary">Create Agent</Link>
+          ) : (
+            <button onClick={openCreate} className="btn-primary">Create Agent</button>
+          )}
         </div>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -472,18 +526,22 @@ export default function Agents() {
                 <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-primary-500/25 to-primary-700/25 border border-primary-500/15 flex items-center justify-center shadow-lg shadow-primary-500/10">
                   <BotIcon size={20} className="text-primary-400" />
                 </div>
-                <button
-                  onClick={(e) => { e.stopPropagation(); togglePublish({ id: agent.id, publish: !agent.published }) }}
-                  className={cn(
-                    'p-2 rounded-lg transition-all',
-                    agent.published
-                      ? 'text-primary-300 bg-primary-500/10 border border-primary-500/25'
-                      : 'text-surface-500 hover:text-primary-400 hover:bg-surface-800 border border-transparent',
-                  )}
-                  title={agent.published ? 'Unpublish from gallery' : 'Publish to community gallery'}
-                >
-                  <GlobeIcon size={15} />
-                </button>
+                {/* Publish toggle — signed-in owners only; guests never
+                    publish to the gallery (login-required, with reason). */}
+                {!isGuest && (
+                  <button
+                    onClick={(e) => { e.stopPropagation(); togglePublish({ id: agent.id, publish: !agent.published }) }}
+                    className={cn(
+                      'p-2 rounded-lg transition-all',
+                      agent.published
+                        ? 'text-primary-300 bg-primary-500/10 border border-primary-500/25'
+                        : 'text-surface-500 hover:text-primary-400 hover:bg-surface-800 border border-transparent',
+                    )}
+                    title={agent.published ? 'Unpublish from gallery' : 'Publish to community gallery'}
+                  >
+                    <GlobeIcon size={15} />
+                  </button>
+                )}
               </div>
 
               <h3 className="font-medium text-surface-100 group-hover:text-primary-300 transition-colors">
@@ -514,7 +572,7 @@ export default function Agents() {
           ))}
         </div>
       )}
-      {showCreate && (
+      {showCreate && !isGuest && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={() => setShowCreate(false)}>
           <div className="w-full max-w-lg glass-panel p-6" onClick={(e) => e.stopPropagation()}>
             <h2 className="text-lg font-semibold mb-3">Create Agent</h2>

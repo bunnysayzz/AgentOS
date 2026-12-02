@@ -1,6 +1,7 @@
 """AgentOS Studio - FastAPI Application Entry Point."""
 
 import asyncio
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -10,8 +11,30 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.core.config import settings
-from app.core.db import FirestoreDB
+from app.core.db import FirestoreDB, SQLiteDB, make_db
 from app.api import router as api_router
+
+
+# ─── Deployment config validation (fail fast, before serving) ────────
+# An invalid AGENTOS_MODE / AGENTOS_AUTH_MODE (including "sso", which is
+# not implemented yet) or a local-mode bind on 0.0.0.0 without the explicit
+# risk flag must kill startup with a clear error, never serve a deployment
+# the operator did not ask for.
+settings.mode  # raises ValueError on an unknown mode
+settings.effective_auth_mode  # raises ValueError on an unknown auth mode
+settings.validate_local_mode_bind()
+
+# Auth is Firebase-owned, so there is no server-side admin password to set:
+# AGENTOS_ADMIN_PASSWORD would silently do nothing. Refuse it loudly.
+import os as _os
+
+if _os.environ.get("AGENTOS_ADMIN_PASSWORD"):
+    raise RuntimeError(
+        "AGENTOS_ADMIN_PASSWORD is set but AgentOS does not manage passwords: "
+        "sign-in passwords live in Firebase Auth. Use AGENTOS_ADMIN_EMAIL to "
+        "nominate the admin (headless bootstrap) and create the password by "
+        "signing up with that email in Firebase. Unset AGENTOS_ADMIN_PASSWORD."
+    )
 
 
 # ─── Sentry error tracking (env-gated) ────────────────────────────────
@@ -64,10 +87,16 @@ async def lifespan(app: FastAPI):
     """
     warmup_tasks = [
         _spawn_bounded_warmup("model registry seed", _seed_models_sync),
-        _spawn_bounded_warmup("firebase cert warmup", _warm_certs_sync),
         _spawn_bounded_warmup("execution reaper", _reap_sync),
         _spawn_bounded_warmup("agentrouter provider seed", _seed_agentrouter_sync),
+        _spawn_bounded_warmup("deployment bootstrap", _deployment_bootstrap_sync),
     ]
+    if not settings.is_local_mode:
+        # Firebase cert warmup fetches Google signing certs — meaningless
+        # without Firebase, so local mode skips it entirely.
+        warmup_tasks.insert(
+            1, _spawn_bounded_warmup("firebase cert warmup", _warm_certs_sync)
+        )
 
     # Cron scheduler for schedule-triggered workflows (runs while the process
     # is alive; cancelled cleanly on shutdown).
@@ -76,17 +105,46 @@ async def lifespan(app: FastAPI):
         try:
             from app.core.scheduler import run_scheduler
             scheduler_task = asyncio.create_task(
-                run_scheduler(FirestoreDB(), settings.SCHEDULER_INTERVAL_SECONDS)
+                run_scheduler(make_db(), settings.SCHEDULER_INTERVAL_SECONDS)
             )
         except Exception as e:
             print(f"⚠️  Workflow scheduler skipped: {e}")
 
+    # Hourly demo reset: the public demo workspace is re-seeded to seed
+    # state every hour, so the guest banner's "data resets hourly" is
+    # literally true. Guests are read-only and non-members cannot mutate
+    # the demo workspace, so in practice this only repairs operator drift.
+    # Skipped in local mode (no demo) and under pytest.
+    demo_reset_task = None
+    if not settings.is_local_mode and "pytest" not in sys.modules:
+        demo_reset_task = asyncio.create_task(_demo_reset_loop())
+
     yield
 
+    if demo_reset_task:
+        demo_reset_task.cancel()
     if scheduler_task:
         scheduler_task.cancel()
     for task in warmup_tasks:
         task.cancel()
+
+
+async def _demo_reset_loop() -> None:
+    """Re-seed the public demo workspace once an hour while serving."""
+    from app.core import deployment
+    from app.services import demo_service
+
+    while True:
+        try:
+            await asyncio.sleep(3600)
+            db = make_db()
+            if deployment.is_demo_enabled(db):
+                await demo_service.reset_demo_workspace(db)
+                print("🔄 Demo workspace reset to seed state (hourly)")
+        except asyncio.CancelledError:
+            return
+        except Exception as e:
+            print(f"⚠️  Hourly demo reset skipped: {e}")
 
 
 def _spawn_bounded_warmup(label: str, fn) -> asyncio.Task:
@@ -112,6 +170,48 @@ def _spawn_bounded_warmup(label: str, fn) -> asyncio.Task:
     return asyncio.create_task(runner())
 
 
+def _deployment_bootstrap_sync() -> None:
+    """First-boot deployment chores (best-effort, bounded like other warmups).
+
+    - ``AGENTOS_RESET_SETTINGS_ON_START=true`` wipes the stored deployment
+      settings once (lock-out recovery; the operator must unset it after).
+    - ``AGENTOS_ADMIN_EMAIL`` headless bootstrap: nominate the admin, close
+      signup (unless the operator set it otherwise), mark setup complete.
+    - Otherwise, when setup is incomplete, print the setup token so the
+      operator can unlock /setup (Grist boot-key pattern).
+    """
+    import os
+
+    from app.core import deployment, setup_token
+
+    db = make_db()
+    if settings.AGENTOS_RESET_SETTINGS_ON_START:
+        deployment.reset_stored_settings(db)
+        print("⚠️  AGENTOS_RESET_SETTINGS_ON_START: stored deployment settings wiped — unset the flag now")
+    if settings.is_local_mode:
+        return
+    if deployment.is_setup_completed(db):
+        return
+    admin_email = (settings.AGENTOS_ADMIN_EMAIL or "").strip().lower()
+    if admin_email and "@" in admin_email:
+        stored = deployment.get_stored_settings(db)
+        stored["admin_email"] = admin_email
+        if settings.AGENTOS_ADMIN_NAME:
+            stored["admin_name"] = settings.AGENTOS_ADMIN_NAME.strip()
+        if deployment._env_value("registration_open") is None and "registration_open" not in deployment.load_config_file():
+            stored["registration_open"] = False
+        db.set(deployment.DEPLOYMENT_SETTINGS, deployment.DEPLOYMENT_DOC_ID, stored)
+        deployment.mark_setup_completed(db)
+        print(f"✅ Headless setup: admin nominated ({admin_email}), signup closed, setup complete")
+        return
+    token = setup_token.get_setup_token()
+    print(
+        "🔑 First-run setup is incomplete — open /setup with this token "
+        f"(or set AGENTOS_SETUP_TOKEN): {token} "
+        f"[source: {setup_token.token_source()}]"
+    )
+
+
 def _seed_models_sync() -> None:
     """Best-effort seed of the LLM model registry (sync Firestore calls).
 
@@ -121,7 +221,7 @@ def _seed_models_sync() -> None:
 
     try:
         from app.services.mcp_service import seed_default_models
-        _asyncio.run(seed_default_models(FirestoreDB()))
+        _asyncio.run(seed_default_models(make_db()))
     except Exception as e:
         print(f"⚠️  Model registry seed skipped: {e}")
 
@@ -136,7 +236,7 @@ def _seed_agentrouter_sync() -> None:
     from app.schemas.mcp import ProviderConfigCreate
     from app.models.mcp import LLMProvider
 
-    db = FirestoreDB()
+    db = make_db()
     seeded = 0
 
     # Map of env var -> (LLMProvider, base_url override, default_model override)
@@ -253,7 +353,7 @@ def _reap_sync() -> None:
     _asyncio.run(_reap_orphaned_executions())
 
 
-async def _reap_orphaned_executions(db: FirestoreDB | None = None) -> None:
+async def _reap_orphaned_executions(db: FirestoreDB | SQLiteDB | None = None) -> None:
     """Fail executions still in-flight from before a restart.
 
     Pass a ``db`` handle for tests; defaults to the live Firestore wrapper.
@@ -264,7 +364,7 @@ async def _reap_orphaned_executions(db: FirestoreDB | None = None) -> None:
     from app.models.workflow import WorkflowExecutionStatus
     from app.services import agent_service, workflow_service
 
-    db = db or FirestoreDB()
+    db = db or make_db()
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
     reaped = 0
 
@@ -324,6 +424,56 @@ from app.core.security_headers import SecurityHeadersMiddleware
 app.add_middleware(SecurityHeadersMiddleware)
 
 
+# ─── Fail-closed first-run gate ───────────────────────────────────────
+# In first-admin (server) mode with setup incomplete, the API answers 409
+# SETUP_REQUIRED for everything except the setup endpoints themselves
+# (Agno prd lesson: never silently serve an open instance). The SPA
+# redirects to /setup on this status. Local/demo/shared modes are
+# unaffected. The check is cached 60s and fails OPEN on a DB error: a
+# Firebase outage must not brick the app, it only delays the gate.
+import time as _time
+
+_setup_gate_cache: dict = {"ts": 0.0, "required": False}
+
+
+def _setup_gate_required() -> bool:
+    if settings.is_local_mode or settings.effective_auth_mode != "first-admin":
+        return False
+    now = _time.monotonic()
+    if now - _setup_gate_cache["ts"] < 60:
+        return _setup_gate_cache["required"]
+    required = False
+    try:
+        from app.core import deployment
+
+        required = not deployment.is_setup_completed(make_db())
+    except Exception as e:
+        print(f"⚠️  Setup-gate check skipped (DB unreachable): {e}")
+        required = False
+    _setup_gate_cache.update({"ts": now, "required": required})
+    return required
+
+
+@app.middleware("http")
+async def setup_gate(request: Request, call_next):
+    path = request.url.path
+    if path.startswith(settings.API_V1_PREFIX + "/") and path not in (
+        f"{settings.API_V1_PREFIX}/admin/setup/status",
+        f"{settings.API_V1_PREFIX}/admin/setup",
+    ):
+        if _setup_gate_required():
+            from fastapi.responses import JSONResponse
+
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "detail": "First-run setup is incomplete. Complete /setup first.",
+                    "setup_required": True,
+                },
+            )
+    return await call_next(request)
+
+
 # ─── Real MCP protocol server ────────────────────────────────
 # External MCP clients (Claude Desktop, Cursor, MCP Inspector…) connect at
 # /mcp via the Streamable HTTP transport. Auth: Bearer API key, or the
@@ -352,9 +502,9 @@ def _mcp_auth_middleware(mcp_app):
         if shared:
             # Constant-time compare — never leak the shared secret via timing.
             valid = bool(token) and hmac.compare_digest(token, shared)
-        elif token.startswith("agos_"):  # cheap pre-check before touching Firestore
+        elif token.startswith("agos_"):  # cheap pre-check before touching the store
             from app.services import api_key_service
-            db = FirestoreDB()
+            db = make_db()
             valid = api_key_service.verify_api_key(db, token) is not None
         else:
             valid = False
@@ -389,8 +539,14 @@ if settings.MCP_ENABLED:
 # Chrome 115+, Firefox 109+) break cross-origin Google sign-in; proxying makes
 # the auth iframe same-origin so sign-in works everywhere. MUST be registered
 # before the SPA /{full_path:path} catch-all below.
-from app.core.auth_proxy import register_auth_proxy
-register_auth_proxy(app)
+# Local mode has no Firebase project and no Google sign-in, so the proxy is
+# skipped entirely there (it would otherwise point at a nonexistent
+# project); shared mode registers it exactly as before.
+if settings.is_local_mode:
+    print("ℹ️  Local mode: Firebase auth proxy skipped (no Firebase project)")
+else:
+    from app.core.auth_proxy import register_auth_proxy
+    register_auth_proxy(app)
 
 
 @app.middleware("http")

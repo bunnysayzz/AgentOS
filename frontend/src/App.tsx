@@ -1,8 +1,12 @@
-import { lazy } from 'react'
-import { Routes, Route } from 'react-router-dom'
+import { lazy, useEffect } from 'react'
+import type { ReactNode } from 'react'
+import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
 import Layout from '@/components/Layout'
 import ProtectedRoute from '@/components/ProtectedRoute'
 import RequireAuth from '@/components/RequireAuth'
+import { isLocalMode } from '@/utils/localMode'
+import { fetchSetupStatus } from '@/services/demo'
 
 // Route-level code splitting: each page ships in its own chunk and loads on
 // first visit, so the initial bundle stays small. The shell (Layout,
@@ -35,6 +39,8 @@ const WebhookDebugger = lazy(() => import('@/pages/WebhookDebugger'))
 const Evaluations = lazy(() => import('@/pages/Evaluations'))
 const ABTesting = lazy(() => import('@/pages/ABTesting'))
 const IaC = lazy(() => import('@/pages/IaC'))
+const Setup = lazy(() => import('@/pages/Setup'))
+const AdminSettings = lazy(() => import('@/pages/AdminSettings'))
 
 // Preload all route chunks eagerly so navigation is instant
 // (lazy() deduplicates, so calling import() multiple times is safe)
@@ -64,14 +70,77 @@ const PRELOAD = [
 ]
 Promise.all(PRELOAD).catch(() => {})
 
+// Account & security pages — require a signed-in user in shared mode.
+// Guests are redirected to /login?redirect=<target> and return after auth.
+// In local mode (VITE_LOCAL_MODE=1) the backend serves a synthetic local
+// user with no token, so these render under ProtectedRoute only, with no
+// RequireAuth gate. Single list, rendered gated or ungated below.
+const ACCOUNT_ROUTES: { path: string; element: ReactNode }[] = [
+  { path: '/profile', element: <Profile /> },
+  { path: '/api-keys', element: <ApiKeys /> },
+  { path: '/secrets', element: <Secrets /> },
+  { path: '/workspaces/:workspaceId/secrets', element: <Secrets /> },
+  { path: '/providers', element: <Providers /> },
+  { path: '/budget', element: <Budget /> },
+  { path: '/webhook-debugger', element: <WebhookDebugger /> },
+  { path: '/evaluations', element: <Evaluations /> },
+  { path: '/workspaces/:workspaceId/evaluations', element: <Evaluations /> },
+  { path: '/ab-testing', element: <ABTesting /> },
+  { path: '/workspaces/:workspaceId/ab-testing', element: <ABTesting /> },
+  { path: '/iac', element: <IaC /> },
+  { path: '/workspaces/:workspaceId/iac', element: <IaC /> },
+  { path: '/admin/settings', element: <AdminSettings /> },
+]
+
+// Fail-closed first-run gate (client side of the server 409): in
+// first-admin mode with setup incomplete, every route goes to /setup until
+// setup finishes. Local mode is exempt (no accounts, no setup).
+function SetupRedirect() {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const { data } = useQuery({
+    queryKey: ['setup-status'],
+    queryFn: fetchSetupStatus,
+    staleTime: 60_000,
+    retry: false,
+  })
+  useEffect(() => {
+    if (isLocalMode() || !data) return
+    if (data.setup_required && location.pathname !== '/setup') {
+      navigate('/setup', { replace: true })
+    } else if (location.pathname === '/setup' && !data.setup_available) {
+      navigate('/dashboard', { replace: true })
+    }
+  }, [data, location.pathname, navigate])
+  return null
+}
+
 function App() {
   return (
+    <>
+      <SetupRedirect />
       <Routes>
         {/* Public routes */}
-        <Route path="/login" element={<Login />} />
-        <Route path="/register" element={<Register />} />
-        <Route path="/verify-email" element={<VerifyEmail />} />
-        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/setup" element={<Setup />} />
+        {/* Public routes */}
+        {isLocalMode() ? (
+          // Local mode has no sign-in: auth pages redirect to the dashboard.
+          // The Login/Register/VerifyEmail/ForgotPassword files stay in the
+          // repo for shared mode — they are just unreachable here.
+          <>
+            <Route path="/login" element={<Navigate to="/" replace />} />
+            <Route path="/register" element={<Navigate to="/" replace />} />
+            <Route path="/verify-email" element={<Navigate to="/" replace />} />
+            <Route path="/forgot-password" element={<Navigate to="/" replace />} />
+          </>
+        ) : (
+          <>
+            <Route path="/login" element={<Login />} />
+            <Route path="/register" element={<Register />} />
+            <Route path="/verify-email" element={<VerifyEmail />} />
+            <Route path="/forgot-password" element={<ForgotPassword />} />
+          </>
+        )}
         <Route path="/terms" element={<Terms />} />
         <Route path="/privacy" element={<Privacy />} />
 
@@ -102,23 +171,16 @@ function App() {
             <Route path="/telemetry" element={<Telemetry />} />
             <Route path="/graphs" element={<ExecutionGraphs />} />
 
-            {/* Account & security pages — require a signed-in user. Guests are
-                redirected to /login?redirect=<target> and return after auth. */}
-            <Route element={<RequireAuth />}>
-              <Route path="/profile" element={<Profile />} />
-              <Route path="/api-keys" element={<ApiKeys />} />
-              <Route path="/secrets" element={<Secrets />} />
-              <Route path="/workspaces/:workspaceId/secrets" element={<Secrets />} />
-              <Route path="/providers" element={<Providers />} />
-              <Route path="/budget" element={<Budget />} />
-              <Route path="/webhook-debugger" element={<WebhookDebugger />} />
-              <Route path="/evaluations" element={<Evaluations />} />
-              <Route path="/workspaces/:workspaceId/evaluations" element={<Evaluations />} />
-              <Route path="/ab-testing" element={<ABTesting />} />
-              <Route path="/workspaces/:workspaceId/ab-testing" element={<ABTesting />} />
-              <Route path="/iac" element={<IaC />} />
-              <Route path="/workspaces/:workspaceId/iac" element={<IaC />} />
-            </Route>
+            {/* Account & security pages — RequireAuth in shared mode only.
+                In local mode they render ungated: the local user is already
+                signed in, so no login redirect can ever fire here. */}
+            {isLocalMode() ? (
+              ACCOUNT_ROUTES.map((r) => <Route key={r.path} path={r.path} element={r.element} />)
+            ) : (
+              <Route element={<RequireAuth />}>
+                {ACCOUNT_ROUTES.map((r) => <Route key={r.path} path={r.path} element={r.element} />)}
+              </Route>
+            )}
           </Route>
         </Route>
 
@@ -145,6 +207,7 @@ function App() {
           }
         />
       </Routes>
+    </>
   )
 }
 

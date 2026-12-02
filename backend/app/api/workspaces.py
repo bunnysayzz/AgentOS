@@ -4,9 +4,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from app.core.config import settings
 from app.core.db import FirestoreDB
 from app.core.database import get_db
-from app.api.deps import get_current_active_user
+from app.api.deps import get_current_active_user, get_current_user_or_guest, is_guest_user
 from app.schemas.workspace import (
     WorkspaceCreate,
     WorkspaceUpdate,
@@ -34,6 +35,15 @@ async def get_workspace_or_404(
     """Get a workspace and verify the user has access."""
     workspace = await workspace_service.get_workspace_by_id(db, workspace_id)
     if workspace is None:
+        # Local mode has exactly one workspace: any lookup resolves to the
+        # auto-created default (slug "local") instead of 404ing — the
+        # client may not know its generated UUID yet. Shared mode keeps
+        # the strict 404. require_workspace_role delegates here, so it is
+        # covered too.
+        if settings.is_local_mode:
+            return await workspace_service.get_or_create_default_workspace(
+                db, current_user
+            )
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
 
     # Check membership
@@ -41,6 +51,49 @@ async def get_workspace_or_404(
         db, current_user.id, workspace_id
     )
     if membership is None and not current_user.is_superuser:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    return workspace
+
+
+async def get_workspace_for_guest_read(
+    workspace_id: UUID,
+    db: FirestoreDB = Depends(get_db),
+    current_user: dict = Depends(get_current_user_or_guest),
+) -> Workspace:
+    """Get a workspace for a read-only GET: members read their own, guests
+    read only the public demo workspace.
+
+    This is the dependency read endpoints use when the page is
+    guest-readable (agents, workflows, tools, prompts, memory, artifacts,
+    telemetry, graphs, workspace detail). Mutations keep using
+    :func:`require_workspace_role`, which requires a real signed-in user,
+    and sensitive surfaces (secrets, budgets, evaluations, A/B, IaC) keep
+    using :func:`get_workspace_or_404` with an authenticated user — a
+    guest never reaches them through this dependency.
+    """
+    workspace = await workspace_service.get_workspace_by_id(db, workspace_id)
+    if workspace is None:
+        # Local mode: any lookup resolves to the default workspace, same
+        # as get_workspace_or_404 above.
+        if settings.is_local_mode:
+            return await workspace_service.get_or_create_default_workspace(
+                db, current_user
+            )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+
+    if is_guest_user(current_user):
+        if not workspace.get("is_demo"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This workspace is not public. Sign in to access your workspaces.",
+            )
+        return workspace
+
+    membership = await workspace_service.get_workspace_membership(
+        db, current_user["id"], workspace_id
+    )
+    if membership is None and not current_user.get("is_superuser"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
     return workspace
@@ -133,16 +186,17 @@ async def create_workspace(
 @router.get("/{workspace_id}", response_model=WorkspaceResponse)
 @router.get("/{workspace_id}/", response_model=WorkspaceResponse)
 async def get_workspace(
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
     db: FirestoreDB = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: dict = Depends(get_current_user_or_guest),
 ):
-    """Get workspace details."""
+    """Get workspace details (guests: demo workspace only)."""
     count = await workspace_service.get_member_count(db, workspace.id)
     resp = WorkspaceResponse.model_validate(workspace)
     resp.member_count = count
+    user_id = current_user.get("id") if isinstance(current_user, dict) else current_user.id
     membership = await workspace_service.get_workspace_membership(
-        db, current_user.id, workspace.id
+        db, user_id, workspace.id
     )
     resp.role = membership.get("role") if membership else None
     return resp

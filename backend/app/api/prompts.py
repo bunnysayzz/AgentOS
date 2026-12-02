@@ -8,8 +8,8 @@ from pydantic import ValidationError
 
 from app.core.db import FirestoreDB
 from app.core.database import get_db
-from app.api.deps import get_current_active_user
-from app.api.workspaces import get_workspace_or_404, require_workspace_role
+from app.api.deps import get_current_active_user, get_current_user_or_guest
+from app.api.workspaces import get_workspace_for_guest_read, get_workspace_or_404, require_workspace_role
 from app.schemas.prompt import (
     PromptCreate,
     PromptUpdate,
@@ -53,18 +53,35 @@ def _safe_prompt_responses(prompts: list[dict]) -> list[PromptResponse]:
 async def get_prompt_or_404(
     prompt_id: UUID,
     db: FirestoreDB = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: dict = Depends(get_current_user_or_guest),
 ) -> Prompt:
-    """Get a prompt and verify access."""
+    """Get a prompt and verify access.
+
+    Guests can read public prompts and prompts in the demo workspace;
+    anything else needs a workspace membership, as before.
+    """
+    from app.api.deps import is_guest_user
+    from app.services import demo_service
+
     prompt = await prompt_service.get_prompt_by_id(db, prompt_id)
     if prompt is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Prompt not found")
 
+    # Public prompts (no workspace) are readable by everyone, guests included.
+    if not prompt.workspace_id:
+        return prompt
+
+    if is_guest_user(current_user):
+        demo = await demo_service.get_demo_workspace(db)
+        if demo is not None and str(prompt.workspace_id) == str(demo["id"]):
+            return prompt
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
     # Check access for workspace-scoped prompts
-    if prompt.workspace_id and not current_user.is_superuser:
+    if not current_user.get("is_superuser"):
         from app.services import workspace_service
         membership = await workspace_service.get_workspace_membership(
-            db, current_user.id, prompt.workspace_id
+            db, current_user["id"], prompt.workspace_id
         )
         if membership is None:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
@@ -84,7 +101,7 @@ async def get_prompt_or_404(
     response_model=list[PromptResponse],
 )
 async def list_prompts(
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: FirestoreDB = Depends(get_db),

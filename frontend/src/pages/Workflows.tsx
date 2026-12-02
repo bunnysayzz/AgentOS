@@ -10,6 +10,7 @@ import { useWorkspaceStore } from '@/stores/workspaceStore'
 import WorkspaceSelector from '@/components/WorkspaceSelector'
 import WorkspaceRequired from '@/components/WorkspaceRequired'
 import { toast } from '@/components/Toast'
+import { useIsGuest } from '@/utils/guest'
 import { cn } from '@/utils/cn'
 
 interface WF { id: string; name: string; description?: string; status: string; trigger_type?: string; schedule_cron?: string; created_at: string }
@@ -71,6 +72,7 @@ export default function Workflows() {
   const storeWsId = useWorkspaceStore((s) => s.selectedWorkspaceId)
   const wsId = paramWsId || storeWsId
   const [showCreate, setShowCreate] = useState(false)
+  const isGuest = useIsGuest()
   const [detailId, setDetailId] = useState<string | null>(null)
   const [selectedExecId, setSelectedExecId] = useState<string | null>(null)
   const [form, setForm] = useState({ name: '', description: '', trigger_type: 'manual', schedule_cron: '' })
@@ -333,9 +335,11 @@ export default function Workflows() {
               >
                 <RefreshCwIcon size={14} />
               </button>
-              <button onClick={() => execute(wf.id)} className="btn-primary flex items-center gap-2 text-sm py-1.5 px-3">
-                <PlayIcon size={14} />Execute
-              </button>
+              {!isGuest && (
+                <button onClick={() => execute(wf.id)} className="btn-primary flex items-center gap-2 text-sm py-1.5 px-3">
+                  <PlayIcon size={14} />Execute
+                </button>
+              )}
             </div>
           </div>
           {execList.length === 0 ? (
@@ -414,7 +418,11 @@ export default function Workflows() {
         </div>
         <div className="flex items-center gap-3">
           <WorkspaceSelector />
-          <button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Workflow</button>
+          {isGuest ? (
+            <Link to="/login?next=/workflows&reason=Creating+workflows+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating workflows needs an account"><PlusIcon size={16} />New Workflow</Link>
+          ) : (
+            <button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Workflow</button>
+          )}
         </div>
       </div>
       {isLoading ? (
@@ -424,7 +432,11 @@ export default function Workflows() {
           <WorkflowIcon className="w-12 h-12 text-surface-600 mx-auto mb-3" />
           <h3 className="text-lg font-medium text-surface-400">No workflows yet</h3>
           <p className="text-sm text-surface-500 mt-1 mb-4">Create your first workflow to automate AI agent tasks</p>
-          <button onClick={() => setShowCreate(true)} className="btn-primary">Create Workflow</button>
+          {isGuest ? (
+            <Link to="/login?next=/workflows&reason=Creating+workflows+needs+an+account" className="btn-primary">Create Workflow</Link>
+          ) : (
+            <button onClick={() => setShowCreate(true)} className="btn-primary">Create Workflow</button>
+          )}
         </div>
       ) : (
         <div className="grid gap-3">
@@ -444,7 +456,7 @@ export default function Workflows() {
           ))}
         </div>
       )}
-      {showCreate && (
+      {showCreate && !isGuest && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={() => setShowCreate(false)}>
           <div className="w-full max-w-md glass-panel p-6" onClick={(e) => e.stopPropagation()}>
             <h2 className="text-lg font-semibold mb-4">Create Workflow</h2>

@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
+import { isLocalMode, LOCAL_USER } from '@/utils/localMode'
 
 interface AuthUser {
   id: string
@@ -28,16 +29,37 @@ interface AuthState {
   acknowledgeWelcome: () => void
 }
 
-export const useAuthStore = create<AuthState>()(
-  persist(
-    (set) => ({
+// Local mode (VITE_LOCAL_MODE=1): the backend serves a synthetic local
+// user and no token, so the store starts authenticated as that user and
+// stays that way — setAuth/clearAuth are no-ops below and the persisted
+// merge ignores any stored session. Shared mode starts logged out, as
+// before.
+const LOCAL_AUTH_STATE = {
+  accessToken: null,
+  refreshToken: null,
+  user: { ...LOCAL_USER },
+  isAuthenticated: true,
+  justSignedIn: false,
+}
+
+const INITIAL_STATE = isLocalMode()
+  ? LOCAL_AUTH_STATE
+  : {
       accessToken: null,
       refreshToken: null,
       user: null,
       isAuthenticated: false,
       justSignedIn: false,
+    }
+
+export const useAuthStore = create<AuthState>()(
+  persist(
+    (set) => ({
+      ...INITIAL_STATE,
 
       setAuth: (access, refresh, user) => {
+        // No real sign-in exists in local mode: the local user is constant.
+        if (isLocalMode()) return
         set({
           accessToken: access,
           refreshToken: refresh,
@@ -48,6 +70,8 @@ export const useAuthStore = create<AuthState>()(
       },
 
       clearAuth: () => {
+        // Nothing to sign out of in local mode: the local user is constant.
+        if (isLocalMode()) return
         set({
           accessToken: null,
           refreshToken: null,
@@ -75,8 +99,16 @@ export const useAuthStore = create<AuthState>()(
       }),
 
       merge: (persisted, current) => {
+        // Local mode: the store is the constant local user — never let a
+        // stored session overwrite it.
+        if (isLocalMode()) return current
+
         const persistedState = persisted as Partial<AuthState> | undefined
         if (!persistedState) return current
+
+        // A previous local-mode run may have persisted the synthetic local
+        // user; it is not a real shared-mode session, so ignore it.
+        if (persistedState.user?.id === LOCAL_USER.id) return current
 
         if (current.isAuthenticated && current.accessToken) {
           return current

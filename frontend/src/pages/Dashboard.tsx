@@ -10,6 +10,10 @@ import {
 import api from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { isLocalMode } from '@/utils/localMode'
+import { useIsGuest } from '@/utils/guest'
+import { fetchDemoWorkspace, type DemoAgent } from '@/services/demo'
+import DemoChat from '@/components/DemoChat'
 import { cn } from '@/utils/cn'
 
 const QUICK_ACTIONS = [
@@ -66,8 +70,10 @@ const todayLong = new Date().toLocaleDateString('en-US', { weekday: 'long', mont
 export default function Dashboard() {
   const user = useAuthStore((s) => s.user)
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
+  const isGuest = useIsGuest()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  const [chatAgent, setChatAgent] = useState<DemoAgent | null>(null)
   // Single source of truth for the active workspace is the persisted store
   // shared with the Sidebar — never a second local copy.
   const selectedWorkspaceId = useWorkspaceStore((s) => s.selectedWorkspaceId)
@@ -96,6 +102,30 @@ export default function Dashboard() {
       navigate(`/workspaces/${data.id}`)
     },
   })
+
+  // Guests get the demo workspace (auto-seeded server-side on first
+  // visit) so they can chat with the published demo agents. Signed-in
+  // users load a real demo workspace with the button below; for guests
+  // the button just opens the demo workspace they already have.
+  const { data: demoWorkspace } = useQuery({
+    queryKey: ['demo-workspace'],
+    queryFn: fetchDemoWorkspace,
+    enabled: isGuest,
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+
+  const openDemoWorkspace = async () => {
+    if (isGuest) {
+      const demo = demoWorkspace ?? (await fetchDemoWorkspace())
+      if (demo?.id) {
+        setSelectedWorkspace(demo.id, demo.name)
+        navigate(`/workspaces/${demo.id}`)
+      }
+      return
+    }
+    seedDemo()
+  }
 
   // ─── Dashboard stats — ONE aggregate endpoint ─────────────────────
   const globalStatsQuery = useQuery({
@@ -160,7 +190,10 @@ export default function Dashboard() {
 
   // ─── Onboarding state ─────────────────────────────────────────────
   const isNewUser = isAuthenticated && !isLoading && stats.workspaceCount === 0
-  const showGettingStarted = !isAuthenticated || isNewUser
+  // Guests never see the landing hero or the checklist: they get the demo
+  // workspace stats below instead (the third state — empty hero with
+  // nothing to do — is removed).
+  const showGettingStarted = (!isAuthenticated || isNewUser) && !isGuest
   const established = isAuthenticated && !isNewUser
 
   const checklistSteps = [
@@ -313,7 +346,10 @@ export default function Dashboard() {
       )}
 
       {/* ── Guest hero — marketing surface, shown to visitors ─────── */}
-      {!isAuthenticated && (
+      {/* Local mode has no sign-in: the local user is always signed in, so
+          the "Sign in to save your work" / "Create an account" CTAs never
+          render here. */}
+      {!isGuest && !isAuthenticated && !isLocalMode() && (
         <motion.div
           className="relative overflow-hidden rounded-3xl border border-white/[0.06] bg-gradient-to-br from-white/[0.04] to-transparent p-6 sm:p-10"
           initial={{ opacity: 0, y: 20 }}
@@ -383,6 +419,89 @@ export default function Dashboard() {
         </motion.div>
       )}
 
+      {/* ── Guest demo view — real demo workspace stats, not a hero ── */}
+      {isGuest && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="microlabel mb-1.5">demo workspace · {todayLong}</p>
+              <h1 className="text-2xl font-bold tracking-tight text-surface-100">Try the demo workspace</h1>
+              <p className="text-surface-400 text-sm mt-0.5">
+                Real agents, workflows and prompts — read-only, resets hourly. Sign up to save your own work.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={openDemoWorkspace}
+                disabled={seeding}
+                className="btn-primary inline-flex items-center gap-2"
+              >
+                {seeding ? (
+                  <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                ) : (
+                  <RocketIcon size={15} />
+                )}
+                {seeding ? 'Loading…' : 'Open demo workspace'}
+              </button>
+              <Link to="/register" className="btn-secondary inline-flex items-center gap-2">
+                <LogInIcon size={16} />
+                Sign up to save your work
+              </Link>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+            {[
+              { label: 'Agents', value: wsStats?.agentCount ?? 0, icon: BotIcon, color: 'from-emerald-500 to-emerald-600', path: '/agents' },
+              { label: 'Workflows', value: wsStats?.workflowCount ?? 0, icon: WorkflowIcon, color: 'from-violet-500 to-violet-600', path: '/workflows' },
+              { label: 'Prompts', value: wsStats?.promptCount ?? 0, icon: FileTextIcon, color: 'from-amber-500 to-amber-600', path: '/prompts' },
+              { label: 'Tools', value: wsStats?.toolCount ?? 0, icon: WrenchIcon, color: 'from-rose-500 to-rose-600', path: '/tools' },
+              { label: 'Artifacts', value: wsStats?.artifactCount ?? 0, icon: ArchiveIcon, color: 'from-indigo-500 to-indigo-600', path: '/artifacts' },
+            ].map((card) => (
+              <Link
+                key={card.label}
+                to={card.path}
+                className="group relative rounded-2xl bg-gradient-to-b from-surface-800/60 to-surface-800/30 border border-surface-700/25 p-5 overflow-hidden transition-all duration-200 hover:border-surface-600/40 hover:-translate-y-0.5"
+              >
+                <div className={cn('w-10 h-10 rounded-xl bg-gradient-to-br flex items-center justify-center shadow-lg shadow-black/20 mb-4', card.color)}>
+                  <card.icon size={18} className="text-white" />
+                </div>
+                <p className="text-3xl font-semibold tracking-tight text-surface-100 tabular-nums">{card.value.toLocaleString()}</p>
+                <p className="text-sm font-medium text-surface-200 mt-1.5">{card.label}</p>
+                <p className="text-xs text-surface-500 mt-0.5">in the demo workspace</p>
+              </Link>
+            ))}
+          </div>
+          {demoWorkspace?.published_agents?.length ? (
+            <div className="glass-panel p-6">
+              <div className="flex items-center gap-2 mb-4">
+                <BotIcon size={16} className="text-primary-400" />
+                <h2 className="microlabel">Chat with a demo agent</h2>
+                <span className="h-px flex-1 bg-white/[0.06]" />
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {demoWorkspace.published_agents.map((agent) => (
+                  <div key={agent.id} className="flex items-center gap-3 p-4 rounded-xl bg-surface-800/50 border border-surface-700/30">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center flex-shrink-0">
+                      <BotIcon size={18} className="text-emerald-400" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-surface-100 truncate">{agent.name}</p>
+                      <p className="text-xs text-surface-500 truncate">{agent.model_provider} · {agent.model_name}</p>
+                    </div>
+                    <button onClick={() => setChatAgent(agent)} className="btn-primary px-3 py-1.5 text-xs">
+                      Chat
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      )}
+      {chatAgent && (
+        <DemoChat agent={chatAgent} onClose={() => setChatAgent(null)} />
+      )}
+
       {/* ── Returning users — compact header, straight to data ────── */}
       {isAuthenticated && !showWelcome && (
         <div className="flex flex-wrap items-end justify-between gap-4">
@@ -423,7 +542,7 @@ export default function Dashboard() {
             <SparklesIcon size={16} className="text-primary-400" />
             <h2 className="microlabel">Getting Started</h2>
             <div className="ml-auto flex items-center gap-2">
-              {isAuthenticated ? (
+              {isAuthenticated || isLocalMode() ? (
                 <span className="chip">{stepsDone}/{checklistSteps.length} complete</span>
               ) : (
                 <span className="text-[11px] text-surface-500">Sign in to unlock creation</span>

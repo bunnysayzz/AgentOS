@@ -6,6 +6,7 @@ verifier, so the whole suite runs offline and deterministically.
 
 import asyncio
 import hashlib
+import os
 from typing import AsyncGenerator
 
 import pytest
@@ -16,6 +17,60 @@ from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.main import app
 from tests.fake_firestore import FakeFirestoreClient
+
+
+# ─── Local mode ───────────────────────────────────────
+# Contract (see README "Run locally with no Firebase / no account"):
+# AGENTOS_MODE=local or LOCAL_MODE=1 means no Firebase and no account:
+# deps returns the synthetic local user below with a default workspace
+# slug "local". Shared mode keeps Firebase-token auth. Tests that assert
+# "unauthenticated → 401" must branch on is_local_mode() (see the
+# guest-vs-local assertions in test_demo / test_gallery /
+# test_workspace_rbac), and local-mode-only tests use local_mode_only.
+
+
+def is_local_mode() -> bool:
+    """True when the app under test runs in local mode (no account)."""
+    return os.environ.get("AGENTOS_MODE") == "local" or os.environ.get("LOCAL_MODE") == "1"
+
+
+# Synthetic local user returned by deps in local mode (no Firebase).
+LOCAL_USER: dict = {
+    "id": "local-user",
+    "email": "local@agentos.local",
+    "username": "local",
+    "full_name": "Local User",
+    "is_superuser": True,
+    "is_active": True,
+    "is_verified": True,
+}
+
+# Default workspace of the local user in local mode.
+LOCAL_WORKSPACE: dict = {"slug": "local", "name": "Local"}
+
+
+@pytest.fixture
+def local_user() -> dict:
+    """The synthetic local-mode user (data only, no app call)."""
+    return dict(LOCAL_USER)
+
+
+@pytest.fixture
+def local_mode_only():
+    """Skip the test unless the app runs in local mode.
+
+    Use for assertions that only hold when no account is required
+    (e.g. /auth/me with no token returns the local user).
+    """
+    if not is_local_mode():
+        pytest.skip("local mode only (set AGENTOS_MODE=local or LOCAL_MODE=1)")
+    return True
+
+
+@pytest.fixture
+def local_workspace() -> dict:
+    """The default workspace of the local user in local mode (data only)."""
+    return dict(LOCAL_WORKSPACE)
 
 
 # ─── Async session scope ─────────────────────────────

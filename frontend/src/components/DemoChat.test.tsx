@@ -1,0 +1,64 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
+import DemoChat from './DemoChat'
+
+vi.mock('@/services/demo', () => ({
+  demoChat: vi.fn(),
+}))
+
+import { demoChat } from '@/services/demo'
+
+const AGENT = {
+  id: 'agent-1',
+  name: 'Support Hero',
+  description: null,
+  model_provider: 'agentrouter',
+  model_name: 'deepseek/deepseek-v4-flash',
+}
+
+function renderChat() {
+  return render(
+    <MemoryRouter>
+      <DemoChat agent={AGENT} onClose={() => {}} />
+    </MemoryRouter>,
+  )
+}
+
+describe('DemoChat', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('sends a message and renders the capped demo reply', async () => {
+    ;(demoChat as any).mockResolvedValue({
+      choices: [{ message: { content: 'Hello back, guest!' } }],
+    })
+    const user = userEvent.setup()
+    renderChat()
+
+    const input = screen.getByPlaceholderText('Message Support Hero…')
+    await user.type(input, 'hello{enter}')
+
+    expect(await screen.findByText('Hello back, guest!')).toBeInTheDocument()
+    expect(demoChat).toHaveBeenCalledWith(
+      'agent-1',
+      expect.arrayContaining([{ role: 'user', content: 'hello' }]),
+    )
+  })
+
+  it('shows the honest state when no demo key is configured (503)', async () => {
+    const err: any = new Error('Demo chat is not configured')
+    err.response = { status: 503, data: { detail: 'Demo chat is not configured: no demo provider key is set.' } }
+    ;(demoChat as any).mockRejectedValue(err)
+    const user = userEvent.setup()
+    renderChat()
+
+    const input = screen.getByPlaceholderText('Message Support Hero…')
+    await user.type(input, 'hello{enter}')
+
+    expect(await screen.findByText(/no demo provider key is set/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login')
+  })
+})

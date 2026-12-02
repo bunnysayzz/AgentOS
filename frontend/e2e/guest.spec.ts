@@ -5,10 +5,18 @@ import { expect, test } from '@playwright/test'
  * These flows need no Firebase credentials: guests can browse every page
  * (nothing is locked behind a login wall), so these double as a smoke test
  * for the app shell, routing, and public pages.
+ *
+ * Guest vs local mode: guest mode is browse-only on the public demo, while
+ * local mode (VITE_LOCAL_MODE=1) has no guest hero and no sign-in form:
+ * the user is already the local user. Tests that assert guest-only UI skip
+ * in local mode; the rest (routing, gallery, 404) hold in both modes.
  */
 
+const isLocalMode = process.env.VITE_LOCAL_MODE === '1'
+
 test.describe('guest flows', () => {
-  test('dashboard renders the guest hero and app shell', async ({ page }) => {
+  test('dashboard shows the demo workspace to guests, not the landing hero', async ({ page }) => {
+    test.skip(isLocalMode, 'local mode has no guest view or sign-in links')
     await page.goto('/')
 
     // App shell: sidebar branding + navigation sections
@@ -18,15 +26,17 @@ test.describe('guest flows', () => {
     await expect(sidebar.getByText('MCP Gateway', { exact: true })).toBeVisible()
     await expect(sidebar.getByText('Evaluations', { exact: true })).toBeVisible()
 
-    // Guest hero
-    await expect(page.getByRole('heading', { level: 1, name: /build agents that/i })).toBeVisible()
-    await expect(page.getByRole('link', { name: /sign in to save your work/i })).toBeVisible()
-    await expect(page.getByRole('link', { name: /create an account/i })).toBeVisible()
+    // Guest banner (persistent, on every guest-readable page)
+    await expect(page.getByText(/guest demo — read-only/i)).toBeVisible()
 
-    // Getting-started checklist
-    await expect(page.getByText('Getting Started', { exact: true })).toBeVisible()
-    await expect(page.getByText('Create a workspace', { exact: true })).toBeVisible()
-    await expect(page.getByText('Connect an AI provider', { exact: true })).toBeVisible()
+    // Demo workspace stats, not the landing hero
+    await expect(page.getByRole('heading', { level: 1, name: /try the demo workspace/i })).toBeVisible()
+    await expect(page.getByRole('link', { name: /sign up to save your work/i })).toBeVisible()
+    await expect(page.getByText(/build agents that/i)).toHaveCount(0)
+
+    // Demo stat cards
+    await expect(page.getByText('Agents', { exact: true }).first()).toBeVisible()
+    await expect(page.getByText('Workflows', { exact: true }).first()).toBeVisible()
   })
 
   test('quick actions navigate to their pages (guest mode browses freely)', async ({ page }) => {
@@ -57,6 +67,7 @@ test.describe('guest flows', () => {
   })
 
   test('login page renders the sign-in form', async ({ page }) => {
+    test.skip(isLocalMode, 'local mode has no sign-in form')
     await page.goto('/login')
 
     await expect(page.getByPlaceholder('you@example.com')).toBeVisible()

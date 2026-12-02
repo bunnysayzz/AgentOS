@@ -3,10 +3,38 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { ArrowRightIcon, EyeIcon, EyeOffIcon, LockIcon, LogInIcon, LogoIcon, MailIcon, GoogleIcon, SparklesIcon } from '@/components/Icons'
 import { useAuthStore } from '@/stores/authStore'
+import { fetchSetupStatus } from '@/services/demo'
 import { loginWithGoogle, checkGoogleRedirect, loginWithFirebaseEmail, firebaseUserToStoreUser, type FirebaseUser } from '@/services/firebase'
 import axios from 'axios'
 
 const API_BASE = import.meta.env.VITE_API_URL
+
+/** First-run hint: when setup is still available, the operator (not a
+    regular user) needs /setup first. Shown only then. Plain fetch, no
+    react-query: this page renders in tests without a QueryClient. */
+function SetupHint() {
+  const [available, setAvailable] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    fetchSetupStatus()
+      .then((s) => {
+        if (!cancelled) setAvailable(Boolean(s?.setup_available))
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+  if (!available) return null
+  return (
+    <p className="text-center text-xs text-surface-500">
+      First run?{' '}
+      <Link to="/setup" className="text-primary-400 hover:text-primary-300 font-medium transition-colors">
+        Set up this instance
+      </Link>
+    </p>
+  )
+}
 
 function firebaseAuthErrorMessage(err: any): string {
   const code: string = err?.code || ''
@@ -30,12 +58,15 @@ export default function Login() {
   const [searchParams] = useSearchParams()
 
   // Where a guest was headed when the login-only guard redirected them here
-  // (e.g. /login?redirect=%2Fprofile). Only internal paths are accepted.
-  const rawRedirect = searchParams.get('redirect')
+  // (e.g. /login?next=%2Fsecrets&reason=Secrets+need+an+account). Only
+  // internal paths are accepted. `redirect` is the older param name, kept
+  // for back-compat (Gallery links to /login?redirect=/gallery).
+  const rawRedirect = searchParams.get('next') ?? searchParams.get('redirect')
   const safeRedirect =
     rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')
       ? rawRedirect
       : null
+  const reason = searchParams.get('reason') ?? ''
 
   // Complete authentication instantly from the Firebase ID token — no waiting
   // on a backend round-trip. The full Firestore profile (id, username,
@@ -227,6 +258,13 @@ export default function Login() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.2, duration: 0.5 }}
         >
+          {/* One-line reason the guest was sent here (RequireAuth), e.g.
+              "Secrets need an account" — shown above the form, not hidden. */}
+          {reason && (
+            <div data-testid="login-reason" className="px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-sm">
+              {reason}
+            </div>
+          )}
           {error && (
             <div data-testid="auth-error" className="px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
               {error}
@@ -322,6 +360,10 @@ export default function Login() {
               Create one
             </Link>
           </p>
+
+          {/* First run? The instance is not set up yet — the operator
+              finishes /setup before anyone can sign in. */}
+          <SetupHint />
 
           <p className="text-center text-xs text-surface-600 pt-3 border-t border-surface-800/60">
             By continuing, you agree to our{' '}

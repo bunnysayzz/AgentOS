@@ -24,7 +24,14 @@ class UserUpdate(BaseModel):
 
 
 class UserResponse(UserBase):
-    id: UUID
+    # Plain str (not UUID): local mode's synthetic user id is "local-user",
+    # and UUID strings still validate as strings, so shared mode is
+    # unaffected (ids serialize to strings in JSON either way).
+    id: str
+    # Plain str (not EmailStr): local mode's user email is
+    # "local@agentos.local", whose .local TLD email-validator rejects.
+    # Input schemas (UserCreate/UserUpdate) keep the strict EmailStr.
+    email: str
     is_active: bool
     is_superuser: bool
     is_verified: bool
@@ -73,7 +80,10 @@ class UserLookupResponse(BaseModel):
     """
 
     id: str
-    email: EmailStr
+    # Plain str, not EmailStr (response-only schema): local mode's user
+    # email is "local@agentos.local", whose .local TLD email-validator
+    # rejects. Input schemas keep the strict EmailStr.
+    email: str
     username: str = Field("", max_length=64)
     full_name: str | None = None
     avatar_url: str | None = None

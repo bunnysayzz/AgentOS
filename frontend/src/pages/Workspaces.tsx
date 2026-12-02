@@ -4,6 +4,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { GlobeIcon, LockIcon, PlusIcon, RocketIcon, SettingsIcon, UsersIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { useIsGuest } from '@/utils/guest'
+import { fetchDemoWorkspace } from '@/services/demo'
 
 interface Workspace {
   id: string
@@ -18,6 +20,7 @@ interface Workspace {
 export default function Workspaces() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  const isGuest = useIsGuest()
   const setSelectedWorkspace = useWorkspaceStore((s) => s.setSelectedWorkspace)
   const [showCreate, setShowCreate] = useState(false)
   const [form, setForm] = useState({ name: '', description: '' })
@@ -39,6 +42,17 @@ export default function Workspaces() {
   const { data: workspaces, isLoading } = useQuery({
     queryKey: ['workspaces'],
     queryFn: () => api.get('/workspaces/').then((r) => r.data),
+    enabled: !isGuest,
+  })
+
+  // Guests see exactly one workspace: the public demo workspace
+  // (auto-seeded server-side). No empty state, no dead button.
+  const { data: demoWorkspace, isLoading: demoLoading } = useQuery({
+    queryKey: ['demo-workspace'],
+    queryFn: fetchDemoWorkspace,
+    enabled: isGuest,
+    staleTime: 5 * 60_000,
+    retry: false,
   })
 
   const { mutate: createWorkspace, isPending: creating } = useMutation({
@@ -60,18 +74,72 @@ export default function Workspaces() {
         <div>
           <h1 className="text-2xl font-bold">Workspaces</h1>
           <p className="text-surface-400 text-sm mt-1">
-            {list.length} workspace{list.length !== 1 ? 's' : ''}
+            {isGuest
+              ? 'One public demo workspace — read-only, resets hourly'
+              : `${list.length} workspace${list.length !== 1 ? 's' : ''}`}
           </p>
         </div>
-        <button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2">
-          <PlusIcon size={16} />
-          New Workspace
-        </button>
+        {isGuest ? (
+          <Link
+            to="/login?next=/workspaces&reason=Workspace+creation+needs+an+account"
+            className="btn-primary flex items-center gap-2"
+            title="Workspace creation needs an account"
+          >
+            <PlusIcon size={16} />
+            New Workspace
+          </Link>
+        ) : (
+          <button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2">
+            <PlusIcon size={16} />
+            New Workspace
+          </button>
+        )}
       </div>
 
       {/* Workspace list */}
       <div className="grid gap-3">
-        {isLoading ? (
+        {isGuest ? (
+          demoLoading ? (
+            Array.from({ length: 1 }).map((_, i) => (
+              <div key={i} className="card animate-pulse">
+                <div className="h-5 w-48 bg-surface-800 rounded mb-2" />
+                <div className="h-4 w-72 bg-surface-800 rounded" />
+              </div>
+            ))
+          ) : demoWorkspace ? (
+            <Link
+              to={`/workspaces/${demoWorkspace.id}`}
+              className="card flex items-center justify-between group"
+              onClick={() => setSelectedWorkspace(demoWorkspace.id, demoWorkspace.name)}
+            >
+              <div className="flex items-center gap-4 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500/20 to-emerald-600/20 border border-emerald-500/10 flex items-center justify-center flex-shrink-0">
+                  <RocketIcon size={18} className="text-emerald-400" />
+                </div>
+                <div className="min-w-0">
+                  <p className="font-medium truncate group-hover:text-primary-400 transition-colors">
+                    {demoWorkspace.name}
+                    <span className="ml-2 chip">Read-only demo</span>
+                  </p>
+                  <p className="text-sm text-surface-500 truncate">
+                    {demoWorkspace.counts?.agents ?? 0} agents · {demoWorkspace.counts?.workflows ?? 0} workflows ·{' '}
+                    {demoWorkspace.counts?.prompts ?? 0} prompts · {demoWorkspace.counts?.tools ?? 0} tools
+                  </p>
+                </div>
+              </div>
+              <span className="text-xs text-surface-500 flex-shrink-0">resets hourly</span>
+            </Link>
+          ) : (
+            <div className="glass-panel p-12 text-center">
+              <GlobeIcon className="w-12 h-12 text-surface-600 mx-auto mb-3" />
+              <h3 className="text-lg font-medium text-surface-400">Demo workspace is not available</h3>
+              <p className="text-sm text-surface-500 mt-1 mb-4">Demo mode may be turned off on this instance. Sign in to see your own workspaces.</p>
+              <Link to="/login?next=/workspaces" className="btn-primary inline-flex items-center gap-2">
+                Sign in
+              </Link>
+            </div>
+          )
+        ) : isLoading ? (
           Array.from({ length: 3 }).map((_, i) => (
             <div key={i} className="card animate-pulse">
               <div className="h-5 w-48 bg-surface-800 rounded mb-2" />
@@ -137,8 +205,8 @@ export default function Workspaces() {
         )}
       </div>
 
-      {/* Create Modal */}
-      {showCreate && (
+      {/* Create Modal — signed-in users only; guests get the login link above */}
+      {showCreate && !isGuest && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={() => setShowCreate(false)}>
           <div className="w-full max-w-md glass-panel p-6" onClick={(e) => e.stopPropagation()}>
             <h2 className="text-lg font-semibold mb-4">Create Workspace</h2>

@@ -43,10 +43,14 @@ async def chat_completions(
     request: ChatCompletionRequest,
     workspace_id: UUID | None = Query(None),
     db: FirestoreDB = Depends(get_db),
-    current_user: dict | None = Depends(get_optional_user),
+    current_user: dict = Depends(get_current_active_user),
 ):
     """Send a chat completion request to an LLM model.
-    
+
+    Sign-in required: the old open path (no workspace, no user) let anyone
+    spend the operator's provider key. Guests use the capped
+    POST /demo/chat with a published demo agent instead.
+
     If workspace_id is provided, the call is scoped to that workspace
     and the user must have access.
     """
@@ -80,7 +84,7 @@ async def chat_stream(
     request: ChatCompletionRequest,
     workspace_id: UUID | None = Query(None),
     db: FirestoreDB = Depends(get_db),
-    current_user: dict | None = Depends(get_optional_user),
+    current_user: dict = Depends(get_current_active_user),
 ):
     """Stream a chat completion to an LLM model (Server-Sent Events).
 

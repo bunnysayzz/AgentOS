@@ -1,0 +1,408 @@
+"""Deployment configuration: one posture per install, chosen by the operator.
+
+AgentOS is self-hosted, so the deployment posture is not hard-coded. The
+operator picks it in three places, in precedence order (first wins):
+
+1. **Env vars** — ``AGENTOS_MODE``, ``AGENTOS_AUTH_MODE``, ``STORAGE_BACKEND``,
+   ``AGENTOS_GUEST_ENABLED``, ``AGENTOS_DEMO_ENABLED``,
+   ``AGENTOS_REGISTRATION_OPEN``, ``AGENTOS_GALLERY_PUBLIC``,
+   ``AGENTOS_DEFAULT_PROVIDER`` / ``AGENTOS_DEFAULT_MODEL``,
+   ``AGENTOS_DEMO_BUDGET_MONTHLY_USD`` / ``AGENTOS_DEMO_BUDGET_DAILY_USD``,
+   ``AGENTOS_GUEST_CHAT_PER_MINUTE`` / ``AGENTOS_GUEST_CHAT_PER_HOUR``.
+   An env var that is set locks that key: the Admin UI shows it as locked.
+2. **Config file** — ``agentos.config.yaml`` at the repo root (or the path
+   in ``AGENTOS_CONFIG_FILE``), same keys in snake_case. Operator-managed;
+   the Admin UI never writes it.
+3. **Admin settings** — one ``deployment_settings/deployment`` doc in the
+   active store, changed from the Admin UI (/admin/deployment) or the
+   first-run setup (/setup). This is what the UI edits.
+4. **Mode defaults** — sane per-mode defaults (see ``MODE_DEFAULTS``).
+
+Modes (copied from the self-hosted pattern Dify, Open WebUI, LibreChat,
+n8n, Langflow and Agno converge on):
+
+- ``shared`` (default): Firebase multi-user. First account is a normal
+  user; ``FIRST_SUPERUSER_EMAIL`` names the admin. Guest demo on,
+  registration open, gallery public.
+- ``local``: single synthetic user, SQLite, no login, loopback only.
+  There is no guest state and no setup.
+- ``demo``: public demo. Guest role on, demo workspace seeded, capped
+  demo chat on, registration open, gallery public.
+- ``server``: self-hosted multi-user. First-admin setup at /setup:
+  the operator nominates the admin email and picks the toggles; the
+  admin claims it on first sign-in. Registration closes after setup
+  unless the operator opens it; guest/demo off unless enabled.
+
+Auth modes: ``local`` (no login), ``first-admin`` (setup nominates the
+admin), ``shared`` (Firebase). SSO is not implemented: asking for it
+fails fast at startup instead of silently behaving like shared auth.
+"""
+
+import logging
+import os
+from pathlib import Path
+from typing import Any
+
+from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+
+DEPLOYMENT_SETTINGS = "deployment_settings"
+DEPLOYMENT_DOC_ID = "deployment"
+
+# The wizard-chosen mode, stored in the DB (instance.mode). Env
+# AGENTOS_MODE pre-sets the wizard choice and wins when set; otherwise
+# the stored mode governs the posture (auth/guest/demo/registration
+# defaults). Storage backend stays env-only: switching it never migrates
+# data, so it is not a UI toggle.
+MODE_KEY = "mode"
+VALID_MODES = ("shared", "local", "demo", "server")
+
+# Setting keys the operator can change (env / file / admin UI).
+SETTING_KEYS = (
+    "guest_enabled",
+    "demo_enabled",
+    "registration_open",
+    "gallery_public",
+    "default_provider",
+    "default_model",
+    "demo_budget_monthly_usd",
+    "demo_budget_daily_usd",
+    "guest_chat_per_minute",
+    "guest_chat_per_hour",
+)
+
+# Env var (on Settings) for each key. None means "no env var for this key".
+ENV_FOR_KEY = {
+    "guest_enabled": "AGENTOS_GUEST_ENABLED",
+    "demo_enabled": "AGENTOS_DEMO_ENABLED",
+    "registration_open": "AGENTOS_REGISTRATION_OPEN",
+    "gallery_public": "AGENTOS_GALLERY_PUBLIC",
+    "default_provider": "AGENTOS_DEFAULT_PROVIDER",
+    "default_model": "AGENTOS_DEFAULT_MODEL",
+    "demo_budget_monthly_usd": "AGENTOS_DEMO_BUDGET_MONTHLY_USD",
+    "demo_budget_daily_usd": "AGENTOS_DEMO_BUDGET_DAILY_USD",
+    "guest_chat_per_minute": "AGENTOS_GUEST_CHAT_PER_MINUTE",
+    "guest_chat_per_hour": "AGENTOS_GUEST_CHAT_PER_HOUR",
+}
+
+# Sane per-mode defaults. The public demo (shared/demo) is open by
+# default because the Heroku demo is the funnel; a self-hosted server is
+# closed by default because an exposed box must not be open (n8n /
+# LibreChat first-admin rule: create the admin first, then decide).
+MODE_DEFAULTS: dict[str, dict[str, Any]] = {
+    "shared": {
+        "guest_enabled": True,
+        "demo_enabled": True,
+        "registration_open": True,
+        "gallery_public": True,
+        "default_provider": "openai",
+        "default_model": "gpt-4o",
+        "demo_budget_monthly_usd": 25.0,
+        "demo_budget_daily_usd": 5.0,
+        "guest_chat_per_minute": 5,
+        "guest_chat_per_hour": 20,
+    },
+    "local": {
+        "guest_enabled": False,
+        "demo_enabled": False,
+        "registration_open": False,
+        "gallery_public": True,
+        "default_provider": "openai",
+        "default_model": "gpt-4o",
+        "demo_budget_monthly_usd": 25.0,
+        "demo_budget_daily_usd": 5.0,
+        "guest_chat_per_minute": 5,
+        "guest_chat_per_hour": 20,
+    },
+    "demo": {
+        "guest_enabled": True,
+        "demo_enabled": True,
+        "registration_open": True,
+        "gallery_public": True,
+        "default_provider": "agentrouter",
+        "default_model": "deepseek/deepseek-v4-flash",
+        "demo_budget_monthly_usd": 25.0,
+        "demo_budget_daily_usd": 5.0,
+        "guest_chat_per_minute": 5,
+        "guest_chat_per_hour": 20,
+    },
+    "server": {
+        "guest_enabled": False,
+        "demo_enabled": False,
+        "registration_open": False,
+        "gallery_public": True,
+        "default_provider": "openai",
+        "default_model": "gpt-4o",
+        "demo_budget_monthly_usd": 25.0,
+        "demo_budget_daily_usd": 5.0,
+        "guest_chat_per_minute": 5,
+        "guest_chat_per_hour": 20,
+    },
+}
+
+
+def _config_file_path() -> Path | None:
+    """Path of the YAML config file, if one exists to read."""
+    configured = (settings.AGENTOS_CONFIG_FILE or "").strip()
+    if configured:
+        path = Path(configured)
+        if not path.is_absolute():
+            path = Path(__file__).resolve().parents[3] / path
+        return path if path.exists() else None
+    candidate = Path(__file__).resolve().parents[3] / "agentos.config.yaml"
+    return candidate if candidate.exists() else None
+
+
+_config_file_cache: dict[str, Any] | None = None
+_config_file_cache_path: Path | None = None
+
+
+def load_config_file(force: bool = False) -> dict[str, Any]:
+    """Load the YAML config file (cached; only known keys are kept).
+
+    Missing file, bad YAML or unknown keys never break startup: they log
+    a warning and the file is treated as empty.
+    """
+    global _config_file_cache, _config_file_cache_path
+    path = _config_file_path()
+    if not force and _config_file_cache is not None and _config_file_cache_path == path:
+        return _config_file_cache
+    data: dict[str, Any] = {}
+    if path is not None:
+        try:
+            import yaml
+
+            raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            if not isinstance(raw, dict):
+                raise ValueError("top level must be a mapping")
+            data = {k: v for k, v in raw.items() if k in SETTING_KEYS or k in ("mode", "auth_mode")}
+        except Exception as e:
+            logger.warning(f"Ignoring config file {path}: {e}")
+            data = {}
+    _config_file_cache = data
+    _config_file_cache_path = path
+    return data
+
+
+def reset_config_file_cache() -> None:
+    """Drop the cached config file (tests)."""
+    global _config_file_cache, _config_file_cache_path
+    _config_file_cache = None
+    _config_file_cache_path = None
+
+
+def _env_value(key: str) -> Any:
+    """The env-var value for a key, or None when unset.
+
+    Empty strings count as unset (a bare ``AGENTOS_DEFAULT_MODEL=`` in a
+    .env file must not lock the key to empty).
+    """
+    attr = ENV_FOR_KEY.get(key)
+    if not attr:
+        return None
+    value = getattr(settings, attr, None)
+    if value is None:
+        return None
+    if isinstance(value, str) and not value.strip():
+        return None
+    return value
+
+
+def _coerce(key: str, value: Any) -> Any:
+    """Coerce a file/stored value to the key's type (bool/float/int/str)."""
+    defaults = MODE_DEFAULTS["shared"]
+    default = defaults[key]
+    if isinstance(default, bool):
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            return value.strip().lower() in ("1", "true", "yes", "on")
+        return bool(value)
+    if isinstance(default, float):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return default
+    if isinstance(default, int):
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return default
+    return str(value)
+
+
+def get_stored_settings(db) -> dict[str, Any]:
+    """The admin-saved settings doc (empty when never saved)."""
+    if db is None:
+        return {}
+    try:
+        doc = db.get(DEPLOYMENT_SETTINGS, DEPLOYMENT_DOC_ID)
+    except Exception as e:
+        logger.warning(f"Deployment settings read skipped: {e}")
+        return {}
+    if not doc:
+        return {}
+    return {k: v for k, v in dict(doc).items() if k in SETTING_KEYS or k in ("admin_email", "admin_name", "setup_completed_at", "setup_completed", MODE_KEY)}
+
+
+def get_stored_mode(db) -> str | None:
+    """The wizard-chosen mode from the DB, if any."""
+    mode = (get_stored_settings(db).get(MODE_KEY) or "").strip().lower()
+    return mode if mode in VALID_MODES else None
+
+
+def effective_mode(db=None) -> str:
+    """The mode that governs posture defaults: explicit env wins, else
+    the wizard-stored mode, else the boot default (shared)."""
+    if os.environ.get("AGENTOS_MODE") or os.environ.get("LOCAL_MODE"):
+        try:
+            return settings.mode
+        except ValueError:
+            return "shared"
+    if db is not None:
+        stored = get_stored_mode(db)
+        if stored:
+            return stored
+    try:
+        return settings.mode
+    except ValueError:
+        return "shared"
+
+
+def is_setup_completed(db) -> bool:
+    """True once first-run setup finished (wizard or headless bootstrap).
+
+    Grandfathered installs with a superuser but no flag count as done:
+    setup is a once-per-install step, and an existing admin proves the
+    operator already set the instance up.
+    """
+    stored = get_stored_settings(db)
+    if stored.get("setup_completed"):
+        return True
+    try:
+        rows = db.query("users") if db is not None else []
+    except Exception:
+        rows = []
+    return any(bool(r.get("is_superuser")) for r in rows)
+
+
+def mark_setup_completed(db) -> None:
+    """Persist setup_completed (and invalidate the setup token)."""
+    from app.core import setup_token
+    from app.core.db import now_iso
+
+    doc = get_stored_settings(db)
+    doc["setup_completed"] = True
+    doc["setup_completed_at"] = now_iso()
+    db.set(DEPLOYMENT_SETTINGS, DEPLOYMENT_DOC_ID, doc)
+    setup_token.invalidate_setup_token()
+
+
+def get_effective_settings(db=None) -> dict[str, Any]:
+    """Resolve every setting with its source.
+
+    Returns ``{key: {"value": ..., "source": "env"|"file"|"saved"|"default"}}``.
+    Precedence: env > file > saved admin setting > mode default. Local
+    mode forces guest/demo/registration off regardless of the other
+    layers: there is no anonymous state on a single-user server. When
+    AGENTOS_ENABLE_PERSISTENT_CONFIG=false the DB layer is skipped
+    entirely (env wins, UI edits are not saved — Open WebUI rule).
+    """
+    mode = effective_mode(db)
+    try:
+        local = settings.is_local_mode
+    except ValueError:
+        local = False
+    defaults = MODE_DEFAULTS.get(mode, MODE_DEFAULTS["shared"])
+    file_values = load_config_file()
+    stored = get_stored_settings(db) if settings.AGENTOS_ENABLE_PERSISTENT_CONFIG else {}
+    resolved: dict[str, Any] = {}
+    for key in SETTING_KEYS:
+        env_value = _env_value(key)
+        if env_value is not None:
+            resolved[key] = {"value": _coerce(key, env_value), "source": "env"}
+        elif key in file_values:
+            resolved[key] = {"value": _coerce(key, file_values[key]), "source": "file"}
+        elif key in stored:
+            resolved[key] = {"value": _coerce(key, stored[key]), "source": "saved"}
+        else:
+            resolved[key] = {"value": defaults[key], "source": "default"}
+    if local:
+        for key in ("guest_enabled", "demo_enabled", "registration_open"):
+            resolved[key] = {"value": False, "source": "local-mode"}
+    return resolved
+
+
+def effective_values(db=None) -> dict[str, Any]:
+    """Plain ``{key: value}`` view of :func:`get_effective_settings`."""
+    return {k: v["value"] for k, v in get_effective_settings(db).items()}
+
+
+def is_guest_enabled(db=None) -> bool:
+    """Whether unauthenticated guests get the read-only guest role."""
+    return bool(effective_values(db).get("guest_enabled", False))
+
+
+def is_demo_enabled(db=None) -> bool:
+    """Whether the public demo workspace + demo chat are on."""
+    return bool(effective_values(db).get("demo_enabled", False))
+
+
+def is_registration_open(db=None) -> bool:
+    """Whether a brand-new user may sign up (first sign-in creates them)."""
+    return bool(effective_values(db).get("registration_open", True))
+
+
+def is_gallery_public(db=None) -> bool:
+    """Whether the gallery lists without a login."""
+    return bool(effective_values(db).get("gallery_public", True))
+
+
+def save_stored_settings(db, updates: dict[str, Any]) -> dict[str, Any]:
+    """Persist admin-chosen settings (only known keys, coerced).
+
+    Keys locked by env or file are refused: the caller must unset the
+    env/file value first. When AGENTOS_ENABLE_PERSISTENT_CONFIG=false
+    nothing is saved at all (env is authoritative — Open WebUI rule).
+    Returns the stored doc.
+    """
+    from app.core.db import now_iso
+
+    if not settings.AGENTOS_ENABLE_PERSISTENT_CONFIG:
+        raise ValueError(
+            "Persistent config is disabled (AGENTOS_ENABLE_PERSISTENT_CONFIG=false): "
+            "env vars are authoritative and Admin UI edits are NOT saved. "
+            "Set it to true to let the Admin UI own these settings."
+        )
+    known = {k: _coerce(k, v) for k, v in updates.items() if k in SETTING_KEYS}
+    locked = [k for k in known if _env_value(k) is not None or k in load_config_file()]
+    if locked:
+        raise ValueError(
+            "These settings are locked by env var or config file, unset it there first: "
+            + ", ".join(sorted(locked))
+        )
+    doc = get_stored_settings(db)
+    doc.update(known)
+    doc["updated_at"] = now_iso()
+    db.set(DEPLOYMENT_SETTINGS, DEPLOYMENT_DOC_ID, doc)
+    return get_stored_settings(db)
+
+
+def reset_stored_settings(db) -> None:
+    """Wipe the stored deployment settings (lock-out recovery).
+
+    One-shot, driven by AGENTOS_RESET_SETTINGS_ON_START at boot. The
+    operator must unset the flag afterwards, or the next boot wipes again.
+    """
+    try:
+        db.delete(DEPLOYMENT_SETTINGS, DEPLOYMENT_DOC_ID)
+    except Exception as e:
+        logger.warning(f"Deployment settings reset skipped: {e}")
+
+
+def get_admin_email(db) -> str | None:
+    """Email nominated as admin by first-run setup (if any)."""
+    stored = get_stored_settings(db)
+    email = (stored.get("admin_email") or "").strip()
+    return email or None

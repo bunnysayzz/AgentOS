@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.db import FirestoreDB
 from app.core.database import get_db
-from app.api.workspaces import get_workspace_or_404, require_workspace_role
+from app.api.workspaces import get_workspace_for_guest_read, get_workspace_or_404, require_workspace_role
 from app.schemas.artifact import ArtifactCreate, ArtifactUpdate, ArtifactResponse
 from app.models.workspace import Workspace, MembershipRole
 from app.services import artifact_service
@@ -20,7 +20,7 @@ router = APIRouter(
 @router.get("", response_model=list[ArtifactResponse])
 @router.get("/", response_model=list[ArtifactResponse])
 async def list_artifacts(
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
     content_type: str | None = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
@@ -48,7 +48,7 @@ async def create_artifact(
 @router.get("/{artifact_id}", response_model=ArtifactResponse)
 async def get_artifact(
     artifact_id: UUID,
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
     db: FirestoreDB = Depends(get_db),
 ):
     """Get artifact metadata."""

@@ -2,11 +2,17 @@
 
 Covers multi-tenant isolation, role hierarchy enforcement
 (Owner > Admin > Member > Viewer), and membership management rules.
+
+Guest vs local mode: unauthenticated requests are 401 in shared mode, but
+local mode has no account: the local user is implicit, so the same calls
+succeed (see test_create_workspace_requires_auth).
 """
 
 import uuid
 
 import pytest
+
+from tests.conftest import is_local_mode
 
 
 class TestWorkspaceCreation:
@@ -31,7 +37,12 @@ class TestWorkspaceCreation:
 
     async def test_create_workspace_requires_auth(self, client):
         resp = await client.post("/api/v1/workspaces/", json={"name": "No Auth"})
-        assert resp.status_code == 401
+        if is_local_mode():
+            # No account in local mode: the local user creates it directly.
+            assert resp.status_code == 201, resp.text
+            assert resp.json()["slug"] == "no-auth"
+        else:
+            assert resp.status_code == 401
 
 
 class TestAccessControl:

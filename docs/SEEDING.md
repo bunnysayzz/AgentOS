@@ -40,6 +40,17 @@ so every row validates as `ToolResponse` / `PromptResponse`.
   `python scripts/seed_public_content.py` (needs Firebase credentials
   in the environment, see `backend/.env.example`). Idempotent.
 
+### Guest demo workspace
+
+The guest-facing demo is one canonical public workspace (`is_demo: true`,
+owner `demo-owner`), seeded from the same seed as above — see
+[docs/GUEST_MODE.md](GUEST_MODE.md). First guest visit auto-seeds it
+server-side (`GET /demo/workspace`); it resets hourly and via
+`POST /demo/reset` (superuser only). Guests read it through the real
+`guest` role, never through a fake frontend simulation. To seed it
+manually from the command line, use the signed-in flow
+(`POST /demo/seed` with a token) or run the public seeder above.
+
 ## Repairing the legacy public tool
 
 One stored public tool predates the strict schema: non-UUID id, missing

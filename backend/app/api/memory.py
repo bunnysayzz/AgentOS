@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.api.deps import get_current_active_user
-from app.api.workspaces import get_workspace_or_404, require_workspace_role
+from app.api.workspaces import get_workspace_for_guest_read, get_workspace_or_404, require_workspace_role
 from app.schemas.memory import MemoryEntryCreate, MemoryEntryResponse
 from app.models.user import User
 from app.models.workspace import Workspace, MembershipRole
@@ -21,7 +21,7 @@ router = APIRouter(tags=["Memory"])
     response_model=list[MemoryEntryResponse],
 )
 async def list_memory(
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
     agent_id: UUID | None = Query(None),
     memory_type: str | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
@@ -58,7 +58,7 @@ async def store_memory(
 )
 async def get_session_memory(
     session_id: str,
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
     agent_id: UUID | None = Query(None),
     db: FirestoreDB = Depends(get_db),
 ):
@@ -75,7 +75,7 @@ async def get_session_memory(
 )
 async def search_memory(
     q: str = Query(..., min_length=1),
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
     agent_id: UUID | None = Query(None),
     memory_type: str | None = Query(None),
     limit: int = Query(10, ge=1, le=100),

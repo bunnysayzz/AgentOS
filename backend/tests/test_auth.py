@@ -218,3 +218,30 @@ class TestAuthLogout:
         headers = {"Authorization": f"Bearer {test_user['access_token']}"}
         response = await client.post("/api/v1/auth/logout", headers=headers)
         assert response.status_code == 204
+
+
+class TestLocalModeAuth:
+    """Local mode (AGENTOS_MODE=local or LOCAL_MODE=1): no Firebase, no
+    account: deps returns the synthetic local user. Skipped in shared mode;
+    the Firebase-token tests above are the shared-mode contract."""
+
+    async def test_me_without_token_returns_local_user(
+        self, client: AsyncClient, local_mode_only, local_user: dict
+    ):
+        """No token needed: /auth/me returns the synthetic local user."""
+        response = await client.get("/api/v1/auth/me")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["id"] == local_user["id"] == "local-user"
+        assert data["email"] == local_user["email"] == "local@agentos.local"
+        assert data["is_superuser"] is True
+
+    async def test_local_user_has_default_workspace(
+        self, client: AsyncClient, local_mode_only, local_workspace: dict
+    ):
+        """The local user sees its default workspace without signing in."""
+        response = await client.get("/api/v1/workspaces/")
+        assert response.status_code == 200
+        assert local_workspace["slug"] == "local"
+        slugs = [w["slug"] for w in response.json()]
+        assert "local" in slugs

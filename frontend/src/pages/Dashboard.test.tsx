@@ -54,24 +54,25 @@ describe('Dashboard — guest mode', () => {
     mockEmptyBackend()
   })
 
-  it('shows a single clear sign-in CTA with the getting-started checklist', async () => {
+  it('shows the demo workspace to guests, not the landing hero', async () => {
     renderDashboard()
 
-    // Hero headline (split across a gradient span, so match on textContent)
+    // Demo workspace heading, not the landing hero
     const heading = await screen.findByRole('heading', { level: 1 })
-    expect(heading.textContent).toMatch(/Build agents that work while you sleep/i)
+    expect(heading.textContent).toMatch(/Try the demo workspace/i)
+    expect(screen.queryByText(/Build agents that work while you sleep/i)).not.toBeInTheDocument()
 
     // One clear sign-in CTA
-    expect(screen.getByRole('link', { name: /sign in to save your work/i })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /sign up to save your work/i })).toBeInTheDocument()
 
-    // Getting-started checklist guides the new user
-    expect(screen.getByText('Getting Started')).toBeInTheDocument()
-    expect(screen.getByText('Create a workspace')).toBeInTheDocument()
-    expect(screen.getByText('Connect an AI provider')).toBeInTheDocument()
-    expect(screen.getByText('Build your first agent')).toBeInTheDocument()
-    expect(screen.getByText('Run your first workflow')).toBeInTheDocument()
+    // No getting-started checklist for guests — the demo stats replace it
+    expect(screen.queryByText('Getting Started')).not.toBeInTheDocument()
 
-    // Zero-stats are hidden — they'd read as broken for a guest
+    // Demo stat cards (zero here: the mocked backend has no demo content)
+    expect(screen.getByText('Agents', { exact: true })).toBeInTheDocument()
+    expect(screen.getByText('Workflows', { exact: true })).toBeInTheDocument()
+
+    // Zero-stats platform sections stay hidden for guests
     expect(screen.queryByText('Platform Metrics')).not.toBeInTheDocument()
     expect(screen.queryByText('Resources')).not.toBeInTheDocument()
 
@@ -80,15 +81,14 @@ describe('Dashboard — guest mode', () => {
     expect(screen.getByText('MCP Gateway')).toBeInTheDocument()
   })
 
-  it('links the checklist steps to the right pages', async () => {
+  it('links the domain cards to the right pages', async () => {
     renderDashboard()
     const heading = await screen.findByRole('heading', { level: 1 })
-    expect(heading.textContent).toMatch(/Build agents that work while you sleep/i)
+    expect(heading.textContent).toMatch(/Try the demo workspace/i)
 
-    expect(screen.getByRole('link', { name: /create a workspace/i })).toHaveAttribute('href', '/workspaces')
-    expect(screen.getByRole('link', { name: /connect an ai provider/i })).toHaveAttribute('href', '/providers')
-    expect(screen.getByRole('link', { name: /build your first agent/i })).toHaveAttribute('href', '/agents')
-    expect(screen.getByRole('link', { name: /run your first workflow/i })).toHaveAttribute('href', '/workflows')
+    expect(screen.getByRole('link', { name: /mcp gateway/i })).toHaveAttribute('href', '/mcp')
+    expect(screen.getByRole('link', { name: /prompt registry/i })).toHaveAttribute('href', '/prompts')
+    expect(screen.getByRole('link', { name: /artifact store/i })).toHaveAttribute('href', '/artifacts')
   })
 })
 
