@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeftIcon, ChevronRightIcon, CodeIcon, EyeIcon, FileTextIcon, HistoryIcon, PlusIcon, RotateCcwIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { useIsGuest } from '@/utils/guest'
 import WorkspaceSelector from '@/components/WorkspaceSelector'
 import WorkspaceRequired from '@/components/WorkspaceRequired'
 import { confirm } from '@/components/ConfirmDialog'
@@ -18,6 +19,7 @@ export default function Prompts() {
   const storeWsId = useWorkspaceStore((s) => s.selectedWorkspaceId)
   const wsId = paramWsId || storeWsId
   const [showCreate, setShowCreate] = useState(false)
+  const isGuest = useIsGuest()
   const [detailId, setDetailId] = useState<string | null>(null)
   const [viewVersion, setViewVersion] = useState<number | null>(null)
   const [form, setForm] = useState({ name: '', slug: '', description: '', initial_content: '' })
@@ -146,12 +148,12 @@ export default function Prompts() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div><h1 className="text-2xl font-bold">Prompt Registry</h1><p className="text-surface-400 text-sm mt-1">{list.length} prompt{list.length !== 1 ? 's' : ''}</p></div>
-        <div className="flex items-center gap-3"><WorkspaceSelector /><button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Prompt</button></div>
+        <div className="flex items-center gap-3"><WorkspaceSelector />{isGuest ? (<Link to="/login?next=/prompts&reason=Creating+prompts+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating prompts needs an account"><PlusIcon size={16} />New Prompt</Link>) : (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Prompt</button>)}</div>
       </div>
       {isLoading ? (
         <div className="grid gap-3">{Array.from({ length: 3 }).map((_, i) => <div key={i} className="card animate-pulse"><div className="h-5 w-48 bg-surface-800 rounded mb-2" /><div className="h-4 w-32 bg-surface-800 rounded" /></div>)}</div>
       ) : list.length === 0 ? (
-        <div className="glass-panel p-12 text-center"><FileTextIcon className="w-12 h-12 text-surface-600 mx-auto mb-3" /><h3 className="text-lg font-medium text-surface-400">No prompts yet</h3><p className="text-sm text-surface-500 mt-1 mb-4">Create your first prompt template</p><button onClick={() => setShowCreate(true)} className="btn-primary">Create Prompt</button></div>
+        <div className="glass-panel p-12 text-center"><FileTextIcon className="w-12 h-12 text-surface-600 mx-auto mb-3" /><h3 className="text-lg font-medium text-surface-400">No prompts yet</h3><p className="text-sm text-surface-500 mt-1 mb-4">Create your first prompt template</p>{isGuest ? (<Link to="/login?next=/prompts&reason=Creating+prompts+needs+an+account" className="btn-primary">Create Prompt</Link>) : (<button onClick={() => setShowCreate(true)} className="btn-primary">Create Prompt</button>)}</div>
       ) : (
         <div className="grid gap-3">{list.map((p) => (
           <div key={p.id} onClick={() => setDetailId(p.id)} className="card flex items-center justify-between group cursor-pointer">
@@ -163,7 +165,7 @@ export default function Prompts() {
           </div>
         ))}</div>
       )}
-      {showCreate && (
+      {showCreate && !isGuest && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={() => setShowCreate(false)}>
           <div className="w-full max-w-md glass-panel p-6" onClick={(e) => e.stopPropagation()}>
             <h2 className="text-lg font-semibold mb-4">Create Prompt</h2>

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import * as Sentry from '@sentry/react'
 import App from './App'
 import { attachAuthStateSync } from '@/services/firebase'
+import { isLocalMode } from '@/utils/localMode'
 import './index.css'
 
 // ─── Error tracking (env-gated) ────────────────────────────────────────
@@ -35,8 +36,10 @@ if (analyticsUrl) {
 
 // Firebase Auth is the single source of truth for sessions: reconcile the
 // persisted store at boot and keep it in sync across tabs (sign-out in one
-// tab signs out everywhere). No-op when Firebase isn't configured.
-attachAuthStateSync()
+// tab signs out everywhere). No-op when Firebase isn't configured. Skipped
+// entirely in local mode (VITE_LOCAL_MODE=1), where the store already holds
+// the constant local user and there is no Firebase session to sync.
+if (!isLocalMode()) attachAuthStateSync()
 
 const queryClient = new QueryClient({
   defaultOptions: {

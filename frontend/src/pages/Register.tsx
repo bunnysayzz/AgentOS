@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { EyeIcon, EyeOffIcon, LockIcon, LogoIcon, MailIcon, UserIcon, UserPlusIcon, GoogleIcon } from '@/components/Icons'
 import axios from 'axios'
 import { useAuthStore } from '@/stores/authStore'
+import { fetchSetupStatus } from '@/services/demo'
 import { loginWithGoogle, signupWithFirebaseEmail, checkGoogleRedirect, firebaseUserToStoreUser, type FirebaseUser } from '@/services/firebase'
 
 const API_BASE = import.meta.env.VITE_API_URL
@@ -24,6 +25,24 @@ export default function Register() {
     rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')
       ? rawRedirect
       : null
+
+  // Registration closed on this instance? The backend enforces it too
+  // (401 on new users); this banner tells the user before they fill the
+  // form out. The setup-nominated admin email is exempt server-side.
+  // Plain fetch, no react-query: this page renders in tests without a
+  // QueryClient.
+  const [registrationClosed, setRegistrationClosed] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    fetchSetupStatus()
+      .then((s) => {
+        if (!cancelled) setRegistrationClosed(s !== undefined && !s.registration_open)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   /**
    * Exchange a Firebase ID token for the profile. The backend auto-creates
@@ -194,6 +213,12 @@ export default function Register() {
         </div>
 
         <div className="glass-strong rounded-2xl p-6 space-y-4 shadow-glass">
+          {registrationClosed && (
+            <div className="px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-sm">
+              Registration is closed on this instance. Ask the operator for an invite, or{' '}
+              <Link to="/login" className="font-medium underline">sign in</Link> if you already have an account.
+            </div>
+          )}
           {error && (
             <div data-testid="auth-error" className="px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
               {error}

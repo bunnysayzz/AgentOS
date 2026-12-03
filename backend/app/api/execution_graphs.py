@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.core.db import FirestoreDB
 from app.core.database import get_db
-from app.api.workspaces import get_workspace_or_404
+from app.api.workspaces import get_workspace_for_guest_read
 from app.schemas.execution_graph import (
     ExecutionGraphNodeResponse,
     ExecutionGraphResponse,
@@ -23,7 +23,7 @@ router = APIRouter(
 @router.get("/graph", response_model=ExecutionGraphResponse)
 async def get_execution_graph(
     execution_id: UUID,
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
     db: FirestoreDB = Depends(get_db),
 ):
     """Get the full execution graph with all nodes and summary stats."""
@@ -39,7 +39,7 @@ async def get_execution_graph(
 @router.get("/graph/nodes", response_model=list[ExecutionGraphNodeResponse])
 async def list_execution_nodes(
     execution_id: UUID,
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
     db: FirestoreDB = Depends(get_db),
 ):
     """List all nodes in an execution graph."""
@@ -51,7 +51,7 @@ async def list_execution_nodes(
 async def get_execution_node(
     execution_id: UUID,
     node_id: UUID,
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
     db: FirestoreDB = Depends(get_db),
 ):
     """Get a specific execution graph node."""

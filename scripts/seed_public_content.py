@@ -10,12 +10,14 @@ Usage, from the repo root, with Firebase credentials in the environment
 backend/.env.example):
 
     python scripts/seed_public_content.py
+    python scripts/seed_public_content.py --demo-workspace   # also seed the guest demo workspace
 
 The same content is also seeded by POST /api/v1/demo/seed for a signed-in
 user; this script is for operators seeding a fresh deploy before anyone
 signs in. Prints what was created and what was skipped.
 """
 
+import argparse
 import asyncio
 import json
 import sys
@@ -28,8 +30,20 @@ from app.services import demo_service  # noqa: E402
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--demo-workspace",
+        action="store_true",
+        help="Also seed the canonical guest demo workspace (is_demo, owner demo-owner).",
+    )
+    args = parser.parse_args()
+
     async def run() -> dict:
-        return await demo_service.seed_public_content(FirestoreDB())
+        db = FirestoreDB()
+        result = await demo_service.seed_public_content(db)
+        if args.demo_workspace:
+            result["demo_workspace"] = await demo_service.seed_public_demo_workspace(db)
+        return result
 
     print(json.dumps(asyncio.run(run()), indent=2, default=str))
     return 0

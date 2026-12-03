@@ -30,10 +30,37 @@ async def get_dashboard_stats(
     """Compute the full dashboard payload in one call.
 
     Guests (``user is None``) get zeroed stats — the page renders its
-    guest/onboarding state without touching any collections.
+    guest/onboarding state without touching any collections. The synthetic
+    guest role (``is_guest``) gets the public demo workspace's stats, so a
+    guest dashboard shows real demo numbers instead of a landing hero.
+    Global counters (calls, tokens, spend, keys, providers) stay zeroed
+    for guests: they describe other users' usage, not the demo.
     """
     if user is None:
         return _empty_stats()
+
+    if user.get("is_guest"):
+        from app.services import demo_service
+
+        demo = await demo_service.get_demo_workspace(db)
+        if demo is None:
+            return {**_empty_stats(), "is_guest": True, "demo_available": False}
+        ws_id = str(demo["id"])
+        return {
+            "workspaces": [{"id": ws_id, "name": demo.get("name"), "role": "guest"}],
+            "workspace_count": 1,
+            "model_count": len(await mcp_service.get_available_models(db)),
+            "call_count": 0,
+            "total_tokens": 0,
+            "total_cost_usd": 0.0,
+            "key_count": 0,
+            "configured_providers": 0,
+            "first_ws": ws_id,
+            "workspace": await _workspace_stats(db, ws_id, days),
+            "is_guest": True,
+            "is_demo": True,
+            "demo_available": True,
+        }
 
     # ─── Global stats ────────────────────────────────────────────────────
     workspaces, _total = await workspace_service.list_user_workspaces(db, user)

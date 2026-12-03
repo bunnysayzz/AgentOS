@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.db import FirestoreDB
 from app.core.database import get_db
-from app.api.workspaces import get_workspace_or_404, require_workspace_role
+from app.api.workspaces import get_workspace_for_guest_read, get_workspace_or_404, require_workspace_role
 from app.schemas.agent import (
     AgentCreate,
     AgentUpdate,
@@ -39,7 +39,7 @@ async def list_agent_templates() -> list[dict]:
 
 async def get_agent_or_404(
     agent_id: UUID,
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
     db: FirestoreDB = Depends(get_db),
 ) -> Agent:
     """Get an agent and verify it belongs to the workspace."""
@@ -55,7 +55,7 @@ async def get_agent_or_404(
 @router.get("", response_model=list[AgentResponse])
 @router.get("/", response_model=list[AgentResponse])
 async def list_agents(
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: FirestoreDB = Depends(get_db),

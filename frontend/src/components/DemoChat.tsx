@@ -1,0 +1,136 @@
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { demoChat, type DemoAgent, type DemoChatMessage } from '@/services/demo'
+import { XIcon, SendIcon, BotIcon } from '@/components/Icons'
+
+/** Guest chat with one published demo agent (P1: capped demo-provider chat).
+
+ * Runs on the operator's env-configured demo key, 5 messages a minute /
+ * 20 an hour per visitor, no tools, no stored history. When no demo key
+ * is configured the backend answers 503 and this shows the honest state
+ * instead of faking a reply. Guests never type a key here: session-only
+ * BYOK is a follow-up, not built yet.
+ */
+export default function DemoChat({
+  agent,
+  onClose,
+}: {
+  agent: DemoAgent
+  onClose: () => void
+}) {
+  const [messages, setMessages] = useState<DemoChatMessage[]>([])
+  const [input, setInput] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [keyMissing, setKeyMissing] = useState(false)
+
+  const send = async () => {
+    const text = input.trim()
+    if (!text || sending) return
+    setInput('')
+    setError(null)
+    const next = [...messages, { role: 'user' as const, content: text }]
+    setMessages(next)
+    setSending(true)
+    try {
+      const data = await demoChat(agent.id, next.slice(-10))
+      const reply = data.choices?.[0]?.message?.content || '(no reply)'
+      setMessages([...next, { role: 'assistant' as const, content: reply }])
+    } catch (err: any) {
+      const status = err?.response?.status
+      const detail = err?.response?.data?.detail || 'Demo chat failed. Try again.'
+      if (status === 503) setKeyMissing(true)
+      setError(detail)
+      setMessages(next)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={onClose}>
+      <div
+        className="w-full max-w-lg glass-panel p-5 flex flex-col max-h-[80vh]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3 mb-1">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-primary-500/20 to-primary-600/20 border border-primary-500/10 flex items-center justify-center flex-shrink-0">
+              <BotIcon size={18} className="text-primary-400" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-semibold truncate">{agent.name}</h2>
+              <p className="text-xs text-surface-500 truncate">
+                Demo chat · {agent.model_provider}/{agent.model_name} · capped, no tools
+              </p>
+            </div>
+          </div>
+          <button onClick={onClose} className="text-surface-500 hover:text-surface-300 flex-shrink-0" aria-label="Close chat">
+            <XIcon size={18} />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto space-y-3 py-4 min-h-[200px]">
+          {messages.length === 0 && !error && (
+            <p className="text-sm text-surface-500 text-center py-8">
+              Ask {agent.name} something. This is a read-only demo — the agent
+              cannot change anything, and the conversation is not saved.
+            </p>
+          )}
+          {messages.map((m, i) => (
+            <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              <div
+                className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap ${
+                  m.role === 'user'
+                    ? 'bg-primary-500/20 text-surface-100'
+                    : 'bg-surface-800/70 text-surface-200'
+                }`}
+              >
+                {m.content}
+              </div>
+            </div>
+          ))}
+          {sending && (
+            <div className="flex justify-start">
+              <div className="rounded-2xl px-3.5 py-2.5 bg-surface-800/70 text-sm text-surface-400">Thinking…</div>
+            </div>
+          )}
+          {error && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-200">
+              {error}
+              {keyMissing && (
+                <span className="block mt-1">
+                  <Link to="/login" className="font-semibold underline underline-offset-2">
+                    Sign in
+                  </Link>{' '}
+                  and add your own provider key to chat instead.
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 pt-3 border-t border-surface-700/30">
+          <input
+            type="text"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') send()
+            }}
+            placeholder={`Message ${agent.name}…`}
+            maxLength={2000}
+            disabled={sending || keyMissing}
+            className="input-field flex-1"
+          />
+          <button onClick={send} disabled={!input.trim() || sending || keyMissing} className="btn-primary px-3 py-2" aria-label="Send message">
+            <SendIcon size={16} />
+          </button>
+        </div>
+        <p className="text-[11px] text-surface-500 mt-2 text-center">
+          Guest demo — read-only, 5 messages a minute. Nothing you type is saved.
+        </p>
+      </div>
+    </div>
+  )
+}

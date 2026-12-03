@@ -1,6 +1,11 @@
 """Application configuration via environment variables."""
 
+import sys
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.core.secrets_gen import ensure_generated_secrets
 
 
 class Settings(BaseSettings):
@@ -18,8 +23,87 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
 
+    # Run mode: "shared" (Firebase + multi-user, the default), "local"
+    # (single-user on this machine: synthetic local user, SQLite storage,
+    # no Firebase project needed), "demo" (public demo: guest role on,
+    # demo workspace seeded, registration open) or "server" (self-hosted
+    # multi-user: first-admin setup, registration closed after setup
+    # unless opened). LOCAL_MODE=1 is shorthand for local.
+    AGENTOS_MODE: str = "shared"
+    LOCAL_MODE: bool = False
+
+    # Auth mode override: "" (auto from AGENTOS_MODE), "local" (no login),
+    # "first-admin" (first user via setup becomes admin, registration
+    # closes after setup unless AGENTOS_REGISTRATION_OPEN=1) or "shared"
+    # (Firebase multi-user, FIRST_SUPERUSER_EMAIL names the admin).
+    # SSO is not implemented yet: setting "sso" fails fast at startup
+    # rather than silently behaving like something else.
+    AGENTOS_AUTH_MODE: str = ""
+
+    # Bind host. "" means auto: 127.0.0.1 in local mode, 0.0.0.0
+    # otherwise. Local mode refuses 0.0.0.0 without auth unless
+    # AGENTOS_PUBLIC_UNAUTHENTICATED_I_UNDERSTAND_THE_RISK=true is set
+    # explicitly (see validate_local_mode_bind).
+    AGENTOS_HOST: str = ""
+    AGENTOS_PUBLIC_UNAUTHENTICATED_I_UNDERSTAND_THE_RISK: bool = False
+
+    # First-run setup gate (Dify INIT_PASSWORD / Grist boot-key pattern):
+    # the token that unlocks /setup. AGENTOS_SETUP_TOKEN wins, else
+    # AGENTOS_INIT_PASSWORD, else a generated token printed in the logs.
+    AGENTOS_SETUP_TOKEN: str = ""
+    AGENTOS_INIT_PASSWORD: str = ""
+
+    # Headless admin bootstrap (Open WebUI WEBUI_ADMIN_* pattern): when
+    # set, first boot nominates this email as admin, closes signup and
+    # marks setup complete — no wizard. The password lives in Firebase,
+    # not here: AGENTOS_ADMIN_PASSWORD is deliberately NOT a setting (see
+    # main.py startup validation, which refuses it with an explanation).
+    AGENTOS_ADMIN_EMAIL: str = ""
+    AGENTOS_ADMIN_NAME: str = ""
+
+    # Persistent config escape hatch (Open WebUI ENABLE_PERSISTENT_CONFIG):
+    # true (default) means Admin-UI settings live in the DB and win over
+    # unset env vars; false means env vars are authoritative and Admin-UI
+    # edits are NOT saved (PATCH answers 400 saying so).
+    AGENTOS_ENABLE_PERSISTENT_CONFIG: bool = True
+    # Lock-out recovery (Open WebUI RESET_CONFIG_ON_START): true wipes the
+    # stored deployment settings once at startup, then the operator must
+    # unset it. One-shot by design.
+    AGENTOS_RESET_SETTINGS_ON_START: bool = False
+
+    # Optional YAML config file (repo-root agentos.config.yaml by
+    # default when present; AGENTOS_CONFIG_FILE overrides the path).
+    # Same keys as the AGENTOS_* env vars below, in snake_case.
+    # Precedence: env var > config file > admin settings (stored in the
+    # DB, changed from the Admin UI) > mode default.
+    AGENTOS_CONFIG_FILE: str = ""
+
+    # Deployment toggles. None means "not set here" — the config file,
+    # admin settings, then the mode default decide. Set one explicitly
+    # (env or file) to lock it: the Admin UI shows it as env/file-locked.
+    AGENTOS_GUEST_ENABLED: bool | None = None
+    AGENTOS_DEMO_ENABLED: bool | None = None
+    AGENTOS_REGISTRATION_OPEN: bool | None = None
+    AGENTOS_GALLERY_PUBLIC: bool | None = None
+    AGENTOS_DEFAULT_PROVIDER: str = ""
+    AGENTOS_DEFAULT_MODEL: str = ""
+    AGENTOS_DEMO_BUDGET_MONTHLY_USD: float | None = None
+    AGENTOS_DEMO_BUDGET_DAILY_USD: float | None = None
+    AGENTOS_GUEST_CHAT_PER_MINUTE: int | None = None
+    AGENTOS_GUEST_CHAT_PER_HOUR: int | None = None
+
+    # Storage backend: "sqlite" | "firestore". Empty means auto: sqlite in
+    # local mode, firestore otherwise.
+    STORAGE_BACKEND: str = ""
+    # SQLite file for local mode (default backend/data/agentos.db). Relative
+    # paths resolve against the backend/ directory.
+    SQLITE_PATH: str = ""
+
     # Firebase & Google Cloud
-    FIREBASE_PROJECT_ID: str = "agentos-7f01e"
+    # No hardcoded default: a Firebase project id is required only when the
+    # Firestore backend / Firebase auth is actually used (see
+    # require_firebase_project_id); local mode never needs one.
+    FIREBASE_PROJECT_ID: str = ""
     FIREBASE_USER_EMAIL: str = ""
     FIREBASE_CLIENT_ID: str = ""
     FIREBASE_REFRESH_TOKEN: str = ""
@@ -194,5 +278,126 @@ class Settings(BaseSettings):
     # Optional shared secret for MCP HTTP auth (when unset, API keys are used)
     MCP_ACCESS_TOKEN: str = ""
 
+    # ─── Derived mode helpers ──────────────────────────────────────
+
+    @property
+    def mode(self) -> str:
+        """Normalized run mode: shared | local | demo | server."""
+        mode = (self.AGENTOS_MODE or "shared").strip().lower()
+        if self.LOCAL_MODE:
+            return "local"
+        if mode not in ("shared", "local", "demo", "server"):
+            raise ValueError(
+                f"Invalid AGENTOS_MODE {mode!r}: use 'shared', 'local', 'demo' or 'server'"
+            )
+        return mode
+
+    @property
+    def is_local_mode(self) -> bool:
+        """True when running single-user local mode."""
+        return self.mode == "local"
+
+    @property
+    def is_demo_mode(self) -> bool:
+        """True when running the public demo (guest role on)."""
+        return self.mode == "demo"
+
+    @property
+    def is_server_mode(self) -> bool:
+        """True when running self-hosted multi-user (first-admin setup)."""
+        return self.mode == "server"
+
+    @property
+    def effective_auth_mode(self) -> str:
+        """'local' | 'first-admin' | 'shared' (SSO fails fast, not faked)."""
+        override = (self.AGENTOS_AUTH_MODE or "").strip().lower()
+        if override:
+            if override not in ("local", "first-admin", "shared"):
+                raise ValueError(
+                    f"Invalid AGENTOS_AUTH_MODE {override!r}: use 'local', "
+                    "'first-admin' or 'shared'. SSO is not implemented yet."
+                )
+            return override
+        if self.is_local_mode:
+            return "local"
+        if self.is_server_mode:
+            return "first-admin"
+        return "shared"
+
+    @property
+    def bind_host(self) -> str:
+        """Host the server binds: explicit AGENTOS_HOST, else loopback in
+        local mode and 0.0.0.0 otherwise."""
+        configured = (self.AGENTOS_HOST or "").strip()
+        if configured:
+            return configured
+        return "127.0.0.1" if self.is_local_mode else "0.0.0.0"
+
+    def validate_local_mode_bind(self) -> None:
+        """Refuse an unauthenticated public bind in local mode.
+
+        Local mode has no login at all, so it is only safe on loopback.
+        Binding 0.0.0.0 needs the explicit risk flag — the same rule
+        Open WebUI documents for WEBUI_AUTH=False and n8n/Langflow
+        document for auto-login. Call at startup, before serving.
+        """
+        if self.is_local_mode and self.bind_host == "0.0.0.0":
+            if not self.AGENTOS_PUBLIC_UNAUTHENTICATED_I_UNDERSTAND_THE_RISK:
+                raise RuntimeError(
+                    "Refusing to run local mode on 0.0.0.0 without auth: "
+                    "local mode has no login, so anyone on the network could "
+                    "use it. Bind 127.0.0.1 (the default), or set "
+                    "AGENTOS_PUBLIC_UNAUTHENTICATED_I_UNDERSTAND_THE_RISK=true "
+                    "if you really mean to expose it."
+                )
+
+    @property
+    def effective_storage_backend(self) -> str:
+        """'sqlite' or 'firestore' (explicit STORAGE_BACKEND wins, else auto)."""
+        explicit = (self.STORAGE_BACKEND or "").strip().lower()
+        if explicit:
+            if explicit not in ("sqlite", "firestore"):
+                raise ValueError(
+                    f"Invalid STORAGE_BACKEND {explicit!r}: use 'sqlite' or 'firestore'"
+                )
+            return explicit
+        return "sqlite" if self.is_local_mode else "firestore"
+
+    @property
+    def sqlite_path(self) -> Path:
+        """Filesystem path of the SQLite file used in local mode."""
+        backend_dir = Path(__file__).resolve().parents[2]
+        configured = (self.SQLITE_PATH or "").strip()
+        if configured:
+            path = Path(configured)
+            if not path.is_absolute():
+                path = backend_dir / path
+            return path
+        return backend_dir / "data" / "agentos.db"
+
+    def require_firebase_project_id(self) -> str:
+        """Return the Firebase project id or raise a clear error.
+
+        Only call this on a code path that really needs Firebase (Firestore
+        backend / Firebase token verification). Local mode never calls it,
+        so local runs work with no Firebase project configured.
+        """
+        project_id = (self.FIREBASE_PROJECT_ID or "").strip()
+        if project_id:
+            return project_id
+        raise RuntimeError(
+            "FIREBASE_PROJECT_ID is not set. Set it to your Firebase project id "
+            "to use Firestore / Firebase auth, or run in local mode "
+            "(AGENTOS_MODE=local or LOCAL_MODE=1), which uses SQLite and "
+            "needs no Firebase project."
+        )
+
+
+# First-run secret generation: replace the shipped placeholder SECRET_KEY /
+# ENCRYPTION_KEY with strong random values persisted to backend/.env (never
+# overwriting a real value). Skipped under pytest so the test suite never
+# writes to the checkout; the helper stays directly callable/testable.
+if "pytest" not in sys.modules:
+    ensure_generated_secrets()
 
 settings = Settings()

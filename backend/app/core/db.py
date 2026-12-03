@@ -16,8 +16,13 @@ rules that keep the migration simple and index-free:
   the old relational rows (every column present).
 """
 
+import json
+import re
+import sqlite3
+import threading
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable
 
 from app.core.firebase import get_firestore_db
@@ -308,3 +313,232 @@ class FirestoreDB:
                 continue
             result[group] = result.get(group, 0) + (row.get(sum_key) or 0)
         return result
+
+
+# ─── Local SQLite backend ──────────────────────────────────────────────
+
+_TABLE_NAME_RE = re.compile(r"[A-Za-z0-9_]+")
+
+
+def _matches(doc: dict, field: str | None, value: Any) -> bool:
+    """One equality filter, mirroring Firestore ``==`` (bool != int)."""
+    if field is None:
+        return True
+    actual = doc.get(field)
+    if isinstance(value, bool) or isinstance(actual, bool):
+        return isinstance(actual, bool) and isinstance(value, bool) and actual == value
+    return actual == value
+
+
+class SQLiteDB:
+    """Local SQLite backend behind the same interface as :class:`FirestoreDB`.
+
+    Stdlib ``sqlite3`` only, no new dependencies. One table per collection
+    (``seq`` autoincrement PK for stable insertion order, ``id`` unique,
+    ``doc`` holding the JSON document), same get/set/query/delete semantics as FirestoreDB, so services run unchanged
+    in local mode. Firestore code is untouched — this is an additional
+    backend selected by :func:`make_db`, never a replacement.
+    """
+
+    def __init__(self, path: str | Path | None = None):
+        from app.core.config import settings
+
+        self.path = Path(path) if path is not None else settings.sqlite_path
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA busy_timeout=5000")
+        self._tables: set[str] = set()
+
+    # ─── internals ───────────────────────────────────────────────
+
+    def _table(self, coll: str) -> str:
+        if not _TABLE_NAME_RE.fullmatch(coll):
+            raise ValueError(f"Invalid collection name: {coll!r}")
+        return f'"{coll}"'
+
+    def _ensure_table(self, coll: str) -> None:
+        if coll in self._tables:
+            return
+        self._conn.execute(
+            f"CREATE TABLE IF NOT EXISTS {self._table(coll)} "
+            "(seq INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "id TEXT UNIQUE NOT NULL, "
+            "doc TEXT NOT NULL)"
+        )
+        self._conn.commit()
+        self._tables.add(coll)
+
+    def _fetch_all(self, coll: str) -> list[dict]:
+        """All documents in insertion order."""
+        with self._lock:
+            self._ensure_table(coll)
+            rows = self._conn.execute(
+                f"SELECT id, doc FROM {self._table(coll)} ORDER BY seq"
+            ).fetchall()
+        docs: list[dict] = []
+        for doc_id, raw in rows:
+            data = json.loads(raw)
+            data["id"] = doc_id
+            docs.append(AttrDict(data))
+        return docs
+
+    def close(self) -> None:
+        """Close the underlying connection (tests / shutdown)."""
+        with self._lock:
+            self._conn.close()
+
+    # ─── Document operations (same semantics as FirestoreDB) ──────
+
+    def get(self, coll: str, doc_id: str) -> dict | None:
+        """Fetch a single document; returns None when missing."""
+        with self._lock:
+            self._ensure_table(coll)
+            row = self._conn.execute(
+                f"SELECT id, doc FROM {self._table(coll)} WHERE id = ?",
+                (str(doc_id),),
+            ).fetchone()
+        if row is None:
+            return None
+        data = json.loads(row[1])
+        data["id"] = row[0]
+        return AttrDict(data)
+
+    def set(self, coll: str, doc_id: str, data: dict) -> None:
+        """Create or overwrite a document (every key persisted, incl. None)."""
+        payload = dict(data)
+        if not payload.get("created_at"):
+            payload["created_at"] = now_iso()
+        payload["updated_at"] = now_iso()
+        raw = json.dumps(payload, default=str)
+        with self._lock:
+            self._ensure_table(coll)
+            self._conn.execute(
+                f"INSERT INTO {self._table(coll)} (id, doc) VALUES (?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET doc = excluded.doc",
+                (str(doc_id), raw),
+            )
+            self._conn.commit()
+
+    def add(self, coll: str, data: dict) -> str:
+        """Insert a document, auto-generating an id; returns the id."""
+        stamp(data)
+        doc_id = data["id"]
+        self.set(coll, doc_id, data)
+        return doc_id
+
+    def delete(self, coll: str, doc_id: str) -> None:
+        """Hard-delete a document."""
+        with self._lock:
+            self._ensure_table(coll)
+            self._conn.execute(
+                f"DELETE FROM {self._table(coll)} WHERE id = ?",
+                (str(doc_id),),
+            )
+            self._conn.commit()
+
+    def exists(self, coll: str, doc_id: str) -> bool:
+        return self.get(coll, doc_id) is not None
+
+    # ─── Query operations (single equality filter, in Python) ─────
+
+    def query(self, coll: str, field: str | None = None, value: Any = None) -> list[dict]:
+        """Return all documents matching one equality filter (or all)."""
+        return [r for r in self._fetch_all(coll) if _matches(r, field, value)]
+
+    def query_since(
+        self,
+        coll: str,
+        field: str | None,
+        value: Any,
+        since_iso: str,
+        limit: int | None = None,
+    ) -> list[dict]:
+        """Documents with one equality filter AND ``created_at >= since_iso``."""
+        rows = [
+            r
+            for r in self.query(coll, field, value)
+            if (r.get("created_at") or "") >= since_iso
+        ]
+        if limit is not None:
+            rows = rows[:limit]
+        return rows
+
+    def query_top(
+        self,
+        coll: str,
+        field: str | None,
+        value: Any,
+        limit: int,
+    ) -> list[dict]:
+        """Newest N documents matching one equality filter (created_at DESC)."""
+        rows = self.query(coll, field, value)
+        rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+        return rows[:limit]
+
+    def get_first(self, coll: str, field: str | None = None, value: Any = None) -> dict | None:
+        """Return the first matching document (or None)."""
+        rows = self.query(coll, field, value)
+        return rows[0] if rows else None
+
+    def count(self, coll: str, field: str | None = None, value: Any = None) -> int:
+        """Count documents matching one equality filter (or all)."""
+        return len(self.query(coll, field, value))
+
+    def sum_field(self, coll: str, field: str | None, value: Any, sum_key: str) -> float:
+        """Sum a numeric field over matching documents."""
+        total = 0
+        for row in self.query(coll, field, value):
+            total += row.get(sum_key) or 0
+        return total
+
+    def sum_since(self, coll: str, field: str | None, value: Any, sum_key: str, since_iso: str) -> float:
+        """Sum a numeric field over documents with created_at >= since."""
+        total = 0
+        for row in self.query_since(coll, field, value, since_iso):
+            total += row.get(sum_key) or 0
+        return total
+
+    def count_since(self, coll: str, field: str | None, value: Any, since_iso: str) -> int:
+        """Count documents with created_at >= since."""
+        rows = self.query(coll, field, value)
+        return sum(1 for r in rows if (r.get("created_at") or "") >= since_iso)
+
+    def avg_field(self, coll: str, field: str | None, value: Any, avg_key: str) -> float:
+        """Average a numeric field over matching documents."""
+        rows = self.query(coll, field, value)
+        if not rows:
+            return 0.0
+        return sum(row.get(avg_key) or 0 for row in rows) / len(rows)
+
+    def group_sum(
+        self,
+        coll: str,
+        field: str | None,
+        value: Any,
+        group_key: str,
+        sum_key: str,
+    ) -> dict[str, float]:
+        """Sum a numeric field grouped by another field (top-N friendly)."""
+        result: dict[str, float] = {}
+        for row in self.query(coll, field, value):
+            group = row.get(group_key)
+            if group is None:
+                continue
+            result[group] = result.get(group, 0) + (row.get(sum_key) or 0)
+        return result
+
+
+def make_db(path: str | Path | None = None) -> FirestoreDB | SQLiteDB:
+    """Storage factory: SQLite in local mode, Firestore otherwise.
+
+    Selects on ``settings.effective_storage_backend`` — ``STORAGE_BACKEND``
+    when set explicitly, else sqlite in local mode and firestore in shared
+    mode. No Firebase project is required to build the SQLite backend.
+    """
+    from app.core.config import settings
+
+    if settings.effective_storage_backend == "sqlite":
+        return SQLiteDB(path=path)
+    return FirestoreDB()

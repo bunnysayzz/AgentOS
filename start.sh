@@ -89,9 +89,19 @@ find . -name '*.pyc' -delete 2>/dev/null || true
 
 # No database migrations needed — all data lives in Cloud Firestore.
 
-# Start backend
-echo -e "  ${GREEN}Starting uvicorn on port 8000...${NC}"
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 &
+# Start backend — loopback by default in local mode (no login there),
+# 0.0.0.0 otherwise. AGENTOS_HOST overrides; the app itself refuses a
+# public unauthenticated local-mode bind at startup.
+HOST="${AGENTOS_HOST:-}"
+if [ -z "$HOST" ]; then
+  if [ "${AGENTOS_MODE:-}" = "local" ] || [ "${LOCAL_MODE:-}" = "1" ]; then
+    HOST="127.0.0.1"
+  else
+    HOST="0.0.0.0"
+  fi
+fi
+echo -e "  ${GREEN}Starting uvicorn on $HOST:8000...${NC}"
+python -m uvicorn app.main:app --host "$HOST" --port 8000 &
 BACKEND_PID=$!
 echo -e "  ${GREEN}Backend PID: $BACKEND_PID${NC}"
 

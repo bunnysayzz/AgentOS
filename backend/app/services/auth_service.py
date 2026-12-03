@@ -132,20 +132,37 @@ def _unique_username(db: FirestoreDB, base: str) -> str:
     return candidate
 
 
+class RegistrationClosedError(ValueError):
+    """Raised when a brand-new user signs in while registration is closed.
+
+    The API translates this to 401 (not a 500): the operator closed
+    sign-ups, the visitor is not at fault. Existing users are never
+    affected — only account creation is gated.
+    """
+
+
 def get_or_create_user_from_firebase(db: FirestoreDB, fb: dict) -> dict:
     """Find a user by Firebase email (or create them) and refresh login info.
 
     ``fb`` is the decoded Firebase ID token payload: ``uid``, ``email``,
     ``name``, ``picture``. Returns the Firestore user document dict.
+
+    First-admin promotion: besides ``FIRST_SUPERUSER_EMAIL``, the email
+    nominated as admin by first-run setup (/setup) is promoted to
+    superuser on first sign-in — Firebase owns the account, so the setup
+    can only nominate, and the promotion lands when that email signs in.
     """
+    from app.core import deployment
+
     email = fb.get("email") or f"{fb.get('uid', 'user')}@agentos.studio"
     full_name = fb.get("name") or fb.get("email", "").split("@")[0]
     avatar_url = fb.get("picture")
 
+    admin_email = deployment.get_admin_email(db)
     is_superuser = bool(
         settings.FIRST_SUPERUSER_EMAIL
         and email.lower() == settings.FIRST_SUPERUSER_EMAIL.lower()
-    )
+    ) or bool(admin_email and email.lower() == admin_email.lower())
 
     user = get_user_by_email(db, email)
     if user is not None:
@@ -168,6 +185,18 @@ def get_or_create_user_from_firebase(db: FirestoreDB, fb: dict) -> dict:
         user.update(updates)
         db.set(USERS, user["id"], user)
         return normalize_user(user)
+
+    # New account: registration must be open on this deployment. The
+    # default is open (current behaviour); the operator closes it from
+    # first-run setup or the Admin UI. Checked only on creation, so
+    # closing registration never locks out an existing user. The email
+    # nominated as admin by first-run setup is always allowed in: closing
+    # registration must never lock out the admin themselves.
+    admin_email = deployment.get_admin_email(db)
+    if not deployment.is_registration_open(db) and email.lower() != (admin_email or "").lower():
+        raise RegistrationClosedError(
+            "Registration is closed on this deployment. Ask the operator for an invite."
+        )
 
     username = _unique_username(db, (fb.get("email") or "").split("@")[0] or "user")
     user = AttrDict({

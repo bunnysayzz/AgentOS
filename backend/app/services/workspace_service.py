@@ -2,13 +2,18 @@
 
 import re
 
-from app.core.db import FirestoreDB, now_iso, stamp
+from app.core.config import settings
+from app.core.db import FirestoreDB, SQLiteDB, now_iso, stamp
 from app.models.workspace import MembershipRole
 from app.schemas.workspace import WorkspaceCreate, WorkspaceUpdate, WorkspaceMemberAdd
 from app.services import auth_service
 
 WORKSPACES = "workspaces"
 MEMBERS = "workspace_members"
+
+# Local mode's single workspace slug. Multi-tenancy is preserved in shared
+# mode; local mode just collapses to this one auto-created workspace.
+LOCAL_WORKSPACE_SLUG = "local"
 
 
 class WorkspaceError(Exception):
@@ -109,7 +114,30 @@ async def create_workspace(
     return workspace
 
 
-async def get_workspace_by_id(db: FirestoreDB, workspace_id: str) -> dict | None:
+async def get_or_create_default_workspace(
+    db: FirestoreDB | SQLiteDB, owner: dict
+) -> dict:
+    """Return local mode's single workspace, creating it on first use.
+
+    The workspace has slug ``"local"`` and the caller as OWNER (with a
+    membership row, so normal list/member flows see it). The id is a
+    generated UUID; only the slug is fixed. Shared mode never calls this.
+    """
+    existing = await get_workspace_by_slug(db, LOCAL_WORKSPACE_SLUG)
+    if existing is not None:
+        return existing
+    return await create_workspace(
+        db,
+        WorkspaceCreate(
+            name="Local Workspace",
+            slug=LOCAL_WORKSPACE_SLUG,
+            description="Default workspace for local mode",
+        ),
+        owner,
+    )
+
+
+async def get_workspace_by_id(db: FirestoreDB | SQLiteDB, workspace_id: str) -> dict | None:
     """Get a workspace by ID."""
     workspace = db.get(WORKSPACES, str(workspace_id))
     if workspace is None or workspace.get("deleted_at"):
@@ -132,9 +160,13 @@ def _member_count(db: FirestoreDB, workspace_id: str) -> int:
 
 
 async def list_user_workspaces(
-    db: FirestoreDB, user: dict, page: int = 1, page_size: int = 50
+    db: FirestoreDB | SQLiteDB, user: dict, page: int = 1, page_size: int = 50
 ) -> tuple[list[dict], int]:
     """List all workspaces the user has access to."""
+    if settings.is_local_mode:
+        # First access creates the default workspace (with OWNER membership),
+        # so the list below always contains exactly it.
+        await get_or_create_default_workspace(db, user)
     member_rows = db.query(MEMBERS, "user_id", user["id"])
     role_by_ws = {str(r["workspace_id"]): r.get("role") for r in member_rows}
     ws_ids = set(role_by_ws)
