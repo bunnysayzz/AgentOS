@@ -25,10 +25,6 @@ opentelemetry-sdk>=1.25.0
 opentelemetry-instrumentation-fastapi>=0.46b0
 sentry-sdk[fastapi]>=2.0.0
 
-### Queue & Cache
-redis>=5.0.0
-celery>=5.4.0
-
 ### Model Context Protocol (external MCP clients at /mcp)
 mcp>=1.4,<2.0
 
