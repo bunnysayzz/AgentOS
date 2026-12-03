@@ -44,6 +44,24 @@ class WorkspaceResponse(WorkspaceBase):
     model_config = {"from_attributes": True}
 
 
+class WorkspaceStatsResponse(BaseModel):
+    """Resource counts for one workspace, matching what the list pages show.
+
+    The workspace overview cards used to hardcode "—" for agents/workflows/
+    secrets (the page never fetched the numbers), so the demo workspace
+    showed dashes next to content it actually had. Tool count uses the
+    Tools-page definition (workspace + public tools).
+    """
+
+    agent_count: int = 0
+    workflow_count: int = 0
+    prompt_count: int = 0
+    tool_count: int = 0
+    artifact_count: int = 0
+    secret_count: int = 0
+    member_count: int = 0
+
+
 class WorkspaceMemberResponse(BaseModel):
     id: UUID
     # Plain str, not UUID: local mode memberships carry user_id "local-user".

@@ -12,6 +12,7 @@ from app.schemas.workspace import (
     WorkspaceCreate,
     WorkspaceUpdate,
     WorkspaceResponse,
+    WorkspaceStatsResponse,
     WorkspaceMemberResponse,
     WorkspaceMemberAdd,
     WorkspaceMemberUpdate,
@@ -20,6 +21,7 @@ from app.models.user import User
 from app.models.workspace import Workspace, MembershipRole
 from app.services import workspace_service
 from app.services.auth_service import get_user_by_id
+from app.services.dashboard_service import get_workspace_resource_counts
 
 router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
 
@@ -200,6 +202,24 @@ async def get_workspace(
     )
     resp.role = membership.get("role") if membership else None
     return resp
+
+
+@router.get("/{workspace_id}/stats", response_model=WorkspaceStatsResponse)
+@router.get("/{workspace_id}/stats/", response_model=WorkspaceStatsResponse)
+async def get_workspace_stats(
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Resource counts for the workspace overview cards (guests: demo only).
+
+    The overview used to hardcode "—" for agents/workflows/secrets because
+    no endpoint served the numbers; members showed 0 for guests because the
+    members list is auth-only. Counts come from the same helpers as the
+    dashboard stats, so the cards agree with the list pages.
+    """
+    counts = await get_workspace_resource_counts(db, str(workspace.id))
+    counts["member_count"] = await workspace_service.get_member_count(db, workspace.id)
+    return WorkspaceStatsResponse(**counts)
 
 
 @router.patch("/{workspace_id}", response_model=WorkspaceResponse)

@@ -147,7 +147,9 @@ async def demo_workspace_summary(db: FirestoreDB) -> dict | None:
             "agents": len(agents),
             "workflows": len(db.query("workflows", "workspace_id", ws_id)),
             "prompts": len(db.query("prompts", "workspace_id", ws_id)),
-            "tools": len(db.query("tools", "workspace_id", ws_id)),
+            # Same definition as the Tools page (workspace + public tools):
+            # a raw workspace_id count said 3 while the page listed 5.
+            "tools": await tool_service.count_workspace_tools(db, ws_id),
             "memory_entries": len(db.query("memory_entries", "workspace_id", ws_id)),
             "artifacts": len(db.query("artifacts", "workspace_id", ws_id)),
         },
