@@ -2,11 +2,29 @@
 
 import uuid
 
+from pydantic import ValidationError
+
 from app.core.db import FirestoreDB, now_iso, stamp
 from app.schemas.tool import ToolCreate, ToolResponse, ToolUpdate
 
 TOOLS = "tools"
 TOOL_EXECUTIONS = "tool_executions"
+
+
+def is_valid_tool_row(row: dict) -> bool:
+    """True when a stored tool row passes ToolResponse validation.
+
+    The list endpoints skip rows that fail validation (a legacy doc with a
+    non-UUID id or missing fields, left behind by the seed before the
+    repair script existed), so the counts must skip the same rows or the
+    dashboard says 6 while the Tools page lists 5. Same check as the API
+    layer's _safe_tool_responses, minus the logging.
+    """
+    try:
+        ToolResponse.model_validate(row)
+        return True
+    except ValidationError:
+        return False
 
 
 # ─── Errors ──────────────────────────────────────────
@@ -97,11 +115,17 @@ async def get_tool_by_slug(db: FirestoreDB, slug: str) -> dict | None:
 async def list_workspace_tools(
     db: FirestoreDB, workspace_id: str, page: int = 1, page_size: int = 50
 ) -> tuple[list[dict], int]:
-    """List tools available to a workspace (workspace tools + public tools)."""
+    """List tools available to a workspace (workspace tools + public tools).
+
+    Rows that fail ToolResponse validation are dropped here, not just in
+    the API layer: the returned total is the count of rows the caller
+    actually gets, and the MCP server never sees a row it cannot use.
+    """
     rows = [
         r for r in db.query(TOOLS)
         if r.get("is_active") and not r.get("deleted_at")
         and (str(r.get("workspace_id") or "") == str(workspace_id) or r.get("is_public"))
+        and is_valid_tool_row(r)
     ]
     rows.sort(key=lambda r: (r.get("tool_type") or "", r.get("name") or ""))
     total = len(rows)
@@ -112,15 +136,19 @@ async def list_workspace_tools(
 async def count_workspace_tools(db: FirestoreDB, workspace_id: str) -> int:
     """Count tools available to a workspace (workspace tools + public tools).
 
-    Same predicate as :func:`list_workspace_tools` — the dashboard and
-    demo-summary counts must agree with what the Tools page lists, or the
-    numbers disagree on screen (the dashboard said 3 while the Tools page
-    listed 5: the 2 public builtins were counted by one and not the other).
+    Same predicate as :func:`list_workspace_tools`, including the
+    validation filter — the dashboard and demo-summary counts must agree
+    with what the Tools page lists. A legacy invalid doc used to be
+    counted here but dropped from the list, so the demo summary said 6
+    tools while the page listed 5, and a signed-in dashboard said 3
+    while the page listed 2 (the same one invalid public row, counted in
+    every workspace and listed in none).
     """
     return len([
         r for r in db.query(TOOLS)
         if r.get("is_active") and not r.get("deleted_at")
         and (str(r.get("workspace_id") or "") == str(workspace_id) or r.get("is_public"))
+        and is_valid_tool_row(r)
     ])
 
 
@@ -131,6 +159,7 @@ async def list_public_tools(
     rows = [
         r for r in db.query(TOOLS)
         if r.get("is_public") and r.get("is_active") and not r.get("deleted_at")
+        and is_valid_tool_row(r)
     ]
     rows.sort(key=lambda r: r.get("name") or "")
     total = len(rows)

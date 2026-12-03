@@ -3,6 +3,7 @@ import { CheckIcon, ChevronDownIcon } from '@/components/Icons'
 import { useState } from 'react'
 import api from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 import { cn } from '@/utils/cn'
 
 export default function WorkspaceSelector() {
@@ -14,7 +15,14 @@ export default function WorkspaceSelector() {
     queryFn: () => api.get('/workspaces/').then((r) => r.data),
   })
 
-  const list: { id: string; name: string }[] = Array.isArray(workspaces) ? workspaces : []
+  // The public demo workspace is not a membership, so GET /workspaces
+  // never lists it — merge it in here so signed-in users can switch to
+  // it from the top bar, read-only as designed.
+  const { data: demoWorkspace } = useDemoWorkspace()
+  const list: { id: string; name: string; is_demo?: boolean }[] = Array.isArray(workspaces) ? workspaces : []
+  if (demoWorkspace?.id && !list.some((ws) => ws.id === demoWorkspace.id)) {
+    list.push({ id: demoWorkspace.id, name: demoWorkspace.name, is_demo: true })
+  }
 
   if (list.length === 0) return null
 
@@ -49,6 +57,7 @@ export default function WorkspaceSelector() {
                 )}
               >
                 <span className="flex-1 text-left truncate">{ws.name}</span>
+                {ws.is_demo && <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex-shrink-0">demo</span>}
                 {selectedWorkspaceId === ws.id && <CheckIcon size={14} className="flex-shrink-0" />}
               </button>
             ))}

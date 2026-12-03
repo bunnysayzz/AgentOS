@@ -3,6 +3,7 @@
 import time
 import httpx
 from datetime import datetime, timezone, timedelta
+from urllib.parse import urlparse
 
 from app.core.db import FirestoreDB, stamp
 from app.models.mcp import LLMProvider
@@ -176,6 +177,7 @@ def _provider_label(provider) -> str:
         "cerebras": "Cerebras",
         "agentrouter": "AgentRouter",
         "ollama": "Ollama",
+        "llmapi": "LLM API",
     }
     if value in names:
         return names[value]
@@ -270,8 +272,18 @@ def _raise_connect_error(provider: str, exc: Exception) -> None:
 
 
 def _provider_from_url(base_url: str) -> str:
-    """Best-effort provider id from an OpenAI-compatible base URL."""
-    host = (base_url or "").lower()
+    """Best-effort provider id from an OpenAI-compatible base URL.
+
+    Matches against the hostname only. Matching the whole URL mislabels
+    providers whose path carries another provider's name: Groq's
+    ``https://api.groq.com/openai/v1`` used to come back as ``openai``,
+    and Google's ``.../v1beta/openai/`` base URL did the same, so every
+    Groq error was reported to the user as an OpenAI error.
+    """
+    try:
+        host = (urlparse(base_url or "").hostname or "").lower()
+    except Exception:
+        host = (base_url or "").lower()
     for name in (
         "openai", "anthropic", "google", "groq", "mistral", "deepseek",
         "openrouter", "cerebras", "ollama", "agentrouter",
@@ -571,7 +583,11 @@ def _get_model_for_provider(provider: LLMProvider) -> str | None:
         LLMProvider.ANTHROPIC: "claude-3-5-haiku-20241022",
         LLMProvider.GOOGLE: "gemini-2.0-flash",
         LLMProvider.GOOGLE_VERTEX: "gemini-2.0-flash",
-        LLMProvider.GROQ: "llama-3.3-70b-versatile",
+        # Groq shut down llama-3.3-70b-versatile on 2026-08-16; every call
+        # to it now 404s. openai/gpt-oss-120b is Groq's recommended
+        # replacement for it.
+        LLMProvider.GROQ: "openai/gpt-oss-120b",
+        LLMProvider.LLMAPI: "gpt-4o",
         LLMProvider.CEREBRAS: "gpt-oss-120b",
         LLMProvider.OPENROUTER: "meta-llama/llama-3.3-70b-instruct:free",
         LLMProvider.MISTRAL: "open-mistral-nemo",
@@ -684,40 +700,15 @@ async def route_chat_completion(
     system_prompt = _build_system_message(request.messages)
     temperature = request.temperature if request.temperature is not None else 0.7
 
-    primary_provider = LLMProvider.OPENAI
-    if model_name.startswith("claude"):
-        primary_provider = LLMProvider.ANTHROPIC
-    elif model_name.startswith("gemini"):
-        primary_provider = LLMProvider.GOOGLE
-    elif model_name.startswith("ollama"):
-        primary_provider = LLMProvider.OLLAMA
-    elif model_name.startswith("deepseek"):
-        primary_provider = LLMProvider.DEEPSEEK
-
-    fallback_providers: list[LLMProvider] = []
-    if use_fallback:
-        all_configs = await list_provider_configs(db)
-        configured_slugs = [c.get("provider") for c in all_configs if c.get("is_active")]
-        fallback_chain = get_fallback_chain(configured_slugs, model_name=model_name)
-        fallback_providers = [
-            LLMProvider(slug) for slug in fallback_chain
-            if slug in configured_slugs
-        ]
-        if primary_provider.value in configured_slugs:
-            if primary_provider in fallback_providers:
-                fallback_providers.remove(primary_provider)
-            fallback_providers.insert(0, primary_provider)
-
-    # Honoring the agent's declared provider: make it first in line.
-    if preferred_provider is not None and preferred_provider.value in [
-        c.get("provider") for c in (await list_provider_configs(db)) if c.get("is_active")
-    ]:
-        if preferred_provider in fallback_providers:
-            fallback_providers.remove(preferred_provider)
-        fallback_providers.insert(0, preferred_provider)
-
-    providers_to_try = fallback_providers if use_fallback else [primary_provider]
-    if not providers_to_try:
+    # One provider-resolution path for every chat entry point: the inline
+    # prefix stub that used to live here only knew claude/gemini/ollama/
+    # deepseek and defaulted everything else to OpenAI, so a llama model
+    # was posted to api.openai.com and 404d there. _resolve_provider_chain
+    # carries the full prefix map plus default-model matching.
+    providers_to_try, primary_provider = await _resolve_provider_chain(
+        db, model_name, preferred_provider
+    )
+    if not use_fallback:
         providers_to_try = [primary_provider]
 
     last_error = None
@@ -756,6 +747,7 @@ async def route_chat_completion(
                     temperature=temperature,
                     max_tokens=request.max_tokens,
                     base_url=base_url,
+                    provider=provider.value,
                 )
                 response_content = result["choices"][0]["message"]["content"]
                 prompt_tokens = result["usage"].get("prompt_tokens", 10)
@@ -791,6 +783,7 @@ async def route_chat_completion(
                         temperature=temperature,
                         max_tokens=request.max_tokens,
                         base_url=base_url,
+                        provider=provider.value,
                     )
                     response_content = result["choices"][0]["message"]["content"]
                     prompt_tokens = result["usage"].get("prompt_tokens", 10)
@@ -942,10 +935,31 @@ async def _resolve_provider_chain(
     preferred_provider: LLMProvider | None = None,
 ) -> tuple[list[LLMProvider], LLMProvider]:
     """Ordered providers to try (preferred → detected primary → priority chain)
-    plus the detected primary provider."""
+    plus the detected primary provider.
+
+    A configured provider whose default model is exactly the requested
+    model wins over prefix detection: prefix rules alone misroute
+    ``deepseek/deepseek-v4-flash`` to the unconfigured ``deepseek``
+    provider (the model is really served by ``agentrouter``),
+    ``gpt-4o`` to unconfigured ``openai`` (served here by ``llmapi``),
+    and ``openai/gpt-oss-120b`` nowhere useful (it is Groq's replacement
+    for the retired ``llama-3.3-70b-versatile`` and matches no prefix).
+    """
     primary_provider = _detect_primary_provider(model_name)
     all_configs = await list_provider_configs(db)
     configured_slugs = [c.get("provider") for c in all_configs if c.get("is_active")]
+
+    for cfg in all_configs:
+        slug = cfg.get("provider")
+        if not cfg.get("is_active") or not slug:
+            continue
+        default_model = cfg.get("default_model") or get_provider_metadata(slug).get("default_model")
+        if default_model and default_model == model_name:
+            try:
+                primary_provider = LLMProvider(slug)
+            except ValueError:
+                continue
+            break
 
     fallback_chain = get_fallback_chain(configured_slugs, model_name=model_name)
     fallback_providers = [
@@ -986,7 +1000,7 @@ async def route_chat_completion_raw(
     temperature = request.temperature if request.temperature is not None else 0.7
     messages_dict = _clean_messages([m.model_dump() for m in request.messages])
 
-    providers_to_try, _primary = await _resolve_provider_chain(db, model_name, preferred_provider)
+    providers_to_try, primary_provider = await _resolve_provider_chain(db, model_name, preferred_provider)
     last_error = None
 
     for attempt_idx, provider in enumerate(providers_to_try):
@@ -1016,6 +1030,7 @@ async def route_chat_completion_raw(
                     api_key=api_key, messages=messages_dict, model=actual_model,
                     temperature=temperature, max_tokens=request.max_tokens,
                     base_url=base_url, tools=tools,
+                    provider=provider.value,
                 )
             elif provider == LLMProvider.ANTHROPIC:
                 result = await _call_anthropic(api_key, messages_dict, actual_model, temperature, request.max_tokens)
@@ -1035,6 +1050,7 @@ async def route_chat_completion_raw(
                     api_key=api_key, messages=messages_dict, model=actual_model,
                     temperature=temperature, max_tokens=request.max_tokens,
                     base_url=base_url, tools=tools,
+                    provider=provider.value,
                 )
 
             choice = (result.get("choices") or [{}])[0]
@@ -1216,6 +1232,7 @@ async def stream_chat_completion(
                 async for evt in _stream_openai_compatible(
                     api_key=api_key, messages=messages_dict, model=actual_model,
                     temperature=temperature, max_tokens=request.max_tokens, base_url=base_url,
+                    provider=provider.value,
                 ):
                     if evt["type"] == "usage":
                         prompt_tokens = evt["prompt_tokens"]
@@ -1256,6 +1273,7 @@ async def stream_chat_completion(
                 async for evt in _stream_openai_compatible(
                     api_key=api_key, messages=messages_dict, model=actual_model,
                     temperature=temperature, max_tokens=request.max_tokens, base_url=base_url,
+                    provider=provider.value,
                 ):
                     if evt["type"] == "usage":
                         prompt_tokens = evt["prompt_tokens"]

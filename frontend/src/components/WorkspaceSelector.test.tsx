@@ -68,4 +68,28 @@ describe('WorkspaceSelector', () => {
     // Dropdown opens and also lists the workspace option
     expect(await screen.findAllByText('Alpha')).toHaveLength(2)
   })
+
+  it('lists the read-only demo workspace alongside the user workspaces', async () => {
+    // Regression: the demo workspace was unreachable once signed in —
+    // the membership list never contained it, so neither switcher
+    // showed it. The demo summary is seeded straight into the cache:
+    // the shared query client keeps ['demo-workspace'] from earlier
+    // tests (staleTime 5m), so a mock would never be consulted.
+    queryClient.setQueryData(['demo-workspace'], {
+      id: 'demo-1', name: 'Demo Workspace', slug: 'demo', is_demo: true,
+      counts: { agents: 4, workflows: 3, prompts: 3, tools: 5, memory_entries: 3, artifacts: 1 },
+      published_agents: [],
+    })
+    ;(api.get as any).mockResolvedValue({ data: [{ id: 'ws-1', name: 'Alpha' }] })
+    const user = userEvent.setup()
+    renderSelector()
+
+    await user.click(await screen.findByRole('button', { name: /select workspace/i }))
+    expect(await screen.findByText('Demo Workspace')).toBeInTheDocument()
+    expect(screen.getByText('demo')).toBeInTheDocument()
+    await user.click(screen.getByText('Demo Workspace'))
+
+    expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('demo-1')
+    expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Demo Workspace')
+  })
 })

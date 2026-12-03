@@ -11,6 +11,7 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 
 // ─── Navigation, grouped like industry tools (Overview / Build / …) ──
 const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon: React.FC<any> }[] }[] = [
@@ -69,7 +70,14 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
     queryKey: ['workspaces'],
     queryFn: () => api.get('/workspaces/').then((r) => r.data),
   })
-  const list: { id: string; name: string }[] = Array.isArray(workspaces) ? workspaces : []
+  // The public demo workspace is not a membership, so GET /workspaces
+  // never lists it — merge it in here so signed-in users can switch to
+  // it from the sidebar, read-only as designed.
+  const { data: demoWorkspace } = useDemoWorkspace()
+  const list: { id: string; name: string; is_demo?: boolean }[] = Array.isArray(workspaces) ? workspaces : []
+  if (demoWorkspace?.id && !list.some((ws) => ws.id === demoWorkspace.id)) {
+    list.push({ id: demoWorkspace.id, name: demoWorkspace.name, is_demo: true })
+  }
   if (list.length === 0) return null
 
   return (
@@ -118,6 +126,7 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
                 )}
               >
                 <span className="flex-1 text-left truncate">{ws.name}</span>
+                {ws.is_demo && <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex-shrink-0">demo</span>}
                 {selectedWorkspaceId === ws.id && <CheckIcon size={13} className="flex-shrink-0" />}
               </button>
             ))}

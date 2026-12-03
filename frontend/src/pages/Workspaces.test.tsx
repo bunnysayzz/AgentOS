@@ -58,6 +58,36 @@ describe('Workspaces — role chip', () => {
     expect(screen.queryByText('member')).not.toBeInTheDocument()
   })
 
+  it('shows the read-only demo workspace card for a signed-in user', async () => {
+    // Regression: the demo workspace was unreachable once signed in —
+    // the membership list never contained it and the only entry point
+    // (the empty-state button) vanished once the user had a workspace.
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/demo/workspace') {
+        return Promise.resolve({
+          data: {
+            id: 'demo-1', name: 'Demo Workspace', slug: 'demo', is_demo: true,
+            counts: { agents: 4, workflows: 3, prompts: 3, tools: 5, memory_entries: 3, artifacts: 1 },
+            published_agents: [],
+          },
+        })
+      }
+      return Promise.resolve({
+        data: [
+          { id: 'ws-1', name: 'My Workspace', slug: 'my-workspace', role: 'owner', is_personal: true, created_at: '2026-01-01T00:00:00Z' },
+        ],
+      })
+    })
+
+    renderList()
+
+    await waitFor(() => {
+      expect(screen.getByText('My Workspace')).toBeInTheDocument()
+    })
+    expect(screen.getByText('Demo Workspace')).toBeInTheDocument()
+    expect(screen.getByText('Read-only demo')).toBeInTheDocument()
+  })
+
   it('shows no chip when the role is missing (guest/edge responses)', async () => {
     ;(api.get as any).mockResolvedValue({
       data: [

@@ -81,7 +81,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
   { provider: 'openai', label: 'OpenAI', default_model: 'gpt-4o' },
   { provider: 'anthropic', label: 'Anthropic', default_model: 'claude-3-5-sonnet' },
   { provider: 'google', label: 'Google Gemini', default_model: 'gemini-1.5-pro' },
-  { provider: 'groq', label: 'Groq', default_model: 'llama-3.3-70b-versatile' },
+  { provider: 'groq', label: 'Groq', default_model: 'openai/gpt-oss-120b' },
   { provider: 'deepseek', label: 'DeepSeek', default_model: 'deepseek-chat' },
   { provider: 'openrouter', label: 'OpenRouter', default_model: 'openai/gpt-4o-mini' },
 ]

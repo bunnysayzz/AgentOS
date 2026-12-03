@@ -64,7 +64,10 @@ async def get_workspace_for_guest_read(
     current_user: dict = Depends(get_current_user_or_guest),
 ) -> Workspace:
     """Get a workspace for a read-only GET: members read their own, guests
-    read only the public demo workspace.
+    read only the public demo workspace, and signed-in users read the
+    public demo workspace too (they are not members of it, so the
+    membership check below used to 403 them and the demo workspace was
+    unreachable once signed in).
 
     This is the dependency read endpoints use when the page is
     guest-readable (agents, workflows, tools, prompts, memory, artifacts,
@@ -84,13 +87,17 @@ async def get_workspace_for_guest_read(
             )
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
 
-    if is_guest_user(current_user):
-        if not workspace.get("is_demo"):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="This workspace is not public. Sign in to access your workspaces.",
-            )
+    if workspace.get("is_demo"):
+        # The public demo workspace is readable by everyone, signed-in or
+        # not. Nobody is a member of it, so a membership check would deny
+        # exactly the people it is meant for.
         return workspace
+
+    if is_guest_user(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This workspace is not public. Sign in to access your workspaces.",
+        )
 
     membership = await workspace_service.get_workspace_membership(
         db, current_user["id"], workspace_id

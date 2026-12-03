@@ -54,6 +54,9 @@ export default function WorkspaceDetail() {
     queryKey: ['workspace-members', workspaceId],
     queryFn: () => api.get(`/workspaces/${workspaceId}/members`).then((r) => r.data),
     // Members are auth-only (backend 401s guests); don't even fetch for them.
+    // A signed-in viewer of the demo workspace has no membership, so this
+    // 403s for them — react-query holds the error quietly and the members
+    // section below stays hidden (gated on myRole), so nothing shows.
     enabled: !!workspaceId && !isGuest,
   })
 
@@ -217,7 +220,11 @@ export default function WorkspaceDetail() {
   }
 
   const memberList = Array.isArray(members) ? members : []
-  const myRole = isGuest ? 'guest' : (workspace.role || 'member')
+  // A signed-in user with no membership here (the public demo workspace)
+  // is a read-only viewer, not a member: the backend returns role null
+  // for them, and the old `|| 'member'` fallback showed them member UI
+  // (Add member button and all) that 403s on submit.
+  const myRole = isGuest || !workspace.role ? 'guest' : workspace.role
   const canManage = myRole === 'owner' || myRole === 'admin'
   const isOwner = myRole === 'owner'
 
@@ -322,9 +329,10 @@ export default function WorkspaceDetail() {
         </div>
       </div>
 
-      {/* Members Section — signed-in members only; guests never manage
-          members, and the demo workspace has no member list to show. */}
-      {!isGuest && (
+      {/* Members Section — members only; guests never manage members, and
+          a signed-in viewer of the demo workspace has no membership, so
+          the panel (and its Add button) stays hidden for them too. */}
+      {myRole !== 'guest' && (
       <div className="glass-panel p-5">
         <div className="flex items-center justify-between mb-3">
           <h3 className="font-medium flex items-center gap-2"><UsersIcon size={16} />Members ({memberList.length})</h3>
