@@ -155,7 +155,6 @@ function App() {
             <Route path="/workspaces/:workspaceId/workflows" element={<Workflows />} />
             <Route path="/workspaces/:workspaceId/tools" element={<Tools />} />
             <Route path="/workspaces/:workspaceId/prompts" element={<Prompts />} />
-            <Route path="/workspaces/:workspaceId/secrets" element={<Secrets />} />
             <Route path="/workspaces/:workspaceId/artifacts" element={<Artifacts />} />
             <Route path="/workspaces/:workspaceId/memory" element={<Memory />} />
             <Route path="/workspaces/:workspaceId/telemetry" element={<Telemetry />} />

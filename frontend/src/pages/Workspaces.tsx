@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { GlobeIcon, LockIcon, PlusIcon, RocketIcon, SettingsIcon, UsersIcon } from '@/components/Icons'
 import api from '@/services/api'
+import { toast } from '@/components/Toast'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useIsGuest } from '@/utils/guest'
 import { fetchDemoWorkspace } from '@/services/demo'
@@ -36,6 +37,20 @@ export default function Workspaces() {
       }
       setSelectedWorkspace(data.id, data.name)
       navigate(`/workspaces/${data.id}`)
+    },
+    onError: (err: any) => {
+      if (err?.response?.status === 401) {
+        toast.error(
+          'Sign in to load the demo workspace',
+          'The demo workspace needs an account. Sign in and try again.',
+        )
+        navigate('/login?redirect=/workspaces')
+      } else {
+        toast.error(
+          'Could not load the demo workspace',
+          err?.response?.data?.detail || err?.message || 'Please try again.',
+        )
+      }
     },
   })
 
