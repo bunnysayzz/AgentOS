@@ -41,7 +41,10 @@ const PROVIDER_MODELS: Record<string, string[]> = {
   openai: ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'o1-preview', 'o1-mini', 'gpt-3.5-turbo'],
   anthropic: ['claude-3-5-sonnet', 'claude-3-5-haiku-20241022', 'claude-3-opus', 'claude-3-haiku'],
   google: ['gemini-2.0-flash', 'gemini-1.5-pro', 'gemini-1.5-flash', 'gemini-2.5-pro-preview-05-06'],
-  groq: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768', 'gemma2-9b-it'],
+  // Groq retired every model that used to be listed here (llama-3.3-70b-versatile
+  // and llama-3.1-8b-instant shut down 2026-08-16, mixtral-8x7b-32768 and
+  // gemma2-9b-it earlier). gpt-oss-120b / gpt-oss-20b are Groq's replacements.
+  groq: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
   deepseek: ['deepseek-chat', 'deepseek-reasoner'],
   agentrouter: ['deepseek/deepseek-v4-flash', 'deepseek/deepseek-v4-chat'],
   mistral: ['open-mistral-nemo', 'mistral-large-latest', 'mistral-small-latest'],

@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { create } from 'zustand'
 import api from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 import { cn } from '@/utils/cn'
 import {
   SearchIcon, UsersIcon, BotIcon, WorkflowIcon, BrainIcon, WrenchIcon,
@@ -117,6 +118,15 @@ export default function CommandPalette() {
   })
   const wsList: { id: string; name: string }[] = Array.isArray(workspaces) ? workspaces : []
 
+  // The public demo workspace is not a membership, so GET /workspaces
+  // never lists it — searching "demo" found nothing for signed-in users.
+  // Merge it in as a jump-to entry, read-only as designed.
+  const { data: demoWorkspace } = useDemoWorkspace(isOpen)
+  const wsWithDemo = [...wsList]
+  if (demoWorkspace?.id && !wsWithDemo.some((ws) => ws.id === demoWorkspace.id)) {
+    wsWithDemo.push({ id: demoWorkspace.id, name: demoWorkspace.name })
+  }
+
   // ─── Keyboard: open/close ───────────────────────────────
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -161,13 +171,13 @@ export default function CommandPalette() {
       }
     }
 
-    const wsItems: CmdItem[] = wsList.map((ws) => ({
+    const wsItems: CmdItem[] = wsWithDemo.map((ws) => ({
       id: `ws-${ws.id}`,
       label: ws.name,
-      hint: 'Open workspace',
+      hint: demoWorkspace?.id === ws.id ? 'Open demo workspace (read-only)' : 'Open workspace',
       icon: UsersIcon,
       group: 'Workspaces',
-      keywords: `workspace ${ws.name}`,
+      keywords: `workspace ${ws.name}${demoWorkspace?.id === ws.id ? ' demo read-only' : ''}`,
       action: () => { setSelectedWorkspace(ws.id, ws.name); navigate(`/workspaces/${ws.id}`); close() },
     }))
 
@@ -181,7 +191,7 @@ export default function CommandPalette() {
     ]
 
     return [...navItems, ...wsItems, ...quick]
-  }, [query, wsList, navigate, setSelectedWorkspace])
+  }, [query, wsList, demoWorkspace, navigate, setSelectedWorkspace])
 
   // Group for display
   const groups = useMemo(() => {

@@ -142,6 +142,66 @@ async def upsert_provider_config(db: FirestoreDB, config_in: ProviderConfigCreat
     return existing
 
 
+def heal_provider_base_url(db: FirestoreDB, provider, base_url: str) -> bool:
+    """Point an existing provider config at a new base URL (key untouched).
+
+    Returns True when the stored URL was updated. The startup seed never
+    rewrites API keys, but a stale base URL is not a secret and the env
+    value is the deployment's declared endpoint: the AgentRouter config
+    seeded against the old deepseek-console host kept calling a deleted
+    Heroku app ("No such app") on every boot until someone re-saved it
+    by hand. Healing only the URL keeps the key the user configured.
+    """
+    doc_id = _doc_id(provider)
+    existing = db.get(PROVIDER_CONFIGS, doc_id)
+    if existing is None:
+        return False
+    if (existing.get("base_url") or "") == base_url:
+        return False
+    existing["base_url"] = base_url
+    db.set(PROVIDER_CONFIGS, doc_id, existing)
+    invalidate_provider_cache()
+    return True
+
+
+# Model IDs a provider shut down. A stored default model in this set can
+# never succeed again, so the seed heals it to the provider's current
+# metadata default (the key and base URL are untouched).
+RETIRED_DEFAULT_MODELS: dict[str, set[str]] = {
+    "groq": {
+        "llama-3.3-70b-versatile",
+        "llama-3.1-8b-instant",
+        "mixtral-8x7b-32768",
+        "gemma2-9b-it",
+    },
+}
+
+
+def heal_retired_default_model(db: FirestoreDB, provider) -> bool:
+    """Replace a stored default model the provider shut down.
+
+    Returns True when the stored default was updated. Groq retired
+    llama-3.3-70b-versatile (and the other ids above) on 2026-08-16, so a
+    config seeded with one of them as its default would keep offering a
+    model that 404s on every call until someone re-saved the provider.
+    """
+    from app.services.provider_metadata import get_provider_metadata
+
+    doc_id = _doc_id(provider)
+    existing = db.get(PROVIDER_CONFIGS, doc_id)
+    if existing is None:
+        return False
+    if (existing.get("default_model") or "") not in RETIRED_DEFAULT_MODELS.get(doc_id, set()):
+        return False
+    replacement = get_provider_metadata(provider).get("default_model")
+    if not replacement:
+        return False
+    existing["default_model"] = replacement
+    db.set(PROVIDER_CONFIGS, doc_id, existing)
+    invalidate_provider_cache()
+    return True
+
+
 async def delete_provider_config(db: FirestoreDB, provider) -> bool:
     """Delete a provider config."""
     doc_id = _doc_id(provider)

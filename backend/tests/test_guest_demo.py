@@ -157,7 +157,7 @@ async def _configure_provider_for_agent(client: AsyncClient, auth_headers: dict,
     )
     assert resp.status_code == 200, resp.text
 
-    async def _fake(api_key, messages, model, temperature, max_tokens, base_url=None):
+    async def _fake(api_key, messages, model, temperature, max_tokens, base_url=None, **kwargs):
         return {
             "choices": [{"message": {"role": "assistant", "content": "Mock LLM response"}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
