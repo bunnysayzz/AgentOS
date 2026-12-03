@@ -102,21 +102,33 @@ async def get_dashboard_stats(
     }
 
 
-async def _workspace_stats(
-    db: FirestoreDB, ws_id: str, days: int
-) -> dict | None:
-    """Counts for one workspace (aggregate count queries + date-bounded)."""
-    from app.services import agent_service, artifact_service, prompt_service, tool_service, workflow_service
+async def get_workspace_resource_counts(db: FirestoreDB, ws_id: str) -> dict:
+    """Resource counts for one workspace, matching what the list pages show.
 
-    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    Tool count uses :func:`tool_service.count_workspace_tools` (workspace
+    tools + public tools), not a raw workspace_id count — the Tools page
+    lists both, so a raw count disagrees with it on screen.
+    """
+    from app.services import agent_service, artifact_service, prompt_service, tool_service, workflow_service
 
     return {
         "agent_count": db.count(agent_service.AGENTS, "workspace_id", str(ws_id)),
         "workflow_count": db.count(workflow_service.WORKFLOWS, "workspace_id", str(ws_id)),
         "prompt_count": db.count(prompt_service.PROMPTS, "workspace_id", str(ws_id)),
-        "tool_count": db.count(tool_service.TOOLS, "workspace_id", str(ws_id)),
+        "tool_count": await tool_service.count_workspace_tools(db, str(ws_id)),
         "secret_count": db.count("secrets", "workspace_id", str(ws_id)),
         "artifact_count": db.count(artifact_service.ARTIFACTS, "workspace_id", str(ws_id)),
+    }
+
+
+async def _workspace_stats(
+    db: FirestoreDB, ws_id: str, days: int
+) -> dict | None:
+    """Counts for one workspace (aggregate count queries + date-bounded)."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+
+    return {
+        **await get_workspace_resource_counts(db, ws_id),
         "telemetry_events": db.count_since(EVENTS, "workspace_id", str(ws_id), since),
         "telemetry_errors": sum(
             1 for r in db.query_since(EVENTS, "workspace_id", str(ws_id), since)

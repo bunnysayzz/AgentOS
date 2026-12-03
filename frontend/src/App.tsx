@@ -1,12 +1,30 @@
-import { lazy, useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import Layout from '@/components/Layout'
 import ProtectedRoute from '@/components/ProtectedRoute'
 import RequireAuth from '@/components/RequireAuth'
+import { LogoIcon } from '@/components/Icons'
 import { isLocalMode } from '@/utils/localMode'
 import { fetchSetupStatus } from '@/services/demo'
+
+// Visible loading state for lazy route chunks. The public routes (login,
+// setup, …) sit outside Layout, which is the only Suspense boundary in
+// the app — while their chunk downloads they rendered nothing at all, a
+// bare black page on a slow first load (cold dyno). This fallback keeps
+// a logo + spinner + text on screen instead.
+function RouteLoading() {
+  return (
+    <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-surface-950">
+      <LogoIcon size={32} />
+      <div className="flex items-center gap-3 text-surface-400">
+        <div className="w-5 h-5 border-2 border-surface-700 border-t-primary-400 rounded-full animate-spin" />
+        <span className="text-sm">Loading…</span>
+      </div>
+    </div>
+  )
+}
 
 // Route-level code splitting: each page ships in its own chunk and loads on
 // first visit, so the initial bundle stays small. The shell (Layout,
@@ -108,9 +126,11 @@ function SetupRedirect() {
     if (isLocalMode() || !data) return
     if (data.setup_required && location.pathname !== '/setup') {
       navigate('/setup', { replace: true })
-    } else if (location.pathname === '/setup' && !data.setup_available) {
-      navigate('/dashboard', { replace: true })
     }
+    // No redirect away from /setup when setup is done: Setup.tsx renders
+    // its own "Setup is already complete" panel with a dashboard link.
+    // Redirecting here yanked visitors off the page before that panel
+    // could render, so /setup looked like a black screen that bounced.
   }, [data, location.pathname, navigate])
   return null
 }
@@ -119,6 +139,7 @@ function App() {
   return (
     <>
       <SetupRedirect />
+      <Suspense fallback={<RouteLoading />}>
       <Routes>
         {/* Public routes */}
         <Route path="/setup" element={<Setup />} />
@@ -206,6 +227,7 @@ function App() {
           }
         />
       </Routes>
+      </Suspense>
     </>
   )
 }
