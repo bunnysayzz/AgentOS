@@ -122,10 +122,13 @@ export default function Dashboard() {
   // visit) so they can chat with the published demo agents. Signed-in
   // users load a real demo workspace with the button below; for guests
   // the button just opens the demo workspace they already have.
-  const { data: demoWorkspace } = useQuery({
+  // The demo id is needed below to tell a real demo selection apart from
+  // a stale persisted one. The query is shared (key ['demo-workspace'])
+  // with the Layout switchers, so for signed-in users this is a cache
+  // hit, not an extra request.
+  const { data: demoWorkspace, isFetched: demoFetched } = useQuery({
     queryKey: ['demo-workspace'],
     queryFn: fetchDemoWorkspace,
-    enabled: isGuest,
     staleTime: 5 * 60_000,
     retry: false,
   })
@@ -187,12 +190,25 @@ export default function Dashboard() {
 
   // If nothing is selected yet (fresh login, direct deep link) but the user
   // has workspaces, adopt the first one so dashboard + sidebar agree.
+  // A persisted selection can also point at a workspace that no longer
+  // exists (deleted, or the public demo workspace after its hourly reset
+  // rotated its id): the dashboard then shows that phantom's zeros until
+  // the user re-selects a real workspace. Heal the store to the first
+  // real workspace — unless the user is viewing the demo workspace,
+  // which is never in the membership list by design, and not until the
+  // demo id is known, so a demo viewer is never yanked out of it.
   useEffect(() => {
-    if (isAuthenticated && !selectedWorkspaceId && stats?.workspaceCount && stats.workspaces?.length) {
-      const first = stats.workspaces[0]
+    if (!isAuthenticated || !stats?.workspaceCount || !stats.workspaces?.length) return
+    const first = stats.workspaces[0]
+    if (!selectedWorkspaceId) {
       setSelectedWorkspace(first.id, first.name)
+      return
     }
-  }, [stats, isAuthenticated, selectedWorkspaceId, setSelectedWorkspace])
+    if (stats.workspaces.some((w) => w.id === selectedWorkspaceId)) return
+    if (demoWorkspace?.id && selectedWorkspaceId === demoWorkspace.id) return
+    if (!demoFetched) return
+    setSelectedWorkspace(first.id, first.name)
+  }, [stats, isAuthenticated, selectedWorkspaceId, setSelectedWorkspace, demoWorkspace, demoFetched])
 
   // One layout while loading — no swap, no flash.
   if (!stats) {

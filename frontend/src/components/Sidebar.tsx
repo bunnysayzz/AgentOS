@@ -78,6 +78,18 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
   if (demoWorkspace?.id && !list.some((ws) => ws.id === demoWorkspace.id)) {
     list.push({ id: demoWorkspace.id, name: demoWorkspace.name, is_demo: true })
   }
+
+  // Escape closes the dropdown: same missing key handler as the top-bar
+  // switcher — once open it only closed by picking a workspace.
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
+
   if (list.length === 0) return null
 
   return (

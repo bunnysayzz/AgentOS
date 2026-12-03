@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { CheckIcon, ChevronDownIcon } from '@/components/Icons'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import api from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
@@ -23,6 +23,17 @@ export default function WorkspaceSelector() {
   if (demoWorkspace?.id && !list.some((ws) => ws.id === demoWorkspace.id)) {
     list.push({ id: demoWorkspace.id, name: demoWorkspace.name, is_demo: true })
   }
+
+  // Escape closes the dropdown: it has no key handler, so once open it
+  // only closed by picking a workspace (outside clicks hit the overlay).
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
 
   if (list.length === 0) return null
 

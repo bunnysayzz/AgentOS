@@ -82,6 +82,20 @@ async def get_dashboard_stats(
     configured_providers = sum(1 for c in provider_configs if c.get("is_active"))
 
     # ─── Workspace-scoped stats (first/selected workspace) ───────────────
+    # A requested id that is neither the user's nor the public demo
+    # workspace is a stale persisted selection (a deleted workspace, or
+    # the demo workspace after its hourly reset rotated its id): counting
+    # it returns zeros for every card, and the dashboard shows a
+    # confident 0 that only "corrects" itself once the user re-selects
+    # a real workspace. Fall back to the first real workspace instead.
+    # The demo id is allowed through: a signed-in user viewing the demo
+    # workspace passes it here, and it is never in the membership list.
+    if workspace_id and str(workspace_id) not in {str(w["id"]) for w in workspaces}:
+        from app.services import demo_service
+
+        demo = await demo_service.get_demo_workspace(db)
+        if demo is None or str(demo["id"]) != str(workspace_id):
+            workspace_id = None
     ws_id = workspace_id or (workspaces[0]["id"] if workspaces else None)
     ws_stats = await _workspace_stats(db, ws_id, days) if ws_id else None
 

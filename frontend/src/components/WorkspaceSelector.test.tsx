@@ -69,6 +69,24 @@ describe('WorkspaceSelector', () => {
     expect(await screen.findAllByText('Alpha')).toHaveLength(2)
   })
 
+  it('closes the dropdown on Escape', async () => {
+    // Regression: the dropdown had no key handler, so once open it only
+    // closed by picking a workspace — Escape did nothing.
+    ;(api.get as any).mockResolvedValue({
+      data: [
+        { id: 'ws-1', name: 'Alpha' },
+        { id: 'ws-2', name: 'Beta' },
+      ],
+    })
+    const user = userEvent.setup()
+    renderSelector()
+
+    await user.click(await screen.findByRole('button', { name: /select workspace/i }))
+    expect(await screen.findByText('Beta')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByText('Beta')).not.toBeInTheDocument()
+  })
+
   it('lists the read-only demo workspace alongside the user workspaces', async () => {
     // Regression: the demo workspace was unreachable once signed in —
     // the membership list never contained it, so neither switcher
