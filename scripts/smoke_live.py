@@ -29,12 +29,18 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core.config import Settings  # noqa: E402
 
 # Read-only endpoints. Each entry: (label, method, path, ok_statuses)
+# The public list endpoints are here on purpose: /api/v1/tools/public
+# returned 500 on the live app for weeks because a single legacy Firestore
+# row failed response validation, and this smoke test never probed it.
 CHECKS = [
     ("health", "GET", "/health", {200}),
     ("agent templates", "GET", "/api/v1/templates", {200}),
     ("mcp marketplace", "GET", "/api/v1/mcp/marketplace", {200}),
     ("mcp model registry", "GET", "/api/v1/mcp/models", {200}),
     ("community gallery", "GET", "/api/v1/gallery/", {200}),
+    ("public tools", "GET", "/api/v1/tools/public", {200}),
+    ("public prompts", "GET", "/api/v1/prompts/public", {200}),
+    ("dashboard stats", "GET", "/api/v1/dashboard/stats", {200}),
 ]
 
 

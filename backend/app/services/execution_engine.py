@@ -4,7 +4,8 @@ This is the runtime that turns execution *records* into real work:
 
 - ``run_agent_execution`` loads the agent, calls the LLM through the MCP
   gateway (honoring the agent's configured provider + model), records an
-  execution-graph node with tokens/cost, and completes/fails the execution.
+  execution-graph node with tokens/cost, records a telemetry event, and
+  completes/fails the execution.
 - ``run_tool`` invokes a tool's HTTP endpoint with resolved params and auth.
 - ``run_workflow_execution`` walks a workflow's DAG in topological order,
   executing agent/tool nodes, recording a graph node per node, pausing at
@@ -17,6 +18,7 @@ never raises out of the background task.
 
 import asyncio
 import json
+import logging
 import time
 from datetime import datetime, timezone
 
@@ -25,18 +27,55 @@ import httpx
 from app.core.db import FirestoreDB
 from app.models.agent import ExecutionStatus
 from app.models.execution_graph import NodeStatus, NodeType
+from app.models.telemetry import EventSeverity
 from app.models.workflow import WorkflowExecutionStatus
 from app.schemas.mcp import ChatCompletionRequest, ChatMessage
+from app.schemas.telemetry import TelemetryEventCreate
 from app.services import (
     agent_service,
     execution_graph_service,
     mcp_service,
+    telemetry_service,
     tool_service,
     workflow_service,
 )
 
+logger = logging.getLogger(__name__)
+
 # Default HTTP timeout for a single tool call (overridable per tool config).
 TOOL_TIMEOUT_SECONDS = 60
+
+
+async def _record_telemetry(
+    db: FirestoreDB,
+    workspace_id: str | None,
+    execution_id: str | None,
+    event_name: str,
+    severity: EventSeverity,
+    attributes: dict | None = None,
+    duration_ms: int | None = None,
+    error_message: str | None = None,
+    cost_usd: float | None = None,
+) -> None:
+    """Record one telemetry event. Never raises: telemetry must not be able
+    to fail an execution, so a recording failure is only logged."""
+    try:
+        await telemetry_service.create_event(
+            db,
+            workspace_id,
+            TelemetryEventCreate(
+                event_name=event_name,
+                event_type="execution",
+                severity=severity,
+                attributes=attributes,
+                duration_ms=duration_ms,
+                error_message=error_message,
+                cost_usd=cost_usd,
+            ),
+            execution_id=execution_id,
+        )
+    except Exception as exc:  # noqa: BLE001 - telemetry is best-effort by design
+        logger.warning("telemetry record failed for %s: %s", event_name, exc)
 
 
 # ─── Scheduling ───────────────────────────────────────
@@ -320,6 +359,23 @@ async def run_agent_execution(db: FirestoreDB, execution_id: str) -> None:
             completion_tokens=completion_tokens,
             cost_usd=cost_usd,
         )
+        await _record_telemetry(
+            db,
+            agent.get("workspace_id"),
+            str(execution["id"]),
+            "agent_execution_completed",
+            EventSeverity.INFO,
+            attributes={
+                "agent_id": str(agent["id"]),
+                "agent_name": agent.get("name"),
+                "provider": provider_used,
+                "model": model_used,
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+            },
+            duration_ms=int((time.monotonic() - started) * 1000),
+            cost_usd=cost_usd,
+        )
     except Exception as exc:
         error = str(exc)
         await agent_service.fail_execution(db, execution, error)
@@ -329,6 +385,19 @@ async def run_agent_execution(db: FirestoreDB, execution_id: str) -> None:
             NodeStatus.FAILED,
             error_message=error,
             duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        await _record_telemetry(
+            db,
+            agent.get("workspace_id") if agent else None,
+            str(execution["id"]),
+            "agent_execution_failed",
+            EventSeverity.ERROR,
+            attributes={
+                "agent_id": str(agent["id"]) if agent else None,
+                "agent_name": agent.get("name") if agent else None,
+            },
+            duration_ms=int((time.monotonic() - started) * 1000),
+            error_message=error[:500],
         )
 
 
@@ -739,5 +808,30 @@ async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
         await workflow_service.complete_execution(
             db, execution, output_data={"results": {k: v for k, v in context.items()}}
         )
+        await _record_telemetry(
+            db,
+            workflow.get("workspace_id"),
+            str(execution["id"]),
+            "workflow_execution_completed",
+            EventSeverity.INFO,
+            attributes={
+                "workflow_id": str(workflow["id"]),
+                "workflow_name": workflow.get("name"),
+                "node_count": len(order),
+            },
+            duration_ms=None,
+        )
     except Exception as exc:
         await workflow_service.fail_execution(db, execution, str(exc))
+        await _record_telemetry(
+            db,
+            workflow.get("workspace_id") if workflow else None,
+            str(execution["id"]),
+            "workflow_execution_failed",
+            EventSeverity.ERROR,
+            attributes={
+                "workflow_id": str(workflow["id"]) if workflow else None,
+                "workflow_name": workflow.get("name") if workflow else None,
+            },
+            error_message=str(exc)[:500],
+        )
