@@ -198,7 +198,7 @@ export default function MCPGateway() {
         icon={<CpuIcon size={19} className="text-primary-400" />}
       />
 
-      {/* Tabs — shared animated pill treatment */}
+      {/* Tabs - shared animated pill treatment */}
       <TabBar tabs={TABS} active={tab} onChange={setTab} />
 
       {/* ── CHAT ── */}
@@ -283,7 +283,7 @@ export default function MCPGateway() {
             <StatCard icon={PhoneIcon} label="Total Calls" value={callList.length} sub="all time" color="from-primary-500 to-primary-600" />
             <StatCard icon={ActivityIcon} label="Total Tokens" value={totalTokens.toLocaleString()} sub="in + out" color="from-amber-500 to-amber-600" />
             <StatCard icon={DollarSignIcon} label="Total Cost" value={fmtUsd(totalCost)} sub={`avg ${callList.length ? (totalCost / callList.length).toFixed(6) : '0.000000'}/call`} color="from-emerald-500 to-emerald-600" />
-            <StatCard icon={ClockIcon} label="Latest Call" value={recentCalls.length > 0 ? recentCalls[0].created_at?.slice(0, 10) : '—'} sub={recentCalls[0]?.model_name || 'no activity yet'} color="from-sky-500 to-sky-600" />
+            <StatCard icon={ClockIcon} label="Latest Call" value={recentCalls.length > 0 ? recentCalls[0].created_at?.slice(0, 10) : '-'} sub={recentCalls[0]?.model_name || 'no activity yet'} color="from-sky-500 to-sky-600" />
           </div>
 
           {callsQuery.isLoading ? (

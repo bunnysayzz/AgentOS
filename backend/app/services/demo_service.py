@@ -1,4 +1,4 @@
-"""Demo workspace seeder — one-click, realistic first-run experience.
+"""Demo workspace seeder - one-click, realistic first-run experience.
 
 Creates a fully-populated workspace for a user so the product is never an
 empty shell on first sign-in: four agents (two published to the public
@@ -38,7 +38,7 @@ DEMO_SLUG = "demo-workspace"
 # ``is_demo``. Guests read it through the guest role; nobody owns it as a
 # personal workspace, so no real user's data ever lives in it. Slugs are
 # globally unique, so a signed-in user's own "demo-workspace" (different
-# owner) can force the public one onto a suffixed slug — lookup is by the
+# owner) can force the public one onto a suffixed slug - lookup is by the
 # ``is_demo`` flag, never by slug alone.
 DEMO_OWNER_ID = "demo-owner"
 DEMO_OWNER: dict = {
@@ -119,7 +119,7 @@ async def demo_workspace_summary(db: FirestoreDB) -> dict | None:
     """Public summary of the demo workspace (counts + published agents).
 
     Returns None when no demo workspace is seeded yet. Never includes
-    secrets, keys or budget settings — guests must not see those.
+    secrets, keys or budget settings - guests must not see those.
     """
     ws = await get_demo_workspace(db)
     if ws is None:
@@ -167,7 +167,7 @@ async def reset_demo_workspace(db: FirestoreDB) -> dict:
     so they go with it. Public tools/prompts (workspace_id None) are
     shared content and are left alone. The demo workspace is read-only
     for guests and unlisted for everyone else, so in practice this only
-    repairs operator drift — but the hourly reset job calls it, so the
+    repairs operator drift - but the hourly reset job calls it, so the
     banner's "data resets hourly" is literally true.
     """
     ws = await get_demo_workspace(db)
@@ -522,7 +522,7 @@ async def seed_demo_workspace(db: FirestoreDB, user: dict) -> dict:
 
     # ─── 4. Workflow ─────────────────────────────────────────────────
     # Note: the demo DAG ends in a webhook-style Slack Notify node with no
-    # real webhook URL configured — running it will fail at that node by
+    # real webhook URL configured - running it will fail at that node by
     # design (it's a structural example, not a live integration).
     await workflow_service.create_workflow(
         db,
@@ -647,7 +647,7 @@ async def seed_demo_workspace(db: FirestoreDB, user: dict) -> dict:
             tags=["support", "email"],
             initial_content=(
                 "Hi {{customer_name}},\n\n"
-                "Thanks for reaching out — {{{{agent_name}}}} here. Regarding your "
+                "Thanks for reaching out - {{{{agent_name}}}} here. Regarding your "
                 "request about {{topic}}: {{resolution}}.\n\n"
                 "Is there anything else I can help with?\n\n"
                 "Best,\n{{agent_name}}"
@@ -696,7 +696,7 @@ async def seed_demo_workspace(db: FirestoreDB, user: dict) -> dict:
         MemoryEntryCreate(
             session_id=session_id,
             role="assistant",
-            content="Got it — I'll reference the 5-business-day refund policy in replies.",
+            content="Got it - I'll reference the 5-business-day refund policy in replies.",
             memory_type="conversation",
             metadata={"source": "seed", "topic": "policy"},
         ),

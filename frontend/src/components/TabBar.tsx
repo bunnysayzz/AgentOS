@@ -16,7 +16,7 @@ interface TabBarProps<T extends string> {
 }
 
 /**
- * The app's single tab treatment — a pill bar where a gradient pill slides
+ * The app's single tab treatment - a pill bar where a gradient pill slides
  * between tabs with a spring. Every page (MCP Gateway, Telemetry, Agents,
  * Tools…) renders the same component, so tabs look and feel identical
  * everywhere.

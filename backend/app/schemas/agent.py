@@ -77,7 +77,7 @@ class AgentExecutionBase(BaseModel):
 
 
 class AgentExecutionCreate(AgentExecutionBase):
-    """Create an agent execution. agent_id is optional — it's set from the URL path."""
+    """Create an agent execution. agent_id is optional - it's set from the URL path."""
     agent_id: UUID | None = None
 
 

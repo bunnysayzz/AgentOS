@@ -1,16 +1,16 @@
 """Lightweight in-memory rate limiting middleware.
 
 A sliding-window counter per (route-scope, client IP) with no external
-dependencies — safe for single-instance deployments (Render, Docker). For
+dependencies - safe for single-instance deployments (Render, Docker). For
 multi-instance scale-out, swap the window store for Redis (the app already
 ships ``redis`` + ``celery`` in requirements).
 
 Limits (configurable via env):
 
 - ``RATE_LIMIT_ENABLED`` (default true)
-- ``RATE_LIMIT_AUTH_PER_MIN`` — /auth/* (default 20/min/IP)
-- ``RATE_LIMIT_CHAT_PER_MIN`` — /mcp/chat/* (default 60/min/IP)
-- ``RATE_LIMIT_DEFAULT_PER_MIN`` — everything else (default 300/min/IP)
+- ``RATE_LIMIT_AUTH_PER_MIN`` - /auth/* (default 20/min/IP)
+- ``RATE_LIMIT_CHAT_PER_MIN`` - /mcp/chat/* (default 60/min/IP)
+- ``RATE_LIMIT_DEFAULT_PER_MIN`` - everything else (default 300/min/IP)
 """
 
 import time

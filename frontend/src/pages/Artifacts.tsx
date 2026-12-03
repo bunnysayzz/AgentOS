@@ -56,7 +56,7 @@ export default function Artifacts() {
         <div className="grid grid-cols-3 gap-4">
           <div className="card"><p className="text-xs text-surface-500 mb-1">Size</p><p className="font-medium">{a.size_bytes > 1024 ? `${(a.size_bytes / 1024).toFixed(1)} KB` : `${a.size_bytes} B`}</p></div>
           <div className="card"><p className="text-xs text-surface-500 mb-1">Version</p><p className="font-medium">{a.version}</p></div>
-          <div className="card"><p className="text-xs text-surface-500 mb-1">Checksum</p><p className="font-mono text-xs truncate">{a.checksum || '—'}</p></div>
+          <div className="card"><p className="text-xs text-surface-500 mb-1">Checksum</p><p className="font-mono text-xs truncate">{a.checksum || '-'}</p></div>
         </div>
       </div>
     )

@@ -1,4 +1,4 @@
-"""Execution Engine — actually runs agents, tools, and workflow DAGs.
+"""Execution Engine - actually runs agents, tools, and workflow DAGs.
 
 This is the runtime that turns execution *records* into real work:
 
@@ -95,7 +95,7 @@ def schedule(db: FirestoreDB, coro_factory) -> asyncio.Task:
     try:
         return asyncio.get_running_loop().create_task(_runner())
     except RuntimeError:
-        # No running loop (e.g. during tests/import) — run inline instead.
+        # No running loop (e.g. during tests/import) - run inline instead.
         try:
             asyncio.run(_runner())
         except Exception:

@@ -9,7 +9,7 @@ interface PageHeaderProps {
 }
 
 /**
- * Standard page header — every content page uses the same title / subtitle /
+ * Standard page header - every content page uses the same title / subtitle /
  * action row so the app feels like one product instead of a patchwork.
  */
 export default function PageHeader({ title, subtitle, icon, actions, right }: PageHeaderProps) {

@@ -119,7 +119,7 @@ export default function CommandPalette() {
   const wsList: { id: string; name: string }[] = Array.isArray(workspaces) ? workspaces : []
 
   // The public demo workspace is not a membership, so GET /workspaces
-  // never lists it — searching "demo" found nothing for signed-in users.
+  // never lists it - searching "demo" found nothing for signed-in users.
   // Merge it in as a jump-to entry, read-only as designed.
   const { data: demoWorkspace } = useDemoWorkspace(isOpen)
   const wsWithDemo = [...wsList]

@@ -6,7 +6,7 @@ const seen: string[] = []
 
 // ─── Global axios mock (single source of truth) ─────────────────────────
 // Two test files (api.test.ts, Login.test.tsx) need axios mocked. Registering
-// the mock HERE — instead of per-file — avoids Vitest's worker-level CJS mock
+// the mock HERE - instead of per-file - avoids Vitest's worker-level CJS mock
 // collision, where only the first vi.mock('axios') factory runs and later
 // files silently get a stale/foreign mock. Because the factory is identical
 // for every file, the shared registration is harmless.
@@ -35,7 +35,7 @@ vi.mock('axios', () => {
   }
   // The instance created by `axios.create()` is attached to the mocked
   // default export itself (`__AX__`), because the same module object is
-  // shared between this factory and the importing test file — unlike
+  // shared between this factory and the importing test file - unlike
   // globalThis, which can differ between the setup and test contexts.
   seen.push('factory-ran')
   const fakeDefault: any = {

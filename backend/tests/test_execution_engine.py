@@ -31,7 +31,7 @@ async def fake_route_chat_completion(
     db, request, workspace_id=None, agent_id=None, execution_id=None,
     use_fallback=True, preferred_provider=None,
 ):
-    """Canned gateway response — no real LLM call."""
+    """Canned gateway response - no real LLM call."""
     from app.schemas.mcp import ChatCompletionResponse
     from app.models.mcp import LLMProvider
     from datetime import datetime, timezone
@@ -190,7 +190,7 @@ class TestAgentExecution:
         from app.services.execution_engine import run_agent_execution
 
         execution = await agent_service.create_execution(db_session, agent["id"], None)
-        # Still PENDING — engine should do nothing.
+        # Still PENDING - engine should do nothing.
         await run_agent_execution(db_session, execution["id"])
         done = await agent_service.get_execution_by_id(db_session, execution["id"])
         assert done["status"] == ExecutionStatus.PENDING.value

@@ -107,7 +107,7 @@ def fake_verify_firebase_token(token: str) -> dict:
     if not token.startswith("firebase."):
         raise ValueError("Invalid Firebase token")
     body = token[len("firebase."):]
-    # Split on the FIRST colon only — the optional name suffix may itself
+    # Split on the FIRST colon only - the optional name suffix may itself
     # contain colons (a Google photo URL like https://…).
     email, sep, name = body.partition(":")
     name = name if sep else email.split("@")[0]
@@ -134,12 +134,12 @@ def fake_firebase_token_auth(monkeypatch, firestore_client):
     from app.core import firebase as firebase_core
     from app.core import database as database_module
 
-    # Rate limiting is in-memory and global — reset windows so a fast test
+    # Rate limiting is in-memory and global - reset windows so a fast test
     # run doesn't trip the per-minute caps (each test starts fresh).
     from app.core.rate_limit import reset_rate_limits
     reset_rate_limits()
 
-    # The provider-config TTL cache is module-global — drop it so a test never
+    # The provider-config TTL cache is module-global - drop it so a test never
     # sees another test's cached provider list.
     from app.services.provider_service import invalidate_provider_cache
     invalidate_provider_cache()

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-// setup.ts mocks '@/services/firebase' for other test files — re-enable the
+// setup.ts mocks '@/services/firebase' for other test files - re-enable the
 // REAL module here so we exercise the actual sign-in fallback logic.
 vi.unmock('@/services/firebase')
 
@@ -151,7 +151,7 @@ describe('loginWithGoogle', () => {
   it('falls back to the same-tab redirect when the popup throws the benign hidden-tab storage error', async () => {
     // Desktop Safari fullscreen: the popup hides the opener tab, and the
     // Firebase SDK's IndexedDB layer throws this message-only error (no code)
-    // during sign-in. loginWithGoogle must NOT surface it — it must start the
+    // during sign-in. loginWithGoogle must NOT surface it - it must start the
     // redirect flow instead.
     mocks.signInWithPopup.mockRejectedValue(new Error('Database is closing/hidden'))
 
@@ -193,7 +193,7 @@ describe('loginWithGoogle', () => {
     // Desktop Safari fullscreen: the popup opens in a NEW window and the
     // popup↔iframe postMessage handshake fails, which the Firebase SDK wraps
     // as the generic auth/internal-error. loginWithGoogle must NOT surface it
-    // as an error banner — it must start the same-tab redirect flow, which
+    // as an error banner - it must start the same-tab redirect flow, which
     // completes the identical sign-in.
     mocks.signInWithPopup.mockRejectedValue({
       code: 'auth/internal-error',
@@ -233,7 +233,7 @@ describe('loginWithGoogle', () => {
 
   it('uses the redirect flow for iOS in-app browsers (WKWebView)', async () => {
     // In-app browsers (Instagram/Facebook/DuckDuckGo) wrap WKWebView, which
-    // has no reliable popup support — straight to the same-tab redirect.
+    // has no reliable popup support - straight to the same-tab redirect.
     const originalUA = navigator.userAgent
     Object.defineProperty(navigator, 'userAgent', {
       value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
@@ -250,7 +250,7 @@ describe('loginWithGoogle', () => {
     }
   })
 
-  it('on real Safari NEVER starts the ITP-broken redirect when the popup fails — throws an actionable message', async () => {
+  it('on real Safari NEVER starts the ITP-broken redirect when the popup fails - throws an actionable message', async () => {
     // Safari fullscreen: the popup opens in a separate window and the SDK
     // wraps the broken handshake as auth/internal-error. Safari's ITP then
     // swallows the redirect return (auth domain ≠ app origin), so the old
@@ -294,7 +294,7 @@ describe('loginWithGoogle', () => {
   it('self-heals a stale pending redirect: consumes it and returns the waiting user', async () => {
     // A previous redirect return never completed (Safari ITP), leaving the
     // SDK's pending-redirect state. The next popup attempt throws
-    // auth/redirect-operation-pending — loginWithGoogle must consume the
+    // auth/redirect-operation-pending - loginWithGoogle must consume the
     // stale state; if a valid result IS waiting, the sign-in already
     // completed and we return it inline (no re-prompting the user).
     const user = { uid: 'u1', getIdToken: vi.fn().mockResolvedValue('token-123') }
@@ -313,7 +313,7 @@ describe('loginWithGoogle', () => {
   })
 
   it('self-heals a stale pending redirect: clears it and retries the popup once', async () => {
-    // No valid result waiting — getRedirectResult clears the stale state and
+    // No valid result waiting - getRedirectResult clears the stale state and
     // returns null. The popup was never really attempted, so retry it once.
     const user = { uid: 'u1', getIdToken: vi.fn().mockResolvedValue('token-123') }
     mocks.signInWithPopup
@@ -331,7 +331,7 @@ describe('loginWithGoogle', () => {
 
   it('self-heals a stale pending redirect that blocks the redirect fallback start', async () => {
     // The popup is blocked AND the redirect fallback start is blocked by the
-    // same stale pending state — consume it, then retry the redirect once.
+    // same stale pending state - consume it, then retry the redirect once.
     mocks.signInWithPopup.mockRejectedValue({ code: 'auth/popup-blocked', message: 'blocked' })
     mocks.signInWithRedirect
       .mockRejectedValueOnce({ code: 'auth/redirect-operation-pending', message: 'pending' })
@@ -373,7 +373,7 @@ describe('checkGoogleRedirect', () => {
 
   it('shows the form immediately on a normal page load (no redirect flag, no pending result)', async () => {
     // A plain visit to /login (not a redirect return) must show the form
-    // right away — and the always-on getRedirectResult call also clears any
+    // right away - and the always-on getRedirectResult call also clears any
     // stale pending-redirect state in the SDK as a side effect.
     mocks.getRedirectResult.mockResolvedValue(null)
     mocks.onAuthStateChanged.mockImplementation(() => () => {})
@@ -428,7 +428,7 @@ describe('checkGoogleRedirect', () => {
   it('shows the form after a bounded wait when the redirect result never lands', async () => {
     // Safari ITP can swallow the redirect result: getRedirectResult returns
     // null and onAuthStateChanged never fires. The page must not leave the
-    // user staring at the spinner — onNoRedirect (shows the form) fires
+    // user staring at the spinner - onNoRedirect (shows the form) fires
     // within a bounded time (8s), while the listener stays alive for late
     // results.
     vi.useFakeTimers()
@@ -453,7 +453,7 @@ describe('checkGoogleRedirect', () => {
   it('shows the form after a bounded wait on a plain load when getRedirectResult hangs', async () => {
     // Plain /login visit, no redirect flag: if getRedirectResult never
     // settles (slow/blocked IndexedDB), the page sat on the "Signing you
-    // in…" spinner with no way forward — the 8s guard used to be armed
+    // in…" spinner with no way forward - the 8s guard used to be armed
     // only for redirect returns. It now restores the form silently: the
     // user never attempted Google sign-in, so no error banner.
     vi.useFakeTimers()
@@ -571,7 +571,7 @@ describe('verification & password-reset wrappers', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.currentUser.emailVerified = false
-    // The module captured `auth = getAuth(app)` at import — mutate the
+    // The module captured `auth = getAuth(app)` at import - mutate the
     // exported instance, not a fresh getAuth() call.
     ;(firebaseAuth as { currentUser: unknown }).currentUser = mocks.currentUser
   })
@@ -598,7 +598,7 @@ describe('verification & password-reset wrappers', () => {
     const result = await reloadFirebaseUser()
 
     expect(mocks.currentUser.reload).toHaveBeenCalledTimes(1)
-    // The mock's reload flips emailVerified to true — the wrapper must
+    // The mock's reload flips emailVerified to true - the wrapper must
     // surface the refreshed state, not a stale snapshot.
     expect(result).toEqual({ email: 'a@b.com', emailVerified: true })
   })

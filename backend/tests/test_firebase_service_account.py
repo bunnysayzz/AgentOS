@@ -1,4 +1,4 @@
-"""Regression tests — FIREBASE_SERVICE_ACCOUNT_JSON must actually be used.
+"""Regression tests - FIREBASE_SERVICE_ACCOUNT_JSON must actually be used.
 
 History: a bare ``import json`` inside get_firestore_db() made ``json`` a
 function-local name, so ``json.loads(settings.FIREBASE_SERVICE_ACCOUNT_JSON)``
@@ -37,7 +37,7 @@ FAKE_SA_JSON = json.dumps(
 
 @pytest.fixture(autouse=True)
 def _reset_firestore_cache():
-    """get_firestore_db caches in a module global — reset around every test."""
+    """get_firestore_db caches in a module global - reset around every test."""
     firebase_core._firestore_db = None
     yield
     firebase_core._firestore_db = None

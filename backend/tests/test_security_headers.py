@@ -22,7 +22,7 @@ async def test_security_headers_present_on_api_response(
     assert "upgrade-insecure-requests" in csp
 
     # The Firebase Auth hidden iframe + Google sign-in window MUST be frame-
-    # allowed — blocking them breaks Google sign-in (the popup flow uses an
+    # allowed - blocking them breaks Google sign-in (the popup flow uses an
     # invisible iframe hosted on the authDomain). 'self' covers the same-origin
     # auth-helper proxy (/__/auth); the rest covers the direct firebaseapp.com
     # authDomain used in local dev.
@@ -32,7 +32,7 @@ async def test_security_headers_present_on_api_response(
     # gapi (apis.google.com/js/api.js) is injected INTO the main document by
     # the Firebase Auth SDK to build the hidden auth iframe for the popup
     # handshake. Blocking it (script-src 'self' alone) makes signInWithPopup
-    # fail in EVERY browser — verified live with a headless-Chrome probe.
+    # fail in EVERY browser - verified live with a headless-Chrome probe.
     assert "script-src 'self' https://apis.google.com" in csp
     assert "connect-src" in csp and "https://apis.google.com" in csp
 

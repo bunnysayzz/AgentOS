@@ -64,7 +64,7 @@ const statusColor: Record<string, string> = {
 }
 
 function fmtDate(iso?: string | null) {
-  if (!iso) return '—'
+  if (!iso) return '-'
   return new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
@@ -363,14 +363,14 @@ export default function ABTesting() {
                   <div>
                     <p className="text-sm font-medium">Winner: {winner.variant.name}</p>
                     <p className="text-xs mt-0.5 opacity-80">
-                      Avg score {winner.avg_score ?? '—'} across {winner.total_runs} runs
+                      Avg score {winner.avg_score ?? '-'} across {winner.total_runs} runs
                     </p>
                   </div>
                 </div>
               )}
 
               {variantStats.length === 0 ? (
-                <p className="text-xs text-surface-600 py-8 text-center">No variants with results yet — start the test and record results to see comparisons</p>
+                <p className="text-xs text-surface-600 py-8 text-center">No variants with results yet - start the test and record results to see comparisons</p>
               ) : (
                 <div className="space-y-3">
                   {variantStats.map((stats) => (
@@ -389,21 +389,21 @@ export default function ABTesting() {
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
                         <div className="p-2 rounded-lg bg-surface-900/50">
                           <p className="text-[10px] text-surface-500 uppercase tracking-wide">Avg score</p>
-                          <p className="text-sm font-bold text-surface-100 mt-0.5">{stats.avg_score ?? '—'}</p>
+                          <p className="text-sm font-bold text-surface-100 mt-0.5">{stats.avg_score ?? '-'}</p>
                         </div>
                         <div className="p-2 rounded-lg bg-surface-900/50">
                           <p className="text-[10px] text-surface-500 uppercase tracking-wide">Range</p>
                           <p className="text-sm font-bold text-surface-100 mt-0.5">
-                            {stats.min_score != null && stats.max_score != null ? `${stats.min_score}–${stats.max_score}` : '—'}
+                            {stats.min_score != null && stats.max_score != null ? `${stats.min_score}–${stats.max_score}` : '-'}
                           </p>
                         </div>
                         <div className="p-2 rounded-lg bg-surface-900/50">
                           <p className="text-[10px] text-surface-500 uppercase tracking-wide">Latency</p>
-                          <p className="text-sm font-bold text-surface-100 mt-0.5">{stats.avg_latency_ms != null ? `${stats.avg_latency_ms}ms` : '—'}</p>
+                          <p className="text-sm font-bold text-surface-100 mt-0.5">{stats.avg_latency_ms != null ? `${stats.avg_latency_ms}ms` : '-'}</p>
                         </div>
                         <div className="p-2 rounded-lg bg-surface-900/50">
                           <p className="text-[10px] text-surface-500 uppercase tracking-wide">Tokens</p>
-                          <p className="text-sm font-bold text-surface-100 mt-0.5">{stats.avg_tokens ?? '—'}</p>
+                          <p className="text-sm font-bold text-surface-100 mt-0.5">{stats.avg_tokens ?? '-'}</p>
                         </div>
                       </div>
 

@@ -78,7 +78,7 @@ async def lifespan(app: FastAPI):
     """Application lifespan with startup and shutdown events.
 
     All startup warmups are best-effort and run as BOUNDED BACKGROUND TASKS in
-    worker threads — they are never awaited inline. Firestore calls are
+    worker threads - they are never awaited inline. Firestore calls are
     synchronous and can retry for 10+ minutes when a credential is dead
     (expired/revoked refresh token). Awaiting them here was the root cause of
     Render "Port scan timeout" deploy failures: the server never got a chance
@@ -92,7 +92,7 @@ async def lifespan(app: FastAPI):
         _spawn_bounded_warmup("deployment bootstrap", _deployment_bootstrap_sync),
     ]
     if not settings.is_local_mode:
-        # Firebase cert warmup fetches Google signing certs — meaningless
+        # Firebase cert warmup fetches Google signing certs - meaningless
         # without Firebase, so local mode skips it entirely.
         warmup_tasks.insert(
             1, _spawn_bounded_warmup("firebase cert warmup", _warm_certs_sync)
@@ -151,7 +151,7 @@ def _spawn_bounded_warmup(label: str, fn) -> asyncio.Task:
     """Run a startup warmup off the event loop, hard-bounded by a timeout.
 
     Firestore calls are synchronous (google-cloud-firestore) and block the
-    calling thread — with a dead/expired credential gRPC retries for minutes.
+    calling thread - with a dead/expired credential gRPC retries for minutes.
     Running the work in ``to_thread`` and bounding it with ``wait_for`` means
     startup NEVER blocks on Firebase, and a hung warmup is abandoned instead of
     stalling the whole service (the Render "Port scan timeout" failure mode).
@@ -163,7 +163,7 @@ def _spawn_bounded_warmup(label: str, fn) -> asyncio.Task:
             await asyncio.wait_for(asyncio.to_thread(fn), timeout=timeout)
             print(f"✅ {label} complete")
         except asyncio.TimeoutError:
-            print(f"⚠️  {label} timed out after {timeout:.0f}s — continuing without it")
+            print(f"⚠️  {label} timed out after {timeout:.0f}s - continuing without it")
         except Exception as e:
             print(f"⚠️  {label} skipped: {e}")
 
@@ -187,7 +187,7 @@ def _deployment_bootstrap_sync() -> None:
     db = make_db()
     if settings.AGENTOS_RESET_SETTINGS_ON_START:
         deployment.reset_stored_settings(db)
-        print("⚠️  AGENTOS_RESET_SETTINGS_ON_START: stored deployment settings wiped — unset the flag now")
+        print("⚠️  AGENTOS_RESET_SETTINGS_ON_START: stored deployment settings wiped - unset the flag now")
     if settings.is_local_mode:
         return
     if deployment.is_setup_completed(db):
@@ -206,7 +206,7 @@ def _deployment_bootstrap_sync() -> None:
         return
     token = setup_token.get_setup_token()
     print(
-        "🔑 First-run setup is incomplete — open /setup with this token "
+        "🔑 First-run setup is incomplete - open /setup with this token "
         f"(or set AGENTOS_SETUP_TOKEN): {token} "
         f"[source: {setup_token.token_source()}]"
     )
@@ -215,7 +215,7 @@ def _deployment_bootstrap_sync() -> None:
 def _seed_models_sync() -> None:
     """Best-effort seed of the LLM model registry (sync Firestore calls).
 
-    Only seeds if the registry is EMPTY — never overwrites existing data.
+    Only seeds if the registry is EMPTY - never overwrites existing data.
     """
     import asyncio as _asyncio
 
@@ -302,7 +302,7 @@ def _seed_agentrouter_sync() -> None:
     ]
 
     # SAFETY: First do a dry-run to check if ANY providers already exist.
-    # If Firestore is unreachable or slow, we MUST NOT seed — creating fresh
+    # If Firestore is unreachable or slow, we MUST NOT seed - creating fresh
     # configs would overwrite the user's manually-configured keys.
     try:
         all_configs = _asyncio.run(provider_service.list_provider_configs(db))
@@ -401,7 +401,7 @@ async def _reap_orphaned_executions(db: FirestoreDB | SQLiteDB | None = None) ->
             db.set(agent_service.EXECUTIONS, row["id"], row)
             reaped += 1
 
-    # Same for workflow executions (respect approvals — leave those parked).
+    # Same for workflow executions (respect approvals - leave those parked).
     for row in db.query(workflow_service.WORKFLOW_EXECUTIONS):
         if row.get("status") not in (
             WorkflowExecutionStatus.RUNNING.value,
@@ -520,7 +520,7 @@ def _mcp_auth_middleware(mcp_app):
 
         shared = (settings.MCP_ACCESS_TOKEN or "").strip()
         if shared:
-            # Constant-time compare — never leak the shared secret via timing.
+            # Constant-time compare - never leak the shared secret via timing.
             valid = bool(token) and hmac.compare_digest(token, shared)
         elif token.startswith("agos_"):  # cheap pre-check before touching the store
             from app.services import api_key_service
@@ -533,7 +533,7 @@ def _mcp_auth_middleware(mcp_app):
             response = JSONResponse(
                 {
                     "detail": (
-                        "Unauthorized — provide a valid API key "
+                        "Unauthorized - provide a valid API key "
                         "or configure MCP_ACCESS_TOKEN"
                     )
                 },
@@ -647,7 +647,7 @@ if frontend_dist is not None:
 
 @app.api_route("/admin", methods=["GET", "HEAD"], include_in_schema=False)
 async def admin_console():
-    """Backend admin console — the interactive API docs (Swagger UI)."""
+    """Backend admin console - the interactive API docs (Swagger UI)."""
     return RedirectResponse("/docs")
 
 

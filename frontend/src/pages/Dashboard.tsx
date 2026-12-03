@@ -37,7 +37,7 @@ const DOMAIN_LINKS = [
   { label: 'Memory', icon: BrainIcon, path: '/memory', desc: 'Conversation & session memory', color: 'text-pink-400' },
 ]
 
-// One stable skeleton while stats load — the dashboard never flashes a
+// One stable skeleton while stats load - the dashboard never flashes a
 // half-built grid that later swaps to a different layout.
 function DashboardSkeleton() {
   return (
@@ -76,12 +76,12 @@ export default function Dashboard() {
   const navigate = useNavigate()
   const [chatAgent, setChatAgent] = useState<DemoAgent | null>(null)
   // Single source of truth for the active workspace is the persisted store
-  // shared with the Sidebar — never a second local copy.
+  // shared with the Sidebar - never a second local copy.
   const selectedWorkspaceId = useWorkspaceStore((s) => s.selectedWorkspaceId)
   const setSelectedWorkspace = useWorkspaceStore((s) => s.setSelectedWorkspace)
 
   // One-time welcome: snapshot the flag at mount (fresh login), then clear it
-  // so navigating away and back — or a refresh — shows the data-first view.
+  // so navigating away and back - or a refresh - shows the data-first view.
   const [showWelcome] = useState(
     () => useAuthStore.getState().justSignedIn && useAuthStore.getState().isAuthenticated,
   )
@@ -145,7 +145,7 @@ export default function Dashboard() {
     seedDemo()
   }
 
-  // ─── Dashboard stats — ONE aggregate endpoint ─────────────────────
+  // ─── Dashboard stats - ONE aggregate endpoint ─────────────────────
   const globalStatsQuery = useQuery({
     queryKey: ['dashboard-stats', selectedWorkspaceId],
     queryFn: async () => {
@@ -194,7 +194,7 @@ export default function Dashboard() {
   // exists (deleted, or the public demo workspace after its hourly reset
   // rotated its id): the dashboard then shows that phantom's zeros until
   // the user re-selects a real workspace. Heal the store to the first
-  // real workspace — unless the user is viewing the demo workspace,
+  // real workspace - unless the user is viewing the demo workspace,
   // which is never in the membership list by design, and not until the
   // demo id is known, so a demo viewer is never yanked out of it.
   useEffect(() => {
@@ -210,7 +210,7 @@ export default function Dashboard() {
     setSelectedWorkspace(first.id, first.name)
   }, [stats, isAuthenticated, selectedWorkspaceId, setSelectedWorkspace, demoWorkspace, demoFetched])
 
-  // One layout while loading — no swap, no flash.
+  // One layout while loading - no swap, no flash.
   if (!stats) {
     return <DashboardSkeleton />
   }
@@ -222,8 +222,8 @@ export default function Dashboard() {
   // ─── Onboarding state ─────────────────────────────────────────────
   const isNewUser = isAuthenticated && !isLoading && stats.workspaceCount === 0
   // Guests never see the landing hero or the checklist: they get the demo
-  // workspace stats below instead (the third state — empty hero with
-  // nothing to do — is removed).
+  // workspace stats below instead (the third state - empty hero with
+  // nothing to do - is removed).
   const showGettingStarted = (!isAuthenticated || isNewUser) && !isGuest
   const established = isAuthenticated && !isNewUser
 
@@ -317,7 +317,7 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-8">
-      {/* ── One-time welcome — only right after a fresh login ─────── */}
+      {/* ── One-time welcome - only right after a fresh login ─────── */}
       {isAuthenticated && showWelcome && (
         <motion.div
           className="relative overflow-hidden rounded-3xl border border-primary-500/20 bg-gradient-to-br from-primary-500/[0.12] via-surface-900/60 to-transparent p-6 sm:p-8"
@@ -348,7 +348,7 @@ export default function Dashboard() {
                 <p className="text-surface-400 mt-1 text-sm">
                   {stats.workspaceCount > 0
                     ? `You have ${stats.workspaceCount} workspace${stats.workspaceCount !== 1 ? 's' : ''} and ${stats.configuredProviders} provider${stats.configuredProviders !== 1 ? 's' : ''} ready. Pick up where you left off.`
-                    : 'Let\'s set up your studio — it takes about a minute.'}
+                    : 'Let\'s set up your studio - it takes about a minute.'}
                 </p>
               </div>
             </div>
@@ -376,7 +376,7 @@ export default function Dashboard() {
         </motion.div>
       )}
 
-      {/* ── Guest hero — marketing surface, shown to visitors ─────── */}
+      {/* ── Guest hero - marketing surface, shown to visitors ─────── */}
       {/* Local mode has no sign-in: the local user is always signed in, so
           the "Sign in to save your work" / "Create an account" CTAs never
           render here. */}
@@ -450,7 +450,7 @@ export default function Dashboard() {
         </motion.div>
       )}
 
-      {/* ── Guest demo view — real demo workspace stats, not a hero ── */}
+      {/* ── Guest demo view - real demo workspace stats, not a hero ── */}
       {isGuest && (
         <div className="space-y-6">
           <div className="flex flex-wrap items-end justify-between gap-4">
@@ -458,7 +458,7 @@ export default function Dashboard() {
               <p className="microlabel mb-1.5">demo workspace · {todayLong}</p>
               <h1 className="text-2xl font-bold tracking-tight text-surface-100">Try the demo workspace</h1>
               <p className="text-surface-400 text-sm mt-0.5">
-                Real agents, workflows and prompts — read-only, resets hourly. Sign up to save your own work.
+                Real agents, workflows and prompts - read-only, resets hourly. Sign up to save your own work.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -533,7 +533,7 @@ export default function Dashboard() {
         <DemoChat agent={chatAgent} onClose={() => setChatAgent(null)} />
       )}
 
-      {/* ── Returning users — compact header, straight to data ────── */}
+      {/* ── Returning users - compact header, straight to data ────── */}
       {isAuthenticated && !showWelcome && (
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -566,7 +566,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* ── Getting Started checklist — guests & new users ───────── */}
+      {/* ── Getting Started checklist - guests & new users ───────── */}
       {showGettingStarted && (
         <div className="glass-panel p-6">
           <div className="flex items-center gap-2 mb-5">
@@ -621,7 +621,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* ── Established users — premium data dashboard ────────────── */}
+      {/* ── Established users - premium data dashboard ────────────── */}
       {established && (
         <>
           {/* Resources */}
@@ -654,7 +654,7 @@ export default function Dashboard() {
             </div>
           </section>
 
-          {/* Platform metrics — 7-day usage */}
+          {/* Platform metrics - 7-day usage */}
           <section>
             <div className="flex items-center gap-2 mb-3">
               <h2 className="microlabel">Platform Metrics</h2>
@@ -716,7 +716,7 @@ export default function Dashboard() {
         </>
       )}
 
-      {/* ── Quick Actions — everyone ──────────────────────────────── */}
+      {/* ── Quick Actions - everyone ──────────────────────────────── */}
       <div className="glass-panel p-6">
         <div className="flex items-center gap-2 mb-4">
           <h2 className="microlabel">Quick Actions</h2>

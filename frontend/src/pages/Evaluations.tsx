@@ -82,7 +82,7 @@ const statusColor: Record<string, string> = {
 }
 
 function fmtDate(iso?: string | null) {
-  if (!iso) return '—'
+  if (!iso) return '-'
   return new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
@@ -440,7 +440,7 @@ export default function Evaluations() {
 
                 <div className="space-y-2 max-h-[200px] overflow-y-auto">
                   {runList.length === 0 ? (
-                    <p className="text-xs text-surface-600 py-4 text-center">No runs yet — click “New Run”</p>
+                    <p className="text-xs text-surface-600 py-4 text-center">No runs yet - click “New Run”</p>
                   ) : (
                     runList.map((run) => (
                       <div

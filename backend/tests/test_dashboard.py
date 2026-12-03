@@ -49,7 +49,7 @@ async def test_dashboard_stats_unknown_workspace_id_falls_back_to_first(
     Regression: the workspace store persists the selection, so an id that
     no longer exists (a deleted workspace, or the public demo workspace
     after its hourly reset rotated its id) made the dashboard count a
-    phantom workspace — every card showed 0 until the user re-selected
+    phantom workspace - every card showed 0 until the user re-selected
     a real workspace. The endpoint now falls back to the first real
     workspace instead.
     """

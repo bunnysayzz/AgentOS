@@ -1,4 +1,4 @@
-"""Public agent gallery — browse and clone published community agents.
+"""Public agent gallery - browse and clone published community agents.
 
 The gallery is the one public, unauthenticated surface of the API: anyone
 (including guests) can browse published agents, and a signed-in user can

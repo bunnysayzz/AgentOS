@@ -12,11 +12,11 @@
 
 ## Self-hosted agent studio. Your keys. Your data.
 
-AgentOS Studio is a **bring-your-own-key** control plane for AI agents — the part of the stack that OpenAI's ChatGPT and hosted platforms keep locked in. Run it on your own infrastructure, connect your own LLM API keys, and get chat, agents, workflows, tools, secrets, and execution tracing in one deploy.
+AgentOS Studio is a **bring-your-own-key** control plane for AI agents - the part of the stack that OpenAI's ChatGPT and hosted platforms keep locked in. Run it on your own infrastructure, connect your own LLM API keys, and get chat, agents, workflows, tools, secrets, and execution tracing in one deploy.
 
 No per-seat pricing. No inference markup. No data leaving your infrastructure.
 
-> ### 🔗 Try it live — no signup required
+> ### 🔗 Try it live - no signup required
 > [letsagentos.onrender.com](https://letsagentos.onrender.com) runs the real thing in guest mode: browse every page and the community gallery without an account. Guest mode is browse-only: saving work, creating agents, and chatting with a model need an account. For full use with no account at all, run it locally (see below).
 > [Browse the community agent gallery](https://letsagentos.onrender.com/gallery) and clone a proven agent into your workspace with one click.
 
@@ -27,9 +27,9 @@ No per-seat pricing. No inference markup. No data leaving your infrastructure.
 Building real AI agents means juggling a pile of disconnected pieces:
 
 - **Scattered LLM keys** across developers, environments, and `.env` files nobody can audit
-- **Prompt drift** — nobody knows which version of a prompt an agent ran last week
+- **Prompt drift** - nobody knows which version of a prompt an agent ran last week
 - **No visibility** into what an agent actually *did* (which tool, which call, how much it cost)
-- **Reinventing the wheel** — every team rebuilds the same chat + agent + workflow plumbing
+- **Reinventing the wheel** - every team rebuilds the same chat + agent + workflow plumbing
 - **No safe way to share** an agent that works with someone else
 
 AgentOS Studio turns that pile into one self-hosted control plane: **workspaces with real roles, versioned agents and prompts, an execution engine with approval gates, encrypted secrets, tool bindings, node-level tracing, and cost telemetry.**
@@ -77,7 +77,7 @@ cp .env.example .env          # fill in VITE_API_URL + Firebase web config
 npm run dev                   # → http://localhost:5173
 ```
 
-> Tip: use the `Makefile` shortcuts — `make dev-backend`, `make dev-frontend`, or `make install`.
+> Tip: use the `Makefile` shortcuts - `make dev-backend`, `make dev-frontend`, or `make install`.
 
 ---
 
@@ -101,7 +101,7 @@ Or copy the `.env.example` files and set `LOCAL_MODE=1` / `STORAGE_BACKEND=sqlit
 
 ## Deploy on Render (one service, one URL)
 
-The repo ships a [Render Blueprint](render.yaml) **and** a root [Dockerfile](Dockerfile). Either deploys in one click — the backend serves the built frontend, so **everything lives on a single URL**:
+The repo ships a [Render Blueprint](render.yaml) **and** a root [Dockerfile](Dockerfile). Either deploys in one click - the backend serves the built frontend, so **everything lives on a single URL**:
 
 | Path | What it serves |
 |---|---|
@@ -112,7 +112,7 @@ The repo ships a [Render Blueprint](render.yaml) **and** a root [Dockerfile](Doc
 | `/health` | Health check |
 
 1. Push this repo to GitHub (already at `bunnysayzz/AgentOS`).
-2. In Render: **New + → Blueprint** (recommended) and select the repo — or **New + → Web Service** and let it pick up the root `Dockerfile`.
+2. In Render: **New + → Blueprint** (recommended) and select the repo - or **New + → Web Service** and let it pick up the root `Dockerfile`.
 3. Set the env vars: `SECRET_KEY`, `ENCRYPTION_KEY`, Firebase credentials, and the `VITE_FIREBASE_*` web config if you want Google Sign-In.
 4. Deploy. **No database migrations**: shared mode stores everything in Cloud Firestore (local mode uses SQLite instead).
 
@@ -155,7 +155,7 @@ The repo ships a [Render Blueprint](render.yaml) **and** a root [Dockerfile](Doc
 |---|---|---|
 | `VITE_API_URL` | ✅ | Backend base URL (`http://localhost:8000/api/v1` dev, `/api/v1` prod) |
 | `VITE_LOCAL_MODE` | | `1` enables local mode in the frontend: no sign-in, local user |
-| `VITE_FIREBASE_API_KEY` | ⬜ | Firebase web API key — **optional**, only for Google Sign-In |
+| `VITE_FIREBASE_API_KEY` | ⬜ | Firebase web API key - **optional**, only for Google Sign-In |
 | `VITE_FIREBASE_AUTH_DOMAIN` | ⬜ | e.g. `your-project.firebaseapp.com` |
 | `VITE_FIREBASE_PROJECT_ID` | ⬜ | Firebase project ID |
 | `VITE_FIREBASE_STORAGE_BUCKET` | ⬜ | Firebase storage bucket |
@@ -176,12 +176,12 @@ make test   # backend + frontend + E2E
 |---|---|---|
 | Backend (pytest) | `cd backend && pytest -q` | 359 tests |
 | Frontend unit (Vitest) | `cd frontend && npm test` | 119 tests |
-| Frontend typecheck | `cd frontend && npm run typecheck` | — |
-| Frontend lint | `cd frontend && npm run lint` | — |
+| Frontend typecheck | `cd frontend && npm run typecheck` | - |
+| Frontend lint | `cd frontend && npm run lint` | - |
 | E2E (Playwright) | `cd frontend && npm run test:e2e` | 9 pass / 1 skip |
 | Live smoke (real Firebase) | `cd backend && python ../scripts/smoke_live.py` | 5 read-only checks |
 
-Backend tests run against an in-memory fake Firestore — they never touch your real data. `scripts/smoke_live.py` boots the app with `backend/.env` and probes read-only endpoints against real Firebase (exit 0 = all green). The full pipeline is enforced in CI (`.github/workflows/ci.yml`).
+Backend tests run against an in-memory fake Firestore - they never touch your real data. `scripts/smoke_live.py` boots the app with `backend/.env` and probes read-only endpoints against real Firebase (exit 0 = all green). The full pipeline is enforced in CI (`.github/workflows/ci.yml`).
 
 ---
 
@@ -221,21 +221,21 @@ AgentOS/
 
 AgentOS Studio is open source under the MIT license and welcomes contributors.
 
-- **[Contributing guide](CONTRIBUTING.md)** — setup, checks, and how to open a PR
-- **[Code of conduct](CODE_OF_CONDUCT.md)** — how we treat each other
-- **[Security policy](SECURITY.md)** — how to report vulnerabilities privately
-- **[Governance](GOVERNANCE.md)** — how decisions and releases work
-- **[Architecture](ARCHITECTURE.md)** — how the pieces fit together
+- **[Contributing guide](CONTRIBUTING.md)** - setup, checks, and how to open a PR
+- **[Code of conduct](CODE_OF_CONDUCT.md)** - how we treat each other
+- **[Security policy](SECURITY.md)** - how to report vulnerabilities privately
+- **[Governance](GOVERNANCE.md)** - how decisions and releases work
+- **[Architecture](ARCHITECTURE.md)** - how the pieces fit together
 
-Found a bug or have an idea? Open an [issue](https://github.com/bunnysayzz/AgentOS/issues) —
+Found a bug or have an idea? Open an [issue](https://github.com/bunnysayzz/AgentOS/issues) -
 bug reports and feature requests have templates. PRs should pass the checks listed
 in the [Testing](#testing) section and the [PR template](.github/PULL_REQUEST_TEMPLATE.md).
 
 ## Credits & thanks
 
-- **Design & product vision** — [bunnysayzz](https://github.com/bunnysayzz)
-- **Code** — every contributor on the [GitHub contributors graph](https://github.com/bunnysayzz/AgentOS/graphs/contributors)
-- **Stack** — React, FastAPI, Firebase Auth, Cloud Firestore, Vite, Tailwind CSS, Zustand, TanStack Query
+- **Design & product vision** - [bunnysayzz](https://github.com/bunnysayzz)
+- **Code** - every contributor on the [GitHub contributors graph](https://github.com/bunnysayzz/AgentOS/graphs/contributors)
+- **Stack** - React, FastAPI, Firebase Auth, Cloud Firestore, Vite, Tailwind CSS, Zustand, TanStack Query
 
 This project would not exist without the open source software it builds on, and
 it stays open because people like you take the time to report bugs and send

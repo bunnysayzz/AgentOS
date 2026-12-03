@@ -233,7 +233,7 @@ async def get_webhook_token(
 ):
     """Get (or lazily generate) the webhook token for a workflow (Admin+).
 
-    The inbound URL is ``POST /api/v1/webhooks/{token}``. The token is a secret —
+    The inbound URL is ``POST /api/v1/webhooks/{token}``. The token is a secret -
     treat it like a password.
     """
     token = await workflow_service.get_or_create_webhook_token(db, workflow)

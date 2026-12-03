@@ -42,7 +42,7 @@ def test_precedence_env_beats_file_beats_saved_beats_default(tmp_path, monkeypat
 
     # A saved Admin-UI value loses to the file, but wins over the default.
     # (guest_enabled is file-locked, so it cannot be saved at all while the
-    # file sets it — that refusal is tested below.)
+    # file sets it - that refusal is tested below.)
     deployment.save_stored_settings(db_session, {"demo_budget_monthly_usd": 10.0})
     values = deployment.effective_values(db_session)
     assert values["guest_enabled"] is False  # file still wins

@@ -292,7 +292,7 @@ export default function Workflows() {
           <div className="glass-panel p-4 text-sm flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="text-[10px] font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-full px-2 py-0.5">SCHEDULE</span>
             <span className="text-surface-500">Cron:</span>
-            <code className="font-mono text-primary-400">{wf.schedule_cron || '—'}</code>
+            <code className="font-mono text-primary-400">{wf.schedule_cron || '-'}</code>
             <span className="text-xs text-surface-500">runs while the service is online (checked every 60s)</span>
           </div>
         )}

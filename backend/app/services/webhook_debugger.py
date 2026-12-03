@@ -1,4 +1,4 @@
-"""Webhook debugger service — test, inspect, and retry webhook calls."""
+"""Webhook debugger service - test, inspect, and retry webhook calls."""
 
 import json
 import re

@@ -3,20 +3,20 @@
 AgentOS is self-hosted, so the deployment posture is not hard-coded. The
 operator picks it in three places, in precedence order (first wins):
 
-1. **Env vars** — ``AGENTOS_MODE``, ``AGENTOS_AUTH_MODE``, ``STORAGE_BACKEND``,
+1. **Env vars** - ``AGENTOS_MODE``, ``AGENTOS_AUTH_MODE``, ``STORAGE_BACKEND``,
    ``AGENTOS_GUEST_ENABLED``, ``AGENTOS_DEMO_ENABLED``,
    ``AGENTOS_REGISTRATION_OPEN``, ``AGENTOS_GALLERY_PUBLIC``,
    ``AGENTOS_DEFAULT_PROVIDER`` / ``AGENTOS_DEFAULT_MODEL``,
    ``AGENTOS_DEMO_BUDGET_MONTHLY_USD`` / ``AGENTOS_DEMO_BUDGET_DAILY_USD``,
    ``AGENTOS_GUEST_CHAT_PER_MINUTE`` / ``AGENTOS_GUEST_CHAT_PER_HOUR``.
    An env var that is set locks that key: the Admin UI shows it as locked.
-2. **Config file** — ``agentos.config.yaml`` at the repo root (or the path
+2. **Config file** - ``agentos.config.yaml`` at the repo root (or the path
    in ``AGENTOS_CONFIG_FILE``), same keys in snake_case. Operator-managed;
    the Admin UI never writes it.
-3. **Admin settings** — one ``deployment_settings/deployment`` doc in the
+3. **Admin settings** - one ``deployment_settings/deployment`` doc in the
    active store, changed from the Admin UI (/admin/deployment) or the
    first-run setup (/setup). This is what the UI edits.
-4. **Mode defaults** — sane per-mode defaults (see ``MODE_DEFAULTS``).
+4. **Mode defaults** - sane per-mode defaults (see ``MODE_DEFAULTS``).
 
 Modes (copied from the self-hosted pattern Dify, Open WebUI, LibreChat,
 n8n, Langflow and Agno converge on):
@@ -307,7 +307,7 @@ def get_effective_settings(db=None) -> dict[str, Any]:
     mode forces guest/demo/registration off regardless of the other
     layers: there is no anonymous state on a single-user server. When
     AGENTOS_ENABLE_PERSISTENT_CONFIG=false the DB layer is skipped
-    entirely (env wins, UI edits are not saved — Open WebUI rule).
+    entirely (env wins, UI edits are not saved - Open WebUI rule).
     """
     mode = effective_mode(db)
     try:
@@ -364,7 +364,7 @@ def save_stored_settings(db, updates: dict[str, Any]) -> dict[str, Any]:
 
     Keys locked by env or file are refused: the caller must unset the
     env/file value first. When AGENTOS_ENABLE_PERSISTENT_CONFIG=false
-    nothing is saved at all (env is authoritative — Open WebUI rule).
+    nothing is saved at all (env is authoritative - Open WebUI rule).
     Returns the stored doc.
     """
     from app.core.db import now_iso

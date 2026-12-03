@@ -1,4 +1,4 @@
-"""Auth service — Firebase-first user management over Firestore.
+"""Auth service - Firebase-first user management over Firestore.
 
 Passwords are handled entirely by Firebase Auth (never stored server-side).
 Users are auto-created in Firestore on first authenticated request, and the
@@ -84,7 +84,7 @@ def normalize_user(user: dict) -> dict:
         or user.get("email", "").split("@")[0]
         or "user"
     )
-    # Legacy docs may be missing these keys entirely — the schema needs them
+    # Legacy docs may be missing these keys entirely - the schema needs them
     # present (even as null) or validation fails with "field required".
     user.setdefault("last_login_at", None)
     user.setdefault("created_at", now_iso())
@@ -120,7 +120,7 @@ def _unique_username(db: FirestoreDB, base: str) -> str:
     """Return a username that doesn't collide with an existing user."""
     import re
 
-    # UserResponse.username only allows [a-zA-Z0-9_-] — emails often contain
+    # UserResponse.username only allows [a-zA-Z0-9_-] - emails often contain
     # dots or other chars, so sanitize the base first.
     base = re.sub(r"[^a-zA-Z0-9_-]", "_", base)
     candidate = base[:64] or "user"
@@ -137,7 +137,7 @@ class RegistrationClosedError(ValueError):
 
     The API translates this to 401 (not a 500): the operator closed
     sign-ups, the visitor is not at fault. Existing users are never
-    affected — only account creation is gated.
+    affected - only account creation is gated.
     """
 
 
@@ -149,7 +149,7 @@ def get_or_create_user_from_firebase(db: FirestoreDB, fb: dict) -> dict:
 
     First-admin promotion: besides ``FIRST_SUPERUSER_EMAIL``, the email
     nominated as admin by first-run setup (/setup) is promoted to
-    superuser on first sign-in — Firebase owns the account, so the setup
+    superuser on first sign-in - Firebase owns the account, so the setup
     can only nominate, and the promotion lands when that email signs in.
     """
     from app.core import deployment
@@ -167,7 +167,7 @@ def get_or_create_user_from_firebase(db: FirestoreDB, fb: dict) -> dict:
     user = get_user_by_email(db, email)
     if user is not None:
         # Refresh profile details and login bookkeeping. Google sign-in
-        # supplies name/picture in the token claims — always adopt them when
+        # supplies name/picture in the token claims - always adopt them when
         # the stored value is missing/placeholder ("None"), and keep a
         # user-set custom avatar/full name otherwise.
         updates: dict[str, Any] = {"last_login_at": now_iso()}
@@ -178,7 +178,7 @@ def get_or_create_user_from_firebase(db: FirestoreDB, fb: dict) -> dict:
         # Reflect the token's real verification state: Google accounts are
         # always verified; email signups aren't until they click the link.
         updates["is_verified"] = bool(fb.get("email_verified"))
-        # FIRST_SUPERUSER_EMAIL promotion is idempotent — re-apply on every
+        # FIRST_SUPERUSER_EMAIL promotion is idempotent - re-apply on every
         # login so legacy accounts created before this rule get promoted.
         updates["is_superuser"] = is_superuser or bool(user.get("is_superuser"))
         updates["firebase_uid"] = fb.get("uid")

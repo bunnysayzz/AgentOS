@@ -8,7 +8,7 @@ import fs from 'fs'
  *
  * Authentication is Firebase-only: email/password sign-in and signup happen
  * in Firebase Auth, then the backend exchanges the ID token for a profile.
- * The full register+login flow therefore needs REAL Firebase credentials —
+ * The full register+login flow therefore needs REAL Firebase credentials -
  * the CI workflow writes dummy VITE_FIREBASE_* values, so that one test is
  * skipped there (it runs against real deployments).
  *
@@ -68,7 +68,7 @@ test.describe('auth flows', () => {
 
   test('guests can browse protected routes without signing in', async ({ page }) => {
     // Guest-friendly app: visitors land on the dashboard directly (no forced
-    // /login redirect) — sign-in lives inside the UI.
+    // /login redirect) - sign-in lives inside the UI.
     await page.goto('/dashboard')
 
     await expect(page).toHaveURL(/\/dashboard/)
@@ -88,7 +88,7 @@ test.describe('auth flows', () => {
     await page.getByPlaceholder('••••••••').fill('SuperSecret123!')
     await page.getByRole('button', { name: /create account/i }).click()
 
-    // Real Firebase projects often require email verification — if the app
+    // Real Firebase projects often require email verification - if the app
     // routes to /verify-email instead of the dashboard, skip gracefully so
     // local runs stay green (the flow itself is verified against a real
     // deployment where the test account can be verified).

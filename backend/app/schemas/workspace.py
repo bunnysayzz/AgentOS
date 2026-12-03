@@ -51,7 +51,7 @@ class WorkspaceResponse(WorkspaceBase):
 class WorkspaceStatsResponse(BaseModel):
     """Resource counts for one workspace, matching what the list pages show.
 
-    The workspace overview cards used to hardcode "—" for agents/workflows/
+    The workspace overview cards used to hardcode "-" for agents/workflows/
     secrets (the page never fetched the numbers), so the demo workspace
     showed dashes next to content it actually had. Tool count uses the
     Tools-page definition (workspace + public tools).
