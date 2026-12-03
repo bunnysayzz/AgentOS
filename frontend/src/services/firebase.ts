@@ -503,18 +503,27 @@ export function checkGoogleRedirect(
   // long enough for real returns and short enough that users never stare at
   // the spinner for a lost/blocked redirect (Safari ITP etc.). onTimeout lets
   // the page explain WHAT went wrong instead of silently restoring the form.
-  let timeout: ReturnType<typeof setTimeout> | null = null
-  if (returningFromRedirect) {
-    timeout = setTimeout(() => {
-      if (!handled) {
+  //
+  // The timeout used to be armed only for redirect returns. A plain page
+  // load has the same failure mode — getRedirectResult() can hang (slow
+  // IndexedDB, blocked storage) and the login page sat on its "Signing you
+  // in…" spinner for 15s+ with no way forward. So it is armed on every
+  // load now: a redirect return still gets the explanatory onTimeout, a
+  // plain load just restores the form silently (the user never attempted
+  // Google sign-in, so an error banner there would be wrong).
+  const timeout: ReturnType<typeof setTimeout> = setTimeout(() => {
+    if (!handled) {
+      if (returningFromRedirect) {
         if (onTimeout) {
           onTimeout()
         } else {
           onNoRedirect()
         }
+      } else {
+        onNoRedirect()
       }
-    }, 8000)
-  }
+    }
+  }, 8000)
 
   return () => {
     handled = true

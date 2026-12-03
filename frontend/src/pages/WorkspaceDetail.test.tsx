@@ -230,3 +230,40 @@ describe('WorkspaceDetail — rename & delete sync', () => {
     expect(useWorkspaceStore.getState().selectedWorkspaceId).toBeNull()
   })
 })
+
+describe('WorkspaceDetail — overview stats', () => {
+  beforeEach(() => {
+    queryClient.clear()
+    vi.clearAllMocks()
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true,
+      user: { id: 'u-owner', email: 'o@b.com', username: 'owner', fullName: 'Owner' },
+    })
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws-1') {
+        return Promise.resolve({ data: { id: 'ws-1', name: 'My Workspace', description: null, role: 'owner', member_count: 2 } })
+      }
+      if (url === '/workspaces/ws-1/members') {
+        return Promise.resolve({ data: [] })
+      }
+      if (url === '/workspaces/ws-1/stats') {
+        return Promise.resolve({ data: { agent_count: 4, workflow_count: 3, prompt_count: 3, tool_count: 5, artifact_count: 1, secret_count: 2, member_count: 2 } })
+      }
+      return Promise.resolve({ data: [] })
+    })
+  })
+
+  it('shows real counts from the stats endpoint, not dashes', async () => {
+    // Regression: the cards hardcoded "—" for agents/workflows/secrets
+    // and showed 0 members for guests — next to content that exists.
+    renderDetail()
+
+    await waitFor(() => {
+      expect(screen.getByTestId('stat-agents')).toHaveTextContent('4')
+      expect(screen.getByTestId('stat-workflows')).toHaveTextContent('3')
+      expect(screen.getByTestId('stat-members')).toHaveTextContent('2')
+      expect(screen.getByTestId('stat-secrets')).toHaveTextContent('2')
+    })
+    expect(api.get).toHaveBeenCalledWith('/workspaces/ws-1/stats')
+  })
+})

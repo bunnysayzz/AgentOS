@@ -449,6 +449,32 @@ describe('checkGoogleRedirect', () => {
       vi.useRealTimers()
     }
   })
+
+  it('shows the form after a bounded wait on a plain load when getRedirectResult hangs', async () => {
+    // Plain /login visit, no redirect flag: if getRedirectResult never
+    // settles (slow/blocked IndexedDB), the page sat on the "Signing you
+    // in…" spinner with no way forward — the 8s guard used to be armed
+    // only for redirect returns. It now restores the form silently: the
+    // user never attempted Google sign-in, so no error banner.
+    vi.useFakeTimers()
+    try {
+      mocks.getRedirectResult.mockReturnValue(new Promise(() => {}))
+      mocks.onAuthStateChanged.mockImplementation(() => () => {})
+      const onSuccess = vi.fn()
+      const onNoRedirect = vi.fn()
+      const onTimeout = vi.fn()
+
+      const cleanup = checkGoogleRedirect(onSuccess, onNoRedirect, onTimeout)
+      await vi.advanceTimersByTimeAsync(8000)
+
+      expect(onNoRedirect).toHaveBeenCalledTimes(1)
+      expect(onSuccess).not.toHaveBeenCalled()
+      expect(onTimeout).not.toHaveBeenCalled()
+      cleanup()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('attachAuthStateSync', () => {
