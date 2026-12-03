@@ -40,6 +40,19 @@ class Settings(BaseSettings):
     # Google sign-in — see app/core/auth_proxy.py.
     FIREBASE_AUTH_PROXY_TARGET: str = ""
 
+    # Firebase web config, served at runtime via /config.js (see main.py).
+    # These are public client values, not secrets: the built frontend used
+    # to read them from VITE_* build args, which meant a Heroku deploy
+    # baked empty values into the bundle and Google sign-in never worked.
+    # Runtime config fixes that without baking anything into the image.
+    VITE_FIREBASE_API_KEY: str = ""
+    VITE_FIREBASE_AUTH_DOMAIN: str = ""
+    VITE_FIREBASE_PROJECT_ID: str = ""
+    VITE_FIREBASE_STORAGE_BUCKET: str = ""
+    VITE_FIREBASE_MESSAGING_SENDER_ID: str = ""
+    VITE_FIREBASE_APP_ID: str = ""
+    VITE_API_URL: str = ""
+
     # Security
     SECRET_KEY: str = "change-me-in-production-use-a-real-secret"
     JWT_ALGORITHM: str = "HS256"
@@ -59,7 +72,7 @@ class Settings(BaseSettings):
 
     # AgentRouter (DeepSeek V4 proxy)
     AGENTROUTER_API_KEY: str = ""
-    AGENTROUTER_BASE_URL: str = "https://deepseek-console-913582f071dc.herokuapp.com/v1"
+    AGENTROUTER_BASE_URL: str = "https://agentrouter-5c61ba90b667.herokuapp.com/v1"
 
     # Major LLM provider API keys (auto-seed on startup when set)
     OPENAI_API_KEY: str = ""

@@ -1,0 +1,68 @@
+# AgentOS IaC manifest (version 1.0) — Support Triage starter kit.
+# Import it with POST /api/v1/workspaces/{id}/iac/import/yaml, or check it
+# with a dry run first: POST /api/v1/workspaces/{id}/iac/import with
+# {"manifest": <this file as JSON>, "dry_run": true}.
+# It mirrors what POST /api/v1/demo/seed creates: one agent, one workflow,
+# one prompt and one tool, all with real content. No secrets in this file.
+# Note: import assigns new ids, so the workflow agent nodes carry no
+# agent_id here. After import, attach the imported Support Hero agent to
+# the classify/respond nodes before running the workflow.
+agentos_version: "1.0"
+resources:
+  tools:
+    - name: Search Knowledge Base
+      slug: search-knowledge-base
+      description: Semantic search across the product knowledge base.
+      tool_type: custom
+  prompts:
+    - name: Customer Reply
+      slug: customer-reply
+      content: |
+        Hi {{customer_name}},
+
+        Thanks for reaching out. Regarding your request about {{topic}}: {{resolution}}.
+
+        Is there anything else I can help with?
+
+        Best regards
+      prompt_type: template
+      variables:
+        - customer_name
+        - topic
+        - resolution
+      version: 1
+  workflows:
+    - name: Support Triage
+      description: Classifies an incoming ticket, then drafts a response with the support agent.
+      trigger_type: manual
+      dag_definition:
+        nodes:
+          - id: classify
+            name: Classify ticket
+            type: agent
+            config:
+              prompt: "Classify this ticket as {type: billing|product|other}: {{input}}"
+          - id: respond
+            name: Draft response
+            type: agent
+            config:
+              prompt: "Draft a customer response for: {{input}}"
+            depends_on:
+              - classify
+  agents:
+    - name: Support Hero
+      description: Answers customer questions from the knowledge base and order lookup.
+      system_prompt: |
+        You are Support Hero, a friendly customer-support assistant.
+
+        Rules:
+        - Answer from the knowledge base first; if you don't know, say so.
+        - Use the order-status tool to answer order questions.
+        - Keep replies short, warm and action-oriented.
+        - Never invent order details.
+      model_provider: openai
+      model_name: gpt-4o-mini
+      temperature: 0.4
+      max_tokens: 1024
+      tool_refs:
+        - search-knowledge-base
