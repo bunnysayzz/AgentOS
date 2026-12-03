@@ -44,7 +44,7 @@ test.describe('guest flows', () => {
     await page.getByText('New Agent', { exact: true }).click()
 
     await page.waitForURL(/\/agents/)
-    await expect(page.getByRole('heading', { level: 1, name: 'Agents' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: 'Agents' }).first()).toBeVisible()
   })
 
   test('gallery is public and lists agents or a graceful empty state', async ({ page }) => {

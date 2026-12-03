@@ -83,6 +83,11 @@ jobs:
   e2e:
     name: End-to-end tests
     runs-on: ubuntu-latest
+    # Playwright's test process reads process.env from the shell, NOT from
+    # frontend/.env (only Vite reads that). Without this, VITE_LOCAL_MODE
+    # is undefined in the specs and the local-mode skips never fire.
+    env:
+      VITE_LOCAL_MODE: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
