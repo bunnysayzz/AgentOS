@@ -33,7 +33,7 @@ function renderDetail() {
   )
 }
 
-function mockBackend(overrides: { role?: string; members?: any[] } = {}) {
+function mockBackend(overrides: { role?: string | null; members?: any[] } = {}) {
   const { role = 'owner', members = [] } = overrides
   ;(api.get as any).mockImplementation((url: string) => {
     if (url === '/workspaces/ws-1') {
@@ -265,5 +265,19 @@ describe('WorkspaceDetail — overview stats', () => {
       expect(screen.getByTestId('stat-secrets')).toHaveTextContent('2')
     })
     expect(api.get).toHaveBeenCalledWith('/workspaces/ws-1/stats')
+  })
+
+  it('treats a signed-in viewer without a membership as a read-only guest', async () => {
+    // Regression: the public demo workspace is readable by signed-in
+    // users who are not members, but the old `role || "member"` fallback
+    // showed them member UI (Add member button and all) that 403s.
+    mockBackend({ role: null, members: [] })
+    renderDetail()
+
+    await waitFor(() => {
+      expect(screen.getByText('My Workspace')).toBeInTheDocument()
+    })
+    expect(screen.getByText('Guest')).toBeInTheDocument()
+    expect(screen.queryByText(/Members \(/)).not.toBeInTheDocument()
   })
 })

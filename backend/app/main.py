@@ -242,7 +242,7 @@ def _seed_agentrouter_sync() -> None:
     # Map of env var -> (LLMProvider, base_url override, default_model override)
     env_providers = [
         (settings.AGENTROUTER_API_KEY, LLMProvider.AGENTROUTER,
-         settings.AGENTROUTER_BASE_URL or "https://deepseek-console-913582f071dc.herokuapp.com/v1",
+         settings.AGENTROUTER_BASE_URL or "https://agentrouter-5c61ba90b667.herokuapp.com/v1",
          "deepseek/deepseek-v4-flash"),
         (settings.OPENAI_API_KEY, LLMProvider.OPENAI, None, None),
         (settings.ANTHROPIC_API_KEY, LLMProvider.ANTHROPIC, None, None),
@@ -310,6 +310,26 @@ def _seed_agentrouter_sync() -> None:
     except Exception as e:
         print(f"⚠️  Provider auto-seed skipped: Firestore unreachable ({e})")
         return
+
+    # Heal stored configs the app itself made stale. Keys are never touched:
+    # only the AgentRouter base URL (re-declared by env, the old
+    # deepseek-console host is a deleted Heroku app) and a default model
+    # the provider shut down (Groq's llama-3.3-70b-versatile). Without this
+    # a seeded config keeps calling a dead host / dead model on every boot
+    # until someone re-saves the provider by hand.
+    for cfg in all_configs:
+        slug = cfg.get("provider")
+        if not slug:
+            continue
+        try:
+            existing_enum = LLMProvider(slug)
+        except ValueError:
+            continue
+        if slug == LLMProvider.AGENTROUTER.value and settings.AGENTROUTER_BASE_URL:
+            if provider_service.heal_provider_base_url(db, existing_enum, settings.AGENTROUTER_BASE_URL):
+                print(f"🔧 Healed {slug} base URL from env vars")
+        if provider_service.heal_retired_default_model(db, existing_enum):
+            print(f"🔧 Healed {slug} retired default model")
 
     for api_key, provider_enum, base_url_override, default_model in env_providers:
         api_key = (api_key or "").strip()

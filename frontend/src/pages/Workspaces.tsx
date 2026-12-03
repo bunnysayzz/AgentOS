@@ -6,7 +6,8 @@ import api from '@/services/api'
 import { toast } from '@/components/Toast'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useIsGuest } from '@/utils/guest'
-import { fetchDemoWorkspace } from '@/services/demo'
+import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
+import type { DemoWorkspace } from '@/services/demo'
 
 interface Workspace {
   id: string
@@ -16,6 +17,37 @@ interface Workspace {
   is_personal: boolean
   role?: string
   created_at: string
+}
+
+/** The public demo workspace card: same for guests and signed-in users.
+ * Signed-in users are not members of it (the backend allows them to
+ * read it, never to write), so it always carries the read-only chip. */
+function DemoWorkspaceCard({ demoWorkspace }: { demoWorkspace: DemoWorkspace }) {
+  const setSelectedWorkspace = useWorkspaceStore((s) => s.setSelectedWorkspace)
+  return (
+    <Link
+      to={`/workspaces/${demoWorkspace.id}`}
+      className="card flex items-center justify-between group"
+      onClick={() => setSelectedWorkspace(demoWorkspace.id, demoWorkspace.name)}
+    >
+      <div className="flex items-center gap-4 min-w-0">
+        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500/20 to-emerald-600/20 border border-emerald-500/10 flex items-center justify-center flex-shrink-0">
+          <RocketIcon size={18} className="text-emerald-400" />
+        </div>
+        <div className="min-w-0">
+          <p className="font-medium truncate group-hover:text-primary-400 transition-colors">
+            {demoWorkspace.name}
+            <span className="ml-2 chip">Read-only demo</span>
+          </p>
+          <p className="text-sm text-surface-500 truncate">
+            {demoWorkspace.counts?.agents ?? 0} agents · {demoWorkspace.counts?.workflows ?? 0} workflows ·{' '}
+            {demoWorkspace.counts?.prompts ?? 0} prompts · {demoWorkspace.counts?.tools ?? 0} tools
+          </p>
+        </div>
+      </div>
+      <span className="text-xs text-surface-500 flex-shrink-0">resets hourly</span>
+    </Link>
+  )
 }
 
 export default function Workspaces() {
@@ -62,13 +94,11 @@ export default function Workspaces() {
 
   // Guests see exactly one workspace: the public demo workspace
   // (auto-seeded server-side). No empty state, no dead button.
-  const { data: demoWorkspace, isLoading: demoLoading } = useQuery({
-    queryKey: ['demo-workspace'],
-    queryFn: fetchDemoWorkspace,
-    enabled: isGuest,
-    staleTime: 5 * 60_000,
-    retry: false,
-  })
+  // Signed-in users get it too, as a read-only card above their own
+  // list: the demo workspace used to be unreachable once signed in,
+  // because the membership list never contained it and the only entry
+  // point (the empty-state button) vanished once they had a workspace.
+  const { data: demoWorkspace, isLoading: demoLoading } = useDemoWorkspace()
 
   const { mutate: createWorkspace, isPending: creating } = useMutation({
     mutationFn: (data: { name: string; description: string }) =>
@@ -121,29 +151,8 @@ export default function Workspaces() {
                 <div className="h-4 w-72 bg-surface-800 rounded" />
               </div>
             ))
-          ) : demoWorkspace ? (
-            <Link
-              to={`/workspaces/${demoWorkspace.id}`}
-              className="card flex items-center justify-between group"
-              onClick={() => setSelectedWorkspace(demoWorkspace.id, demoWorkspace.name)}
-            >
-              <div className="flex items-center gap-4 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500/20 to-emerald-600/20 border border-emerald-500/10 flex items-center justify-center flex-shrink-0">
-                  <RocketIcon size={18} className="text-emerald-400" />
-                </div>
-                <div className="min-w-0">
-                  <p className="font-medium truncate group-hover:text-primary-400 transition-colors">
-                    {demoWorkspace.name}
-                    <span className="ml-2 chip">Read-only demo</span>
-                  </p>
-                  <p className="text-sm text-surface-500 truncate">
-                    {demoWorkspace.counts?.agents ?? 0} agents · {demoWorkspace.counts?.workflows ?? 0} workflows ·{' '}
-                    {demoWorkspace.counts?.prompts ?? 0} prompts · {demoWorkspace.counts?.tools ?? 0} tools
-                  </p>
-                </div>
-              </div>
-              <span className="text-xs text-surface-500 flex-shrink-0">resets hourly</span>
-            </Link>
+          ) : demoWorkspace?.id ? (
+            <DemoWorkspaceCard demoWorkspace={demoWorkspace} />
           ) : (
             <div className="glass-panel p-12 text-center">
               <GlobeIcon className="w-12 h-12 text-surface-600 mx-auto mb-3" />
@@ -186,12 +195,14 @@ export default function Workspaces() {
             </div>
           </div>
         ) : (
-          list.map((ws) => (
-            <Link
-              key={ws.id}
-              to={`/workspaces/${ws.id}`}
-              className="card flex items-center justify-between group"
-            >
+          <>
+            {demoWorkspace?.id && <DemoWorkspaceCard demoWorkspace={demoWorkspace} />}
+            {list.map((ws) => (
+              <Link
+                key={ws.id}
+                to={`/workspaces/${ws.id}`}
+                className="card flex items-center justify-between group"
+              >
               <div className="flex items-center gap-4 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500/20 to-primary-600/20 border border-primary-500/10 flex items-center justify-center flex-shrink-0">
                   {ws.is_personal ? <LockIcon size={18} className="text-primary-400" /> : <UsersIcon size={18} className="text-primary-400" />}
@@ -216,7 +227,8 @@ export default function Workspaces() {
                 </span>
               </div>
             </Link>
-          ))
+          ))}
+          </>
         )}
       </div>
 
