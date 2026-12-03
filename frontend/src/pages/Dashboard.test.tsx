@@ -232,4 +232,36 @@ describe('Dashboard — authenticated', () => {
       })
     })
   })
+
+  it('heals a stale persisted workspace selection to the first real workspace', async () => {
+    // Regression: the store persists the selection, so an id that no
+    // longer exists (a deleted workspace, or the demo workspace after
+    // its hourly reset rotated its id) made the dashboard show that
+    // phantom's zeros until the user re-selected a real workspace.
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/dashboard/stats') {
+        return Promise.resolve({
+          data: {
+            workspaces: [{ id: 'ws-1', name: 'Prod' }], workspace_count: 1,
+            model_count: 1, call_count: 0, total_tokens: 0, total_cost_usd: 0,
+            key_count: 1, configured_providers: 1, first_ws: 'ws-1',
+            workspace: {
+              agent_count: 1, workflow_count: 0, prompt_count: 0, tool_count: 2,
+              secret_count: 0, artifact_count: 0, telemetry_events: 0, telemetry_errors: 0,
+            },
+          },
+        })
+      }
+      return Promise.resolve({ data: [] })
+    })
+    mockAuth({ justSignedIn: false })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'phantom-id', selectedWorkspaceName: 'Gone' })
+
+    renderDashboard()
+
+    await waitFor(() => {
+      expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('ws-1')
+    })
+    expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Prod')
+  })
 })

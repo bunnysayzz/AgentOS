@@ -103,6 +103,59 @@ describe('Workspaces — role chip', () => {
     expect(screen.queryByText(/Owner|Admin|Member|Viewer/)).not.toBeInTheDocument()
   })
 
+  it('shows a retry row when the demo fetch fails, and stays quiet when demo mode is off', async () => {
+    // Regression: a failed demo fetch used to fail silent — no card, no
+    // error, no way to retry — on every surface that reads the demo query.
+    const user = userEvent.setup()
+    const demoCalls = () =>
+      (api.get as any).mock.calls.filter((c: unknown[]) => c[0] === '/demo/workspace').length
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/demo/workspace') {
+        return Promise.reject({ response: { status: 503, data: { detail: 'unavailable' } } })
+      }
+      return Promise.resolve({
+        data: [
+          { id: 'ws-1', name: 'My Workspace', slug: 'my-workspace', role: 'owner', is_personal: true, created_at: '2026-01-01T00:00:00Z' },
+        ],
+      })
+    })
+
+    renderList()
+
+    await waitFor(() => {
+      expect(screen.getByText('My Workspace')).toBeInTheDocument()
+    })
+    expect(await screen.findByText(/couldn.t load/i)).toBeInTheDocument()
+
+    const before = demoCalls()
+    expect(before).toBeGreaterThan(0)
+    await user.click(screen.getByRole('button', { name: /retry/i }))
+    await waitFor(() => {
+      expect(demoCalls()).toBeGreaterThan(before)
+    })
+  })
+
+  it('shows no retry row when the demo fetch 403s (demo mode off)', async () => {
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/demo/workspace') {
+        return Promise.reject({ response: { status: 403, data: { detail: 'Demo mode is disabled' } } })
+      }
+      return Promise.resolve({
+        data: [
+          { id: 'ws-1', name: 'My Workspace', slug: 'my-workspace', role: 'owner', is_personal: true, created_at: '2026-01-01T00:00:00Z' },
+        ],
+      })
+    })
+
+    renderList()
+
+    await waitFor(() => {
+      expect(screen.getByText('My Workspace')).toBeInTheDocument()
+    })
+    expect(screen.queryByText(/couldn.t load/i)).not.toBeInTheDocument()
+    expect(screen.queryByText('Demo Workspace')).not.toBeInTheDocument()
+  })
+
   it('creates a workspace and refreshes the list', async () => {
     ;(api.get as any).mockResolvedValue({ data: [] })
     ;(api.post as any).mockResolvedValue({
