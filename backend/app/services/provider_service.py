@@ -1,7 +1,7 @@
 """Provider config service - manage LLM API keys, test connections, encryption (Firestore).
 
 API keys are encrypted at rest with Fernet (AES-128-CBC + HMAC, key derived
-from ``ENCRYPTION_KEY`` via PBKDF2) — the same scheme ``secret_service`` uses.
+from ``ENCRYPTION_KEY`` via PBKDF2) - the same scheme ``secret_service`` uses.
 Legacy XOR-encrypted values (written before the Fernet migration) are still
 decrypted transparently, so existing stored keys keep working.
 """
@@ -24,7 +24,7 @@ PROVIDER_CONFIGS = "provider_configs"
 # ─── In-process TTL cache ──────────────────────────────────────────────
 # Provider configs change rarely (an API-key upsert or delete), but are read
 # 2-3 times per LLM call (fallback chain + preferred provider). Each read was
-# a full Firestore collection scan — the single hottest repeated DB access in
+# a full Firestore collection scan - the single hottest repeated DB access in
 # the gateway. Cache for 15s; invalidated on any write (upsert/delete/test).
 _PROVIDER_CACHE_TTL_SECONDS = 15.0
 _provider_cache: list[dict] | None = None
@@ -72,7 +72,7 @@ def _decrypt_key_legacy_xor(encrypted: str) -> str:
 
 
 def _decrypt_key(encrypted: str) -> str:
-    """Decrypt an API key — Fernet values, falling back to legacy XOR."""
+    """Decrypt an API key - Fernet values, falling back to legacy XOR."""
     if encrypted.startswith(_FERNET_PREFIX):
         return _get_fernet().decrypt(encrypted[len(_FERNET_PREFIX):].encode()).decode()
     return _decrypt_key_legacy_xor(encrypted)
@@ -84,7 +84,7 @@ def _doc_id(provider) -> str:
 
 async def get_provider_config(db: FirestoreDB, provider) -> dict | None:
     """Get the config for a specific provider."""
-    # Single-document get is already cheap (no scan) — read fresh, but mirror
+    # Single-document get is already cheap (no scan) - read fresh, but mirror
     # the cached list's TTL semantics by seeding from cache when available.
     return db.get(PROVIDER_CONFIGS, _doc_id(provider))
 

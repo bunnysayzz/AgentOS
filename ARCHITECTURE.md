@@ -1,6 +1,6 @@
-# 🏗️ AgentOS Studio — Architecture Guide
+# 🏗️ AgentOS Studio - Architecture Guide
 
-> **AgentOS Studio** is a full-stack AI agent orchestration platform that enables users to create, manage, and monitor AI agents, workflows, tools, prompts, and memory — all within isolated workspaces.
+> **AgentOS Studio** is a full-stack AI agent orchestration platform that enables users to create, manage, and monitor AI agents, workflows, tools, prompts, and memory - all within isolated workspaces.
 
 ---
 
@@ -578,14 +578,14 @@ graph TB
 | Decision | Choice | Rationale |
 |----------|--------|-----------|
 | **Backend Framework** | FastAPI (async) | Native async, auto-docs, Pydantic integration, high performance |
-| **ORM** | None | Data access via Firestore SDK — no ORM, no migrations |
+| **ORM** | None | Data access via Firestore SDK - no ORM, no migrations |
 | **Database** | Firebase Cloud Firestore | Serverless, realtime, zero-ops, never powers off |
 | **Auth** | JWT (access + refresh tokens) | Stateless, scalable, industry standard |
 | **Frontend Framework** | React 18 + Vite | Modern, fast HMR, excellent DX |
 | **State Management** | Zustand | Minimal boilerplate, TypeScript-first, tiny bundle size |
 | **API Client** | Axios + TanStack Query | Automatic caching, refetching, error handling |
 | **Styling** | Tailwind CSS | Utility-first, consistent design, dark theme |
-| **Password Hashing** | Firebase Auth | Managed auth — email/password + Google Sign-In |
+| **Password Hashing** | Firebase Auth | Managed auth - email/password + Google Sign-In |
 | **Data Store** | Firestore SDK | Async, serverless, no cold starts |
 
 ---

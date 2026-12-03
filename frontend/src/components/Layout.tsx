@@ -111,7 +111,7 @@ export default function Layout() {
   return (
     <ErrorBoundary>
     <div className="min-h-screen text-surface-100">
-      {/* Ambient stage — fixed radial glows + film grain (AgentOS look).
+      {/* Ambient stage - fixed radial glows + film grain (AgentOS look).
           The wrapper above must stay transparent (no bg-*) so the negative-
           z stage shows through; body supplies the base background. */}
       <div className="stage" aria-hidden />
@@ -138,9 +138,9 @@ export default function Layout() {
         <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8">
           {/* One persistent banner on every guest-readable page. */}
           {isGuest && <GuestBanner />}
-          {/* Page transitions — true cross-fade on every route change.
+          {/* Page transitions - true cross-fade on every route change.
               popLayout pops the leaving page out of document flow, so the
-              incoming page fades in exactly where it will sit — no stacking,
+              incoming page fades in exactly where it will sit - no stacking,
               no height jump, no scroll bounce. */}
           <AnimatePresence initial={false} mode="popLayout">
             <motion.div
@@ -158,7 +158,7 @@ export default function Layout() {
         </div>
       </main>
 
-      {/* Floating theme toggle — bottom-right corner */}
+      {/* Floating theme toggle - bottom-right corner */}
       <button
         onClick={toggleTheme}
         className="fixed bottom-6 right-6 z-50 w-11 h-11 rounded-full bg-surface-800/90 backdrop-blur-xl border border-surface-700/30 flex items-center justify-center text-surface-400 hover:text-surface-200 hover:bg-surface-700 shadow-lg hover:shadow-xl transition-all duration-200 active:scale-95"

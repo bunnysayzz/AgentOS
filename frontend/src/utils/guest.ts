@@ -15,4 +15,4 @@ export function isGuestNow(): boolean {
 }
 
 export const GUEST_BANNER_TEXT =
-  'Guest demo — read-only, data resets hourly. Sign up / Log in to save your work'
+  'Guest demo - read-only, data resets hourly. Sign up / Log in to save your work'

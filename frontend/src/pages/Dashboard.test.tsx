@@ -42,7 +42,7 @@ function mockEmptyBackend() {
   })
 }
 
-describe('Dashboard — guest mode', () => {
+describe('Dashboard - guest mode', () => {
   beforeEach(() => {
     useAuthStore.setState({
       accessToken: null, refreshToken: null, user: null,
@@ -65,7 +65,7 @@ describe('Dashboard — guest mode', () => {
     // One clear sign-in CTA
     expect(screen.getByRole('link', { name: /sign up to save your work/i })).toBeInTheDocument()
 
-    // No getting-started checklist for guests — the demo stats replace it
+    // No getting-started checklist for guests - the demo stats replace it
     expect(screen.queryByText('Getting Started')).not.toBeInTheDocument()
 
     // Demo stat cards (zero here: the mocked backend has no demo content)
@@ -92,7 +92,7 @@ describe('Dashboard — guest mode', () => {
   })
 })
 
-describe('Dashboard — authenticated', () => {
+describe('Dashboard - authenticated', () => {
   // Fresh login: justSignedIn is true, so the one-time welcome hero shows.
   function mockAuth(overrides: Record<string, unknown> = {}) {
     useAuthStore.setState({
@@ -178,7 +178,7 @@ describe('Dashboard — authenticated', () => {
 
     renderDashboard()
 
-    // No welcome hero — straight to the premium data dashboard.
+    // No welcome hero - straight to the premium data dashboard.
     expect(screen.queryByText(/Welcome back/i)).not.toBeInTheDocument()
     expect(await screen.findByText('Overview')).toBeInTheDocument()
     expect(await screen.findByText('Resources')).toBeInTheDocument()

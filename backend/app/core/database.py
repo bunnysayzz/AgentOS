@@ -1,4 +1,4 @@
-"""Data access — pluggable storage backend, Firestore or local SQLite.
+"""Data access - pluggable storage backend, Firestore or local SQLite.
 
 ``get_db`` yields the backend selected by :func:`app.core.db.make_db`:
 SQLite (``backend/data/agentos.db``) in local mode, Cloud Firestore in
@@ -6,7 +6,7 @@ shared mode. No credentials are needed at import time, so tests and
 API-only builds work without Firebase.
 
 ``Base`` (a plain SQLAlchemy declarative base) is kept solely so the ORM
-model files — which define the enum types that ``app.schemas`` re-export —
+model files - which define the enum types that ``app.schemas`` re-export -
 remain importable. No tables are ever created or queried at runtime.
 """
 

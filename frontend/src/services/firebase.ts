@@ -45,13 +45,13 @@ const LOCAL_FIREBASE_USER = {
  * Google sign-in is delivered through helper code on the authDomain, and the
  * OAuth popup asks Google to redirect back to
  * ``https://<authDomain>/__/auth/handler``. That redirect URI must be
- * REGISTERED on the project's OAuth web client in Google Cloud Console — the
+ * REGISTERED on the project's OAuth web client in Google Cloud Console - the
  * default Firebase setup only registers the ``<project>.firebaseapp.com``
  * one. A live end-to-end browser probe (headless Chrome against the Render
  * site) proved that using the app's own hostname here makes Google reject
  * the popup with ``redirect_uri_mismatch`` (Error 400, "Access blocked: this
  * app's request is invalid") because the Render domain's handler URI is not
- * on the allow-list — login fails on EVERY browser, not just Safari.
+ * on the allow-list - login fails on EVERY browser, not just Safari.
  *
  * So we use exactly the value configured in VITE_FIREBASE_AUTH_DOMAIN and
  * never invent an origin. The backend still reverse-proxies /__/auth and
@@ -88,7 +88,7 @@ export const isFirebaseConfigured = requiredKeys.every((key) => Boolean(firebase
 const missingKeys = requiredKeys.filter((key) => !firebaseConfig[key])
 if (!isFirebaseConfigured && missingKeys.length > 0) {
   console.warn(
-    `[Firebase] Not configured — missing ${missingKeys.join(', ')}. ` +
+    `[Firebase] Not configured - missing ${missingKeys.join(', ')}. ` +
     'Google Sign-In and Firebase-verified signup are disabled; ' +
     'email/password auth continues to work via the backend API.',
   )
@@ -106,7 +106,7 @@ if (isFirebaseConfigured) {
   // Explicit session persistence (browser localStorage). This is already the
   // SDK default, but declaring it guards against future default changes and
   // makes the intent obvious. Failures (private browsing, blocked storage)
-  // fall back to the SDK default silently — the app still works, just
+  // fall back to the SDK default silently - the app still works, just
   // without a remembered session.
   setPersistence(auth, browserLocalPersistence).catch(() => {})
 }
@@ -130,7 +130,7 @@ const REDIRECT_FLAG = 'agentos_google_redirect'
  * Facebook, DuckDuckGo…) wrap WKWebView, which blocks window.open entirely,
  * so Google sign-in must use the same-tab redirect flow there.
  *
- * Real Safari (desktop + iOS) is deliberately NOT matched — it carries a
+ * Real Safari (desktop + iOS) is deliberately NOT matched - it carries a
  * "Safari/" UA token, and the popup flow DOES work there (the popup opens in
  * a tab in small windows; in fullscreen it can open a separate window and
  * fail with auth/internal-error, which the popup retry + redirect fallback
@@ -146,7 +146,7 @@ function isInAppBrowser(): boolean {
 }
 
 /**
- * Real Safari (desktop + iOS) — distinguishable from Chrome/Firefox/Edge
+ * Real Safari (desktop + iOS) - distinguishable from Chrome/Firefox/Edge
  * (whose UAs also carry a Safari/ token) and from iOS in-app browsers.
  */
 function isRealSafari(): boolean {
@@ -159,7 +159,7 @@ function isRealSafari(): boolean {
 // The Firebase SDK rejects promises with "Database is closing/hidden" from
 // its IndexedDB layer whenever a background write races with the tab being
 // hidden (popup sign-in stealing focus, tab switches, page unload). These
-// rejections are harmless and never affect app state — swallow them globally
+// rejections are harmless and never affect app state - swallow them globally
 // so they don't pollute the console or trip error monitors. Installed once.
 const windowWithGuard = typeof window !== 'undefined'
   ? (window as unknown as { __agentosFirebaseRejectionGuard?: boolean })
@@ -177,12 +177,12 @@ if (windowWithGuard && !windowWithGuard.__agentosFirebaseRejectionGuard) {
 /**
  * Google Sign-In.
  *
- * Primary: signInWithPopup — completes inline, no redirect round-trip. This
+ * Primary: signInWithPopup - completes inline, no redirect round-trip. This
  * is far more reliable in production; the previous redirect-only flow could
  * silently fail to complete on the return trip (slow cold starts, ITP,
  * in-app browsers) leaving users stuck on the guest dashboard.
  *
- * Fallback: signInWithRedirect — used only when popups are unavailable
+ * Fallback: signInWithRedirect - used only when popups are unavailable
  * (blocked popups, in-app browsers). The page navigates away to Google; on
  * return, checkGoogleRedirect() completes the sign-in.
  *
@@ -190,14 +190,14 @@ if (windowWithGuard && !windowWithGuard.__agentosFirebaseRejectionGuard) {
  *          or null when the redirect fallback navigated away.
  */
 export async function loginWithGoogle(): Promise<{ user: FirebaseUser; idToken: string } | null> {
-  // Local mode: no Firebase, no token — already signed in as the local user.
+  // Local mode: no Firebase, no token - already signed in as the local user.
   if (isLocalMode()) return { user: LOCAL_FIREBASE_USER, idToken: '' }
 
   if (!auth || !googleProvider) {
     throw notConfiguredError('Google Sign-In')
   }
 
-  // iOS in-app browsers (WKWebView) block popups entirely — go straight to
+  // iOS in-app browsers (WKWebView) block popups entirely - go straight to
   // the same-tab redirect flow there. Every other browser (including Safari)
   // is popup-first: Safari's popup works in normal windows/tabs, and the
   // retry + redirect fallback below covers the fullscreen-window failure.
@@ -209,7 +209,7 @@ export async function loginWithGoogle(): Promise<{ user: FirebaseUser; idToken: 
 
   // Chrome/Firefox/Edge: popup-first. Safari (esp. fullscreen) intermittently
   // fails the popup↔iframe postMessage handshake, which the SDK wraps as the
-  // generic auth/internal-error — a popup-plumbing failure, never a
+  // generic auth/internal-error - a popup-plumbing failure, never a
   // credential problem. The first attempt warms the auth iframe, so retry
   // ONCE before falling back to the redirect flow: this converts many
   // one-off failures into instant successes (and avoids the redirect
@@ -226,21 +226,21 @@ export async function loginWithGoogle(): Promise<{ user: FirebaseUser; idToken: 
 
       // The Firebase SDK's IndexedDB layer throws "Database is closing/hidden"
       // (a message-only error with NO code) when a background storage write
-      // races with the tab being hidden — exactly what happens when a sign-in
+      // races with the tab being hidden - exactly what happens when a sign-in
       // popup steals focus on desktop Safari/fullscreen. Never a real failure.
       const hiddenTabStorageError = !code && /Database is (closing|hidden)/i.test(message)
 
       // Stale pending-redirect self-heal: a previous redirect return that
       // never completed (Safari ITP swallowing the cross-origin result) leaves
       // the SDK's "firebase:redirect_user:<apiKey>" sessionStorage key behind.
-      // EVERY subsequent sign-in attempt — popup included — then throws
+      // EVERY subsequent sign-in attempt - popup included - then throws
       // auth/redirect-operation-pending, which is exactly the "stuck on the
       // login page" symptom. Consume the stale state; if a valid result is
       // actually waiting, the sign-in already completed and we return it.
       if (code === 'auth/redirect-operation-pending') {
         const pending = await consumePendingRedirect(auth)
         if (pending) return pending
-        // State cleared — the popup was never really attempted; retry once.
+        // State cleared - the popup was never really attempted; retry once.
         if (attempt === 1) continue
       }
 
@@ -260,7 +260,7 @@ export async function loginWithGoogle(): Promise<{ user: FirebaseUser; idToken: 
         // Real Safari: NEVER fall back to the same-tab redirect. Safari's ITP
         // blocks the cross-origin result exchange (auth domain ≠ app origin),
         // so the redirect return never completes and leaves a poisoned
-        // pending-redirect state behind — the "stuck on the login page"
+        // pending-redirect state behind - the "stuck on the login page"
         // symptom. The popup DOES work in normal Safari windows/tabs; when it
         // fails (fullscreen opens the popup in a separate window that Apple
         // blocks), surface a clear actionable message instead of starting a
@@ -280,7 +280,7 @@ export async function loginWithGoogle(): Promise<{ user: FirebaseUser; idToken: 
           await signInWithRedirect(auth, googleProvider)
         } catch (redirectErr) {
           const redirectCode = (redirectErr as { code?: string })?.code || ''
-          // Another stale pending redirect blocked the START of this one —
+          // Another stale pending redirect blocked the START of this one -
           // consume it, then retry the redirect once.
           if (redirectCode === 'auth/redirect-operation-pending') {
             await consumePendingRedirect(auth)
@@ -324,14 +324,14 @@ export function firebaseUserToStoreUser(user: FirebaseUser): {
 }
 
 /**
- * Keep the persisted auth store reconciled with Firebase Auth — the single
+ * Keep the persisted auth store reconciled with Firebase Auth - the single
  * source of truth. Call once at app boot (main.tsx).
  *
  * - Boot: if Firebase reports a signed-in user but the store is empty
  *   (stale/cleared persistence), hydrate the store from the real session.
  * - Sign-out anywhere: if Firebase reports NO session but the store thinks
  *   it is authenticated (revoked token, sign-out in another tab), clear it
- *   — this gives cross-tab logout sync for free. A short grace period
+ *   - this gives cross-tab logout sync for free. A short grace period
  *   avoids the logged-out flicker when Firebase asynchronously restores a
  *   valid session on boot.
  * - Guests: no Firebase session and no stored token → untouched.
@@ -339,7 +339,7 @@ export function firebaseUserToStoreUser(user: FirebaseUser): {
  * @returns an unsubscribe function, or null when Firebase isn't configured.
  */
 export function attachAuthStateSync(): (() => void) | null {
-  // Local mode: no Firebase session to sync — the store already holds the
+  // Local mode: no Firebase session to sync - the store already holds the
   // constant local user (see stores/authStore.ts).
   if (isLocalMode()) return () => {}
 
@@ -351,7 +351,7 @@ export function attachAuthStateSync(): (() => void) | null {
     const { accessToken, clearAuth, setAuth } = useAuthStore.getState()
 
     if (user) {
-      // A session arrived — cancel any pending clear.
+      // A session arrived - cancel any pending clear.
       if (clearTimer) {
         clearTimeout(clearTimer)
         clearTimer = null
@@ -363,12 +363,12 @@ export function attachAuthStateSync(): (() => void) | null {
           .getIdToken()
           .then((idToken) => {
             // Apply only if nobody signed in meanwhile (a ghost setAuth
-            // self-heals anyway — the next onAuthStateChanged(null) clears it).
+            // self-heals anyway - the next onAuthStateChanged(null) clears it).
             if (useAuthStore.getState().accessToken) return
             setAuth(idToken, '', firebaseUserToStoreUser(user))
           })
           .catch(() => {
-            // Token fetch can transiently fail while the tab is hidden —
+            // Token fetch can transiently fail while the tab is hidden -
             // the store is fine as-is; a later state change re-syncs.
           })
       }
@@ -392,7 +392,7 @@ export function attachAuthStateSync(): (() => void) | null {
  *
  * A redirect return that never completed (Safari ITP swallowing the
  * cross-origin result) leaves "firebase:redirect_user:<apiKey>" in
- * sessionStorage. Every later sign-in attempt — popup or redirect — then
+ * sessionStorage. Every later sign-in attempt - popup or redirect - then
  * throws auth/redirect-operation-pending, stranding the user on the login
  * page with no way forward. Calling getRedirectResult() clears that state,
  * and returns the user when a valid result IS waiting.
@@ -407,7 +407,7 @@ async function consumePendingRedirect(
       return { user: result.user, idToken }
     }
   } catch {
-    // Stale/expired — getRedirectResult already cleared it.
+    // Stale/expired - getRedirectResult already cleared it.
   }
   return null
 }
@@ -417,7 +417,7 @@ async function consumePendingRedirect(
  * Call this on login/register page mount.
  *
  * Strategy:
- * 1. Always call getRedirectResult() — even when our redirect flag is
+ * 1. Always call getRedirectResult() - even when our redirect flag is
  *    absent. This (a) completes the normal return trip in Chrome/FF/Edge,
  *    (b) self-heals a stale pending-redirect left by a broken Safari return
  *    (the "stuck on login page" state), and (c) completes an orphaned result
@@ -435,7 +435,7 @@ export function checkGoogleRedirect(
   onNoRedirect: () => void,
   onTimeout?: () => void,
 ): () => void {
-  // Local mode: there is no Google redirect flow — show the form (the auth
+  // Local mode: there is no Google redirect flow - show the form (the auth
   // pages are unreachable in local mode anyway; this is a safety net).
   if (isLocalMode()) {
     onNoRedirect()
@@ -460,7 +460,7 @@ export function checkGoogleRedirect(
 
   // Always call getRedirectResult: normal return trip in Chrome/Firefox/Edge,
   // self-heal of stale pending-redirect state (Safari ITP), and completion of
-  // orphaned results — see the function docstring.
+  // orphaned results - see the function docstring.
   getRedirectResult(authRef)
     .then(async (result) => {
       if (handled) return
@@ -477,7 +477,7 @@ export function checkGoogleRedirect(
       // wait for the onAuthStateChanged fallback below (or the timeout).
     })
     .catch(() => {
-      // getRedirectResult error — the onAuthStateChanged fallback handles the
+      // getRedirectResult error - the onAuthStateChanged fallback handles the
       // redirect-return case; a normal load just shows the form.
       if (!returningFromRedirect && !handled) {
         handled = true
@@ -498,14 +498,14 @@ export function checkGoogleRedirect(
   })
 
   // The redirect return trip is normally fast (IndexedDB + token restore).
-  // If nothing has completed after 8s, show the form — but KEEP the listener
+  // If nothing has completed after 8s, show the form - but KEEP the listener
   // alive so a late sign-in result is still consumed (no lost logins). 8s is
   // long enough for real returns and short enough that users never stare at
   // the spinner for a lost/blocked redirect (Safari ITP etc.). onTimeout lets
   // the page explain WHAT went wrong instead of silently restoring the form.
   //
   // The timeout used to be armed only for redirect returns. A plain page
-  // load has the same failure mode — getRedirectResult() can hang (slow
+  // load has the same failure mode - getRedirectResult() can hang (slow
   // IndexedDB, blocked storage) and the login page sat on its "Signing you
   // in…" spinner for 15s+ with no way forward. So it is armed on every
   // load now: a redirect return still gets the explanatory onTimeout, a
@@ -533,7 +533,7 @@ export function checkGoogleRedirect(
 }
 
 export async function signupWithFirebaseEmail(email: string, pass: string) {
-  // Local mode: no Firebase account to create — already the local user.
+  // Local mode: no Firebase account to create - already the local user.
   if (isLocalMode()) return { user: LOCAL_FIREBASE_USER, idToken: '' }
 
   if (!auth) {
@@ -550,7 +550,7 @@ export async function signupWithFirebaseEmail(email: string, pass: string) {
 }
 
 export async function loginWithFirebaseEmail(email: string, pass: string) {
-  // Local mode: no Firebase sign-in — already the local user.
+  // Local mode: no Firebase sign-in - already the local user.
   if (isLocalMode()) return { user: LOCAL_FIREBASE_USER, idToken: '' }
 
   if (!auth) {
@@ -564,11 +564,11 @@ export async function loginWithFirebaseEmail(email: string, pass: string) {
 /**
  * Send a password-reset email for an existing account (forgot-password flow).
  * Throws auth/… codes the UI maps to friendly messages. Unknown emails throw
- * auth/user-not-found — callers should treat that as success to avoid
+ * auth/user-not-found - callers should treat that as success to avoid
  * revealing which accounts exist.
  */
 export async function sendPasswordResetEmailWrapper(email: string): Promise<void> {
-  // Local mode: no password exists for the local user — nothing to reset.
+  // Local mode: no password exists for the local user - nothing to reset.
   if (isLocalMode()) return
 
   if (!auth) {
@@ -581,7 +581,7 @@ export async function sendPasswordResetEmailWrapper(email: string): Promise<void
  * (Re)send the email-verification link to the signed-in user.
  */
 export async function resendVerificationEmail(): Promise<void> {
-  // Local mode: the local user is already verified — nothing to send.
+  // Local mode: the local user is already verified - nothing to send.
   if (isLocalMode()) return
 
   if (!auth?.currentUser) {
@@ -649,7 +649,7 @@ export async function uploadAvatar(file: File): Promise<string> {
 /**
  * Best-effort delete of the user's avatar from Firebase Storage.
  * Called during account deletion so the file doesn't outlive the account.
- * Failures are swallowed — the profile doc is the source of truth.
+ * Failures are swallowed - the profile doc is the source of truth.
  */
 export async function deleteAvatar(): Promise<void> {
   if (!app || !auth?.currentUser) return
@@ -662,12 +662,12 @@ export async function deleteAvatar(): Promise<void> {
     const items = await listAll(ref(storage, `avatars/${uid}`))
     await Promise.all(items.items.map((item) => deleteObject(item)))
   } catch {
-    // Best-effort only — never block account deletion on storage cleanup.
+    // Best-effort only - never block account deletion on storage cleanup.
   }
 }
 
 /**
- * Change the user's password. Passwords are owned by Firebase Auth — the
+ * Change the user's password. Passwords are owned by Firebase Auth - the
  * backend no longer stores them. Requires the current password to re-auth.
  */
 export async function changeFirebasePassword(currentPassword: string, newPassword: string): Promise<void> {

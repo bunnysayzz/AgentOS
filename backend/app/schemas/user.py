@@ -75,7 +75,7 @@ class UserLookupResponse(BaseModel):
     """Slim public profile for the Add-Member lookup.
 
     Deliberately omits account metadata (is_superuser, is_verified,
-    last_login_at, created_at) — the lookup is callable by any signed-in
+    last_login_at, created_at) - the lookup is callable by any signed-in
     user, and only needs enough to identify + display the person.
     """
 

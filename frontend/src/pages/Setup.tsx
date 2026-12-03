@@ -8,8 +8,8 @@ import { LogoIcon, RocketIcon, UsersIcon, GlobeIcon, CheckIcon } from '@/compone
  *
  * This is the skeleton of the 7-step wizard from the dynamic-config
  * research (mode -> admin -> auth -> storage -> providers -> workspace ->
- * review): it collects the same choices — mode, admin email, toggles,
- * provider defaults, budget caps — in one form, gated by the setup token
+ * review): it collects the same choices - mode, admin email, toggles,
+ * provider defaults, budget caps - in one form, gated by the setup token
  * from the server startup logs (or AGENTOS_SETUP_TOKEN /
  * AGENTOS_INIT_PASSWORD). The full stepped wizard, provider
  * test-connection and per-workspace overrides land in a follow-up PR.
@@ -21,7 +21,7 @@ const MODES = [
     id: 'local',
     label: 'Local',
     desc: 'Single user, this machine. No login, SQLite.',
-    hint: 'Needs a restart with AGENTOS_MODE=local — this choice is saved and activates on restart.',
+    hint: 'Needs a restart with AGENTOS_MODE=local - this choice is saved and activates on restart.',
   },
   {
     id: 'server',
@@ -167,7 +167,7 @@ export default function Setup() {
           <p className="microlabel mb-2">AgentOS Studio · first-run setup</p>
           <h1 className="text-3xl font-semibold tracking-tight">Set up this instance</h1>
           <p className="text-surface-400 text-sm mt-2">
-            Pick how this install should behave. Everything here can be changed later in the Admin UI — nothing is
+            Pick how this install should behave. Everything here can be changed later in the Admin UI - nothing is
             baked in.
           </p>
         </div>
@@ -181,7 +181,7 @@ export default function Setup() {
           <div className="px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">{error}</div>
         )}
 
-        {/* Step 1 — Mode */}
+        {/* Step 1 - Mode */}
         <section className="glass-panel p-6">
           <h2 className="font-medium flex items-center gap-2"><RocketIcon size={16} className="text-primary-400" />1 · Mode</h2>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4">
@@ -200,7 +200,7 @@ export default function Setup() {
           </div>
         </section>
 
-        {/* Step 2 — Admin */}
+        {/* Step 2 - Admin */}
         <section className="glass-panel p-6">
           <h2 className="font-medium flex items-center gap-2"><UsersIcon size={16} className="text-primary-400" />2 · Admin account</h2>
           <p className="text-xs text-surface-500 mt-1">
@@ -227,12 +227,12 @@ export default function Setup() {
               autoComplete="off"
             />
             <p className="text-[11px] text-surface-500 mt-1.5">
-              Generated on first boot and printed in the logs — or set AGENTOS_SETUP_TOKEN / AGENTOS_INIT_PASSWORD.
+              Generated on first boot and printed in the logs - or set AGENTOS_SETUP_TOKEN / AGENTOS_INIT_PASSWORD.
             </p>
           </div>
         </section>
 
-        {/* Step 3 — Access */}
+        {/* Step 3 - Access */}
         <section className="glass-panel p-6">
           <h2 className="font-medium flex items-center gap-2"><GlobeIcon size={16} className="text-primary-400" />3 · Access &amp; demo</h2>
           <div className="space-y-4 mt-4">
@@ -253,10 +253,10 @@ export default function Setup() {
           </div>
         </section>
 
-        {/* Step 4 — Providers & caps */}
+        {/* Step 4 - Providers & caps */}
         <section className="glass-panel p-6">
           <h2 className="font-medium">4 · Provider defaults &amp; caps</h2>
-          <p className="text-xs text-surface-500 mt-1">Provider keys themselves are never entered here — they live in env vars or the Providers page.</p>
+          <p className="text-xs text-surface-500 mt-1">Provider keys themselves are never entered here - they live in env vars or the Providers page.</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
             <div>
               <label className="block text-sm font-medium text-surface-300 mb-1.5">Default provider</label>

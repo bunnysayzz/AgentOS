@@ -2,17 +2,17 @@
 
 Sets the security headers a production SaaS should ship:
 
-- ``Content-Security-Policy`` — allow only what the SPA actually needs:
+- ``Content-Security-Policy`` - allow only what the SPA actually needs:
   itself, Google Fonts, Firebase Auth endpoints, Firebase Storage, the
   Google sign-in window, the Firebase Auth hidden iframe (drives the
   Google popup flow), and (optionally) Sentry + a configured analytics
   host. Everything else is denied by default.
-- ``X-Frame-Options: DENY`` — blocks clickjacking (the SPA never needs to
+- ``X-Frame-Options: DENY`` - blocks clickjacking (the SPA never needs to
   be framed).
-- ``Strict-Transport-Security`` — HTTPS-only (skipped in DEBUG / plain HTTP).
-- ``X-Content-Type-Options: nosniff`` — prevents MIME-sniffing attacks.
-- ``Referrer-Policy`` — limits what URLs leak to third parties.
-- ``Permissions-Policy`` — denies camera/mic/geolocation/etc. by default.
+- ``Strict-Transport-Security`` - HTTPS-only (skipped in DEBUG / plain HTTP).
+- ``X-Content-Type-Options: nosniff`` - prevents MIME-sniffing attacks.
+- ``Referrer-Policy`` - limits what URLs leak to third parties.
+- ``Permissions-Policy`` - denies camera/mic/geolocation/etc. by default.
 
 All headers are additive (setdefault), so anything set by the app (e.g. the
 cache-control middleware) is never clobbered.
@@ -32,7 +32,7 @@ from app.core.config import settings
 #   securetoken.googleapis        → Firebase Auth token refresh
 #   www.googleapis.com            → Google sign-in API
 #   apis.google.com               → gapi (https://apis.google.com/js/api.js)
-#                                   — the Firebase Auth SDK injects this INTO
+#                                   - the Firebase Auth SDK injects this INTO
 #                                   the MAIN document to build the hidden
 #                                   auth iframe for the popup handshake.
 #                                   Blocking it (script-src 'self') makes
@@ -43,7 +43,7 @@ from app.core.config import settings
 #   lh3.googleusercontent.com     → Google profile photos
 #   accounts.google.com           → Google sign-in popup window
 #   *.firebaseapp.com / *.web.app → Firebase Auth HIDDEN IFRAME (drives the
-#                                   Google popup flow — without it, sign-in
+#                                   Google popup flow - without it, sign-in
 #                                   silently never completes)
 #   raw.githubusercontent.com     → marketing banner assets
 #
@@ -96,7 +96,7 @@ _CSP = (
 def _security_headers(request: Request) -> dict[str, str]:
     # The Firebase auth-helper proxy (/__/auth, /__/firebase) serves Google's
     # sign-in helper code on OUR origin. Those responses must NOT inherit the
-    # app's frame-blocking headers — the auth iframe has to be frameable by
+    # app's frame-blocking headers - the auth iframe has to be frameable by
     # the app page (X-Frame-Options: DENY / frame-ancestors 'none' would break
     # Google sign-in). Serve them exactly as upstream does (only HSTS added).
     if request.url.path.startswith("/__/"):

@@ -137,7 +137,7 @@ async def count_workspace_tools(db: FirestoreDB, workspace_id: str) -> int:
     """Count tools available to a workspace (workspace tools + public tools).
 
     Same predicate as :func:`list_workspace_tools`, including the
-    validation filter — the dashboard and demo-summary counts must agree
+    validation filter - the dashboard and demo-summary counts must agree
     with what the Tools page lists. A legacy invalid doc used to be
     counted here but dropped from the list, so the demo summary said 6
     tools while the page listed 5, and a signed-in dashboard said 3

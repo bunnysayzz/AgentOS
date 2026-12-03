@@ -99,7 +99,7 @@ export default function ExecutionGraphs() {
             <div className="card"><ClockIcon size={18} className={cn('mb-2', graph.total_tokens > 0 ? 'text-amber-400' : 'text-surface-500')} /><p className="text-2xl font-bold">{graph.total_tokens?.toLocaleString() || '0'}</p><p className="text-xs text-surface-500">Total Tokens</p></div>
           </div>
 
-          {/* Nodes — data table */}
+          {/* Nodes - data table */}
           <div className="glass-panel overflow-hidden">
             <div className="px-5 pt-5 pb-3">
               <h3 className="font-medium">Node Timeline</h3>
@@ -133,10 +133,10 @@ export default function ExecutionGraphs() {
                       </Td>
                       <Td><span className="chip text-[10px]">{n.node_type}</span></Td>
                       <Td><span className={statusBadge(n.status)}>{n.status}</span></Td>
-                      <Td className="text-right text-surface-400 tabular-nums">{n.duration_ms != null ? `${n.duration_ms}ms` : '—'}</Td>
-                      <Td className="text-right text-surface-400 tabular-nums">{n.cost_usd != null ? `$${n.cost_usd.toFixed(6)}` : '—'}</Td>
+                      <Td className="text-right text-surface-400 tabular-nums">{n.duration_ms != null ? `${n.duration_ms}ms` : '-'}</Td>
+                      <Td className="text-right text-surface-400 tabular-nums">{n.cost_usd != null ? `$${n.cost_usd.toFixed(6)}` : '-'}</Td>
                       <Td className="text-right text-surface-400 tabular-nums">
-                        {(n.prompt_tokens || n.completion_tokens) ? ((n.prompt_tokens || 0) + (n.completion_tokens || 0)).toLocaleString() : '—'}
+                        {(n.prompt_tokens || n.completion_tokens) ? ((n.prompt_tokens || 0) + (n.completion_tokens || 0)).toLocaleString() : '-'}
                       </Td>
                     </motion.tr>
                   ))}

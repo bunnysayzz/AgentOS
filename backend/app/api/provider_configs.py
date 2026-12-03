@@ -23,7 +23,7 @@ async def detect_provider(
 ):
     """Detect the provider from an API key prefix."""
     # Key prefix patterns for auto-detection
-    # List of (prefix, info) tuples — checked longest-prefix-first
+    # List of (prefix, info) tuples - checked longest-prefix-first
     _SIGS: list[tuple[str, dict]] = [
         ("sk-proj-", {"provider": "openai", "label": "OpenAI (Project Key)", "base_url": "https://api.openai.com/v1", "default_model": "gpt-4o-mini"}),
         ("sk-or-v1", {"provider": "openrouter", "label": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "default_model": "meta-llama/llama-3.3-70b-instruct:free"}),

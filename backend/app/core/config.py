@@ -55,7 +55,7 @@ class Settings(BaseSettings):
 
     # Headless admin bootstrap (Open WebUI WEBUI_ADMIN_* pattern): when
     # set, first boot nominates this email as admin, closes signup and
-    # marks setup complete — no wizard. The password lives in Firebase,
+    # marks setup complete - no wizard. The password lives in Firebase,
     # not here: AGENTOS_ADMIN_PASSWORD is deliberately NOT a setting (see
     # main.py startup validation, which refuses it with an explanation).
     AGENTOS_ADMIN_EMAIL: str = ""
@@ -78,7 +78,7 @@ class Settings(BaseSettings):
     # DB, changed from the Admin UI) > mode default.
     AGENTOS_CONFIG_FILE: str = ""
 
-    # Deployment toggles. None means "not set here" — the config file,
+    # Deployment toggles. None means "not set here" - the config file,
     # admin settings, then the mode default decide. Set one explicitly
     # (env or file) to lock it: the Admin UI shows it as env/file-locked.
     AGENTOS_GUEST_ENABLED: bool | None = None
@@ -114,14 +114,14 @@ class Settings(BaseSettings):
 
     # Production-grade Firebase auth: paste the entire service-account JSON
     # (Firebase Console → Project settings → Service accounts → Generate new
-    # private key). When set, it is used FIRST — above the refresh-token path.
+    # private key). When set, it is used FIRST - above the refresh-token path.
     FIREBASE_SERVICE_ACCOUNT_JSON: str = ""
 
     # Transparent reverse-proxy target for the Firebase auth sign-in helpers
     # (/__/auth, /__/firebase). Defaults to <project>.firebaseapp.com. Serving
     # them SAME-origin on the app domain is Firebase's documented fix for
     # browsers that block third-party storage (Safari ITP etc.) breaking
-    # Google sign-in — see app/core/auth_proxy.py.
+    # Google sign-in - see app/core/auth_proxy.py.
     FIREBASE_AUTH_PROXY_TARGET: str = ""
 
     # Firebase web config, served at runtime via /config.js (see main.py).
@@ -234,22 +234,22 @@ class Settings(BaseSettings):
     ARTIFACT_STORAGE_PATH: str = "./data/artifacts"
     WORKSPACE_STORAGE_PATH: str = "./data/workspaces"
 
-    # Frontend static build (served at / when present — single-service deploy)
+    # Frontend static build (served at / when present - single-service deploy)
     FRONTEND_DIST: str = ""
 
     # Encryption
     ENCRYPTION_KEY: str = "change-me-in-production-32bytes-long-key!"
 
-    # First superuser — their Firestore user doc is flagged is_superuser on
+    # First superuser - their Firestore user doc is flagged is_superuser on
     # first Firebase authentication (no password stored server-side).
     FIRST_SUPERUSER_EMAIL: str = ""
 
-    # Error tracking (Sentry) — when set, unhandled exceptions are reported
+    # Error tracking (Sentry) - when set, unhandled exceptions are reported
     # with stack traces. Leave empty to disable (no-op in local dev).
     SENTRY_DSN: str = ""
     SENTRY_TRACES_SAMPLE_RATE: float = 0.1
 
-    # CSP extensions — extra hosts the SPA may need to reach (e.g. a
+    # CSP extensions - extra hosts the SPA may need to reach (e.g. a
     # self-hosted analytics script). The strict CSP defaults already allow
     # Google Fonts, Firebase Auth/Storage and Sentry ingest; add any other
     # first-party script/connect host here (space-separated).
@@ -268,7 +268,7 @@ class Settings(BaseSettings):
 
     # Hard cap (seconds) on each startup warmup (model-registry seed, Firebase
     # cert cache, orphan reaper). Warmups run in background worker threads and
-    # are abandoned when they exceed this — a dead/expired Firebase credential
+    # are abandoned when they exceed this - a dead/expired Firebase credential
     # (gRPC retries for minutes) must NEVER block the server from binding its
     # port, or Render marks the deploy "Timed out" (port scan timeout).
     STARTUP_WARMUP_TIMEOUT_SECONDS: float = 10.0
@@ -337,7 +337,7 @@ class Settings(BaseSettings):
         """Refuse an unauthenticated public bind in local mode.
 
         Local mode has no login at all, so it is only safe on loopback.
-        Binding 0.0.0.0 needs the explicit risk flag — the same rule
+        Binding 0.0.0.0 needs the explicit risk flag - the same rule
         Open WebUI documents for WEBUI_AUTH=False and n8n/Langflow
         document for auto-login. Call at startup, before serving.
         """

@@ -40,7 +40,7 @@ class TestProfile:
 
 class TestPasswordChange:
     async def test_password_change_handled_by_firebase(self, client, auth_headers, test_user):
-        """Password changes go through Firebase Auth — the backend endpoint
+        """Password changes go through Firebase Auth - the backend endpoint
         intentionally rejects them with a clear message."""
         resp = await client.post(
             "/api/v1/users/password",

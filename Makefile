@@ -24,7 +24,7 @@ install:  ## Install all dependencies
 test:  ## Run the FULL test pipeline (backend + frontend + e2e)
 	./scripts/run_all_tests.sh
 
-test-all:  ## Alias for `make test` — full pipeline
+test-all:  ## Alias for `make test` - full pipeline
 	./scripts/run_all_tests.sh
 
 test-backend:  ## Backend tests only (pytest)
@@ -65,11 +65,11 @@ format:  ## Format all code
 
 # ─── Database ──────────────────────────────────────────────
 
-migrate:  ## (legacy) Alembic migrations — no-op: all data lives in Cloud Firestore
-	@echo "No database migrations needed — AgentOS Studio uses Cloud Firestore."
+migrate:  ## (legacy) Alembic migrations - no-op: all data lives in Cloud Firestore
+	@echo "No database migrations needed - AgentOS Studio uses Cloud Firestore."
 
-migration:  ## (legacy) Create an Alembic migration — no-op: Firestore only
-	@echo "No SQL migrations needed — AgentOS Studio uses Cloud Firestore."
+migration:  ## (legacy) Create an Alembic migration - no-op: Firestore only
+	@echo "No SQL migrations needed - AgentOS Studio uses Cloud Firestore."
 
 # ─── Help ──────────────────────────────────────────────────
 

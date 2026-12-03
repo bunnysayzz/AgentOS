@@ -47,7 +47,7 @@ jobs:
       - name: Lint
         run: npm run lint
       - name: Build (deploy parity)
-        # Mirrors the Docker build step — catches deploy-breaking build errors
+        # Mirrors the Docker build step - catches deploy-breaking build errors
         # in CI before they ever reach Render.
         run: npm run build
       - name: Unit tests

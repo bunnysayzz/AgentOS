@@ -1,8 +1,8 @@
 """Tests for the new capabilities round:
 
-1. Autonomous tool use — agents run a function-calling loop and execute tools.
-2. Webhook triggers — token generation + unauthenticated inbound firing.
-3. Cron scheduler — field parsing, matching, and the per-minute tick.
+1. Autonomous tool use - agents run a function-calling loop and execute tools.
+2. Webhook triggers - token generation + unauthenticated inbound firing.
+3. Cron scheduler - field parsing, matching, and the per-minute tick.
 4. API-key verification (used by the MCP auth middleware).
 5. MCP protocol server tools.
 """
@@ -150,7 +150,7 @@ class TestWebhookTrigger:
         token = body["token"]
         assert body["webhook_path"] == f"/api/v1/webhooks/{token}"
 
-        # Fire it — no auth required (the token IS the secret).
+        # Fire it - no auth required (the token IS the secret).
         r4 = await client.post(f"/api/v1/webhooks/{token}", json={"payload": {"msg": "hi"}})
         assert r4.status_code == 202
         assert r4.json()["workflow_id"] == wf["id"]
@@ -309,7 +309,7 @@ class TestAutonomousToolUse:
         assert schema["function"]["name"] == "echo"
         assert schema["function"]["parameters"]["type"] == "object"
         assert schema["function"]["description"] == "d"
-        # The real argument (msg) is exposed — NOT implementation fields.
+        # The real argument (msg) is exposed - NOT implementation fields.
         assert "msg" in schema["function"]["parameters"]["properties"]
         assert "url_template" not in schema["function"]["parameters"]["properties"]
         assert "method" not in schema["function"]["parameters"]["properties"]

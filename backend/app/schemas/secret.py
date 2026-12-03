@@ -1,6 +1,6 @@
 """Secret schemas.
 
-Note: Secret values are write-only — they are never returned in API responses.
+Note: Secret values are write-only - they are never returned in API responses.
 """
 
 from datetime import datetime
@@ -27,7 +27,7 @@ class SecretUpdate(BaseModel):
 
 
 class SecretResponse(BaseModel):
-    """Secret response — never includes the actual value."""
+    """Secret response - never includes the actual value."""
     id: UUID
     workspace_id: UUID
     name: str

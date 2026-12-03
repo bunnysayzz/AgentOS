@@ -1,4 +1,4 @@
-"""Firebase core module — Firestore client + Firebase ID token verification.
+"""Firebase core module - Firestore client + Firebase ID token verification.
 
 The Firestore client is initialized lazily in a strict, production-friendly
 order:
@@ -9,7 +9,7 @@ order:
 4. ENV OAuth refresh token (FIREBASE_REFRESH_TOKEN & FIREBASE_CLIENT_ID) → dev
 5. GOOGLE_APPLICATION_CREDENTIALS / GCP ADC → GCP services / default
 
-In production, prefer the service account (1 or 2) — a dedicated identity
+In production, prefer the service account (1 or 2) - a dedicated identity
 with scoped IAM permissions. The refresh-token paths (3/4) exist for local
 development and legacy setups; they log a warning when used.
 
@@ -38,7 +38,7 @@ CONFIGSTORE_PATH = Path.home() / ".config" / "configstore" / "firebase-tools.jso
 
 # Current firebase-tools OAuth client secret (src/api.ts clientSecret()).
 # The previous well-known value ("s9fK2i10383bGe2VZuWQqA-M") was rotated by
-# Google — refreshes with it fail with `invalid_client`.
+# Google - refreshes with it fail with `invalid_client`.
 FIREBASE_CLI_CLIENT_SECRET = "j9iVZfS8kkCEFUPaAeJV0sAi"
 
 # Firebase ID tokens are signed by Firebase's own certs, published here.
@@ -84,7 +84,7 @@ def get_firestore_db() -> firestore.Client:
         except Exception as e:  # pragma: no cover
             logger.warning(f"FIREBASE_SERVICE_ACCOUNT_JSON failed to parse: {e}")
 
-    # From here on a project id is mandatory — fail loudly, never guess one.
+    # From here on a project id is mandatory - fail loudly, never guess one.
     project_id = settings.require_firebase_project_id()
     client_opts = {"quota_project_id": project_id}
 
@@ -178,13 +178,13 @@ def verify_firebase_token(token: str) -> dict:
 
     Returns the decoded claims (``user_id``/``sub``, ``email``, ``name``,
     ``picture``, …) or raises ValueError for invalid/expired tokens.
-    Requires no credentials — only Google's public certs.
+    Requires no credentials - only Google's public certs.
 
     Security checks:
     - Signature + expiry verified via ``google.auth.jwt.decode``.
     - ``aud`` must equal the project ID (Firebase sets ``aud`` to the project
       ID on ID tokens, e.g. ``agentos-7f01e``).
-    - ``iss`` must be ``https://securetoken.google.com/<projectId>`` — unique
+    - ``iss`` must be ``https://securetoken.google.com/<projectId>`` - unique
       per Firebase project, so tokens from other projects are rejected.
     """
     project_id = settings.require_firebase_project_id()

@@ -1,7 +1,7 @@
 # Contributing to AgentOS Studio
 
 Thanks for wanting to help. AgentOS Studio is a self-hosted, bring-your-own-key
-control plane for AI agents, and every contribution counts — docs, bug reports,
+control plane for AI agents, and every contribution counts - docs, bug reports,
 UI polish, and code.
 
 ## Ground rules
@@ -46,7 +46,7 @@ cd backend && ruff check app tests && pytest -q
 cd frontend && npm run typecheck && npm run lint && npm test && npm run build
 ```
 
-If your change touches UI, include a short description of what changed visually —
+If your change touches UI, include a short description of what changed visually -
 and a screenshot if it's more than a one-line tweak.
 
 ## How to contribute
@@ -64,5 +64,5 @@ and a screenshot if it's more than a one-line tweak.
 
 ## Reporting problems
 
-Found a bug or a security concern? See [SECURITY.md](SECURITY.md) — security
+Found a bug or a security concern? See [SECURITY.md](SECURITY.md) - security
 issues should be reported privately rather than as public issues.

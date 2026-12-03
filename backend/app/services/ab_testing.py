@@ -1,4 +1,4 @@
-"""A/B Testing service — split test prompts, compare performance metrics."""
+"""A/B Testing service - split test prompts, compare performance metrics."""
 
 from app.core.db import FirestoreDB, new_id, now_iso
 

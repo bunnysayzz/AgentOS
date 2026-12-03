@@ -4,7 +4,7 @@ service cloud.firestore {
     // ─── AgentOS Studio: Firestore is strictly server-side ──────────────
     // The FastAPI backend reads/writes Firestore through a service-account
     // client, which BYPASSES security rules entirely. The browser app never
-    // talks to Firestore directly — it only uses Firebase Auth + Storage.
+    // talks to Firestore directly - it only uses Firebase Auth + Storage.
     //
     // Therefore ALL direct client access is denied. This is defense in
     // depth: even if the public API key (embedded in the frontend bundle)

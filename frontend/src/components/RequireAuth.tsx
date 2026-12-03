@@ -6,8 +6,8 @@ import { useHasHydrated } from './ProtectedRoute'
  * Login-only route guard for account/security pages (Settings, API Keys,
  * Secrets, Providers).
  *
- * Unlike ProtectedRoute — which deliberately lets guests browse the product
- * — these pages own user-specific data and must not render without a
+ * Unlike ProtectedRoute - which deliberately lets guests browse the product
+ * - these pages own user-specific data and must not render without a
  * session. Guests are sent to /login with the intended destination in the
  * `next` query param (plus a one-line reason, e.g. "Secrets need an
  * account"), so signing in lands them back where they started and they
@@ -38,7 +38,7 @@ export default function RequireAuth() {
   const location = useLocation()
 
   if (!hydrated) {
-    // Session may still be restoring from storage — never redirect on a
+    // Session may still be restoring from storage - never redirect on a
     // guess. (ProtectedRoute already shows this spinner, but RequireAuth
     // stays safe on its own too.)
     return (

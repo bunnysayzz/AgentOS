@@ -38,7 +38,7 @@ async def get_workspace_or_404(
     workspace = await workspace_service.get_workspace_by_id(db, workspace_id)
     if workspace is None:
         # Local mode has exactly one workspace: any lookup resolves to the
-        # auto-created default (slug "local") instead of 404ing — the
+        # auto-created default (slug "local") instead of 404ing - the
         # client may not know its generated UUID yet. Shared mode keeps
         # the strict 404. require_workspace_role delegates here, so it is
         # covered too.
@@ -74,7 +74,7 @@ async def get_workspace_for_guest_read(
     telemetry, graphs, workspace detail). Mutations keep using
     :func:`require_workspace_role`, which requires a real signed-in user,
     and sensitive surfaces (secrets, budgets, evaluations, A/B, IaC) keep
-    using :func:`get_workspace_or_404` with an authenticated user — a
+    using :func:`get_workspace_or_404` with an authenticated user - a
     guest never reaches them through this dependency.
     """
     workspace = await workspace_service.get_workspace_by_id(db, workspace_id)
@@ -219,7 +219,7 @@ async def get_workspace_stats(
 ):
     """Resource counts for the workspace overview cards (guests: demo only).
 
-    The overview used to hardcode "—" for agents/workflows/secrets because
+    The overview used to hardcode "-" for agents/workflows/secrets because
     no endpoint served the numbers; members showed 0 for guests because the
     members list is auth-only. Counts come from the same helpers as the
     dashboard stats, so the cards agree with the list pages.

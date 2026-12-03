@@ -9,7 +9,7 @@ import './index.css'
 
 // ─── Error tracking (env-gated) ────────────────────────────────────────
 // Set VITE_SENTRY_DSN to enable crash reporting. Without it, this is a
-// complete no-op — local dev and CI are untouched.
+// complete no-op - local dev and CI are untouched.
 const sentryDsn = import.meta.env.VITE_SENTRY_DSN as string | undefined
 if (sentryDsn) {
   Sentry.init({
@@ -24,7 +24,7 @@ if (sentryDsn) {
 
 // ─── Privacy-friendly analytics (env-gated) ───────────────────────────
 // Set VITE_ANALYTICS_URL (e.g. your Plausible/Umami instance script URL) to
-// enable pageview tracking. Cookies-free by design — no consent banner
+// enable pageview tracking. Cookies-free by design - no consent banner
 // needed in most EU interpretations when the provider is cookie-less.
 const analyticsUrl = import.meta.env.VITE_ANALYTICS_URL as string | undefined
 if (analyticsUrl) {

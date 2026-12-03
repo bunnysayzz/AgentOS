@@ -75,7 +75,7 @@ export default function Gallery() {
 
   const handleUse = (agent: GalleryAgent) => {
     setCloneError('')
-    // Local mode: the local user is always signed in — clone straight away
+    // Local mode: the local user is always signed in - clone straight away
     // instead of redirecting guests to /login.
     if (!isAuthenticated && !isLocalMode()) {
       navigate('/login?redirect=/gallery')
@@ -376,7 +376,7 @@ export default function Gallery() {
             )}
             {!isAuthenticated && !isLocalMode() && (
               <p className="text-[11px] text-surface-600 mt-3 text-center">
-                Guest chat runs on the demo provider key — capped, no tools, nothing saved. Cloning needs an account.
+                Guest chat runs on the demo provider key - capped, no tools, nothing saved. Cloning needs an account.
               </p>
             )}
           </div>

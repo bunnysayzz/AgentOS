@@ -30,7 +30,7 @@ API_KEYS = "api_keys"
 
 logger = logging.getLogger(__name__)
 
-# Local mode: the single synthetic user. Not a UUID on purpose — it is a
+# Local mode: the single synthetic user. Not a UUID on purpose - it is a
 # fixed well-known id, so response schemas carry user ids as plain strings
 # (see app/schemas/user.py, app/schemas/workspace.py).
 LOCAL_USER_ID = "local-user"
@@ -88,7 +88,7 @@ def get_local_user(db: FirestoreDB | SQLiteDB | None = None) -> dict:
     downstream code (``current_user.id``, ``["is_superuser"]``, membership
     checks) works unchanged. Persisting the doc means user-id lookups
     (workspace members, audit logs) resolve it like any other user. A
-    persistence failure never blocks auth — the in-memory user is returned.
+    persistence failure never blocks auth - the in-memory user is returned.
     """
     user = auth_service.normalize_user(
         AttrDict(
@@ -115,7 +115,7 @@ def get_local_user(db: FirestoreDB | SQLiteDB | None = None) -> dict:
                 db.set(auth_service.USERS, LOCAL_USER_ID, dict(user))
         except Exception as e:
             # Auth must never fail because the user doc could not be
-            # persisted — the in-memory user below is still returned.
+            # persisted - the in-memory user below is still returned.
             logger.warning(f"Local user persistence skipped: {e}")
     return user
 
@@ -254,7 +254,7 @@ async def get_optional_user(
     """Get the current user if authenticated, None otherwise.
 
     In local mode always returns the synthetic local user, even with no
-    credentials — there is no anonymous state on a single-user server.
+    credentials - there is no anonymous state on a single-user server.
     """
     if settings.is_local_mode:
         return get_local_user(db)
@@ -275,7 +275,7 @@ async def get_current_user_or_guest(
 
     Never raises for a missing/invalid credential: callers that accept
     guests get the read-only guest role instead of a 401. Local mode still
-    returns the synthetic local user — there is no guest state on a
+    returns the synthetic local user - there is no guest state on a
     single-user server. An invalid token is treated as no token (guest),
     never as an error, so a stale stored token cannot lock a visitor out
     of the public demo. When the operator turned guest mode off

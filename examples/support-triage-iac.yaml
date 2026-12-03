@@ -1,4 +1,4 @@
-# AgentOS IaC manifest (version 1.0) — Support Triage starter kit.
+# AgentOS IaC manifest (version 1.0) - Support Triage starter kit.
 # Import it with POST /api/v1/workspaces/{id}/iac/import/yaml, or check it
 # with a dry run first: POST /api/v1/workspaces/{id}/iac/import with
 # {"manifest": <this file as JSON>, "dry_run": true}.

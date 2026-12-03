@@ -1,4 +1,4 @@
-"""Account lifecycle service — GDPR/CCPA data export & deletion (Firestore).
+"""Account lifecycle service - GDPR/CCPA data export & deletion (Firestore).
 
 ``export_user_data`` returns a portable JSON snapshot of everything the user
 owns or participates in. ``delete_user_data`` permanently removes it:
@@ -63,7 +63,7 @@ def _cascade_delete(db: FirestoreDB, coll: str, field: str, value: str) -> int:
     parent row id (e.g. ``execution_graph_nodes.execution_id``). Each child
     row is itself deleted recursively, so nested chains like
     workflows → workflow_executions → execution_graph_nodes are fully
-    purged — not just the first level.
+    purged - not just the first level.
     """
     rows = db.query(coll, field, str(value))
     for row in rows:

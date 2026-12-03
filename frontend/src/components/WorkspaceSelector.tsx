@@ -16,7 +16,7 @@ export default function WorkspaceSelector() {
   })
 
   // The public demo workspace is not a membership, so GET /workspaces
-  // never lists it — merge it in here so signed-in users can switch to
+  // never lists it - merge it in here so signed-in users can switch to
   // it from the top bar, read-only as designed.
   const { data: demoWorkspace } = useDemoWorkspace()
   const list: { id: string; name: string; is_demo?: boolean }[] = Array.isArray(workspaces) ? workspaces : []

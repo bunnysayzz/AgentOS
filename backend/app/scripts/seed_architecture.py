@@ -7,7 +7,7 @@ same encryption as the running backend). Run from the backend dir:
     .venv/bin/python -m app.scripts.seed_architecture
 
 Provider API keys are read from a local .env (path configurable via
-PRPILOT_ENV) and stored encrypted with the app's ENCRYPTION_KEY — the same key
+PRPILOT_ENV) and stored encrypted with the app's ENCRYPTION_KEY - the same key
 the deployed backend uses, so the keys decrypt in production.
 """
 
@@ -56,7 +56,7 @@ def load_keys(path: str) -> dict:
     keys = {}
     p = Path(path).expanduser()
     if not p.exists():
-        logger.warning(f"prpilot env not found at {p} — providers will be skipped")
+        logger.warning(f"prpilot env not found at {p} - providers will be skipped")
         return keys
     for line in p.read_text().splitlines():
         line = line.strip()
@@ -76,7 +76,7 @@ async def main() -> None:
     # ─── 1. User ──────────────────────────────────────────────────────
     user = auth_service.get_user_by_email(db, TARGET_EMAIL)
     if user is None:
-        logger.info(f"User {TARGET_EMAIL} not found — creating…")
+        logger.info(f"User {TARGET_EMAIL} not found - creating…")
         user = auth_service.get_or_create_user_from_firebase(db, {
             "uid": "seed-arch",
             "email": TARGET_EMAIL,
@@ -89,7 +89,7 @@ async def main() -> None:
     existing = await workspace_service.get_workspace_by_slug(db, "architecture-studio")
     if existing is not None:
         ws = existing
-        logger.info(f"Workspace already exists — reusing {ws['name']} ({ws['id']})")
+        logger.info(f"Workspace already exists - reusing {ws['name']} ({ws['id']})")
     else:
         ws = await workspace_service.create_workspace(
             db,
@@ -99,7 +99,7 @@ async def main() -> None:
                 description=(
                     "Full-stack agentic architecture: orchestrated agents, "
                     "approval-based workflows, prompt registry, tool chain and "
-                    "shared memory — a production blueprint for stfuazzo@gmail.com."
+                    "shared memory - a production blueprint for stfuazzo@gmail.com."
                 ),
             ),
             owner=user,
@@ -141,7 +141,7 @@ async def main() -> None:
         logger.info(f"✅ Provider configured: {provider.value} (default {model}, base_url {meta.get('base_url')})")
 
     if not configured_providers:
-        logger.warning("⚠️ No provider keys found — agents will still be created but cannot call LLMs yet.")
+        logger.warning("⚠️ No provider keys found - agents will still be created but cannot call LLMs yet.")
 
     # ─── 4. Tools (built first so agents can reference tool_ids) ──────
     tools_plan = [
@@ -427,7 +427,7 @@ async def main() -> None:
     # ─── 11. Summary ──────────────────────────────────────────────────
     logger.info("")
     logger.info("=" * 60)
-    logger.info("SEED COMPLETE — Architecture Studio")
+    logger.info("SEED COMPLETE - Architecture Studio")
     logger.info(f"  workspace : {ws['name']} ({ws_id})")
     logger.info(f"  providers : {', '.join(configured_providers) if configured_providers else 'none'}")
     logger.info(f"  agents    : {', '.join(agent_ids.keys())}")

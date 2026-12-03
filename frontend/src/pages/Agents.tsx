@@ -84,7 +84,7 @@ export default function Agents() {
     enabled: !!detailId && !!wsId,
     // Poll while any execution is still in flight so the background engine's
     // result (output/tokens/status) shows up automatically. 5s interval
-    // (was 2s) — still live for run feedback, far gentler on the API.
+    // (was 2s) - still live for run feedback, far gentler on the API.
     refetchInterval: (query) => {
       const rows: any[] = query.state.data || []
       return rows.some((e: any) => ['pending', 'running', 'paused'].includes(e.status)) ? 5000 : false
@@ -259,7 +259,7 @@ export default function Agents() {
         {agentDetailTab === 'chat' && isGuest ? (
           <div className="glass-panel p-6 text-center">
             <BotIcon className="w-10 h-10 text-surface-600 mx-auto mb-2" />
-            <p className="text-surface-400 text-sm">Guest chat runs on the demo provider key — capped, no tools, nothing saved.</p>
+            <p className="text-surface-400 text-sm">Guest chat runs on the demo provider key - capped, no tools, nothing saved.</p>
             <button
               onClick={() => setChatAgent({ id: agent.id, name: agent.name, description: agent.description ?? null, model_provider: agent.model_provider ?? 'agentrouter', model_name: agent.model_name })}
               className="btn-primary mt-4"
@@ -526,7 +526,7 @@ export default function Agents() {
                 <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-primary-500/25 to-primary-700/25 border border-primary-500/15 flex items-center justify-center shadow-lg shadow-primary-500/10">
                   <BotIcon size={20} className="text-primary-400" />
                 </div>
-                {/* Publish toggle — signed-in owners only; guests never
+                {/* Publish toggle - signed-in owners only; guests never
                     publish to the gallery (login-required, with reason). */}
                 {!isGuest && (
                   <button

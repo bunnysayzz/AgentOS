@@ -1,9 +1,9 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# Root .dockerignore — the Docker build context is the repo ROOT, so this file
+# Root .dockerignore - the Docker build context is the repo ROOT, so this file
 # is what keeps real secrets (.env files) and heavy artifacts out of the image.
 # ─────────────────────────────────────────────────────────────────────────────
 
-# ─── Secrets — NEVER ship these into an image ──────────────────────────
+# ─── Secrets - NEVER ship these into an image ──────────────────────────
 **/.env
 **/.env.*
 **/.envrc
