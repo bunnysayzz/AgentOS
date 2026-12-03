@@ -2,8 +2,8 @@
 
 A sliding-window counter per (route-scope, client IP) with no external
 dependencies - safe for single-instance deployments (Render, Docker). For
-multi-instance scale-out, swap the window store for Redis (the app already
-ships ``redis`` + ``celery`` in requirements).
+multi-instance scale-out, swap the window store for an external cache
+(a future queue/cache could replace this store).
 
 Limits (configurable via env):
 

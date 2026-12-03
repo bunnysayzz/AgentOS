@@ -3,7 +3,7 @@
 Scans every ``SCHEDULER_INTERVAL_SECONDS`` for active workflows with
 ``trigger_type=schedule`` whose 5-field cron expression matches the current
 minute, and fires them through the execution engine. Runs while the service
-process is alive (single instance); a dedicated worker (Celery beat) can
+process is alive (single instance); a dedicated worker process can
 replace it when scaling out. Guarded so a slow tick never blocks the API.
 """
 
