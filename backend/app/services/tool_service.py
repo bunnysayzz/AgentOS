@@ -1,7 +1,9 @@
 """Tool Registry service - tool CRUD, execution tracking (Firestore-backed)."""
 
+import uuid
+
 from app.core.db import FirestoreDB, now_iso, stamp
-from app.schemas.tool import ToolCreate, ToolUpdate
+from app.schemas.tool import ToolCreate, ToolResponse, ToolUpdate
 
 TOOLS = "tools"
 TOOL_EXECUTIONS = "tool_executions"
@@ -143,6 +145,107 @@ async def delete_tool(db: FirestoreDB, tool: dict) -> None:
     tool["deleted_at"] = now_iso()
     tool["is_active"] = False
     db.set(TOOLS, tool["id"], tool)
+
+
+# ─── Legacy row repair ──────────────────────────────────────────────
+# The live Firestore holds at least one public tool written before the
+# response schema was strict: a non-UUID id and missing source, version
+# and updated_at. That row 500d /tools/public for everyone until the list
+# endpoints learned to skip bad rows. This repair fixes the stored doc
+# itself so the skip is a safety net, not the normal path. Run it with
+# scripts/repair_public_tools.py (dry run by default).
+
+
+def _is_uuid(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        uuid.UUID(value)
+        return True
+    except ValueError:
+        return False
+
+
+def repair_tool_row(row: dict) -> tuple[dict | None, list[str]]:
+    """Return a ToolResponse-valid copy of a legacy tool row.
+
+    Returns (fixed_row, fixes). Returns (None, fixes) when the row cannot
+    be repaired (no usable name); the caller should deactivate such rows
+    instead of deleting them, so nothing is lost silently.
+    """
+    fixed = dict(row)
+    fixes: list[str] = []
+
+    if not fixed.get("name"):
+        return None, ["missing name, cannot repair"]
+
+    if not _is_uuid(fixed.get("id")):
+        fixed["id"] = str(uuid.uuid4())
+        fixes.append("id was not a UUID, assigned a new one")
+    if fixed.get("workspace_id") is not None and not _is_uuid(fixed.get("workspace_id")):
+        fixed["workspace_id"] = None
+        fixes.append("workspace_id was not a UUID, cleared to global")
+    if not fixed.get("source"):
+        fixed["source"] = "builtin"
+        fixes.append("source missing, set to builtin")
+    if not isinstance(fixed.get("version"), int):
+        fixed["version"] = 1
+        fixes.append("version missing, set to 1")
+    if fixed.get("is_active") is None:
+        fixed["is_active"] = True
+        fixes.append("is_active missing, set to true")
+    if not fixed.get("created_at"):
+        fixed["created_at"] = now_iso()
+        fixes.append("created_at missing, set to now")
+    if not fixed.get("updated_at"):
+        fixed["updated_at"] = fixed["created_at"]
+        fixes.append("updated_at missing, set to created_at")
+    if fixed.get("tool_type") not in ("builtin", "custom", "mcp", "webhook"):
+        fixed["tool_type"] = "custom"
+        fixes.append("tool_type invalid, set to custom")
+    if fixed.get("auth_type") not in ("none", "api_key", "oauth2", "bearer"):
+        fixed["auth_type"] = "none"
+        fixes.append("auth_type invalid, set to none")
+
+    return fixed, fixes
+
+
+def repair_public_tool_rows(db: FirestoreDB, dry_run: bool = True) -> dict:
+    """Scan public tools, repair rows that fail ToolResponse validation.
+
+    With dry_run True (default) nothing is written. Returns a report with
+    counts and per-row fixes, so the operator sees exactly what changed.
+    """
+    report: dict = {"checked": 0, "valid": 0, "repaired": 0, "deactivated": 0, "rows": []}
+    for row in db.query(TOOLS):
+        if not row.get("is_public") or row.get("deleted_at"):
+            continue
+        report["checked"] += 1
+        try:
+            ToolResponse.model_validate(row)
+            report["valid"] += 1
+            continue
+        except Exception:
+            pass
+        fixed, fixes = repair_tool_row(row)
+        entry = {"slug": row.get("slug"), "old_id": row.get("id"), "fixes": fixes}
+        if fixed is None:
+            entry["action"] = "deactivated"
+            if not dry_run:
+                row["is_active"] = False
+                row["deleted_at"] = now_iso()
+                db.set(TOOLS, row["id"], row)
+            report["deactivated"] += 1
+        else:
+            entry["action"] = "repaired"
+            entry["new_id"] = fixed["id"]
+            if not dry_run:
+                if fixed["id"] != row.get("id"):
+                    db.delete(TOOLS, str(row.get("id")))
+                db.set(TOOLS, fixed["id"], fixed)
+            report["repaired"] += 1
+        report["rows"].append(entry)
+    return report
 
 
 # ─── Tool Execution ─────────────────────────────────
