@@ -1,9 +1,13 @@
 import { defineConfig, devices } from '@playwright/test'
 
 /**
- * E2E smoke tests - boot the real backend (FastAPI, Firestore-backed) and
- * the real frontend (Vite dev server with /api proxy), then exercise the
- * auth flow in a headed browser.
+ * E2E smoke tests - boot the real backend (FastAPI, SQLite in local mode)
+ * and the real frontend (Vite dev server with /api proxy), then exercise
+ * the auth flow in a headed browser.
+ *
+ * CI runs the backend in local mode (AGENTOS_MODE=local, see ci.yml):
+ * there is no Firebase project on runners, and shared mode 500s every
+ * DB-backed endpoint. Guest/auth-only specs skip in local mode by design.
  */
 export default defineConfig({
   testDir: './e2e',
@@ -11,7 +15,7 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   workers: process.env.CI ? 2 : undefined,
-  reporter: [['list']],
+  reporter: [['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }]],
   timeout: 30_000,
   expect: { timeout: 10_000 },
   use: {

@@ -50,7 +50,7 @@ test.describe('guest flows', () => {
   test('gallery is public and lists agents or a graceful empty state', async ({ page }) => {
     await page.goto('/gallery')
 
-    await expect(page.getByRole('heading', { level: 1, name: /steal a head start/i })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: 'Gallery' })).toBeVisible()
     const cards = page.locator('.card')
     if ((await cards.count()) > 0) {
       await expect(cards.first()).toBeVisible()
@@ -62,8 +62,8 @@ test.describe('guest flows', () => {
   test('unknown routes render the 404 page', async ({ page }) => {
     await page.goto('/this-route-does-not-exist')
 
-    await expect(page.getByRole('heading', { level: 1, name: '404' })).toBeVisible()
-    await expect(page.getByText('Page not found')).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible()
+    await expect(page.getByRole('link', { name: /go to dashboard/i })).toBeVisible()
   })
 
   test('login page renders the sign-in form', async ({ page }) => {
