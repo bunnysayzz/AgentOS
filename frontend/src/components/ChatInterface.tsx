@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import api from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
+import { useIsGuest } from '@/utils/guest'
 import { cn } from '@/utils/cn'
 import { SendIcon, StopIcon, BotIcon, UserIcon, Trash2Icon, ChevronDownIcon, CopyIcon, CheckIcon } from '@/components/Icons'
 import { toast } from '@/components/Toast'
@@ -399,6 +400,7 @@ export default function ChatInterface({
   const currentConfig = providerList.find((p) => p.provider === selectedProvider)
   const availableModels = getModelsForProvider(selectedProvider)
   const isResponding = pendingId !== null
+  const isGuest = useIsGuest()
 
   return (
     <div className={cn(
@@ -537,6 +539,17 @@ export default function ChatInterface({
 
       {/* Input Area */}
       <div className="border-t border-surface-700/20 bg-surface-800/15 p-3 sm:p-4">
+        {/* Guests never chat through the MCP gateway (it needs a signed-in
+            account now): point them at the demo agents instead of leaving
+            a dead "Configure a provider first" input. */}
+        {isGuest && (
+          <p className="text-xs text-surface-400 mb-3">
+            Guest chat lives on the demo agents — try one in the{' '}
+            <a href="/gallery" className="text-primary-400 hover:text-primary-300">Gallery</a>{' '}
+            or on the <a href="/dashboard" className="text-primary-400 hover:text-primary-300">Dashboard</a>.
+            Sign in to chat with your own agents.
+          </p>
+        )}
         {/* Message input */}
         <div className="flex gap-2.5 items-end">
           <textarea
@@ -547,18 +560,18 @@ export default function ChatInterface({
             placeholder={hasProviders ? placeholder : 'Configure a provider first...'}
             className="flex-1 bg-surface-800/50 border border-surface-700/30 rounded-xl text-sm px-4 py-3 pr-12 resize-none min-h-[44px] max-h-[120px] text-surface-100 placeholder:text-surface-600 focus:outline-none focus:border-violet-500/50 focus:ring-1 focus:ring-violet-500/20 transition-all hover:border-surface-600/50"
             rows={1}
-            disabled={!hasProviders}
+            disabled={!hasProviders || isGuest}
           />
           <button
             onClick={isResponding ? stopGenerating : handleSend}
-            disabled={!isResponding && (!input.trim() || sendMutation.isPending || !hasProviders)}
+            disabled={!isResponding && (!input.trim() || sendMutation.isPending || !hasProviders || isGuest)}
             title={isResponding ? 'Stop generating' : 'Send message'}
             aria-label={isResponding ? 'Stop generating' : 'Send message'}
             className={cn(
               'flex items-center justify-center w-11 h-11 rounded-xl transition-all duration-150 flex-shrink-0',
               isResponding
                 ? 'bg-gradient-to-br from-red-500 to-rose-600 text-white shadow-lg shadow-red-500/25 hover:shadow-red-500/40 hover:scale-105 active:scale-95'
-                : input.trim() && !sendMutation.isPending && hasProviders
+                : input.trim() && !sendMutation.isPending && hasProviders && !isGuest
                   ? 'bg-gradient-to-br from-violet-500 to-indigo-600 text-white shadow-lg shadow-violet-500/20 hover:shadow-violet-500/35 hover:scale-105 active:scale-95'
                   : 'bg-surface-700/40 text-surface-500 cursor-not-allowed'
             )}

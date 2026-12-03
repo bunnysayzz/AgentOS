@@ -1,4 +1,11 @@
-"""Gallery: publish, browse, and clone community agents (Firestore-backed)."""
+"""Gallery: publish, browse, and clone community agents (Firestore-backed).
+
+Guest vs local mode: the public gallery stays public in both modes, but
+cloning needs an account in shared mode while local mode clones as the
+local user with no token (see test_clone_requires_auth).
+"""
+
+from tests.conftest import is_local_mode
 
 
 async def _create_agent(client, auth_headers, workspace_id, name="Gallery Agent"):
@@ -149,4 +156,10 @@ async def test_clone_requires_auth(client, auth_headers, test_workspace):
     await _publish_active_agent(client, auth_headers, test_workspace["id"], agent["id"])
 
     resp = await client.post(f"/api/v1/gallery/{agent['id']}/clone")
-    assert resp.status_code == 401
+    if is_local_mode():
+        # No account in local mode: the clone succeeds as the local user
+        # and lands in the default "local" workspace.
+        assert resp.status_code == 201, resp.text
+        assert resp.json()["workspace_id"] is not None
+    else:
+        assert resp.status_code == 401

@@ -1,12 +1,76 @@
-"""Demo workspace API — one-click first-run experience."""
+"""Demo workspace API — one-click first-run experience + public guest demo.
 
-from fastapi import APIRouter, Depends
+Signed-in users get their own demo workspace via POST /demo/seed (as
+before). Guests get the one public demo workspace via GET /demo/workspace
+(auto-seeded on first visit, read-only) and can chat with its published
+agents via POST /demo/chat (capped, no tools, demo provider key only).
+"""
+
+import threading
+import time
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field
 
 from app.core.database import get_db
-from app.api.deps import get_current_active_user
-from app.services.demo_service import seed_demo_workspace
+from app.api.deps import get_current_active_user, require_superuser
+from app.models.mcp import LLMProvider
+from app.schemas.mcp import ChatCompletionRequest, ChatCompletionResponse, ChatMessage
+from app.services import agent_service, demo_service, mcp_service
+from app.services.provider_service import get_api_key_for_provider, get_provider_config
 
 router = APIRouter(prefix="/demo", tags=["Demo"])
+
+# ─── Guest chat caps ────────────────────────────────────────────────
+# The demo runs on the operator's env-configured provider key, so guest
+# chat is hard-capped per IP: 5 messages a minute, 20 an hour. No key is
+# ever accepted from or stored for a guest; when no demo key is
+# configured the endpoint answers 503 instead of faking a reply.
+GUEST_CHAT_PER_MINUTE = 5
+GUEST_CHAT_PER_HOUR = 20
+GUEST_CHAT_MAX_MESSAGES = 10
+GUEST_CHAT_MAX_CHARS = 2000
+GUEST_CHAT_MAX_TOKENS = 1024
+
+_chat_hits: dict[str, list[float]] = {}
+_chat_hits_lock = threading.Lock()
+
+
+def _guest_ip(request: Request) -> str:
+    """Best-effort client IP (first X-Forwarded-For entry on Heroku)."""
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip() or "unknown"
+    return (request.client.host if request.client else None) or "unknown"
+
+
+def _check_guest_chat_cap(ip: str, per_minute: int, per_hour: int) -> None:
+    """Sliding-window cap for guest chat; raises 429 when exceeded."""
+    now = time.monotonic()
+    with _chat_hits_lock:
+        if len(_chat_hits) > 5000:  # bound memory on a public endpoint
+            _chat_hits.clear()
+        hits = [t for t in _chat_hits.get(ip, []) if now - t < 3600]
+        if len([t for t in hits if now - t < 60]) >= per_minute:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Demo chat limit reached: {per_minute} messages a minute. Wait a bit and try again.",
+            )
+        if len(hits) >= per_hour:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Demo chat limit reached: {per_hour} messages an hour per visitor.",
+            )
+        hits.append(now)
+        _chat_hits[ip] = hits
+
+
+class DemoChatRequest(BaseModel):
+    """Guest chat with one published demo agent."""
+
+    agent_id: UUID
+    messages: list[ChatMessage] = Field(min_length=1, max_length=GUEST_CHAT_MAX_MESSAGES)
 
 
 @router.post("/seed", status_code=201)
@@ -15,10 +79,162 @@ async def seed_demo(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Create (or return) a populated demo workspace for the current user."""
-    workspace = await seed_demo_workspace(db, current_user)
+    workspace = await demo_service.seed_demo_workspace(db, current_user)
     return {
         "id": workspace["id"],
         "name": workspace.get("name"),
         "slug": workspace.get("slug"),
         "message": "Demo workspace loaded — explore the agents, workflow, prompts and tools.",
+    }
+
+
+@router.get("/workspace")
+async def get_public_demo_workspace(db=Depends(get_db)):
+    """Public: the demo workspace guests read (auto-seeded on first visit).
+
+    No auth. Returns the workspace summary (counts + published agents).
+    The first visit seeds it, so this is the call the frontend's "Load
+    demo workspace" button makes — it never 404s and never needs a login.
+    Seeding takes a few seconds once; later calls are a single read.
+    When the operator turned demo mode off, this answers 403.
+    """
+    from app.core import deployment
+
+    if not deployment.is_demo_enabled(db):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo mode is disabled on this deployment. Sign in to create your own workspace.",
+        )
+    try:
+        summary = await demo_service.demo_workspace_summary(db)
+        if summary is None:
+            await demo_service.ensure_demo_workspace(db)
+            summary = await demo_service.demo_workspace_summary(db)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Demo workspace is not available right now: {e}",
+        )
+    if summary is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Demo workspace could not be seeded. Sign in to create your own workspace.",
+        )
+    return summary
+
+
+@router.post("/chat", response_model=ChatCompletionResponse)
+async def demo_chat(
+    body: DemoChatRequest,
+    request: Request,
+    db=Depends(get_db),
+):
+    """Public: chat with one published demo agent (guest, capped).
+
+    Read-only and tool-free: the agent runs with no tools, a capped token
+    budget, and the operator's env-configured demo provider key. The
+    guest's messages are not stored as an execution or in memory; the
+    provider call is recorded in the operator's own LLM-call telemetry
+    (cost tracking) like any other completion. When no demo provider key
+    is configured this answers 503 with a clear message instead of
+    faking a reply — guests are told to sign in or add their own key
+    for the session (session-only BYOK is a follow-up, not built here).
+    """
+    from app.core import deployment
+
+    if not deployment.is_demo_enabled(db):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo mode is disabled on this deployment. Sign in to use your own agents.",
+        )
+    values = deployment.effective_values(db)
+    _check_guest_chat_cap(
+        _guest_ip(request),
+        int(values.get("guest_chat_per_minute") or GUEST_CHAT_PER_MINUTE),
+        int(values.get("guest_chat_per_hour") or GUEST_CHAT_PER_HOUR),
+    )
+
+    demo = await demo_service.get_demo_workspace(db)
+    if demo is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Demo workspace is not seeded yet. Try again in a moment.",
+        )
+
+    agent = await agent_service.get_published_agent_by_id(db, str(body.agent_id))
+    if agent is None or str(agent.get("workspace_id") or "") != str(demo["id"]):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Agent not found or not published in the demo workspace",
+        )
+
+    # The demo key is the operator's env-configured provider key, read from
+    # the stored provider config (seeded from env at startup). No key is
+    # ever taken from the guest or stored for them.
+    try:
+        provider = LLMProvider(str(agent.get("model_provider") or "openai"))
+    except ValueError:
+        provider = LLMProvider.OPENAI
+    config = await get_provider_config(db, provider)
+    if not config or not config.get("is_active") or not get_api_key_for_provider(config):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Demo chat is not configured: no demo provider key is set on "
+                "this deployment. Sign in and add your own provider key, or "
+                "ask the operator to set one."
+            ),
+        )
+
+    for msg in body.messages:
+        if msg.role not in ("user", "assistant"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Demo chat only accepts user and assistant messages.",
+            )
+        if len(msg.content or "") > GUEST_CHAT_MAX_CHARS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"One message is over {GUEST_CHAT_MAX_CHARS} characters.",
+            )
+
+    messages = [ChatMessage(role="system", content=agent.get("system_prompt") or "You are a helpful assistant.")]
+    messages.extend(body.messages[-GUEST_CHAT_MAX_MESSAGES:])
+    completion_request = ChatCompletionRequest(
+        model=str(agent.get("model_name") or "gpt-4o-mini"),
+        messages=messages,
+        temperature=agent.get("temperature", 0.7),
+        max_tokens=min(int(agent.get("max_tokens") or GUEST_CHAT_MAX_TOKENS), GUEST_CHAT_MAX_TOKENS),
+        tools=None,
+    )
+    try:
+        return await mcp_service.route_chat_completion(
+            db=db,
+            request=completion_request,
+            workspace_id=str(demo["id"]),
+            agent_id=str(agent["id"]),
+            use_fallback=False,
+            preferred_provider=provider,
+        )
+    except mcp_service.MCPError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.post("/reset", status_code=200)
+async def reset_demo(
+    db=Depends(get_db),
+    current_user: dict = Depends(require_superuser),
+):
+    """Re-seed the public demo workspace from scratch (superuser only).
+
+    Deletes the demo workspace and everything the seeder owns in it, then
+    re-seeds. This is what the hourly reset job calls; operators can also
+    call it by hand after editing seed content.
+    """
+    workspace = await demo_service.reset_demo_workspace(db)
+    return {
+        "id": workspace["id"],
+        "name": workspace.get("name"),
+        "slug": workspace.get("slug"),
+        "message": "Demo workspace reset to seed state.",
     }

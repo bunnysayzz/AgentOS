@@ -23,6 +23,21 @@ import {
 } from 'firebase/auth'
 import { useAuthStore } from '@/stores/authStore'
 import { getFirebaseWebConfig } from '@/utils/runtimeEnv'
+import { isLocalMode, LOCAL_USER } from '@/utils/localMode'
+
+// Local mode (VITE_LOCAL_MODE=1): the backend serves a synthetic local
+// user and no token, so there is no Firebase session at all. The auth
+// functions below short-circuit to that user (or a no-op) instead of
+// touching the SDK. All Firebase code stays intact for shared mode,
+// guarded by isLocalMode() at each entry point.
+const LOCAL_FIREBASE_USER = {
+  uid: LOCAL_USER.id,
+  email: LOCAL_USER.email,
+  displayName: LOCAL_USER.fullName,
+  photoURL: null,
+  emailVerified: true,
+  getIdToken: async () => '',
+} as unknown as FirebaseUser
 
 /**
  * Resolve the Firebase authDomain.
@@ -175,6 +190,9 @@ if (windowWithGuard && !windowWithGuard.__agentosFirebaseRejectionGuard) {
  *          or null when the redirect fallback navigated away.
  */
 export async function loginWithGoogle(): Promise<{ user: FirebaseUser; idToken: string } | null> {
+  // Local mode: no Firebase, no token — already signed in as the local user.
+  if (isLocalMode()) return { user: LOCAL_FIREBASE_USER, idToken: '' }
+
   if (!auth || !googleProvider) {
     throw notConfiguredError('Google Sign-In')
   }
@@ -321,6 +339,10 @@ export function firebaseUserToStoreUser(user: FirebaseUser): {
  * @returns an unsubscribe function, or null when Firebase isn't configured.
  */
 export function attachAuthStateSync(): (() => void) | null {
+  // Local mode: no Firebase session to sync — the store already holds the
+  // constant local user (see stores/authStore.ts).
+  if (isLocalMode()) return () => {}
+
   if (!auth) return null
   const authRef = auth
   let clearTimer: ReturnType<typeof setTimeout> | null = null
@@ -413,6 +435,13 @@ export function checkGoogleRedirect(
   onNoRedirect: () => void,
   onTimeout?: () => void,
 ): () => void {
+  // Local mode: there is no Google redirect flow — show the form (the auth
+  // pages are unreachable in local mode anyway; this is a safety net).
+  if (isLocalMode()) {
+    onNoRedirect()
+    return () => {}
+  }
+
   // Firebase not configured → Google auth isn't possible; just show the form.
   if (!auth) {
     onNoRedirect()
@@ -495,6 +524,9 @@ export function checkGoogleRedirect(
 }
 
 export async function signupWithFirebaseEmail(email: string, pass: string) {
+  // Local mode: no Firebase account to create — already the local user.
+  if (isLocalMode()) return { user: LOCAL_FIREBASE_USER, idToken: '' }
+
   if (!auth) {
     throw notConfiguredError('Firebase email signup')
   }
@@ -509,6 +541,9 @@ export async function signupWithFirebaseEmail(email: string, pass: string) {
 }
 
 export async function loginWithFirebaseEmail(email: string, pass: string) {
+  // Local mode: no Firebase sign-in — already the local user.
+  if (isLocalMode()) return { user: LOCAL_FIREBASE_USER, idToken: '' }
+
   if (!auth) {
     throw notConfiguredError('Firebase email login')
   }
@@ -524,6 +559,9 @@ export async function loginWithFirebaseEmail(email: string, pass: string) {
  * revealing which accounts exist.
  */
 export async function sendPasswordResetEmailWrapper(email: string): Promise<void> {
+  // Local mode: no password exists for the local user — nothing to reset.
+  if (isLocalMode()) return
+
   if (!auth) {
     throw notConfiguredError('Password reset')
   }
@@ -534,6 +572,9 @@ export async function sendPasswordResetEmailWrapper(email: string): Promise<void
  * (Re)send the email-verification link to the signed-in user.
  */
 export async function resendVerificationEmail(): Promise<void> {
+  // Local mode: the local user is already verified — nothing to send.
+  if (isLocalMode()) return
+
   if (!auth?.currentUser) {
     throw notConfiguredError('Email verification')
   }
@@ -546,6 +587,9 @@ export async function resendVerificationEmail(): Promise<void> {
  * link without a manual page refresh. Returns null when no user is signed in.
  */
 export async function reloadFirebaseUser(): Promise<{ email: string; emailVerified: boolean } | null> {
+  // Local mode: the local user is verified by definition.
+  if (isLocalMode()) return { email: LOCAL_USER.email, emailVerified: true }
+
   if (!auth?.currentUser) return null
   await auth.currentUser.reload()
   const user = auth.currentUser
@@ -558,6 +602,9 @@ export async function reloadFirebaseUser(): Promise<{ email: string; emailVerifi
  * is a no-op so logout still clears the local session cleanly.
  */
 export async function firebaseSignOut(authArg?: ReturnType<typeof getAuth> | null): Promise<void> {
+  // Local mode: no Firebase session to sign out of.
+  if (isLocalMode()) return
+
   if (!authArg) return
   await signOut(authArg)
 }
@@ -568,6 +615,9 @@ export async function firebaseSignOut(authArg?: ReturnType<typeof getAuth> | nul
  * when Firebase isn't configured or no user is signed in.
  */
 export async function getCurrentIdToken(forceRefresh = false): Promise<string | null> {
+  // Local mode: the backend issues no token for the local user.
+  if (isLocalMode()) return null
+
   if (!auth?.currentUser) return null
   return auth.currentUser.getIdToken(forceRefresh)
 }
@@ -612,6 +662,9 @@ export async function deleteAvatar(): Promise<void> {
  * backend no longer stores them. Requires the current password to re-auth.
  */
 export async function changeFirebasePassword(currentPassword: string, newPassword: string): Promise<void> {
+  // Local mode: the local user has no Firebase password to change.
+  if (isLocalMode()) return
+
   if (!auth?.currentUser?.email) {
     throw notConfiguredError('Password change')
   }

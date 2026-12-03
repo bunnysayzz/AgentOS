@@ -11,7 +11,16 @@ import fs from 'fs'
  * The full register+login flow therefore needs REAL Firebase credentials —
  * the CI workflow writes dummy VITE_FIREBASE_* values, so that one test is
  * skipped there (it runs against real deployments).
+ *
+ * Guest vs local mode: in local mode (VITE_LOCAL_MODE=1) there is no sign-in
+ * form, no Firebase Auth, and no register page: the user is already the
+ * local user. Tests that assert auth UI skip there; the "browse protected
+ * routes" test holds in both modes (no forced /login redirect either way).
  */
+
+function isLocalMode(): boolean {
+  return process.env.VITE_LOCAL_MODE === '1'
+}
 
 function hasRealFirebaseConfig(): boolean {
   try {
@@ -25,6 +34,7 @@ function hasRealFirebaseConfig(): boolean {
 
 test.describe('auth flows', () => {
   test('login page renders the sign-in form', async ({ page }) => {
+    test.skip(isLocalMode(), 'local mode has no sign-in form')
     await page.goto('/login')
 
     await expect(page.getByText('AgentOS Studio')).toBeVisible()
@@ -35,6 +45,7 @@ test.describe('auth flows', () => {
   })
 
   test('invalid credentials show an error message', async ({ page }) => {
+    test.skip(isLocalMode(), 'local mode has no Firebase Auth to reject credentials')
     await page.goto('/login')
 
     await page.getByPlaceholder('you@example.com').fill('nobody@example.com')
@@ -47,6 +58,7 @@ test.describe('auth flows', () => {
   })
 
   test('register link navigates to the register page', async ({ page }) => {
+    test.skip(isLocalMode(), 'local mode has no register page')
     await page.goto('/login')
     await page.getByRole('link', { name: /create one/i }).click()
 
@@ -65,6 +77,7 @@ test.describe('auth flows', () => {
 
   test('registering a new account and logging in works end to end', async ({ page }) => {
     test.skip(!hasRealFirebaseConfig(), 'requires real Firebase credentials (CI uses dummy keys)')
+    test.skip(isLocalMode(), 'local mode has no Firebase Auth accounts')
 
     const email = `e2e-${Date.now()}@example.com`
 

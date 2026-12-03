@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import ChatInterface from './ChatInterface'
+import { useAuthStore } from '@/stores/authStore'
 
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -24,6 +25,12 @@ function renderChat() {
 
 describe('ChatInterface', () => {
   beforeEach(() => {
+    // Chat through the MCP gateway is signed-in-only; guests get the demo
+    // chat instead. These tests simulate a signed-in user.
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true,
+      user: { id: 'u1', email: 'a@b.com', username: 'a', fullName: 'A' },
+    })
     vi.clearAllMocks()
   })
 

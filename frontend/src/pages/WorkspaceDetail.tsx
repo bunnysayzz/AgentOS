@@ -7,6 +7,7 @@ import { confirm } from '@/components/ConfirmDialog'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { useIsGuest } from '@/utils/guest'
 
 const tabs = [
   { label: 'Overview', key: 'overview', icon: SettingsIcon },
@@ -26,6 +27,7 @@ export default function WorkspaceDetail() {
   const navigate = useNavigate()
   const { workspaceId } = useParams<{ workspaceId: string }>()
   const setSelectedWorkspace = useWorkspaceStore((s) => s.setSelectedWorkspace)
+  const isGuest = useIsGuest()
   const clearSelectedWorkspace = useWorkspaceStore((s) => s.clearSelectedWorkspace)
   const [showAddMember, setShowAddMember] = useState(false)
   const [editingName, setEditingName] = useState(false)
@@ -51,7 +53,8 @@ export default function WorkspaceDetail() {
   const { data: members } = useQuery({
     queryKey: ['workspace-members', workspaceId],
     queryFn: () => api.get(`/workspaces/${workspaceId}/members`).then((r) => r.data),
-    enabled: !!workspaceId,
+    // Members are auth-only (backend 401s guests); don't even fetch for them.
+    enabled: !!workspaceId && !isGuest,
   })
 
   const { mutate: addMember, isPending: addPending } = useMutation({
@@ -202,7 +205,7 @@ export default function WorkspaceDetail() {
   }
 
   const memberList = Array.isArray(members) ? members : []
-  const myRole = workspace.role || 'member'
+  const myRole = isGuest ? 'guest' : (workspace.role || 'member')
   const canManage = myRole === 'owner' || myRole === 'admin'
   const isOwner = myRole === 'owner'
 
@@ -304,7 +307,9 @@ export default function WorkspaceDetail() {
         </div>
       </div>
 
-      {/* Members Section */}
+      {/* Members Section — signed-in members only; guests never manage
+          members, and the demo workspace has no member list to show. */}
+      {!isGuest && (
       <div className="glass-panel p-5">
         <div className="flex items-center justify-between mb-3">
           <h3 className="font-medium flex items-center gap-2"><UsersIcon size={16} />Members ({memberList.length})</h3>
@@ -367,6 +372,7 @@ export default function WorkspaceDetail() {
         </div>
       </div>
 
+      )}
       {/* Danger Zone — owner only */}
       {isOwner && (
         <div className="rounded-2xl border border-red-500/20 bg-red-500/[0.03] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

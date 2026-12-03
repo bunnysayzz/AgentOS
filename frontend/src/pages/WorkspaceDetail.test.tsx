@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import WorkspaceDetail from './WorkspaceDetail'
+import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useConfirmStore } from '@/components/ConfirmDialog'
 
@@ -52,6 +53,13 @@ describe('WorkspaceDetail — members', () => {
   beforeEach(() => {
     queryClient.clear()
     vi.clearAllMocks()
+    // These tests simulate a signed-in owner: guests never see the
+    // members section or the rename control.
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true,
+      user: { id: 'u-owner', email: 'o@b.com', username: 'owner', fullName: 'Owner' },
+    })
+
     mockBackend({
       members: [
         { user_id: 'u-owner', role: 'owner', username: 'jonoliver', email: 'jonoliver@ubermail.fun', created_at: '2026-01-01T00:00:00Z' },
@@ -150,6 +158,13 @@ describe('WorkspaceDetail — rename & delete sync', () => {
   beforeEach(() => {
     queryClient.clear()
     vi.clearAllMocks()
+    // These tests simulate a signed-in owner: guests never see the
+    // members section or the rename control.
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true,
+      user: { id: 'u-owner', email: 'o@b.com', username: 'owner', fullName: 'Owner' },
+    })
+
     // Start selected so we can prove rename keeps it in sync.
     useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1', selectedWorkspaceName: 'My Workspace' })
 

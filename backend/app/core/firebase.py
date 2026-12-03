@@ -60,19 +60,33 @@ def get_firestore_db() -> firestore.Client:
     if _firestore_db is not None:
         return _firestore_db
 
-    project_id = settings.FIREBASE_PROJECT_ID or "agentos-7f01e"
-    client_opts = {"quota_project_id": project_id}
+    # The Firebase project id is required for every Firestore path below.
+    # It comes from FIREBASE_PROJECT_ID, or (service-account JSON path) from
+    # the JSON itself. There is deliberately no hardcoded fallback project:
+    # without one we fail with a clear error instead of silently talking to
+    # the wrong project. Local mode never reaches this function.
+    configured_project = (settings.FIREBASE_PROJECT_ID or "").strip()
 
     # ─── 1. Production: Service Account JSON from ENV (preferred) ────────
     if settings.FIREBASE_SERVICE_ACCOUNT_JSON:
         try:
             cred_dict = json.loads(settings.FIREBASE_SERVICE_ACCOUNT_JSON)
+            project_id = configured_project or (cred_dict.get("project_id") or "").strip()
+            if not project_id:
+                raise ValueError(
+                    "FIREBASE_SERVICE_ACCOUNT_JSON has no project_id and "
+                    "FIREBASE_PROJECT_ID is not set"
+                )
             creds = service_account.Credentials.from_service_account_info(cred_dict)
-            _firestore_db = firestore.Client(project=project_id, credentials=creds, client_options=client_opts)
+            _firestore_db = firestore.Client(project=project_id, credentials=creds, client_options={"quota_project_id": project_id})
             logger.info(f"Cloud Firestore initialized using Service Account JSON for project {project_id}.")
             return _firestore_db
         except Exception as e:  # pragma: no cover
             logger.warning(f"FIREBASE_SERVICE_ACCOUNT_JSON failed to parse: {e}")
+
+    # From here on a project id is mandatory — fail loudly, never guess one.
+    project_id = settings.require_firebase_project_id()
+    client_opts = {"quota_project_id": project_id}
 
     # ─── 2. Production: Service Account Private Key from ENV ─────────────
     if settings.FIREBASE_PRIVATE_KEY and settings.FIREBASE_CLIENT_EMAIL:
@@ -173,7 +187,7 @@ def verify_firebase_token(token: str) -> dict:
     - ``iss`` must be ``https://securetoken.google.com/<projectId>`` — unique
       per Firebase project, so tokens from other projects are rejected.
     """
-    project_id = settings.FIREBASE_PROJECT_ID or "agentos-7f01e"
+    project_id = settings.require_firebase_project_id()
     certs = _fetch_firebase_certs()
 
     claims = gauth_jwt.decode(

@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from app.api.auth import router as auth_router
+from app.api.admin import router as admin_router
 from app.api.users import router as users_router
 from app.api.workspaces import router as workspaces_router
 from app.api.agents import router as agents_router, templates_router
@@ -32,6 +33,7 @@ router = APIRouter()
 
 # Include sub-routers
 router.include_router(auth_router)
+router.include_router(admin_router)
 router.include_router(api_keys_router)
 router.include_router(gallery_router)
 router.include_router(users_router)

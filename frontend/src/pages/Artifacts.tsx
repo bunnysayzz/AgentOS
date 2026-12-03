@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArchiveIcon, ArrowLeftIcon, ChevronRightIcon, CodeIcon, FileIcon, ImageIcon, PlusIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { useIsGuest } from '@/utils/guest'
 import WorkspaceSelector from '@/components/WorkspaceSelector'
 import WorkspaceRequired from '@/components/WorkspaceRequired'
 import { cn } from '@/utils/cn'
@@ -22,6 +23,7 @@ export default function Artifacts() {
   const storeWsId = useWorkspaceStore((s) => s.selectedWorkspaceId)
   const wsId = paramWsId || storeWsId
   const [showCreate, setShowCreate] = useState(false)
+  const isGuest = useIsGuest()
   const [detailId, setDetailId] = useState<string | null>(null)
   const [form, setForm] = useState({ name: '', content_type: 'application/octet-stream', metadata: '' })
   const [filterType, setFilterType] = useState('')
@@ -64,7 +66,7 @@ export default function Artifacts() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div><h1 className="text-2xl font-bold">Artifacts</h1><p className="text-surface-400 text-sm mt-1">{list.length} artifact{list.length !== 1 ? 's' : ''}</p></div>
-        <div className="flex items-center gap-3"><WorkspaceSelector /><button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Artifact</button></div>
+        <div className="flex items-center gap-3"><WorkspaceSelector />{isGuest ? (<Link to="/login?next=/artifacts&reason=Creating+artifacts+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating artifacts needs an account"><PlusIcon size={16} />New Artifact</Link>) : (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Artifact</button>)}</div>
       </div>
 
       <div className="flex gap-2 items-center">
@@ -90,7 +92,7 @@ export default function Artifacts() {
           </div>
         ))}</div>
       )}
-      {showCreate && (
+      {showCreate && !isGuest && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={() => setShowCreate(false)}>
           <div className="w-full max-w-md glass-panel p-6" onClick={(e) => e.stopPropagation()}>
             <h2 className="text-lg font-semibold mb-4">Register Artifact</h2>

@@ -3,6 +3,8 @@
 import pytest
 from httpx import AsyncClient
 
+from tests.conftest import is_local_mode
+
 
 @pytest.mark.asyncio
 async def test_seed_demo_creates_populated_workspace(
@@ -70,6 +72,11 @@ async def test_seed_demo_is_idempotent(client: AsyncClient, auth_headers: dict):
 
 @pytest.mark.asyncio
 async def test_seed_demo_requires_auth(client: AsyncClient):
-    """Unauthenticated users cannot seed a demo workspace."""
+    """Unauthenticated users cannot seed a demo workspace, except in local
+    mode, where there is no account and the local user seeds directly."""
     resp = await client.post("/api/v1/demo/seed")
-    assert resp.status_code in (401, 403)
+    if is_local_mode():
+        assert resp.status_code == 201, resp.text
+        assert resp.json()["slug"] == "demo-workspace"
+    else:
+        assert resp.status_code in (401, 403)

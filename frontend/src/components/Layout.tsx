@@ -7,8 +7,11 @@ import ToastContainer from './Toast'
 import ConfirmDialog from './ConfirmDialog'
 import ErrorBoundary from './ErrorBoundary'
 import CommandPalette from './CommandPalette'
+import GuestBanner from './GuestBanner'
 import { useUIStore } from '@/stores/uiStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { useIsGuest } from '@/utils/guest'
+import { fetchDemoWorkspace } from '@/services/demo'
 import api from '@/services/api'
 import { cn } from '@/utils/cn'
 import { MenuIcon, SunIcon, MoonIcon } from '@/components/Icons'
@@ -34,14 +37,18 @@ export default function Layout() {
   const toggleTheme = useUIStore((s) => s.toggleTheme)
   const location = useLocation()
   const { selectedWorkspaceId, setSelectedWorkspace } = useWorkspaceStore()
+  const isGuest = useIsGuest()
 
   // Auto-select a workspace as soon as the list is known: the first one if
   // nothing is chosen yet, or the persisted one if it still exists (a stale
   // id from another user or a deleted workspace falls back to the first).
+  // Guests have no workspace list (GET /workspaces is signed-in only), so
+  // the query below is skipped for them.
   const { data: workspaces } = useQuery({
     queryKey: ['workspaces'],
     queryFn: () => api.get('/workspaces/').then((r) => r.data),
     retry: 1,
+    enabled: !isGuest,
   })
 
   useEffect(() => {
@@ -52,6 +59,24 @@ export default function Layout() {
       setSelectedWorkspace(list[0].id, list[0].name)
     }
   }, [workspaces, selectedWorkspaceId, setSelectedWorkspace])
+
+  // Guests read the public demo workspace: fetch it (first visit seeds it
+  // server-side) and select it, so workspace-scoped pages render demo
+  // content instead of the "Select a workspace" gate. There is no third
+  // state for guests: demo content, or the login wall.
+  const { data: demoWorkspace } = useQuery({
+    queryKey: ['demo-workspace'],
+    queryFn: fetchDemoWorkspace,
+    retry: 1,
+    staleTime: 5 * 60_000,
+    enabled: isGuest,
+  })
+
+  useEffect(() => {
+    if (isGuest && demoWorkspace && !selectedWorkspaceId) {
+      setSelectedWorkspace(demoWorkspace.id, demoWorkspace.name)
+    }
+  }, [isGuest, demoWorkspace, selectedWorkspaceId, setSelectedWorkspace])
 
   // Initialize theme class on mount
   useEffect(() => {
@@ -111,6 +136,8 @@ export default function Layout() {
         {/* Ultra-wide friendly: content caps at 1600px and stays centered,
             so large monitors get a calm reading column instead of stretched UI. */}
         <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8">
+          {/* One persistent banner on every guest-readable page. */}
+          {isGuest && <GuestBanner />}
           {/* Page transitions — true cross-fade on every route change.
               popLayout pops the leaving page out of document flow, so the
               incoming page fades in exactly where it will sit — no stacking,

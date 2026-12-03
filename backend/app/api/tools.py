@@ -8,8 +8,8 @@ from pydantic import ValidationError
 
 from app.core.db import FirestoreDB
 from app.core.database import get_db
-from app.api.deps import get_current_active_user, require_superuser
-from app.api.workspaces import get_workspace_or_404, require_workspace_role
+from app.api.deps import get_current_active_user, get_current_user_or_guest, require_superuser
+from app.api.workspaces import get_workspace_for_guest_read, get_workspace_or_404, require_workspace_role
 from app.schemas.tool import (
     ToolCreate,
     ToolUpdate,
@@ -55,22 +55,35 @@ def _safe_tool_responses(tools: list[dict]) -> list[ToolResponse]:
 async def get_tool_or_404(
     tool_id: UUID,
     db: FirestoreDB = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: dict = Depends(get_current_user_or_guest),
 ) -> Tool:
-    """Get a tool and verify the user has access."""
+    """Get a tool and verify the user has access.
+
+    Guests can read public tools and tools in the demo workspace; anything
+    else needs a workspace membership, as before.
+    """
+    from app.api.deps import is_guest_user
+    from app.services import demo_service
+
     tool = await tool_service.get_tool_by_id(db, tool_id)
     if tool is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tool not found")
 
     # Allow access if: public tool, same workspace, or superuser
-    if tool.is_public or current_user.is_superuser:
+    if tool.is_public or current_user.get("is_superuser"):
         return tool
+
+    if is_guest_user(current_user):
+        demo = await demo_service.get_demo_workspace(db)
+        if demo is not None and tool.workspace_id and str(tool.workspace_id) == str(demo["id"]):
+            return tool
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
     if tool.workspace_id:
         # Check workspace membership
         from app.services import workspace_service
         membership = await workspace_service.get_workspace_membership(
-            db, current_user.id, tool.workspace_id
+            db, current_user["id"], tool.workspace_id
         )
         if membership is None:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
@@ -90,7 +103,7 @@ async def get_tool_or_404(
     response_model=list[ToolResponse],
 )
 async def list_tools(
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: FirestoreDB = Depends(get_db),

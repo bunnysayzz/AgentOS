@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
 from app.core.database import get_db
-from app.api.deps import get_current_active_user
+from app.api.deps import get_current_active_user, get_current_user_or_guest, is_guest_user
 from app.schemas.agent import AgentResponse
 from app.schemas.workspace import WorkspaceCreate
 from app.services import agent_service, workspace_service
@@ -47,8 +47,22 @@ async def list_gallery(
     page: int = Query(1, ge=1),
     page_size: int = Query(24, ge=1, le=48),
     db=Depends(get_db),
+    current_user: dict = Depends(get_current_user_or_guest),
 ):
-    """Public: list published agents, newest first."""
+    """Public: list published agents, newest first.
+
+    When the operator made the gallery private (AGENTOS_GALLERY_PUBLIC /
+    config file / Admin UI), guests get a 401 here; signed-in users are
+    unaffected.
+    """
+    from app.core import deployment
+
+    if is_guest_user(current_user) and not deployment.is_gallery_public(db):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="The gallery is private on this deployment. Sign in to browse it.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     agents, total = await agent_service.list_published_agents(
         db, page=page, page_size=page_size
     )
@@ -56,8 +70,20 @@ async def list_gallery(
 
 
 @router.get("/{agent_id}", response_model=GalleryAgentResponse)
-async def get_gallery_agent(agent_id: UUID, db=Depends(get_db)):
+async def get_gallery_agent(
+    agent_id: UUID,
+    db=Depends(get_db),
+    current_user: dict = Depends(get_current_user_or_guest),
+):
     """Public: get a single published agent."""
+    from app.core import deployment
+
+    if is_guest_user(current_user) and not deployment.is_gallery_public(db):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="The gallery is private on this deployment. Sign in to browse it.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     agent = await agent_service.get_published_agent_by_id(db, str(agent_id))
     if agent is None:
         raise HTTPException(

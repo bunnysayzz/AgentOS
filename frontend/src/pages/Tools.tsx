@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { GlobeIcon, PlusIcon, SearchIcon, Trash2Icon, WrenchIcon, ChevronRightIcon, ArrowLeftIcon, CodeIcon, CpuIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { useIsGuest } from '@/utils/guest'
 import WorkspaceSelector from '@/components/WorkspaceSelector'
 import WorkspaceRequired from '@/components/WorkspaceRequired'
 import TabBar, { type TabItem } from '@/components/TabBar'
@@ -32,6 +33,7 @@ export default function Tools() {
   const storeWsId = useWorkspaceStore((s) => s.selectedWorkspaceId)
   const wsId = paramWsId || storeWsId
   const [showCreate, setShowCreate] = useState(false)
+  const isGuest = useIsGuest()
   const [tab, setTab] = useState<'workspace' | 'public'>('workspace')
   const [detailId, setDetailId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
@@ -119,7 +121,7 @@ export default function Tools() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div><h1 className="text-2xl font-bold">Tools</h1><p className="text-surface-400 text-sm mt-1">{filtered.length} tool{filtered.length !== 1 ? 's' : ''}</p></div>
-        <div className="flex items-center gap-3"><WorkspaceSelector /><button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Tool</button></div>
+        <div className="flex items-center gap-3"><WorkspaceSelector />{isGuest ? (<Link to="/login?next=/tools&reason=Creating+tools+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating tools needs an account"><PlusIcon size={16} />New Tool</Link>) : (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Tool</button>)}</div>
       </div>
 
       {/* Tabs + Search */}
@@ -150,7 +152,7 @@ export default function Tools() {
           <p className="text-sm text-surface-500 mt-2 mb-4">
             {search ? `No tools match "${search}". Try a different search.` : 'Create your first tool to extend agent capabilities.'}
           </p>
-          {!search && <button onClick={() => setShowCreate(true)} className="btn-primary">Create Tool</button>}
+          {!search && !isGuest && <button onClick={() => setShowCreate(true)} className="btn-primary">Create Tool</button>}
         </div>
       ) : (
         <div className="grid gap-3">
@@ -166,6 +168,7 @@ export default function Tools() {
                 </div>
               </div>
               <div className="flex items-center gap-1 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                {!isGuest && (
                 <button
                   onClick={(e) => { e.stopPropagation(); confirm.danger('Delete Tool?', `Delete "${tool.name}"? This cannot be undone.`, async () => removeTool(tool.id)) }}
                   className="p-1.5 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
@@ -173,13 +176,14 @@ export default function Tools() {
                 >
                   <Trash2Icon size={14} />
                 </button>
+                )}
                 <ChevronRightIcon size={16} className="text-surface-500" />
               </div>
             </div>
           ))}
         </div>
       )}
-      {showCreate && (
+      {showCreate && !isGuest && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={() => setShowCreate(false)}>
           <div className="w-full max-w-md glass-panel p-6" onClick={(e) => e.stopPropagation()}>
             <h2 className="text-lg font-semibold mb-4">Create Tool</h2>

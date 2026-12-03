@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.api.deps import get_current_active_user
-from app.api.workspaces import get_workspace_or_404
+from app.api.workspaces import get_workspace_for_guest_read, get_workspace_or_404
 from app.schemas.telemetry import (
     TelemetryEventCreate,
     TelemetryEventResponse,
@@ -43,7 +43,7 @@ async def create_event(
 
 @router.get("/events", response_model=list[TelemetryEventResponse])
 async def list_events(
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
     event_type: str | None = Query(None),
     severity: EventSeverity | None = Query(None),
     execution_id: UUID | None = Query(None),
@@ -66,7 +66,7 @@ async def list_events(
 
 @router.get("/events/stats")
 async def get_event_stats(
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
     days: int = Query(7, ge=1, le=90),
     db: FirestoreDB = Depends(get_db),
 ):
@@ -78,7 +78,7 @@ async def get_event_stats(
 @router.get("/events/{event_id}", response_model=TelemetryEventResponse)
 async def get_event(
     event_id: UUID,
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
     db: FirestoreDB = Depends(get_db),
 ):
     """Get a specific telemetry event."""
@@ -93,7 +93,7 @@ async def get_event(
 
 @router.get("/audit-logs", response_model=list[AuditLogResponse])
 async def list_audit_logs(
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
     action: AuditAction | None = Query(None),
     resource_type: str | None = Query(None),
     limit: int = Query(100, ge=1, le=500),

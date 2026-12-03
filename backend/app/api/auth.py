@@ -36,7 +36,13 @@ async def firebase_login(body: FirebaseAuthRequest, db: FirestoreDB = Depends(ge
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
         )
-    return auth_service.get_or_create_user_from_firebase(db, claims)
+    try:
+        return auth_service.get_or_create_user_from_firebase(db, claims)
+    except auth_service.RegistrationClosedError as e:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(e),
+        )
 
 
 @router.get("/me", response_model=UserResponse)
