@@ -98,7 +98,12 @@ export default function Workspaces() {
   // list: the demo workspace used to be unreachable once signed in,
   // because the membership list never contained it and the only entry
   // point (the empty-state button) vanished once they had a workspace.
-  const { data: demoWorkspace, isLoading: demoLoading } = useDemoWorkspace()
+  const { data: demoWorkspace, isLoading: demoLoading, isError: demoError, error: demoFetchError, refetch: refetchDemo } = useDemoWorkspace()
+  // A failed demo fetch used to fail silent: no card, no error, no way to
+  // retry, on any of the four surfaces that read this query. A 403 means
+  // demo mode is off on purpose, so it still stays quiet; anything else
+  // (cold dyno, network blip) gets a retry row instead of nothing.
+  const demoFailed = demoError && (demoFetchError as { response?: { status?: number } })?.response?.status !== 403
 
   const { mutate: createWorkspace, isPending: creating } = useMutation({
     mutationFn: (data: { name: string; description: string }) =>
@@ -197,6 +202,17 @@ export default function Workspaces() {
         ) : (
           <>
             {demoWorkspace?.id && <DemoWorkspaceCard demoWorkspace={demoWorkspace} />}
+            {demoFailed && (
+              <button
+                onClick={() => refetchDemo()}
+                className="card flex items-center justify-between group text-left w-full"
+              >
+                <span className="text-sm text-surface-400">
+                  Demo workspace couldn&rsquo;t load — tap to retry
+                </span>
+                <span className="text-xs text-primary-400 flex-shrink-0">Retry</span>
+              </button>
+            )}
             {list.map((ws) => (
               <Link
                 key={ws.id}

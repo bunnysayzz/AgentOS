@@ -41,6 +41,34 @@ async def test_dashboard_stats_workspace_selector(client, auth_headers, test_wor
     assert resp.json()["first_ws"] == test_workspace["id"]
 
 
+async def test_dashboard_stats_unknown_workspace_id_falls_back_to_first(
+    client, auth_headers, test_workspace
+):
+    """A stale persisted selection must not zero every card.
+
+    Regression: the workspace store persists the selection, so an id that
+    no longer exists (a deleted workspace, or the public demo workspace
+    after its hourly reset rotated its id) made the dashboard count a
+    phantom workspace — every card showed 0 until the user re-selected
+    a real workspace. The endpoint now falls back to the first real
+    workspace instead.
+    """
+    await client.post(
+        f"/api/v1/workspaces/{test_workspace['id']}/tools",
+        json={"name": "Ws Tool"},
+        headers=auth_headers,
+    )
+    resp = await client.get(
+        "/api/v1/dashboard/stats?workspace_id=00000000-0000-0000-0000-000000000000",
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["first_ws"] == test_workspace["id"]
+    assert data["workspace"] is not None
+    assert data["workspace"]["tool_count"] == 1
+
+
 async def test_dashboard_tool_count_includes_public_tools(
     client, auth_headers, test_workspace
 ):
