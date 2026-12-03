@@ -29,7 +29,7 @@ class LLMProvider(str, enum.Enum):
     GITLAB = "gitlab"
     WATSONX = "watsonx"
 
-    # OpenAI-compatible providers (from models.dev —172+ providers)
+    # OpenAI-compatible providers (from models.dev -172+ providers)
     BLUESMINDS = "bluesminds"
     GROQ = "groq"
     CEREBRAS = "cerebras"
@@ -120,7 +120,7 @@ class ProviderConfig(BaseModel):
     last_tested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    # Override id from BaseModel — ProviderConfig uses provider as PK
+    # Override id from BaseModel - ProviderConfig uses provider as PK
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid(), primary_key=True, default=uuid.uuid4
     )

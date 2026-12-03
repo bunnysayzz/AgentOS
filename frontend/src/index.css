@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 @layer base {
-  /* ─── Light theme — neutral slate ramp ─────────────── */
+  /* ─── Light theme - neutral slate ramp ─────────────── */
   :root.light {
     --surface-50: 210 40% 98%;
     --surface-100: 214 32% 95%;
@@ -34,7 +34,7 @@
     --stage-bull: 0.07;
   }
 
-  /* ─── Dark theme (default) — neutral slate ramp ────── */
+  /* ─── Dark theme (default) - neutral slate ramp ────── */
   :root.dark,
   :root {
     --surface-50: 210 22% 96%;
@@ -65,7 +65,7 @@
     --stage-info: 0.08;
     --stage-bull: 0.05;
 
-    /* Brand accents — AgentOS palette */
+    /* Brand accents - AgentOS palette */
     --gold: 253 68% 61%;
     --gold-bright: 251 75% 72%;
     --bull: 154 62% 41%;
@@ -126,7 +126,7 @@
 }
 
 @layer components {
-  /* ─── Ambient stage — fixed radial-glow backdrop ───── */
+  /* ─── Ambient stage - fixed radial-glow backdrop ───── */
   .stage {
     position: fixed;
     inset: 0;
@@ -139,7 +139,7 @@
       hsl(var(--surface-950));
   }
 
-  /* ─── Film grain — keeps large dark gradients from banding ── */
+  /* ─── Film grain - keeps large dark gradients from banding ── */
   .grain {
     position: fixed;
     inset: -50%;
@@ -191,7 +191,7 @@
     opacity: 1;
   }
 
-  /* ─── Fine caps label — the AgentOS micro-label ───── */
+  /* ─── Fine caps label - the AgentOS micro-label ───── */
   .microlabel {
     font-family: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 10px;
@@ -290,7 +290,7 @@
            transition-all duration-200 text-sm;
   }
 
-  /* Native-style select — matches .input-field so dropdowns and text inputs
+  /* Native-style select - matches .input-field so dropdowns and text inputs
      share one visual language. */
   .select-field {
     @apply w-full px-4 py-2.5 rounded-xl bg-surface-900 border border-surface-700
@@ -303,7 +303,7 @@
     padding-right: 2.5rem;
   }
 
-  /* Ghost icon button — the app-wide treatment for toolbar actions
+  /* Ghost icon button - the app-wide treatment for toolbar actions
      (copy, delete, collapse, theme toggle…). */
   .icon-btn {
     @apply inline-flex items-center justify-center w-8 h-8 rounded-lg text-surface-500
@@ -528,7 +528,7 @@ body,
 }
 
 /* Staggered children: apply .stagger to the parent and .stagger-item to
-   children — each child fades up with a small delay proportional to its
+   children - each child fades up with a small delay proportional to its
    index (via inline animationDelay set by the component). */
 .stagger-item {
   animation: fade-up 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;

@@ -26,7 +26,7 @@ export default function Profile() {
   const qc = useQueryClient()
   const setUser = useAuthStore((s) => s.setUser)
   // Optimistic identity from the auth store (set at login from Firebase
-  // claims — includes the Google photo/name). Used as an immediate fallback
+  // claims - includes the Google photo/name). Used as an immediate fallback
   // while /users/me loads, and when it errors.
   const storeUser = useAuthStore((s) => s.user)
 
@@ -37,7 +37,7 @@ export default function Profile() {
   const [avatarUploading, setAvatarUploading] = useState(false)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   // Note: email is intentionally NOT editable here. It's owned by Firebase
-  // Auth (single source of truth) — changing the Firestore doc without the
+  // Auth (single source of truth) - changing the Firestore doc without the
   // ID token would desync them and auto-create a duplicate account on login.
 
   // Password form
@@ -142,7 +142,7 @@ export default function Profile() {
     },
   })
 
-  // Change password — handled by Firebase Auth, not the backend
+  // Change password - handled by Firebase Auth, not the backend
   const passwordMutation = useMutation({
     mutationFn: (data: { current_password: string; new_password: string }) =>
       changeFirebasePassword(data.current_password, data.new_password),
@@ -215,7 +215,7 @@ export default function Profile() {
     }
   }
 
-  // Danger Zone — export / delete (GDPR)
+  // Danger Zone - export / delete (GDPR)
   const [exporting, setExporting] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
@@ -275,7 +275,7 @@ export default function Profile() {
         </div>
       </div>
 
-      {/* Profile fetch error — still usable via the optimistic fallback */}
+      {/* Profile fetch error - still usable via the optimistic fallback */}
       {isError && (
         <div className="flex flex-wrap items-center gap-3 px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-300 text-sm">
           <span className="flex-1 min-w-0">
@@ -345,7 +345,7 @@ export default function Profile() {
           />
         </div>
 
-        {/* Email — managed by Firebase Auth; not editable here to keep the
+        {/* Email - managed by Firebase Auth; not editable here to keep the
             Firestore doc in sync with the ID token (prevents duplicate accounts) */}
         <div>
           <label className="block text-sm font-medium text-surface-300 mb-1.5">Email</label>
@@ -362,14 +362,14 @@ export default function Profile() {
           </p>
         </div>
 
-        {/* Verification status — live from Firebase when available */}
+        {/* Verification status - live from Firebase when available */}
         <div className="flex items-center gap-2 text-xs">
           <span className={isVerified ? 'text-emerald-400' : 'text-amber-400'}>
             {isVerified ? '✅ Verified' : '⚠️ Not verified'}
           </span>
           <span className="text-surface-600">|</span>
           <span className="text-surface-500">
-            Joined {display?.created_at ? new Date(display.created_at).toLocaleDateString() : '—'}
+            Joined {display?.created_at ? new Date(display.created_at).toLocaleDateString() : '-'}
           </span>
           {display?.last_login_at && (
             <>
@@ -525,7 +525,7 @@ export default function Profile() {
         </div>
       </div>
 
-      {/* Danger Zone — GDPR: export your data or delete your account */}
+      {/* Danger Zone - GDPR: export your data or delete your account */}
       <div className="glass-panel p-6 space-y-5 border-red-500/20">
         <div className="flex items-center gap-3 pb-4 border-b border-surface-700/30">
           <div className="w-10 h-10 rounded-xl bg-red-500/10 border border-red-500/20 flex items-center justify-center">

@@ -83,7 +83,7 @@ async def test_proxy_forwards_firebase_init_json(client: AsyncClient, monkeypatc
 
 
 async def test_proxied_responses_are_framable(client: AsyncClient, monkeypatch):
-    # The auth iframe MUST be embeddable by the app page — the app's own
+    # The auth iframe MUST be embeddable by the app page - the app's own
     # frame-blocking headers (X-Frame-Options DENY, frame-ancestors 'none')
     # must never land on /__/ responses, or Google sign-in breaks.
     _patch_client(monkeypatch)

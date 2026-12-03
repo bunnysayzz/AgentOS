@@ -37,7 +37,7 @@ function processPendingRequests(token: string | null, error?: unknown) {
 let logoutTimer: ReturnType<typeof setTimeout> | null = null
 
 function debouncedLogout() {
-  // Local mode: there is no session to log out of — never clear auth or
+  // Local mode: there is no session to log out of - never clear auth or
   // navigate away. (The local user is constant; see stores/authStore.ts.)
   if (isLocalMode()) return
 
@@ -47,9 +47,9 @@ function debouncedLogout() {
     try { await firebaseSignOut(firebaseAuth) } catch { /* ignore */ }
     const { clearAuth } = useAuthStore.getState()
     clearAuth()
-    // Only clear our own persisted auth key — never nuke other app data.
+    // Only clear our own persisted auth key - never nuke other app data.
     localStorage.removeItem('agentos-auth')
-    // Land on the dashboard in guest mode — no login wall.
+    // Land on the dashboard in guest mode - no login wall.
     window.location.replace('/')
   }, 100)
 }
@@ -62,7 +62,7 @@ function debouncedLogout() {
  */
 export function requestInterceptor(config: InternalAxiosRequestConfig): InternalAxiosRequestConfig {
   // Local mode: the backend issues no token for the local user, so no
-  // Bearer header is ever attached — requests go out as plain axios.
+  // Bearer header is ever attached - requests go out as plain axios.
   if (isLocalMode()) return config
 
   const token = useAuthStore.getState().accessToken
@@ -79,7 +79,7 @@ export function requestInterceptor(config: InternalAxiosRequestConfig): Internal
  *
  * Guest mode: when there's no active session at all (visitor browsing the
  * app without signing in), 401s are passed through WITHOUT logging out or
- * redirecting — pages simply show empty/guest states.
+ * redirecting - pages simply show empty/guest states.
  */
 export async function responseErrorInterceptor(error: AxiosError) {
   const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean }
@@ -89,7 +89,7 @@ export async function responseErrorInterceptor(error: AxiosError) {
   }
 
   // Local mode: no Firebase token exists to refresh and no session to log
-  // out of — pass 401s straight through like the guest case below.
+  // out of - pass 401s straight through like the guest case below.
   if (isLocalMode()) {
     return Promise.reject(error)
   }
@@ -141,7 +141,7 @@ export async function responseErrorInterceptor(error: AxiosError) {
     }
     return api(originalRequest)
   } catch (refreshError) {
-    // Refresh failed — reject all queued requests and logout
+    // Refresh failed - reject all queued requests and logout
     processPendingRequests(null, refreshError)
     debouncedLogout()
     return Promise.reject(error)

@@ -15,7 +15,7 @@ def fresh_limits():
 
 class TestRateLimiting:
     async def test_auth_endpoint_throttled(self, client: AsyncClient):
-        """Auth endpoints are limited (20/min/IP) — burst beyond that → 429."""
+        """Auth endpoints are limited (20/min/IP) - burst beyond that → 429."""
         headers = {"Authorization": "Bearer firebase.test@example.com:Test User"}
         got_429 = False
         for _ in range(25):

@@ -1,4 +1,4 @@
-"""Team management service — invites, RBAC, activity feed."""
+"""Team management service - invites, RBAC, activity feed."""
 
 from app.core.db import FirestoreDB, new_id, now_iso
 

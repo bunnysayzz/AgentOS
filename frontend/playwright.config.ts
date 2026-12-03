@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test'
 
 /**
- * E2E smoke tests — boot the real backend (FastAPI, Firestore-backed) and
+ * E2E smoke tests - boot the real backend (FastAPI, Firestore-backed) and
  * the real frontend (Vite dev server with /api proxy), then exercise the
  * auth flow in a headed browser.
  */

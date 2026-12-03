@@ -1,4 +1,4 @@
-"""Telemetry & Observability service — events, audit logs, stats (Firestore)."""
+"""Telemetry & Observability service - events, audit logs, stats (Firestore)."""
 
 from datetime import datetime, timedelta, timezone
 

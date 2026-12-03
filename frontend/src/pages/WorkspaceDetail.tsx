@@ -55,12 +55,12 @@ export default function WorkspaceDetail() {
     queryFn: () => api.get(`/workspaces/${workspaceId}/members`).then((r) => r.data),
     // Members are auth-only (backend 401s guests); don't even fetch for them.
     // A signed-in viewer of the demo workspace has no membership, so this
-    // 403s for them — react-query holds the error quietly and the members
+    // 403s for them - react-query holds the error quietly and the members
     // section below stays hidden (gated on myRole), so nothing shows.
     enabled: !!workspaceId && !isGuest,
   })
 
-  // Real counts for the overview cards. The page used to hardcode "—" for
+  // Real counts for the overview cards. The page used to hardcode "-" for
   // agents/workflows/secrets (nothing ever fetched the numbers), and members
   // showed 0 for guests because the members list above is auth-only. The
   // stats endpoint is guest-readable (demo workspace only) and counts the
@@ -85,7 +85,7 @@ export default function WorkspaceDetail() {
       toast.success('Member added', `${addedLabel} now has access to this workspace.`)
     },
     onError: (err: any) => {
-      // Surface backend errors — previously the request failed silently
+      // Surface backend errors - previously the request failed silently
       // (404 unknown user, 409 already a member, 403 not an admin).
       setAddError(err?.response?.data?.detail || err?.message || 'Could not add the member.')
     },
@@ -114,7 +114,7 @@ export default function WorkspaceDetail() {
     },
   })
 
-  // Rename: keep every consumer in sync — workspace list, this page's data,
+  // Rename: keep every consumer in sync - workspace list, this page's data,
   // dashboard tiles, and the persisted sidebar selection.
   const { mutate: renameWorkspace, isPending: renaming } = useMutation({
     mutationFn: (name: string) => api.patch(`/workspaces/${workspaceId}`, { name }).then((r) => r.data),
@@ -132,7 +132,7 @@ export default function WorkspaceDetail() {
     },
   })
 
-  // Delete: owner-only, destructive — clear the selection, drop caches, and
+  // Delete: owner-only, destructive - clear the selection, drop caches, and
   // land on the list so Layout auto-selects the next workspace.
   const { mutate: deleteWorkspace, isPending: deleting } = useMutation({
     mutationFn: () => api.delete(`/workspaces/${workspaceId}`),
@@ -163,7 +163,7 @@ export default function WorkspaceDetail() {
 
   /**
    * Add a member. The field accepts either a raw user UUID (advanced) or an
-   * email address, which is resolved via the API first — no guessing IDs.
+   * email address, which is resolved via the API first - no guessing IDs.
    */
   const handleAddMember = async () => {
     const value = newMemberUserId.trim()
@@ -283,9 +283,9 @@ export default function WorkspaceDetail() {
         </div>
       </div>
 
-      {/* Quick Stats — real counts from /workspaces/:id/stats. While the
+      {/* Quick Stats - real counts from /workspaces/:id/stats. While the
           stats load, an ellipsis (not a dash) marks the value as pending:
-          the old hardcoded "—" read as "no data" next to content that
+          the old hardcoded "-" read as "no data" next to content that
           actually exists. */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="card">
@@ -329,7 +329,7 @@ export default function WorkspaceDetail() {
         </div>
       </div>
 
-      {/* Members Section — members only; guests never manage members, and
+      {/* Members Section - members only; guests never manage members, and
           a signed-in viewer of the demo workspace has no membership, so
           the panel (and its Add button) stays hidden for them too. */}
       {myRole !== 'guest' && (
@@ -396,7 +396,7 @@ export default function WorkspaceDetail() {
       </div>
 
       )}
-      {/* Danger Zone — owner only */}
+      {/* Danger Zone - owner only */}
       {isOwner && (
         <div className="rounded-2xl border border-red-500/20 bg-red-500/[0.03] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="min-w-0">

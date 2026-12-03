@@ -1,5 +1,5 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# AgentOS Studio — Render Blueprint (render.yaml)
+# AgentOS Studio - Render Blueprint (render.yaml)
 # ─────────────────────────────────────────────────────────────────────────────
 # Single-service deployment: one URL hosts everything.
 #
@@ -18,12 +18,12 @@
 #      Render auto-detects the root Dockerfile and builds the same single-
 #      service image (frontend + backend in one container).
 #
-#   Then fill in the env vars marked `sync: false` (secrets) — the blueprint
+#   Then fill in the env vars marked `sync: false` (secrets) - the blueprint
 #   prompts for them during first deploy.
 #
 # Firebase is the ONLY data store: users, workspaces, agents and everything
 # else live in Cloud Firestore. The backend verifies Firebase ID tokens and
-# reads/writes Firestore directly — no SQL database is required.
+# reads/writes Firestore directly - no SQL database is required.
 # ─────────────────────────────────────────────────────────────────────────────
 
 services:
@@ -48,7 +48,7 @@ services:
       # relative base URL works and no CORS config is required.
       - key: VITE_API_URL
         value: /api/v1
-      # Firebase web config — enables Google Sign-In (frontend).
+      # Firebase web config - enables Google Sign-In (frontend).
       - key: VITE_FIREBASE_API_KEY
         sync: false
       - key: VITE_FIREBASE_AUTH_DOMAIN
@@ -61,7 +61,7 @@ services:
         sync: false
       - key: VITE_FIREBASE_APP_ID
         sync: false
-      # Backend Firestore credentials — see backend/.env.example.
+      # Backend Firestore credentials - see backend/.env.example.
       # Preferred (production-grade): paste the full service-account JSON
       # (Firebase Console → Project settings → Service accounts → Generate
       # new private key) into FIREBASE_SERVICE_ACCOUNT_JSON.

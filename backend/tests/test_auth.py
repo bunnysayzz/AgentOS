@@ -1,6 +1,6 @@
 """Integration tests for Firebase-first authentication.
 
-Tokens use the fake format ``firebase.<email>[:<name>]`` — the conftest
+Tokens use the fake format ``firebase.<email>[:<name>]`` - the conftest
 monkeypatches token verification, so no real Firebase is required.
 """
 
@@ -145,7 +145,7 @@ class TestUsers:
 
 class TestLegacyUserDocs:
     """Pre-Firestore-migration user docs held None/"None" where the API
-    expects real bools/strings — /users/me used to 500. These tests pin the
+    expects real bools/strings - /users/me used to 500. These tests pin the
     normalization that keeps those accounts healthy."""
 
     async def test_legacy_doc_with_none_bools_does_not_500(self, client: AsyncClient, db_session):

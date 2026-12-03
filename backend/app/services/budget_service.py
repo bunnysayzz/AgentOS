@@ -1,4 +1,4 @@
-"""Budget & cost alert service — workspace-level spending limits and alerts (Firestore)."""
+"""Budget & cost alert service - workspace-level spending limits and alerts (Firestore)."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -152,7 +152,7 @@ async def check_budget_and_notify(db: FirestoreDB, workspace_id: str) -> dict:
 
     Fires at most once per alert state (e.g. monthly_exceeded) until the
     state clears, so a dashboard page view or repeated checks don't spam the
-    webhook. Email delivery (``alert_emails``) is not implemented — the app
+    webhook. Email delivery (``alert_emails``) is not implemented - the app
     has no SMTP transport; webhook delivery covers machine notifications.
     """
     result = check_budget(db, workspace_id)
@@ -172,7 +172,7 @@ async def check_budget_and_notify(db: FirestoreDB, workspace_id: str) -> dict:
     if state == last_notified:
         return result
     if state == "ok":
-        # Healthy again — clear the notified marker so the next breach re-alerts.
+        # Healthy again - clear the notified marker so the next breach re-alerts.
         if last_notified and last_notified != "ok":
             budget[LAST_NOTIFIED_KEY] = "ok"
             settings["budget"] = budget

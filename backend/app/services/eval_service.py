@@ -1,4 +1,4 @@
-"""Evaluation framework service — LLM judges, regression detection, eval runs."""
+"""Evaluation framework service - LLM judges, regression detection, eval runs."""
 
 import difflib
 import json

@@ -11,7 +11,7 @@ import { toast } from '@/components/Toast'
  * Every setting shows its source badge (env / file / saved / default) and
  * its locked state: env- or file-locked fields are read-only and say so.
  * Changes apply immediately, no restart, no file edit (LibreChat /
- * Open WebUI pattern). Secrets never appear here — keys live in env only.
+ * Open WebUI pattern). Secrets never appear here - keys live in env only.
  * Full sections (Auth & SSO, Providers/BYOK, Storage, Retention, Branding,
  * per-workspace overrides) land in a follow-up PR.
  */
@@ -119,7 +119,7 @@ export default function AdminSettings() {
             {info.locked && <span className="text-[10px] px-2 py-0.5 rounded-full border bg-red-500/10 text-red-400 border-red-500/30">env/file locked</span>}
           </p>
           <p className="text-xs text-surface-500 mt-0.5">{meta.desc}</p>
-          {info.locked && <p className="text-[11px] text-red-400/80 mt-0.5">Locked by an env var or the config file — unset it there first.</p>}
+          {info.locked && <p className="text-[11px] text-red-400/80 mt-0.5">Locked by an env var or the config file - unset it there first.</p>}
         </div>
         {meta.kind === 'bool' ? (
           <button
@@ -182,7 +182,7 @@ export default function AdminSettings() {
           {save.isPending ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <CheckIcon size={15} />}
           Save settings
         </button>
-        {dirty && <span className="text-xs text-surface-500">Unsaved changes — apply immediately, no restart.</span>}
+        {dirty && <span className="text-xs text-surface-500">Unsaved changes - apply immediately, no restart.</span>}
       </div>
 
       {data?.audit && data.audit.length > 0 && (

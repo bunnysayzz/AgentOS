@@ -71,7 +71,7 @@ describe('WorkspaceSelector', () => {
 
   it('closes the dropdown on Escape', async () => {
     // Regression: the dropdown had no key handler, so once open it only
-    // closed by picking a workspace — Escape did nothing.
+    // closed by picking a workspace - Escape did nothing.
     ;(api.get as any).mockResolvedValue({
       data: [
         { id: 'ws-1', name: 'Alpha' },
@@ -88,7 +88,7 @@ describe('WorkspaceSelector', () => {
   })
 
   it('lists the read-only demo workspace alongside the user workspaces', async () => {
-    // Regression: the demo workspace was unreachable once signed in —
+    // Regression: the demo workspace was unreachable once signed in -
     // the membership list never contained it, so neither switcher
     // showed it. The demo summary is seeded straight into the cache:
     // the shared query client keeps ['demo-workspace'] from earlier

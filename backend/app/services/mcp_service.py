@@ -51,7 +51,7 @@ MCP_MARKETPLACE: list[dict] = [
     {
         "id": "brave-search",
         "name": "Brave Search",
-        "description": "Web search with the Brave Search API — fresh, ranked results for research agents.",
+        "description": "Web search with the Brave Search API - fresh, ranked results for research agents.",
         "command": "npx",
         "args": ["-y", "@modelcontextprotocol/server-brave-search"],
         "env_vars": ["BRAVE_API_KEY"],
@@ -111,7 +111,7 @@ MCP_MARKETPLACE: list[dict] = [
     {
         "id": "sequential-thinking",
         "name": "Sequential Thinking",
-        "description": "Structured step-by-step reasoning for complex problems — better than one-shot answers.",
+        "description": "Structured step-by-step reasoning for complex problems - better than one-shot answers.",
         "command": "npx",
         "args": ["-y", "@modelcontextprotocol/server-sequential-thinking"],
         "env_vars": [],
@@ -192,7 +192,7 @@ def _friendly_http_error(
 ) -> str:
     """Map a provider HTTP error to a clear, user-safe message.
 
-    Never includes the raw body, the request URL, or the API key — only the
+    Never includes the raw body, the request URL, or the API key - only the
     provider name, the status code, and (for model problems) the model.
     """
     low = (body_text or "").lower()
@@ -419,7 +419,7 @@ def _clean_messages(messages: list[dict]) -> list[dict]:
             cleaned.append(m)
             continue
         # Drop None and empty-string values (OpenAI tool-calling assistant
-        # messages carry ``content: null`` — an empty string can 400 on some
+        # messages carry ``content: null`` - an empty string can 400 on some
         # providers like Groq).
         cleaned.append({k: v for k, v in m.items() if v is not None and v != ""})
     return cleaned
@@ -674,7 +674,7 @@ async def _enforce_hard_limit(db: FirestoreDB, workspace_id: str | None) -> None
     result = budget_service.check_budget(db, str(workspace_id))
     if result.get("blocked"):
         raise MCPError(
-            "Workspace budget exceeded — calls are blocked by the hard spending limit. "
+            "Workspace budget exceeded - calls are blocked by the hard spending limit. "
             "Raise the limit or disable the hard limit in the Budget page.",
             status_code=402,
         )
@@ -853,7 +853,7 @@ async def route_chat_completion(
                 continue
             break
 
-    # All providers failed — return simulated response with error info
+    # All providers failed - return simulated response with error info
     last_user_msg = ""
     for msg in reversed(request.messages):
         if msg.role == "user":
@@ -1348,7 +1348,7 @@ def _cost_rows(db: FirestoreDB, workspace_id: str | None, days: int) -> list[dic
     """LLM calls within the last N days, date-filtered in Firestore.
 
     Previously this downloaded the ENTIRE llm_calls collection and filtered
-    in Python — an O(n) scan that grows forever. ``query_since`` pushes the
+    in Python - an O(n) scan that grows forever. ``query_since`` pushes the
     ``created_at >= cutoff`` range down to Firestore (composite index declared
     in firestore.indexes.json), so only in-window rows ever leave the DB.
     """

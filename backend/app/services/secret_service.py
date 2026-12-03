@@ -1,4 +1,4 @@
-"""Secrets Manager service — encrypted storage, CRUD (Firestore-backed)."""
+"""Secrets Manager service - encrypted storage, CRUD (Firestore-backed)."""
 
 import base64
 

@@ -42,7 +42,7 @@ function mockProfile() {
   })
 }
 
-describe('Profile — Danger Zone', () => {
+describe('Profile - Danger Zone', () => {
   beforeEach(() => {
     localStorage.clear()
     useAuthStore.setState({
@@ -64,7 +64,7 @@ describe('Profile — Danger Zone', () => {
   })
 
   it('downloads the JSON export when Export data is clicked', async () => {
-    // jsdom has no URL.createObjectURL — stub it.
+    // jsdom has no URL.createObjectURL - stub it.
     const createSpy = vi.fn(() => 'blob:fake-url')
     const revokeSpy = vi.fn()
     vi.stubGlobal('URL', { ...URL, createObjectURL: createSpy, revokeObjectURL: revokeSpy })

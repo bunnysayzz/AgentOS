@@ -29,7 +29,7 @@ async def get_dashboard_stats(
 ) -> dict:
     """Compute the full dashboard payload in one call.
 
-    Guests (``user is None``) get zeroed stats — the page renders its
+    Guests (``user is None``) get zeroed stats - the page renders its
     guest/onboarding state without touching any collections. The synthetic
     guest role (``is_guest``) gets the public demo workspace's stats, so a
     guest dashboard shows real demo numbers instead of a landing hero.
@@ -68,7 +68,7 @@ async def get_dashboard_stats(
 
     model_count = len(await mcp_service.get_available_models(db))
 
-    # LLM call usage over the window (date-bounded scan — never the full
+    # LLM call usage over the window (date-bounded scan - never the full
     # collection). Fall back to recent calls when the collection is small.
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     calls = db.query_since(mcp_service.LLM_CALLS, None, None, cutoff)
@@ -120,7 +120,7 @@ async def get_workspace_resource_counts(db: FirestoreDB, ws_id: str) -> dict:
     """Resource counts for one workspace, matching what the list pages show.
 
     Tool count uses :func:`tool_service.count_workspace_tools` (workspace
-    tools + public tools), not a raw workspace_id count — the Tools page
+    tools + public tools), not a raw workspace_id count - the Tools page
     lists both, so a raw count disagrees with it on screen.
     """
     from app.services import agent_service, artifact_service, prompt_service, tool_service, workflow_service

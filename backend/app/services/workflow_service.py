@@ -65,7 +65,7 @@ def validate_dag(dag: dict | None) -> list[str]:
             errors.append(f"Edge {i}: target '{target}' not found in nodes")
 
     if node_ids and _has_cycle(nodes, edges):
-        errors.append("DAG contains a cycle — workflows must be acyclic")
+        errors.append("DAG contains a cycle - workflows must be acyclic")
 
     if edges:
         connected = set()
@@ -194,7 +194,7 @@ def _gen_webhook_token() -> str:
 async def get_or_create_webhook_token(db: FirestoreDB, workflow: dict) -> str:
     """Return the workflow's webhook token, generating + persisting one if absent.
 
-    The token is stored BOTH at the top level (``webhook_token`` — enables an
+    The token is stored BOTH at the top level (``webhook_token`` - enables an
     indexed Firestore lookup) and inside ``trigger_config`` for display.
     """
     token = workflow.get("webhook_token")
@@ -210,7 +210,7 @@ async def get_or_create_webhook_token(db: FirestoreDB, workflow: dict) -> str:
 
 async def find_workflow_by_webhook_token(db: FirestoreDB, token: str) -> dict | None:
     """Find an active workflow whose webhook token matches (used by the
-    unauthenticated inbound webhook route — the token IS the secret).
+    unauthenticated inbound webhook route - the token IS the secret).
 
     Uses an indexed top-level query; falls back to a scan for legacy rows that
     only carry the token inside ``trigger_config``.
@@ -363,7 +363,7 @@ async def approve_execution(db: FirestoreDB, execution: dict) -> dict:
         raise WorkflowError(f"Cannot approve execution in '{execution.get('status')}' status")
     wf = await get_workflow_by_id(db, execution["workflow_id"])
     if wf and wf.get("status") != WorkflowStatus.ACTIVE.value:
-        raise WorkflowError(f"Cannot approve — workflow is '{wf.get('status')}', must be 'active'")
+        raise WorkflowError(f"Cannot approve - workflow is '{wf.get('status')}', must be 'active'")
     execution["status"] = WorkflowExecutionStatus.RUNNING.value
     db.set(WORKFLOW_EXECUTIONS, execution["id"], execution)
     return execution

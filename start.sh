@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -e
 
-# ─── AgentOS Studio — Start Script ─────────────────────────────────────────
+# ─── AgentOS Studio - Start Script ─────────────────────────────────────────
 # Kills existing processes, starts backend + frontend, opens browser.
 # Press Ctrl+C to stop both servers.
 # ────────────────────────────────────────────────────────────────────────────
@@ -87,9 +87,9 @@ fi
 find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 find . -name '*.pyc' -delete 2>/dev/null || true
 
-# No database migrations needed — all data lives in Cloud Firestore.
+# No database migrations needed - all data lives in Cloud Firestore.
 
-# Start backend — loopback by default in local mode (no login there),
+# Start backend - loopback by default in local mode (no login there),
 # 0.0.0.0 otherwise. AGENTOS_HOST overrides; the app itself refuses a
 # public unauthenticated local-mode bind at startup.
 HOST="${AGENTOS_HOST:-}"

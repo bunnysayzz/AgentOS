@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import ForgotPassword from './ForgotPassword'
 // The central stub in src/test/setup.ts mocks '@/services/firebase' with a
-// vi.fn for sendPasswordResetEmailWrapper — import and stub per-test.
+// vi.fn for sendPasswordResetEmailWrapper - import and stub per-test.
 import { sendPasswordResetEmailWrapper } from '@/services/firebase'
 
 function renderForgot() {
@@ -48,7 +48,7 @@ describe('ForgotPassword', () => {
     await user.type(await screen.findByPlaceholderText('you@example.com'), 'ghost@example.com')
     await user.click(screen.getByRole('button', { name: /send reset link/i }))
 
-    // Same success screen as a real account — no "account not found" leak.
+    // Same success screen as a real account - no "account not found" leak.
     expect(await screen.findByRole('heading', { name: /check your inbox/i })).toBeInTheDocument()
     expect(screen.queryByText(/not found/i)).not.toBeInTheDocument()
   })

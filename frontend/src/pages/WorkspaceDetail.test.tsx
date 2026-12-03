@@ -49,7 +49,7 @@ function mockBackend(overrides: { role?: string | null; members?: any[] } = {}) 
   })
 }
 
-describe('WorkspaceDetail — members', () => {
+describe('WorkspaceDetail - members', () => {
   beforeEach(() => {
     queryClient.clear()
     vi.clearAllMocks()
@@ -72,7 +72,7 @@ describe('WorkspaceDetail — members', () => {
     renderDetail()
 
     // The chip must show "Owner", not the old hardcoded "member".
-    // (Scoped to span.chip — the role <option> also reads "Owner".)
+    // (Scoped to span.chip - the role <option> also reads "Owner".)
     expect(await screen.findByText('Owner', { selector: 'span.chip' })).toBeInTheDocument()
 
     // Owner's role selector is disabled and shows Owner; member's is editable.
@@ -115,7 +115,7 @@ describe('WorkspaceDetail — members', () => {
     await user.click(await screen.findByRole('button', { name: /^add$/i }))
     const modal = await screen.findByTestId('add-member-modal')
 
-    // user.type would interpret {…} as key syntax — set the value directly.
+    // user.type would interpret {…} as key syntax - set the value directly.
     fireEvent.change(within(modal).getByPlaceholderText('team@example.com'), {
       target: { value: '{ed0dffdf-bf32-4655-bf95-7caacb9b6383}' },
     })
@@ -154,7 +154,7 @@ describe('WorkspaceDetail — members', () => {
   })
 })
 
-describe('WorkspaceDetail — rename & delete sync', () => {
+describe('WorkspaceDetail - rename & delete sync', () => {
   beforeEach(() => {
     queryClient.clear()
     vi.clearAllMocks()
@@ -231,7 +231,7 @@ describe('WorkspaceDetail — rename & delete sync', () => {
   })
 })
 
-describe('WorkspaceDetail — overview stats', () => {
+describe('WorkspaceDetail - overview stats', () => {
   beforeEach(() => {
     queryClient.clear()
     vi.clearAllMocks()
@@ -254,8 +254,8 @@ describe('WorkspaceDetail — overview stats', () => {
   })
 
   it('shows real counts from the stats endpoint, not dashes', async () => {
-    // Regression: the cards hardcoded "—" for agents/workflows/secrets
-    // and showed 0 members for guests — next to content that exists.
+    // Regression: the cards hardcoded "-" for agents/workflows/secrets
+    // and showed 0 members for guests - next to content that exists.
     renderDetail()
 
     await waitFor(() => {

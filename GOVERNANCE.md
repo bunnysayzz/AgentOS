@@ -2,7 +2,7 @@
 
 AgentOS Studio is a small, community-driven open source project. This document
 describes how decisions get made so contributors know what to expect. It is a
-living document — open an issue or pull request if you think a process should
+living document - open an issue or pull request if you think a process should
 change.
 
 ## Maintainers
@@ -24,13 +24,13 @@ Maintainers are responsible for:
 Decisions are made by consensus among maintainers, with the project owner
 holding final say. In practice, for a project this size:
 
-- **Small, unambiguous fixes and polish** — merged after review and green CI.
-- **New features** — discussed first as an issue so the design is agreed before
+- **Small, unambiguous fixes and polish** - merged after review and green CI.
+- **New features** - discussed first as an issue so the design is agreed before
   code lands. Big features should include a short proposal: the problem, the
   approach, and what changes.
-- **API or data-model changes** — treated like features but with extra care.
+- **API or data-model changes** - treated like features but with extra care.
   Breaking changes require a migration note and a version bump.
-- **License, governance, or scope changes** — surfaced to the whole community
+- **License, governance, or scope changes** - surfaced to the whole community
   through an issue and given time for discussion before a decision.
 
 If you disagree with a decision, say so respectfully on the issue or PR. Good
@@ -40,9 +40,9 @@ arguments with evidence change outcomes.
 
 Releases follow [Semantic Versioning](https://semver.org/):
 
-- **Patch** — bug fixes and small polish
-- **Minor** — backward-compatible features
-- **Major** — breaking changes
+- **Patch** - bug fixes and small polish
+- **Minor** - backward-compatible features
+- **Major** - breaking changes
 
 Release notes summarize user-facing changes. Security fixes are backported only
 to the latest major version, per [SECURITY.md](SECURITY.md).

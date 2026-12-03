@@ -43,7 +43,7 @@ so every row validates as `ToolResponse` / `PromptResponse`.
 ### Guest demo workspace
 
 The guest-facing demo is one canonical public workspace (`is_demo: true`,
-owner `demo-owner`), seeded from the same seed as above — see
+owner `demo-owner`), seeded from the same seed as above - see
 [docs/GUEST_MODE.md](GUEST_MODE.md). First guest visit auto-seeds it
 server-side (`GET /demo/workspace`); it resets hourly and via
 `POST /demo/reset` (superuser only). Guests read it through the real

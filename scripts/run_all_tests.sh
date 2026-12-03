@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# run_all_tests.sh — run the ENTIRE AgentOS Studio test pipeline:
+# run_all_tests.sh - run the ENTIRE AgentOS Studio test pipeline:
 #   1. Backend  : pytest (unit + API + service tests)
 #   2. Frontend : tsc typecheck, eslint, vitest (unit/component)
 #   3. E2E      : Playwright smoke tests (boots real backend + frontend)
@@ -23,16 +23,16 @@ run() {
   echo "  $name"
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
   if "$@" > /tmp/agentos-test-suite.log 2>&1; then
-    echo "  ✅ $name — PASSED"
+    echo "  ✅ $name - PASSED"
     PASS=$((PASS + 1))
   else
-    echo "  ❌ $name — FAILED"
+    echo "  ❌ $name - FAILED"
     tail -40 /tmp/agentos-test-suite.log
     FAIL=$((FAIL + 1))
   fi
 }
 
-echo "AgentOS Studio — Full test pipeline"
+echo "AgentOS Studio - Full test pipeline"
 echo "===================================="
 
 # ── Backend ─────────────────────────────────────────────────────────────

@@ -71,7 +71,7 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
     queryFn: () => api.get('/workspaces/').then((r) => r.data),
   })
   // The public demo workspace is not a membership, so GET /workspaces
-  // never lists it — merge it in here so signed-in users can switch to
+  // never lists it - merge it in here so signed-in users can switch to
   // it from the sidebar, read-only as designed.
   const { data: demoWorkspace } = useDemoWorkspace()
   const list: { id: string; name: string; is_demo?: boolean }[] = Array.isArray(workspaces) ? workspaces : []
@@ -80,7 +80,7 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
   }
 
   // Escape closes the dropdown: same missing key handler as the top-bar
-  // switcher — once open it only closed by picking a workspace.
+  // switcher - once open it only closed by picking a workspace.
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
@@ -299,7 +299,7 @@ export default function Sidebar() {
           {/* Local mode: the local user is always signed in, so the guest
               "Sign in to save your work" card and the Sign in / Create
               account buttons never render. There is also nothing to sign
-              out of, so the Sign out button is hidden too — Settings stays. */}
+              out of, so the Sign out button is hidden too - Settings stays. */}
           {isAuthenticated || isLocalMode() ? (
             <>
               <button
@@ -314,7 +314,7 @@ export default function Sidebar() {
                 {!collapsed && <span>Settings</span>}
               </button>
 
-              {/* Admin Settings — superusers only (deployment posture). */}
+              {/* Admin Settings - superusers only (deployment posture). */}
               {isSuperuser && (
                 <button
                   onClick={() => navigate('/admin/settings')}

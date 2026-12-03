@@ -1,4 +1,4 @@
-"""Admin + first-run setup API — deployment configuration.
+"""Admin + first-run setup API - deployment configuration.
 
 The operator picks the deployment posture in env vars, the YAML config
 file, or here (Admin UI / first-run setup). This router exposes:
@@ -142,7 +142,7 @@ async def run_setup(
 
     Only while setup is incomplete, and only with the setup token (from
     the startup logs, or AGENTOS_SETUP_TOKEN / AGENTOS_INIT_PASSWORD).
-    After setup this answers 403 — setup is a once-per-install step;
+    After setup this answers 403 - setup is a once-per-install step;
     later changes go through the Admin UI. In local mode there is no
     setup (no login at all).
     """
@@ -309,7 +309,7 @@ async def export_settings(
     """Superuser: the effective config, secrets redacted.
 
     Deployment settings never hold secrets by construction (keys live in
-    env only), so this dump is safe to paste into a bug report — it shows
+    env only), so this dump is safe to paste into a bug report - it shows
     values + sources, which is what debugs "my env change did nothing".
     """
     resolved = deployment.get_effective_settings(db)

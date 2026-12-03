@@ -1,5 +1,5 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# AgentOS Studio — Single-service image
+# AgentOS Studio - Single-service image
 # ─────────────────────────────────────────────────────────────────────────────
 # One container hosts BOTH the React app and the FastAPI backend, so a single
 # URL serves everything:
@@ -10,7 +10,7 @@
 #   /health      → health check
 #
 # Used by:
-#   • Render "Web Service" deploys — Render auto-detects this root Dockerfile
+#   • Render "Web Service" deploys - Render auto-detects this root Dockerfile
 #   • Render Blueprint deploys when configured with `env: docker`
 #   • Local:  docker build -t agentos . && docker run -p 8000:8000 agentos
 #
@@ -30,7 +30,7 @@ WORKDIR /app/frontend
 ARG VITE_API_URL=/api/v1
 ENV VITE_API_URL=$VITE_API_URL
 
-# Optional Firebase web config — enables Google Sign-In. Vite inlines these
+# Optional Firebase web config - enables Google Sign-In. Vite inlines these
 # at build time, so pass them as build args when needed (defaults are empty,
 # which the app handles gracefully):
 #   docker build \
@@ -92,5 +92,5 @@ RUN chmod +x entrypoint.sh
 EXPOSE 8000
 
 # Starts uvicorn (see backend/entrypoint.sh). Data lives in Cloud Firestore
-# — no SQL database, no migrations.
+# - no SQL database, no migrations.
 ENTRYPOINT ["./entrypoint.sh"]

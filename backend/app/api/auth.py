@@ -3,10 +3,10 @@
 Email/password signup and sign-in happen client-side via Firebase Auth.
 This router exposes:
 
-- ``POST /auth/firebase`` — exchange a Firebase ID token for the user profile
+- ``POST /auth/firebase`` - exchange a Firebase ID token for the user profile
   (auto-creates the Firestore user on first sign-in).
-- ``GET /auth/me`` — current user profile.
-- ``POST /auth/logout`` — no-op (client clears its own session).
+- ``GET /auth/me`` - current user profile.
+- ``POST /auth/logout`` - no-op (client clears its own session).
 """
 
 from fastapi import APIRouter, Depends, HTTPException, status

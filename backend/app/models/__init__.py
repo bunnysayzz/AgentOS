@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models (legacy — unused at runtime).
+"""SQLAlchemy ORM models (legacy - unused at runtime).
 
 All data lives in Cloud Firestore; these models exist only to keep the
 schema enum types (re-exported by ``app.schemas``) importable.

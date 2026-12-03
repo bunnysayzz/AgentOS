@@ -3,7 +3,7 @@
 Google sign-in is delivered through sign-in helper code hosted on the
 Firebase auth domain (``<project>.firebaseapp.com/__/auth/*``). When the app
 is hosted on a DIFFERENT origin (Render, Vercel, your own server), that
-helper is cross-origin — and browsers that block third-party storage access
+helper is cross-origin - and browsers that block third-party storage access
 (Safari 16.1+, Chrome 115+, Firefox 109+) then break sign-in: the popup
 handshake fails with ``auth/internal-error`` and the redirect return trip
 silently never completes, stranding users on the login page.
@@ -14,7 +14,7 @@ reverse-proxy ``/__/auth`` on the APP origin to ``<project>.firebaseapp.com``.
 The browser then sees the helper as SAME-origin: no cross-site storage
 access, no ITP partitioning, sign-in works everywhere.
 
-Must be a transparent proxy (NOT a 302 redirect) — the sign-in helper needs
+Must be a transparent proxy (NOT a 302 redirect) - the sign-in helper needs
 to read/write storage on the app origin for the flow to complete.
 """
 
@@ -110,7 +110,7 @@ async def _proxy(request: Request) -> Response:
             response_headers[k] = v
 
     # The proxied helper responses must NOT inherit the app's frame-blocking
-    # headers — the auth iframe has to be frameable by the app page. The
+    # headers - the auth iframe has to be frameable by the app page. The
     # security-headers middleware already skips /__/ paths (see
     # security_headers.py), so just don't re-add anything here.
     return Response(

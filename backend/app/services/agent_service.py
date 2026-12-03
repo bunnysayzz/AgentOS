@@ -81,7 +81,7 @@ async def create_agent(db: FirestoreDB, workspace_id: str, agent_in: AgentCreate
         "tool_ids": agent_in.tool_ids,
         "status": AgentStatus.DRAFT.value,
         "version": 1,
-        # Gallery fields — nothing starts published.
+        # Gallery fields - nothing starts published.
         "published": False,
         "published_at": None,
         "cloned_from": None,
@@ -142,7 +142,7 @@ async def delete_agent(db: FirestoreDB, agent: dict) -> None:
 async def set_published(db: FirestoreDB, agent: dict, published: bool) -> dict:
     """Publish or unpublish an agent in the public community gallery.
 
-    Only ACTIVE agents can be published — a draft/paused agent has no place
+    Only ACTIVE agents can be published - a draft/paused agent has no place
     in a public gallery.
     """
     if published and agent.get("status") != AgentStatus.ACTIVE.value:
@@ -198,7 +198,7 @@ async def clone_agent(db: FirestoreDB, source: dict, target_workspace_id: str) -
     """Clone a published agent into another workspace.
 
     Safety: secrets are workspace-scoped and encrypted, and tool bindings are
-    workspace-scoped — neither is copied. The clone starts as a DRAFT so the
+    workspace-scoped - neither is copied. The clone starts as a DRAFT so the
     user reviews and activates it before it can run.
     """
     config = dict(source.get("config") or {})

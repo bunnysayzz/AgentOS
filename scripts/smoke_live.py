@@ -51,7 +51,7 @@ def main() -> int:
         or settings.FIREBASE_PRIVATE_KEY
         or settings.FIREBASE_ACCESS_TOKEN
     ):
-        print("SKIP: no Firebase credentials in backend/.env — nothing to smoke test.")
+        print("SKIP: no Firebase credentials in backend/.env - nothing to smoke test.")
         return 2
 
     client = TestClient(app_factory())

@@ -52,7 +52,7 @@ export default function Register() {
    * user was headed, or the dashboard.
    */
   const finishAuth = async (idToken: string, user: FirebaseUser, dest = '/dashboard') => {
-    // Navigate immediately — never block the spinner on a backend round trip
+    // Navigate immediately - never block the spinner on a backend round trip
     // (the free Render instance cold-starts slowly). The Firestore user is
     // auto-created by the backend on the first authenticated call; the
     // authoritative profile is applied in the background when it responds.
@@ -68,7 +68,7 @@ export default function Register() {
         })
       }
     } catch {
-      // Optimistic profile stays — backend calls still authenticate via token.
+      // Optimistic profile stays - backend calls still authenticate via token.
     }
   }
 
@@ -97,7 +97,7 @@ export default function Register() {
     setGoogleLoading(true)
     // Last-resort guard: if the popup/redirect flow hangs (Safari storage
     // blocked, in-app browser, slow cold start), never leave the user stuck
-    // on the full-screen spinner — restore the form so they can retry or
+    // on the full-screen spinner - restore the form so they can retry or
     // use email. Cleared once the flow resolves one way or the other.
     let settled = false
     const hangGuard = setTimeout(() => {
@@ -120,7 +120,7 @@ export default function Register() {
       // The redirect was initiated, but the browser can silently swallow the
       // navigation (popup blockers, Safari ITP, in-app browsers). If we're
       // still mounted after a moment, the user never left: restore the form
-      // and let them retry — late redirect results are still consumed by
+      // and let them retry - late redirect results are still consumed by
       // checkGoogleRedirect on a subsequent mount.
       setTimeout(() => {
         setGoogleLoading(false)
@@ -129,12 +129,12 @@ export default function Register() {
     } catch (err: any) {
       settled = true
       clearTimeout(hangGuard)
-      // User closing the popup is not an error — just show the form again.
+      // User closing the popup is not an error - just show the form again.
       if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/user-cancelled') {
         setGoogleLoading(false)
         return
       }
-      // Benign SDK storage error fired while the tab is hidden — loginWithGoogle
+      // Benign SDK storage error fired while the tab is hidden - loginWithGoogle
       // already fell back to redirect for it; don't show a scary banner.
       if (!err?.code && typeof err?.message === 'string' && /Database is (closing|hidden)|database connection is closing/i.test(err.message)) {
         setGoogleLoading(false)
@@ -144,7 +144,7 @@ export default function Register() {
       // popup↔iframe handshake broke). loginWithGoogle handles it via the
       // redirect flow, but if one escapes (e.g. the redirect itself failed
       // mid-flight) never show the raw "Firebase: Error (auth/internal-error)."
-      // text — give a clear, actionable message instead.
+      // text - give a clear, actionable message instead.
       if (err?.code === 'auth/internal-error') {
         setGoogleLoading(false)
         setError('Google sign-in hit a temporary browser issue. Please try again, or register with email below.')
@@ -163,7 +163,7 @@ export default function Register() {
       // Create the account in Firebase Auth (email verification is sent).
       const { user, idToken } = await signupWithFirebaseEmail(form.email, form.password)
       // Backend auto-creates the Firestore user from the verified token.
-      // Redirect to the verification screen — the session is live, the
+      // Redirect to the verification screen - the session is live, the
       // account just isn't verified yet.
       await finishAuth(idToken, user, '/verify-email')
     } catch (err: any) {

@@ -1,4 +1,4 @@
-"""Startup-resilience tests — the Render deploy-timeout failure mode.
+"""Startup-resilience tests - the Render deploy-timeout failure mode.
 
 These cover the exact bug that made deploys time out: a dead/expired Firebase
 credential (``invalid_grant: Token has been expired or revoked``) made the
@@ -15,7 +15,7 @@ Guarantees under test:
 1. /health responds 200 even when Firestore is completely unavailable.
 2. A hung startup warmup is bounded by STARTUP_WARMUP_TIMEOUT_SECONDS and does
    NOT block the server from binding its port.
-3. Startup warmup errors are swallowed — boot always completes.
+3. Startup warmup errors are swallowed - boot always completes.
 """
 
 import asyncio
@@ -78,7 +78,7 @@ def test_health_ok_when_firestore_raises_on_seed(monkeypatch, live_client):
 
 def test_hung_warmup_does_not_block_startup(monkeypatch, capsys):
     """A startup warmup that hangs (gRPC retry storm) is abandoned after the
-    timeout — the server must still come up quickly and serve /health."""
+    timeout - the server must still come up quickly and serve /health."""
 
     def hang_forever():
         time.sleep(5)  # simulates the 14-minute gRPC retry storm
@@ -93,7 +93,7 @@ def test_hung_warmup_does_not_block_startup(monkeypatch, capsys):
         resp = client.get("/health")
         elapsed = time.monotonic() - start
         assert resp.status_code == 200
-        # Bounded by the 0.2s warmup timeout — nowhere near the 5s hang.
+        # Bounded by the 0.2s warmup timeout - nowhere near the 5s hang.
         assert elapsed < 3, f"startup blocked by hung warmup: {elapsed:.2f}s"
 
 
@@ -113,7 +113,7 @@ def test_warmup_error_is_swallowed(monkeypatch, live_client):
 
 
 async def test_warmup_task_created_non_blocking(monkeypatch):
-    """_spawn_bounded_warmup returns immediately (create_task) — it never
+    """_spawn_bounded_warmup returns immediately (create_task) - it never
     blocks the caller, which is what guarantees the port can bind."""
     monkeypatch.setattr(settings, "STARTUP_WARMUP_TIMEOUT_SECONDS", 0.2)
 

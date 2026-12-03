@@ -18,7 +18,7 @@ export default function VerifyEmail() {
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   // Resolve the initial state, then poll Firebase until the link is clicked
-  // (the click lands the user back in any tab — we detect it within seconds,
+  // (the click lands the user back in any tab - we detect it within seconds,
   // no manual refresh needed). All timers are tracked and cleared on unmount.
   useEffect(() => {
     let successTimer: ReturnType<typeof setTimeout> | null = null
@@ -37,7 +37,7 @@ export default function VerifyEmail() {
     const startPolling = () => {
       pollRef.current = setInterval(async () => {
         // Don't hammer Firebase Auth from hidden tabs (background + other
-        // open tabs) — the user can only click the link while looking at it.
+        // open tabs) - the user can only click the link while looking at it.
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
         try {
           const u = await reloadFirebaseUser()
@@ -48,7 +48,7 @@ export default function VerifyEmail() {
             successTimer = setTimeout(() => navigate('/dashboard', { replace: true }), SUCCESS_PAUSE_MS)
           }
         } catch {
-          // Transient (offline, hidden tab) — keep polling on the next tick.
+          // Transient (offline, hidden tab) - keep polling on the next tick.
         }
       }, POLL_INTERVAL_MS)
     }
@@ -74,12 +74,12 @@ export default function VerifyEmail() {
       resolveSession()
     } else {
       // On a direct page load the persisted session can restore asynchronously
-      // — wait a short grace period before bouncing the user to /login.
+      // - wait a short grace period before bouncing the user to /login.
       successTimer = setTimeout(resolveSession, 600)
     }
 
     return clearTimers
-    // Run once on mount only — the redirect decision + poll loop live in the
+    // Run once on mount only - the redirect decision + poll loop live in the
     // closure; re-running on identity changes would restart the poll timer.
   }, [])
 

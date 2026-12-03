@@ -25,7 +25,7 @@ function renderList() {
   )
 }
 
-describe('Workspaces — role chip', () => {
+describe('Workspaces - role chip', () => {
   beforeEach(() => {
     // These tests simulate a signed-in user (the list/create flow is
     // auth-only); guests see the single demo-workspace card instead.
@@ -59,7 +59,7 @@ describe('Workspaces — role chip', () => {
   })
 
   it('shows the read-only demo workspace card for a signed-in user', async () => {
-    // Regression: the demo workspace was unreachable once signed in —
+    // Regression: the demo workspace was unreachable once signed in -
     // the membership list never contained it and the only entry point
     // (the empty-state button) vanished once the user had a workspace.
     ;(api.get as any).mockImplementation((url: string) => {
@@ -104,8 +104,8 @@ describe('Workspaces — role chip', () => {
   })
 
   it('shows a retry row when the demo fetch fails, and stays quiet when demo mode is off', async () => {
-    // Regression: a failed demo fetch used to fail silent — no card, no
-    // error, no way to retry — on every surface that reads the demo query.
+    // Regression: a failed demo fetch used to fail silent - no card, no
+    // error, no way to retry - on every surface that reads the demo query.
     const user = userEvent.setup()
     const demoCalls = () =>
       (api.get as any).mock.calls.filter((c: unknown[]) => c[0] === '/demo/workspace').length
@@ -177,7 +177,7 @@ describe('Workspaces — role chip', () => {
   })
 })
 
-describe('Workspaces — demo seed failure', () => {
+describe('Workspaces - demo seed failure', () => {
   beforeEach(() => {
     queryClient.clear()
     vi.clearAllMocks()

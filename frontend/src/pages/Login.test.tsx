@@ -90,7 +90,7 @@ describe('Login', () => {
 
   it('treats the benign hidden-tab storage error like a cancelled popup', async () => {
     // The Firebase SDK throws "Database is closing/hidden" (no error code)
-    // when a background IndexedDB write races with the tab being hidden —
+    // when a background IndexedDB write races with the tab being hidden -
     // e.g. a sign-in popup stealing focus on desktop. It must never surface
     // as a scary error banner; the form simply shows again.
     ;(loginWithGoogle as any).mockRejectedValueOnce(new Error('Database is closing/hidden'))
@@ -124,7 +124,7 @@ describe('Login', () => {
   it('shows a friendly message instead of the raw SDK text for auth/internal-error', async () => {
     // Safari fullscreen can surface the SDK's generic popup-plumbing error.
     // The raw "Firebase: Error (auth/internal-error)." text must never be
-    // shown to users — a clear, actionable message takes its place.
+    // shown to users - a clear, actionable message takes its place.
     ;(loginWithGoogle as any).mockRejectedValueOnce({
       code: 'auth/internal-error',
       message: 'Firebase: Error (auth/internal-error).',
@@ -161,7 +161,7 @@ describe('Login', () => {
     await user.type(screen.getByPlaceholderText('••••••••'), 'password123')
     await user.click(screen.getByRole('button', { name: /sign in$/i }))
 
-    // Back to Settings — not the generic dashboard.
+    // Back to Settings - not the generic dashboard.
     expect(await screen.findByText('profile-marker')).toBeInTheDocument()
   })
 

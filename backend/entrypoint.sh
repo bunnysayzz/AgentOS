@@ -6,7 +6,7 @@ set -e
 echo "→ Starting AgentOS Studio API server..."
 
 # Bind host: AGENTOS_HOST wins; otherwise 127.0.0.1 in local mode and
-# 0.0.0.0 elsewhere (Heroku/Render need 0.0.0.0 — $PORT only binds there).
+# 0.0.0.0 elsewhere (Heroku/Render need 0.0.0.0 - $PORT only binds there).
 # Local mode has no login at all, so a public bind without auth is refused
 # unless the operator sets AGENTOS_PUBLIC_UNAUTHENTICATED_I_UNDERSTAND_THE_RISK=true.
 # The app itself re-checks this at startup (settings.validate_local_mode_bind),
