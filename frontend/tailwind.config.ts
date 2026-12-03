@@ -4,7 +4,7 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Warm near-black surfaces — driven by --surface-* CSS vars (light/dark)
+        // Warm near-black surfaces - driven by --surface-* CSS vars (light/dark)
         surface: {
           50: 'hsl(var(--surface-50) / <alpha-value>)',
           100: 'hsl(var(--surface-100) / <alpha-value>)',
@@ -18,7 +18,7 @@ export default {
           900: 'hsl(var(--surface-900) / <alpha-value>)',
           950: 'hsl(var(--surface-950) / <alpha-value>)',
         },
-        // Gold accent — the signature hue (was indigo)
+        // Gold accent - the signature hue (was indigo)
         primary: {
           50: 'hsl(var(--primary-50) / <alpha-value>)',
           100: 'hsl(var(--primary-100) / <alpha-value>)',

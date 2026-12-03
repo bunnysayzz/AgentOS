@@ -27,7 +27,7 @@ test.describe('guest flows', () => {
     await expect(sidebar.getByText('Evaluations', { exact: true })).toBeVisible()
 
     // Guest banner (persistent, on every guest-readable page)
-    await expect(page.getByText(/guest demo — read-only/i)).toBeVisible()
+    await expect(page.getByText(/guest demo - read-only/i)).toBeVisible()
 
     // Demo workspace stats, not the landing hero
     await expect(page.getByRole('heading', { level: 1, name: /try the demo workspace/i })).toBeVisible()

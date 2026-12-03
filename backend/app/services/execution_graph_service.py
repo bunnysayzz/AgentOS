@@ -1,4 +1,4 @@
-"""Execution Graph service — node-level execution tracing (Firestore-backed)."""
+"""Execution Graph service - node-level execution tracing (Firestore-backed)."""
 
 from app.core.db import FirestoreDB, now_iso, stamp
 from app.models.execution_graph import NodeStatus

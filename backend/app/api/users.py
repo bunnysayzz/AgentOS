@@ -146,7 +146,7 @@ async def change_password(
     """Password changes go through Firebase Auth (client-side), not the backend."""
     raise HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,
-        detail="Passwords are managed by Firebase Auth — change it from the app's security settings.",
+        detail="Passwords are managed by Firebase Auth - change it from the app's security settings.",
     )
 
 

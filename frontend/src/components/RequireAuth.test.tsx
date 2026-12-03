@@ -40,7 +40,7 @@ describe('RequireAuth', () => {
 
   it('redirects guests to /login with the intended destination and a reason', async () => {
     renderGated('/api-keys')
-    // The guard must NOT render the page — it must bounce to /login and
+    // The guard must NOT render the page - it must bounce to /login and
     // remember where the guest was headed, and why.
     expect(await screen.findByText('login-page next=/api-keys reason=API keys need an account')).toBeInTheDocument()
     expect(screen.queryByText('ApiKeys content')).not.toBeInTheDocument()

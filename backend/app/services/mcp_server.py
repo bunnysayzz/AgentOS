@@ -6,7 +6,7 @@ MCP Inspector…) over the **Streamable HTTP** transport (mounted at ``/mcp`` by
 
 Authentication for the HTTP transport is enforced by an ASGI middleware in
 ``app.main`` (Bearer API key, or ``MCP_ACCESS_TOKEN`` when configured). Tools
-take an explicit ``workspace_id`` — list workspaces first to discover them.
+take an explicit ``workspace_id`` - list workspaces first to discover them.
 
 Every tool is async and opens its own Firestore handle, so no request-scoped
 state leaks between calls.

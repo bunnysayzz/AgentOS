@@ -73,7 +73,7 @@ export default function DemoChat({
         <div className="flex-1 overflow-y-auto space-y-3 py-4 min-h-[200px]">
           {messages.length === 0 && !error && (
             <p className="text-sm text-surface-500 text-center py-8">
-              Ask {agent.name} something. This is a read-only demo — the agent
+              Ask {agent.name} something. This is a read-only demo - the agent
               cannot change anything, and the conversation is not saved.
             </p>
           )}
@@ -128,7 +128,7 @@ export default function DemoChat({
           </button>
         </div>
         <p className="text-[11px] text-surface-500 mt-2 text-center">
-          Guest demo — read-only, 5 messages a minute. Nothing you type is saved.
+          Guest demo - read-only, 5 messages a minute. Nothing you type is saved.
         </p>
       </div>
     </div>

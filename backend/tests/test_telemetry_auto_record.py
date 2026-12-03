@@ -26,7 +26,7 @@ async def fake_route_chat_completion(
     db, request, workspace_id=None, agent_id=None, execution_id=None,
     use_fallback=True, preferred_provider=None,
 ):
-    """Canned gateway response — no real LLM call."""
+    """Canned gateway response - no real LLM call."""
     from datetime import datetime, timezone
 
     from app.models.mcp import LLMProvider

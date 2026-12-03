@@ -31,7 +31,7 @@ interface AuthState {
 
 // Local mode (VITE_LOCAL_MODE=1): the backend serves a synthetic local
 // user and no token, so the store starts authenticated as that user and
-// stays that way — setAuth/clearAuth are no-ops below and the persisted
+// stays that way - setAuth/clearAuth are no-ops below and the persisted
 // merge ignores any stored session. Shared mode starts logged out, as
 // before.
 const LOCAL_AUTH_STATE = {
@@ -99,7 +99,7 @@ export const useAuthStore = create<AuthState>()(
       }),
 
       merge: (persisted, current) => {
-        // Local mode: the store is the constant local user — never let a
+        // Local mode: the store is the constant local user - never let a
         // stored session overwrite it.
         if (isLocalMode()) return current
 

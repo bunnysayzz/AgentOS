@@ -11,7 +11,7 @@ import { fetchSetupStatus } from '@/services/demo'
 
 // Visible loading state for lazy route chunks. The public routes (login,
 // setup, …) sit outside Layout, which is the only Suspense boundary in
-// the app — while their chunk downloads they rendered nothing at all, a
+// the app - while their chunk downloads they rendered nothing at all, a
 // bare black page on a slow first load (cold dyno). This fallback keeps
 // a logo + spinner + text on screen instead.
 function RouteLoading() {
@@ -88,7 +88,7 @@ const PRELOAD = [
 ]
 Promise.all(PRELOAD).catch(() => {})
 
-// Account & security pages — require a signed-in user in shared mode.
+// Account & security pages - require a signed-in user in shared mode.
 // Guests are redirected to /login?redirect=<target> and return after auth.
 // In local mode (VITE_LOCAL_MODE=1) the backend serves a synthetic local
 // user with no token, so these render under ProtectedRoute only, with no
@@ -147,7 +147,7 @@ function App() {
         {isLocalMode() ? (
           // Local mode has no sign-in: auth pages redirect to the dashboard.
           // The Login/Register/VerifyEmail/ForgotPassword files stay in the
-          // repo for shared mode — they are just unreachable here.
+          // repo for shared mode - they are just unreachable here.
           <>
             <Route path="/login" element={<Navigate to="/" replace />} />
             <Route path="/register" element={<Navigate to="/" replace />} />
@@ -191,7 +191,7 @@ function App() {
             <Route path="/telemetry" element={<Telemetry />} />
             <Route path="/graphs" element={<ExecutionGraphs />} />
 
-            {/* Account & security pages — RequireAuth in shared mode only.
+            {/* Account & security pages - RequireAuth in shared mode only.
                 In local mode they render ungated: the local user is already
                 signed in, so no login redirect can ever fire here. */}
             {isLocalMode() ? (

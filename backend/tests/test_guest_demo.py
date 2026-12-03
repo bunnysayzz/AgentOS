@@ -114,7 +114,7 @@ async def test_demo_summary_tool_count_matches_tools_page(client: AsyncClient):
 async def test_workspace_stats_endpoint_guest(client: AsyncClient):
     """GET /workspaces/{id}/stats serves real counts to guests (demo only).
 
-    Regression: the workspace overview hardcoded "—" for agents/workflows/
+    Regression: the workspace overview hardcoded "-" for agents/workflows/
     secrets and showed 0 members for guests, next to content that exists.
     """
     demo = await _demo_workspace(client)
@@ -204,7 +204,7 @@ async def test_guest_mode_off_blocks_guest_reads(client: AsyncClient, monkeypatc
     assert stats.status_code == 401, stats.text
 
     # The demo workspace itself is demo-mode content, gated by demo_enabled,
-    # not guest_enabled — it stays public while demo mode is on.
+    # not guest_enabled - it stays public while demo mode is on.
     again = await client.get("/api/v1/demo/workspace")
     assert again.status_code == 200, again.text
 

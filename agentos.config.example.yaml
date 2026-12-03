@@ -1,4 +1,4 @@
-# AgentOS deployment config — example file.
+# AgentOS deployment config - example file.
 #
 # Copy to `agentos.yaml` (repo root) or set AGENTOS_CONFIG_FILE to its path.
 # This file holds NON-SECRET structural defaults only: never put keys or
@@ -24,7 +24,7 @@
 # Gallery: true means published agents are visible without signing in.
 # gallery_public: true
 
-# Provider defaults for new agents (keys are NOT here — env or Providers page).
+# Provider defaults for new agents (keys are NOT here - env or Providers page).
 # default_provider: agentrouter
 # default_model: deepseek-v4-flash
 

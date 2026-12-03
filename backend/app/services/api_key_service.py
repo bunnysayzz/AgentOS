@@ -1,4 +1,4 @@
-"""API Key service — create, list, revoke, and validate API keys (Firestore)."""
+"""API Key service - create, list, revoke, and validate API keys (Firestore)."""
 
 import secrets
 import hashlib
@@ -81,7 +81,7 @@ async def get_api_key_by_id(db: FirestoreDB, key_id: str, user_id: str) -> dict 
 
 
 def verify_api_key(db: FirestoreDB, full_key: str) -> dict | None:
-    """Validate a full API key (sync — used by the MCP auth middleware).
+    """Validate a full API key (sync - used by the MCP auth middleware).
 
     Returns the key record when the hash matches, the key is active and not
     expired; otherwise None. Bumps ``last_used_at`` on success.

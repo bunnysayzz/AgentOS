@@ -33,7 +33,7 @@ export default [
       '@typescript-eslint/no-explicit-any': 'warn',
     },
   },
-  // Test files legitimately use `any` for mocking — keep them warning-free
+  // Test files legitimately use `any` for mocking - keep them warning-free
   {
     files: ['**/*.{test,spec}.{ts,tsx}', 'src/test/**/*.ts'],
     rules: {

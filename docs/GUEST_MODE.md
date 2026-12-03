@@ -19,7 +19,7 @@ mutations), not a frontend accident. A visitor without an account gets:
 - **Gallery**: the demo agents (seeded by `scripts/seed_public_content.py`
   and the demo service), runnable by guests via "Chat with this agent",
   never editable. Cloning needs an account.
-- **Banner**: every guest-readable page shows "Guest demo — read-only,
+- **Banner**: every guest-readable page shows "Guest demo - read-only,
   data resets hourly. Sign up / Log in to save your work" with a
   Sign up / Log in CTA.
 
@@ -88,7 +88,7 @@ explicit env var > Admin UI (DB) > agentos.yaml > built-in default
 
 Env/file-locked keys show as read-only in the Admin UI with their source
 badge (`env` / `file` / `saved` / `default`). `AGENTOS_ENABLE_PERSISTENT_CONFIG=false`
-makes env authoritative again (Admin UI edits are NOT saved — the Open
+makes env authoritative again (Admin UI edits are NOT saved - the Open
 WebUI escape hatch). `AGENTOS_RESET_SETTINGS_ON_START=true` wipes the
 stored settings once at boot (lock-out recovery; unset it after).
 
@@ -114,12 +114,12 @@ resettable by design. Auth provider `sso` is not implemented: setting
 
 ## First run (`/setup`)
 
-1. **Mode** — Local / Server / Demo. Pre-selected from `AGENTOS_MODE`.
-2. **Admin account** — name + email. Firebase owns the password; setup
+1. **Mode** - Local / Server / Demo. Pre-selected from `AGENTOS_MODE`.
+2. **Admin account** - name + email. Firebase owns the password; setup
    nominates the email and the admin is promoted on first sign-in of that
    email (or immediately when a valid Firebase ID token is passed).
-3. **Access** — guest / demo / registration / gallery toggles.
-4. **Provider defaults & caps** — default provider/model, demo budget
+3. **Access** - guest / demo / registration / gallery toggles.
+4. **Provider defaults & caps** - default provider/model, demo budget
    caps, guest chat caps. Keys are never entered here.
 
 `/setup` is gated by a setup token: generated on first boot, printed in

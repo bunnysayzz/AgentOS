@@ -184,12 +184,12 @@ export default function Telemetry() {
                       </Td>
                       <Td><span className="text-surface-400">{e.event_type}</span></Td>
                       <Td><span className={sevBadge(e.severity)}>{e.severity}</span></Td>
-                      <Td className="text-right text-surface-400 tabular-nums">{e.duration_ms != null ? `${e.duration_ms}ms` : '—'}</Td>
-                      <Td className="text-right text-surface-400 tabular-nums">{e.cost_usd != null ? `$${e.cost_usd.toFixed(4)}` : '—'}</Td>
+                      <Td className="text-right text-surface-400 tabular-nums">{e.duration_ms != null ? `${e.duration_ms}ms` : '-'}</Td>
+                      <Td className="text-right text-surface-400 tabular-nums">{e.cost_usd != null ? `$${e.cost_usd.toFixed(4)}` : '-'}</Td>
                       <Td className="text-right text-surface-500 text-xs">
                         {e.created_at ? (
                           <span title={e.created_at}>{e.created_at.slice(0, 19).replace('T', ' ')}</span>
-                        ) : '—'}
+                        ) : '-'}
                       </Td>
                     </tr>
                   ))}
@@ -253,10 +253,10 @@ export default function Telemetry() {
                       <Td>
                         {l.resource_id ? (
                           <span className="text-xs text-surface-500 font-mono" title={l.resource_id}>{l.resource_id.slice(0, 12)}…</span>
-                        ) : '—'}
+                        ) : '-'}
                       </Td>
                       <Td className="text-right text-surface-500 text-xs">
-                        {l.created_at ? l.created_at.slice(0, 19).replace('T', ' ') : '—'}
+                        {l.created_at ? l.created_at.slice(0, 19).replace('T', ' ') : '-'}
                       </Td>
                     </tr>
                   ))}

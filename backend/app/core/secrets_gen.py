@@ -8,7 +8,7 @@ defaults, generate strong random values and persist them to the backend
   environment.
 - Never touch a value the operator set via a real environment variable.
 - Best-effort only: a read-only filesystem must never break startup.
-- ``.env`` is gitignored (see repo ``.gitignore``) — generated secrets are
+- ``.env`` is gitignored (see repo ``.gitignore``) - generated secrets are
   never committed.
 
 ``/mcp`` auth is intentionally untouched here: it keeps using

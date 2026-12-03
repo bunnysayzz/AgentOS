@@ -135,7 +135,7 @@ export default function Budget() {
             <AlertTriangleIcon size={20} className={budget.blocked ? 'text-red-400' : 'text-amber-400'} />
             <div>
               <p className={cn('font-medium', budget.blocked ? 'text-red-300' : 'text-amber-300')}>
-                {budget.blocked ? 'Budget exceeded — calls blocked' : 'Budget warning'}
+                {budget.blocked ? 'Budget exceeded - calls blocked' : 'Budget warning'}
               </p>
               {budget.alerts.map((alert, i) => (
                 <p key={i} className="text-sm text-surface-400 mt-1">

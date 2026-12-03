@@ -1,4 +1,4 @@
-"""Artifact Store service — versioned asset tracking (Firestore-backed)."""
+"""Artifact Store service - versioned asset tracking (Firestore-backed)."""
 
 import hashlib
 

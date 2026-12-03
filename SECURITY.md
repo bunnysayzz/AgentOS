@@ -14,7 +14,7 @@ Please do **not** open a public issue for security problems. Report them
 privately through one of:
 
 - GitHub private vulnerability reporting (Security tab → "Report a
-  vulnerability") — preferred, if enabled for this repository
+  vulnerability") - preferred, if enabled for this repository
 - A private issue in this repository with the `security` label, if private
   reporting is unavailable
 

@@ -125,7 +125,7 @@ export default function Workspaces() {
           <h1 className="text-2xl font-bold">Workspaces</h1>
           <p className="text-surface-400 text-sm mt-1">
             {isGuest
-              ? 'One public demo workspace — read-only, resets hourly'
+              ? 'One public demo workspace - read-only, resets hourly'
               : `${list.length} workspace${list.length !== 1 ? 's' : ''}`}
           </p>
         </div>
@@ -179,7 +179,7 @@ export default function Workspaces() {
           <div className="glass-panel p-12 text-center">
             <GlobeIcon className="w-12 h-12 text-surface-600 mx-auto mb-3" />
             <h3 className="text-lg font-medium text-surface-400">No workspaces yet</h3>
-            <p className="text-sm text-surface-500 mt-1 mb-4">Create your first workspace — or load a pre-built demo to explore AgentOS in action.</p>
+            <p className="text-sm text-surface-500 mt-1 mb-4">Create your first workspace - or load a pre-built demo to explore AgentOS in action.</p>
             <div className="flex flex-wrap items-center justify-center gap-3">
               <button
                 onClick={() => seedDemo()}
@@ -208,7 +208,7 @@ export default function Workspaces() {
                 className="card flex items-center justify-between group text-left w-full"
               >
                 <span className="text-sm text-surface-400">
-                  Demo workspace couldn&rsquo;t load — tap to retry
+                  Demo workspace couldn&rsquo;t load - tap to retry
                 </span>
                 <span className="text-xs text-primary-400 flex-shrink-0">Retry</span>
               </button>
@@ -248,7 +248,7 @@ export default function Workspaces() {
         )}
       </div>
 
-      {/* Create Modal — signed-in users only; guests get the login link above */}
+      {/* Create Modal - signed-in users only; guests get the login link above */}
       {showCreate && !isGuest && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={() => setShowCreate(false)}>
           <div className="w-full max-w-md glass-panel p-6" onClick={(e) => e.stopPropagation()}>

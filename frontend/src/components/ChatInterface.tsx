@@ -261,7 +261,7 @@ export default function ChatInterface({
 
       if (!response?.ok || !response.body) {
         if (!controller.signal.aborted) {
-          // Non-stream fallback only when the server path failed for real —
+          // Non-stream fallback only when the server path failed for real -
           // never when the user pressed Stop while connecting.
           const fallback = await api.post('/mcp/chat/completions', { ...body, stream: false })
           const data = fallback.data
@@ -412,7 +412,7 @@ export default function ChatInterface({
       'border border-surface-700/30',
       'shadow-[0_8px_40px_-12px_rgba(0,0,0,0.6),0_0_0_1px_rgba(255,255,255,0.03)]'
     )} style={{ height }}>
-      {/* Header — compact: identity left, routing controls + clear right */}
+      {/* Header - compact: identity left, routing controls + clear right */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 sm:px-5 py-2.5 border-b border-surface-700/20 bg-surface-800/20">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-violet-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-violet-500/25 flex-shrink-0">
@@ -547,7 +547,7 @@ export default function ChatInterface({
             a dead "Configure a provider first" input. */}
         {isGuest && (
           <p className="text-xs text-surface-400 mb-3">
-            Guest chat lives on the demo agents — try one in the{' '}
+            Guest chat lives on the demo agents - try one in the{' '}
             <a href="/gallery" className="text-primary-400 hover:text-primary-300">Gallery</a>{' '}
             or on the <a href="/dashboard" className="text-primary-400 hover:text-primary-300">Dashboard</a>.
             Sign in to chat with your own agents.

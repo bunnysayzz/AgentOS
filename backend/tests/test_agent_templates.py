@@ -18,7 +18,7 @@ class TestAgentTemplates:
             assert t["model_provider"]
 
     async def test_templates_public_no_auth(self, client):
-        # Templates are a catalog, not private data — must work without auth.
+        # Templates are a catalog, not private data - must work without auth.
         resp = await client.get("/api/v1/templates/")
         assert resp.status_code == 200
 

@@ -36,7 +36,7 @@ function icon(displayName: string, node: React.ReactNode, sw = 1.75) {
   return Cmp
 }
 
-/** Small filled accents (dots, keyholes…) — inherit color, no outline. */
+/** Small filled accents (dots, keyholes…) - inherit color, no outline. */
 const dot = (cx: number, cy: number, r: number) => (
   <circle cx={cx} cy={cy} r={r} fill="currentColor" stroke="none" />
 )
@@ -873,7 +873,7 @@ export const PanelLeftIcon = icon('PanelLeftIcon', (
   </>
 ))
 
-// ─── Logo — neural "A" sigil with violet gradient (brand mark) ────────
+// ─── Logo - neural "A" sigil with violet gradient (brand mark) ────────
 
 export const LogoIcon = ({ className, size = 28 }: IconProps) => {
   const uid = React.useId().replace(/[^a-zA-Z0-9]/g, '')

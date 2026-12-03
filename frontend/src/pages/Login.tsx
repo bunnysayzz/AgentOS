@@ -82,7 +82,7 @@ export default function Login() {
       : null
   const reason = searchParams.get('reason') ?? ''
 
-  // Complete authentication instantly from the Firebase ID token — no waiting
+  // Complete authentication instantly from the Firebase ID token - no waiting
   // on a backend round-trip. The full Firestore profile (id, username,
   // superuser flag) refreshes in the background once it arrives. Unverified
   // email accounts are routed to the verification screen first; otherwise the
@@ -106,7 +106,7 @@ export default function Login() {
         })
       }
     } catch {
-      // Optimistic profile stays — backend calls still authenticate via token.
+      // Optimistic profile stays - backend calls still authenticate via token.
     }
   }
 
@@ -135,7 +135,7 @@ export default function Login() {
     setGoogleLoading(true)
     // Last-resort guard: if the popup/redirect flow hangs (Safari storage
     // blocked, in-app browser, slow cold start), never leave the user stuck
-    // on the full-screen spinner — restore the form so they can retry or
+    // on the full-screen spinner - restore the form so they can retry or
     // use email. Cleared once the flow resolves one way or the other.
     let settled = false
     const hangGuard = setTimeout(() => {
@@ -158,7 +158,7 @@ export default function Login() {
       // The redirect was initiated, but the browser can silently swallow the
       // navigation (popup blockers, Safari ITP, in-app browsers). If we're
       // still mounted after a moment, the user never left: restore the form
-      // and let them retry — late redirect results are still consumed by
+      // and let them retry - late redirect results are still consumed by
       // checkGoogleRedirect on a subsequent mount.
       setTimeout(() => {
         setGoogleLoading(false)
@@ -167,13 +167,13 @@ export default function Login() {
     } catch (err: any) {
       settled = true
       clearTimeout(hangGuard)
-      // User closing the popup is not an error — just show the form again.
+      // User closing the popup is not an error - just show the form again.
       if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/user-cancelled') {
         setGoogleLoading(false)
         return
       }
       // Message-only SDK storage errors ("Database is closing/hidden" fired
-      // while the tab is hidden) are benign — loginWithGoogle already falls
+      // while the tab is hidden) are benign - loginWithGoogle already falls
       // back to the redirect flow for them; if one escapes, treat it like a
       // cancelled popup and show the form again, not a scary banner.
       if (!err?.code && typeof err?.message === 'string' && /Database is (closing|hidden)|database connection is closing/i.test(err.message)) {
@@ -184,7 +184,7 @@ export default function Login() {
       // popup↔iframe handshake broke). loginWithGoogle handles it via the
       // redirect flow, but if one escapes (e.g. the redirect itself failed
       // mid-flight) never show the raw "Firebase: Error (auth/internal-error)."
-      // text — give a clear, actionable message instead.
+      // text - give a clear, actionable message instead.
       if (err?.code === 'auth/internal-error') {
         setGoogleLoading(false)
         setError('Google sign-in hit a temporary browser issue. Please try again, or use email and password below.')
@@ -273,7 +273,7 @@ export default function Login() {
           transition={{ delay: 0.2, duration: 0.5 }}
         >
           {/* One-line reason the guest was sent here (RequireAuth), e.g.
-              "Secrets need an account" — shown above the form, not hidden. */}
+              "Secrets need an account" - shown above the form, not hidden. */}
           {reason && (
             <div data-testid="login-reason" className="px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-sm">
               {reason}
@@ -285,7 +285,7 @@ export default function Login() {
             </div>
           )}
 
-          {/* Google Sign-In — popup-first */}
+          {/* Google Sign-In - popup-first */}
           <button
             type="button"
             onClick={handleGoogleLogin}
@@ -375,7 +375,7 @@ export default function Login() {
             </Link>
           </p>
 
-          {/* First run? The instance is not set up yet — the operator
+          {/* First run? The instance is not set up yet - the operator
               finishes /setup before anyone can sign in. */}
           <SetupHint />
 

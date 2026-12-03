@@ -1,4 +1,4 @@
-"""Demo workspace API — one-click first-run experience + public guest demo.
+"""Demo workspace API - one-click first-run experience + public guest demo.
 
 Signed-in users get their own demo workspace via POST /demo/seed (as
 before). Guests get the one public demo workspace via GET /demo/workspace
@@ -84,7 +84,7 @@ async def seed_demo(
         "id": workspace["id"],
         "name": workspace.get("name"),
         "slug": workspace.get("slug"),
-        "message": "Demo workspace loaded — explore the agents, workflow, prompts and tools.",
+        "message": "Demo workspace loaded - explore the agents, workflow, prompts and tools.",
     }
 
 
@@ -94,7 +94,7 @@ async def get_public_demo_workspace(db=Depends(get_db)):
 
     No auth. Returns the workspace summary (counts + published agents).
     The first visit seeds it, so this is the call the frontend's "Load
-    demo workspace" button makes — it never 404s and never needs a login.
+    demo workspace" button makes - it never 404s and never needs a login.
     Seeding takes a few seconds once; later calls are a single read.
     When the operator turned demo mode off, this answers 403.
     """
@@ -137,7 +137,7 @@ async def demo_chat(
     provider call is recorded in the operator's own LLM-call telemetry
     (cost tracking) like any other completion. When no demo provider key
     is configured this answers 503 with a clear message instead of
-    faking a reply — guests are told to sign in or add their own key
+    faking a reply - guests are told to sign in or add their own key
     for the session (session-only BYOK is a follow-up, not built here).
     """
     from app.core import deployment

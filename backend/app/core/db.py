@@ -4,12 +4,12 @@ Replaces the SQLAlchemy engine/session layer with Cloud Firestore. Design
 rules that keep the migration simple and index-free:
 
 - Documents are plain dicts that ALWAYS include ``id`` plus ISO-8601
-  ``created_at``/``updated_at`` strings and an optional ``deleted_at`` —
+  ``created_at``/``updated_at`` strings and an optional ``deleted_at`` -
   matching the field names the public API schemas already expose, so the API
   contract (and the frontend) does not change.
 - At most ONE equality filter is pushed down to Firestore (single-field
   indexes are auto-created by Firebase). All additional filtering, ordering,
-  pagination and aggregation happen in Python — this avoids composite-index
+  pagination and aggregation happen in Python - this avoids composite-index
   setup entirely, so a brand-new Firestore database works with zero console
   work.
 - ``set`` persists every key (including explicit ``None``) so reads mirror
@@ -163,7 +163,7 @@ class FirestoreDB:
         created_at)`` index declared in firestore.indexes.json). Only if the
         pushdown fails (missing index, client without support) does it fall
         back to a single-filter query + in-memory range filter. The fallback
-        must NEVER run first — that would turn every call back into the full
+        must NEVER run first - that would turn every call back into the full
         collection scan this helper exists to eliminate.
         """
         from google.cloud.firestore_v1.base_query import FieldFilter
@@ -182,7 +182,7 @@ class FirestoreDB:
                 pushed.append(AttrDict(data))
             return pushed
         except Exception:
-            pass  # Composite index missing or client unsupported — filter below.
+            pass  # Composite index missing or client unsupported - filter below.
         rows = self.query(coll, field, value)
         rows = [r for r in rows if (r.get("created_at") or "") >= since_iso]
         if limit is not None:
@@ -281,7 +281,7 @@ class FirestoreDB:
         """Count documents with created_at >= since (aggregate when possible).
 
         Falls back to filtering the equality-filtered rows in Python (never
-        rethrows a composite-index error — the range is applied in memory).
+        rethrows a composite-index error - the range is applied in memory).
         """
         try:
             agg = self._aggregate_since(coll, field, value, since_iso)
@@ -336,7 +336,7 @@ class SQLiteDB:
     Stdlib ``sqlite3`` only, no new dependencies. One table per collection
     (``seq`` autoincrement PK for stable insertion order, ``id`` unique,
     ``doc`` holding the JSON document), same get/set/query/delete semantics as FirestoreDB, so services run unchanged
-    in local mode. Firestore code is untouched — this is an additional
+    in local mode. Firestore code is untouched - this is an additional
     backend selected by :func:`make_db`, never a replacement.
     """
 
@@ -533,7 +533,7 @@ class SQLiteDB:
 def make_db(path: str | Path | None = None) -> FirestoreDB | SQLiteDB:
     """Storage factory: SQLite in local mode, Firestore otherwise.
 
-    Selects on ``settings.effective_storage_backend`` — ``STORAGE_BACKEND``
+    Selects on ``settings.effective_storage_backend`` - ``STORAGE_BACKEND``
     when set explicitly, else sqlite in local mode and firestore in shared
     mode. No Firebase project is required to build the SQLite backend.
     """

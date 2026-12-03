@@ -128,7 +128,7 @@ class TestUserLookup:
 
 class TestWorkspaceRoleInResponse:
     async def test_workspace_response_includes_current_role(self, client: AsyncClient, test_workspace: dict, auth_headers: dict):
-        """The UI chip showed 'member' for everyone — the response now carries the real role."""
+        """The UI chip showed 'member' for everyone - the response now carries the real role."""
         resp = await client.get(f"/api/v1/workspaces/{test_workspace['id']}", headers=auth_headers)
         assert resp.status_code == 200
         assert resp.json()["role"] == "owner"

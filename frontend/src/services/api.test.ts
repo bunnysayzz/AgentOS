@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The interceptor handlers are exported from api.ts so they can be unit
-// tested directly with plain config/error objects — no axios mocking or
+// tested directly with plain config/error objects - no axios mocking or
 // module-graph tricks required. The `api` instance is the axios instance
 // created in api.ts (stubbed by the central mock in src/test/setup.ts).
 import api, { requestInterceptor, responseErrorInterceptor } from './api'
 import { useAuthStore } from '@/stores/authStore'
 import { getCurrentIdToken } from '@/services/firebase'
 
-// Plain error stand-in — the interceptor only reads `response.status`,
+// Plain error stand-in - the interceptor only reads `response.status`,
 // `config.url` and `config.headers`.
 class MockAxiosError extends Error {
   config: any

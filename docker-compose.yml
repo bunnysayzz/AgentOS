@@ -1,7 +1,7 @@
 version: "3.9"
 
-# ─── AgentOS Studio — Local dev ─────────────────────────────
-# Data lives in Cloud Firestore (Firebase) — no database container needed.
+# ─── AgentOS Studio - Local dev ─────────────────────────────
+# Data lives in Cloud Firestore (Firebase) - no database container needed.
 # The backend verifies Firebase ID tokens and reads/writes Firestore
 # directly. Firebase auth keys come from ./backend/.env.
 

@@ -1,4 +1,4 @@
-"""Infrastructure as Code service — YAML export/import for agents, workflows, prompts."""
+"""Infrastructure as Code service - YAML export/import for agents, workflows, prompts."""
 
 from app.core.db import FirestoreDB, now_iso, stamp
 

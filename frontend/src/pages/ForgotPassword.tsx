@@ -24,7 +24,7 @@ export default function ForgotPassword() {
     } catch (err: any) {
       const code: string = err?.code || ''
       // Anti-enumeration: unknown accounts (auth/user-not-found) show the
-      // same success screen as real ones — never reveal which emails exist.
+      // same success screen as real ones - never reveal which emails exist.
       if (code.includes('user-not-found')) {
         setSubmitted(true)
       } else if (code.includes('invalid-email')) {

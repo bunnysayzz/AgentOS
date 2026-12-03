@@ -1,7 +1,7 @@
 """Inbound webhook triggers for workflows.
 
 External systems fire webhook-triggered workflows by POSTing to
-``/api/v1/webhooks/{token}`` — the token is generated per workflow and IS the
+``/api/v1/webhooks/{token}`` - the token is generated per workflow and IS the
 secret (no user session required, which is what lets GitHub, Stripe, cron
 services etc. call it). The request body becomes the execution's input_data.
 """
