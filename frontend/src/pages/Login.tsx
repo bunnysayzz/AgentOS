@@ -47,6 +47,20 @@ function firebaseAuthErrorMessage(err: any): string {
   return err?.message || 'Login failed. Please try again.'
 }
 
+function googleAuthErrorMessage(err: unknown): string {
+  const record = (typeof err === 'object' && err !== null ? err : {}) as { code?: unknown; message?: unknown }
+  const code = typeof record.code === 'string' ? record.code : ''
+  if (code.includes('unauthorized-domain')) {
+    // Console step only the app owner can do (Firebase Auth → Authorized
+    // domains). The raw SDK text ("Firebase: Error
+    // (auth/unauthorized-domain).") tells the user nothing actionable,
+    // so say what happened and what still works.
+    return 'Google sign-in is not set up for this domain yet. Use email and password below, or ask the app owner to authorize this domain in Firebase.'
+  }
+  if (code.includes('popup-blocked')) return 'The sign-in popup was blocked. Allow popups for this site and try again, or use email and password below.'
+  return typeof record.message === 'string' ? record.message : 'Google Sign-In failed.'
+}
+
 export default function Login() {
   const navigate = useNavigate()
   const setAuth = useAuthStore((s) => s.setAuth)
@@ -176,7 +190,7 @@ export default function Login() {
         setError('Google sign-in hit a temporary browser issue. Please try again, or use email and password below.')
         return
       }
-      setError(err.message || 'Google Sign-In failed.')
+      setError(googleAuthErrorMessage(err))
       setGoogleLoading(false)
     }
   }

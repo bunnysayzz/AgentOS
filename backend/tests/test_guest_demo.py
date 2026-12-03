@@ -97,6 +97,46 @@ async def test_guest_dashboard_stats(client: AsyncClient):
     assert data["workspace"]["agent_count"] == 4
 
 
+async def test_demo_summary_tool_count_matches_tools_page(client: AsyncClient):
+    """Demo summary tools count agrees with the Tools page (workspace + public).
+
+    Regression: the summary counted workspace-scoped tools only (3) while
+    the Tools page lists workspace + public builtins (5 live, 6 seeded),
+    so the dashboard card disagreed with the page it links to.
+    """
+    demo = await _demo_workspace(client)
+    tools = await client.get(f"/api/v1/workspaces/{demo['id']}/tools")
+    assert tools.status_code == 200, tools.text
+    assert demo["counts"]["tools"] == len(tools.json())
+    assert demo["counts"]["tools"] > 3  # public builtins are included
+
+
+async def test_workspace_stats_endpoint_guest(client: AsyncClient):
+    """GET /workspaces/{id}/stats serves real counts to guests (demo only).
+
+    Regression: the workspace overview hardcoded "—" for agents/workflows/
+    secrets and showed 0 members for guests, next to content that exists.
+    """
+    demo = await _demo_workspace(client)
+    resp = await client.get(f"/api/v1/workspaces/{demo['id']}/stats")
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["agent_count"] == 4
+    assert data["workflow_count"] == 3
+    assert data["prompt_count"] == 3
+    assert data["tool_count"] == demo["counts"]["tools"]
+    assert data["member_count"] == 1
+    assert data["secret_count"] == 0
+
+
+async def test_workspace_stats_endpoint_forbidden_for_other_workspaces(
+    client: AsyncClient, auth_headers: dict
+):
+    own_id = await _own_workspace_id(client, auth_headers)
+    resp = await client.get(f"/api/v1/workspaces/{own_id}/stats")
+    assert resp.status_code == 403, resp.text
+
+
 async def test_demo_chat_no_provider_503(client: AsyncClient):
     demo = await _demo_workspace(client)
     agent_id = demo["published_agents"][0]["id"]

@@ -41,6 +41,55 @@ async def test_dashboard_stats_workspace_selector(client, auth_headers, test_wor
     assert resp.json()["first_ws"] == test_workspace["id"]
 
 
+async def test_dashboard_tool_count_includes_public_tools(
+    client, auth_headers, test_workspace
+):
+    """Dashboard tool count matches the Tools page: workspace + public tools.
+
+    Regression: tool_count was a raw workspace_id count, so the dashboard
+    card showed fewer tools than the Tools page lists (public builtins
+    were missing from the count but present on the page).
+    """
+    await client.post(
+        f"/api/v1/workspaces/{test_workspace['id']}/tools",
+        json={"name": "Ws Tool"},
+        headers=auth_headers,
+    )
+    await client.post(
+        f"/api/v1/workspaces/{test_workspace['id']}/tools",
+        json={"name": "Public Tool", "is_public": True},
+        headers=auth_headers,
+    )
+    tools = await client.get(
+        f"/api/v1/workspaces/{test_workspace['id']}/tools", headers=auth_headers
+    )
+    assert tools.status_code == 200
+    assert len(tools.json()) == 2
+    resp = await client.get("/api/v1/dashboard/stats", headers=auth_headers)
+    assert resp.status_code == 200
+    assert resp.json()["workspace"]["tool_count"] == 2
+
+
+async def test_dashboard_tool_count_excludes_inactive_and_deleted(
+    client, auth_headers, test_workspace
+):
+    """Inactive / soft-deleted tools are counted by neither page."""
+    tool = (
+        await client.post(
+            f"/api/v1/workspaces/{test_workspace['id']}/tools",
+            json={"name": "Gone Tool"},
+            headers=auth_headers,
+        )
+    ).json()
+    resp = await client.delete(
+        f"/api/v1/tools/{tool['id']}",
+        headers=auth_headers,
+    )
+    assert resp.status_code in (200, 204), resp.text
+    stats = await client.get("/api/v1/dashboard/stats", headers=auth_headers)
+    assert stats.json()["workspace"]["tool_count"] == 0
+
+
 async def test_query_since_filters_by_date(firestore_client):
     """query_since only returns rows with created_at >= the cutoff."""
     db = FirestoreDB(client=firestore_client)

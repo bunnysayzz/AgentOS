@@ -57,6 +57,18 @@ export default function WorkspaceDetail() {
     enabled: !!workspaceId && !isGuest,
   })
 
+  // Real counts for the overview cards. The page used to hardcode "—" for
+  // agents/workflows/secrets (nothing ever fetched the numbers), and members
+  // showed 0 for guests because the members list above is auth-only. The
+  // stats endpoint is guest-readable (demo workspace only) and counts the
+  // same way the list pages do, so the cards agree with what you see when
+  // you open each tab.
+  const { data: stats } = useQuery({
+    queryKey: ['workspace-stats', workspaceId],
+    queryFn: () => api.get(`/workspaces/${workspaceId}/stats`).then((r) => r.data),
+    enabled: !!workspaceId,
+  })
+
   const { mutate: addMember, isPending: addPending } = useMutation({
     mutationFn: (payload: { user_id: string; role: string }) =>
       api.post(`/workspaces/${workspaceId}/members`, payload).then((r) => r.data),
@@ -264,26 +276,29 @@ export default function WorkspaceDetail() {
         </div>
       </div>
 
-      {/* Quick Stats */}
+      {/* Quick Stats — real counts from /workspaces/:id/stats. While the
+          stats load, an ellipsis (not a dash) marks the value as pending:
+          the old hardcoded "—" read as "no data" next to content that
+          actually exists. */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="card">
           <BotIcon className="w-5 h-5 text-emerald-400 mb-2" />
-          <p className="text-lg font-semibold">—</p>
+          <p data-testid="stat-agents" className="text-lg font-semibold">{typeof stats?.agent_count === 'number' ? stats.agent_count : '…'}</p>
           <p className="text-xs text-surface-500">Agents</p>
         </div>
         <div className="card">
           <WorkflowIcon className="w-5 h-5 text-violet-400 mb-2" />
-          <p className="text-lg font-semibold">—</p>
+          <p data-testid="stat-workflows" className="text-lg font-semibold">{typeof stats?.workflow_count === 'number' ? stats.workflow_count : '…'}</p>
           <p className="text-xs text-surface-500">Workflows</p>
         </div>
         <div className="card">
           <UsersIcon className="w-5 h-5 text-primary-400 mb-2" />
-          <p className="text-lg font-semibold">{memberList.length}</p>
+          <p data-testid="stat-members" className="text-lg font-semibold">{typeof stats?.member_count === 'number' ? stats.member_count : '…'}</p>
           <p className="text-xs text-surface-500">Members</p>
         </div>
         <div className="card">
           <KeyIcon className="w-5 h-5 text-amber-400 mb-2" />
-          <p className="text-lg font-semibold">—</p>
+          <p data-testid="stat-secrets" className="text-lg font-semibold">{typeof stats?.secret_count === 'number' ? stats.secret_count : '…'}</p>
           <p className="text-xs text-surface-500">Secrets</p>
         </div>
       </div>

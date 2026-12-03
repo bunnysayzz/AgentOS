@@ -109,6 +109,21 @@ async def list_workspace_tools(
     return rows[start : start + page_size], total
 
 
+async def count_workspace_tools(db: FirestoreDB, workspace_id: str) -> int:
+    """Count tools available to a workspace (workspace tools + public tools).
+
+    Same predicate as :func:`list_workspace_tools` — the dashboard and
+    demo-summary counts must agree with what the Tools page lists, or the
+    numbers disagree on screen (the dashboard said 3 while the Tools page
+    listed 5: the 2 public builtins were counted by one and not the other).
+    """
+    return len([
+        r for r in db.query(TOOLS)
+        if r.get("is_active") and not r.get("deleted_at")
+        and (str(r.get("workspace_id") or "") == str(workspace_id) or r.get("is_public"))
+    ])
+
+
 async def list_public_tools(
     db: FirestoreDB, page: int = 1, page_size: int = 50
 ) -> tuple[list[dict], int]:
