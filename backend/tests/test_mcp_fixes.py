@@ -41,7 +41,7 @@ class TestProviderRouting:
 
         captured = {}
 
-        async def fake_call(api_key, messages, model, temperature, max_tokens, base_url="https://api.openai.com/v1"):
+        async def fake_call(api_key, messages, model, temperature, max_tokens, base_url="https://api.openai.com/v1", **kwargs):
             captured["base_url"] = base_url
             captured["model"] = model
             return {
@@ -77,7 +77,7 @@ class TestProviderRouting:
             ),
         )
 
-        async def fake_call(api_key, messages, model, temperature, max_tokens, base_url="https://api.openai.com/v1"):
+        async def fake_call(api_key, messages, model, temperature, max_tokens, base_url="https://api.openai.com/v1", **kwargs):
             if "openai.com" in base_url:
                 raise RuntimeError("Rate limit exceeded: retry later")
             return {
@@ -120,7 +120,7 @@ class TestStreaming:
             ),
         )
 
-        async def fake_stream(api_key, messages, model, temperature, max_tokens, base_url):
+        async def fake_stream(api_key, messages, model, temperature, max_tokens, base_url, **kwargs):
             yield {"type": "delta", "content": "Hello"}
             yield {"type": "delta", "content": " world"}
             yield {"type": "usage", "prompt_tokens": 9, "completion_tokens": 4, "total_tokens": 13}

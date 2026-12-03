@@ -49,8 +49,10 @@ PROVIDER_METADATA: dict[str, dict] = {
         "label": "Groq",
         "color": "from-purple-500 to-purple-600",
         "icon": "groq",
-        "tagline": "Llama 3.3 70B — World's fastest: 300-1000+ t/s",
-        "default_model": "llama-3.3-70b-versatile",
+        "tagline": "GPT-OSS 120B — World's fastest: 300-1000+ t/s",
+        # Groq shut down llama-3.3-70b-versatile on 2026-08-16; every call
+        # to it 404s. openai/gpt-oss-120b is Groq's recommended replacement.
+        "default_model": "openai/gpt-oss-120b",
         "base_url": "https://api.groq.com/openai/v1",
         "free_tier": "Free tier with rate limits",
         "fallback_priority": 6,
@@ -321,7 +323,9 @@ PROVIDER_METADATA: dict[str, dict] = {
         "icon": "agentrouter",
         "tagline": "DeepSeek V4 Flash & Pro — fast reasoning via proxy",
         "default_model": "deepseek/deepseek-v4-flash",
-        "base_url": "https://deepseek-console-913582f071dc.herokuapp.com/v1",
+        # The old deepseek-console Heroku app was deleted ("No such app");
+        # the live proxy is agentrouter-5c61ba90b667.herokuapp.com.
+        "base_url": "https://agentrouter-5c61ba90b667.herokuapp.com/v1",
         "free_tier": "Self-hosted proxy",
         "fallback_priority": 4,
     },

@@ -40,6 +40,10 @@ class WorkspaceResponse(WorkspaceBase):
     slug: str = Field("", max_length=128)
     # Current user's role in this workspace ("owner"/"admin"/"member"/"viewer")
     role: str | None = None
+    # True for the one public demo workspace. The frontend uses it to show
+    # the "Read-only demo" chip and treat a signed-in viewer without a
+    # membership as a read-only guest, not a member.
+    is_demo: bool = False
 
     model_config = {"from_attributes": True}
 

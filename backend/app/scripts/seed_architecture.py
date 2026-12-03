@@ -117,7 +117,7 @@ async def main() -> None:
     keys = load_keys(PRPILOT_ENV)
     provider_plan: list[tuple[LLMProvider, str, str]] = []
     if keys.get("GROQ_API_KEY"):
-        provider_plan.append((LLMProvider.GROQ, keys["GROQ_API_KEY"], "llama-3.3-70b-versatile"))
+        provider_plan.append((LLMProvider.GROQ, keys["GROQ_API_KEY"], "openai/gpt-oss-120b"))
     if keys.get("CEREBRAS_API_KEY"):
         provider_plan.append((LLMProvider.CEREBRAS, keys["CEREBRAS_API_KEY"], "gpt-oss-120b"))
     if keys.get("GEMINI_API_KEY"):

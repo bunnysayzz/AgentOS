@@ -24,7 +24,7 @@ class TestModelRegistry:
 
 class TestChatCompletions:
     async def test_chat_with_configured_provider(self, client, auth_headers, openai_provider, monkeypatch):
-        async def _fake(api_key, messages, model, temperature, max_tokens, base_url="https://api.openai.com/v1"):
+        async def _fake(api_key, messages, model, temperature, max_tokens, base_url="https://api.openai.com/v1", **kwargs):
             return {
                 "choices": [{"message": {"role": "assistant", "content": "Mock LLM response"}, "finish_reason": "stop"}],
                 "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
@@ -65,7 +65,7 @@ class TestChatCompletions:
             headers=auth_headers,
         )
 
-        async def _flaky(api_key, messages, model, temperature, max_tokens, base_url="https://api.openai.com/v1"):
+        async def _flaky(api_key, messages, model, temperature, max_tokens, base_url="https://api.openai.com/v1", **kwargs):
             if model == "deepseek-chat":
                 # Fallback provider succeeds
                 return {
@@ -87,7 +87,7 @@ class TestChatCompletions:
         assert data["choices"][0]["message"]["content"] == "Fallback response"
 
     async def test_all_providers_fail_returns_error(self, client, auth_headers, openai_provider, monkeypatch):
-        async def _always_fail(api_key, messages, model, temperature, max_tokens, base_url="https://api.openai.com/v1"):
+        async def _always_fail(api_key, messages, model, temperature, max_tokens, base_url="https://api.openai.com/v1", **kwargs):
             raise mcp_service.MCPError("authentication failed", 401)
 
         monkeypatch.setattr(mcp_service, "_call_openai_compatible", _always_fail)
@@ -112,7 +112,7 @@ class TestChatCompletions:
 
 class TestCostTracking:
     async def test_cost_dashboard_reflects_calls(self, client, auth_headers, openai_provider, monkeypatch):
-        async def _fake(api_key, messages, model, temperature, max_tokens, base_url="https://api.openai.com/v1"):
+        async def _fake(api_key, messages, model, temperature, max_tokens, base_url="https://api.openai.com/v1", **kwargs):
             return {
                 "choices": [{"message": {"role": "assistant", "content": "x"}, "finish_reason": "stop"}],
                 "usage": {"prompt_tokens": 1000, "completion_tokens": 500, "total_tokens": 1500},
