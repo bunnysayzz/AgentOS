@@ -1,10 +1,9 @@
 <div align="center">
 
-[<img src="assets/banner.svg" alt="AgentOS Studio | Self-hosted agent studio. Your keys. Your data." width="100%" />](https://letsagentos.onrender.com)
+<img src="assets/banner.svg" alt="AgentOS Studio | Self-hosted agent studio. Your keys. Your data." width="100%" />
 
 <br />
 
-[![Live demo](https://img.shields.io/badge/Try%20the%20live%20demo-letsagentos.onrender.com-e3b862.svg)](https://letsagentos.onrender.com)
 [![CI](https://github.com/bunnysayzz/AgentOS/actions/workflows/ci.yml/badge.svg)](https://github.com/bunnysayzz/AgentOS/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -15,10 +14,6 @@
 AgentOS Studio is a **bring-your-own-key** control plane for AI agents - the part of the stack that OpenAI's ChatGPT and hosted platforms keep locked in. Run it on your own infrastructure, connect your own LLM API keys, and get chat, agents, workflows, tools, secrets, and execution tracing in one deploy.
 
 No per-seat pricing. No inference markup. No data leaving your infrastructure.
-
-> ### 🔗 Try it live - no signup required
-> [letsagentos.onrender.com](https://letsagentos.onrender.com) runs the real thing in guest mode: browse every page and the community gallery without an account. Guest mode is browse-only: saving work, creating agents, and chatting with a model need an account. For full use with no account at all, run it locally (see below).
-> [Browse the community agent gallery](https://letsagentos.onrender.com/gallery) and clone a proven agent into your workspace with one click.
 
 ---
 
