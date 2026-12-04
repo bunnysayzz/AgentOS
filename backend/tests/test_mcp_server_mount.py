@@ -1,7 +1,7 @@
 """MCP server mount tests - the /mcp endpoint really serves MCP clients.
 
 Regression coverage for the mount bugs fixed with #40:
-1. The FastMCP app has its own lifespan (session_manager.run()), but
+1. The MCPServer app has its own lifespan (session_manager.run()), but
    FastAPI's custom lifespan replaced the router lifespan that would have
    run it, so every /mcp request 500d with "Task group is not initialized".
 2. The Streamable HTTP route lives at /mcp inside the mounted app, so
