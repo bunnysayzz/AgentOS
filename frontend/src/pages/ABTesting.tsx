@@ -1,15 +1,15 @@
 import { useState } from 'react'
-import { useParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { apiErrorDetail } from '../utils/apiError'
 import {
   TrendingUpIcon, PlusIcon, PlayIcon, StopIcon, RefreshCwIcon, EyeIcon,
   TrophyIcon, CheckIcon, XIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
-import { useWorkspaceStore } from '@/stores/workspaceStore'
-import WorkspaceSelector from '@/components/WorkspaceSelector'
-import WorkspaceRequired from '@/components/WorkspaceRequired'
+import { apiErrorDetail } from '@/types/api'
+import PageHeader from '@/components/PageHeader'
+import EmptyState from '@/components/EmptyState'
+import RequireWorkspace from '@/components/RequireWorkspace'
+import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
 
@@ -70,10 +70,16 @@ function fmtDate(iso?: string | null) {
 }
 
 export default function ABTesting() {
+  const wsId = useWorkspaceId()
+  return (
+    <RequireWorkspace title="A/B Testing" description="Select a workspace to run prompt experiments" wsId={wsId}>
+      {(wsId) => <ABTestingContent wsId={wsId} />}
+    </RequireWorkspace>
+  )
+}
+
+function ABTestingContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
-  const { workspaceId: paramWsId } = useParams<{ workspaceId?: string }>()
-  const storeWsId = useWorkspaceStore((s) => s.selectedWorkspaceId)
-  const wsId = paramWsId || storeWsId
 
   const [showCreate, setShowCreate] = useState(false)
   const [testName, setTestName] = useState('')
@@ -118,7 +124,7 @@ export default function ABTesting() {
       setSelectedTestId(test.id)
       toast.success('A/B test created', test.name)
     },
-    onError: (err) => toast.error('Failed to create test', apiErrorDetail(err)),
+    onError: (err: unknown) => toast.error('Failed to create test', apiErrorDetail(err)),
   })
 
   const { mutate: startTest, isPending: starting } = useMutation({
@@ -127,7 +133,7 @@ export default function ABTesting() {
       qc.invalidateQueries({ queryKey: ['ab-tests', wsId] })
       toast.success('Test started')
     },
-    onError: (err) => toast.error('Failed to start test', apiErrorDetail(err)),
+    onError: (err: unknown) => toast.error('Failed to start test', apiErrorDetail(err)),
   })
 
   const { mutate: stopTest, isPending: stopping } = useMutation({
@@ -136,10 +142,9 @@ export default function ABTesting() {
       qc.invalidateQueries({ queryKey: ['ab-tests', wsId] })
       toast.success('Test stopped')
     },
-    onError: (err) => toast.error('Failed to stop test', apiErrorDetail(err)),
+    onError: (err: unknown) => toast.error('Failed to stop test', apiErrorDetail(err)),
   })
 
-  if (!wsId) return <WorkspaceRequired title="A/B Testing" description="Select a workspace to run prompt experiments" />
 
   const variantStats: VariantStats[] = results
     ? Object.values(results.variants).filter((v) => v.variant)
@@ -148,13 +153,11 @@ export default function ABTesting() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">A/B Testing</h1>
-          <p className="text-surface-400 text-sm mt-1">Split-test prompt variants and compare performance</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <WorkspaceSelector />
+      <PageHeader
+        title="A/B Testing"
+        subtitle="Split-test prompt variants and compare performance"
+        workspacePicker
+        actions={
           <button
             onClick={() => setShowCreate(!showCreate)}
             className={cn('flex items-center gap-2 px-4 py-2 rounded-xl font-medium transition-all', showCreate ? 'bg-surface-800 text-surface-300 border border-surface-700/50' : 'btn-primary')}
@@ -162,8 +165,8 @@ export default function ABTesting() {
             {showCreate ? <XIcon size={16} /> : <PlusIcon size={16} />}
             {showCreate ? 'Cancel' : 'New Test'}
           </button>
-        </div>
-      </div>
+        }
+      />
 
       {/* Create test */}
       {showCreate && (
@@ -285,11 +288,11 @@ export default function ABTesting() {
           </div>
 
           {testList.length === 0 ? (
-            <div className="py-8 text-center">
-              <TrendingUpIcon className="w-10 h-10 text-surface-600 mx-auto mb-2" />
-              <p className="text-surface-500 text-sm">No A/B tests yet</p>
-              <p className="text-xs text-surface-600 mt-1">Create a test to compare prompt variants</p>
-            </div>
+            <EmptyState
+              icon={<TrendingUpIcon size={24} />}
+              title="No A/B tests yet"
+              description="Create a test to compare prompt variants"
+            />
           ) : (
             <div className="space-y-2 max-h-[420px] overflow-y-auto">
               {testList.map((test) => (

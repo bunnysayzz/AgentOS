@@ -1,12 +1,15 @@
-import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { GlobeIcon, PlusIcon, SearchIcon, Trash2Icon, WrenchIcon, ChevronRightIcon, ArrowLeftIcon, CodeIcon, CpuIcon } from '@/components/Icons'
 import api from '@/services/api'
-import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useIsGuest } from '@/utils/guest'
-import WorkspaceSelector from '@/components/WorkspaceSelector'
-import WorkspaceRequired from '@/components/WorkspaceRequired'
+import PageHeader from '@/components/PageHeader'
+import EmptyState from '@/components/EmptyState'
+import CreateModal from '@/components/CreateModal'
+import { SkeletonCard } from '@/components/Skeleton'
+import RequireWorkspace from '@/components/RequireWorkspace'
+import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import TabBar, { type TabItem } from '@/components/TabBar'
 import { confirm } from '@/components/ConfirmDialog'
 import { toast } from '@/components/Toast'
@@ -28,12 +31,30 @@ function toolTypeIcon(type: string, size = 18) {
 }
 
 export default function Tools() {
+  const wsId = useWorkspaceId()
+  return (
+    <RequireWorkspace title="Tools" description="Select a workspace to view tools" wsId={wsId}>
+      {(wsId) => <ToolsContent wsId={wsId} />}
+    </RequireWorkspace>
+  )
+}
+
+function ToolsContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
-  const { workspaceId: paramWsId } = useParams<{ workspaceId?: string }>()
-  const storeWsId = useWorkspaceStore((s) => s.selectedWorkspaceId)
-  const wsId = paramWsId || storeWsId
   const [showCreate, setShowCreate] = useState(false)
   const isGuest = useIsGuest()
+  const [searchParams, setSearchParams] = useSearchParams()
+  // ?new=1 (dashboard CTA) opens the create form directly.
+  useEffect(() => {
+    if (searchParams.get('new') === '1') {
+      setShowCreate(true)
+      const next = new URLSearchParams(searchParams)
+      next.delete('new')
+      setSearchParams(next, { replace: true })
+    }
+    // Entry point only - run once on mount.
+  }, [])
+
   const [tab, setTab] = useState<'workspace' | 'public'>('workspace')
   const [detailId, setDetailId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
@@ -72,7 +93,6 @@ export default function Tools() {
   )
   const isLoading = tab === 'workspace' ? wsLoading : pubLoading
 
-  if (!wsId) return <WorkspaceRequired title="Tools" description="Select a workspace to view tools" />
 
   // ── Detail View ──
   if (detailId) {
@@ -119,10 +139,12 @@ export default function Tools() {
   // ── List View ──
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div><h1 className="text-2xl font-bold">Tools</h1><p className="text-surface-400 text-sm mt-1">{filtered.length} tool{filtered.length !== 1 ? 's' : ''}</p></div>
-        <div className="flex items-center gap-3"><WorkspaceSelector />{isGuest ? (<Link to="/login?next=/tools&reason=Creating+tools+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating tools needs an account"><PlusIcon size={16} />New Tool</Link>) : (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Tool</button>)}</div>
-      </div>
+      <PageHeader
+        title="Tools"
+        subtitle={`${filtered.length} tool${filtered.length !== 1 ? 's' : ''}`}
+        workspacePicker
+        actions={isGuest ? (<Link to="/login?next=/tools&reason=Creating+tools+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating tools needs an account"><PlusIcon size={16} />New Tool</Link>) : (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Tool</button>)}
+      />
 
       {/* Tabs + Search */}
       <div className="flex flex-wrap items-center gap-3">
@@ -144,16 +166,14 @@ export default function Tools() {
       </div>
 
       {isLoading ? (
-        <div className="grid gap-3">{Array.from({ length: 3 }).map((_, i) => <div key={i} className="card animate-pulse"><div className="h-5 w-48 bg-surface-800 rounded mb-2" /><div className="h-4 w-32 bg-surface-800 rounded" /></div>)}</div>
+        <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
       ) : filtered.length === 0 ? (
-        <div className="glass-panel p-12 text-center">
-          <WrenchIcon className="w-12 h-12 text-surface-600 mx-auto mb-3" />
-          <h3 className="text-lg font-medium text-surface-400">{search ? 'No matching tools' : 'No tools found'}</h3>
-          <p className="text-sm text-surface-500 mt-2 mb-4">
-            {search ? `No tools match "${search}". Try a different search.` : 'Create your first tool to extend agent capabilities.'}
-          </p>
-          {!search && !isGuest && <button onClick={() => setShowCreate(true)} className="btn-primary">Create Tool</button>}
-        </div>
+        <EmptyState
+          icon={<WrenchIcon size={24} />}
+          title={search ? 'No matching tools' : 'No tools found'}
+          description={search ? `No tools match "${search}". Try a different search.` : 'Create your first tool to extend agent capabilities.'}
+          action={!search && !isGuest ? <button onClick={() => setShowCreate(true)} className="btn-primary">Create Tool</button> : undefined}
+        />
       ) : (
         <div className="grid gap-3">
           {filtered.map((tool) => (
@@ -184,23 +204,23 @@ export default function Tools() {
         </div>
       )}
       {showCreate && !isGuest && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={() => setShowCreate(false)}>
-          <div className="w-full max-w-md glass-panel p-6" onClick={(e) => e.stopPropagation()}>
-            <h2 className="text-lg font-semibold mb-4">Create Tool</h2>
-            <div className="space-y-4">
+        <CreateModal
+          title="Create Tool"
+          onClose={() => setShowCreate(false)}
+          footer={
+            <>
+              <button onClick={() => setShowCreate(false)} className="btn-secondary flex-1">Cancel</button>
+              <button onClick={() => create(form)} disabled={!form.name.trim() || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
+                {creating ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><PlusIcon size={16} />Create</>}
+              </button>
+            </>
+          }
+        >
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label><input type="text" placeholder="My Tool" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input-field" /></div>
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Slug</label><input type="text" placeholder="my-tool" value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} className="input-field" /></div>
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Description</label><textarea placeholder="What does this tool do?" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="input-field min-h-[60px] resize-none" rows={2} /></div>
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Type</label><select value={form.tool_type} onChange={(e) => setForm({ ...form, tool_type: e.target.value })} className="input-field"><option value="custom">Custom</option><option value="builtin">Built-in</option><option value="mcp">MCP</option><option value="webhook">Webhook</option></select></div>
-              <div className="flex gap-3 pt-2">
-                <button onClick={() => setShowCreate(false)} className="btn-secondary flex-1">Cancel</button>
-                <button onClick={() => create(form)} disabled={!form.name.trim() || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
-                  {creating ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><PlusIcon size={16} />Create</>}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        </CreateModal>
       )}
     </div>
   )

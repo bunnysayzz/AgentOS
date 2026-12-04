@@ -401,6 +401,11 @@ export default function MCPGateway() {
               icon={<DatabaseIcon size={26} />}
               title="No servers available"
               description="The marketplace catalog is empty right now."
+              action={
+                <button onClick={() => marketplaceQuery.refetch()} className="btn-primary flex items-center gap-2 mx-auto">
+                  Retry
+                </button>
+              }
             />
           ) : (
             <div className="grid gap-3 sm:grid-cols-2">

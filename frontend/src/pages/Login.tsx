@@ -1,12 +1,12 @@
 import { useState, useEffect } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { motion } from 'framer-motion'
-import { ArrowRightIcon, EyeIcon, EyeOffIcon, LockIcon, LogInIcon, LogoIcon, MailIcon, GoogleIcon, SparklesIcon } from '@/components/Icons'
+import { ArrowRightIcon, EyeIcon, EyeOffIcon, LockIcon, LogInIcon, MailIcon, GoogleIcon, SparklesIcon } from '@/components/Icons'
+import { apiErrorMessage, errorCode, errorMessage } from '@/types/api'
+import AuthLayout, { AuthLoading } from '@/components/AuthLayout'
 import { useAuthStore } from '@/stores/authStore'
 import { fetchSetupStatus } from '@/services/demo'
 import { loginWithGoogle, checkGoogleRedirect, loginWithFirebaseEmail, firebaseUserToStoreUser, type FirebaseUser } from '@/services/firebase'
 import axios from 'axios'
-import { errorCode, errorMessage } from '../utils/apiError'
 
 const API_BASE = import.meta.env.VITE_API_URL
 
@@ -38,14 +38,14 @@ function SetupHint() {
 }
 
 function firebaseAuthErrorMessage(err: unknown): string {
-  const code: string = errorCode(err) || ''
+  const code: string = errorCode(err)
   if (code.includes('user-not-found') || code.includes('wrong-password') || code.includes('invalid-credential')) {
     return 'Invalid email or password.'
   }
   if (code.includes('too-many-requests')) return 'Too many attempts. Please try again later.'
   if (code.includes('invalid-email')) return 'Please enter a valid email address.'
   if (code.includes('user-disabled')) return 'This account has been disabled.'
-  return errorMessage(err) || 'Login failed. Please try again.'
+  return apiErrorMessage(err, 'Login failed. Please try again.')
 }
 
 function googleAuthErrorMessage(err: unknown): string {
@@ -213,67 +213,11 @@ export default function Login() {
 
   // Show spinner while checking for Google redirect result
   if (googleLoading) {
-    return (
-      <div className="min-h-screen relative flex items-center justify-center">
-        <div className="stage" aria-hidden />
-        <div className="text-center space-y-4">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-[#16151a] to-[#08080b] border border-primary-600/40 shadow-lg shadow-primary-500/25 mx-auto">
-            <LogoIcon size={30} />
-          </div>
-          <div className="flex items-center gap-3 text-surface-400">
-            <div className="w-5 h-5 border-2 border-surface-700 border-t-primary-400 rounded-full animate-spin" />
-            <span className="text-sm">Signing you in…</span>
-          </div>
-        </div>
-      </div>
-    )
+    return <AuthLoading message="Signing you in…" />
   }
 
   return (
-    <div className="min-h-screen relative flex items-center justify-center p-4">
-      <div className="stage" aria-hidden />
-      
-      {/* Animated background orbs */}
-      <motion.div 
-        className="fixed top-1/4 left-1/4 w-96 h-96 rounded-full bg-primary-500/10 blur-3xl pointer-events-none"
-        animate={{ scale: [1, 1.2, 1], x: [0, 30, 0], y: [0, -20, 0] }}
-        transition={{ duration: 8, repeat: Infinity, ease: "easeInOut" }}
-      />
-      <motion.div 
-        className="fixed bottom-1/4 right-1/4 w-80 h-80 rounded-full bg-info/10 blur-3xl pointer-events-none"
-        animate={{ scale: [1, 1.15, 1], x: [0, -20, 0], y: [0, 30, 0] }}
-        transition={{ duration: 10, repeat: Infinity, ease: "easeInOut", delay: 2 }}
-      />
-      
-      <div className="w-full max-w-md relative">
-        {/* Header */}
-        <motion.div 
-          className="text-center mb-8"
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-        >
-          <motion.div 
-            className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-[#16151a] to-[#08080b] border border-primary-600/40 shadow-lg shadow-primary-500/25 mb-5"
-            whileHover={{ scale: 1.05, rotate: 5 }}
-            transition={{ type: "spring", stiffness: 300, damping: 15 }}
-          >
-            <LogoIcon size={30} />
-          </motion.div>
-          <p className="microlabel mb-3">AgentOS Studio | agent orchestration</p>
-          <h1 className="text-4xl font-semibold tracking-tight text-surface-100">
-            Welcome back
-          </h1>
-          <p className="text-surface-400 text-sm mt-2">Sign in to your account</p>
-        </motion.div>
-
-        {/* Form */}
-        <motion.div 
-          className="glass-strong rounded-2xl p-6 space-y-4 shadow-glass"
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.2, duration: 0.5 }}
-        >
+    <AuthLayout eyebrow="AgentOS Studio | agent orchestration" title={'Welcome back'} subtitle={'Sign in to your account'}>
           {/* One-line reason the guest was sent here (RequireAuth), e.g.
               "Secrets need an account" - shown above the form, not hidden. */}
           {reason && (
@@ -398,8 +342,6 @@ export default function Login() {
               <ArrowRightIcon size={11} className="inline ml-1 group-hover:translate-x-0.5 transition-transform" />
             </Link>
           </div>
-        </motion.div>
-      </div>
-    </div>
+    </AuthLayout>
   )
 }

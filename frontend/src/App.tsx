@@ -37,7 +37,9 @@ const Dashboard = lazy(() => import('@/pages/Dashboard'))
 const Workspaces = lazy(() => import('@/pages/Workspaces'))
 const WorkspaceDetail = lazy(() => import('@/pages/WorkspaceDetail'))
 const Agents = lazy(() => import('@/pages/Agents'))
+const AgentDetail = lazy(() => import('@/pages/AgentDetail'))
 const Workflows = lazy(() => import('@/pages/Workflows'))
+const WorkflowDetail = lazy(() => import('@/pages/WorkflowDetail'))
 const Tools = lazy(() => import('@/pages/Tools'))
 const Prompts = lazy(() => import('@/pages/Prompts'))
 const Secrets = lazy(() => import('@/pages/Secrets'))
@@ -67,7 +69,9 @@ const PRELOAD = [
   import('@/pages/Workspaces'),
   import('@/pages/WorkspaceDetail'),
   import('@/pages/Agents'),
+  import('@/pages/AgentDetail'),
   import('@/pages/Workflows'),
+  import('@/pages/WorkflowDetail'),
   import('@/pages/Tools'),
   import('@/pages/Prompts'),
   import('@/pages/MCPGateway'),
@@ -174,6 +178,7 @@ function App() {
             <Route path="/workspaces/:workspaceId" element={<WorkspaceDetail />} />
             <Route path="/workspaces/:workspaceId/agents" element={<Agents />} />
             <Route path="/workspaces/:workspaceId/workflows" element={<Workflows />} />
+            <Route path="/workspaces/:workspaceId/workflows/:id" element={<WorkflowDetail />} />
             <Route path="/workspaces/:workspaceId/tools" element={<Tools />} />
             <Route path="/workspaces/:workspaceId/prompts" element={<Prompts />} />
             <Route path="/workspaces/:workspaceId/artifacts" element={<Artifacts />} />
@@ -181,7 +186,10 @@ function App() {
             <Route path="/workspaces/:workspaceId/telemetry" element={<Telemetry />} />
             <Route path="/workspaces/:workspaceId/graphs" element={<ExecutionGraphs />} />
             <Route path="/agents" element={<Agents />} />
+            <Route path="/agents/:id" element={<AgentDetail />} />
+            <Route path="/workspaces/:workspaceId/agents/:id" element={<AgentDetail />} />
             <Route path="/workflows" element={<Workflows />} />
+            <Route path="/workflows/:id" element={<WorkflowDetail />} />
             <Route path="/tools" element={<Tools />} />
             <Route path="/prompts" element={<Prompts />} />
             <Route path="/artifacts" element={<Artifacts />} />

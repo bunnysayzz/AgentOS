@@ -1,57 +1,92 @@
 import { useEffect, useState } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  ActivityIcon, ArrowLeftIcon, BotIcon, GlobeIcon, MessageSquareIcon,
-  PauseIcon, PlayIcon, PlusIcon, StopIcon, WrenchIcon, KeyIcon,
-  Trash2Icon, CheckIcon, XIcon, RefreshCwIcon,
+  BotIcon, GlobeIcon, PlusIcon,
 } from '@/components/Icons'
 import { useIsGuest } from '@/utils/guest'
-import DemoChat from '@/components/DemoChat'
-import { type DemoAgent, fetchSetupStatus } from '@/services/demo'
+import { fetchSetupStatus } from '@/services/demo'
 import api from '@/services/api'
-import { useWorkspaceStore } from '@/stores/workspaceStore'
-import WorkspaceSelector from '@/components/WorkspaceSelector'
-import WorkspaceRequired from '@/components/WorkspaceRequired'
-import ChatInterface from '@/components/ChatInterface'
-import TabBar, { type TabItem } from '@/components/TabBar'
+import { apiErrorMessage, AgentConfig, ModelListResponse, PromptVersion } from '@/types/api'
+import PageHeader from '@/components/PageHeader'
+import EmptyState from '@/components/EmptyState'
+import CreateModal from '@/components/CreateModal'
+import { SkeletonCard } from '@/components/Skeleton'
+import RequireWorkspace from '@/components/RequireWorkspace'
+import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
-import { apiErrorDetail } from '../utils/apiError'
-
-interface Execution { id: string; status: string; duration_ms?: number; total_tokens?: number; cost_usd?: number; created_at?: string; error_message?: string; output_data?: { response?: unknown } }
-
-interface Secret { id: string; name?: string; environment?: string; slug?: string }
 
 interface Agent {
   id: string; name: string; description?: string; system_prompt?: string;
   status: string; model_name: string; model_provider?: string;
-  tool_ids?: string[]; config?: Record<string, unknown>; created_at: string;
+  tool_ids?: string[]; config?: AgentConfig; created_at: string;
   published?: boolean
 }
 
-interface Tool {
-  id: string; name: string; slug: string; tool_type: string; description?: string
+type AgentCreateResult = Agent & { agent?: Agent }
+
+interface ProviderConfig {
+  provider: string
+  default_model: string | null
+  is_configured: boolean
+  base_url: string | null
 }
 
-const AGENT_DETAIL_TABS: TabItem<'chat' | 'executions' | 'tools'>[] = [
-  { id: 'chat', label: 'Chat', icon: MessageSquareIcon },
-  { id: 'executions', label: 'Executions', icon: ActivityIcon },
-  { id: 'tools', label: 'Tools', icon: WrenchIcon },
+// Fallback when no provider is configured yet: the well-known providers
+// with their default models (same defaults as the backend metadata).
+const KNOWN_PROVIDERS: { provider: string; label: string; default_model: string }[] = [
+  { provider: 'openai', label: 'OpenAI', default_model: 'gpt-4o' },
+  { provider: 'anthropic', label: 'Anthropic', default_model: 'claude-3-5-sonnet-20241022' },
+  { provider: 'google', label: 'Google Gemini', default_model: 'gemini-2.0-flash' },
+  { provider: 'groq', label: 'Groq', default_model: 'llama-3.3-70b-versatile' },
+  { provider: 'deepseek', label: 'DeepSeek', default_model: 'deepseek-chat' },
+  { provider: 'openrouter', label: 'OpenRouter', default_model: 'meta-llama/llama-3.3-70b-instruct:free' },
+  { provider: 'mistral', label: 'Mistral AI', default_model: 'mistral-large-latest' },
+  { provider: 'cerebras', label: 'Cerebras', default_model: 'gpt-oss-120b' },
 ]
 
+const DEFAULT_MODELS: Record<string, string> = Object.fromEntries(
+  KNOWN_PROVIDERS.map((p) => [p.provider, p.default_model]),
+)
+
+function providerLabel(provider: string): string {
+  return KNOWN_PROVIDERS.find((p) => p.provider === provider)?.label
+    || provider.replace(/_/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase())
+}
+
+const MEMORY_OPTIONS = [
+  { value: 'off', label: 'Off - no memory', desc: 'Each chat starts fresh.' },
+  { value: 'workspace', label: 'Workspace memory', desc: 'Shared across sessions in this workspace.' },
+  { value: 'session', label: 'Session memory', desc: 'Remembered within one chat session.' },
+]
+
+const DEFAULT_FORM = {
+  name: '', description: '', system_prompt: '',
+  model_provider: 'openai', model_name: 'gpt-4o', memory_mode: 'off',
+}
+
 export default function Agents() {
+  const wsId = useWorkspaceId()
+  return (
+    <RequireWorkspace title="Agents" description="Select a workspace to view agents" wsId={wsId}>
+      {(wsId) => <AgentsContent wsId={wsId} />}
+    </RequireWorkspace>
+  )
+}
+
+function AgentsContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const isGuest = useIsGuest()
-  const [chatAgent, setChatAgent] = useState<DemoAgent | null>(null)
-  const { workspaceId: paramWsId } = useParams<{ workspaceId?: string }>()
-  const storeWsId = useWorkspaceStore((s) => s.selectedWorkspaceId)
-  const wsId = paramWsId || storeWsId
+  const navigate = useNavigate()
   const [showCreate, setShowCreate] = useState(false)
-  const [detailId, setDetailId] = useState<string | null>(null)
-  const [form, setForm] = useState({ name: '', description: '', system_prompt: '', model_name: 'gpt-4o' })
-  const [agentDetailTab, setAgentDetailTab] = useState<'chat' | 'executions' | 'tools'>('chat')
-  const [searchParams] = useSearchParams()
+  const [form, setForm] = useState(DEFAULT_FORM)
+  const [promptId, setPromptId] = useState('')
+  const [promptLoading, setPromptLoading] = useState(false)
+  const [searchParams, setSearchParams] = useSearchParams()
+
+  // Deep links: /agents?open=<id> (old Gallery clone link) now routes to
+  // the real detail route; /agents?new=1 opens the create form (dashboard CTA).
 
   // Operator-configured default model (setup / Admin UI) seeds the New
   // Agent form instead of the hardcoded gpt-4o.
@@ -68,14 +103,20 @@ export default function Agents() {
     setShowCreate(true)
   }
 
-  // Deep links: /agents?open=<id> (from Gallery clone) opens that agent.
   useEffect(() => {
     const openId = searchParams.get('open')
     if (openId) {
-      setAgentDetailTab('chat')
-      setDetailId(openId)
+      navigate(`/agents/${encodeURIComponent(openId)}`, { replace: true })
+      return
     }
-  }, [searchParams])
+    if (searchParams.get('new') === '1') {
+      setShowCreate(true)
+      const next = new URLSearchParams(searchParams)
+      next.delete('new')
+      setSearchParams(next, { replace: true })
+    }
+    // Run once on mount - the params are entry points, not live state.
+  }, [])
 
   const { data: agents, isLoading } = useQuery({
     queryKey: ['agents', wsId],
@@ -83,32 +124,77 @@ export default function Agents() {
     enabled: !!wsId,
   })
 
-  const { data: executions } = useQuery({
-    queryKey: ['agent-executions', detailId],
-    queryFn: () => api.get(`/workspaces/${wsId}/agents/${detailId}/executions`).then((r) => r.data),
-    enabled: !!detailId && !!wsId,
-    // Poll while any execution is still in flight so the background engine's
-    // result (output/tokens/status) shows up automatically. 5s interval
-    // (was 2s) - still live for run feedback, far gentler on the API.
-    refetchInterval: (query) => {
-      const rows: Execution[] = query.state.data || []
-      return rows.some((e: Execution) => ['pending', 'running', 'paused'].includes(e.status)) ? 5000 : false
-    },
+  // ── Provider picker: configured providers first ──
+  const { data: providerConfigs } = useQuery({
+    queryKey: ['provider-configs'],
+    queryFn: () => api.get('/mcp/providers').then((r) => r.data),
+    enabled: showCreate,
+    staleTime: 5 * 60_000,
   })
+  const configList: ProviderConfig[] = Array.isArray(providerConfigs) ? providerConfigs : []
+  const configured = configList.filter((c) => c.is_configured)
+  const providerOptions = configured.length > 0
+    ? configured.map((c) => ({
+        provider: c.provider,
+        label: providerLabel(c.provider),
+        default_model: c.default_model || DEFAULT_MODELS[c.provider] || 'gpt-4o',
+      }))
+    : KNOWN_PROVIDERS
 
-  // ── Available tools for binding ──
-  const { data: availableTools } = useQuery({
-    queryKey: ['tools', wsId],
-    queryFn: () => api.get(`/workspaces/${wsId}/tools`).then((r) => r.data),
-    enabled: !!wsId,
+  // ── Model picker: live models for the selected provider ──
+  const { data: modelList } = useQuery({
+    queryKey: ['mcp-models', form.model_provider],
+    queryFn: () => api.get<ModelListResponse>('/mcp/models', { params: { provider: form.model_provider } }).then((r) => r.data),
+    enabled: showCreate && !!form.model_provider,
+    staleTime: 5 * 60_000,
   })
+  const apiModels: string[] = Array.isArray(modelList?.models)
+    ? modelList.models.map((m) => m.model_name).filter(Boolean)
+    : []
+  const providerDefault = providerOptions.find((p) => p.provider === form.model_provider)?.default_model
+    || DEFAULT_MODELS[form.model_provider]
+    || 'gpt-4o'
+  const modelOptions = Array.from(new Set(
+    [...apiModels, providerDefault, form.model_name].filter(Boolean),
+  ))
 
-  // ── Available secrets for injection ──
-  const { data: availableSecrets } = useQuery({
-    queryKey: ['secrets', wsId],
-    queryFn: () => api.get(`/workspaces/${wsId}/secrets/`).then((r) => r.data),
-    enabled: !!wsId,
+  // ── Prompt picker: workspace prompt templates ──
+  const { data: prompts } = useQuery({
+    queryKey: ['prompts', wsId],
+    queryFn: () => api.get(`/workspaces/${wsId}/prompts`).then((r) => r.data),
+    enabled: showCreate && !!wsId,
+    staleTime: 5 * 60_000,
   })
+  const promptList: { id: string; name: string; description?: string }[] =
+    Array.isArray(prompts) ? prompts : []
+
+  const handleProviderChange = (provider: string) => {
+    const def = providerOptions.find((p) => p.provider === provider)?.default_model
+      || DEFAULT_MODELS[provider]
+      || 'gpt-4o'
+    setForm((f) => ({ ...f, model_provider: provider, model_name: def }))
+  }
+
+  // Picking a prompt fills the system prompt with its latest version.
+  const handlePromptChange = async (id: string) => {
+    setPromptId(id)
+    if (!id) return
+    setPromptLoading(true)
+    try {
+      const { data } = await api.get<PromptVersion[]>(`/prompts/${id}/versions`)
+      const versions: PromptVersion[] = Array.isArray(data) ? data : []
+      const latest = versions.sort((a, b) => (b.version ?? 0) - (a.version ?? 0))[0]
+      if (latest?.content) {
+        setForm((f) => ({ ...f, system_prompt: latest.content || '' }))
+      } else {
+        toast.error('Prompt has no content', 'That prompt has no saved version yet.')
+      }
+    } catch (err: unknown) {
+      toast.error('Could not load prompt', apiErrorMessage(err, 'Failed to load the prompt content.'))
+    } finally {
+      setPromptLoading(false)
+    }
+  }
 
   // ── Gallery publish / unpublish ──
   const { mutate: togglePublish } = useMutation({
@@ -120,23 +206,30 @@ export default function Agents() {
         ? 'The agent was published to the community gallery.'
         : 'The agent was removed from the community gallery.')
     },
-    onError: (err) =>
-      toast.error('Could not update gallery', apiErrorDetail(err) || 'Failed to update the gallery.'),
+    onError: (err: unknown) =>
+      toast.error('Could not update gallery', apiErrorMessage(err, 'Failed to update the gallery.')),
   })
 
   const { mutate: create, isPending: creating } = useMutation({
-    mutationFn: (d: typeof form) => api.post(`/workspaces/${wsId}/agents/`, d).then((r) => r.data),
-    onSuccess: (data: { id?: string; name?: string; agent?: { id?: string } }) => {
+    mutationFn: (d: typeof form) => api.post<AgentCreateResult>(`/workspaces/${wsId}/agents/`, {
+      name: d.name,
+      description: d.description,
+      system_prompt: d.system_prompt,
+      model_provider: d.model_provider,
+      model_name: d.model_name,
+      // Memory mode is stored on the agent config (free-form dict the
+      // backend persists); the detail view surfaces it.
+      config: { memory_mode: d.memory_mode, memory_enabled: d.memory_mode !== 'off' },
+    }).then((r) => r.data),
+    onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ['agents', wsId] })
       qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
       setShowCreate(false)
-      setForm({ name: '', description: '', system_prompt: '', model_name: 'gpt-4o' })
-      // Continue the story: land on the new agent's detail view, ready to chat.
+      setForm(DEFAULT_FORM)
+      setPromptId('')
+      // Continue the story: land on the new agent's detail page, ready to chat.
       const newId = data?.id || data?.agent?.id
-      if (newId) {
-        setAgentDetailTab('chat')
-        setDetailId(newId)
-      }
+      if (newId) navigate(`/agents/${newId}`)
       toast.success('Agent created', `"${data?.name || form.name}" is ready. Configure it or start chatting.`)
     },
   })
@@ -151,379 +244,46 @@ export default function Agents() {
 
   const { mutate: createFromTemplate, isPending: creatingFromTemplate } = useMutation({
     mutationFn: (templateId: string) =>
-      api.post(`/workspaces/${wsId}/agents/from-template`, { template_id: templateId }).then((r) => r.data),
-    onSuccess: (data: { id?: string; agent?: { id?: string } }) => {
+      api.post<AgentCreateResult>(`/workspaces/${wsId}/agents/from-template`, { template_id: templateId }).then((r) => r.data),
+    onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ['agents', wsId] })
       qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
       setShowCreate(false)
       const newId = data?.id || data?.agent?.id
-      if (newId) {
-        setAgentDetailTab('chat')
-        setDetailId(newId)
-      }
+      if (newId) navigate(`/agents/${newId}`)
       toast.success('Agent created', 'Template agent added to your workspace.')
     },
-    onError: (err) =>
-      toast.error('Could not create agent', apiErrorDetail(err) || 'Failed to create from template.'),
-  })
-
-  const [executeError, setExecuteError] = useState<string | null>(null)
-
-  const { mutate: execute } = useMutation({
-    mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${id}/execute`).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['agent-executions', detailId] }); setExecuteError(null) },
-    onError: (err) => setExecuteError(apiErrorDetail(err) || 'Failed to execute agent'),
-  })
-
-  const execMutations = {
-    start: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${detailId}/executions/${id}/start`).then((r) => r.data), onSuccess: () => qc.invalidateQueries({ queryKey: ['agent-executions', detailId] }) }),
-    pause: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${detailId}/executions/${id}/pause`).then((r) => r.data), onSuccess: () => qc.invalidateQueries({ queryKey: ['agent-executions', detailId] }) }),
-    resume: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${detailId}/executions/${id}/resume`).then((r) => r.data), onSuccess: () => qc.invalidateQueries({ queryKey: ['agent-executions', detailId] }) }),
-    cancel: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${detailId}/executions/${id}/cancel`).then((r) => r.data), onSuccess: () => qc.invalidateQueries({ queryKey: ['agent-executions', detailId] }) }),
-  }
-
-  // ── Tool binding mutation ──
-  const { mutate: updateAgentTools } = useMutation({
-    mutationFn: ({ agentId, tool_ids }: { agentId: string; tool_ids: string[] }) =>
-      api.patch(`/workspaces/${wsId}/agents/${agentId}`, { tool_ids }).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['agents', wsId] }); toast.success('Tools updated', 'Agent tools have been updated.') },
-    onError: (err) => toast.error('Failed to update tools', apiErrorDetail(err)),
-  })
-
-  // ── Secret injection mutation ──
-  const { mutate: injectSecret } = useMutation({
-    mutationFn: ({ agentId, secret_id }: { agentId: string; secret_id: string }) => {
-      const agent = list.find((a) => a.id === agentId)
-      const injectedSecrets: string[] = (agent?.config?.injected_secrets as string[] | undefined) || []
-      return api.patch(`/workspaces/${wsId}/agents/${agentId}`, {
-        config: { ...agent?.config, injected_secrets: [...injectedSecrets, secret_id] }
-      }).then((r) => r.data)
-    },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['agents', wsId] }); toast.success('Secret injected', 'Secret has been injected into the agent.') },
-    onError: (err) => toast.error('Failed to inject secret', apiErrorDetail(err)),
-  })
-
-  const { mutate: removeInjectedSecret } = useMutation({
-    mutationFn: ({ agentId, secret_id }: { agentId: string; secret_id: string }) => {
-      const agent = list.find((a) => a.id === agentId)
-      const injectedSecrets: string[] = (agent?.config?.injected_secrets as string[] | undefined) || []
-      return api.patch(`/workspaces/${wsId}/agents/${agentId}`, {
-        config: { ...agent?.config, injected_secrets: injectedSecrets.filter((s: string) => s !== secret_id) }
-      }).then((r) => r.data)
-    },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['agents', wsId] }); toast.success('Secret removed', 'Secret has been removed from the agent.') },
+    onError: (err: unknown) =>
+      toast.error('Could not create agent', apiErrorMessage(err, 'Failed to create from template.')),
   })
 
   const list: Agent[] = Array.isArray(agents) ? agents : []
-  const execList: Execution[] = Array.isArray(executions) ? executions : []
-  const toolsList: Tool[] = Array.isArray(availableTools) ? availableTools : []
-  const secretsList: Secret[] = Array.isArray(availableSecrets) ? availableSecrets : []
 
-  if (!wsId) return <WorkspaceRequired title="Agents" description="Select a workspace to view agents" />
-
-  // ── Agent Detail View ──
-  if (detailId) {
-    const agent = list.find((a) => a.id === detailId)
-    if (!agent) return <div className="space-y-4"><button onClick={() => setDetailId(null)} className="text-primary-400">&larr; Back</button><p>Not found</p></div>
-
-    const agentToolIds = agent.tool_ids || []
-    const assignedTools = toolsList.filter((t) => agentToolIds.includes(t.id))
-    const unassignedTools = toolsList.filter((t) => !agentToolIds.includes(t.id))
-
-    const injectedSecretIds: string[] = (agent.config?.injected_secrets as string[] | undefined) || []
-    const injectedSecrets = secretsList.filter((s) => injectedSecretIds.includes(s.id))
-    const unassignedSecrets = secretsList.filter((s) => !injectedSecretIds.includes(s.id))
-
-    return (
-      <div className="space-y-6">
-        <button onClick={() => setDetailId(null)} className="inline-flex items-center gap-1.5 text-sm text-surface-400 hover:text-surface-200 transition-colors">
-          <ArrowLeftIcon size={14} />Back to agents
-        </button>
-        <div className="flex items-start justify-between">
-          <div>
-            <h1 className="text-2xl font-bold">{agent.name}</h1>
-            <p className="text-surface-400 text-sm mt-1">{agent.description || 'No description'}</p>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className={cn('chip', agent.status === 'active' ? 'text-emerald-400 bg-emerald-500/10' : 'text-surface-400')}>{agent.status}</span>
-            <span className="chip">{agent.model_name}</span>
-          </div>
-        </div>
-
-        {/* Tab switcher */}
-        <TabBar
-          tabs={AGENT_DETAIL_TABS}
-          active={agentDetailTab}
-          onChange={setAgentDetailTab}
-        />
-
-        {/* ── Chat Tab ── */}
-        {/* Guests chat through the capped demo endpoint, not the MCP
-            gateway (which now needs a signed-in account): the demo chat
-            modal below. Signed-in users get the full chat interface. */}
-        {agentDetailTab === 'chat' && isGuest ? (
-          <div className="glass-panel p-6 text-center">
-            <BotIcon className="w-10 h-10 text-surface-600 mx-auto mb-2" />
-            <p className="text-surface-400 text-sm">Guest chat runs on the demo provider key - capped, no tools, nothing saved.</p>
-            <button
-              onClick={() => setChatAgent({ id: agent.id, name: agent.name, description: agent.description ?? null, model_provider: agent.model_provider ?? 'agentrouter', model_name: agent.model_name })}
-              className="btn-primary mt-4"
-            >
-              Chat with {agent.name}
-            </button>
-          </div>
-        ) : agentDetailTab === 'chat' ? (
-          <ChatInterface
-            systemPrompt={agent.system_prompt}
-            defaultModel={agent.model_name || 'gpt-4o-mini'}
-            workspaceId={wsId!}
-            title={agent.name}
-            height="500px"
-          />
-        ) : null}
-        {chatAgent && <DemoChat agent={chatAgent} onClose={() => setChatAgent(null)} />}
-
-        {/* ── Executions Tab ── */}
-        {agentDetailTab === 'executions' && (
-          <div className="glass-panel p-5">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="font-medium">Execution History</h3>
-              <div className="flex items-center gap-2">
-                <button onClick={() => qc.invalidateQueries({ queryKey: ['agent-executions', detailId] })}
-                  className="p-1.5 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-all" title="Refresh">
-                  <RefreshCwIcon size={14} />
-                </button>
-                {isGuest ? (
-                  <button
-                    onClick={() => setChatAgent({ id: agent.id, name: agent.name, description: agent.description ?? null, model_provider: agent.model_provider ?? 'agentrouter', model_name: agent.model_name })}
-                    className="btn-primary flex items-center gap-2 text-sm py-1.5 px-3"
-                  >
-                    <BotIcon size={14} />Chat with demo agent
-                  </button>
-                ) : (
-                  <button onClick={() => execute(agent.id)} className="btn-primary flex items-center gap-2 text-sm py-1.5 px-3">
-                    <PlayIcon size={14} />Execute
-                  </button>
-                )}
-              </div>
-            </div>
-            {executeError && (
-              <div className="mb-3 p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-sm text-red-300">
-                {executeError}
-              </div>
-            )}
-            {execList.length === 0 ? (
-              <div className="py-8 text-center">
-                <BotIcon className="w-10 h-10 text-surface-600 mx-auto mb-2" />
-                <p className="text-surface-500 text-sm">No executions yet. Click "Execute" to start one.</p>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {execList.map((ex: Execution) => (
-                  <div key={ex.id} className="py-2 px-3 rounded-xl bg-surface-800/50">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <ActivityIcon size={14} className={cn(ex.status === 'completed' ? 'text-emerald-400' : ex.status === 'failed' ? 'text-red-400' : 'text-amber-400')} />
-                        <span className="text-sm capitalize">{ex.status}</span>
-                        {ex.total_tokens != null && (
-                          <span className="text-xs text-surface-500">{ex.total_tokens} tokens · ${Number(ex.cost_usd || 0).toFixed(5)}</span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs text-surface-500">{ex.created_at?.slice(0, 10)}</span>
-                        {ex.status === 'pending' && (
-                          <button onClick={() => execMutations.start.mutate(ex.id)} className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-all" title="Start"><PlayIcon size={12} /></button>
-                        )}
-                        {ex.status === 'running' && (
-                          <>
-                            <button onClick={() => execMutations.pause.mutate(ex.id)} className="p-1.5 rounded-lg bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 transition-all" title="Pause"><PauseIcon /></button>
-                            <button onClick={() => execMutations.cancel.mutate(ex.id)} className="p-1.5 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/20 transition-all" title="Cancel"><StopIcon /></button>
-                          </>
-                        )}
-                        {ex.status === 'paused' && (
-                          <button onClick={() => execMutations.resume.mutate(ex.id)} className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-all" title="Resume"><PlayIcon size={12} /></button>
-                        )}
-                      </div>
-                    </div>
-                    {(ex.status === 'completed' || ex.status === 'failed') && (
-                      <div className="mt-2 pl-7">
-                        <Link
-                          to={`/workspaces/${wsId}/graphs?execution=${encodeURIComponent(ex.id)}`}
-                          className="inline-flex items-center gap-1 text-xs text-primary-400 hover:text-primary-300 mb-1.5 transition-colors"
-                        >
-                          View node-level graph &rarr;
-                        </Link>
-
-                        {ex.error_message ? (
-                          <p className="text-xs text-red-300/90 bg-red-500/5 border border-red-500/10 rounded-lg p-2 break-words">{ex.error_message}</p>
-                        ) : ex.output_data?.response ? (
-                          <p className="text-xs text-surface-300 bg-surface-900/40 border border-surface-700/20 rounded-lg p-2 break-words whitespace-pre-wrap">{String(ex.output_data.response).slice(0, 600)}</p>
-                        ) : null}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* ── Tools & Secrets Tab ── */}
-        {agentDetailTab === 'tools' && (
-          <div className="space-y-6">
-            {/* ── Tool Binding ── */}
-            <div className="glass-panel p-5">
-              <h3 className="font-medium mb-3 flex items-center gap-2">
-                <WrenchIcon size={16} className="text-primary-400" />
-                Assigned Tools ({assignedTools.length})
-              </h3>
-              {assignedTools.length === 0 && unassignedTools.length === 0 && (
-                <p className="text-sm text-surface-500 py-3">No tools available. Create tools in the Tools page first.</p>
-              )}
-              {assignedTools.length === 0 && unassignedTools.length > 0 && (
-                <p className="text-sm text-surface-500 py-3">No tools assigned. Select tools below to assign them.</p>
-              )}
-              {assignedTools.length > 0 && (
-                <div className="space-y-2 mb-4">
-                  {assignedTools.map((tool) => (
-                    <div key={tool.id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-primary-500/5 border border-primary-500/10">
-                      <div className="flex items-center gap-3">
-                        <CheckIcon size={14} className="text-emerald-400" />
-                        <span className="text-sm font-medium">{tool.name}</span>
-                        <span className="chip text-[10px]">{tool.tool_type}</span>
-                      </div>
-                      <button
-                        onClick={() =>            updateAgentTools({
-                          agentId: agent.id,
-                          tool_ids: agentToolIds.filter((id) => id !== tool.id)
-                        })}
-                        className="p-1.5 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
-                        title="Remove tool"
-                      >
-                        <XIcon size={12} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {unassignedTools.length > 0 && (
-                <>
-                  <p className="text-xs text-surface-500 mb-2">Available tools | click to assign:</p>
-                  <div className="flex flex-wrap gap-2">
-                    {unassignedTools.map((tool) => (
-                      <button
-                        key={tool.id}
-                        onClick={() => updateAgentTools({
-                          agentId: agent.id,
-                          tool_ids: [...agentToolIds, tool.id]
-                        })}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-800 border border-surface-700/30 hover:bg-surface-700 hover:border-primary-500/30 transition-all text-xs"
-                      >
-                        <PlusIcon size={10} className="text-primary-400" />
-                        {tool.name}
-                        <span className="text-surface-500">({tool.tool_type})</span>
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
-
-            {/* ── Secret Injection ── */}
-            <div className="glass-panel p-5">
-              <h3 className="font-medium mb-3 flex items-center gap-2">
-                <KeyIcon size={16} className="text-amber-400" />
-                Injected Secrets ({injectedSecrets.length})
-              </h3>
-              {injectedSecrets.length === 0 && unassignedSecrets.length === 0 && (
-                <p className="text-sm text-surface-500 py-3">No secrets available. Create secrets in the Secrets page first.</p>
-              )}
-              {injectedSecrets.length === 0 && unassignedSecrets.length > 0 && (
-                <p className="text-sm text-surface-500 py-3">No secrets injected. Click a secret below to inject it into this agent.</p>
-              )}
-              {injectedSecrets.length > 0 && (
-                <div className="space-y-2 mb-4">
-                  {injectedSecrets.map((sec: Secret) => (
-                    <div key={sec.id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-amber-500/5 border border-amber-500/10">
-                      <div className="flex items-center gap-3">
-                        <KeyIcon size={14} className="text-amber-400" />
-                        <span className="text-sm font-medium">{sec.name}</span>
-                        <span className="chip text-[10px]">{sec.environment || 'any'}</span>
-                      </div>
-                      <button
-                        onClick={() => removeInjectedSecret({ agentId: agent.id, secret_id: sec.id })}
-                        className="p-1.5 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
-                        title="Remove secret"
-                      >
-                        <Trash2Icon size={12} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {unassignedSecrets.length > 0 && (
-                <>
-                  <p className="text-xs text-surface-500 mb-2">Available secrets | click to inject:</p>
-                  <div className="flex flex-wrap gap-2">
-                    {unassignedSecrets.map((sec: Secret) => (
-                      <button
-                        key={sec.id}
-                        onClick={() => injectSecret({ agentId: agent.id, secret_id: sec.id })}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-800 border border-surface-700/30 hover:bg-surface-700 hover:border-amber-500/30 transition-all text-xs"
-                      >
-                        <PlusIcon size={10} className="text-amber-400" />
-                        {sec.name}
-                        <span className="text-surface-500">/{sec.slug}</span>
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-    )
-  }
 
   // ── Agent List View ──
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Agents</h1>
-          <p className="text-surface-400 text-sm mt-1">{list.length} agent{list.length !== 1 ? 's' : ''}</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <WorkspaceSelector />
-          {isGuest ? (
-            <Link to="/login?next=/agents&reason=Creating+agents+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating agents needs an account">
-              <PlusIcon size={16} />New Agent
-            </Link>
-          ) : (
-            <button onClick={openCreate} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Agent</button>
-          )}
-        </div>
-      </div>
+      <PageHeader
+        title="Agents"
+        subtitle={`${list.length} agent${list.length !== 1 ? 's' : ''}`}
+        workspacePicker
+        actions={isGuest ? (<Link to="/login?next=/agents&reason=Creating+agents+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating agents needs an account"><PlusIcon size={16} />New Agent</Link>) : (<button onClick={openCreate} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Agent</button>)}
+      />
       {isLoading ? (
-        <div className="grid gap-3">{Array.from({ length: 3 }).map((_, i) => <div key={i} className="card animate-pulse"><div className="h-5 w-48 bg-surface-800 rounded mb-2" /><div className="h-4 w-32 bg-surface-800 rounded" /></div>)}</div>
+        <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
       ) : list.length === 0 ? (
-        <div className="glass-panel p-12 text-center">
-          <BotIcon className="w-12 h-12 text-surface-600 mx-auto mb-3" />
-          <h3 className="text-lg font-medium text-surface-400">No agents yet</h3>
-          <p className="text-sm text-surface-500 mt-1 mb-4">Create your first AI agent</p>
-          {isGuest ? (
-            <Link to="/login?next=/agents&reason=Creating+agents+needs+an+account" className="btn-primary">Create Agent</Link>
-          ) : (
-            <button onClick={openCreate} className="btn-primary">Create Agent</button>
-          )}
-        </div>
+        <EmptyState
+          icon={<BotIcon size={24} />}
+          title="No agents yet"
+          description="Create your first AI agent"
+          action={isGuest ? (<Link to="/login?next=/agents&reason=Creating+agents+needs+an+account" className="btn-primary">Create Agent</Link>) : (<button onClick={openCreate} className="btn-primary">Create Agent</button>)}
+        />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {list.map((agent) => (
             <div
               key={agent.id}
-              onClick={() => { setDetailId(agent.id); setAgentDetailTab('chat') }}
+              onClick={() => navigate(`/agents/${agent.id}`)}
               className="card group cursor-pointer flex flex-col"
             >
               {/* Top row: icon tile + publish toggle */}
@@ -578,9 +338,19 @@ export default function Agents() {
         </div>
       )}
       {showCreate && !isGuest && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={() => setShowCreate(false)}>
-          <div className="w-full max-w-lg glass-panel p-6" onClick={(e) => e.stopPropagation()}>
-            <h2 className="text-lg font-semibold mb-3">Create Agent</h2>
+        <CreateModal
+          title="Create Agent"
+          wide
+          onClose={() => { setShowCreate(false); setForm(DEFAULT_FORM); setPromptId('') }}
+          footer={
+            <>
+              <button onClick={() => { setShowCreate(false); setForm(DEFAULT_FORM); setPromptId('') }} className="btn-secondary flex-1">Cancel</button>
+              <button onClick={() => create(form)} disabled={!form.name.trim() || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
+                {creating ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><PlusIcon size={16} />Create</>}
+              </button>
+            </>
+          }
+        >
 
             {/* One-click templates */}
             {templateList.length > 0 && (
@@ -614,19 +384,69 @@ export default function Agents() {
               </div>
             )}
 
-            <div className="space-y-4">
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label><input type="text" placeholder="My Agent" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input-field" /></div>
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Description</label><textarea placeholder="What does this agent do?" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="input-field min-h-[60px] resize-none" rows={2} /></div>
-              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">System Prompt</label><textarea placeholder="You are a helpful assistant..." value={form.system_prompt} onChange={(e) => setForm({ ...form, system_prompt: e.target.value })} className="input-field min-h-[80px] resize-none font-mono text-sm" rows={3} /></div>
-              <div className="flex gap-3 pt-2">
-                <button onClick={() => setShowCreate(false)} className="btn-secondary flex-1">Cancel</button>
-                <button onClick={() => create(form)} disabled={!form.name.trim() || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
-                  {creating ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><PlusIcon size={16} />Create</>}
-                </button>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium text-surface-300 mb-1.5">Provider</label>
+                  <select
+                    value={form.model_provider}
+                    onChange={(e) => handleProviderChange(e.target.value)}
+                    className="select-field"
+                  >
+                    {providerOptions.map((p) => (
+                      <option key={p.provider} value={p.provider}>{p.label}</option>
+                    ))}
+                  </select>
+                  {configured.length === 0 && (
+                    <p className="text-[11px] text-surface-500 mt-1">No provider configured yet - add a key in <Link to="/providers" className="text-primary-400 hover:text-primary-300">Providers</Link>.</p>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-surface-300 mb-1.5">Model</label>
+                  <select
+                    value={form.model_name}
+                    onChange={(e) => setForm({ ...form, model_name: e.target.value })}
+                    className="select-field"
+                  >
+                    {modelOptions.map((m) => (
+                      <option key={m} value={m}>{m}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
-            </div>
-          </div>
-        </div>
+              <div>
+                <label className="block text-sm font-medium text-surface-300 mb-1.5">Prompt template <span className="text-surface-500 font-normal">(optional)</span></label>
+                <select
+                  value={promptId}
+                  onChange={(e) => handlePromptChange(e.target.value)}
+                  className="select-field"
+                  disabled={promptLoading}
+                >
+                  <option value="">No template - write your own prompt</option>
+                  {promptList.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+                {promptLoading && <p className="text-[11px] text-surface-500 mt-1">Loading prompt content…</p>}
+              </div>
+              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">System Prompt</label><textarea placeholder="You are a helpful assistant..." value={form.system_prompt} onChange={(e) => setForm({ ...form, system_prompt: e.target.value })} className="input-field min-h-[80px] resize-none font-mono text-sm" rows={3} /></div>
+              <div>
+                <label className="block text-sm font-medium text-surface-300 mb-1.5">Memory</label>
+                <select
+                  value={form.memory_mode}
+                  onChange={(e) => setForm({ ...form, memory_mode: e.target.value })}
+                  className="select-field"
+                >
+                  {MEMORY_OPTIONS.map((m) => (
+                    <option key={m.value} value={m.value}>{m.label}</option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-surface-500 mt-1">
+                  {MEMORY_OPTIONS.find((m) => m.value === form.memory_mode)?.desc}
+                </p>
+              </div>
+        </CreateModal>
       )}
     </div>
   )

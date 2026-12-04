@@ -3,8 +3,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import {
-  ActivityIcon, ArchiveIcon, ArrowRightIcon, BotIcon, BrainIcon, CheckCircleIcon,
-  CheckIcon, CpuIcon, FileTextIcon, GlobeIcon, KeyIcon, LogInIcon, LogoIcon,
+  ActivityIcon, ArchiveIcon, ArrowRightIcon, BotIcon, BrainIcon,
+  CheckIcon, CheckCircleIcon, CpuIcon, FileTextIcon, GlobeIcon, KeyIcon, LogInIcon, LogoIcon,
   RocketIcon, SparklesIcon, UsersIcon, WorkflowIcon, WrenchIcon, DollarSignIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
@@ -19,12 +19,12 @@ import { cn } from '@/utils/cn'
 import { apiErrorDetail, apiErrorStatus, errorMessage } from '../utils/apiError'
 
 const QUICK_ACTIONS = [
-  { label: 'New Workspace', icon: UsersIcon, color: 'text-primary-400', path: '/workspaces' },
-  { label: 'New Agent', icon: BotIcon, color: 'text-emerald-400', path: '/agents' },
-  { label: 'New Workflow', icon: WorkflowIcon, color: 'text-violet-400', path: '/workflows' },
-  { label: 'New Prompt', icon: FileTextIcon, color: 'text-amber-400', path: '/prompts' },
-  { label: 'Add Provider', icon: GlobeIcon, color: 'text-sky-400', path: '/providers' },
-  { label: 'New Tool', icon: WrenchIcon, color: 'text-rose-400', path: '/tools' },
+  { label: 'New Workspace', icon: UsersIcon, color: 'text-primary-400', path: '/workspaces?new=1' },
+  { label: 'New Agent', icon: BotIcon, color: 'text-emerald-400', path: '/agents?new=1' },
+  { label: 'New Workflow', icon: WorkflowIcon, color: 'text-violet-400', path: '/workflows?new=1' },
+  { label: 'New Prompt', icon: FileTextIcon, color: 'text-amber-400', path: '/prompts?new=1' },
+  { label: 'Add Provider', icon: GlobeIcon, color: 'text-sky-400', path: '/providers?new=1' },
+  { label: 'New Tool', icon: WrenchIcon, color: 'text-rose-400', path: '/tools?new=1' },
 ]
 
 const DOMAIN_LINKS = [
@@ -227,30 +227,32 @@ export default function Dashboard() {
   // nothing to do - is removed).
   const showGettingStarted = (!isAuthenticated || isNewUser) && !isGuest
   const established = isAuthenticated && !isNewUser
+  // No workspace yet (guest or brand-new user): the compact empty state
+  // below is the onboarding entry point, not a marketing hero.
 
   const checklistSteps = [
     {
       key: 'workspace', label: 'Create a workspace',
       desc: 'Your isolated home for agents, workflows & data',
-      icon: UsersIcon, color: 'text-primary-400', path: '/workspaces',
+      icon: UsersIcon, color: 'text-primary-400', path: '/workspaces?new=1',
       done: stats.workspaceCount > 0,
     },
     {
       key: 'provider', label: 'Connect an AI provider',
       desc: 'Add OpenAI, Anthropic or Gemini keys',
-      icon: GlobeIcon, color: 'text-sky-400', path: '/providers',
+      icon: GlobeIcon, color: 'text-sky-400', path: '/providers?new=1',
       done: stats.configuredProviders > 0,
     },
     {
       key: 'agent', label: 'Build your first agent',
       desc: 'Give it a system prompt, tools & memory',
-      icon: BotIcon, color: 'text-emerald-400', path: '/agents',
+      icon: BotIcon, color: 'text-emerald-400', path: '/agents?new=1',
       done: (wsStats?.agentCount ?? 0) > 0,
     },
     {
       key: 'workflow', label: 'Run your first workflow',
       desc: 'Chain steps & approvals into automations',
-      icon: WorkflowIcon, color: 'text-violet-400', path: '/workflows',
+      icon: WorkflowIcon, color: 'text-violet-400', path: '/workflows?new=1',
       done: (wsStats?.workflowCount ?? 0) > 0,
     },
   ]
@@ -298,19 +300,19 @@ export default function Dashboard() {
   const platformCards = [
     {
       label: 'LLM Calls', icon: ActivityIcon, color: 'text-sky-400',
-      value: stats.callCount, sub: 'in the last 7 days',
+      value: stats.callCount, sub: 'in the last 7 days', path: '/telemetry',
     },
     {
       label: 'Tokens Processed', icon: CpuIcon, color: 'text-amber-400',
-      value: stats.totalTokens, sub: '7-day total',
+      value: stats.totalTokens, sub: '7-day total', path: '/telemetry',
     },
     {
       label: 'Configured Providers', icon: GlobeIcon, color: 'text-emerald-400',
-      value: stats.configuredProviders, sub: `${stats.modelCount} models available`,
+      value: stats.configuredProviders, sub: `${stats.modelCount} models available`, path: '/providers',
     },
     {
       label: 'Total Spend', icon: DollarSignIcon, color: 'text-rose-400',
-      value: stats.totalCost > 0 ? `$${stats.totalCost.toFixed(6)}` : '$0', sub: '7-day total',
+      value: stats.totalCost > 0 ? `$${stats.totalCost.toFixed(6)}` : '$0', sub: '7-day total', path: '/budget',
     },
   ]
 
@@ -449,6 +451,58 @@ export default function Dashboard() {
             </motion.div>
           </div>
         </motion.div>
+      )}
+
+      {/* ── Empty state - no workspace yet: compact, action-first ─── */}
+      {isAuthenticated && stats.workspaceCount === 0 && (
+        <div className="glass-panel p-5 sm:p-6">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-5">
+            <div className="flex items-center gap-4 min-w-0 flex-1">
+              <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center shadow-lg shadow-primary-500/30 flex-shrink-0">
+                <LogoIcon size={22} className="text-white" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-surface-100">
+                  Set up your studio
+                </h1>
+                <p className="text-surface-400 mt-0.5 text-sm">
+                  {isAuthenticated
+                    ? 'Create a workspace to start building agents, or load a demo workspace to explore.'
+                    : 'Orchestrate AI agents, workflows, tools & memory in isolated workspaces. Sign in to save your work.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+              {isAuthenticated ? (
+                <>
+                  <Link to="/workspaces?new=1" className="btn-primary inline-flex items-center gap-2">
+                    <UsersIcon size={15} />
+                    Create a workspace
+                  </Link>
+                  <button onClick={() => seedDemo()} disabled={seeding} className="btn-secondary inline-flex items-center gap-2">
+                    {seeding ? (
+                      <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    ) : (
+                      <RocketIcon size={15} />
+                    )}
+                    {seeding ? 'Loading…' : 'Load demo workspace'}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Link to="/login" className="btn-primary inline-flex items-center gap-2">
+                    <LogInIcon size={16} />
+                    Sign in to save your work
+                  </Link>
+                  <Link to="/register" className="btn-secondary inline-flex items-center gap-2">
+                    <RocketIcon size={16} />
+                    Create an account
+                  </Link>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* ── Guest demo view - real demo workspace stats, not a hero ── */}
@@ -636,9 +690,8 @@ export default function Dashboard() {
                 <Link
                   key={card.label}
                   to={card.path}
-                  className="group relative rounded-2xl bg-gradient-to-b from-surface-800/60 to-surface-800/30 border border-surface-700/25 p-5 overflow-hidden transition-all duration-200 hover:border-surface-600/40 hover:-translate-y-0.5"
+                  className="card group"
                 >
-                  <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/[0.08] to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
                   <div className="flex items-center justify-between mb-4">
                     <div className={cn('w-10 h-10 rounded-xl bg-gradient-to-br flex items-center justify-center shadow-lg shadow-black/20', card.color)}>
                       <card.icon size={18} className="text-white" />
@@ -664,9 +717,10 @@ export default function Dashboard() {
             </div>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               {platformCards.map((card) => (
-                <div
+                <Link
                   key={card.label}
-                  className="group relative rounded-2xl bg-gradient-to-b from-surface-800/60 to-surface-800/30 border border-surface-700/25 p-5 transition-all duration-200 hover:border-surface-600/40 hover:-translate-y-0.5"
+                  to={card.path}
+                  className="card group block"
                 >
                   <card.icon size={18} className={cn(card.color, 'mb-3')} />
                   <p className="text-2xl font-semibold tracking-tight text-surface-100 tabular-nums">
@@ -674,7 +728,7 @@ export default function Dashboard() {
                   </p>
                   <p className="text-xs text-surface-400 mt-1">{card.label}</p>
                   <p className="text-[11px] text-surface-500 mt-0.5">{card.sub}</p>
-                </div>
+                </Link>
               ))}
             </div>
           </section>

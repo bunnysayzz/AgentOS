@@ -3,15 +3,18 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   BotIcon, GlobeIcon, LogInIcon,
-  RocketIcon, SearchIcon, XIcon,
+  RocketIcon, SearchIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
+import { apiErrorMessage } from '@/types/api'
+import EmptyState from '@/components/EmptyState'
+import CreateModal from '@/components/CreateModal'
+import { SkeletonCard } from '@/components/Skeleton'
 import { useAuthStore } from '@/stores/authStore'
 import { isLocalMode } from '@/utils/localMode'
 import { toast } from '@/components/Toast'
 import DemoChat from '@/components/DemoChat'
 import { type DemoAgent } from '@/services/demo'
-import { apiErrorDetail } from '../utils/apiError'
 
 interface GalleryAgent {
   id: string
@@ -43,22 +46,22 @@ export default function Gallery() {
   const [search, setSearch] = useState('')
   const [selectedTag, setSelectedTag] = useState<string | null>(null)
 
-  const { data: agents, isLoading, isError } = useQuery({
+  const { data: agents, isLoading, isError, refetch } = useQuery({
     queryKey: ['gallery'],
     queryFn: () => api.get('/gallery/').then((r) => r.data),
   })
 
   const { mutate: clone, isPending: cloning } = useMutation({
-    mutationFn: (id: string) => api.post(`/gallery/${id}/clone`).then((r) => r.data),
-    onSuccess: (agent: { id: string; name: string }) => {
+    mutationFn: (id: string) => api.post<GalleryAgent>(`/gallery/${id}/clone`).then((r) => r.data),
+    onSuccess: (agent) => {
       qc.invalidateQueries({ queryKey: ['agents'] })
       qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
       toast.success('Agent cloned', `"${agent.name}" was added to your workspace as a draft.`)
       // Land inside the freshly cloned agent, ready to run or edit.
-      navigate(`/agents?open=${encodeURIComponent(agent.id)}`)
+      navigate(`/agents/${agent.id}`)
     },
-    onError: (err) => {
-      setCloneError(apiErrorDetail(err) || 'Failed to clone this agent.')
+    onError: (err: unknown) => {
+      setCloneError(apiErrorMessage(err, 'Failed to clone this agent.'))
     },
   })
 
@@ -141,32 +144,33 @@ export default function Gallery() {
       {isError ? (
         <div className="rounded-2xl bg-surface-800/40 border border-surface-700/25 p-10 text-center">
           <p className="text-surface-400 text-sm">Couldn't load the gallery. Please try again.</p>
+          <button onClick={() => refetch()} className="btn-primary mt-4">
+            Retry
+          </button>
         </div>
       ) : isLoading ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="rounded-2xl bg-surface-800/40 border border-surface-700/25 p-5 animate-pulse">
-              <div className="h-10 w-10 bg-surface-700/50 rounded-xl mb-4" />
-              <div className="h-4 w-2/3 bg-surface-700/50 rounded mb-2" />
-              <div className="h-3 w-full bg-surface-700/50 rounded mb-1" />
-              <div className="h-3 w-4/5 bg-surface-700/50 rounded" />
-            </div>
-          ))}
+          {[1, 2, 3, 4, 5, 6].map((i) => <SkeletonCard key={i} />)}
         </div>
       ) : list.length === 0 ? (
-        <div className="rounded-2xl bg-surface-800/40 border border-surface-700/25 p-14 text-center">
-          <BotIcon className="w-12 h-12 text-surface-600 mx-auto mb-4" />
-          <h3 className="text-lg font-medium text-surface-300">No agents published yet</h3>
-          <p className="text-sm text-surface-500 mt-1 max-w-sm mx-auto">
-            The gallery grows from the community. Publish an active agent from the Agents page and it will appear here.
-          </p>
-          {(isAuthenticated || isLocalMode()) && (
-            <Link to="/agents" className="inline-flex items-center gap-2 mt-5 px-4 py-2 rounded-xl text-sm font-semibold text-white" style={{ background: 'linear-gradient(120deg, #7c3aed, #a78bfa)' }}>
-              <RocketIcon size={15} />
-              Publish your first agent
-            </Link>
-          )}
-        </div>
+        <EmptyState
+          icon={<BotIcon size={24} />}
+          title="No agents published yet"
+          description="The gallery grows from the community. Publish an active agent from the Agents page and it will appear here."
+          action={
+            isAuthenticated ? (
+              <Link to="/agents" className="btn-primary inline-flex items-center gap-2">
+                <RocketIcon size={15} />
+                Publish your first agent
+              </Link>
+            ) : (
+              <Link to="/login?redirect=/gallery" className="btn-primary inline-flex items-center gap-2">
+                <LogInIcon size={15} />
+                Sign in to publish an agent
+              </Link>
+            )
+          }
+        />
       ) : (
         <div>
           {featured.length > 0 && (
@@ -180,14 +184,16 @@ export default function Gallery() {
                   <div
                     key={agent.id}
                     onClick={() => { setCloneError(''); setDetail(agent) }}
-                    className="group relative rounded-2xl bg-gradient-to-b from-surface-800/60 to-surface-800/30 border border-surface-700/25 p-5 cursor-pointer hover:border-surface-600/40 transition-all duration-200 flex flex-col"
+                    className="card group cursor-pointer flex flex-col"
                   >
-                    <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-violet-500 to-indigo-500 rounded-t-2xl" />
                     <div className="flex items-start justify-between mb-3">
-                      <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-violet-500/15 to-indigo-500/15 border border-violet-500/10 flex items-center justify-center">
+                      <div className="w-10 h-10 rounded-xl bg-surface-800/80 border border-surface-700/40 flex items-center justify-center">
                         <BotIcon size={18} className="text-violet-400" />
                       </div>
                       <div className="flex items-center gap-2">
+                        <span className="text-[10px] bg-violet-500/10 text-violet-400 border border-violet-500/20 px-2 py-0.5 rounded-full">
+                          Featured
+                        </span>
                         {agent.clone_count != null && agent.clone_count > 0 && (
                           <span className="text-[10px] bg-violet-500/10 text-violet-400 border border-violet-500/20 px-2 py-0.5 rounded-full">
                             {agent.clone_count} clones
@@ -196,7 +202,7 @@ export default function Gallery() {
                         <span className="text-[10px] text-surface-500 bg-surface-800/60 border border-surface-700/30 px-2 py-0.5 rounded-full">{agent.model_name}</span>
                       </div>
                     </div>
-                    <h3 className="font-medium text-surface-100 group-hover:text-violet-300 transition-colors">
+                    <h3 className="font-medium text-surface-100 group-hover:text-primary-300 transition-colors">
                       {agent.name}
                     </h3>
                     <p className="text-sm text-surface-500 mt-1 mb-4 line-clamp-2 flex-1">
@@ -218,8 +224,7 @@ export default function Gallery() {
                       <button
                         onClick={(e) => { e.stopPropagation(); handleUse(agent) }}
                         disabled={cloning}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white transition-all hover:opacity-90"
-                        style={{ background: 'linear-gradient(120deg, #7c3aed, #a78bfa)' }}
+                        className="btn-primary inline-flex items-center gap-1.5 !px-3 !py-1.5 !text-xs hover:opacity-90"
                       >
                         <RocketIcon size={12} />
                         Use this agent
@@ -237,10 +242,10 @@ export default function Gallery() {
               <div
                 key={agent.id}
                 onClick={() => { setCloneError(''); setDetail(agent) }}
-                className="group rounded-2xl bg-gradient-to-b from-surface-800/60 to-surface-800/30 border border-surface-700/25 p-5 cursor-pointer hover:border-surface-600/40 transition-all duration-200 flex flex-col"
+                className="card group cursor-pointer flex flex-col"
               >
                 <div className="flex items-start justify-between mb-3">
-                  <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500/15 to-emerald-500/10 border border-emerald-500/10 flex items-center justify-center">
+                  <div className="w-10 h-10 rounded-xl bg-surface-800/80 border border-surface-700/40 flex items-center justify-center">
                     <BotIcon size={18} className="text-emerald-400" />
                   </div>
                   <div className="flex items-center gap-2">
@@ -252,7 +257,7 @@ export default function Gallery() {
                     <span className="text-[10px] text-surface-500 bg-surface-800/60 border border-surface-700/30 px-2 py-0.5 rounded-full">{agent.model_name}</span>
                   </div>
                 </div>
-                <h3 className="font-medium text-surface-100 group-hover:text-violet-300 transition-colors">
+                <h3 className="font-medium text-surface-100 group-hover:text-primary-300 transition-colors">
                   {agent.name}
                 </h3>
                 <p className="text-sm text-surface-500 mt-1 mb-4 line-clamp-2 flex-1">
@@ -274,8 +279,7 @@ export default function Gallery() {
                   <button
                     onClick={(e) => { e.stopPropagation(); handleUse(agent) }}
                     disabled={cloning}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white transition-all hover:opacity-90"
-                    style={{ background: 'linear-gradient(120deg, #7c3aed, #a78bfa)' }}
+                    className="btn-primary inline-flex items-center gap-1.5 !px-3 !py-1.5 !text-xs hover:opacity-90"
                   >
                     <RocketIcon size={12} />
                     Use this agent
@@ -289,55 +293,18 @@ export default function Gallery() {
 
       {/* Detail modal */}
       {detail && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-          onClick={() => setDetail(null)}
-        >
-          <div
-            className="w-full max-w-lg rounded-2xl bg-surface-900/95 backdrop-blur-xl border border-surface-700/30 p-6 max-h-[85vh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between mb-1">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500/15 to-emerald-500/10 border border-emerald-500/10 flex items-center justify-center">
-                  <BotIcon size={18} className="text-emerald-400" />
-                </div>
-                <div>
-                  <h2 className="text-lg font-semibold">{detail.name}</h2>
-                  <p className="text-xs text-surface-500">
-                    @{detail.author_username} · {detail.workspace_name} · {detail.model_name}
-                  </p>
-                </div>
-              </div>
-              <button onClick={() => setDetail(null)} className="p-1.5 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-all">
-                <XIcon size={16} />
-              </button>
-            </div>
-
-            {detail.description && (
-              <p className="text-sm text-surface-400 mt-3">{detail.description}</p>
-            )}
-
-            <div className="mt-4">
-              <p className="text-xs font-medium text-surface-500 uppercase tracking-wider mb-1.5">System prompt</p>
-              <pre className="text-xs text-surface-300 bg-surface-900/50 border border-surface-700/20 rounded-xl p-3 whitespace-pre-wrap break-words max-h-56 overflow-y-auto font-mono">
-                {detail.system_prompt || 'No system prompt'}
-              </pre>
-            </div>
-
-            {cloneError && (
-              <div className="mt-4 px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
-                {cloneError}
-              </div>
-            )}
-
-            <div className="mt-5 flex items-center gap-3">
-              {isAuthenticated || isLocalMode() ? (
+        <CreateModal
+          title={detail.name}
+          subtitle={`@${detail.author_username} · ${detail.workspace_name} · ${detail.model_name}`}
+          wide
+          onClose={() => setDetail(null)}
+          footer={
+            <>
+              {isAuthenticated ? (
                 <button
                   onClick={() => clone(detail.id)}
                   disabled={cloning}
-                  className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-white transition-all"
-                  style={{ background: 'linear-gradient(120deg, #7c3aed, #a78bfa)' }}
+                  className="btn-primary flex-1 flex items-center justify-center gap-2 !py-2.5"
                 >
                   {cloning ? (
                     <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
@@ -358,19 +325,38 @@ export default function Gallery() {
                   </button>
                   <button
                     onClick={() => handleUse(detail)}
-                    className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-white transition-all"
-                    style={{ background: 'linear-gradient(120deg, #7c3aed, #a78bfa)' }}
+                    className="btn-primary flex-1 flex items-center justify-center gap-2 !py-2.5"
                   >
                     <LogInIcon size={15} />
-                    Sign in to clone
+                    Sign in to clone this agent
                   </button>
                 </>
               )}
               <button onClick={() => setDetail(null)} className="flex-1 px-4 py-2.5 rounded-xl text-sm font-medium bg-surface-700/30 border border-surface-600/20 text-surface-300 hover:bg-surface-700/50 transition-all">
                 Cancel
               </button>
+            </>
+          }
+        >
+
+            {detail.description && (
+              <p className="text-sm text-surface-400 mt-3">{detail.description}</p>
+            )}
+
+            <div className="mt-4">
+              <p className="text-xs font-medium text-surface-500 uppercase tracking-wider mb-1.5">System prompt</p>
+              <pre className="text-xs text-surface-300 bg-surface-900/50 border border-surface-700/20 rounded-xl p-3 whitespace-pre-wrap break-words max-h-56 overflow-y-auto font-mono">
+                {detail.system_prompt || 'No system prompt'}
+              </pre>
             </div>
-            {(isAuthenticated || isLocalMode()) && (
+
+            {cloneError && (
+              <div className="mt-4 px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
+                {cloneError}
+              </div>
+            )}
+
+            {isAuthenticated && (
               <p className="text-[11px] text-surface-600 mt-3 text-center">
                 Secrets and tool bindings stay in the original workspace. The clone arrives as a draft you review first.
               </p>
@@ -380,8 +366,7 @@ export default function Gallery() {
                 Guest chat runs on the demo provider key - capped, no tools, nothing saved. Cloning needs an account.
               </p>
             )}
-          </div>
-        </div>
+        </CreateModal>
       )}
       {chatAgent && <DemoChat agent={chatAgent} onClose={() => setChatAgent(null)} />}
     </div>

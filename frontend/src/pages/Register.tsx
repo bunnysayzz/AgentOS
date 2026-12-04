@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { EyeIcon, EyeOffIcon, LockIcon, LogoIcon, MailIcon, UserIcon, UserPlusIcon, GoogleIcon } from '@/components/Icons'
+import { EyeIcon, EyeOffIcon, LockIcon, MailIcon, UserIcon, UserPlusIcon, GoogleIcon } from '@/components/Icons'
+import { apiErrorMessage, errorCode, errorMessage } from '@/types/api'
+import AuthLayout, { AuthLoading } from '@/components/AuthLayout'
 import axios from 'axios'
 import { useAuthStore } from '@/stores/authStore'
 import { fetchSetupStatus } from '@/services/demo'
 import { loginWithGoogle, signupWithFirebaseEmail, checkGoogleRedirect, firebaseUserToStoreUser, type FirebaseUser } from '@/services/firebase'
-import { apiErrorDetail, errorCode, errorMessage } from '../utils/apiError'
 
 const API_BASE = import.meta.env.VITE_API_URL
 
@@ -152,7 +153,7 @@ export default function Register() {
         setError('Google sign-in hit a temporary browser issue. Please try again, or register with email below.')
         return
       }
-      setError(errorMessage(err) || 'Google Sign-In failed. Please try again.')
+      setError(apiErrorMessage(err, 'Google Sign-In failed. Please try again.'))
       setGoogleLoading(false)
     }
   }
@@ -169,13 +170,13 @@ export default function Register() {
       // account just isn't verified yet.
       await finishAuth(idToken, user, '/verify-email')
     } catch (err: unknown) {
-      const code: string = errorCode(err) || ''
+      const code: string = errorCode(err)
       if (code.includes('email-already-in-use')) {
         setError('An account with this email already exists. Try signing in instead.')
       } else if (code.includes('weak-password')) {
         setError('Password is too weak. Use at least 6 characters.')
       } else {
-        setError(apiErrorDetail(err) || errorMessage(err) || 'Registration failed. Please try again.')
+        setError(apiErrorMessage(err, 'Registration failed. Please try again.'))
       }
     } finally {
       setLoading(false)
@@ -183,38 +184,11 @@ export default function Register() {
   }
 
   if (googleLoading) {
-    return (
-      <div className="min-h-screen relative flex items-center justify-center">
-        <div className="stage" aria-hidden />
-        <div className="text-center space-y-4">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-[#16151a] to-[#08080b] border border-primary-600/40 shadow-lg shadow-primary-500/25 mx-auto">
-            <LogoIcon size={30} />
-          </div>
-          <div className="flex items-center gap-3 text-surface-400">
-            <div className="w-5 h-5 border-2 border-surface-700 border-t-primary-400 rounded-full animate-spin" />
-            <span className="text-sm">Signing you in…</span>
-          </div>
-        </div>
-      </div>
-    )
+    return <AuthLoading message="Signing you in…" />
   }
 
   return (
-    <div className="min-h-screen relative flex items-center justify-center p-4">
-      <div className="stage" aria-hidden />
-      <div className="w-full max-w-md relative">
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-[#16151a] to-[#08080b] border border-primary-600/40 shadow-lg shadow-primary-500/25 mb-5">
-            <LogoIcon size={30} />
-          </div>
-          <p className="microlabel mb-3">AgentOS Studio | agent orchestration</p>
-          <h1 className="text-4xl font-semibold tracking-tight text-surface-100">
-            Create Account
-          </h1>
-          <p className="text-surface-400 text-sm mt-2">Join AgentOS Studio</p>
-        </div>
-
-        <div className="glass-strong rounded-2xl p-6 space-y-4 shadow-glass">
+    <AuthLayout eyebrow="AgentOS Studio | agent orchestration" title={'Create Account'} subtitle={'Join AgentOS Studio'}>
           {registrationClosed && (
             <div className="px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-sm">
               Registration is closed on this instance. Ask the operator for an invite, or{' '}
@@ -305,8 +279,6 @@ export default function Register() {
             {' '}and{' '}
             <Link to="/privacy" className="text-surface-500 hover:text-surface-300 transition-colors">Privacy Policy</Link>
           </p>
-        </div>
-      </div>
-    </div>
+    </AuthLayout>
   )
 }

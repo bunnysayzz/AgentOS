@@ -78,7 +78,3 @@ export function SkeletonPage() {
     </div>
   )
 }
-
-export function SkeletonLine({ className }: SkeletonProps) {
-  return <Skeleton className={cn('h-4 w-full', className)} />
-}

@@ -3,12 +3,15 @@ import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ActivityIcon, ArchiveIcon, ArrowLeftIcon, BotIcon, BrainIcon, CheckIcon, EditIcon, FileTextIcon, KeyIcon, PlusIcon, SettingsIcon, Trash2Icon, UserCogIcon, UserMinusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon } from '@/components/Icons'
 import api from '@/services/api'
+import { apiErrorMessage, isApiError } from '@/types/api'
 import { confirm } from '@/components/ConfirmDialog'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
+import CreateModal from '@/components/CreateModal'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useIsGuest } from '@/utils/guest'
-import { apiErrorDetail, apiErrorStatus, errorMessage } from '../utils/apiError'
+
+interface WorkspaceMember { user_id: string; username?: string; email?: string; role: string }
 
 const tabs = [
   { label: 'Overview', key: 'overview', icon: SettingsIcon },
@@ -53,7 +56,7 @@ export default function WorkspaceDetail() {
 
   const { data: members } = useQuery({
     queryKey: ['workspace-members', workspaceId],
-    queryFn: () => api.get(`/workspaces/${workspaceId}/members`).then((r) => r.data),
+    queryFn: () => api.get<WorkspaceMember[]>(`/workspaces/${workspaceId}/members`).then((r) => r.data),
     // Members are auth-only (backend 401s guests); don't even fetch for them.
     // A signed-in viewer of the demo workspace has no membership, so this
     // 403s for them - react-query holds the error quietly and the members
@@ -85,10 +88,10 @@ export default function WorkspaceDetail() {
       setAddError('')
       toast.success('Member added', `${addedLabel} now has access to this workspace.`)
     },
-    onError: (err) => {
+    onError: (err: unknown) => {
       // Surface backend errors - previously the request failed silently
       // (404 unknown user, 409 already a member, 403 not an admin).
-      setAddError(apiErrorDetail(err) || errorMessage(err) || 'Could not add the member.')
+      setAddError(apiErrorMessage(err, 'Could not add the member.'))
     },
   })
 
@@ -99,8 +102,8 @@ export default function WorkspaceDetail() {
       qc.invalidateQueries({ queryKey: ['workspace', workspaceId] })
       toast.success('Member removed', 'The member no longer has access to this workspace.')
     },
-    onError: (err) => {
-      toast.error('Remove failed', apiErrorDetail(err) || 'Could not remove the member.')
+    onError: (err: unknown) => {
+      toast.error('Remove failed', apiErrorMessage(err, 'Could not remove the member.'))
     },
   })
 
@@ -110,16 +113,16 @@ export default function WorkspaceDetail() {
       qc.invalidateQueries({ queryKey: ['workspace-members', workspaceId] })
       toast.success('Role updated', 'The member\'s role has been changed.')
     },
-    onError: (err) => {
-      toast.error('Update failed', apiErrorDetail(err) || 'Could not update the role.')
+    onError: (err: unknown) => {
+      toast.error('Update failed', apiErrorMessage(err, 'Could not update the role.'))
     },
   })
 
   // Rename: keep every consumer in sync - workspace list, this page's data,
   // dashboard tiles, and the persisted sidebar selection.
   const { mutate: renameWorkspace, isPending: renaming } = useMutation({
-    mutationFn: (name: string) => api.patch(`/workspaces/${workspaceId}`, { name }).then((r) => r.data),
-    onSuccess: (data: { name?: string }) => {
+    mutationFn: (name: string) => api.patch<{ name?: string }>(`/workspaces/${workspaceId}`, { name }).then((r) => r.data),
+    onSuccess: (data) => {
       const newName = data?.name || renameValue
       qc.invalidateQueries({ queryKey: ['workspaces'] })
       qc.invalidateQueries({ queryKey: ['workspace', workspaceId] })
@@ -128,8 +131,8 @@ export default function WorkspaceDetail() {
       setEditingName(false)
       toast.success('Workspace renamed', `Now called "${newName}".`)
     },
-    onError: (err) => {
-      toast.error('Rename failed', apiErrorDetail(err) || 'Could not rename the workspace.')
+    onError: (err: unknown) => {
+      toast.error('Rename failed', apiErrorMessage(err, 'Could not rename the workspace.'))
     },
   })
 
@@ -145,8 +148,8 @@ export default function WorkspaceDetail() {
       toast.success('Workspace deleted', 'It has been removed along with its data.')
       navigate('/workspaces')
     },
-    onError: (err) => {
-      toast.error('Delete failed', apiErrorDetail(err) || 'Could not delete the workspace.')
+    onError: (err: unknown) => {
+      toast.error('Delete failed', apiErrorMessage(err, 'Could not delete the workspace.'))
     },
   })
 
@@ -185,10 +188,10 @@ export default function WorkspaceDetail() {
       }
       addMember({ user_id: targetId, role: newMemberRole })
     } catch (err: unknown) {
-      if (apiErrorStatus(err) === 404) {
+      if (isApiError(err) && err.response?.status === 404) {
         setAddError('No account found with that email. Ask them to sign in once, then try again.')
       } else {
-        setAddError(apiErrorDetail(err) || errorMessage(err) || 'Could not resolve that email or user ID.')
+        setAddError(apiErrorMessage(err, 'Could not resolve that email or user ID.'))
       }
     } finally {
       setLookingUp(false)
@@ -220,7 +223,7 @@ export default function WorkspaceDetail() {
     )
   }
 
-  const memberList = Array.isArray(members) ? members : []
+  const memberList: WorkspaceMember[] = Array.isArray(members) ? members : []
   // A signed-in user with no membership here (the public demo workspace)
   // is a read-only viewer, not a member: the backend returns role null
   // for them, and the old `|| 'member'` fallback showed them member UI
@@ -346,9 +349,17 @@ export default function WorkspaceDetail() {
         </div>
         <div className="space-y-2">
           {memberList.length === 0 ? (
-            <p className="text-sm text-surface-500 py-4 text-center">No members yet. Add the first member.</p>
+            <div className="py-4 text-center">
+              <p className="text-sm text-surface-500">No members yet. Add the first member.</p>
+              <button
+                onClick={() => { setShowAddMember(true); setAddError('') }}
+                className="btn-primary inline-flex items-center gap-2 mt-3"
+              >
+                <PlusIcon size={14} />Add Member
+              </button>
+            </div>
           ) : (
-            memberList.map((m: { user_id: string; username?: string; email?: string; role?: string }) => (
+            memberList.map((m) => (
               <div key={m.user_id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50 hover:bg-surface-800 transition-colors group">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-8 h-8 rounded-full bg-gradient-to-br from-primary-500/20 to-primary-600/20 flex items-center justify-center text-xs font-bold text-primary-400 flex-shrink-0">
@@ -426,10 +437,28 @@ export default function WorkspaceDetail() {
 
       {/* Add Member Modal */}
       {showAddMember && (
-        <div data-testid="add-member-modal" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={() => setShowAddMember(false)}>
-          <div className="w-full max-w-sm glass-panel p-6" onClick={(e) => e.stopPropagation()}>
-            <h3 className="font-semibold mb-4">Add Member</h3>
-            <div className="space-y-4">
+        <CreateModal
+          title="Add Member"
+          testId="add-member-modal"
+          onClose={() => setShowAddMember(false)}
+          footer={
+            <>
+              <button onClick={() => setShowAddMember(false)} className="btn-secondary flex-1">Cancel</button>
+              <button
+                onClick={handleAddMember}
+                disabled={!newMemberUserId.trim() || lookingUp || addPending}
+                className="btn-primary flex-1 flex items-center justify-center gap-2"
+              >
+                {lookingUp || addPending ? (
+                  <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                ) : (
+                  <UserCogIcon size={14} />
+                )}
+                {lookingUp || addPending ? 'Adding…' : 'Add'}
+              </button>
+            </>
+          }
+        >
               <div>
                 <label className="block text-sm font-medium text-surface-300 mb-1.5">Email or User ID</label>
                 <input
@@ -457,24 +486,7 @@ export default function WorkspaceDetail() {
                   {addError}
                 </div>
               )}
-              <div className="flex gap-3 pt-2">
-                <button onClick={() => setShowAddMember(false)} className="btn-secondary flex-1">Cancel</button>
-                <button
-                  onClick={handleAddMember}
-                  disabled={!newMemberUserId.trim() || lookingUp || addPending}
-                  className="btn-primary flex-1 flex items-center justify-center gap-2"
-                >
-                  {lookingUp || addPending ? (
-                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  ) : (
-                    <UserCogIcon size={14} />
-                  )}
-                  {lookingUp || addPending ? 'Adding…' : 'Add'}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        </CreateModal>
       )}
     </div>
   )
