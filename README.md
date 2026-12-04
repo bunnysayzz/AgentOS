@@ -174,8 +174,8 @@ make test   # backend + frontend + E2E
 
 | Suite | Command | Count |
 |---|---|---|
-| Backend (pytest) | `cd backend && pytest -q` | 359 tests |
-| Frontend unit (Vitest) | `cd frontend && npm test` | 119 tests |
+| Backend (pytest) | `cd backend && pytest -q --cov=app --cov-fail-under=70` | 416 tests, 82% coverage |
+| Frontend unit (Vitest) | `cd frontend && npm test` | 140 tests |
 | Frontend typecheck | `cd frontend && npm run typecheck` | - |
 | Frontend lint | `cd frontend && npm run lint` | - |
 | E2E (Playwright) | `cd frontend && npm run test:e2e` | 9 pass / 1 skip |
