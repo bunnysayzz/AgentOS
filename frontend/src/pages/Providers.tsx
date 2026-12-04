@@ -8,6 +8,7 @@ import {
 } from '@/components/Icons'
 import { ProviderIcon } from '@/components/ProviderIcon'
 import { toast } from '@/components/Toast'
+import { apiErrorDetail, errorMessage } from '../utils/apiError'
 
 const PROVIDER_COLORS: Record<string, string> = {
   openai: 'from-emerald-500 to-emerald-600',
@@ -171,9 +172,9 @@ export default function Providers() {
         setApiKeyInput('')
       }, 3000)
 
-    } catch (err: any) {
+    } catch (err: unknown) {
       setAddStatus('error')
-      setAddError(err?.response?.data?.detail || err?.message || 'Connection error')
+      setAddError(apiErrorDetail(err) || errorMessage(err) || 'Connection error')
     }
   }
 
@@ -186,8 +187,8 @@ export default function Providers() {
       toast.success(`Removed ${getLabel(provider)}`)
       setEditProvider(null)
     },
-    onError: (err: any, _provider: string) => {
-      toast.error('Failed to remove', err?.response?.data?.detail || err.message)
+    onError: (err, _provider: string) => {
+      toast.error('Failed to remove', apiErrorDetail(err) || errorMessage(err))
     },
   })
 
@@ -199,22 +200,22 @@ export default function Providers() {
       if (data.success) toast.success(`${getLabel(data.provider)}: Connected!`)
       else toast.error(`${getLabel(data.provider)}: ${data.message}`)
     },
-    onError: (err: any, provider: string) => {
-      const msg = err?.response?.data?.detail || err?.message || 'Connection failed'
+    onError: (err, provider: string) => {
+      const msg = apiErrorDetail(err) || errorMessage(err) || 'Connection failed'
       setTestResults((prev) => ({ ...prev, [provider]: { provider, success: false, message: msg } }))
     },
   })
 
   const saveMutation = useMutation({
-    mutationFn: ({ provider, data }: { provider: string; data: any }) =>
+    mutationFn: ({ provider, data }: { provider: string; data: Record<string, unknown> }) =>
       api.put(`/mcp/providers/${provider}`, data).then((r) => r.data),
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: ['provider-configs'] })
       toast.success(`${getLabel(vars.provider)} updated!`)
       setEditProvider(null)
     },
-    onError: (err: any, _vars) => {
-      toast.error(`Failed to update`, err?.response?.data?.detail || err.message)
+    onError: (err, _vars) => {
+      toast.error(`Failed to update`, apiErrorDetail(err) || errorMessage(err))
     },
   })
 

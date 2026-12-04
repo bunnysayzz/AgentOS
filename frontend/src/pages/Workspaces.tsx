@@ -8,6 +8,7 @@ import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useIsGuest } from '@/utils/guest'
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 import type { DemoWorkspace } from '@/services/demo'
+import { apiErrorDetail, apiErrorStatus, errorMessage } from '../utils/apiError'
 
 interface Workspace {
   id: string
@@ -70,8 +71,8 @@ export default function Workspaces() {
       setSelectedWorkspace(data.id, data.name)
       navigate(`/workspaces/${data.id}`)
     },
-    onError: (err: any) => {
-      if (err?.response?.status === 401) {
+    onError: (err) => {
+      if (apiErrorStatus(err) === 401) {
         toast.error(
           'Sign in to load the demo workspace',
           'The demo workspace needs an account. Sign in and try again.',
@@ -80,7 +81,7 @@ export default function Workspaces() {
       } else {
         toast.error(
           'Could not load the demo workspace',
-          err?.response?.data?.detail || err?.message || 'Please try again.',
+          apiErrorDetail(err) || errorMessage(err) || 'Please try again.',
         )
       }
     },

@@ -11,6 +11,7 @@ import { isLocalMode } from '@/utils/localMode'
 import { toast } from '@/components/Toast'
 import DemoChat from '@/components/DemoChat'
 import { type DemoAgent } from '@/services/demo'
+import { apiErrorDetail } from '../utils/apiError'
 
 interface GalleryAgent {
   id: string
@@ -49,15 +50,15 @@ export default function Gallery() {
 
   const { mutate: clone, isPending: cloning } = useMutation({
     mutationFn: (id: string) => api.post(`/gallery/${id}/clone`).then((r) => r.data),
-    onSuccess: (agent: any) => {
+    onSuccess: (agent: { id: string; name: string }) => {
       qc.invalidateQueries({ queryKey: ['agents'] })
       qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
       toast.success('Agent cloned', `"${agent.name}" was added to your workspace as a draft.`)
       // Land inside the freshly cloned agent, ready to run or edit.
       navigate(`/agents?open=${encodeURIComponent(agent.id)}`)
     },
-    onError: (err: any) => {
-      setCloneError(err?.response?.data?.detail || 'Failed to clone this agent.')
+    onError: (err) => {
+      setCloneError(apiErrorDetail(err) || 'Failed to clone this agent.')
     },
   })
 

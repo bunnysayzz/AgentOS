@@ -24,6 +24,7 @@ import {
 import { useAuthStore } from '@/stores/authStore'
 import { getFirebaseWebConfig } from '@/utils/runtimeEnv'
 import { isLocalMode, LOCAL_USER } from '@/utils/localMode'
+import { errorMessage } from '../utils/apiError'
 
 // Local mode (VITE_LOCAL_MODE=1): the backend serves a synthetic local
 // user and no token, so there is no Firebase session at all. The auth
@@ -222,7 +223,7 @@ export async function loginWithGoogle(): Promise<{ user: FirebaseUser; idToken: 
     } catch (err: unknown) {
       const e = err as { code?: string; message?: string } | undefined
       const code = e?.code || ''
-      const message = e?.message || ''
+      const message = errorMessage(e) || ''
 
       // The Firebase SDK's IndexedDB layer throws "Database is closing/hidden"
       // (a message-only error with NO code) when a background storage write

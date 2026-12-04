@@ -16,6 +16,7 @@ import { useIsGuest } from '@/utils/guest'
 import { fetchDemoWorkspace, type DemoAgent } from '@/services/demo'
 import DemoChat from '@/components/DemoChat'
 import { cn } from '@/utils/cn'
+import { apiErrorDetail, apiErrorStatus, errorMessage } from '../utils/apiError'
 
 const QUICK_ACTIONS = [
   { label: 'New Workspace', icon: UsersIcon, color: 'text-primary-400', path: '/workspaces' },
@@ -102,8 +103,8 @@ export default function Dashboard() {
       setSelectedWorkspace(data.id, data.name)
       navigate(`/workspaces/${data.id}`)
     },
-    onError: (err: any) => {
-      if (err?.response?.status === 401) {
+    onError: (err) => {
+      if (apiErrorStatus(err) === 401) {
         toast.error(
           'Sign in to load the demo workspace',
           'The demo workspace needs an account. Sign in and try again.',
@@ -112,7 +113,7 @@ export default function Dashboard() {
       } else {
         toast.error(
           'Could not load the demo workspace',
-          err?.response?.data?.detail || err?.message || 'Please try again.',
+          apiErrorDetail(err) || errorMessage(err) || 'Please try again.',
         )
       }
     },

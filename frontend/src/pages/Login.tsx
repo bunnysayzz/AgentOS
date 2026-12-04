@@ -6,6 +6,7 @@ import { useAuthStore } from '@/stores/authStore'
 import { fetchSetupStatus } from '@/services/demo'
 import { loginWithGoogle, checkGoogleRedirect, loginWithFirebaseEmail, firebaseUserToStoreUser, type FirebaseUser } from '@/services/firebase'
 import axios from 'axios'
+import { errorCode, errorMessage } from '../utils/apiError'
 
 const API_BASE = import.meta.env.VITE_API_URL
 
@@ -36,15 +37,15 @@ function SetupHint() {
   )
 }
 
-function firebaseAuthErrorMessage(err: any): string {
-  const code: string = err?.code || ''
+function firebaseAuthErrorMessage(err: unknown): string {
+  const code: string = errorCode(err) || ''
   if (code.includes('user-not-found') || code.includes('wrong-password') || code.includes('invalid-credential')) {
     return 'Invalid email or password.'
   }
   if (code.includes('too-many-requests')) return 'Too many attempts. Please try again later.'
   if (code.includes('invalid-email')) return 'Please enter a valid email address.'
   if (code.includes('user-disabled')) return 'This account has been disabled.'
-  return err?.message || 'Login failed. Please try again.'
+  return errorMessage(err) || 'Login failed. Please try again.'
 }
 
 function googleAuthErrorMessage(err: unknown): string {
@@ -164,11 +165,11 @@ export default function Login() {
         setGoogleLoading(false)
         setError('Google sign-in didn\u2019t complete in this window. Please try again, or sign in with email below.')
       }, 6000)
-    } catch (err: any) {
+    } catch (err: unknown) {
       settled = true
       clearTimeout(hangGuard)
       // User closing the popup is not an error - just show the form again.
-      if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/user-cancelled') {
+      if (errorCode(err) === 'auth/popup-closed-by-user' || errorCode(err) === 'auth/user-cancelled') {
         setGoogleLoading(false)
         return
       }
@@ -176,7 +177,8 @@ export default function Login() {
       // while the tab is hidden) are benign - loginWithGoogle already falls
       // back to the redirect flow for them; if one escapes, treat it like a
       // cancelled popup and show the form again, not a scary banner.
-      if (!err?.code && typeof err?.message === 'string' && /Database is (closing|hidden)|database connection is closing/i.test(err.message)) {
+      const msg = errorMessage(err)
+      if (!errorCode(err) && typeof msg === 'string' && /Database is (closing|hidden)|database connection is closing/i.test(msg)) {
         setGoogleLoading(false)
         return
       }
@@ -185,7 +187,7 @@ export default function Login() {
       // redirect flow, but if one escapes (e.g. the redirect itself failed
       // mid-flight) never show the raw "Firebase: Error (auth/internal-error)."
       // text - give a clear, actionable message instead.
-      if (err?.code === 'auth/internal-error') {
+      if (errorCode(err) === 'auth/internal-error') {
         setGoogleLoading(false)
         setError('Google sign-in hit a temporary browser issue. Please try again, or use email and password below.')
         return
@@ -202,7 +204,7 @@ export default function Login() {
     try {
       const { user, idToken } = await loginWithFirebaseEmail(form.email, form.password)
       await finishAuth(idToken, user)
-    } catch (err: any) {
+    } catch (err: unknown) {
       setError(firebaseAuthErrorMessage(err))
     } finally {
       setLoading(false)

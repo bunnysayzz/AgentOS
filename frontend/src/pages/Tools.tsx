@@ -11,7 +11,7 @@ import TabBar, { type TabItem } from '@/components/TabBar'
 import { confirm } from '@/components/ConfirmDialog'
 import { toast } from '@/components/Toast'
 
-interface Tool { id: string; name: string; slug: string; description?: string; tool_type: string; source?: string; config?: any; created_at: string }
+interface Tool { id: string; name: string; slug: string; description?: string; tool_type: string; source?: string; config?: Record<string, unknown>; created_at: string }
 
 const TOOL_TABS: TabItem<'workspace' | 'public'>[] = [
   { id: 'workspace', label: 'Workspace' },

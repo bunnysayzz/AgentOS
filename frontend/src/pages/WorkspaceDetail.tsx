@@ -8,6 +8,7 @@ import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useIsGuest } from '@/utils/guest'
+import { apiErrorDetail, apiErrorStatus, errorMessage } from '../utils/apiError'
 
 const tabs = [
   { label: 'Overview', key: 'overview', icon: SettingsIcon },
@@ -84,10 +85,10 @@ export default function WorkspaceDetail() {
       setAddError('')
       toast.success('Member added', `${addedLabel} now has access to this workspace.`)
     },
-    onError: (err: any) => {
+    onError: (err) => {
       // Surface backend errors - previously the request failed silently
       // (404 unknown user, 409 already a member, 403 not an admin).
-      setAddError(err?.response?.data?.detail || err?.message || 'Could not add the member.')
+      setAddError(apiErrorDetail(err) || errorMessage(err) || 'Could not add the member.')
     },
   })
 
@@ -98,8 +99,8 @@ export default function WorkspaceDetail() {
       qc.invalidateQueries({ queryKey: ['workspace', workspaceId] })
       toast.success('Member removed', 'The member no longer has access to this workspace.')
     },
-    onError: (err: any) => {
-      toast.error('Remove failed', err?.response?.data?.detail || 'Could not remove the member.')
+    onError: (err) => {
+      toast.error('Remove failed', apiErrorDetail(err) || 'Could not remove the member.')
     },
   })
 
@@ -109,8 +110,8 @@ export default function WorkspaceDetail() {
       qc.invalidateQueries({ queryKey: ['workspace-members', workspaceId] })
       toast.success('Role updated', 'The member\'s role has been changed.')
     },
-    onError: (err: any) => {
-      toast.error('Update failed', err?.response?.data?.detail || 'Could not update the role.')
+    onError: (err) => {
+      toast.error('Update failed', apiErrorDetail(err) || 'Could not update the role.')
     },
   })
 
@@ -118,7 +119,7 @@ export default function WorkspaceDetail() {
   // dashboard tiles, and the persisted sidebar selection.
   const { mutate: renameWorkspace, isPending: renaming } = useMutation({
     mutationFn: (name: string) => api.patch(`/workspaces/${workspaceId}`, { name }).then((r) => r.data),
-    onSuccess: (data: any) => {
+    onSuccess: (data: { name?: string }) => {
       const newName = data?.name || renameValue
       qc.invalidateQueries({ queryKey: ['workspaces'] })
       qc.invalidateQueries({ queryKey: ['workspace', workspaceId] })
@@ -127,8 +128,8 @@ export default function WorkspaceDetail() {
       setEditingName(false)
       toast.success('Workspace renamed', `Now called "${newName}".`)
     },
-    onError: (err: any) => {
-      toast.error('Rename failed', err?.response?.data?.detail || 'Could not rename the workspace.')
+    onError: (err) => {
+      toast.error('Rename failed', apiErrorDetail(err) || 'Could not rename the workspace.')
     },
   })
 
@@ -144,8 +145,8 @@ export default function WorkspaceDetail() {
       toast.success('Workspace deleted', 'It has been removed along with its data.')
       navigate('/workspaces')
     },
-    onError: (err: any) => {
-      toast.error('Delete failed', err?.response?.data?.detail || 'Could not delete the workspace.')
+    onError: (err) => {
+      toast.error('Delete failed', apiErrorDetail(err) || 'Could not delete the workspace.')
     },
   })
 
@@ -183,11 +184,11 @@ export default function WorkspaceDetail() {
         setAddedLabel(normalized)
       }
       addMember({ user_id: targetId, role: newMemberRole })
-    } catch (err: any) {
-      if (err?.response?.status === 404) {
+    } catch (err: unknown) {
+      if (apiErrorStatus(err) === 404) {
         setAddError('No account found with that email. Ask them to sign in once, then try again.')
       } else {
-        setAddError(err?.response?.data?.detail || err?.message || 'Could not resolve that email or user ID.')
+        setAddError(apiErrorDetail(err) || errorMessage(err) || 'Could not resolve that email or user ID.')
       }
     } finally {
       setLookingUp(false)
@@ -347,7 +348,7 @@ export default function WorkspaceDetail() {
           {memberList.length === 0 ? (
             <p className="text-sm text-surface-500 py-4 text-center">No members yet. Add the first member.</p>
           ) : (
-            memberList.map((m: any) => (
+            memberList.map((m: { user_id: string; username?: string; email?: string; role?: string }) => (
               <div key={m.user_id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50 hover:bg-surface-800 transition-colors group">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-8 h-8 rounded-full bg-gradient-to-br from-primary-500/20 to-primary-600/20 flex items-center justify-center text-xs font-bold text-primary-400 flex-shrink-0">

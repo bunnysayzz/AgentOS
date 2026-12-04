@@ -11,6 +11,7 @@ import WorkspaceSelector from '@/components/WorkspaceSelector'
 import WorkspaceRequired from '@/components/WorkspaceRequired'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
+import { apiErrorDetail } from '../utils/apiError'
 
 interface IaCManifest {
   agentos_version: string
@@ -90,7 +91,7 @@ export default function IaC() {
         toast.error('Import had errors', data.error || 'See result below')
       }
     },
-    onError: (err: any) => toast.error('Import failed', err?.response?.data?.detail),
+    onError: (err) => toast.error('Import failed', apiErrorDetail(err)),
   })
 
   const { mutate: importYaml, isPending: importingYaml } = useMutation({
@@ -107,7 +108,7 @@ export default function IaC() {
         toast.error('Import had errors', data.error || 'See result below')
       }
     },
-    onError: (err: any) => toast.error('Import failed', err?.response?.data?.detail),
+    onError: (err) => toast.error('Import failed', apiErrorDetail(err)),
   })
 
   const handleImport = () => {

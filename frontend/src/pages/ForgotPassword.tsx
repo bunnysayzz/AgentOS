@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowLeftIcon, CheckCircleIcon, LogoIcon, MailIcon, RefreshCwIcon } from '@/components/Icons'
 import { sendPasswordResetEmailWrapper } from '@/services/firebase'
+import { errorCode, errorMessage } from '../utils/apiError'
 
 export default function ForgotPassword() {
   const [email, setEmail] = useState('')
@@ -21,8 +22,8 @@ export default function ForgotPassword() {
     try {
       await send(email.trim())
       setSubmitted(true)
-    } catch (err: any) {
-      const code: string = err?.code || ''
+    } catch (err: unknown) {
+      const code: string = errorCode(err) || ''
       // Anti-enumeration: unknown accounts (auth/user-not-found) show the
       // same success screen as real ones - never reveal which emails exist.
       if (code.includes('user-not-found')) {
@@ -32,7 +33,7 @@ export default function ForgotPassword() {
       } else if (code.includes('too-many-requests')) {
         setError('Too many requests. Please wait a minute and try again.')
       } else {
-        setError(err?.message || 'Could not send the reset email. Please try again.')
+        setError(errorMessage(err) || 'Could not send the reset email. Please try again.')
       }
     } finally {
       setLoading(false)
@@ -44,14 +45,14 @@ export default function ForgotPassword() {
     setResending(true)
     try {
       await send(email.trim())
-    } catch (err: any) {
-      const code: string = err?.code || ''
+    } catch (err: unknown) {
+      const code: string = errorCode(err) || ''
       if (code.includes('invalid-email')) {
         setError('Please enter a valid email address.')
       } else if (code.includes('too-many-requests')) {
         setError('Too many requests. Please wait a minute and try again.')
       } else if (!code.includes('user-not-found')) {
-        setError(err?.message || 'Could not resend the email. Please try again.')
+        setError(errorMessage(err) || 'Could not resend the email. Please try again.')
       }
     } finally {
       setResending(false)

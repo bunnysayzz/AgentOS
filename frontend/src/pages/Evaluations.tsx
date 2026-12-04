@@ -11,6 +11,7 @@ import WorkspaceSelector from '@/components/WorkspaceSelector'
 import WorkspaceRequired from '@/components/WorkspaceRequired'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
+import { apiErrorDetail } from '../utils/apiError'
 
 interface TestCase {
   id: string
@@ -152,7 +153,7 @@ export default function Evaluations() {
       setSelectedRunId(null)
       toast.success('Suite created', suite.name)
     },
-    onError: (err: any) => toast.error('Failed to create suite', err?.response?.data?.detail),
+    onError: (err) => toast.error('Failed to create suite', apiErrorDetail(err)),
   })
 
   const { mutate: addTestCase, isPending: addingTc } = useMutation({
@@ -165,7 +166,7 @@ export default function Evaluations() {
       setTcCriteria('')
       toast.success('Test case added')
     },
-    onError: (err: any) => toast.error('Failed to add test case', err?.response?.data?.detail),
+    onError: (err) => toast.error('Failed to add test case', apiErrorDetail(err)),
   })
 
   const { mutate: createRun, isPending: creatingRun } = useMutation({
@@ -179,7 +180,7 @@ export default function Evaluations() {
       setRegression(null)
       toast.success('Run created', run.id.slice(0, 8))
     },
-    onError: (err: any) => toast.error('Failed to create run', err?.response?.data?.detail),
+    onError: (err) => toast.error('Failed to create run', apiErrorDetail(err)),
   })
 
   const { mutate: recordResult, isPending: recording } = useMutation({
@@ -193,7 +194,7 @@ export default function Evaluations() {
       setShowRecordResult(false)
       toast.success('Result recorded')
     },
-    onError: (err: any) => toast.error('Failed to record result', err?.response?.data?.detail),
+    onError: (err) => toast.error('Failed to record result', apiErrorDetail(err)),
   })
 
   const { mutate: completeRun, isPending: completing } = useMutation({
@@ -204,7 +205,7 @@ export default function Evaluations() {
       setRegression(null)
       toast.success('Run completed')
     },
-    onError: (err: any) => toast.error('Failed to complete run', err?.response?.data?.detail),
+    onError: (err) => toast.error('Failed to complete run', apiErrorDetail(err)),
   })
 
   const { mutate: executeRun, isPending: executingRun } = useMutation({
@@ -215,7 +216,7 @@ export default function Evaluations() {
       setRegression(null)
       toast.success('Run executed', `Pass rate ${run.summary?.pass_rate ?? 0}%`)
     },
-    onError: (err: any) => toast.error('Auto-run failed', err?.response?.data?.detail),
+    onError: (err) => toast.error('Auto-run failed', apiErrorDetail(err)),
   })
 
   const { mutate: checkRegression, isPending: checkingRegression } = useMutation({
@@ -228,7 +229,7 @@ export default function Evaluations() {
         toast.success('No regression', data.message)
       }
     },
-    onError: (err: any) => toast.error('Regression check failed', err?.response?.data?.detail),
+    onError: (err) => toast.error('Regression check failed', apiErrorDetail(err)),
   })
 
   if (!wsId) return <WorkspaceRequired title="Evaluations" description="Select a workspace to manage evaluation suites" />
