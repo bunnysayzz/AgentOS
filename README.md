@@ -173,7 +173,7 @@ make test   # backend + frontend + E2E
 | Frontend unit (Vitest) | `cd frontend && npm test` | 140 tests |
 | Frontend typecheck | `cd frontend && npm run typecheck` | - |
 | Frontend lint | `cd frontend && npm run lint` | - |
-| E2E (Playwright) | `cd frontend && npm run test:e2e` | 9 pass / 1 skip |
+| E2E (Playwright) | `cd frontend && npm run test:e2e` | 4 pass / 6 skip |
 | Live smoke (real Firebase) | `cd backend && python ../scripts/smoke_live.py` | 5 read-only checks |
 
 Backend tests run against an in-memory fake Firestore - they never touch your real data. `scripts/smoke_live.py` boots the app with `backend/.env` and probes read-only endpoints against real Firebase (exit 0 = all green). The full pipeline is enforced in CI (`.github/workflows/ci.yml`).
