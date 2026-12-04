@@ -24,10 +24,30 @@ export default defineConfig({
       output: {
         // Split stable vendors out of the app chunk so they load once and
         // cache across deploys. Firebase is the heaviest dependency by far.
-        manualChunks: {
-          'vendor-react': ['react', 'react-dom', 'react-router-dom', 'zustand', '@tanstack/react-query'],
-          'vendor-firebase': ['firebase/app', 'firebase/auth', 'firebase/firestore', 'firebase/storage'],
-          'vendor-ui': ['framer-motion', 'lucide-react', 'clsx', 'tailwind-merge', 'axios'],
+        // Vite 8 (Rolldown) only accepts manualChunks as a function, not
+        // the object form Rollup allowed.
+        manualChunks(id: string) {
+          if (!id.includes('node_modules/')) return undefined
+          if (
+            id.includes('node_modules/react/') ||
+            id.includes('node_modules/react-dom/') ||
+            id.includes('node_modules/react-router-dom/') ||
+            id.includes('node_modules/zustand/') ||
+            id.includes('node_modules/@tanstack/react-query/')
+          ) {
+            return 'vendor-react'
+          }
+          if (id.includes('node_modules/firebase/')) return 'vendor-firebase'
+          if (
+            id.includes('node_modules/framer-motion/') ||
+            id.includes('node_modules/lucide-react/') ||
+            id.includes('node_modules/clsx/') ||
+            id.includes('node_modules/tailwind-merge/') ||
+            id.includes('node_modules/axios/')
+          ) {
+            return 'vendor-ui'
+          }
+          return undefined
         },
       },
     },
