@@ -31,6 +31,9 @@ Guest mode, the demo workspace, and the whole deployment config (env /
 `agentos.yaml` / Admin Settings, first-run setup) are documented in
 [GUEST_MODE.md](GUEST_MODE.md).
 
+The MCP server at `/mcp` and the MCP gateway under `/api/v1/mcp/*` are
+documented in [MCP.md](MCP.md).
+
 ## Infrastructure as Code (YAML)
 
 Agents, workflows, prompts, and tools can be exported and imported as YAML
