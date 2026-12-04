@@ -21,7 +21,7 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Run pytest
-        run: pytest -q
+        run: pytest -q --cov=app --cov-report=term-missing --cov-fail-under=70
 
   frontend:
     name: Frontend unit tests
@@ -48,6 +48,8 @@ jobs:
         run: npm run build
       - name: Unit tests
         run: npm test
+      - name: Coverage report (no gate yet)
+        run: npm run test:coverage
 
   secret-scan:
     name: Secret & env hygiene
