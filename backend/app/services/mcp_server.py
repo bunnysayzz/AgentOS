@@ -13,7 +13,7 @@ Every tool is async and opens its own storage handle via make_db()
 state leaks between calls.
 """
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from app.core.db import make_db
 from app.schemas.mcp import ChatCompletionRequest, ChatMessage
@@ -26,7 +26,7 @@ from app.services import (
     workspace_service,
 )
 
-mcp = FastMCP("agentos", streamable_http_path="/")
+mcp = MCPServer("agentos")
 
 
 # ─── Workspaces ─────────────────────────────────────
