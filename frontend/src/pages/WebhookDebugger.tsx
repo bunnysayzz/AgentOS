@@ -11,6 +11,7 @@ import WorkspaceSelector from '@/components/WorkspaceSelector'
 import WorkspaceRequired from '@/components/WorkspaceRequired'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
+import { apiErrorDetail } from '../utils/apiError'
 
 interface WebhookLog {
   id: string
@@ -58,7 +59,7 @@ export default function WebhookDebugger() {
       setSelectedLog(data)
       toast.success('Webhook sent', `Status: ${data.status_code || 'error'}`)
     },
-    onError: (err: any) => toast.error('Test failed', err?.response?.data?.detail),
+    onError: (err) => toast.error('Test failed', apiErrorDetail(err)),
   })
 
   const { mutate: retryWebhook, isPending: retrying } = useMutation({
@@ -69,7 +70,7 @@ export default function WebhookDebugger() {
       setSelectedLog(data)
       toast.success('Webhook retried', `Status: ${data.status_code || 'error'}`)
     },
-    onError: (err: any) => toast.error('Retry failed', err?.response?.data?.detail),
+    onError: (err) => toast.error('Retry failed', apiErrorDetail(err)),
   })
 
   const logList: WebhookLog[] = Array.isArray(logs) ? logs : []

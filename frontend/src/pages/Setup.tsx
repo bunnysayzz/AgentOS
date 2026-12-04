@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { fetchSetupStatus, runSetup } from '@/services/demo'
 import { LogoIcon, RocketIcon, UsersIcon, GlobeIcon, CheckIcon } from '@/components/Icons'
+import { apiErrorDetail } from '../utils/apiError'
 
 /** First-run setup (single page).
  *
@@ -93,8 +94,8 @@ export default function Setup() {
         },
       })
       setDone(res)
-    } catch (err: any) {
-      setError(err?.response?.data?.detail || 'Setup failed. Check the token and try again.')
+    } catch (err: unknown) {
+      setError(apiErrorDetail(err) || 'Setup failed. Check the token and try again.')
     } finally {
       setSaving(false)
     }

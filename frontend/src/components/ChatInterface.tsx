@@ -7,6 +7,7 @@ import { cn } from '@/utils/cn'
 import { SendIcon, StopIcon, BotIcon, UserIcon, Trash2Icon, ChevronDownIcon, CopyIcon, CheckIcon } from '@/components/Icons'
 import { toast } from '@/components/Toast'
 import Markdown from 'react-markdown'
+import { apiErrorDetail, errorMessage } from '../utils/apiError'
 
 const API_BASE = import.meta.env.VITE_API_URL
 
@@ -220,7 +221,7 @@ export default function ChatInterface({
 
   const sendMutation = useMutation({
     mutationFn: async (content: string) => {
-      const chatMessages: any[] = []
+      const chatMessages: { role: string; content: string }[] = []
       if (systemPrompt) chatMessages.push({ role: 'system', content: systemPrompt })
       for (const msg of messages) {
         if (msg.id !== 'welcome' && !msg.is_error) {
@@ -229,7 +230,7 @@ export default function ChatInterface({
       }
       chatMessages.push({ role: 'user', content })
 
-      const body: any = {
+      const body: { model: string; messages: { role: string; content: string }[]; temperature: number; max_tokens: number; stream: boolean; workspace_id?: string } = {
         model: selectedModel,
         messages: chatMessages,
         temperature: 0.7,
@@ -330,11 +331,11 @@ export default function ChatInterface({
             } catch { /* ignore malformed SSE lines */ }
           }
         }
-      } catch (e: any) {
+      } catch (e: unknown) {
         if (controller.signal.aborted) {
           // User pressed Stop: keep whatever already streamed, no error.
         } else {
-          streamError = e?.message || 'Stream interrupted'
+          streamError = errorMessage(e) || 'Stream interrupted'
         }
       }
       flushNow()
@@ -357,11 +358,11 @@ export default function ChatInterface({
       pendingRef.current = null
       setPendingId(null)
     },
-    onError: (err: any) => {
+    onError: (err) => {
       const pid = pendingRef.current
       pendingRef.current = null
       setPendingId(null)
-      const errorMsg = err.response?.data?.detail || err.message || 'Request failed'
+      const errorMsg = apiErrorDetail(err) || errorMessage(err) || 'Request failed'
       if (pid) {
         setMessages((prev) => prev.map((m) => m.id === pid ? { ...m, content: m.content || `Error: ${errorMsg}`, is_error: !m.content } : m))
       } else {

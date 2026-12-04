@@ -7,6 +7,7 @@ import { SkeletonPage } from '@/components/Skeleton'
 import { KeyIcon, SaveIcon, EyeIcon, EyeOffIcon, CameraIcon, RefreshCwIcon, MailIcon, DownloadIcon, TrashIcon, AlertTriangleIcon } from '@/components/Icons'
 import { uploadAvatar, changeFirebasePassword, firebaseAuth, resendVerificationEmail, reloadFirebaseUser, firebaseSignOut, deleteAvatar } from '@/services/firebase'
 import { confirm } from '@/components/ConfirmDialog'
+import { apiErrorDetail, errorCode, errorMessage } from '../utils/apiError'
 
 interface UserProfile {
   id: string
@@ -137,8 +138,8 @@ export default function Profile() {
       toast.success('Profile updated', 'Your profile has been saved.')
       qc.invalidateQueries({ queryKey: ['profile'] })
     },
-    onError: (err: any) => {
-      toast.error('Update failed', err?.response?.data?.detail || err?.message || 'Could not update profile')
+    onError: (err) => {
+      toast.error('Update failed', apiErrorDetail(err) || errorMessage(err) || 'Could not update profile')
     },
   })
 
@@ -152,14 +153,14 @@ export default function Profile() {
       setNewPassword('')
       setConfirmPassword('')
     },
-    onError: (err: any) => {
-      const code: string = err?.code || ''
+    onError: (err) => {
+      const code: string = errorCode(err) || ''
       if (code.includes('wrong-password') || code.includes('invalid-credential')) {
         toast.error('Password change failed', 'Current password is incorrect.')
       } else if (code.includes('weak-password')) {
         toast.error('Password change failed', 'New password is too weak. Use at least 6 characters.')
       } else {
-        toast.error('Password change failed', err?.message || 'Could not change password')
+        toast.error('Password change failed', errorMessage(err) || 'Could not change password')
       }
     },
   })
@@ -193,8 +194,8 @@ export default function Profile() {
     try {
       await resendVerificationEmail()
       setVerifyMessage({ kind: 'success', text: 'Verification email sent. Check your inbox (and spam).' })
-    } catch (err: any) {
-      setVerifyMessage({ kind: 'error', text: err?.message || 'Could not send the verification email.' })
+    } catch (err: unknown) {
+      setVerifyMessage({ kind: 'error', text: errorMessage(err) || 'Could not send the verification email.' })
     } finally {
       setVerifyBusy(false)
     }
@@ -233,8 +234,8 @@ export default function Profile() {
       a.remove()
       URL.revokeObjectURL(url)
       toast.success('Export ready', 'Your data has been downloaded.')
-    } catch (err: any) {
-      toast.error('Export failed', err?.response?.data?.detail || err?.message || 'Could not export your data.')
+    } catch (err: unknown) {
+      toast.error('Export failed', apiErrorDetail(err) || errorMessage(err) || 'Could not export your data.')
     } finally {
       setExporting(false)
     }
@@ -254,9 +255,9 @@ export default function Profile() {
           // Sign out of Firebase + clear local state, then land on the login page.
           await firebaseSignOut(firebaseAuth)
           window.location.href = '/login'
-        } catch (err: any) {
+        } catch (err: unknown) {
           setDeleting(false)
-          toast.error('Delete failed', err?.response?.data?.detail || err?.message || 'Could not delete your account.')
+          toast.error('Delete failed', apiErrorDetail(err) || errorMessage(err) || 'Could not delete your account.')
         }
       },
     )

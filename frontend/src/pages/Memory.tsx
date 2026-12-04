@@ -10,6 +10,7 @@ import WorkspaceRequired from '@/components/WorkspaceRequired'
 import { confirm } from '@/components/ConfirmDialog'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
+import { apiErrorDetail } from '../utils/apiError'
 
 interface Entry { id: string; session_id: string; role: string; content: string; memory_type: string; importance?: number; importance_score?: number; created_at: string }
 
@@ -68,7 +69,7 @@ export default function Memory() {
       session_id: sessionId, role: 'user', content, memory_type: 'conversation'
     }).then((r) => r.data),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['session-memory', wsId, sessionId] }); setNewEntry('') },
-    onError: (err: any) => { const msg = err.response?.data?.detail || 'Failed to save entry'; console.error(msg); },
+    onError: (err) => { const msg = apiErrorDetail(err) || 'Failed to save entry'; console.error(msg); },
   })
 
   const { mutate: deleteEntry } = useMutation({
@@ -78,12 +79,12 @@ export default function Memory() {
       qc.invalidateQueries({ queryKey: ['memory-recent', wsId] })
       toast.success('Entry deleted', 'Memory entry removed.')
     },
-    onError: (err: any) => toast.error('Delete failed', err?.response?.data?.detail),
+    onError: (err) => toast.error('Delete failed', apiErrorDetail(err)),
   })
 
   const { mutate: consolidate, isPending: consolidating } = useMutation({
     mutationFn: () => api.post(`/workspaces/${wsId}/memory/consolidate`, { session_id: sessionId, max_entries: 50 }).then((r) => r.data),
-    onSuccess: (_data: any) => { qc.invalidateQueries({ queryKey: ['session-memory', wsId, sessionId] }); toast.success('Memory consolidated', 'Old entries have been compressed.') },
+    onSuccess: (_data: unknown) => { qc.invalidateQueries({ queryKey: ['session-memory', wsId, sessionId] }); toast.success('Memory consolidated', 'Old entries have been compressed.') },
   })
 
   const entryList: Entry[] = Array.isArray(entries) ? entries : []
