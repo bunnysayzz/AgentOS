@@ -268,8 +268,9 @@ clearer place in the UI, or marked here with the reason it is low value.
 - A/B traffic routing, scheduled workflow triggers, guest chat, and
   session-only BYOK: no comparator-grade design exists in the repo yet;
   the guest-mode and dynamic-config plans cover them.
-- E2E is red on main (Playwright). Not fixed here; the repo test suite
-  below is backend pytest + frontend vitest only.
+- E2E was red on main (Playwright) when this audit was written; fixed
+  later by PR #55 (runs in local mode) and green on main since. The repo
+  test suite below is backend pytest + frontend vitest only.
 
 ## Test results (this branch)
 
@@ -279,4 +280,5 @@ clearer place in the UI, or marked here with the reason it is low value.
   fails on main).
 - Frontend: `tsc --noEmit`, `vite build`, vitest. Exact counts in the PR
   body. Baseline on main was 119 passed.
-- E2E (Playwright): not run, not claimed green. It is red on main.
+- E2E (Playwright): not run, not claimed green here. Fixed by PR #55
+  and green on main since.
