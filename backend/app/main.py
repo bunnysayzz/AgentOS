@@ -119,11 +119,11 @@ async def lifespan(app: FastAPI):
     if not settings.is_local_mode and "pytest" not in sys.modules:
         demo_reset_task = asyncio.create_task(_demo_reset_loop())
 
-    # MCP server session manager: the FastMCP app mounted at /mcp has its
+    # MCP server session manager: the MCPServer app mounted at /mcp has its
     # own lifespan (session_manager.run()), but FastAPI's custom lifespan
     # replaces the router lifespan that would have run it, so without this
     # every /mcp request 500s with "Task group is not initialized".
-    # streamable_http_path="/" in mcp_server.py puts the route at /mcp.
+    # streamable_http_path="/" in the mount call below puts the route at /mcp.
     mcp_cm = None
     if settings.MCP_ENABLED:
         try:
@@ -586,7 +586,7 @@ if settings.MCP_ENABLED:
         from app.services.mcp_server import mcp as agentos_mcp
 
         app.add_middleware(_McpBarePathMiddleware)
-        app.mount("/mcp", _mcp_auth_middleware(agentos_mcp.streamable_http_app()), name="mcp")
+        app.mount("/mcp", _mcp_auth_middleware(agentos_mcp.streamable_http_app(streamable_http_path="/")), name="mcp")
     except Exception as e:
         print(f"⚠️  MCP server mount skipped: {e}")
 
