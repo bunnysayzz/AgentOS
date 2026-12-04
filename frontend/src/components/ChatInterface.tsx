@@ -252,12 +252,10 @@ export default function ChatInterface({
       const controller = new AbortController()
       controllerRef.current = controller
 
-      let response: Response | null = null
-      try {
-        response = await fetch(`${API_BASE}/mcp/chat/stream`, {
-          method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal,
-        })
-      } catch { response = null }
+      // A failed fetch leaves response null, same as before.
+      const response: Response | null = await fetch(`${API_BASE}/mcp/chat/stream`, {
+        method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal,
+      }).catch(() => null)
 
       if (!response?.ok || !response.body) {
         if (!controller.signal.aborted) {
