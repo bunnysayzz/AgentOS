@@ -119,7 +119,29 @@ async def lifespan(app: FastAPI):
     if not settings.is_local_mode and "pytest" not in sys.modules:
         demo_reset_task = asyncio.create_task(_demo_reset_loop())
 
+    # MCP server session manager: the FastMCP app mounted at /mcp has its
+    # own lifespan (session_manager.run()), but FastAPI's custom lifespan
+    # replaces the router lifespan that would have run it, so without this
+    # every /mcp request 500s with "Task group is not initialized".
+    # streamable_http_path="/" in mcp_server.py puts the route at /mcp.
+    mcp_cm = None
+    if settings.MCP_ENABLED:
+        try:
+            from app.services.mcp_server import mcp as agentos_mcp
+
+            mcp_cm = agentos_mcp.session_manager.run()
+            await mcp_cm.__aenter__()
+        except Exception as e:
+            print(f"⚠️  MCP session manager skipped: {e}")
+            mcp_cm = None
+
     yield
+
+    if mcp_cm is not None:
+        try:
+            await mcp_cm.__aexit__(None, None, None)
+        except Exception:
+            pass
 
     if demo_reset_task:
         demo_reset_task.cancel()
@@ -546,9 +568,24 @@ def _mcp_auth_middleware(mcp_app):
     return mcp_auth
 
 
+class _McpBarePathMiddleware:
+    """Starlette mounts only match /mcp/*, not bare /mcp. Rewrite the bare
+    path so MCP clients posting to exactly /mcp reach the server."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope.get("path") == "/mcp":
+            scope = {**scope, "path": "/mcp/", "raw_path": b"/mcp/"}
+        await self.app(scope, receive, send)
+
+
 if settings.MCP_ENABLED:
     try:
         from app.services.mcp_server import mcp as agentos_mcp
+
+        app.add_middleware(_McpBarePathMiddleware)
         app.mount("/mcp", _mcp_auth_middleware(agentos_mcp.streamable_http_app()), name="mcp")
     except Exception as e:
         print(f"⚠️  MCP server mount skipped: {e}")
