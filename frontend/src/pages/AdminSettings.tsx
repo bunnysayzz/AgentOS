@@ -5,6 +5,7 @@ import { fetchDeploymentSettings, saveDeploymentSettings, exportSettings, type D
 import { useAuthStore } from '@/stores/authStore'
 import { SettingsIcon, DownloadIcon, CheckIcon } from '@/components/Icons'
 import { toast } from '@/components/Toast'
+import { apiErrorDetail } from '../utils/apiError'
 
 /** Admin Settings UI (skeleton): deployment posture, editable live.
  *
@@ -64,8 +65,8 @@ export default function AdminSettings() {
       setDirty(false)
       toast.success('Settings saved', 'Deployment settings apply immediately, no restart needed.')
     },
-    onError: (err: any) => {
-      toast.error('Save failed', err?.response?.data?.detail || 'Could not save settings.')
+    onError: (err) => {
+      toast.error('Save failed', apiErrorDetail(err) || 'Could not save settings.')
     },
   })
 

@@ -12,6 +12,9 @@ import WorkspaceRequired from '@/components/WorkspaceRequired'
 import { toast } from '@/components/Toast'
 import { useIsGuest } from '@/utils/guest'
 import { cn } from '@/utils/cn'
+import { apiErrorDetail } from '../utils/apiError'
+
+interface Execution { id: string; status: string; duration_ms?: number; total_tokens?: number; cost_usd?: number; created_at?: string; error_message?: string; output_data?: { response?: unknown } }
 
 interface WF { id: string; name: string; description?: string; status: string; trigger_type?: string; schedule_cron?: string; created_at: string }
 
@@ -21,8 +24,8 @@ function WebhookPanel({ wsId, workflowId }: { wsId: string; workflowId: string }
 
   const getToken = useMutation({
     mutationFn: () => api.get(`/workspaces/${wsId}/workflows/${workflowId}/webhook-token`).then((r) => r.data),
-    onSuccess: (data: any) => setToken(data.webhook_path || ''),
-    onError: (err: any) => toast.error('Webhook token', err?.response?.data?.detail || 'Could not load webhook URL (Admin role required)'),
+    onSuccess: (data: { webhook_path?: string }) => setToken(data.webhook_path || ''),
+    onError: (err) => toast.error('Webhook token', apiErrorDetail(err) || 'Could not load webhook URL (Admin role required)'),
   })
 
   const copy = async () => {
@@ -92,8 +95,8 @@ export default function Workflows() {
     // hammers the API ~30x/min while a long workflow runs. Polling also stops
     // the moment nothing is in-flight.
     refetchInterval: (query) => {
-      const rows: any[] = query.state.data || []
-      return rows.some((e: any) => ['pending', 'running', 'awaiting_approval'].includes(e.status)) ? 5000 : false
+      const rows: Execution[] = query.state.data || []
+      return rows.some((e: Execution) => ['pending', 'running', 'awaiting_approval'].includes(e.status)) ? 5000 : false
     },
   })
 
@@ -102,8 +105,8 @@ export default function Workflows() {
     queryFn: () => api.get(`/workspaces/${wsId}/executions/${selectedExecId}/graph`).then((r) => r.data),
     enabled: !!wsId && !!selectedExecId,
     refetchInterval: (query) => {
-      const nodes: any[] = (query.state.data as any)?.nodes || []
-      return nodes.some((n: any) => ['pending', 'running', 'awaiting_input'].includes(n.status)) ? 5000 : false
+      const nodes: ExecNode[] = (query.state.data as { nodes?: ExecNode[] } | undefined)?.nodes || []
+      return nodes.some((n: ExecNode) => ['pending', 'running', 'awaiting_input'].includes(n.status)) ? 5000 : false
     },
   })
 
@@ -135,14 +138,14 @@ export default function Workflows() {
   }
 
   const list: WF[] = Array.isArray(workflows) ? workflows : []
-  const execList: any[] = Array.isArray(execs) ? execs : []
+  const execList: Execution[] = Array.isArray(execs) ? execs : []
   const graphNodes: ExecNode[] = execGraph?.nodes || []
 
   if (!wsId) return <WorkspaceRequired title="Workflows" description="Select a workspace to view workflows" />
 
   // ── Execution Detail View (with DAG) ──
   if (detailId && selectedExecId) {
-    const ex = execList.find((e: any) => e.id === selectedExecId)
+    const ex = execList.find((e: Execution) => e.id === selectedExecId)
     if (!ex) return <div className="space-y-4"><button onClick={() => setSelectedExecId(null)} className="text-primary-400">&larr; Back</button><p>Not found</p></div>
 
     const duration = graphNodes.reduce((s: number, n: ExecNode) => s + (n.duration_ms || 0), 0)
@@ -263,9 +266,9 @@ export default function Workflows() {
     if (!wf) return <div className="space-y-4"><button onClick={() => setDetailId(null)} className="text-primary-400">&larr; Back</button><p>Not found</p></div>
 
     // Compute aggregate exec stats
-    const completedCount = execList.filter((e: any) => e.status === 'completed').length
-    const failedCount = execList.filter((e: any) => e.status === 'failed').length
-    const totalDuration = execList.reduce((s: number, e: any) => s + (e.duration_ms || 0), 0)
+    const completedCount = execList.filter((e: Execution) => e.status === 'completed').length
+    const failedCount = execList.filter((e: Execution) => e.status === 'failed').length
+    const totalDuration = execList.reduce((s: number, e: Execution) => s + (e.duration_ms || 0), 0)
 
     return (
       <div className="space-y-6">
@@ -349,7 +352,7 @@ export default function Workflows() {
             </div>
           ) : (
             <div className="space-y-2">
-              {execList.map((ex: any) => (
+              {execList.map((ex: Execution) => (
                 <div
                   key={ex.id}
                   onClick={() => setSelectedExecId(ex.id)}

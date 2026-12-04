@@ -38,7 +38,7 @@ interface CmdItem {
 }
 
 // ─── Nav destinations (grouped, industry-style) ─────────────────────
-const NAV: { group: string; items: { label: string; path: string; icon: React.FC<any>; keywords?: string }[] }[] = [
+const NAV: { group: string; items: { label: string; path: string; icon: React.FC<{ size?: number; className?: string }>; keywords?: string }[] }[] = [
   {
     group: 'Overview',
     items: [

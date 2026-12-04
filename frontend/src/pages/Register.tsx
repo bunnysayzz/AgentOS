@@ -5,6 +5,7 @@ import axios from 'axios'
 import { useAuthStore } from '@/stores/authStore'
 import { fetchSetupStatus } from '@/services/demo'
 import { loginWithGoogle, signupWithFirebaseEmail, checkGoogleRedirect, firebaseUserToStoreUser, type FirebaseUser } from '@/services/firebase'
+import { apiErrorDetail, errorCode, errorMessage } from '../utils/apiError'
 
 const API_BASE = import.meta.env.VITE_API_URL
 
@@ -126,17 +127,18 @@ export default function Register() {
         setGoogleLoading(false)
         setError('Google sign-in didn\u2019t complete in this window. Please try again, or register with email below.')
       }, 6000)
-    } catch (err: any) {
+    } catch (err: unknown) {
       settled = true
       clearTimeout(hangGuard)
       // User closing the popup is not an error - just show the form again.
-      if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/user-cancelled') {
+      if (errorCode(err) === 'auth/popup-closed-by-user' || errorCode(err) === 'auth/user-cancelled') {
         setGoogleLoading(false)
         return
       }
       // Benign SDK storage error fired while the tab is hidden - loginWithGoogle
       // already fell back to redirect for it; don't show a scary banner.
-      if (!err?.code && typeof err?.message === 'string' && /Database is (closing|hidden)|database connection is closing/i.test(err.message)) {
+      const msg = errorMessage(err)
+      if (!errorCode(err) && typeof msg === 'string' && /Database is (closing|hidden)|database connection is closing/i.test(msg)) {
         setGoogleLoading(false)
         return
       }
@@ -145,12 +147,12 @@ export default function Register() {
       // redirect flow, but if one escapes (e.g. the redirect itself failed
       // mid-flight) never show the raw "Firebase: Error (auth/internal-error)."
       // text - give a clear, actionable message instead.
-      if (err?.code === 'auth/internal-error') {
+      if (errorCode(err) === 'auth/internal-error') {
         setGoogleLoading(false)
         setError('Google sign-in hit a temporary browser issue. Please try again, or register with email below.')
         return
       }
-      setError(err.message || 'Google Sign-In failed. Please try again.')
+      setError(errorMessage(err) || 'Google Sign-In failed. Please try again.')
       setGoogleLoading(false)
     }
   }
@@ -166,14 +168,14 @@ export default function Register() {
       // Redirect to the verification screen - the session is live, the
       // account just isn't verified yet.
       await finishAuth(idToken, user, '/verify-email')
-    } catch (err: any) {
-      const code: string = err?.code || ''
+    } catch (err: unknown) {
+      const code: string = errorCode(err) || ''
       if (code.includes('email-already-in-use')) {
         setError('An account with this email already exists. Try signing in instead.')
       } else if (code.includes('weak-password')) {
         setError('Password is too weak. Use at least 6 characters.')
       } else {
-        setError(err?.response?.data?.detail || err?.message || 'Registration failed. Please try again.')
+        setError(apiErrorDetail(err) || errorMessage(err) || 'Registration failed. Please try again.')
       }
     } finally {
       setLoading(false)

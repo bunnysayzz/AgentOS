@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { demoChat, type DemoAgent, type DemoChatMessage } from '@/services/demo'
 import { XIcon, SendIcon, BotIcon } from '@/components/Icons'
+import { apiErrorDetail, apiErrorStatus } from '../utils/apiError'
 
 /** Guest chat with one published demo agent (P1: capped demo-provider chat).
 
@@ -36,9 +37,9 @@ export default function DemoChat({
       const data = await demoChat(agent.id, next.slice(-10))
       const reply = data.choices?.[0]?.message?.content || '(no reply)'
       setMessages([...next, { role: 'assistant' as const, content: reply }])
-    } catch (err: any) {
-      const status = err?.response?.status
-      const detail = err?.response?.data?.detail || 'Demo chat failed. Try again.'
+    } catch (err: unknown) {
+      const status = apiErrorStatus(err)
+      const detail = apiErrorDetail(err) || 'Demo chat failed. Try again.'
       if (status === 503) setKeyMissing(true)
       setError(detail)
       setMessages(next)

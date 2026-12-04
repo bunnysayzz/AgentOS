@@ -6,6 +6,7 @@ import { confirm } from '@/components/ConfirmDialog'
 import { SkeletonTable } from '@/components/Skeleton'
 import { KeyIcon, PlusIcon, CopyIcon, EyeIcon, EyeOffIcon, Trash2Icon, CheckCircleIcon } from '@/components/Icons'
 import { cn } from '@/utils/cn'
+import { apiErrorDetail } from '../utils/apiError'
 
 interface ApiKey {
   id: string
@@ -45,8 +46,8 @@ export default function ApiKeys() {
       setKeyName('')
       setShowCreate(false)
     },
-    onError: (err: any) => {
-      toast.error('Failed to create key', err?.response?.data?.detail)
+    onError: (err) => {
+      toast.error('Failed to create key', apiErrorDetail(err))
     },
   })
 
@@ -57,8 +58,8 @@ export default function ApiKeys() {
       qc.invalidateQueries({ queryKey: ['api-keys'] })
       qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
     },
-    onError: (err: any) => {
-      toast.error('Failed to revoke key', err?.response?.data?.detail)
+    onError: (err) => {
+      toast.error('Failed to revoke key', apiErrorDetail(err))
     },
   })
 

@@ -17,11 +17,16 @@ import ChatInterface from '@/components/ChatInterface'
 import TabBar, { type TabItem } from '@/components/TabBar'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
+import { apiErrorDetail } from '../utils/apiError'
+
+interface Execution { id: string; status: string; duration_ms?: number; total_tokens?: number; cost_usd?: number; created_at?: string; error_message?: string; output_data?: { response?: unknown } }
+
+interface Secret { id: string; name?: string; environment?: string; slug?: string }
 
 interface Agent {
   id: string; name: string; description?: string; system_prompt?: string;
   status: string; model_name: string; model_provider?: string;
-  tool_ids?: string[]; config?: Record<string, any>; created_at: string;
+  tool_ids?: string[]; config?: Record<string, unknown>; created_at: string;
   published?: boolean
 }
 
@@ -86,8 +91,8 @@ export default function Agents() {
     // result (output/tokens/status) shows up automatically. 5s interval
     // (was 2s) - still live for run feedback, far gentler on the API.
     refetchInterval: (query) => {
-      const rows: any[] = query.state.data || []
-      return rows.some((e: any) => ['pending', 'running', 'paused'].includes(e.status)) ? 5000 : false
+      const rows: Execution[] = query.state.data || []
+      return rows.some((e: Execution) => ['pending', 'running', 'paused'].includes(e.status)) ? 5000 : false
     },
   })
 
@@ -115,13 +120,13 @@ export default function Agents() {
         ? 'The agent was published to the community gallery.'
         : 'The agent was removed from the community gallery.')
     },
-    onError: (err: any) =>
-      toast.error('Could not update gallery', err?.response?.data?.detail || 'Failed to update the gallery.'),
+    onError: (err) =>
+      toast.error('Could not update gallery', apiErrorDetail(err) || 'Failed to update the gallery.'),
   })
 
   const { mutate: create, isPending: creating } = useMutation({
     mutationFn: (d: typeof form) => api.post(`/workspaces/${wsId}/agents/`, d).then((r) => r.data),
-    onSuccess: (data: any) => {
+    onSuccess: (data: { id?: string; name?: string; agent?: { id?: string } }) => {
       qc.invalidateQueries({ queryKey: ['agents', wsId] })
       qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
       setShowCreate(false)
@@ -147,7 +152,7 @@ export default function Agents() {
   const { mutate: createFromTemplate, isPending: creatingFromTemplate } = useMutation({
     mutationFn: (templateId: string) =>
       api.post(`/workspaces/${wsId}/agents/from-template`, { template_id: templateId }).then((r) => r.data),
-    onSuccess: (data: any) => {
+    onSuccess: (data: { id?: string; agent?: { id?: string } }) => {
       qc.invalidateQueries({ queryKey: ['agents', wsId] })
       qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
       setShowCreate(false)
@@ -158,8 +163,8 @@ export default function Agents() {
       }
       toast.success('Agent created', 'Template agent added to your workspace.')
     },
-    onError: (err: any) =>
-      toast.error('Could not create agent', err?.response?.data?.detail || 'Failed to create from template.'),
+    onError: (err) =>
+      toast.error('Could not create agent', apiErrorDetail(err) || 'Failed to create from template.'),
   })
 
   const [executeError, setExecuteError] = useState<string | null>(null)
@@ -167,7 +172,7 @@ export default function Agents() {
   const { mutate: execute } = useMutation({
     mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${id}/execute`).then((r) => r.data),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['agent-executions', detailId] }); setExecuteError(null) },
-    onError: (err: any) => setExecuteError(err.response?.data?.detail || 'Failed to execute agent'),
+    onError: (err) => setExecuteError(apiErrorDetail(err) || 'Failed to execute agent'),
   })
 
   const execMutations = {
@@ -182,26 +187,26 @@ export default function Agents() {
     mutationFn: ({ agentId, tool_ids }: { agentId: string; tool_ids: string[] }) =>
       api.patch(`/workspaces/${wsId}/agents/${agentId}`, { tool_ids }).then((r) => r.data),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['agents', wsId] }); toast.success('Tools updated', 'Agent tools have been updated.') },
-    onError: (err: any) => toast.error('Failed to update tools', err?.response?.data?.detail),
+    onError: (err) => toast.error('Failed to update tools', apiErrorDetail(err)),
   })
 
   // ── Secret injection mutation ──
   const { mutate: injectSecret } = useMutation({
     mutationFn: ({ agentId, secret_id }: { agentId: string; secret_id: string }) => {
       const agent = list.find((a) => a.id === agentId)
-      const injectedSecrets = agent?.config?.injected_secrets || []
+      const injectedSecrets: string[] = (agent?.config?.injected_secrets as string[] | undefined) || []
       return api.patch(`/workspaces/${wsId}/agents/${agentId}`, {
         config: { ...agent?.config, injected_secrets: [...injectedSecrets, secret_id] }
       }).then((r) => r.data)
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['agents', wsId] }); toast.success('Secret injected', 'Secret has been injected into the agent.') },
-    onError: (err: any) => toast.error('Failed to inject secret', err?.response?.data?.detail),
+    onError: (err) => toast.error('Failed to inject secret', apiErrorDetail(err)),
   })
 
   const { mutate: removeInjectedSecret } = useMutation({
     mutationFn: ({ agentId, secret_id }: { agentId: string; secret_id: string }) => {
       const agent = list.find((a) => a.id === agentId)
-      const injectedSecrets = agent?.config?.injected_secrets || []
+      const injectedSecrets: string[] = (agent?.config?.injected_secrets as string[] | undefined) || []
       return api.patch(`/workspaces/${wsId}/agents/${agentId}`, {
         config: { ...agent?.config, injected_secrets: injectedSecrets.filter((s: string) => s !== secret_id) }
       }).then((r) => r.data)
@@ -210,9 +215,9 @@ export default function Agents() {
   })
 
   const list: Agent[] = Array.isArray(agents) ? agents : []
-  const execList: any[] = Array.isArray(executions) ? executions : []
+  const execList: Execution[] = Array.isArray(executions) ? executions : []
   const toolsList: Tool[] = Array.isArray(availableTools) ? availableTools : []
-  const secretsList: any[] = Array.isArray(availableSecrets) ? availableSecrets : []
+  const secretsList: Secret[] = Array.isArray(availableSecrets) ? availableSecrets : []
 
   if (!wsId) return <WorkspaceRequired title="Agents" description="Select a workspace to view agents" />
 
@@ -225,7 +230,7 @@ export default function Agents() {
     const assignedTools = toolsList.filter((t) => agentToolIds.includes(t.id))
     const unassignedTools = toolsList.filter((t) => !agentToolIds.includes(t.id))
 
-    const injectedSecretIds: string[] = agent.config?.injected_secrets || []
+    const injectedSecretIds: string[] = (agent.config?.injected_secrets as string[] | undefined) || []
     const injectedSecrets = secretsList.filter((s) => injectedSecretIds.includes(s.id))
     const unassignedSecrets = secretsList.filter((s) => !injectedSecretIds.includes(s.id))
 
@@ -314,7 +319,7 @@ export default function Agents() {
               </div>
             ) : (
               <div className="space-y-2">
-                {execList.map((ex: any) => (
+                {execList.map((ex: Execution) => (
                   <div key={ex.id} className="py-2 px-3 rounded-xl bg-surface-800/50">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
@@ -438,7 +443,7 @@ export default function Agents() {
               )}
               {injectedSecrets.length > 0 && (
                 <div className="space-y-2 mb-4">
-                  {injectedSecrets.map((sec: any) => (
+                  {injectedSecrets.map((sec: Secret) => (
                     <div key={sec.id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-amber-500/5 border border-amber-500/10">
                       <div className="flex items-center gap-3">
                         <KeyIcon size={14} className="text-amber-400" />
@@ -460,7 +465,7 @@ export default function Agents() {
                 <>
                   <p className="text-xs text-surface-500 mb-2">Available secrets | click to inject:</p>
                   <div className="flex flex-wrap gap-2">
-                    {unassignedSecrets.map((sec: any) => (
+                    {unassignedSecrets.map((sec: Secret) => (
                       <button
                         key={sec.id}
                         onClick={() => injectSecret({ agentId: agent.id, secret_id: sec.id })}
