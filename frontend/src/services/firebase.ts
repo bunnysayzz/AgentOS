@@ -269,8 +269,11 @@ export async function loginWithGoogle(): Promise<{ user: FirebaseUser; idToken: 
         // the same-origin auth-helper proxy (backend /__/auth) + the OAuth
         // client redirect URI.
         if (isRealSafari()) {
-          throw new Error(
-            'Google sign-in was blocked by Safari. Please try again in a smaller Safari window, use Chrome, Firefox or Edge, or sign in with email & password below.',
+          throw Object.assign(
+            new Error(
+              'Google sign-in was blocked by Safari. Please try again in a smaller Safari window, use Chrome, Firefox or Edge, or sign in with email & password below.',
+            ),
+            { cause: err },
           )
         }
         // Popup not possible → same-tab redirect. checkGoogleRedirect()
