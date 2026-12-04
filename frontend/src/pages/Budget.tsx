@@ -11,6 +11,7 @@ import WorkspaceSelector from '@/components/WorkspaceSelector'
 import WorkspaceRequired from '@/components/WorkspaceRequired'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
+import { apiErrorDetail } from '../utils/apiError'
 
 interface BudgetSettings {
   monthly_limit_usd: number | null
@@ -78,7 +79,7 @@ export default function Budget() {
       toast.success('Budget updated', 'Your budget settings have been saved.')
       setEditing(false)
     },
-    onError: (err: any) => toast.error('Update failed', err?.response?.data?.detail),
+    onError: (err) => toast.error('Update failed', apiErrorDetail(err)),
   })
 
   const budget: BudgetCheck | null = budgetData

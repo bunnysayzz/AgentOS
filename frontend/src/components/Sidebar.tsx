@@ -14,7 +14,7 @@ import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 
 // ─── Navigation, grouped like industry tools (Overview / Build / …) ──
-const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon: React.FC<any> }[] }[] = [
+const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon: React.FC<{ size?: number; className?: string }> }[] }[] = [
   {
     label: 'Overview',
     items: [

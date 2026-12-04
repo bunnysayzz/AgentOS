@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { CheckCircleIcon, LogoIcon, MailIcon, RefreshCwIcon, AlertCircleIcon, ArrowRightIcon } from '@/components/Icons'
 import { firebaseAuth, resendVerificationEmail, reloadFirebaseUser } from '@/services/firebase'
 import { useAuthStore } from '@/stores/authStore'
+import { errorCode, errorMessage } from '../utils/apiError'
 
 const POLL_INTERVAL_MS = 3000
 const SUCCESS_PAUSE_MS = 1400
@@ -90,12 +91,12 @@ export default function VerifyEmail() {
     try {
       await resendVerificationEmail()
       setResendSent(true)
-    } catch (err: any) {
-      const code: string = err?.code || ''
+    } catch (err: unknown) {
+      const code: string = errorCode(err) || ''
       if (code.includes('too-many-requests')) {
         setError('Too many requests. Please wait a minute before resending.')
       } else {
-        setError(err?.message || 'Could not send the verification email. Please try again.')
+        setError(errorMessage(err) || 'Could not send the verification email. Please try again.')
       }
     } finally {
       setSending(false)

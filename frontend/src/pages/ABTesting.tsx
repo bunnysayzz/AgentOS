@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { AxiosError } from 'axios'
+import { apiErrorDetail } from '../utils/apiError'
 import {
   TrendingUpIcon, PlusIcon, PlayIcon, StopIcon, RefreshCwIcon, EyeIcon,
   TrophyIcon, CheckIcon, XIcon,
@@ -56,12 +56,6 @@ interface ABResults {
 interface Prompt {
   id: string
   name: string
-}
-
-function abTestErrorDetail(error: unknown): string | undefined {
-  if (!(error instanceof AxiosError)) return undefined
-  const detail: unknown = error.response?.data?.detail
-  return typeof detail === 'string' ? detail : undefined
 }
 
 const statusColor: Record<string, string> = {
@@ -124,7 +118,7 @@ export default function ABTesting() {
       setSelectedTestId(test.id)
       toast.success('A/B test created', test.name)
     },
-    onError: (err) => toast.error('Failed to create test', abTestErrorDetail(err)),
+    onError: (err) => toast.error('Failed to create test', apiErrorDetail(err)),
   })
 
   const { mutate: startTest, isPending: starting } = useMutation({
@@ -133,7 +127,7 @@ export default function ABTesting() {
       qc.invalidateQueries({ queryKey: ['ab-tests', wsId] })
       toast.success('Test started')
     },
-    onError: (err) => toast.error('Failed to start test', abTestErrorDetail(err)),
+    onError: (err) => toast.error('Failed to start test', apiErrorDetail(err)),
   })
 
   const { mutate: stopTest, isPending: stopping } = useMutation({
@@ -142,7 +136,7 @@ export default function ABTesting() {
       qc.invalidateQueries({ queryKey: ['ab-tests', wsId] })
       toast.success('Test stopped')
     },
-    onError: (err) => toast.error('Failed to stop test', abTestErrorDetail(err)),
+    onError: (err) => toast.error('Failed to stop test', apiErrorDetail(err)),
   })
 
   if (!wsId) return <WorkspaceRequired title="A/B Testing" description="Select a workspace to run prompt experiments" />
