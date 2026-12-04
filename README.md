@@ -53,6 +53,19 @@ AgentOS Studio turns that pile into one self-hosted control plane: **workspaces 
 
 ---
 
+## Screenshots
+
+Taken from the live demo at https://agentos-3e03748b3b01.herokuapp.com/ in guest mode, no sign-in needed. The demo workspace is read-only and resets hourly.
+
+| Dashboard | Agents |
+|---|---|
+| ![Dashboard - demo workspace overview with agent, workflow, prompt, tool and artifact counts](docs/screenshots/dashboard.png) | ![Agents - Research Analyst, Support Hero, Code Reviewer and Brief Writer](docs/screenshots/agents.png) |
+| ![Gallery - community agent gallery with Research Analyst and Support Hero](docs/screenshots/gallery.png) | ![Tools - Calculator, Current Date and Time, Get Order Status, Search Knowledge Base and Slack Notify](docs/screenshots/tools.png) |
+
+![Demo workspace - workspace overview with counts and workspace domains](docs/screenshots/demo-workspace.png)
+
+---
+
 ## Quick start (local dev)
 
 **Prereqs:** Python 3.11+ and Node 20+. Storage is Cloud Firestore (shared mode) or local SQLite (default in local mode). No PostgreSQL, no migrations. A Firebase project (Firestore + Auth) is only needed for shared mode; local mode runs with no Firebase and no account (see below).
