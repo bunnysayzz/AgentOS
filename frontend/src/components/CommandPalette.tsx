@@ -11,8 +11,9 @@ import {
   SearchIcon, UsersIcon, BotIcon, WorkflowIcon, BrainIcon, WrenchIcon,
   CpuIcon, FileTextIcon, KeyIcon, ArchiveIcon, GitBranchIcon, ActivityIcon,
   GlobeIcon, DashboardIcon, PlusIcon, ArrowRightIcon, LayersIcon,
-  BarChart3Icon, TrendingUpIcon, ServerIcon,
+  BarChart3Icon, TrendingUpIcon, ServerIcon, WalletIcon, WebhookIcon, UserIcon,
 } from '@/components/Icons'
+import type { IconProps } from '@/components/Icons'
 
 // ─── Open/close state (module-level so any component can trigger it) ──
 interface PaletteState {
@@ -38,7 +39,7 @@ interface CmdItem {
 }
 
 // ─── Nav destinations (grouped, industry-style) ─────────────────────
-const NAV: { group: string; items: { label: string; path: string; icon: React.FC<{ size?: number; className?: string }>; keywords?: string }[] }[] = [
+const NAV: { group: string; items: { label: string; path: string; icon: React.FC<IconProps>; keywords?: string }[] }[] = [
   {
     group: 'Overview',
     items: [
@@ -54,21 +55,13 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
       { label: 'Workflows', path: '/workflows', icon: WorkflowIcon, keywords: 'automation dag pipeline' },
       { label: 'Prompts', path: '/prompts', icon: FileTextIcon, keywords: 'template prompt registry' },
       { label: 'Tools', path: '/tools', icon: WrenchIcon, keywords: 'functions mcp webhook' },
-    ],
-  },
-  {
-    group: 'Integrate',
-    items: [
       { label: 'MCP Gateway', path: '/mcp', icon: CpuIcon, keywords: 'llm chat models routing' },
-      { label: 'Providers', path: '/providers', icon: GlobeIcon, keywords: 'api keys openai anthropic' },
-      { label: 'API Keys', path: '/api-keys', icon: KeyIcon, keywords: 'tokens programmatic access' },
     ],
   },
   {
-    group: 'Observe',
+    group: 'Data',
     items: [
       { label: 'Memory', path: '/memory', icon: BrainIcon, keywords: 'session context recall' },
-      { label: 'Secrets', path: '/secrets', icon: KeyIcon, keywords: 'credentials vault' },
       { label: 'Artifacts', path: '/artifacts', icon: ArchiveIcon, keywords: 'files assets versions' },
       { label: 'Graphs', path: '/graphs', icon: GitBranchIcon, keywords: 'execution traces nodes' },
       { label: 'Telemetry', path: '/telemetry', icon: ActivityIcon, keywords: 'events audit logs metrics' },
@@ -80,6 +73,17 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
       { label: 'Evaluations', path: '/evaluations', icon: BarChart3Icon, keywords: 'eval suites test cases regression scoring' },
       { label: 'A/B Testing', path: '/ab-testing', icon: TrendingUpIcon, keywords: 'split test variants experiment prompts' },
       { label: 'Infrastructure', path: '/iac', icon: ServerIcon, keywords: 'iac manifest yaml import export infrastructure' },
+      { label: 'Webhook Debugger', path: '/webhook-debugger', icon: WebhookIcon, keywords: 'webhook debug test logs retry' },
+      { label: 'Budget', path: '/budget', icon: WalletIcon, keywords: 'budget spend cost limit' },
+    ],
+  },
+  {
+    group: 'Settings',
+    items: [
+      { label: 'Profile', path: '/profile', icon: UserIcon, keywords: 'account user settings' },
+      { label: 'Providers', path: '/providers', icon: GlobeIcon, keywords: 'api keys openai anthropic' },
+      { label: 'API Keys', path: '/api-keys', icon: KeyIcon, keywords: 'tokens programmatic access' },
+      { label: 'Secrets', path: '/secrets', icon: KeyIcon, keywords: 'credentials vault' },
     ],
   },
 ]
@@ -195,7 +199,7 @@ export default function CommandPalette() {
 
   // Group for display
   const groups = useMemo(() => {
-    const order = ['Overview', 'Build', 'Integrate', 'Observe', 'Test & Ship', 'Workspaces', 'Actions']
+    const order = ['Overview', 'Build', 'Data', 'Test & Ship', 'Settings', 'Workspaces', 'Actions']
     const map = new Map<string, CmdItem[]>()
     for (const item of items) {
       if (!map.has(item.group)) map.set(item.group, [])

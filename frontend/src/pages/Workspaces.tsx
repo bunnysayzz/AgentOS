@@ -1,9 +1,13 @@
-import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { GlobeIcon, LockIcon, PlusIcon, RocketIcon, SettingsIcon, UsersIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { toast } from '@/components/Toast'
+import PageHeader from '@/components/PageHeader'
+import EmptyState from '@/components/EmptyState'
+import CreateModal from '@/components/CreateModal'
+import { SkeletonCard } from '@/components/Skeleton'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useIsGuest } from '@/utils/guest'
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
@@ -57,6 +61,18 @@ export default function Workspaces() {
   const isGuest = useIsGuest()
   const setSelectedWorkspace = useWorkspaceStore((s) => s.setSelectedWorkspace)
   const [showCreate, setShowCreate] = useState(false)
+  const [searchParams, setSearchParams] = useSearchParams()
+  // ?new=1 (dashboard CTA) opens the create form directly.
+  useEffect(() => {
+    if (searchParams.get('new') === '1') {
+      setShowCreate(true)
+      const next = new URLSearchParams(searchParams)
+      next.delete('new')
+      setSearchParams(next, { replace: true })
+    }
+    // Entry point only - run once on mount.
+  }, [])
+
   const [form, setForm] = useState({ name: '', description: '' })
 
   const { mutate: seedDemo, isPending: seeding } = useMutation({
@@ -120,22 +136,11 @@ export default function Workspaces() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Workspaces</h1>
-          <p className="text-surface-400 text-sm mt-1">
-            {isGuest
-              ? 'One public demo workspace - read-only, resets hourly'
-              : `${list.length} workspace${list.length !== 1 ? 's' : ''}`}
-          </p>
-        </div>
-        {isGuest ? (
-          <Link
-            to="/login?next=/workspaces&reason=Workspace+creation+needs+an+account"
-            className="btn-primary flex items-center gap-2"
-            title="Workspace creation needs an account"
-          >
+      <PageHeader
+        title="Workspaces"
+        subtitle={isGuest ? 'One public demo workspace - read-only, resets hourly' : `${list.length} workspace${list.length !== 1 ? 's' : ''}`}
+        actions={isGuest ? (
+          <Link to="/login?next=/workspaces&reason=Workspace+creation+needs+an+account" className="btn-primary flex items-center gap-2" title="Workspace creation needs an account">
             <PlusIcon size={16} />
             New Workspace
           </Link>
@@ -145,7 +150,7 @@ export default function Workspaces() {
             New Workspace
           </button>
         )}
-      </div>
+      />
 
       {/* Workspace list */}
       <div className="grid gap-3">
@@ -170,36 +175,33 @@ export default function Workspaces() {
             </div>
           )
         ) : isLoading ? (
-          Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className="card animate-pulse">
-              <div className="h-5 w-48 bg-surface-800 rounded mb-2" />
-              <div className="h-4 w-72 bg-surface-800 rounded" />
-            </div>
-          ))
+          [1, 2, 3].map((i) => <SkeletonCard key={i} />)
         ) : list.length === 0 ? (
-          <div className="glass-panel p-12 text-center">
-            <GlobeIcon className="w-12 h-12 text-surface-600 mx-auto mb-3" />
-            <h3 className="text-lg font-medium text-surface-400">No workspaces yet</h3>
-            <p className="text-sm text-surface-500 mt-1 mb-4">Create your first workspace - or load a pre-built demo to explore AgentOS in action.</p>
-            <div className="flex flex-wrap items-center justify-center gap-3">
-              <button
-                onClick={() => seedDemo()}
-                disabled={seeding}
-                className="btn-primary flex items-center gap-2"
-              >
-                {seeding ? (
-                  <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                ) : (
-                  <RocketIcon size={16} />
-                )}
-                {seeding ? 'Loading demo…' : 'Load demo workspace'}
-              </button>
-              <button onClick={() => setShowCreate(true)} className="btn-secondary flex items-center gap-2">
-                <PlusIcon size={16} />
-                Create Workspace
-              </button>
-            </div>
-          </div>
+          <EmptyState
+            icon={<GlobeIcon size={24} />}
+            title="No workspaces yet"
+            description="Create your first workspace - or load a pre-built demo to explore AgentOS in action."
+            action={
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <button
+                  onClick={() => seedDemo()}
+                  disabled={seeding}
+                  className="btn-primary flex items-center gap-2"
+                >
+                  {seeding ? (
+                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  ) : (
+                    <RocketIcon size={16} />
+                  )}
+                  {seeding ? 'Loading demo…' : 'Load demo workspace'}
+                </button>
+                <button onClick={() => setShowCreate(true)} className="btn-secondary flex items-center gap-2">
+                  <PlusIcon size={16} />
+                  Create Workspace
+                </button>
+              </div>
+            }
+          />
         ) : (
           <>
             {demoWorkspace?.id && <DemoWorkspaceCard demoWorkspace={demoWorkspace} />}
@@ -251,10 +253,32 @@ export default function Workspaces() {
 
       {/* Create Modal - signed-in users only; guests get the login link above */}
       {showCreate && !isGuest && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={() => setShowCreate(false)}>
-          <div className="w-full max-w-md glass-panel p-6" onClick={(e) => e.stopPropagation()}>
-            <h2 className="text-lg font-semibold mb-4">Create Workspace</h2>
-            <div className="space-y-4">
+        <CreateModal
+          title="Create Workspace"
+          onClose={() => setShowCreate(false)}
+          footer={
+            <>
+              <button
+                onClick={() => setShowCreate(false)}
+                className="btn-secondary flex-1"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => createWorkspace(form)}
+                disabled={!form.name.trim() || creating}
+                className="btn-primary flex-1 flex items-center justify-center gap-2"
+              >
+                {creating ? (
+                  <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                ) : (
+                  <PlusIcon size={16} />
+                )}
+                Create
+              </button>
+            </>
+          }
+        >
               <div>
                 <label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label>
                 <input
@@ -276,29 +300,7 @@ export default function Workspaces() {
                   rows={3}
                 />
               </div>
-              <div className="flex items-center gap-3 pt-2">
-                <button
-                  onClick={() => setShowCreate(false)}
-                  className="btn-secondary flex-1"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={() => createWorkspace(form)}
-                  disabled={!form.name.trim() || creating}
-                  className="btn-primary flex-1 flex items-center justify-center gap-2"
-                >
-                  {creating ? (
-                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  ) : (
-                    <PlusIcon size={16} />
-                  )}
-                  Create
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        </CreateModal>
       )}
     </div>
   )

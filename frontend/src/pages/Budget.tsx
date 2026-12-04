@@ -1,17 +1,18 @@
 import { useState } from 'react'
-import { useParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   DollarSignIcon, AlertTriangleIcon, ShieldIcon, TrendingUpIcon,
   MailIcon, SaveIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
-import { useWorkspaceStore } from '@/stores/workspaceStore'
-import WorkspaceSelector from '@/components/WorkspaceSelector'
-import WorkspaceRequired from '@/components/WorkspaceRequired'
+import { apiErrorDetail } from '@/types/api'
+import PageHeader from '@/components/PageHeader'
+import EmptyState from '@/components/EmptyState'
+import CreateModal from '@/components/CreateModal'
+import RequireWorkspace from '@/components/RequireWorkspace'
+import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
-import { apiErrorDetail } from '../utils/apiError'
 
 interface BudgetSettings {
   monthly_limit_usd: number | null
@@ -38,10 +39,16 @@ interface BudgetCheck {
 }
 
 export default function Budget() {
+  const wsId = useWorkspaceId()
+  return (
+    <RequireWorkspace title="Budget" description="Select a workspace to manage budgets" wsId={wsId}>
+      {(wsId) => <BudgetContent wsId={wsId} />}
+    </RequireWorkspace>
+  )
+}
+
+function BudgetContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
-  const { workspaceId: paramWsId } = useParams<{ workspaceId?: string }>()
-  const storeWsId = useWorkspaceStore((s) => s.selectedWorkspaceId)
-  const wsId = paramWsId || storeWsId
   const [editing, setEditing] = useState(false)
   const [form, setForm] = useState<BudgetSettings>({
     monthly_limit_usd: null,
@@ -79,14 +86,13 @@ export default function Budget() {
       toast.success('Budget updated', 'Your budget settings have been saved.')
       setEditing(false)
     },
-    onError: (err) => toast.error('Update failed', apiErrorDetail(err)),
+    onError: (err: unknown) => toast.error('Update failed', apiErrorDetail(err)),
   })
 
   const budget: BudgetCheck | null = budgetData
   const monthly: CostData | null = monthlyCosts
   const daily: CostData | null = dailyCosts
 
-  if (!wsId) return <WorkspaceRequired title="Budget" description="Select a workspace to manage budgets" />
 
   const monthlyLimit = budget?.budget?.monthly_limit_usd
   const dailyLimit = budget?.budget?.daily_limit_usd
@@ -111,20 +117,18 @@ export default function Budget() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Budget & Cost Alerts</h1>
-          <p className="text-surface-400 text-sm mt-1">Set spending limits and get notified when approaching them</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <WorkspaceSelector />
-          {!editing && (
+      <PageHeader
+        title="Budget & Cost Alerts"
+        subtitle="Set spending limits and get notified when approaching them"
+        workspacePicker
+        actions={
+          !editing ? (
             <button onClick={startEdit} className="btn-primary flex items-center gap-2">
               <DollarSignIcon size={16} />Configure Budget
             </button>
-          )}
-        </div>
-      </div>
+          ) : undefined
+        }
+      />
 
       {/* Alerts Banner */}
       {budget?.alerts && budget.alerts.length > 0 && (
@@ -250,14 +254,23 @@ export default function Budget() {
 
       {/* Budget Configuration Modal */}
       {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={() => setEditing(false)}>
-          <div className="w-full max-w-lg glass-panel p-6" onClick={(e) => e.stopPropagation()}>
-            <h2 className="text-lg font-semibold mb-4 flex items-center gap-2">
-              <DollarSignIcon size={18} className="text-emerald-400" />
-              Configure Budget
-            </h2>
-            
-            <div className="space-y-4">
+        <CreateModal
+          title="Configure Budget"
+          wide
+          onClose={() => setEditing(false)}
+          footer={
+            <>
+              <button onClick={() => setEditing(false)} className="btn-secondary flex-1">Cancel</button>
+              <button
+                onClick={() => updateBudget(form)}
+                disabled={isPending}
+                className="btn-primary flex-1 flex items-center justify-center gap-2"
+              >
+                {isPending ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><SaveIcon size={16} />Save Budget</>}
+              </button>
+            </>
+          }
+        >
               {/* Monthly Limit */}
               <div>
                 <label className="block text-sm font-medium text-surface-300 mb-1.5">Monthly Spending Limit ($)</label>
@@ -361,30 +374,17 @@ export default function Budget() {
                 />
                 <p className="text-xs text-surface-500 mt-1">POST budget alerts to this URL</p>
               </div>
-            </div>
-
-            <div className="flex gap-3 pt-4">
-              <button onClick={() => setEditing(false)} className="btn-secondary flex-1">Cancel</button>
-              <button
-                onClick={() => updateBudget(form)}
-                disabled={isPending}
-                className="btn-primary flex-1 flex items-center justify-center gap-2"
-              >
-                {isPending ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><SaveIcon size={16} />Save Budget</>}
-              </button>
-            </div>
-          </div>
-        </div>
+        </CreateModal>
       )}
 
       {/* Quick Setup if no budget configured */}
       {!isLoading && !monthlyLimit && !dailyLimit && !editing && (
-        <div className="glass-panel p-12 text-center">
-          <DollarSignIcon className="w-12 h-12 text-surface-600 mx-auto mb-3" />
-          <h3 className="text-lg font-medium text-surface-400">No budget configured</h3>
-          <p className="text-sm text-surface-500 mt-1 mb-4">Set spending limits to avoid unexpected costs</p>
-          <button onClick={startEdit} className="btn-primary">Configure Budget</button>
-        </div>
+        <EmptyState
+          icon={<DollarSignIcon size={24} />}
+          title="No budget configured"
+          description="Set spending limits to avoid unexpected costs"
+          action={<button onClick={startEdit} className="btn-primary">Configure Budget</button>}
+        />
       )}
     </div>
   )

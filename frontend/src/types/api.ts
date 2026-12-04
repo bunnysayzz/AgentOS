@@ -1,0 +1,154 @@
+/**
+ * Shared API response types + a single error-message extractor.
+ *
+ * Before P2, every page typed API failures as `err: any` and reached into
+ * `err?.response?.data?.detail` inline. This module is the one place that
+ * knows the Axios error shape, so pages write `onError: (err: unknown) =>
+ * toast.error('…', apiErrorMessage(err))` and never touch `any`.
+ */
+
+export interface ApiErrorBody {
+  detail?: string
+  message?: string
+}
+
+/** Minimal shape of an Axios-style failure (response / code / message). */
+export interface ApiError {
+  response?: { data?: ApiErrorBody | string; status?: number }
+  code?: string
+  message?: string
+}
+
+/** True for values shaped like an Axios error (incl. Firebase-style `{ code, message }`). */
+export function isApiError(err: unknown): err is ApiError {
+  return typeof err === 'object' && err !== null && ('response' in err || 'code' in err || 'message' in err)
+}
+
+/** Best human-readable message from any thrown value. Never returns ''.
+ * Precedence matches the old call sites (`apiErrorDetail(err) ||
+ * errorMessage(err) || fallback`): server detail first, then the Error
+ * message, then the fallback. An AxiosError's generic message ('Create
+ * failed') must never shadow the server's detail. */
+export function apiErrorMessage(err: unknown, fallback = 'Something went wrong'): string {
+  if (typeof err === 'string' && err) return err
+  if (isApiError(err)) {
+    const data = err.response?.data
+    if (typeof data === 'string' && data) return data
+    if (data && typeof data === 'object') {
+      if (typeof data.detail === 'string' && data.detail) return data.detail
+      if (typeof data.message === 'string' && data.message) return data.message
+    }
+    if (err.message) return err.message
+  }
+  if (err instanceof Error && err.message) return err.message
+  return fallback
+}
+
+/**
+ * Like apiErrorMessage, but returns undefined when there is no detail -
+ * for `toast.error(title, apiErrorDetail(err))`, preserving the old
+ * behaviour of showing no message instead of a generic one. Only a
+ * string detail counts: a validation-error list is not a message, and
+ * the Error's own message is not the server's detail.
+ */
+export function apiErrorDetail(err: unknown): string | undefined {
+  if (typeof err === 'string') return err || undefined
+  if (isApiError(err)) {
+    const data = err.response?.data
+    if (typeof data === 'string') return data || undefined
+    if (data && typeof data === 'object' && typeof data.detail === 'string') return data.detail || undefined
+    return undefined
+  }
+  return undefined
+}
+
+/** Firebase-style error: `{ code: 'auth/too-many-requests', message }`. */
+export function errorCode(err: unknown): string {
+  if (typeof err === 'object' && err !== null && 'code' in err && typeof (err as { code: unknown }).code === 'string') {
+    return (err as { code: string }).code
+  }
+  return ''
+}
+
+/** The `.message` of an Error, or '' - for message-only checks. */
+export function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : ''
+}
+
+// ─── Execution / graph shapes (backend: schemas/workflow.py, execution_graph.py) ──
+
+export interface ExecNode {
+  id: string
+  node_name?: string | null
+  node_type: string
+  status: string
+  duration_ms?: number | null
+  cost_usd?: number | null
+  prompt_tokens?: number | null
+  completion_tokens?: number | null
+  error_message?: string | null
+  created_at: string
+}
+
+export interface ExecutionGraph {
+  nodes: ExecNode[]
+  total_duration_ms: number
+  total_cost_usd: number
+  total_tokens: number
+}
+
+export interface AgentExecution {
+  id: string
+  status: string
+  total_tokens?: number | null
+  cost_usd?: number | null
+  output_data?: { response?: string } | null
+  error_message?: string | null
+  created_at?: string
+}
+
+export interface WorkflowExecution {
+  id: string
+  workflow_id: string
+  status: string
+  triggered_by?: string | null
+  trigger_event?: Record<string, unknown> | null
+  input_data?: Record<string, unknown> | null
+  output_data?: Record<string, unknown> | null
+  error_message?: string | null
+  started_at?: string | null
+  completed_at?: string | null
+  duration_ms?: number | null
+  created_at: string
+}
+
+// ─── Agent config (free-form dict the backend persists; detail + create agree) ──
+
+export interface AgentConfig {
+  memory_mode?: string
+  memory_enabled?: boolean
+  injected_secrets?: string[]
+  [key: string]: unknown
+}
+
+// ─── Misc list shapes ──
+
+export interface SecretSummary {
+  id: string
+  name: string
+  slug?: string
+  environment?: string
+}
+
+export interface PromptVersion {
+  version?: number
+  content?: string
+}
+
+export interface ModelInfo {
+  model_name: string
+}
+
+export interface ModelListResponse {
+  models: ModelInfo[]
+}

@@ -149,6 +149,11 @@ describe('Dashboard - authenticated', () => {
     expect(screen.queryByText('Prod')).not.toBeInTheDocument()
     expect(screen.getByText('Workspaces').closest('a')).toHaveAttribute('href', '/workspaces')
 
+    // Metric cards are links, not dead divs
+    expect(screen.getByText('Configured Providers').closest('a')).toHaveAttribute('href', '/providers')
+    expect(screen.getByText('Total Spend').closest('a')).toHaveAttribute('href', '/budget')
+    expect(screen.getByText('LLM Calls').closest('a')).toHaveAttribute('href', '/telemetry')
+
     // Once stats resolve with a workspace, the checklist and guest CTA disappear
     await waitFor(() => {
       expect(screen.queryByText('Getting Started')).not.toBeInTheDocument()
