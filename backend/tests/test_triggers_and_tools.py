@@ -366,7 +366,7 @@ class TestMcpTools:
         ws = await workspace_service.create_workspace(
             db_session, WorkspaceCreate(name="MCP WS"), owner=test_user
         )
-        monkeypatch.setattr(mcp_server, "FirestoreDB", lambda: db_session)
+        monkeypatch.setattr(mcp_server, "make_db", lambda: db_session)
 
         workspaces = await mcp_server.list_workspaces()
         assert any(w["id"] == ws["id"] and w["name"] == "MCP WS" for w in workspaces)
@@ -391,7 +391,7 @@ class TestMcpTools:
         agent["status"] = AgentStatus.ACTIVE.value
         db_session.set(agent_service.AGENTS, agent["id"], agent)
 
-        monkeypatch.setattr(mcp_server, "FirestoreDB", lambda: db_session)
+        monkeypatch.setattr(mcp_server, "make_db", lambda: db_session)
 
         async def fake_raw(db, request, workspace_id=None, agent_id=None,
                            execution_id=None, preferred_provider=None, tools=None):

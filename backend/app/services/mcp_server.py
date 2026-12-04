@@ -8,13 +8,14 @@ Authentication for the HTTP transport is enforced by an ASGI middleware in
 ``app.main`` (Bearer API key, or ``MCP_ACCESS_TOKEN`` when configured). Tools
 take an explicit ``workspace_id`` - list workspaces first to discover them.
 
-Every tool is async and opens its own Firestore handle, so no request-scoped
+Every tool is async and opens its own storage handle via make_db()
+(SQLite in local mode, Firestore otherwise), so no request-scoped
 state leaks between calls.
 """
 
 from mcp.server.fastmcp import FastMCP
 
-from app.core.db import FirestoreDB
+from app.core.db import make_db
 from app.schemas.mcp import ChatCompletionRequest, ChatMessage
 from app.schemas.memory import MemoryEntryCreate
 from app.services import (
@@ -25,7 +26,7 @@ from app.services import (
     workspace_service,
 )
 
-mcp = FastMCP("agentos")
+mcp = FastMCP("agentos", streamable_http_path="/")
 
 
 # ─── Workspaces ─────────────────────────────────────
@@ -34,7 +35,7 @@ mcp = FastMCP("agentos")
 @mcp.tool()
 async def list_workspaces() -> list[dict]:
     """List all workspaces in the platform (id, name, slug, description)."""
-    db = FirestoreDB()
+    db = make_db()
     rows = db.query(workspace_service.WORKSPACES)
     out = []
     for w in rows:
@@ -54,7 +55,7 @@ async def list_workspaces() -> list[dict]:
 @mcp.tool()
 async def list_agents(workspace_id: str) -> list[dict]:
     """List agents in a workspace (id, name, model, status)."""
-    db = FirestoreDB()
+    db = make_db()
     agents, _ = await agent_service.list_workspace_agents(db, workspace_id)
     return [
         {
@@ -76,7 +77,7 @@ async def run_agent(workspace_id: str, agent_name: str, input: str) -> dict:
     Runs synchronously in-process (may take several seconds for tool loops).
     Returns the completed execution: status, response, tokens, cost.
     """
-    db = FirestoreDB()
+    db = make_db()
     agents, _ = await agent_service.list_workspace_agents(db, workspace_id)
     agent = next(
         (a for a in agents if (a.get("name") or "").lower() == agent_name.lower()),
@@ -113,7 +114,7 @@ async def run_agent(workspace_id: str, agent_name: str, input: str) -> dict:
 @mcp.tool()
 async def list_tools(workspace_id: str | None = None) -> list[dict]:
     """List registered tools (optionally scoped to a workspace)."""
-    db = FirestoreDB()
+    db = make_db()
     if workspace_id:
         tools, _ = await tool_service.list_workspace_tools(db, workspace_id)
     else:
@@ -133,7 +134,7 @@ async def list_tools(workspace_id: str | None = None) -> list[dict]:
 @mcp.tool()
 async def execute_tool(workspace_id: str, tool_name: str, params: dict) -> dict:
     """Execute a registered tool (HTTP endpoint) by name with the given params."""
-    db = FirestoreDB()
+    db = make_db()
     tools, _ = await tool_service.list_workspace_tools(db, workspace_id)
     tool = next(
         (t for t in tools if (t.get("name") or "").lower() == tool_name.lower()
@@ -154,7 +155,7 @@ async def execute_tool(workspace_id: str, tool_name: str, params: dict) -> dict:
 @mcp.tool()
 async def chat(message: str, model: str = "gpt-4o-mini", system_prompt: str | None = None) -> dict:
     """Send a chat message through the LLM gateway (provider fallback included)."""
-    db = FirestoreDB()
+    db = make_db()
     messages = []
     if system_prompt:
         messages.append(ChatMessage(role="system", content=system_prompt))
@@ -180,7 +181,7 @@ async def chat(message: str, model: str = "gpt-4o-mini", system_prompt: str | No
 @mcp.tool()
 async def memory_search(workspace_id: str, query: str, limit: int = 10) -> list[dict]:
     """Search a workspace's memory by keyword."""
-    db = FirestoreDB()
+    db = make_db()
     return await memory_service.search_memory(
         db, query, workspace_id=workspace_id, limit=min(limit, 50)
     )
@@ -194,7 +195,7 @@ async def memory_store(
     session_id: str | None = None,
 ) -> dict:
     """Store a memory entry in a workspace."""
-    db = FirestoreDB()
+    db = make_db()
     entry = await memory_service.create_entry(
         db,
         MemoryEntryCreate(role="user", content=content, memory_type=memory_type, session_id=session_id),
