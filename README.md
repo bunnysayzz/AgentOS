@@ -212,8 +212,9 @@ AgentOS/
 - [x] Agents, workflows, memory, tools, prompts, secrets, artifacts, MCP gateway, tracing, telemetry
 - [x] Guest mode (browse-only) + community agent gallery
 - [x] Local mode: full use with no account and no Firebase (SQLite storage)
-- [x] GDPR: account data export & deletion
-- [x] Agent evals & regression testing (trace-level scoring)
+- [x] GDPR: account data export & deletion (proven by `backend/tests/test_account_lifecycle.py`)
+- [x] Agent evals & regression testing (trace-level scoring, proven by `backend/tests/test_evaluations_ab_iac.py`)
+- [x] Budget enforcement: hard limits block chat, threshold webhooks fire (proven by `backend/tests/test_budget_limits.py`)
 - [x] Shared agent templates (one-click creation) & provider presets
 - [x] MCP server marketplace (curated catalog + copy-paste configs)
 
