@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act } from 'react'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -202,10 +203,14 @@ describe('Login', () => {
       renderLogin()
 
       fireEvent.click(screen.getByRole('button', { name: /sign in with google/i }))
-      // Let loginWithGoogle resolve (sets the 6s navigation-safety timer)…
-      await vi.advanceTimersByTimeAsync(0)
-      // …then fire it: form restored + friendly message, no infinite spinner.
-      await vi.advanceTimersByTimeAsync(6000)
+      // React 19 no longer flushes timer-driven state updates outside act,
+      // so the fake-timer advances have to run inside async act.
+      await act(async () => {
+        // Let loginWithGoogle resolve (sets the 6s navigation-safety timer)…
+        await vi.advanceTimersByTimeAsync(0)
+        // …then fire it: form restored + friendly message, no infinite spinner.
+        await vi.advanceTimersByTimeAsync(6000)
+      })
 
       expect(screen.getByPlaceholderText('you@example.com')).toBeInTheDocument()
       expect(screen.getByTestId('auth-error')).toHaveTextContent(/didn.t complete/i)
