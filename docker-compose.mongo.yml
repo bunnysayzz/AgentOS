@@ -1,0 +1,38 @@
+version: "3.9"
+
+# ─── AgentOS Studio - MongoDB profile ───────────────────────────
+# Optional second compose file: adds a MongoDB container and points the
+# backend at it. Use with the base docker-compose.yml:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.mongo.yml up --build
+#
+# Change the password before any real use (MONGO_PASSWORD in the
+# environment, or edit the default below). Switching STORAGE_BACKEND never
+# moves data: copy it first with backend/scripts/migrate_storage.py
+# (see docs/STORAGE_BACKENDS.md).
+
+services:
+  backend:
+    environment:
+      - STORAGE_BACKEND=mongo
+      - MONGODB_URI=${MONGODB_URI:-mongodb://agentos:${MONGO_PASSWORD:-agentos}@mongo:27017/agentos}
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  mongo:
+    image: mongo:7
+    environment:
+      - MONGO_INITDB_ROOT_USERNAME=agentos
+      - MONGO_INITDB_ROOT_PASSWORD=${MONGO_PASSWORD:-agentos}
+      - MONGO_INITDB_DATABASE=agentos
+    volumes:
+      - agentos_mongo_data:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'db.runCommand({ping: 1})'"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  agentos_mongo_data:

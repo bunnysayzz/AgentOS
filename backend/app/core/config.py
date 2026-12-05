@@ -92,12 +92,25 @@ class Settings(BaseSettings):
     AGENTOS_GUEST_CHAT_PER_MINUTE: int | None = None
     AGENTOS_GUEST_CHAT_PER_HOUR: int | None = None
 
-    # Storage backend: "sqlite" | "firestore". Empty means auto: sqlite in
-    # local mode, firestore otherwise.
+    # Storage backend: "firestore" | "sqlite" | "sql" | "postgres" |
+    # "mysql" | "mongo". Empty means auto: sqlite in local mode,
+    # firestore otherwise. Env wins, else the "storage_backend" key in
+    # agentos.yaml, else auto (see effective_storage_backend). The choice
+    # is boot-time only: switching backends never migrates data (use
+    # backend/scripts/migrate_storage.py), so it is not an Admin UI toggle.
     STORAGE_BACKEND: str = ""
     # SQLite file for local mode (default backend/data/agentos.db). Relative
     # paths resolve against the backend/ directory.
     SQLITE_PATH: str = ""
+    # Connection string for the SQL backends ("sql" / "postgres" / "mysql"):
+    # postgres://user:pass@host:5432/db, mysql+pymysql://..., or a sqlite
+    # file URL. Env only: it holds a password, like every other secret.
+    # Required when STORAGE_BACKEND is a SQL backend.
+    DATABASE_URL: str = ""
+    # MongoDB connection string and database for STORAGE_BACKEND=mongo.
+    # Env only, same reason as DATABASE_URL.
+    MONGODB_URI: str = ""
+    MONGODB_DATABASE: str = "agentos"
 
     # Firebase & Google Cloud
     # No hardcoded default: a Firebase project id is required only when the
@@ -345,16 +358,82 @@ class Settings(BaseSettings):
                 )
 
     @property
+    def firebase_configured(self) -> bool:
+        """True when a Firebase project id is set (Firebase auth usable)."""
+        return bool((self.FIREBASE_PROJECT_ID or "").strip())
+
+    @property
+    def local_auth_enabled(self) -> bool:
+        """True when email/password auth against this server is available.
+
+        Local auth is the Firebase-less path: it is on when no Firebase
+        project is configured (a Firebase-less install has no other login)
+        or when the install runs first-admin (server) mode, where the
+        operator may claim the admin with a local password instead of a
+        Firebase sign-in. Shared mode with Firebase configured stays
+        Firebase-only, so there is never a second login system by accident.
+        """
+        return (not self.firebase_configured) or self.effective_auth_mode == "first-admin"
+
+    @property
     def effective_storage_backend(self) -> str:
-        """'sqlite' or 'firestore' (explicit STORAGE_BACKEND wins, else auto)."""
+        """Storage backend name, resolved env > agentos.yaml > auto.
+
+        Explicit ``STORAGE_BACKEND`` wins; else the ``storage_backend`` key
+        in the config file (same precedence the deployment settings use);
+        else sqlite in local mode and firestore otherwise. The Admin UI
+        cannot change it: the settings doc lives in the store itself, so
+        the store cannot be picked from the store (see deployment.py).
+        """
         explicit = (self.STORAGE_BACKEND or "").strip().lower()
+        if not explicit:
+            try:
+                from app.core import deployment
+
+                explicit = str(deployment.load_config_file().get("storage_backend") or "").strip().lower()
+            except Exception:
+                explicit = ""
         if explicit:
-            if explicit not in ("sqlite", "firestore"):
+            if explicit not in (
+                "sqlite",
+                "firestore",
+                "sql",
+                "postgres",
+                "postgresql",
+                "mysql",
+                "mongo",
+                "mongodb",
+            ):
                 raise ValueError(
-                    f"Invalid STORAGE_BACKEND {explicit!r}: use 'sqlite' or 'firestore'"
+                    f"Invalid STORAGE_BACKEND {explicit!r}: use 'firestore', "
+                    "'sqlite', 'sql', 'postgres', 'mysql' or 'mongo'"
                 )
+            if explicit == "postgresql":
+                return "postgres"
+            if explicit == "mongodb":
+                return "mongo"
             return explicit
         return "sqlite" if self.is_local_mode else "firestore"
+
+    @property
+    def effective_database_url(self) -> str:
+        """Connection string for the SQL backends (env only, holds a password)."""
+        return (self.DATABASE_URL or "").strip()
+
+    @property
+    def effective_mongodb_uri(self) -> str:
+        """Connection string for the Mongo backend (env only, holds a password).
+
+        Falls back to DATABASE_URL when it is a mongodb:// URI, so an
+        operator can set a single connection string for either backend.
+        """
+        uri = (self.MONGODB_URI or "").strip()
+        if uri:
+            return uri
+        url = (self.DATABASE_URL or "").strip()
+        if url.startswith("mongodb://") or url.startswith("mongodb+srv://"):
+            return url
+        return ""
 
     @property
     def sqlite_path(self) -> Path:

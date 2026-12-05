@@ -19,6 +19,14 @@ google-cloud-firestore>=2.16.0
 google-auth>=2.29.0
 requests>=2.31.0
 
+### Pluggable storage backends (only needed for that backend)
+# Postgres driver for STORAGE_BACKEND=postgres (DATABASE_URL=postgresql://...)
+psycopg[binary]>=3.0.0
+# MySQL driver for STORAGE_BACKEND=mysql (DATABASE_URL=mysql+pymysql://...)
+PyMySQL>=1.1.0
+# MongoDB driver for STORAGE_BACKEND=mongo (MONGODB_URI=mongodb://...)
+pymongo>=4.0.0
+
 ### Observability
 # pinned below 1.40: otel 1.40+ changed get_logger() to 1 positional arg and fastapi's telemetry calls it with 3, which breaks every request on a fresh install
 opentelemetry-api>=1.25.0,<1.40.0

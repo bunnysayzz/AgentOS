@@ -94,6 +94,10 @@ class SetupRequest(BaseModel):
     # Optional Firebase ID token for the admin email: when present and
     # valid, the admin is promoted immediately instead of on first sign-in.
     id_token: str | None = None
+    # Optional local admin password (Firebase-less installs): when present
+    # and local auth is enabled, the admin account is created with this
+    # password and claimed immediately instead of via a Firebase sign-in.
+    admin_password: str | None = None
 
 
 class DeploymentPatch(BaseModel):
@@ -124,6 +128,8 @@ def _public_flags(db) -> dict:
         "mode": deployment.effective_mode(db),
         "auth_mode": settings.effective_auth_mode,
         "storage_backend": settings.effective_storage_backend,
+        "local_auth_available": settings.local_auth_enabled,
+        "firebase_configured": settings.firebase_configured,
         "registration_open": values["registration_open"],
         "guest_enabled": values["guest_enabled"],
         "demo_enabled": values["demo_enabled"],
@@ -217,6 +223,23 @@ async def run_setup(
                 detail="id_token is for a different email than admin_email.",
             )
 
+    # Same rule for a local admin password: validate it BEFORE saving
+    # anything, so a bad password cannot complete setup with no admin.
+    if body.admin_password:
+        if not settings.local_auth_enabled:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "Local admin password needs local auth: it is only "
+                    "available when no Firebase project is configured or "
+                    "the install runs first-admin (server) mode."
+                ),
+            )
+        try:
+            auth_service.validate_local_password(db, body.admin_password)
+        except auth_service.AuthError as e:
+            raise HTTPException(status_code=e.status_code, detail=e.message)
+
     # Save the chosen toggles (keys locked by env/file are skipped, not
     # fatal: the operator chose those in env/file already).
     chosen = {k: v for k, v in body.settings.model_dump().items() if v is not None}
@@ -242,7 +265,29 @@ async def run_setup(
         user = auth_service.get_or_create_user_from_firebase(db, claims)
         if not user.get("is_superuser"):
             user["is_superuser"] = True
+            auth_service._preserve_password_hash(db, user)
             db.set(auth_service.USERS, user["id"], dict(user))
+        claimed = True
+    if body.admin_password:
+        try:
+            auth_service.create_local_user(
+                db, admin_email, body.admin_password, full_name=body.admin_name
+            )
+        except auth_service.UserAlreadyExistsError:
+            # The admin account already exists (headless bootstrap, or a
+            # Firebase signup with the same email): the password must match,
+            # then the account is promoted and claimed.
+            try:
+                user = auth_service.authenticate_local_user(db, admin_email, body.admin_password)
+            except auth_service.InvalidCredentialsError:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="admin_password does not match the existing admin account.",
+                )
+            if not user.get("is_superuser"):
+                user["is_superuser"] = True
+                auth_service._preserve_password_hash(db, user)
+                db.set(auth_service.USERS, user["id"], dict(user))
         claimed = True
 
     return {

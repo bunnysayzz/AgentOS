@@ -68,6 +68,10 @@ export interface SetupStatus {
   mode: string
   auth_mode: string
   storage_backend: string
+  /** Local email/password auth is available (no Firebase project, or first-admin mode). */
+  local_auth_available: boolean
+  /** A Firebase project is configured (Google sign-in / Firebase email auth work). */
+  firebase_configured: boolean
   registration_open: boolean
   guest_enabled: boolean
   demo_enabled: boolean

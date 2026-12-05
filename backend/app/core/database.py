@@ -1,8 +1,9 @@
-"""Data access - pluggable storage backend, Firestore or local SQLite.
+"""Data access - pluggable storage backend, picked by STORAGE_BACKEND.
 
 ``get_db`` yields the backend selected by :func:`app.core.db.make_db`:
-SQLite (``backend/data/agentos.db``) in local mode, Cloud Firestore in
-shared mode. No credentials are needed at import time, so tests and
+Firestore in shared mode, SQLite in local mode, any SQL database behind
+a ``DATABASE_URL`` (``sql`` / ``postgres`` / ``mysql``), or MongoDB
+(``mongo``). No credentials are needed at import time, so tests and
 API-only builds work without Firebase.
 
 ``Base`` (a plain SQLAlchemy declarative base) is kept solely so the ORM

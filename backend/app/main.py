@@ -634,11 +634,61 @@ app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 
 @app.api_route("/health", methods=["GET", "HEAD"])
 async def health_check():
-    """Health check endpoint."""
+    """Liveness probe: the process is up. No dependencies checked.
+
+    Orchestrators use this for liveness (restart if it fails) and
+    ``/ready`` for readiness (do not send traffic until it passes).
+    """
     return {
         "status": "healthy",
         "version": settings.VERSION,
         "service": settings.PROJECT_NAME,
+    }
+
+
+def _db_ready() -> tuple[bool, str]:
+    """Ping the configured storage backend. Returns (ok, detail)."""
+    try:
+        from app.core import database as _database
+
+        db = _database._db
+        backend = settings.effective_storage_backend
+        # A read of a (possibly empty) collection proves the connection,
+        # credentials and permissions all work, on every backend.
+        db.count("deployment_settings")
+        return True, f"{backend} ok"
+    except Exception as e:
+        return False, f"{settings.effective_storage_backend} error: {e}"
+
+
+@app.api_route("/ready", methods=["GET", "HEAD"])
+async def readiness_check():
+    """Readiness probe: 200 only when the storage backend answers.
+
+    Returns 503 until the database is reachable, so an orchestrator never
+    sends traffic to an instance whose store is down. The storage backend
+    is named (never the connection string).
+    """
+    from fastapi.responses import JSONResponse
+
+    ok, detail = _db_ready()
+    body = {
+        "status": "ready" if ok else "not_ready",
+        "version": settings.VERSION,
+        "storage_backend": settings.effective_storage_backend,
+        "detail": detail,
+    }
+    return JSONResponse(status_code=200 if ok else 503, content=body)
+
+
+@app.api_route("/health/db", methods=["GET", "HEAD"])
+async def db_health_check():
+    """Database health: same ping as /ready, always 200 with the result."""
+    ok, detail = _db_ready()
+    return {
+        "status": "healthy" if ok else "unhealthy",
+        "storage_backend": settings.effective_storage_backend,
+        "detail": detail,
     }
 
 
