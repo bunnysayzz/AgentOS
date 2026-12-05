@@ -156,6 +156,53 @@ describe('Workspaces - role chip', () => {
     expect(screen.queryByText('Demo Workspace')).not.toBeInTheDocument()
   })
 
+  it('never lists the demo workspace twice when a stale membership row leaks it in', async () => {
+    // Regression from the Dec 5 E2E run: /workspaces showed "Demo
+    // Workspace" twice, once as the read-only card and once as a bare
+    // "/undefined" row with no counts.
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/demo/workspace') {
+        return Promise.resolve({
+          data: {
+            id: 'demo-1', name: 'Demo Workspace', slug: 'demo', is_demo: true,
+            counts: { agents: 4, workflows: 3, prompts: 3, tools: 5, memory_entries: 3, artifacts: 1 },
+            published_agents: [],
+          },
+        })
+      }
+      return Promise.resolve({
+        data: [
+          { id: 'demo-1', name: 'Demo Workspace', slug: undefined, role: 'viewer', is_personal: false, created_at: '2026-01-01T00:00:00Z' },
+          { id: 'ws-1', name: 'My Workspace', slug: 'my-workspace', role: 'owner', is_personal: true, created_at: '2026-01-01T00:00:00Z' },
+        ],
+      })
+    })
+
+    renderList()
+
+    await waitFor(() => {
+      expect(screen.getByText('My Workspace')).toBeInTheDocument()
+    })
+    expect(screen.getAllByText('Demo Workspace')).toHaveLength(1)
+    expect(screen.getByText('Read-only demo')).toBeInTheDocument()
+    expect(screen.queryByText('/undefined')).not.toBeInTheDocument()
+  })
+
+  it('never renders "/undefined" for a row with no description and no slug', async () => {
+    ;(api.get as any).mockResolvedValue({
+      data: [
+        { id: 'ws-1', name: 'Mystery', role: 'owner', is_personal: true, created_at: '2026-01-01T00:00:00Z' },
+      ],
+    })
+
+    renderList()
+
+    await waitFor(() => {
+      expect(screen.getByText('Mystery')).toBeInTheDocument()
+    })
+    expect(screen.queryByText('/undefined')).not.toBeInTheDocument()
+  })
+
   it('creates a workspace and refreshes the list', async () => {
     ;(api.get as any).mockResolvedValue({ data: [] })
     ;(api.post as any).mockResolvedValue({

@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import api from '@/services/api'
@@ -182,13 +182,60 @@ export default function ChatInterface({
   // letting it mutate state that is no longer on screen.
   useEffect(() => () => controllerRef.current?.abort(), [])
 
-  const { data: providers } = useQuery({
+  const {
+    data: providers,
+    isLoading: providersLoading,
+    isError: providersError,
+    refetch: refetchProviders,
+  } = useQuery({
     queryKey: ['provider-configs'],
     queryFn: () => api.get('/mcp/providers').then((r) => r.data),
     enabled: showProviderSelector,
   })
 
-  const providerList: ProviderConfig[] = Array.isArray(providers) ? providers.filter((p) => p.is_configured) : []
+  // A workspace can carry its own provider keys (BYOK overrides), and
+  // chat routes through those first. Merge them into the provider list
+  // so chat is enabled when the workspace has a key even if the instance
+  // list is empty, matching what the backend actually routes through.
+  const {
+    data: workspaceProviders,
+    isError: workspaceProvidersError,
+    refetch: refetchWorkspaceProviders,
+  } = useQuery({
+    queryKey: ['workspace-providers', workspaceId],
+    queryFn: () => api.get(`/workspaces/${workspaceId}/providers`).then((r) => r.data),
+    enabled: !!workspaceId && showProviderSelector,
+    staleTime: 60_000,
+  })
+
+  const providerList: ProviderConfig[] = useMemo(() => {
+    const byProvider = new Map<string, ProviderConfig>()
+    const instanceList: ProviderConfig[] = Array.isArray(providers) ? providers : []
+    for (const p of instanceList) byProvider.set(p.provider, p)
+    const overrideList: { provider: string; is_active: boolean; default_model?: string | null; base_url?: string | null }[] =
+      Array.isArray(workspaceProviders) ? workspaceProviders : []
+    for (const o of overrideList) {
+      const prev = byProvider.get(o.provider)
+      byProvider.set(o.provider, {
+        provider: o.provider,
+        default_model: o.default_model ?? prev?.default_model ?? null,
+        is_configured: o.is_active,
+        base_url: o.base_url ?? prev?.base_url ?? null,
+        created_at: prev?.created_at ?? '',
+      })
+    }
+    return [...byProvider.values()].filter((p) => p.is_configured)
+  }, [providers, workspaceProviders])
+
+  // A failed fetch used to render exactly like "no provider configured",
+  // so a blip during sign-in (or a cold dyno timeout) left the chat
+  // dead with a message blaming the user's setup. Keep the three states
+  // apart: loading, failed (retryable), and genuinely empty.
+  const providersFailed = providersError || workspaceProvidersError
+  const retryProviders = () => {
+    void refetchProviders()
+    if (workspaceId) void refetchWorkspaceProviders()
+  }
 
   useEffect(() => {
     if (providerList.length > 0 && !selectedProvider) {
@@ -553,7 +600,19 @@ export default function ChatInterface({
             Sign in to chat with your own agents.
           </p>
         )}
-        {!isGuest && !hasProviders && (
+        {!isGuest && !hasProviders && providersLoading && (
+          <p className="text-xs text-surface-500 mb-2.5">Loading providers…</p>
+        )}
+        {!isGuest && !hasProviders && !providersLoading && providersFailed && (
+          <p className="text-xs text-surface-500 mb-2.5">
+            Could not load providers. Check your connection and{' '}
+            <button type="button" onClick={retryProviders} className="text-primary-400 hover:text-primary-300 font-medium underline underline-offset-2">
+              try again
+            </button>
+            .
+          </p>
+        )}
+        {!isGuest && !hasProviders && !providersLoading && !providersFailed && (
           <p className="text-xs text-surface-500 mb-2.5">
             No provider configured yet.{' '}
             <Link to="/providers" className="text-primary-400 hover:text-primary-300 font-medium underline underline-offset-2">
