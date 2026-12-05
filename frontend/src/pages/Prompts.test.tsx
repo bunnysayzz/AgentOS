@@ -40,8 +40,14 @@ describe('Prompts new version', () => {
     ;(api.get as any).mockImplementation((url: string) => {
       if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
       if (url === '/workspaces/ws1/prompts') return Promise.resolve({ data: promptList })
-      if (url === '/prompts/p1/versions') return Promise.resolve({ data: [] })
+      if (url === '/prompts/p1/versions') return Promise.resolve({ data: [{ id: 'v1', version: 1, content: 'Review this diff: {{diff}}', commit_message: 'Initial version', created_at: '2026-08-02T10:00:00Z' }] })
+      if (url === '/prompts/p1/versions/1') return Promise.resolve({ data: { id: 'v1', version: 1, content: 'Review this diff: {{diff}}', commit_message: 'Initial version', created_at: '2026-08-02T10:00:00Z' } })
       return Promise.resolve({ data: [] })
+    })
+    ;(api.post as any).mockImplementation((url: string) => {
+      if (url === '/prompts/p1/render') return Promise.resolve({ data: { content: 'Review this diff: the fix', prompt_id: 'p1', version: 1 } })
+      if (url === '/prompts/p1/versions') return Promise.resolve({ data: { id: 'v2', version: 2, content: 'You are a strict reviewer.' } })
+      return Promise.resolve({ data: {} })
     })
   })
 
@@ -80,4 +86,57 @@ describe('Prompts new version', () => {
     expect(screen.queryByText('New Version')).not.toBeInTheDocument()
     expect(api.post).not.toHaveBeenCalled()
   })
+})
+
+describe('Prompts detail page', () => {
+  beforeEach(() => {
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1', selectedWorkspaceName: 'Core' })
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: false, is_superuser: false, email_verified: true } as never })
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
+      if (url === '/workspaces/ws1/prompts') return Promise.resolve({ data: promptList })
+      if (url === '/prompts/p1/versions') return Promise.resolve({ data: [{ id: 'v1', version: 1, content: 'Review this diff: {{diff}}', commit_message: 'Initial version', created_at: '2026-08-02T10:00:00Z' }] })
+      if (url === '/prompts/p1/versions/1') return Promise.resolve({ data: { id: 'v1', version: 1, content: 'Review this diff: {{diff}}', commit_message: 'Initial version', created_at: '2026-08-02T10:00:00Z' } })
+      return Promise.resolve({ data: [] })
+    })
+    ;(api.post as any).mockImplementation((url: string) => {
+      if (url === '/prompts/p1/render') return Promise.resolve({ data: { content: 'Review this diff: the fix', prompt_id: 'p1', version: 1 } })
+      return Promise.resolve({ data: {} })
+    })
+  })
+
+  it('shows v1 in version history and the prompt body on the detail page', async () => {
+    const user = userEvent.setup()
+    renderPrompts()
+
+    await user.click(await screen.findByText('Code Review Notes'))
+    expect(await screen.findByText('Version History')).toBeInTheDocument()
+    expect(screen.getByText('Initial version')).toBeInTheDocument()
+    expect(await screen.findByText('Current Version (v1)')).toBeInTheDocument()
+    expect(screen.getByText('Review this diff: {{diff}}')).toBeInTheDocument()
+  }, 15000)
+
+  it('render shows the rendered text from the content field, not raw JSON', async () => {
+    const user = userEvent.setup()
+    renderPrompts()
+
+    await user.click(await screen.findByText('Code Review Notes'))
+    await user.click(await screen.findByText('Render'))
+    expect(await screen.findByText('Rendered Output')).toBeInTheDocument()
+    expect(screen.getByText('Review this diff: the fix')).toBeInTheDocument()
+    expect(screen.queryByText(/"content"/)).not.toBeInTheDocument()
+  }, 15000)
+
+  it('render failure shows an error instead of staying silent', async () => {
+    const user = userEvent.setup()
+    renderPrompts()
+
+    await user.click(await screen.findByText('Code Review Notes'))
+    ;(api.post as any).mockRejectedValueOnce({ response: { data: { detail: 'Access denied' } } })
+    await user.click(await screen.findByText('Render'))
+    expect(await screen.findByText('Render failed')).toBeInTheDocument()
+    expect(screen.getByText('Access denied')).toBeInTheDocument()
+  }, 15000)
 })

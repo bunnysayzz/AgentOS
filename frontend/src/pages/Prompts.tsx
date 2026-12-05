@@ -55,10 +55,24 @@ function PromptsContent({ wsId }: { wsId: string }) {
     enabled: !!wsId,
   })
 
-  const { data: versions } = useQuery({
+  const { data: versions, isError: versionsError } = useQuery({
     queryKey: ['prompt-versions', detailId],
     queryFn: () => api.get(`/prompts/${detailId}/versions`).then((r) => r.data),
     enabled: !!detailId,
+  })
+
+  const list: Prompt[] = Array.isArray(prompts) ? prompts : []
+  const vers: Version[] = Array.isArray(versions) ? versions : []
+
+  const detailPrompt = detailId ? list.find((x) => x.id === detailId) : undefined
+
+  // Current version body: the detail page never showed it before, only the
+  // version list (commit messages) and the render box. Fetch the current
+  // version explicitly so the template itself is visible.
+  const { data: currentVersion, isError: currentVersionError } = useQuery({
+    queryKey: ['prompt-version-current', detailId, detailPrompt?.current_version],
+    queryFn: () => api.get(`/prompts/${detailId}/versions/${detailPrompt?.current_version}`).then((r) => r.data),
+    enabled: !!detailId && !!detailPrompt,
   })
 
   const { data: versionContent } = useQuery({
@@ -84,18 +98,32 @@ function PromptsContent({ wsId }: { wsId: string }) {
 
   const [renderVars, setRenderVars] = useState('{\n  "role": "expert"\n}')
   const [renderResult, setRenderResult] = useState<string | null>(null)
+  const [renderError, setRenderError] = useState<string | null>(null)
+
+  // A render result belongs to the open prompt, not the next one.
+  useEffect(() => { setRenderResult(null); setRenderError(null) }, [detailId])
 
   const { mutate: renderPrompt, isPending: rendering } = useMutation({
     mutationFn: () => api.post(`/prompts/${detailId}/render`, JSON.parse(renderVars)).then((r) => r.data),
-    onSuccess: (data) => setRenderResult(typeof data === 'string' ? data : data.rendered || JSON.stringify(data)),
+    onSuccess: (data) => {
+      setRenderError(null)
+      // The API returns { content, prompt_id, version }; there is no
+      // `rendered` key. Reading data.rendered used to fall through to a
+      // raw JSON dump instead of the rendered text.
+      const text = typeof data === 'string' ? data : data.content ?? data.rendered
+      setRenderResult(typeof text === 'string' ? text : JSON.stringify(data))
+    },
+    onError: (err: unknown) => {
+      setRenderResult(null)
+      const axiosErr = err as { response?: { data?: { detail?: string } }; message?: string }
+      setRenderError(axiosErr.response?.data?.detail || axiosErr.message || 'Render failed')
+    },
   })
 
-  const list: Prompt[] = Array.isArray(prompts) ? prompts : []
-  const vers: Version[] = Array.isArray(versions) ? versions : []
 
 
   if (detailId) {
-    const p = list.find((x) => x.id === detailId)
+    const p = detailPrompt
     if (!p) return <div className="space-y-4"><button onClick={() => setDetailId(null)} className="text-primary-400">&larr; Back</button><p>Not found</p></div>
 
     if (viewVersion !== null && versionContent) {
@@ -120,8 +148,25 @@ function PromptsContent({ wsId }: { wsId: string }) {
         </div>
         <div className="glass-panel p-5">
           <div className="flex items-center justify-between mb-3">
+            <h3 className="font-medium flex items-center gap-2"><FileTextIcon size={16} /> Current Version (v{p.current_version})</h3>
+          </div>
+          {currentVersionError ? (
+            <p className="text-sm text-red-400">Could not load the prompt content. Try going back and opening it again.</p>
+          ) : currentVersion ? (
+            <pre className="text-sm text-surface-200 whitespace-pre-wrap font-mono">{currentVersion.content || '(empty)'}</pre>
+          ) : (
+            <p className="text-sm text-surface-400">Loading content...</p>
+          )}
+        </div>
+        <div className="glass-panel p-5">
+          <div className="flex items-center justify-between mb-3">
             <h3 className="font-medium flex items-center gap-2"><HistoryIcon size={16} />Version History</h3>
           </div>
+          {versionsError ? (
+            <p className="text-sm text-red-400">Could not load version history. Try going back and opening it again.</p>
+          ) : vers.length === 0 ? (
+            <p className="text-sm text-surface-400">No versions yet.</p>
+          ) : null}
           <div className="space-y-2">
             {vers.map((v) => (
               <div key={v.id} onClick={() => setViewVersion(v.version)} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50 hover:bg-surface-800 cursor-pointer transition-all">
@@ -183,10 +228,16 @@ function PromptsContent({ wsId }: { wsId: string }) {
                 rows={4}
               />
             </div>
-            <button onClick={() => renderPrompt()} disabled={rendering} className="btn-primary flex items-center gap-2 text-sm">
+            <button onClick={() => { setRenderError(null); renderPrompt() }} disabled={rendering} className="btn-primary flex items-center gap-2 text-sm">
               {rendering ? <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <CodeIcon size={14} />}
               Render
             </button>
+            {renderError && (
+              <div className="mt-3 p-4 rounded-xl bg-red-500/10 border border-red-500/30">
+                <p className="text-xs text-red-400 mb-1">Render failed</p>
+                <p className="text-sm text-red-300">{renderError}</p>
+              </div>
+            )}
             {renderResult && (
               <div className="mt-3 p-4 rounded-xl bg-surface-800/50 border border-surface-700/30">
                 <p className="text-xs text-surface-400 mb-2">Rendered Output</p>
