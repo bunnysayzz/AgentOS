@@ -80,6 +80,7 @@ export interface SetupStatus {
   default_model: string
   password_min_length?: number
   session_timeout_hours?: number
+  max_sessions_per_user?: number
   instance_name?: string
   instance_tagline?: string
   /** Single sign-on is enabled in settings (button shows when also configured). */

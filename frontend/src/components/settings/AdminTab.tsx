@@ -36,7 +36,8 @@ const FIELD_LABELS: Record<string, { label: string; desc: string; live: string; 
   guest_chat_per_minute: { label: 'Guest chat / minute', desc: 'How many demo chat messages one visitor can send per minute. Affects guests only.', live: 'Enforced by the demo rate limit', kind: 'number' },
   guest_chat_per_hour: { label: 'Guest chat / hour', desc: 'How many demo chat messages one visitor can send per hour. Affects guests only.', live: 'Enforced by the demo rate limit', kind: 'number' },
   password_min_length: { label: 'Minimum password length', desc: 'Shortest password accepted at registration and on password change. Affects everyone signing up or changing a password. Firebase still needs at least 6.', live: 'Enforced on Register and Profile', kind: 'number' },
-  session_timeout_hours: { label: 'Session timeout (hours)', desc: 'How long a sign-in stays valid before the app signs you out and asks you to sign in again. Affects every signed-in user. Firebase tokens still refresh hourly underneath.', live: 'Enforced by the app session check', kind: 'number' },
+  session_timeout_hours: { label: 'Session timeout (hours)', desc: 'How long a sign-in stays valid before the server ends it and asks you to sign in again. Affects every signed-in user. Local sessions are ended server-side; Firebase tokens still refresh hourly underneath, so for Firebase sign-ins the app session check still applies it.', live: 'Enforced server-side for local sessions', kind: 'number' },
+  max_sessions_per_user: { label: 'Max sessions per user', desc: 'How many devices or browsers one account can stay signed in on at once. A further sign-in is refused until one of the existing sessions is signed out (or all sessions are ended from POST /auth/logout-all).', live: 'Enforced server-side at sign-in', kind: 'number' },
   allow_user_provider_keys: { label: 'Allow users to add their own provider keys', desc: 'When on, any signed-in user can store an instance provider key. When off, only admins can. Affects instance provider keys only, workspace overrides always work.', live: 'Enforced on provider write API', kind: 'bool' },
   artifact_max_size_mb: { label: 'Artifact max size (MB)', desc: 'Largest artifact content the instance accepts. Affects artifact creation in every workspace.', live: 'Enforced on artifact create', kind: 'number' },
   telemetry_retention_days: { label: 'Telemetry retention (days)', desc: 'How long execution telemetry is kept before it is pruned. Affects stored telemetry only.', live: 'Enforced by the daily pruner', kind: 'number' },
@@ -54,7 +55,7 @@ const FIELD_LABELS: Record<string, { label: string; desc: string; live: string; 
 
 const SECTIONS: { title: string; desc: string; keys: string[] }[] = [
   { title: 'General', desc: 'Defaults new agents start with.', keys: ['default_provider', 'default_model'] },
-  { title: 'Auth & access', desc: 'Who can sign up, visit, and stay signed in.', keys: ['registration_open', 'guest_enabled', 'gallery_public', 'password_min_length', 'session_timeout_hours', 'require_2fa'] },
+  { title: 'Auth & access', desc: 'Who can sign up, visit, and stay signed in.', keys: ['registration_open', 'guest_enabled', 'gallery_public', 'password_min_length', 'session_timeout_hours', 'max_sessions_per_user', 'require_2fa'] },
   { title: 'Single sign-on', desc: 'Sign in with an external identity provider (OIDC). The client secret lives in the AGENTOS_SSO_CLIENT_SECRET env var only.', keys: ['sso_enabled', 'sso_issuer_url', 'sso_client_id', 'sso_scopes', 'sso_display_name'] },
   { title: 'Providers & BYOK', desc: 'Who may bring their own provider key.', keys: ['allow_user_provider_keys'] },
   { title: 'Storage', desc: 'Limits on what the instance stores.', keys: ['artifact_max_size_mb'] },

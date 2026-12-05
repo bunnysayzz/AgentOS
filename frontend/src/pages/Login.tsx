@@ -122,7 +122,7 @@ export default function Login() {
     axios
       .get(`${API_BASE}/auth/me`, { headers: { Authorization: `Bearer ${ssoToken}` } })
       .then(({ data: u }) => {
-        setAuth(ssoToken, '', {
+        setAuth(ssoToken, searchParams.get('sso_refresh') ?? '', {
           id: u.id, email: u.email, username: u.username,
           fullName: u.full_name, avatarUrl: u.avatar_url, isSuperuser: u.is_superuser,
         })
@@ -317,7 +317,7 @@ export default function Login() {
           password: form.password,
         })
         const u = data.user
-        setAuth(data.access_token, '', {
+        setAuth(data.access_token, data.refresh_token ?? '', {
           id: u.id, email: u.email, username: u.username,
           fullName: u.full_name, avatarUrl: u.avatar_url, isSuperuser: u.is_superuser,
         })
@@ -351,7 +351,7 @@ export default function Login() {
     try {
       const result = await submitTwoFactorChallenge(challenge.token, challengeCode.trim())
       const u = result.user
-      setAuth(result.access_token, '', {
+      setAuth(result.access_token, result.refresh_token ?? '', {
         id: u.id, email: u.email, username: u.username,
         fullName: u.full_name ?? '', avatarUrl: u.avatar_url ?? undefined, isSuperuser: u.is_superuser,
       })
@@ -380,7 +380,7 @@ export default function Login() {
             onDone={(result) => {
               if (result.access_token && result.user) {
                 const u = result.user
-                setAuth(result.access_token, '', {
+                setAuth(result.access_token, result.refresh_token ?? '', {
                   id: u.id, email: u.email, username: u.username,
                   fullName: u.full_name ?? '', avatarUrl: u.avatar_url ?? undefined, isSuperuser: u.is_superuser,
                 })

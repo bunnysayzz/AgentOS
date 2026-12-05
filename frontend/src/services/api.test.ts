@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // module-graph tricks required. The `api` instance is the axios instance
 // created in api.ts (stubbed by the central mock in src/test/setup.ts).
 import api, { requestInterceptor, responseErrorInterceptor } from './api'
+import axios from 'axios'
 import { useAuthStore } from '@/stores/authStore'
 import { getCurrentIdToken } from '@/services/firebase'
 
@@ -48,6 +49,41 @@ describe('api client interceptors', () => {
   it('does not attach a token when logged out', () => {
     const config = requestInterceptor({ headers: {} } as any)
     expect(config.headers.Authorization).toBeUndefined()
+  })
+
+  it('refreshes a local JWT session on 401 and retries the original request', async () => {
+    useAuthStore.getState().setAuth('old-access', 'refresh-abc', null)
+    ;(axios.post as any).mockResolvedValueOnce({
+      data: { access_token: 'new-access', refresh_token: 'new-refresh' },
+    })
+    ;(api as any).mockResolvedValue({ data: 'retried-ok' })
+
+    const result = await responseErrorInterceptor(make401Error('/workspaces/'))
+
+    expect(result).toEqual({ data: 'retried-ok' })
+    expect(useAuthStore.getState().accessToken).toBe('new-access')
+    expect(useAuthStore.getState().refreshToken).toBe('new-refresh')
+    expect(axios.post).toHaveBeenCalledWith(
+      expect.stringContaining('/auth/refresh'),
+      { refresh_token: 'refresh-abc' },
+    )
+    // Local refresh won: the Firebase SDK was never asked
+    expect(getCurrentIdToken).not.toHaveBeenCalled()
+    const retriedConfig = (api as any).mock.calls[0][0]
+    expect(retriedConfig.headers.Authorization).toBe('Bearer ' + 'new-access')
+  })
+
+  it('falls back to Firebase refresh when the local refresh token is dead', async () => {
+    useAuthStore.getState().setAuth('old-access', 'dead-refresh', null)
+    ;(axios.post as any).mockRejectedValueOnce(new Error('revoked'))
+    ;(getCurrentIdToken as any).mockResolvedValueOnce('new-access')
+    ;(api as any).mockResolvedValue({ data: 'retried-ok' })
+
+    const result = await responseErrorInterceptor(make401Error('/workspaces/'))
+
+    expect(result).toEqual({ data: 'retried-ok' })
+    expect(useAuthStore.getState().accessToken).toBe('new-access')
+    expect(getCurrentIdToken).toHaveBeenCalledWith(true)
   })
 
   it('refreshes the Firebase token on 401 and retries the original request', async () => {
