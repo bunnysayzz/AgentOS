@@ -1,12 +1,18 @@
 """FastAPI dependencies for authentication and authorization.
 
-Shared mode is Firebase-only: Bearer tokens are Firebase Auth ID tokens,
-verified against Google's public certs, and API keys are stored (hashed) in
-Firestore and checked in constant time.
+Shared mode is Firebase-only by default: Bearer tokens are Firebase Auth
+ID tokens, verified against Google's public certs, and API keys are stored
+(hashed) in the database and checked in constant time.
 
 Local mode (``AGENTOS_MODE=local`` / ``LOCAL_MODE=1``) skips Firebase
 entirely: every request authenticates as one synthetic local superuser, so
 a single-user server works with no Firebase project or network access.
+
+Firebase-less server mode (first-admin, or any install with no Firebase
+project configured) uses local auth instead: email/password accounts with
+bcrypt hashes, and locally-issued JWTs. A Bearer token is tried as a
+local JWT first and as a Firebase token second, so both login paths work
+on installs that have both.
 """
 
 import hashlib
@@ -18,8 +24,9 @@ from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBea
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.db import AttrDict, FirestoreDB, SQLiteDB, now_iso
+from app.core.db import AnyDB, AttrDict, now_iso
 from app.core.firebase import verify_firebase_token
+from app.core.security import decode_token
 from app.services import auth_service
 
 # Security schemes
@@ -81,7 +88,7 @@ def is_guest_user(user: dict | None) -> bool:
     return bool(user and user.get("is_guest"))
 
 
-def get_local_user(db: FirestoreDB | SQLiteDB | None = None) -> dict:
+def get_local_user(db: AnyDB | None = None) -> dict:
     """Build (and best-effort persist) the synthetic local-mode user.
 
     Same dict shape ``auth_service`` returns for Firebase users, so all
@@ -123,12 +130,13 @@ def get_local_user(db: FirestoreDB | SQLiteDB | None = None) -> dict:
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     api_key: str | None = Depends(api_key_scheme),
-    db: FirestoreDB | SQLiteDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ) -> dict:
-    """Get the currently authenticated user from a Firebase token or API key.
+    """Get the currently authenticated user from a Bearer token or API key.
 
     In local mode this returns the synthetic local user without touching
-    Firebase (or requiring any credential header).
+    Firebase (or requiring any credential header). Otherwise a Bearer
+    token is tried as a local JWT first, then as a Firebase ID token.
     """
     if settings.is_local_mode:
         return get_local_user(db)
@@ -146,8 +154,36 @@ async def get_current_user(
     )
 
 
-def _get_user_from_token(token: str, db: FirestoreDB) -> dict:
-    """Validate a Firebase Auth ID token and resolve/create the user."""
+def _get_user_from_local_token(token: str, db: AnyDB) -> dict | None:
+    """Resolve a locally-issued JWT, or None when it is not one.
+
+    Local JWTs carry ``type: access`` and a ``sub`` user id, signed with
+    SECRET_KEY. A Firebase ID token fails this decode (wrong key) and
+    falls through to Firebase verification in the caller. Never raises:
+    an invalid local token just means "try Firebase next".
+    """
+    if not settings.local_auth_enabled:
+        return None
+    try:
+        payload = decode_token(token)
+    except Exception:
+        return None
+    if not payload or payload.get("type") != "access":
+        return None
+    user = auth_service.get_user_by_id(db, str(payload.get("sub") or ""))
+    if user is None or not user.get("is_active"):
+        return None
+    return user
+
+
+def _get_user_from_token(token: str, db: AnyDB) -> dict:
+    """Validate a Bearer token and resolve/create the user.
+
+    Local JWT first (Firebase-less installs), Firebase ID token second.
+    """
+    local_user = _get_user_from_local_token(token, db)
+    if local_user is not None:
+        return local_user
     try:
         claims = verify_firebase_token(token)
     except Exception:
@@ -183,7 +219,7 @@ def _extract_api_key_prefix(api_key: str) -> str:
     return api_key
 
 
-def _get_user_from_api_key(api_key: str, db: FirestoreDB) -> dict:
+def _get_user_from_api_key(api_key: str, db: AnyDB) -> dict:
     """Authenticate using an API key with prefix-filtered lookup."""
     prefix = _extract_api_key_prefix(api_key)
 
@@ -249,7 +285,7 @@ async def get_current_active_user(current_user: dict = Depends(get_current_user)
 
 async def get_optional_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
-    db: FirestoreDB | SQLiteDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ) -> dict | None:
     """Get the current user if authenticated, None otherwise.
 
@@ -269,7 +305,7 @@ async def get_optional_user(
 async def get_current_user_or_guest(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     api_key: str | None = Depends(api_key_scheme),
-    db: FirestoreDB | SQLiteDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ) -> dict:
     """Get the current user, or the synthetic guest when unauthenticated.
 

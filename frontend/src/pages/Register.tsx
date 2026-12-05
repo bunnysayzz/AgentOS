@@ -34,17 +34,26 @@ export default function Register() {
   // Plain fetch, no react-query: this page renders in tests without a
   // QueryClient.
   const [registrationClosed, setRegistrationClosed] = useState(false)
+  const [setupStatus, setSetupStatus] = useState<import('@/services/demo').SetupStatus | null>(null)
   useEffect(() => {
     let cancelled = false
     fetchSetupStatus()
       .then((s) => {
-        if (!cancelled) setRegistrationClosed(s !== undefined && !s.registration_open)
+        if (!cancelled) {
+          setSetupStatus(s)
+          setRegistrationClosed(s !== undefined && !s.registration_open)
+        }
       })
       .catch(() => {})
     return () => {
       cancelled = true
     }
   }, [])
+  // Local email/password signup is available on Firebase-less installs
+  // (or first-admin mode); Google signup only with a Firebase project.
+  const localAuth = setupStatus?.local_auth_available === true
+  const firebaseOn = setupStatus ? setupStatus.firebase_configured : true
+  const useLocalAuth = localAuth && !firebaseOn
 
   /**
    * Exchange a Firebase ID token for the profile. The backend auto-creates
@@ -163,6 +172,23 @@ export default function Register() {
     setError('')
     setLoading(true)
     try {
+      if (useLocalAuth) {
+        // Firebase-less install: create the account on this server.
+        // Local accounts are verified at creation, so straight to the
+        // dashboard (no /verify-email step).
+        const { data } = await axios.post(`${API_BASE}/auth/local/signup`, {
+          email: form.email,
+          password: form.password,
+          full_name: form.fullName,
+        })
+        const u = data.user
+        setAuth(data.access_token, '', {
+          id: u.id, email: u.email, username: u.username,
+          fullName: u.full_name, avatarUrl: u.avatar_url, isSuperuser: u.is_superuser,
+        })
+        navigate(safeRedirect ?? '/dashboard', { replace: true })
+        return
+      }
       // Create the account in Firebase Auth (email verification is sent).
       const { user, idToken } = await signupWithFirebaseEmail(form.email, form.password)
       // Backend auto-creates the Firestore user from the verified token.
@@ -170,6 +196,10 @@ export default function Register() {
       // account just isn't verified yet.
       await finishAuth(idToken, user, '/verify-email')
     } catch (err: unknown) {
+      if (useLocalAuth) {
+        setError(apiErrorMessage(err, 'Registration failed. Please try again.'))
+        return
+      }
       const code: string = errorCode(err)
       if (code.includes('email-already-in-use')) {
         setError('An account with this email already exists. Try signing in instead.')
@@ -201,6 +231,8 @@ export default function Register() {
             </div>
           )}
 
+          {/* Google signup - hidden on Firebase-less installs. */}
+          {firebaseOn && (
           <button
             type="button"
             onClick={handleGoogleLogin}
@@ -210,12 +242,15 @@ export default function Register() {
             <GoogleIcon size={18} />
             <span>Sign up with Google</span>
           </button>
+          )}
 
+          {firebaseOn && (
           <div className="flex items-center my-4">
             <div className="flex-grow border-t border-surface-800"></div>
             <span className="px-3 text-xs text-surface-500 uppercase tracking-wider">or register with email</span>
             <div className="flex-grow border-t border-surface-800"></div>
           </div>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>

@@ -68,7 +68,7 @@ Taken from the live demo at https://agentos-3e03748b3b01.herokuapp.com/ in guest
 
 ## Quick start (local dev)
 
-**Prereqs:** Python 3.11+ and Node 20+. Storage is Cloud Firestore (shared mode) or local SQLite (default in local mode). No PostgreSQL, no migrations. A Firebase project (Firestore + Auth) is only needed for shared mode; local mode runs with no Firebase and no account (see below).
+**Prereqs:** Python 3.11+ and Node 20+. Storage is pluggable: Cloud Firestore (shared mode default), local SQLite (local mode default), any SQL database behind a `DATABASE_URL` (Postgres, MySQL), or MongoDB. No migrations to run: tables/collections are created on first use. A Firebase project (Firestore + Auth) is only needed for shared mode with Firebase auth; local mode runs with no Firebase and no account, and server mode can run with local email/password auth and any database instead (see below and [docs/STORAGE_BACKENDS.md](docs/STORAGE_BACKENDS.md)).
 
 ```bash
 # 1. Backend

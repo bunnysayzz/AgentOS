@@ -1,17 +1,25 @@
-"""Firestore-backed data access layer for AgentOS Studio.
+"""Pluggable data access layer for AgentOS Studio.
 
-Replaces the SQLAlchemy engine/session layer with Cloud Firestore. Design
-rules that keep the migration simple and index-free:
+Every backend implements the same document-store interface (collections of
+plain dicts with ``id`` plus ISO-8601 ``created_at``/``updated_at``), so
+services run unchanged on any of them. Backends:
+
+- :class:`FirestoreDB` - Cloud Firestore (shared mode default).
+- :class:`SQLiteDB` - local SQLite file (local mode default, stdlib only).
+- :class:`SQLAlchemyDB` - any SQL database behind a ``DATABASE_URL``
+  (Postgres, MySQL, SQLite) - the Open WebUI / Langflow pattern.
+- :class:`MongoDB` - MongoDB, one collection per AgentOS collection.
+
+Design rules that keep the migration simple and index-free:
 
 - Documents are plain dicts that ALWAYS include ``id`` plus ISO-8601
   ``created_at``/``updated_at`` strings and an optional ``deleted_at`` -
   matching the field names the public API schemas already expose, so the API
   contract (and the frontend) does not change.
-- At most ONE equality filter is pushed down to Firestore (single-field
-  indexes are auto-created by Firebase). All additional filtering, ordering,
-  pagination and aggregation happen in Python - this avoids composite-index
-  setup entirely, so a brand-new Firestore database works with zero console
-  work.
+- At most ONE equality filter is pushed down to the store. All additional
+  filtering, ordering, pagination and aggregation happen in Python - this
+  avoids composite-index setup entirely, so a brand-new database works
+  with zero console work.
 - ``set`` persists every key (including explicit ``None``) so reads mirror
   the old relational rows (every column present).
 """
@@ -530,15 +538,464 @@ class SQLiteDB:
         return result
 
 
-def make_db(path: str | Path | None = None) -> FirestoreDB | SQLiteDB:
-    """Storage factory: SQLite in local mode, Firestore otherwise.
+# ─── SQL backend (Postgres / MySQL / SQLite via SQLAlchemy) ───────────
 
-    Selects on ``settings.effective_storage_backend`` - ``STORAGE_BACKEND``
-    when set explicitly, else sqlite in local mode and firestore in shared
-    mode. No Firebase project is required to build the SQLite backend.
+
+class SQLAlchemyDB:
+    """SQL backend behind the same interface as :class:`FirestoreDB`.
+
+    One table per collection (``seq`` autoincrement PK for stable insertion
+    order, ``id`` unique, ``doc`` holding the JSON document) - the same
+    shape as :class:`SQLiteDB`, so the two agree row for row. Driven by a
+    ``DATABASE_URL``: ``postgresql://user:pass@host:5432/db``,
+    ``mysql+pymysql://user:pass@host:3306/db`` or a ``sqlite:///`` file
+    URL. SQLAlchemy is already a dependency; the dialect driver is the
+    only extra install (``psycopg[binary]`` for Postgres, ``PyMySQL``
+    for MySQL). Filtering is done in Python after fetching a collection,
+    exactly like the SQLite backend - the collections are small, and it
+    keeps behaviour identical across every backend.
+    """
+
+    def __init__(self, url: str | None = None):
+        from sqlalchemy import JSON, Column, Integer, MetaData, String, Table, create_engine
+
+        from app.core.config import settings
+
+        self._url = url or settings.effective_database_url
+        if not self._url:
+            raise RuntimeError(
+                "DATABASE_URL is not set. Set it to your SQL connection string "
+                "(e.g. postgresql://user:pass@host:5432/agentos) to use the "
+                "sql/postgres/mysql storage backend."
+            )
+        connect_args: dict = {}
+        if self._url.startswith("sqlite"):
+            connect_args = {"check_same_thread": False}
+        self._engine = create_engine(
+            self._url,
+            pool_pre_ping=True,
+            connect_args=connect_args,
+            json_serializer=lambda obj: json.dumps(obj, default=str),
+        )
+        self._metadata = MetaData()
+        self._tables: dict[str, Table] = {}
+        self._lock = threading.RLock()
+        self._types = (JSON, Column, Integer, String, Table)
+
+    # ─── internals ───────────────────────────────────────────────
+
+    def _table(self, coll: str):
+        """Lazily create the table for a collection (once per process).
+
+        Table creation runs under a Postgres advisory lock when the
+        dialect is Postgres (the Langflow migration pattern): two replicas
+        starting at once must not race CREATE TABLE into a
+        UniqueViolation. The lock is transaction-scoped, so it releases
+        when the CREATE commits. Other dialects rely on
+        CREATE TABLE IF NOT EXISTS, which is atomic there.
+        """
+        with self._lock:
+            if coll in self._tables:
+                return self._tables[coll]
+            if not _TABLE_NAME_RE.fullmatch(coll):
+                raise ValueError(f"Invalid collection name: {coll!r}")
+            JSON, Column, Integer, String, Table = self._types
+            table = Table(
+                coll,
+                self._metadata,
+                Column("seq", Integer, primary_key=True, autoincrement=True),
+                Column("id", String, unique=True, nullable=False),
+                Column("doc", JSON, nullable=False),
+                extend_existing=True,
+            )
+            if self._engine.dialect.name == "postgresql":
+                from sqlalchemy import text
+
+                with self._engine.begin() as conn:
+                    conn.execute(text("SELECT pg_advisory_xact_lock(727271)"))
+                    table.create(conn, checkfirst=True)
+            else:
+                table.create(self._engine, checkfirst=True)
+            self._tables[coll] = table
+            return table
+
+    def _session(self):
+        from sqlalchemy.orm import Session
+
+        return Session(self._engine, expire_on_commit=False)
+
+    def _fetch_all(self, coll: str) -> list[dict]:
+        from sqlalchemy import select
+
+        table = self._table(coll)
+        with self._lock, self._session() as session:
+            rows = session.execute(
+                select(table.c.id, table.c.doc).order_by(table.c.seq)
+            ).all()
+        docs: list[dict] = []
+        for doc_id, raw in rows:
+            data = dict(raw) if isinstance(raw, dict) else json.loads(raw)
+            data["id"] = doc_id
+            docs.append(AttrDict(data))
+        return docs
+
+    def close(self) -> None:
+        """Dispose the engine (tests / shutdown)."""
+        self._engine.dispose()
+
+    # ─── Document operations (same semantics as FirestoreDB) ──────
+
+    def get(self, coll: str, doc_id: str) -> dict | None:
+        """Fetch a single document; returns None when missing."""
+        from sqlalchemy import select
+
+        table = self._table(coll)
+        with self._lock, self._session() as session:
+            row = session.execute(
+                select(table.c.id, table.c.doc).where(table.c.id == str(doc_id))
+            ).first()
+        if row is None:
+            return None
+        data = dict(row[1]) if isinstance(row[1], dict) else json.loads(row[1])
+        data["id"] = row[0]
+        return AttrDict(data)
+
+    def set(self, coll: str, doc_id: str, data: dict) -> None:
+        """Create or overwrite a document (every key persisted, incl. None)."""
+        from sqlalchemy import select
+
+        payload = dict(data)
+        if not payload.get("created_at"):
+            payload["created_at"] = now_iso()
+        payload["updated_at"] = now_iso()
+        table = self._table(coll)
+        with self._lock, self._session() as session:
+            existing = session.execute(
+                select(table.c.id).where(table.c.id == str(doc_id))
+            ).first()
+            if existing is None:
+                session.execute(
+                    table.insert().values(id=str(doc_id), doc=payload)
+                )
+            else:
+                session.execute(
+                    table.update()
+                    .where(table.c.id == str(doc_id))
+                    .values(doc=payload)
+                )
+            session.commit()
+
+    def add(self, coll: str, data: dict) -> str:
+        """Insert a document, auto-generating an id; returns the id."""
+        stamp(data)
+        doc_id = data["id"]
+        self.set(coll, doc_id, data)
+        return doc_id
+
+    def delete(self, coll: str, doc_id: str) -> None:
+        """Hard-delete a document."""
+        table = self._table(coll)
+        with self._lock, self._session() as session:
+            session.execute(table.delete().where(table.c.id == str(doc_id)))
+            session.commit()
+
+    def exists(self, coll: str, doc_id: str) -> bool:
+        return self.get(coll, doc_id) is not None
+
+    # ─── Query operations (single equality filter, in Python) ─────
+
+    def query(self, coll: str, field: str | None = None, value: Any = None) -> list[dict]:
+        """Return all documents matching one equality filter (or all)."""
+        return [r for r in self._fetch_all(coll) if _matches(r, field, value)]
+
+    def query_since(
+        self,
+        coll: str,
+        field: str | None,
+        value: Any,
+        since_iso: str,
+        limit: int | None = None,
+    ) -> list[dict]:
+        """Documents with one equality filter AND ``created_at >= since_iso``."""
+        rows = [
+            r
+            for r in self.query(coll, field, value)
+            if (r.get("created_at") or "") >= since_iso
+        ]
+        if limit is not None:
+            rows = rows[:limit]
+        return rows
+
+    def query_top(
+        self,
+        coll: str,
+        field: str | None,
+        value: Any,
+        limit: int,
+    ) -> list[dict]:
+        """Newest N documents matching one equality filter (created_at DESC)."""
+        rows = self.query(coll, field, value)
+        rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+        return rows[:limit]
+
+    def get_first(self, coll: str, field: str | None = None, value: Any = None) -> dict | None:
+        """Return the first matching document (or None)."""
+        rows = self.query(coll, field, value)
+        return rows[0] if rows else None
+
+    def count(self, coll: str, field: str | None = None, value: Any = None) -> int:
+        """Count documents matching one equality filter (or all)."""
+        return len(self.query(coll, field, value))
+
+    def sum_field(self, coll: str, field: str | None, value: Any, sum_key: str) -> float:
+        """Sum a numeric field over matching documents."""
+        total = 0
+        for row in self.query(coll, field, value):
+            total += row.get(sum_key) or 0
+        return total
+
+    def sum_since(self, coll: str, field: str | None, value: Any, sum_key: str, since_iso: str) -> float:
+        """Sum a numeric field over documents with created_at >= since."""
+        total = 0
+        for row in self.query_since(coll, field, value, since_iso):
+            total += row.get(sum_key) or 0
+        return total
+
+    def count_since(self, coll: str, field: str | None, value: Any, since_iso: str) -> int:
+        """Count documents with created_at >= since."""
+        rows = self.query(coll, field, value)
+        return sum(1 for r in rows if (r.get("created_at") or "") >= since_iso)
+
+    def avg_field(self, coll: str, field: str | None, value: Any, avg_key: str) -> float:
+        """Average a numeric field over matching documents."""
+        rows = self.query(coll, field, value)
+        if not rows:
+            return 0.0
+        return sum(row.get(avg_key) or 0 for row in rows) / len(rows)
+
+    def group_sum(
+        self,
+        coll: str,
+        field: str | None,
+        value: Any,
+        group_key: str,
+        sum_key: str,
+    ) -> dict[str, float]:
+        """Sum a numeric field grouped by another field (top-N friendly)."""
+        result: dict[str, float] = {}
+        for row in self.query(coll, field, value):
+            group = row.get(group_key)
+            if group is None:
+                continue
+            result[group] = result.get(group, 0) + (row.get(sum_key) or 0)
+        return result
+
+
+# ─── MongoDB backend ─────────────────────────────────────────────────
+
+
+class MongoDB:
+    """MongoDB backend behind the same interface as :class:`FirestoreDB`.
+
+    One Mongo collection per AgentOS collection, documents stored as-is
+    with ``id`` as the Mongo ``_id`` (so the id is unique by construction).
+    Driven by ``MONGODB_URI`` (or a ``mongodb://`` ``DATABASE_URL``) and
+    ``MONGODB_DATABASE`` (default ``agentos``). pymongo is imported lazily
+    so installs that never use Mongo do not need it. Document keys must
+    be plain field names (no dots, no leading ``$``) - the app's own
+    documents already are.
+    """
+
+    def __init__(self, uri: str | None = None, database: str | None = None, client: Any = None):
+        from app.core.config import settings
+
+        self._uri = uri or settings.effective_mongodb_uri
+        self._database_name = database or (settings.MONGODB_DATABASE or "agentos").strip()
+        if client is not None:
+            self._client = client
+        else:
+            if not self._uri:
+                raise RuntimeError(
+                    "MONGODB_URI is not set. Set it to your MongoDB connection "
+                    "string (e.g. mongodb://user:pass@host:27017/agentos) to use "
+                    "the mongo storage backend."
+                )
+            from pymongo import MongoClient
+
+            self._client = MongoClient(self._uri, serverSelectionTimeoutMS=5000)
+        self._db = self._client[self._database_name]
+
+    # ─── internals ───────────────────────────────────────────────
+
+    def _coll(self, coll: str):
+        if not _TABLE_NAME_RE.fullmatch(coll):
+            raise ValueError(f"Invalid collection name: {coll!r}")
+        return self._db[coll]
+
+    @staticmethod
+    def _to_doc(raw: dict | None) -> dict | None:
+        if raw is None:
+            return None
+        data = dict(raw)
+        data.pop("_id", None)
+        return AttrDict(data)
+
+    def _filter(self, field: str | None, value: Any) -> dict:
+        if field is None:
+            return {}
+        return {field: value}
+
+    def close(self) -> None:
+        """Close the client (tests / shutdown)."""
+        try:
+            self._client.close()
+        except Exception:
+            pass
+
+    # ─── Document operations (same semantics as FirestoreDB) ──────
+
+    def get(self, coll: str, doc_id: str) -> dict | None:
+        """Fetch a single document; returns None when missing."""
+        raw = self._coll(coll).find_one({"_id": str(doc_id)})
+        return self._to_doc(raw)
+
+    def set(self, coll: str, doc_id: str, data: dict) -> None:
+        """Create or overwrite a document (every key persisted, incl. None)."""
+        payload = dict(data)
+        if not payload.get("created_at"):
+            payload["created_at"] = now_iso()
+        payload["updated_at"] = now_iso()
+        payload["id"] = str(doc_id)
+        payload["_id"] = str(doc_id)
+        self._coll(coll).replace_one({"_id": str(doc_id)}, payload, upsert=True)
+
+    def add(self, coll: str, data: dict) -> str:
+        """Insert a document, auto-generating an id; returns the id."""
+        stamp(data)
+        doc_id = data["id"]
+        self.set(coll, doc_id, data)
+        return doc_id
+
+    def delete(self, coll: str, doc_id: str) -> None:
+        """Hard-delete a document."""
+        self._coll(coll).delete_one({"_id": str(doc_id)})
+
+    def exists(self, coll: str, doc_id: str) -> bool:
+        return self.get(coll, doc_id) is not None
+
+    # ─── Query operations ────────────────────────────────────────
+
+    def query(self, coll: str, field: str | None = None, value: Any = None) -> list[dict]:
+        """Return all documents matching one equality filter (or all)."""
+        rows = self._coll(coll).find(self._filter(field, value))
+        return [self._to_doc(r) for r in rows]
+
+    def query_since(
+        self,
+        coll: str,
+        field: str | None,
+        value: Any,
+        since_iso: str,
+        limit: int | None = None,
+    ) -> list[dict]:
+        """Documents with one equality filter AND ``created_at >= since_iso``."""
+        filt = self._filter(field, value)
+        filt["created_at"] = {"$gte": since_iso}
+        cursor = self._coll(coll).find(filt)
+        if limit is not None:
+            cursor = cursor.limit(limit)
+        return [self._to_doc(r) for r in cursor]
+
+    def query_top(
+        self,
+        coll: str,
+        field: str | None,
+        value: Any,
+        limit: int,
+    ) -> list[dict]:
+        """Newest N documents matching one equality filter (created_at DESC)."""
+        cursor = (
+            self._coll(coll)
+            .find(self._filter(field, value))
+            .sort("created_at", -1)
+            .limit(limit)
+        )
+        return [self._to_doc(r) for r in cursor]
+
+    def get_first(self, coll: str, field: str | None = None, value: Any = None) -> dict | None:
+        """Return the first matching document (or None)."""
+        rows = self.query(coll, field, value)
+        return rows[0] if rows else None
+
+    def count(self, coll: str, field: str | None = None, value: Any = None) -> int:
+        """Count documents matching one equality filter (or all)."""
+        return self._coll(coll).count_documents(self._filter(field, value))
+
+    def sum_field(self, coll: str, field: str | None, value: Any, sum_key: str) -> float:
+        """Sum a numeric field over matching documents."""
+        total = 0
+        for row in self.query(coll, field, value):
+            total += row.get(sum_key) or 0
+        return total
+
+    def sum_since(self, coll: str, field: str | None, value: Any, sum_key: str, since_iso: str) -> float:
+        """Sum a numeric field over documents with created_at >= since."""
+        total = 0
+        for row in self.query_since(coll, field, value, since_iso):
+            total += row.get(sum_key) or 0
+        return total
+
+    def count_since(self, coll: str, field: str | None, value: Any, since_iso: str) -> int:
+        """Count documents with created_at >= since."""
+        filt = self._filter(field, value)
+        filt["created_at"] = {"$gte": since_iso}
+        return self._coll(coll).count_documents(filt)
+
+    def avg_field(self, coll: str, field: str | None, value: Any, avg_key: str) -> float:
+        """Average a numeric field over matching documents."""
+        rows = self.query(coll, field, value)
+        if not rows:
+            return 0.0
+        return sum(row.get(avg_key) or 0 for row in rows) / len(rows)
+
+    def group_sum(
+        self,
+        coll: str,
+        field: str | None,
+        value: Any,
+        group_key: str,
+        sum_key: str,
+    ) -> dict[str, float]:
+        """Sum a numeric field grouped by another field (top-N friendly)."""
+        result: dict[str, float] = {}
+        for row in self.query(coll, field, value):
+            group = row.get(group_key)
+            if group is None:
+                continue
+            result[group] = result.get(group, 0) + (row.get(sum_key) or 0)
+        return result
+
+
+#: Any storage backend. Services take this type; routers keep the
+#: historical ``FirestoreDB`` annotation (runtime duck typing).
+AnyDB = FirestoreDB | SQLiteDB | SQLAlchemyDB | MongoDB
+
+
+def make_db(path: str | Path | None = None) -> AnyDB:
+    """Storage factory: picks the backend from the resolved config.
+
+    ``STORAGE_BACKEND`` env wins, else the ``storage_backend`` key in
+    ``agentos.yaml``, else sqlite in local mode and firestore otherwise
+    (see ``settings.effective_storage_backend``). No Firebase project is
+    required for the sqlite / sql / mongo backends.
     """
     from app.core.config import settings
 
-    if settings.effective_storage_backend == "sqlite":
+    backend = settings.effective_storage_backend
+    if backend == "sqlite":
         return SQLiteDB(path=path)
+    if backend in ("sql", "postgres", "mysql"):
+        return SQLAlchemyDB()
+    if backend == "mongo":
+        return MongoDB()
     return FirestoreDB()
