@@ -31,6 +31,11 @@ export default [
       'no-undef': 'off',
       '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],
       '@typescript-eslint/no-explicit-any': 'error',
+      // Native browser dialogs are banned: use ConfirmDialog (confirm.danger/warning/info)
+      // for confirms and CreateModal for inputs. A bare window.prompt is what
+      // the user sees as a broken white box.
+      'no-restricted-globals': ['error', 'alert', 'confirm', 'prompt'],
+      'no-restricted-properties': ['error', { object: 'window', property: 'alert' }, { object: 'window', property: 'confirm' }, { object: 'window', property: 'prompt' }],
     },
   },
   // Test files legitimately use `any` for mocking - keep them warning-free

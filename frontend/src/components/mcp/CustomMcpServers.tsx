@@ -8,6 +8,7 @@ import {
   RefreshCwIcon, Trash2Icon,
 } from '@/components/Icons'
 import { cn } from '@/utils/cn'
+import { confirm } from '@/components/ConfirmDialog'
 
 /** A user-added MCP server: remote URL or stdio command, with auth. */
 export interface CustomMcpServer {
@@ -313,7 +314,7 @@ export default function CustomMcpServers({ wsId }: { wsId: string | null }) {
                     {server.enabled ? 'Disable' : 'Enable'}
                   </button>
                   <button
-                    onClick={() => { if (window.confirm(`Remove MCP server "${server.name}"?`)) deleteMutation.mutate(server.id) }}
+                    onClick={() => confirm.danger('Remove MCP server?', `Remove "${server.name}"? Agents using this server will fail loudly until it is fixed or removed.`, async () => deleteMutation.mutate(server.id))}
                     className="btn-secondary text-xs text-red-400 hover:text-red-300 flex items-center gap-1"
                   >
                     <Trash2Icon size={12} />

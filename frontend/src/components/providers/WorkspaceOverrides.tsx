@@ -4,6 +4,7 @@ import api from '@/services/api'
 import { toast } from '@/components/Toast'
 import { apiErrorMessage } from '@/types/api'
 import { getProviderLabel, PROVIDER_PRESETS } from '@/components/providers/types'
+import { confirm } from '@/components/ConfirmDialog'
 
 interface WorkspaceOverride {
   workspace_id: string
@@ -135,7 +136,7 @@ export default function WorkspaceOverrides() {
                   <div className="flex gap-2 flex-shrink-0">
                     <button onClick={() => testMutation.mutate(o.provider)} disabled={testMutation.isPending} className="btn-secondary text-xs">Test</button>
                     <button
-                      onClick={() => { if (window.confirm(`Remove the ${o.display_name || getProviderLabel(o.provider)} override for this workspace?`)) deleteMutation.mutate(o.provider) }}
+                      onClick={() => confirm.danger('Remove override?', `Remove the ${o.display_name || getProviderLabel(o.provider)} override for this workspace? The workspace will use the instance default again.`, async () => deleteMutation.mutate(o.provider))}
                       className="btn-secondary text-xs"
                     >
                       Remove
