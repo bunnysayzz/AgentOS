@@ -1,10 +1,64 @@
 """Team management service - invites, RBAC, activity feed."""
 
+import hashlib
+import secrets
+from datetime import datetime, timedelta, timezone
+
 from app.core.db import FirestoreDB, new_id, now_iso
 
 WORKSPACE_MEMBERS = "workspace_members"
 TEAM_INVITES = "team_invites"
 ACTIVITY_LOG = "activity_log"
+
+# An invite link works for 7 days, then it is dead. The row comment used to
+# promise this while expires_at stayed None.
+INVITE_TTL_DAYS = 7
+
+
+def _hash_token(token: str) -> str:
+    """One-way hash of an invite token. The raw token is never stored."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _expiry_iso() -> str:
+    return (datetime.now(timezone.utc) + timedelta(days=INVITE_TTL_DAYS)).isoformat()
+
+
+def _is_expired(invite: dict) -> bool:
+    expires_at = invite.get("expires_at")
+    if not expires_at:
+        return False
+    return str(expires_at) <= now_iso()
+
+
+def _public_invite(invite: dict) -> dict:
+    """Invite row safe to return: the token hash never leaves the server."""
+    return {k: v for k, v in invite.items() if k != "token_hash"}
+
+
+def _workspace_name(db: FirestoreDB, workspace_id: str) -> str | None:
+    """Sync workspace name lookup (team_service is sync; the async helper
+    in workspace_service does the same db.get plus a member count)."""
+    workspace = db.get("workspaces", str(workspace_id))
+    if workspace is None or workspace.get("deleted_at"):
+        return None
+    return workspace.get("name")
+
+
+def _inviter_name(db: FirestoreDB, invite: dict) -> str | None:
+    if invite.get("invited_by"):
+        inviter = db.get("users", str(invite["invited_by"]))
+        if inviter:
+            return inviter.get("full_name") or inviter.get("username") or inviter.get("email")
+    return invite.get("invited_by_email")
+
+
+def _expire_if_stale(db: FirestoreDB, invite: dict) -> dict:
+    """Mark a pending invite expired once its deadline passes, in place."""
+    if invite.get("status") == "pending" and _is_expired(invite):
+        invite["status"] = "expired"
+        db.set(TEAM_INVITES, invite["id"], invite)
+    return invite
 
 
 # ─── Invite Management ───────────────────────────────
@@ -15,46 +69,162 @@ def create_invite(
     email: str,
     role: str = "member",
     invited_by: str | None = None,
+    invited_by_email: str | None = None,
 ) -> dict:
-    """Create a team invitation."""
-    # Check if user already has a pending invite
+    """Create a team invitation.
+
+    Returns the invite plus the one-time ``invite_token`` (raw, shown once).
+    The raw token is never stored: only its SHA-256 hash is kept, so a
+    leaked row cannot be used to join. There is no mail transport in this
+    app, so the token link the caller copies is the delivery mechanism.
+    """
+    email = (email or "").strip().lower()
+
+    # A live pending invite for the same email gets a fresh token and a
+    # fresh 7 day window instead of a second row.
     for row in db.query(TEAM_INVITES, "email", email):
         if row.get("workspace_id") == workspace_id and row.get("status") == "pending":
-            return row
-    
+            if _is_expired(row):
+                row["status"] = "expired"
+                db.set(TEAM_INVITES, row["id"], row)
+                break
+            token = secrets.token_urlsafe(32)
+            row["token_hash"] = _hash_token(token)
+            row["expires_at"] = _expiry_iso()
+            row["role"] = role
+            db.set(TEAM_INVITES, row["id"], row)
+            out = _public_invite(row)
+            out["invite_token"] = token
+            return out
+
+    token = secrets.token_urlsafe(32)
     invite = {
         "id": new_id(),
         "workspace_id": workspace_id,
         "email": email,
         "role": role,
         "invited_by": invited_by,
+        "invited_by_email": invited_by_email,
         "status": "pending",
+        "token_hash": _hash_token(token),
         "created_at": now_iso(),
-        "expires_at": None,  # 7 days from now
+        "expires_at": _expiry_iso(),
     }
     db.add(TEAM_INVITES, invite)
-    
+
     # Log activity
     log_activity(db, workspace_id, "invite_sent", invited_by, f"Invited {email} as {role}")
-    
-    return invite
+
+    out = _public_invite(invite)
+    out["invite_token"] = token
+    return out
 
 
 def list_invites(db: FirestoreDB, workspace_id: str) -> list[dict]:
     """List all pending invitations for a workspace."""
     rows = db.query(TEAM_INVITES, "workspace_id", workspace_id)
     rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
-    return [r for r in rows if r.get("status") == "pending"]
+    out = []
+    for r in rows:
+        _expire_if_stale(db, r)
+        if r.get("status") == "pending":
+            out.append(_public_invite(r))
+    return out
 
 
-def accept_invite(db: FirestoreDB, invite_id: str, user_id: str) -> dict:
-    """Accept a team invitation."""
+def get_invite_by_token(db: FirestoreDB, token: str) -> dict:
+    """Preview an invite from its link token: workspace, inviter, role."""
+    from app.services.workspace_service import WorkspaceError
+
+    rows = db.query(TEAM_INVITES, "token_hash", _hash_token(token))
+    invite = rows[0] if rows else None
+    if not invite:
+        raise WorkspaceError("Invite link not found", status_code=404)
+    _expire_if_stale(db, invite)
+    if invite.get("status") == "expired":
+        raise WorkspaceError("This invite link has expired", status_code=410)
+    if invite.get("status") != "pending":
+        raise WorkspaceError("This invite was already used", status_code=410)
+
+    out = _public_invite(invite)
+    out["workspace_name"] = _workspace_name(db, invite["workspace_id"])
+    out["invited_by_name"] = _inviter_name(db, invite)
+    return out
+
+
+def _resolve_invite_for_action(db: FirestoreDB, token: str, user: dict) -> dict:
+    """Shared accept/decline checks: live token, email binding, expiry."""
+    from app.services.workspace_service import WorkspaceError
+
+    rows = db.query(TEAM_INVITES, "token_hash", _hash_token(token))
+    invite = rows[0] if rows else None
+    if not invite:
+        raise WorkspaceError("Invite link not found", status_code=404)
+    _expire_if_stale(db, invite)
+    if invite.get("status") == "expired":
+        raise WorkspaceError("This invite link has expired", status_code=410)
+    if invite.get("status") != "pending":
+        raise WorkspaceError("This invite was already used", status_code=410)
+    user_email = (user.get("email") or "").strip().lower()
+    if (invite.get("email") or "").strip().lower() != user_email:
+        raise WorkspaceError(
+            "This invite was sent to a different email address", status_code=403
+        )
+    return invite
+
+
+def accept_invite_by_token(db: FirestoreDB, token: str, user: dict) -> dict:
+    """Accept an invite via its link token. Bound to the invited email."""
+    invite = _resolve_invite_for_action(db, token, user)
+    return _accept_invite_row(db, invite, user["id"])
+
+
+def decline_invite_by_token(db: FirestoreDB, token: str, user: dict) -> dict:
+    """Decline an invite via its link token. Bound to the invited email."""
+    invite = _resolve_invite_for_action(db, token, user)
+    invite["status"] = "declined"
+    db.set(TEAM_INVITES, invite["id"], invite)
+    log_activity(db, invite["workspace_id"], "invite_declined", user["id"],
+                 f"Declined invite for {invite.get('email')}")
+    return _public_invite(invite)
+
+
+def decline_invite_by_id(db: FirestoreDB, invite_id: str, user: dict) -> dict:
+    """Decline an invite by row id (the /invites/mine list has no token).
+
+    Same checks as the token path: live invite, invited email matches.
+    """
+    from app.services.workspace_service import WorkspaceError
+
     invite = db.get(TEAM_INVITES, invite_id)
-    if not invite or invite.get("status") != "pending":
-        from app.services.workspace_service import WorkspaceError
-        raise WorkspaceError("Invite not found or already used", status_code=404)
-    
-    # Create membership
+    if not invite:
+        raise WorkspaceError("Invite not found", status_code=404)
+    _expire_if_stale(db, invite)
+    if invite.get("status") == "expired":
+        raise WorkspaceError("This invite has expired", status_code=410)
+    if invite.get("status") != "pending":
+        raise WorkspaceError("This invite was already used", status_code=410)
+    user_email = (user.get("email") or "").strip().lower()
+    if (invite.get("email") or "").strip().lower() != user_email:
+        raise WorkspaceError(
+            "This invite was sent to a different email address", status_code=403
+        )
+    invite["status"] = "declined"
+    db.set(TEAM_INVITES, invite["id"], invite)
+    log_activity(db, invite["workspace_id"], "invite_declined", user["id"],
+                 f"Declined invite for {invite.get('email')}")
+    return _public_invite(invite)
+
+
+def _accept_invite_row(db: FirestoreDB, invite: dict, user_id: str) -> dict:
+    """Create the membership for a checked invite row (single use)."""
+    # Already a member: the invite is spent, no duplicate row.
+    for row in db.query(WORKSPACE_MEMBERS, "workspace_id", invite["workspace_id"]):
+        if str(row.get("user_id")) == str(user_id):
+            invite["status"] = "accepted"
+            db.set(TEAM_INVITES, invite["id"], invite)
+            return row
+
     membership = {
         "id": new_id(),
         "workspace_id": invite["workspace_id"],
@@ -63,21 +233,63 @@ def accept_invite(db: FirestoreDB, invite_id: str, user_id: str) -> dict:
         "created_at": now_iso(),
     }
     db.add(WORKSPACE_MEMBERS, membership)
-    
-    # Update invite status
+
     invite["status"] = "accepted"
-    db.set(TEAM_INVITES, invite_id, invite)
-    
-    # Log activity
-    log_activity(db, invite["workspace_id"], "member_joined", user_id, f"Accepted invite")
-    
+    db.set(TEAM_INVITES, invite["id"], invite)
+
+    log_activity(db, invite["workspace_id"], "member_joined", user_id, "Accepted invite")
     return membership
 
 
-def cancel_invite(db: FirestoreDB, invite_id: str) -> None:
-    """Cancel a pending invitation."""
+def list_invites_for_user(db: FirestoreDB, email: str) -> list[dict]:
+    """Pending invites addressed to one email, with the workspace name."""
+    email = (email or "").strip().lower()
+    rows = db.query(TEAM_INVITES, "email", email)
+    rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+    out = []
+    for r in rows:
+        _expire_if_stale(db, r)
+        if r.get("status") != "pending":
+            continue
+        item = _public_invite(r)
+        item["workspace_name"] = _workspace_name(db, r["workspace_id"])
+        item["invited_by_name"] = _inviter_name(db, r)
+        out.append(item)
+    return out
+
+
+def accept_invite(db: FirestoreDB, invite_id: str, user: dict) -> dict:
+    """Accept a team invitation by row id (legacy endpoint).
+
+    Same checks as the token path: the invite must be live and the
+    accepting account email must match the invited email.
+    """
+    from app.services.workspace_service import WorkspaceError
+
     invite = db.get(TEAM_INVITES, invite_id)
-    if invite:
+    if not invite:
+        raise WorkspaceError("Invite not found or already used", status_code=404)
+    _expire_if_stale(db, invite)
+    if invite.get("status") == "expired":
+        raise WorkspaceError("This invite has expired", status_code=410)
+    if invite.get("status") != "pending":
+        raise WorkspaceError("Invite not found or already used", status_code=404)
+    user_email = (user.get("email") or "").strip().lower()
+    if (invite.get("email") or "").strip().lower() != user_email:
+        raise WorkspaceError(
+            "This invite was sent to a different email address", status_code=403
+        )
+    return _accept_invite_row(db, invite, user["id"])
+
+
+def cancel_invite(db: FirestoreDB, workspace_id: str, invite_id: str) -> None:
+    """Cancel a pending invitation. The invite must belong to the workspace."""
+    from app.services.workspace_service import WorkspaceError
+
+    invite = db.get(TEAM_INVITES, invite_id)
+    if not invite or str(invite.get("workspace_id")) != str(workspace_id):
+        raise WorkspaceError("Invite not found", status_code=404)
+    if invite.get("status") == "pending":
         invite["status"] = "cancelled"
         db.set(TEAM_INVITES, invite_id, invite)
 

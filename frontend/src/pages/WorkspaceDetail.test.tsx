@@ -320,6 +320,45 @@ describe('WorkspaceDetail - team invites', () => {
     })
   })
 
+  it('shows the copyable invite link after creating one, and says plainly no email is sent', async () => {
+    ;(api.post as any).mockResolvedValue({ data: { id: 'inv-2', email: 'new@example.com', role: 'member', status: 'pending', invite_token: 'tok-abc', expires_at: '2026-12-12T00:00:00Z' } })
+    const user = userEvent.setup()
+    renderDetail()
+
+    await user.type(await screen.findByLabelText('Invite email'), 'new@example.com')
+    await user.click(screen.getByRole('button', { name: /send invite/i }))
+
+    expect(await screen.findByText('Invite link, copy it now. It is only shown once.')).toBeInTheDocument()
+    expect(screen.getByText(/\/invite\/tok-abc/)).toBeInTheDocument()
+    expect(screen.getByText(/No email is sent/)).toBeInTheDocument()
+  })
+
+  it('shows the expiry on pending invites', async () => {
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws-1') {
+        return Promise.resolve({ data: { id: 'ws-1', name: 'My Workspace', description: null, role: 'owner' } })
+      }
+      if (url === '/workspaces/ws-1/team/invites') {
+        return Promise.resolve({ data: [{ id: 'inv-1', email: 'pending@example.com', role: 'member', status: 'pending', created_at: '2026-12-05T00:00:00Z', expires_at: '2026-12-12T00:00:00Z' }] })
+      }
+      return Promise.resolve({ data: [] })
+    })
+    renderDetail()
+    expect(await screen.findByText(/expires 2026-12-12/)).toBeInTheDocument()
+  })
+
+  it('members who cannot invite see a disabled note, not the form', async () => {
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws-1') {
+        return Promise.resolve({ data: { id: 'ws-1', name: 'My Workspace', description: null, role: 'member' } })
+      }
+      return Promise.resolve({ data: [] })
+    })
+    renderDetail()
+    expect(await screen.findByText(/Only owners and admins can invite teammates/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Invite email')).not.toBeInTheDocument()
+  })
+
   it('cancels a pending invite', async () => {
     ;(api.post as any).mockResolvedValue({ data: { status: 'cancelled' } })
     const user = userEvent.setup()
