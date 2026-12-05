@@ -14,12 +14,15 @@ import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 import { cn } from '@/utils/cn'
 
-interface Artifact { id: string; name: string; content_type: string; size_bytes: number; version: number; checksum?: string; created_at: string; artifact_metadata?: Record<string, unknown> | null }
+import { downloadStoredArtifact } from '@/services/storage'
 
-/** Artifacts store no file bytes on the server, only metadata, so the
- * preview/download surface is the text content saved in metadata at
- * create time (metadata.content), falling back to the metadata JSON
- * itself. Binary artifacts with no stored content have nothing to show. */
+interface Artifact { id: string; name: string; content_type: string; size_bytes: number; version: number; checksum?: string; created_at: string; artifact_metadata?: Record<string, unknown> | null; storage_backend?: string | null; has_stored_bytes?: boolean }
+
+/** Artifacts with stored bytes download through the API (S3-backed ones
+ * redirect to a short-lived presigned URL; local files stream). Older
+ * artifacts keep the metadata-content fallback: the text content saved
+ * in metadata at create time, falling back to the metadata JSON itself.
+ * Binary artifacts with neither have nothing to show. */
 export function artifactContent(a: Artifact): string | null {
   const meta = a.artifact_metadata
   if (meta && typeof meta.content === 'string' && meta.content) return meta.content
@@ -27,7 +30,11 @@ export function artifactContent(a: Artifact): string | null {
   return null
 }
 
-export function downloadArtifact(a: Artifact) {
+export function downloadArtifact(a: Artifact, workspaceId?: string) {
+  if (a.has_stored_bytes && workspaceId) {
+    void downloadStoredArtifact(workspaceId, a.id, a.name)
+    return
+  }
   const content = artifactContent(a)
   if (content === null) return
   const blob = new Blob([content], { type: a.content_type || 'text/plain' })
@@ -85,6 +92,15 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['artifacts', wsId] }); qc.invalidateQueries({ queryKey: ['dashboard-stats'] }); setShowCreate(false); setForm({ name: '', content_type: 'application/octet-stream', metadata: '', content: '' }) },
   })
 
+  const { mutate: uploadFile } = useMutation({
+    mutationFn: (file: File) => {
+      const fd = new FormData()
+      fd.append('file', file)
+      return api.post(`/workspaces/${wsId}/artifacts/${detailId}/upload`, fd, { headers: { 'Content-Type': 'multipart/form-data' } }).then((r) => r.data)
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['artifacts', wsId] }) },
+  })
+
   const list: Artifact[] = Array.isArray(artifacts) ? artifacts : []
 
 
@@ -101,9 +117,23 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
           <div><h1 className="text-2xl font-bold">{a.name}</h1><p className="text-surface-400 text-sm mt-1">{a.content_type}</p></div>
           <div className="flex items-center gap-2">
             <span className="chip">v{a.version}</span>
-            <button onClick={() => downloadArtifact(a)} disabled={content === null} className="btn-secondary flex items-center gap-2 text-sm py-1.5 px-3 disabled:opacity-40" title={content === null ? 'No stored content to download' : 'Download content as a file'}>
+            <button onClick={() => downloadArtifact(a, wsId)} disabled={content === null && !a.has_stored_bytes} className="btn-secondary flex items-center gap-2 text-sm py-1.5 px-3 disabled:opacity-40" title={content === null && !a.has_stored_bytes ? 'No stored content to download' : 'Download content as a file'}>
               <DownloadIcon size={14} />Download
             </button>
+            {canWrite && (
+              <label className="btn-secondary flex items-center gap-2 text-sm py-1.5 px-3 cursor-pointer" title="Upload file bytes for this artifact (new version)">
+                <PlusIcon size={14} />Upload file
+                <input
+                  type="file"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0]
+                    if (file) uploadFile(file)
+                    e.target.value = ''
+                  }}
+                />
+              </label>
+            )}
           </div>
         </div>
         <div className="grid grid-cols-3 gap-4">
@@ -162,7 +192,7 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
             </div>
             <div className="flex items-center gap-1 flex-shrink-0">
               <button
-                onClick={(e) => { e.stopPropagation(); downloadArtifact(a) }}
+                onClick={(e) => { e.stopPropagation(); downloadArtifact(a, wsId) }}
                 disabled={artifactContent(a) === null}
                 className="p-1.5 rounded-lg text-surface-500 hover:text-primary-400 hover:bg-primary-500/10 transition-all disabled:opacity-30"
                 title={artifactContent(a) === null ? 'No stored content to download' : 'Download content'}
@@ -189,7 +219,7 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
         >
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label><input type="text" placeholder="my-file.json" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input-field" /></div>
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Content Type</label><select value={form.content_type} onChange={(e) => setForm({ ...form, content_type: e.target.value })} className="input-field"><option value="application/octet-stream">Binary</option><option value="application/json">JSON</option><option value="text/plain">Text</option><option value="text/markdown">Markdown</option><option value="image/png">PNG Image</option><option value="text/yaml">YAML</option></select></div>
-              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Content (optional)</label><textarea placeholder="Paste the artifact content here to preview and download it later" value={form.content} onChange={(e) => setForm({ ...form, content: e.target.value })} className="input-field min-h-[80px] resize-none font-mono text-sm" rows={3} /><p className="text-xs text-surface-500 mt-1.5">Stored with the artifact metadata. Binary files have no preview or download.</p></div>
+              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Content (optional)</label><textarea placeholder="Paste the artifact content here to preview and download it later" value={form.content} onChange={(e) => setForm({ ...form, content: e.target.value })} className="input-field min-h-[80px] resize-none font-mono text-sm" rows={3} /><p className="text-xs text-surface-500 mt-1.5">Stored with the artifact metadata and as bytes in the configured object storage (local disk by default, any S3-compatible bucket when the operator picked one).</p></div>
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Metadata (JSON)</label><textarea placeholder='{"key": "value"}' value={form.metadata} onChange={(e) => setForm({ ...form, metadata: e.target.value })} className="input-field min-h-[60px] resize-none font-mono text-sm" rows={2} /></div>
         </CreateModal>
       )}

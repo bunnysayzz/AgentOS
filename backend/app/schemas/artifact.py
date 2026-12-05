@@ -25,6 +25,8 @@ class ArtifactResponse(BaseModel):
     checksum: str | None
     artifact_metadata: dict | None = Field(None, alias="artifact_metadata")
     version: int
+    storage_backend: str | None = None
+    has_stored_bytes: bool = False
     created_at: datetime
     updated_at: datetime | None
 

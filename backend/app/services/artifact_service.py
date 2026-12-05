@@ -6,6 +6,7 @@ import json
 from app.core import deployment
 from app.core.db import FirestoreDB, now_iso, stamp
 from app.schemas.artifact import ArtifactCreate, ArtifactUpdate
+from app.services import object_storage
 
 ARTIFACTS = "artifacts"
 
@@ -75,6 +76,11 @@ async def create_artifact(
 
     Content over the artifact_max_size_mb deployment setting is rejected
     with a 400 before anything is stored.
+
+    When bytes are provided they are stored in the configured object
+    backend (local disk by default, any S3-compatible bucket when the
+    operator picked one) and the artifact records which backend holds
+    them, so switching backends later never orphans the bytes.
     """
     limit = artifact_max_size_bytes(db)
     if _content_size_bytes(artifact_in, data) > limit:
@@ -83,6 +89,14 @@ async def create_artifact(
             status_code=400,
         )
     checksum = _compute_checksum(data) if data else None
+    storage_backend = None
+    if data:
+        storage_backend, storage = object_storage.get_object_storage(db)
+        storage.upload_file(
+            _build_storage_path(str(workspace_id), artifact_in.name, 1),
+            data,
+            artifact_in.content_type,
+        )
     artifact = stamp({
         "workspace_id": str(workspace_id),
         "name": artifact_in.name,
@@ -93,6 +107,8 @@ async def create_artifact(
         "artifact_metadata": artifact_in.metadata,
         "version": 1,
     })
+    if storage_backend is not None:
+        artifact["storage_backend"] = storage_backend
     db.add(ARTIFACTS, artifact)
     return artifact
 
@@ -148,9 +164,55 @@ async def update_artifact(
         artifact["storage_path"] = _build_storage_path(
             artifact["workspace_id"], artifact["name"], artifact["version"]
         )
+        storage_backend, storage = object_storage.get_object_storage(db)
+        storage.upload_file(artifact["storage_path"], data, artifact.get("content_type"))
+        artifact["storage_backend"] = storage_backend
 
     db.set(ARTIFACTS, artifact["id"], artifact)
     return artifact
+
+
+async def read_artifact_bytes(db: FirestoreDB, artifact: dict) -> bytes | None:
+    """Stored bytes for an artifact, or None when nothing was ever stored.
+
+    Reads from the backend recorded on the artifact, falling back to the
+    currently configured backend, so old files survive a backend switch.
+    """
+    key = object_storage.storage_key_for_artifact(artifact)
+    backends = []
+    recorded = (artifact.get("storage_backend") or "").strip()
+    if recorded:
+        backends.append(recorded)
+    try:
+        current, _ = object_storage.get_object_storage(db)
+    except object_storage.StorageConfigError:
+        current = None
+    if current and current not in backends:
+        backends.append(current)
+    for name in backends:
+        try:
+            _, storage = object_storage.get_named_storage(name, db)
+        except object_storage.StorageConfigError:
+            continue
+        data = storage.get_file(key)
+        if data is not None:
+            return data
+    return None
+
+
+async def artifact_download_url(db: FirestoreDB, artifact: dict) -> str | None:
+    """A direct download URL when the backend provides one (S3 presigned
+    URL); None for local files, which the API streams instead."""
+    key = object_storage.storage_key_for_artifact(artifact)
+    recorded = (artifact.get("storage_backend") or "").strip()
+    try:
+        _, storage = object_storage.get_named_storage(recorded or "local", db)
+    except object_storage.StorageConfigError:
+        return None
+    try:
+        return storage.download_url(key)
+    except Exception:
+        return None
 
 
 async def delete_artifact(db: FirestoreDB, artifact: dict) -> None:

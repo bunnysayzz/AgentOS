@@ -24,12 +24,12 @@ file, or here (Admin UI / first-run setup). This router exposes:
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
+from app.api.deps import require_superuser
+from app.core import deployment, setup_token
 from app.core.config import settings
 from app.core.database import get_db
-from app.core import deployment, setup_token
-from app.api.deps import require_superuser
 from app.core.firebase import verify_firebase_token
-from app.services import auth_service
+from app.services import auth_service, object_storage
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
@@ -48,7 +48,7 @@ def _any_superuser(db) -> bool:
 def _audit(db, action: str, actor: str, detail: dict) -> None:
     """Best-effort audit entry for an admin action (never breaks the call)."""
     try:
-        from app.core.db import now_iso, stamp
+        from app.core.db import stamp
 
         db.add(ADMIN_AUDIT, stamp({
             "action": action,
@@ -98,6 +98,22 @@ class SetupRequest(BaseModel):
     # and local auth is enabled, the admin account is created with this
     # password and claimed immediately instead of via a Firebase sign-in.
     admin_password: str | None = None
+
+
+class StoragePatch(BaseModel):
+    """Admin-chosen object storage. Non-secret fields are stored in the
+    deployment doc; ``secret`` (the S3 secret key) is stored encrypted
+    and never returned. Omit a field to leave it unchanged; send an empty
+    string to clear a saved value back to its default."""
+
+    provider: str | None = None
+    endpoint_url: str | None = None
+    bucket: str | None = None
+    region: str | None = None
+    access_key_id: str | None = None
+    addressing_style: str | None = None
+    key_prefix: str | None = None
+    secret: str | None = None
 
 
 class DeploymentPatch(BaseModel):
@@ -366,6 +382,71 @@ async def patch_settings(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     _audit(db, "settings.updated", str(current_user.get("email") or current_user.get("id")), {"keys": sorted(updates)})
     return {"settings": stored, "message": "Deployment settings saved."}
+
+
+# ─── Object storage (any S3-compatible bucket) ────────────────────────
+
+_STORAGE_FIELD_MAP = {
+    "provider": object_storage.PROVIDER_KEY,
+    "endpoint_url": object_storage.ENDPOINT_KEY,
+    "bucket": object_storage.BUCKET_KEY,
+    "region": object_storage.REGION_KEY,
+    "access_key_id": object_storage.ACCESS_KEY_ID_KEY,
+    "addressing_style": object_storage.ADDRESSING_KEY,
+    "key_prefix": object_storage.PREFIX_KEY,
+}
+
+
+@router.get("/settings/storage")
+async def get_storage_settings(
+    db=Depends(get_db),
+    current_user: dict = Depends(require_superuser),
+):
+    """Superuser: the object storage config (local disk or any S3 bucket),
+    with values, sources and locked flags. The secret key is never
+    returned, only whether one is configured."""
+    return object_storage.public_storage_settings(db)
+
+
+@router.patch("/settings/storage")
+async def patch_storage_settings(
+    body: StoragePatch,
+    db=Depends(get_db),
+    current_user: dict = Depends(require_superuser),
+):
+    """Superuser: save object storage settings. Env- or file-locked fields
+    are refused with a 400 naming them. The secret is stored encrypted."""
+    updates: dict = {}
+    for field, value in body.model_dump().items():
+        if value is None:
+            continue
+        if field == "secret":
+            updates["secret"] = value
+        else:
+            updates[_STORAGE_FIELD_MAP[field]] = value
+    if not updates:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No storage settings provided.",
+        )
+    try:
+        saved = object_storage.save_storage_settings(db, updates)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    _audit(db, "settings.storage_updated", str(current_user.get("email") or current_user.get("id")), {"keys": sorted(updates)})
+    return {"settings": saved, "message": "Storage settings saved."}
+
+
+@router.post("/settings/storage/test")
+async def test_storage_settings(
+    db=Depends(get_db),
+    current_user: dict = Depends(require_superuser),
+):
+    """Superuser: check the configured object backend end to end (write a
+    probe object, read it back, delete it). No data is changed."""
+    result = object_storage.test_storage_connection(db)
+    _audit(db, "settings.storage_tested", str(current_user.get("email") or current_user.get("id")), {"ok": result["ok"], "backend": result["backend"]})
+    return result
 
 
 @router.get("/settings/export")
