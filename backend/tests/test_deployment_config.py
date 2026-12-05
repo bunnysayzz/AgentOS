@@ -105,6 +105,34 @@ def test_mode_defaults_differ_by_mode(db_session):
     assert demo["default_model"] == "deepseek/deepseek-v4-flash"
 
 
+def test_fresh_setup_registration_closed_in_every_mode(db_session):
+    """Fresh installs never open signup by default: the operator opens it
+    deliberately from Admin Settings. Guest demo is untouched by this."""
+    for mode in ("shared", "demo", "server", "local"):
+        db_session.set(deployment.DEPLOYMENT_SETTINGS, deployment.DEPLOYMENT_DOC_ID, {"mode": mode})
+        values = deployment.effective_values(db_session)
+        assert values["registration_open"] is False, mode
+        assert deployment.is_registration_open(db_session) is False
+
+    # Guest demo stays on for the public modes even with signup closed.
+    db_session.set(deployment.DEPLOYMENT_SETTINGS, deployment.DEPLOYMENT_DOC_ID, {"mode": "shared"})
+    shared = deployment.effective_values(db_session)
+    assert shared["guest_enabled"] is True
+    assert shared["demo_enabled"] is True
+
+
+def test_stored_registration_choice_survives_default_change(db_session):
+    """An instance that already opened signup keeps it: the stored value
+    wins over the mode default, so existing instances are untouched."""
+    db_session.set(
+        deployment.DEPLOYMENT_SETTINGS,
+        deployment.DEPLOYMENT_DOC_ID,
+        {"mode": "shared", "registration_open": True},
+    )
+    assert deployment.effective_values(db_session)["registration_open"] is True
+    assert deployment.is_registration_open(db_session) is True
+
+
 def test_setup_token_env_and_generated(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTOS_SETUP_TOKEN", "env-token")
     assert setup_token.get_setup_token() == "env-token"
