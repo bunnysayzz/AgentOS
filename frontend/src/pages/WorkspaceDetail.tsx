@@ -13,7 +13,7 @@ import { useIsGuest } from '@/utils/guest'
 
 interface WorkspaceMember { user_id: string; username?: string; email?: string; role: string }
 
-interface TeamInvite { id: string; email: string; role: string; status: string; created_at: string }
+interface TeamInvite { id: string; email: string; role: string; status: string; created_at: string; expires_at?: string | null }
 
 const tabs = [
   { label: 'Overview', key: 'overview', icon: SettingsIcon },
@@ -43,6 +43,8 @@ export default function WorkspaceDetail() {
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteRole, setInviteRole] = useState('member')
   const [inviteError, setInviteError] = useState('')
+  const [createdInviteLink, setCreatedInviteLink] = useState('')
+  const [linkCopied, setLinkCopied] = useState(false)
   const [addError, setAddError] = useState('')
   const [lookingUp, setLookingUp] = useState(false)
   const [addedLabel, setAddedLabel] = useState('')
@@ -78,11 +80,17 @@ export default function WorkspaceDetail() {
   const { mutate: sendInvite, isPending: sendingInvite } = useMutation({
     mutationFn: (payload: { email: string; role: string }) =>
       api.post(`/workspaces/${workspaceId}/team/invites`, payload).then((r) => r.data),
-    onSuccess: () => {
+    onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ['workspace-invites', workspaceId] })
       setInviteEmail('')
       setInviteError('')
-      toast.success('Invite sent', 'They join the workspace by accepting the invite after signing in.')
+      // No email is sent (this app has no mail transport): the link below
+      // is the invite. The token is shown once, at creation.
+      if (data?.invite_token) {
+        setCreatedInviteLink(`${window.location.origin}/invite/${data.invite_token}`)
+        setLinkCopied(false)
+      }
+      toast.success('Invite created', 'No email is sent. Copy the link below and send it to them yourself.')
     },
     onError: (err: unknown) => setInviteError(apiErrorMessage(err, 'Could not send the invite.')),
   })
@@ -443,7 +451,7 @@ export default function WorkspaceDetail() {
               <MailIcon size={15} />Pending invites ({Array.isArray(invites) ? invites.length : 0})
             </h4>
             <p className="text-xs text-surface-500 mb-3">
-              Invite someone by email. They accept the invite after signing in; no account ID needed.
+              Invite someone by email. No email is sent: copy the invite link after creating it and send it yourself. The link works for 7 days and only the invited address can accept it.
             </p>
             <form
               className="flex flex-wrap items-center gap-2 mb-3"
@@ -469,13 +477,29 @@ export default function WorkspaceDetail() {
             {inviteError && (
               <div className="px-3 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm mb-3">{inviteError}</div>
             )}
+            {createdInviteLink && (
+              <div className="px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-sm mb-3">
+                <p className="text-emerald-300 font-medium mb-1.5">Invite link, copy it now. It is only shown once.</p>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 min-w-0 truncate text-xs text-surface-300 bg-surface-900/60 rounded-lg px-2 py-1.5">{createdInviteLink}</code>
+                  <button
+                    type="button"
+                    onClick={() => { navigator.clipboard.writeText(createdInviteLink); setLinkCopied(true); setTimeout(() => setLinkCopied(false), 2000) }}
+                    className="btn-primary text-xs py-1.5 px-3 flex-shrink-0"
+                  >
+                    {linkCopied ? 'Copied' : 'Copy link'}
+                  </button>
+                </div>
+                <p className="text-xs text-surface-500 mt-1.5">Expires in 7 days. Only the invited email address can accept it.</p>
+              </div>
+            )}
             {Array.isArray(invites) && invites.length > 0 && (
               <div className="space-y-2">
                 {invites.map((inv) => (
                   <div key={inv.id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50">
                     <div className="min-w-0">
                       <span className="text-sm font-medium truncate block">{inv.email}</span>
-                      <span className="text-xs text-surface-500">{inv.role} · invited {inv.created_at?.slice(0, 10)}</span>
+                      <span className="text-xs text-surface-500">{inv.role} · invited {inv.created_at?.slice(0, 10)}{inv.expires_at ? ` · expires ${inv.expires_at.slice(0, 10)}` : ''}</span>
                     </div>
                     <button
                       onClick={() => cancelInvite(inv.id)}
@@ -490,6 +514,14 @@ export default function WorkspaceDetail() {
             {Array.isArray(invites) && invites.length === 0 && (
               <p className="text-sm text-surface-500">No pending invites.</p>
             )}
+          </div>
+        )}
+        {!canManage && (
+          <div className="mt-6 pt-5 border-t border-surface-700/30">
+            <h4 className="font-medium flex items-center gap-2 mb-1">
+              <MailIcon size={15} />Pending invites
+            </h4>
+            <p className="text-sm text-surface-500">Only owners and admins can invite teammates. Ask a workspace admin to send the invite.</p>
           </div>
         )}
       </div>

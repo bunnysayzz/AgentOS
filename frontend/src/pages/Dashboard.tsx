@@ -15,6 +15,7 @@ import { isLocalMode } from '@/utils/localMode'
 import { useIsGuest } from '@/utils/guest'
 import { fetchDemoWorkspace, type DemoAgent } from '@/services/demo'
 import DemoChat from '@/components/DemoChat'
+import MyInvites from '@/components/MyInvites'
 import { cn } from '@/utils/cn'
 import { apiErrorDetail, apiErrorStatus, errorMessage } from '../utils/apiError'
 
@@ -194,6 +195,32 @@ export default function Dashboard() {
 
   const stats = globalStatsQuery.data
 
+  // These queries must live above the `if (!stats)` early return below:
+  // hooks cannot run conditionally, and the checklist/my-invites state
+  // is only read once stats exist.
+  const earlyWsId = selectedWorkspaceId || stats?.firstWs || ''
+  const earlyShowChecklist = isAuthenticated && !globalStatsQuery.isLoading && (stats?.workspaceCount ?? 0) === 0
+  const { data: checklistMembers } = useQuery({
+    queryKey: ['workspace-members', earlyWsId],
+    queryFn: () => api.get(`/workspaces/${earlyWsId}/members`).then((r) => r.data),
+    enabled: !!earlyWsId && earlyShowChecklist,
+    retry: false,
+  })
+  const { data: checklistInvites } = useQuery({
+    queryKey: ['workspace-invites', earlyWsId],
+    queryFn: () => api.get(`/workspaces/${earlyWsId}/team/invites`).then((r) => r.data),
+    enabled: !!earlyWsId && earlyShowChecklist,
+    retry: false,
+  })
+  // Pending invites for the signed-in user (shared cache key with the
+  // MyInvites component, so this is not an extra request).
+  const { data: myInvitesData } = useQuery({
+    queryKey: ['my-invites'],
+    queryFn: () => api.get('/invites/mine').then((r) => r.data),
+    enabled: isAuthenticated && !isGuest,
+    retry: false,
+  })
+
   // If nothing is selected yet (fresh login, direct deep link) but the user
   // has workspaces, adopt the first one so dashboard + sidebar agree.
   // A persisted selection can also point at a workspace that no longer
@@ -235,6 +262,14 @@ export default function Dashboard() {
   // No workspace yet (guest or brand-new user): the compact empty state
   // below is the onboarding entry point, not a marketing hero.
 
+  // Invite step: done once the selected workspace has a second member or
+  // a pending invite.
+  const inviteStepDone =
+    (Array.isArray(checklistMembers) ? checklistMembers.length : 0) > 1 ||
+    (Array.isArray(checklistInvites) ? checklistInvites.length : 0) > 0
+
+  const myInvites: unknown[] = Array.isArray(myInvitesData) ? myInvitesData : []
+
   const checklistSteps = [
     {
       key: 'workspace', label: 'Create a workspace',
@@ -259,6 +294,12 @@ export default function Dashboard() {
       desc: 'Chain steps & approvals into automations',
       icon: WorkflowIcon, color: 'text-primary-400', path: '/workflows?new=1',
       done: (wsStats?.workflowCount ?? 0) > 0,
+    },
+    {
+      key: 'invite', label: 'Invite a teammate',
+      desc: 'Send them the invite link, they join in one click',
+      icon: UsersIcon, color: 'text-amber-400', path: wsId ? `/workspaces/${wsId}` : '/workspaces',
+      done: inviteStepDone,
     },
   ]
   const stepsDone = checklistSteps.filter((s) => s.done).length
@@ -678,6 +719,18 @@ export default function Dashboard() {
               </Link>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* ── Invites for you - signed-in users only, hidden when empty ── */}
+      {isAuthenticated && !isGuest && myInvites.length > 0 && (
+        <div className="glass-panel p-6">
+          <div className="flex items-center gap-2 mb-4">
+            <UsersIcon size={16} className="text-primary-400" />
+            <h2 className="microlabel">Invites for you</h2>
+            <Link to="/invites" className="ml-auto text-xs text-primary-400 hover:text-primary-300">See all</Link>
+          </div>
+          <MyInvites />
         </div>
       )}
 

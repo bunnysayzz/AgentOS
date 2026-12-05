@@ -8,8 +8,26 @@ from app.api.workspaces import get_workspace_or_404
 from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.services import team_service
+from app.services.workspace_service import WorkspaceError
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/team", tags=["team"])
+
+# Token routes live outside the workspace prefix: the invitee is not a
+# member yet, so the workspace membership check in get_workspace_or_404
+# would 403 every accept. These only need a signed-in user.
+invites_router = APIRouter(prefix="/invites", tags=["invites"])
+
+
+def _as_http_error(e: WorkspaceError) -> HTTPException:
+    return HTTPException(status_code=e.status_code, detail=e.message)
+
+
+async def _require_admin_async(db: FirestoreDB, workspace_id: str, current_user: dict) -> None:
+    from app.services.workspace_service import get_workspace_membership
+
+    membership = await get_workspace_membership(db, current_user["id"], workspace_id)
+    if not membership or membership.get("role") not in ("owner", "admin"):
+        raise HTTPException(status_code=403, detail="Only admins can invite members")
 
 
 # ─── Schemas ─────────────────────────────────────────
@@ -47,20 +65,21 @@ async def create_invite(
     db: FirestoreDB = Depends(get_db),
     current_user: dict = Depends(get_current_active_user),
 ):
-    """Create a team invitation (Admin+ only)."""
+    """Create a team invitation (Admin+ only).
+
+    Returns the invite plus a one-time ``invite_token``. This app has no
+    mail transport, so nothing is emailed: the caller copies the invite
+    link and sends it themselves. The token is shown once, never stored.
+    """
     workspace = await get_workspace_or_404(workspace_id, db, current_user)
-    
-    # Check permissions
-    from app.services.workspace_service import get_workspace_membership
-    membership = await get_workspace_membership(db, current_user["id"], workspace["id"])
-    if not membership or membership.get("role") not in ("owner", "admin"):
-        raise HTTPException(status_code=403, detail="Only admins can invite members")
-    
+    await _require_admin_async(db, workspace["id"], current_user)
+
     return team_service.create_invite(
         db, workspace["id"],
         email=invite_in.email,
         role=invite_in.role,
         invited_by=current_user["id"],
+        invited_by_email=current_user.get("email"),
     )
 
 
@@ -71,9 +90,13 @@ async def cancel_invite(
     db: FirestoreDB = Depends(get_db),
     current_user: dict = Depends(get_current_active_user),
 ):
-    """Cancel a pending invitation."""
+    """Cancel a pending invitation (Admin+ only, scoped to this workspace)."""
     workspace = await get_workspace_or_404(workspace_id, db, current_user)
-    team_service.cancel_invite(db, invite_id)
+    await _require_admin_async(db, workspace["id"], current_user)
+    try:
+        team_service.cancel_invite(db, workspace["id"], invite_id)
+    except WorkspaceError as e:
+        raise _as_http_error(e)
     return {"status": "cancelled"}
 
 
@@ -84,9 +107,89 @@ async def accept_invite(
     db: FirestoreDB = Depends(get_db),
     current_user: dict = Depends(get_current_active_user),
 ):
-    """Accept a team invitation."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
-    return team_service.accept_invite(db, accept_in.invite_id, current_user["id"])
+    """Accept a team invitation by id (legacy path; prefer the token link).
+
+    The invite must belong to this workspace and the accepting account
+    email must match the invited email. No membership check here: the
+    invitee is not a member yet, that is the point of the call.
+    """
+    from app.services import workspace_service
+
+    workspace = await workspace_service.get_workspace_by_id(db, workspace_id)
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    invite = db.get(team_service.TEAM_INVITES, accept_in.invite_id)
+    if not invite or str(invite.get("workspace_id")) != str(workspace["id"]):
+        raise HTTPException(status_code=404, detail="Invite not found")
+    try:
+        return team_service.accept_invite(db, accept_in.invite_id, current_user)
+    except WorkspaceError as e:
+        raise _as_http_error(e)
+
+
+# ─── Token invite routes (invitee is not a member yet) ─
+
+@invites_router.get("/mine")
+async def list_my_invites(
+    db: FirestoreDB = Depends(get_db),
+    current_user: dict = Depends(get_current_active_user),
+):
+    """Pending invites addressed to the signed-in user's email."""
+    return team_service.list_invites_for_user(db, current_user.get("email") or "")
+
+
+@invites_router.get("/{token}")
+async def get_invite_preview(
+    token: str,
+    db: FirestoreDB = Depends(get_db),
+    current_user: dict = Depends(get_current_active_user),
+):
+    """Preview an invite link: workspace, inviter, role, expiry."""
+    try:
+        return team_service.get_invite_by_token(db, token)
+    except WorkspaceError as e:
+        raise _as_http_error(e)
+
+
+@invites_router.post("/{token}/accept")
+async def accept_invite_by_token(
+    token: str,
+    db: FirestoreDB = Depends(get_db),
+    current_user: dict = Depends(get_current_active_user),
+):
+    """Accept an invite via its link token. The signed-in account email
+    must match the invited email."""
+    try:
+        return team_service.accept_invite_by_token(db, token, current_user)
+    except WorkspaceError as e:
+        raise _as_http_error(e)
+
+
+@invites_router.post("/{token}/decline")
+async def decline_invite_by_token(
+    token: str,
+    db: FirestoreDB = Depends(get_db),
+    current_user: dict = Depends(get_current_active_user),
+):
+    """Decline an invite via its link token."""
+    try:
+        return team_service.decline_invite_by_token(db, token, current_user)
+    except WorkspaceError as e:
+        raise _as_http_error(e)
+
+
+@invites_router.post("/by-id/{invite_id}/decline")
+async def decline_invite_by_id(
+    invite_id: str,
+    db: FirestoreDB = Depends(get_db),
+    current_user: dict = Depends(get_current_active_user),
+):
+    """Decline an invite by row id (used by the /invites/mine list, which
+    never carries the raw token). Same email binding as the token path."""
+    try:
+        return team_service.decline_invite_by_id(db, invite_id, current_user)
+    except WorkspaceError as e:
+        raise _as_http_error(e)
 
 
 # ─── Members ─────────────────────────────────────────
@@ -100,12 +203,12 @@ async def get_member_permissions(
 ):
     """Get permissions for a member."""
     workspace = await get_workspace_or_404(workspace_id, db, current_user)
-    
+
     from app.services.workspace_service import get_workspace_membership
     membership = await get_workspace_membership(db, user_id, workspace["id"])
     if not membership:
         raise HTTPException(status_code=404, detail="Member not found")
-    
+
     return {
         "user_id": user_id,
         "role": membership.get("role"),
@@ -123,12 +226,12 @@ async def update_member_role(
 ):
     """Update a member's role (Admin+ only)."""
     workspace = await get_workspace_or_404(workspace_id, db, current_user)
-    
+
     from app.services.workspace_service import get_workspace_membership
     membership = await get_workspace_membership(db, current_user["id"], workspace["id"])
     if not membership or membership.get("role") not in ("owner", "admin"):
         raise HTTPException(status_code=403, detail="Only admins can change roles")
-    
+
     return await team_service.update_member_role(
         db, workspace["id"], user_id, role_in.role, current_user["id"]
     )

@@ -23,6 +23,7 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     items: [
       { label: 'Dashboard', path: '/dashboard', icon: DashboardIcon },
       { label: 'Workspaces', path: '/workspaces', icon: UsersIcon },
+      { label: 'Invites', path: '/invites', icon: UserPlusIcon },
       { label: 'Gallery', path: '/gallery', icon: GlobeIcon },
     ],
   },
