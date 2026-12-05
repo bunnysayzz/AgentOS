@@ -1,0 +1,160 @@
+import { expect, test } from '@playwright/test'
+
+/**
+ * Responsive layout regression lock for the sidebar-overlap bug
+ * (Dec 5: the Prompts page rendered under the sidebar mid-navigation,
+ * "New Prompt" half cut, main area black until reload).
+ *
+ * Root causes fixed alongside this spec:
+ * - AnimatePresence mode="popLayout" popped the leaving page out of flow
+ *   with a frozen position snapshot, so any layout change during the exit
+ *   left the whole page under the sidebar. Route transitions are now an
+ *   enter-only fade; no frame can sit under the sidebar.
+ * - The sidebar width and the main margin were two hardcoded literals
+ *   (w-60/md:w-16 vs md:ml-60/md:ml-16). Both now read one CSS variable,
+ *   --sidebar-width, set on the layout root.
+ * - The PageHeader actions row was flex-shrink-0, so at 360px the
+ *   workspace picker + action button pushed the page 2-38px sideways.
+ *   The row now shrinks and wraps instead.
+ *
+ * Tagged @mobile so it runs on the device projects in
+ * playwright.config.ts (real mobile emulation, not a resized desktop
+ * window); the widths are set explicitly per case, like
+ * responsive.spec.ts does.
+ *
+ * Local mode only: the pages need the local superuser, and in CI e2e
+ * the local user is one. In shared mode this spec skips.
+ */
+const isLocalMode = process.env.VITE_LOCAL_MODE === '1'
+
+const WIDTHS = [360, 768, 1024, 1440]
+
+const PAGES = [
+  '/dashboard', '/agents', '/workflows', '/prompts', '/tools',
+  '/artifacts', '/telemetry', '/settings', '/budget', '/webhook-debugger',
+]
+
+async function assertNoHorizontalOverflow(page: import('@playwright/test').Page) {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+  expect(overflow, 'page scrolls sideways').toBeLessThanOrEqual(0)
+}
+
+async function assertNoSidebarOverlap(page: import('@playwright/test').Page) {
+  const overlap = await page.evaluate(() => {
+    // Below the md breakpoint the sidebar is an overlay drawer that is
+    // meant to cover content while open; the docked-sidebar rule only
+    // applies at 768px and up, where main gets its left margin.
+    if (window.innerWidth < 768) return null
+    const aside = document.querySelector('aside')
+    if (!aside) return null
+    const sb = aside.getBoundingClientRect()
+    if (sb.width === 0 || sb.right <= 1) return null
+    const main = document.querySelector('main')
+    if (!main) return 'no main element'
+    for (const el of main.querySelectorAll('*')) {
+      const r = el.getBoundingClientRect()
+      if (r.width === 0 || r.height === 0) continue
+      if (r.left < sb.right - 1 && r.right > 2 && r.top < window.innerHeight && r.bottom > 0) {
+        const cs = getComputedStyle(el)
+        if (cs.position === 'fixed' || cs.position === 'absolute') continue
+        return `${el.tagName.toLowerCase()} x=${Math.round(r.left)}..${Math.round(r.right)}`
+      }
+    }
+    return null
+  })
+  expect(overlap, 'content overlaps the sidebar').toBeNull()
+}
+
+test.describe('responsive layout @mobile', () => {
+  test.beforeEach(() => {
+    test.skip(!isLocalMode, 'local mode only: pages need the local superuser')
+  })
+
+  // One test per width: each gets a fresh page, so a slow VM never
+  // exhausts browser resources halfway through the list.
+  for (const width of WIDTHS) {
+    test(`no page scrolls sideways or overlaps the sidebar at ${width}px`, async ({ page, context }) => {
+      // A fresh page per route: reusing one page across many navigations
+      // in an emulated mobile context exhausts the renderer after ~6
+      // navigations (net::ERR_INSUFFICIENT_RESOURCES) on small VMs.
+      // The first route reuses the fixture page; the rest get new ones.
+      let current = page
+      for (const route of PAGES) {
+        await current.setViewportSize({ width, height: 900 })
+        await current.goto(route, { waitUntil: 'domcontentloaded' })
+        await current.waitForTimeout(600)
+        await assertNoHorizontalOverflow(current)
+        await assertNoSidebarOverlap(current)
+        if (route !== PAGES[PAGES.length - 1]) {
+          await current.close()
+          current = await context.newPage()
+        }
+      }
+    })
+  }
+
+  for (const width of WIDTHS) {
+    test(`navigating to /prompts never puts content under the sidebar at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
+      await page.waitForTimeout(800)
+      if (width < 768) {
+        await page.getByRole('button', { name: 'Open sidebar' }).click()
+        await page.waitForTimeout(400)
+      }
+      await page.locator('aside a[href="/prompts"]').first().click()
+      // Mid-transition frame: the entering page must already be in its
+      // final column, never shifted under the sidebar.
+      await page.waitForTimeout(80)
+      await assertNoSidebarOverlap(page)
+      await page.waitForTimeout(500)
+      await expect(page.getByRole('heading', { level: 1, name: 'Prompt Registry' })).toBeVisible()
+      await assertNoHorizontalOverflow(page)
+      await assertNoSidebarOverlap(page)
+    })
+  }
+
+  test('opening and closing the New Prompt modal leaves the page intact', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.goto('/prompts', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByRole('heading', { level: 1, name: 'Prompt Registry' })).toBeVisible()
+    await page.getByRole('button', { name: 'New Prompt' }).first().click()
+    await expect(page.getByRole('dialog', { name: 'Create Prompt' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(400)
+    const heading = page.getByRole('heading', { level: 1, name: 'Prompt Registry' })
+    await expect(heading).toBeVisible()
+    const opacity = await heading.evaluate((el) => getComputedStyle(el).opacity)
+    expect(Number(opacity), 'page stuck at opacity 0 after modal close').toBeGreaterThan(0.9)
+    await assertNoHorizontalOverflow(page)
+    await assertNoSidebarOverlap(page)
+  })
+
+  test('collapsing the sidebar keeps the content column aligned', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.goto('/prompts', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByRole('heading', { level: 1, name: 'Prompt Registry' })).toBeVisible()
+    const before = await page.evaluate(() => {
+      const h1 = document.querySelector('main h1')!
+      const main = document.querySelector('main')!
+      return { h1x: h1.getBoundingClientRect().x, ml: getComputedStyle(main).marginLeft }
+    })
+    await page.getByRole('button', { name: 'Collapse sidebar' }).click()
+    await page.waitForTimeout(500)
+    const after = await page.evaluate(() => {
+      const h1 = document.querySelector('main h1')!
+      const main = document.querySelector('main')!
+      return { h1x: h1.getBoundingClientRect().x, ml: getComputedStyle(main).marginLeft }
+    })
+    // Collapsed sidebar is 64px: margin and heading move together.
+    expect(after.ml).toBe('64px')
+    expect(after.h1x).toBeLessThan(before.h1x)
+    await assertNoHorizontalOverflow(page)
+    await assertNoSidebarOverlap(page)
+    // And back.
+    await page.getByRole('button', { name: 'Expand sidebar' }).click()
+    await page.waitForTimeout(500)
+    const expanded = await page.evaluate(() => getComputedStyle(document.querySelector('main')!).marginLeft)
+    expect(expanded).toBe('240px')
+  })
+})

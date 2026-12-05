@@ -297,7 +297,9 @@ export default function Sidebar() {
           'transition-[width,transform] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]',
           'md:translate-x-0',
           mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full',
-          collapsed ? 'w-60 md:w-16' : 'w-60',
+          // Width comes from --sidebar-width on the layout root, the
+          // same variable the main margin reads. Never hardcode it here.
+          'w-[var(--sidebar-width)]',
         )}
       >
         {/* Logo - links home (dashboard for signed-in users, guest
@@ -455,6 +457,7 @@ export default function Sidebar() {
 
           <button
             onClick={toggleSidebar}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             className="hidden md:flex w-full items-center justify-center gap-2 px-3 py-2 rounded-xl text-surface-500 hover:text-surface-300 hover:bg-surface-800/50 transition-all duration-200 text-[13px] active:scale-[0.97]"
           >
             {collapsed ? <ChevronRightIcon size={16} /> : <><ChevronLeftIcon size={16} /> Collapse</>}
