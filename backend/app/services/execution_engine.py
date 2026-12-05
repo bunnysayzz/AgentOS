@@ -227,6 +227,7 @@ async def run_agent_execution(db: FirestoreDB, execution_id: str) -> None:
             _user_text_from_input(execution.get("input_data")),
             session_id=execution.get("session_id"),
             execution_id=execution_id,
+            user_id=execution.get("user_id"),
             existing_run=existing_run,
         )
         usage = result.get("usage") or {}

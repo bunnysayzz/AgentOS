@@ -329,9 +329,15 @@ async def clone_agent(db: FirestoreDB, source: dict, target_workspace_id: str) -
 
 
 async def create_execution(
-    db: FirestoreDB, agent_id: str, exec_in: AgentExecutionCreate | None = None
+    db: FirestoreDB, agent_id: str, exec_in: AgentExecutionCreate | None = None, user_id: str | None = None
 ) -> dict:
-    """Create a new execution for an agent."""
+    """Create a new execution for an agent.
+
+    ``user_id`` is who started it, when known: the engine passes it to
+    the runtime so the run's turns are stored as that user's memory.
+    Scheduler and webhook triggers leave it empty, and those runs store
+    no memory, same as before.
+    """
     agent = await get_agent_by_id(db, agent_id)
     if agent is None:
         raise AgentNotFoundError()
@@ -340,6 +346,7 @@ async def create_execution(
 
     execution = stamp({
         "agent_id": str(agent_id),
+        "user_id": str(user_id) if user_id else None,
         "session_id": session_id,
         "status": ExecutionStatus.PENDING.value,
         "input_data": exec_in.input_data if exec_in else None,
