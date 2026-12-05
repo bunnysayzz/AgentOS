@@ -62,6 +62,8 @@ async def create_run(
     mode: str = "sync",
     webhook_url: str | None = None,
     tool_versions: list[dict] | None = None,
+    parent_run_id: str | None = None,
+    team_id: str | None = None,
 ) -> dict:
     """Create a run row in pending status. The caller flips it to running."""
     import uuid
@@ -90,6 +92,16 @@ async def create_run(
         "started_at": None,
         "completed_at": None,
         "duration_ms": None,
+        # Supervisor teams (Phase 5): a sub-run links to its parent run,
+        # and a parent run lists its children with their own totals. The
+        # parent's own prompt/completion tokens stay supervisor-only;
+        # child spend lives in child_tokens / child_cost_usd so the two
+        # are never mixed up in the trace.
+        "parent_run_id": str(parent_run_id) if parent_run_id else None,
+        "team_id": str(team_id) if team_id else None,
+        "child_run_ids": [],
+        "child_tokens": 0,
+        "child_cost_usd": 0.0,
         "cancel_requested": False,
         "pause_requested": False,
         # Approval pause (Phase 3 guardrails): the tool call waiting
@@ -266,6 +278,9 @@ async def list_runs(
     since_iso: str | None = None,
     page: int = 1,
     page_size: int = 50,
+    team_id: str | None = None,
+    parent_run_id: str | None = None,
+    parent_only: bool = False,
 ) -> tuple[list[dict], int]:
     """List runs with optional filters, newest first."""
     if agent_id:
@@ -274,6 +289,12 @@ async def list_runs(
         rows = db.query(RUNS, "workspace_id", str(workspace_id))
     else:
         rows = db.query(RUNS)
+    if team_id:
+        rows = [r for r in rows if str(r.get("team_id") or "") == str(team_id)]
+    if parent_run_id:
+        rows = [r for r in rows if str(r.get("parent_run_id") or "") == str(parent_run_id)]
+    if parent_only:
+        rows = [r for r in rows if not r.get("parent_run_id")]
     if session_id:
         rows = [r for r in rows if str(r.get("session_id") or "") == str(session_id)]
     if status:
@@ -286,8 +307,13 @@ async def list_runs(
     return rows[start : start + page_size], total
 
 
-def public_run(run: dict, steps: list[dict] | None = None) -> dict:
-    """The trace shape the API returns: run + every step in order."""
+def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict] | None = None) -> dict:
+    """The trace shape the API returns: run + every step in order.
+
+    ``child_runs`` is a list of already-public child runs (supervisor
+    sub-runs); pass it when the caller has expanded the children, so a
+    parent trace shows each sub-run with its own tokens and cost.
+    """
     return {
         "run_id": str(run["id"]),
         "agent_id": str(run.get("agent_id") or ""),
@@ -297,6 +323,12 @@ def public_run(run: dict, steps: list[dict] | None = None) -> dict:
         "session_id": run.get("session_id"),
         "user_id": run.get("user_id"),
         "execution_id": run.get("execution_id"),
+        "parent_run_id": run.get("parent_run_id"),
+        "team_id": run.get("team_id"),
+        "child_run_ids": list(run.get("child_run_ids") or []),
+        "child_runs": child_runs if child_runs is not None else [],
+        "child_tokens": run.get("child_tokens") or 0,
+        "child_cost_usd": run.get("child_cost_usd") or 0.0,
         "status": run.get("status"),
         "mode": run.get("mode"),
         "input": run.get("input"),
