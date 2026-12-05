@@ -764,6 +764,12 @@ async def run_agent_stream(
         run["started_at"] = run.get("started_at") or now_iso()
         run_store.save_run(db, run)
 
+        # A standalone run has no execution id: the run id is the ledger
+        # key, so the trace, telemetry and budget all join this run's
+        # model calls to the run instead of recording them with
+        # execution_id None, where no trace could ever find them.
+        execution_id = execution_id or str(run["id"])
+
         yield {
             "type": "run_started",
             "run_id": str(run["id"]),
