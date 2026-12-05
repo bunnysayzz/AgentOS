@@ -123,6 +123,25 @@ class FirestoreDB:
         payload["updated_at"] = now_iso()
         self.client.collection(coll).document(doc_id).set(payload)
 
+    def set_if_absent(self, coll: str, doc_id: str, data: dict) -> bool:
+        """Create a document only when no document with that id exists.
+
+        Atomic on Firestore (``create`` fails when the doc exists), so
+        two schedulers racing to claim the same firing get exactly one
+        winner. Returns True when this call created the doc.
+        """
+        payload = dict(data)
+        if not payload.get("created_at"):
+            payload["created_at"] = now_iso()
+        payload["updated_at"] = now_iso()
+        try:
+            self.client.collection(coll).document(doc_id).create(payload)
+        except Exception as exc:  # noqa: BLE001 - only AlreadyExists means "lost the race"
+            if exc.__class__.__name__ in ("AlreadyExists", "Conflict") or "already exists" in str(exc).lower():
+                return False
+            raise
+        return True
+
     def add(self, coll: str, data: dict) -> str:
         """Insert a document, auto-generating an id; returns the id.
 
@@ -429,6 +448,28 @@ class SQLiteDB:
             )
             self._conn.commit()
 
+    def set_if_absent(self, coll: str, doc_id: str, data: dict) -> bool:
+        """Create a document only when no document with that id exists.
+
+        One INSERT ... ON CONFLICT DO NOTHING under the connection lock,
+        so two schedulers racing to claim the same firing get exactly
+        one winner. Returns True when this call created the doc.
+        """
+        payload = dict(data)
+        if not payload.get("created_at"):
+            payload["created_at"] = now_iso()
+        payload["updated_at"] = now_iso()
+        raw = json.dumps(payload, default=str)
+        with self._lock:
+            self._ensure_table(coll)
+            cur = self._conn.execute(
+                f"INSERT INTO {self._table(coll)} (id, doc) VALUES (?, ?) "
+                "ON CONFLICT(id) DO NOTHING",
+                (str(doc_id), raw),
+            )
+            self._conn.commit()
+            return cur.rowcount == 1
+
     def add(self, coll: str, data: dict) -> str:
         """Insert a document, auto-generating an id; returns the id."""
         stamp(data)
@@ -688,6 +729,29 @@ class SQLAlchemyDB:
                 )
             session.commit()
 
+    def set_if_absent(self, coll: str, doc_id: str, data: dict) -> bool:
+        """Create a document only when no document with that id exists.
+
+        A blind INSERT under the lock; a unique-key clash means another
+        scheduler already claimed this firing. Returns True when this
+        call created the doc.
+        """
+        from sqlalchemy.exc import IntegrityError
+
+        payload = dict(data)
+        if not payload.get("created_at"):
+            payload["created_at"] = now_iso()
+        payload["updated_at"] = now_iso()
+        table = self._table(coll)
+        with self._lock, self._session() as session:
+            try:
+                session.execute(table.insert().values(id=str(doc_id), doc=payload))
+                session.commit()
+            except IntegrityError:
+                session.rollback()
+                return False
+            return True
+
     def add(self, coll: str, data: dict) -> str:
         """Insert a document, auto-generating an id; returns the id."""
         stamp(data)
@@ -871,6 +935,27 @@ class MongoDB:
         payload["id"] = str(doc_id)
         payload["_id"] = str(doc_id)
         self._coll(coll).replace_one({"_id": str(doc_id)}, payload, upsert=True)
+
+    def set_if_absent(self, coll: str, doc_id: str, data: dict) -> bool:
+        """Create a document only when no document with that id exists.
+
+        ``insert_one`` on the ``_id`` unique index: a duplicate-key
+        error means another scheduler already claimed this firing.
+        Returns True when this call created the doc.
+        """
+        from pymongo.errors import DuplicateKeyError
+
+        payload = dict(data)
+        if not payload.get("created_at"):
+            payload["created_at"] = now_iso()
+        payload["updated_at"] = now_iso()
+        payload["id"] = str(doc_id)
+        payload["_id"] = str(doc_id)
+        try:
+            self._coll(coll).insert_one(payload)
+        except DuplicateKeyError:
+            return False
+        return True
 
     def add(self, coll: str, data: dict) -> str:
         """Insert a document, auto-generating an id; returns the id."""
