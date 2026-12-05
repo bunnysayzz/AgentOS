@@ -69,6 +69,9 @@ def test_mcp_initialize_lists_tools_and_calls_one(mcp_client):
         assert resp.status_code == 200
         assert "AgentOS MCP Server" in resp.text
         assert "Settings" in resp.text and "API Keys" in resp.text
+        # The config snippet points at this deployment, not a hardcoded host.
+        assert "http://127.0.0.1:8000/mcp" in resp.text
+        assert "herokuapp.com" not in resp.text
 
         # A machine GET gets a 405 JSON-RPC error per the MCP spec.
         resp = client.get("/mcp", headers={"Accept": "application/json"})
@@ -122,6 +125,20 @@ def test_mcp_initialize_lists_tools_and_calls_one(mcp_client):
         result = _sse_payloads(resp)[0]["result"]
         assert result["isError"] is False
         assert result["structuredContent"] == {"result": []}
+
+
+def test_mcp_landing_page_uses_forwarded_proto(mcp_client):
+    """Behind a proxy the landing page shows the public https URL, not
+    the plain-http URL the app itself sees."""
+    with mcp_client as client:
+        resp = client.get("/mcp", headers={
+            "Accept": "text/html",
+            "X-Forwarded-Proto": "https",
+        })
+        assert resp.status_code == 200
+        assert "https://127.0.0.1:8000/mcp" in resp.text
+        assert "http://127.0.0.1:8000/mcp" not in resp.text
+        assert "herokuapp.com" not in resp.text
 
 
 def test_mcp_tools_rest_lists_live_server_tools(mcp_client):

@@ -18,7 +18,7 @@ interface TabBarProps<T extends string> {
 
 /**
  * The app's single tab treatment, used by every tabbed surface
- * (Settings, Telemetry, Agents, Tools, Workflows, MCP Gateway, API key
+ * (Settings, Telemetry, Agents, Tools, Workflows, MCP, API key
  * guide). Pattern copied from the shadcn/ui animated Tabs family
  * (Radix Tabs semantics + a Motion shared-layout pill, as in Arc UI's
  * Tabs and Ballmac UI's Animated Tabs): one shared pill glides between
