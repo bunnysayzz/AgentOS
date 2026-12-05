@@ -147,16 +147,25 @@ class FetchModelsRequest(BaseModel):
 # ─── MCP Server Marketplace ─────────────────────────
 
 class MCPMarketplaceItem(BaseModel):
-    """A curated MCP server listing for one-click discovery."""
+    """A curated MCP server listing for one-click discovery.
+
+    Remote servers carry a url + transport + auth_type instead of a
+    command; stdio servers carry command + args. tools is the tool
+    list the server exposes, verified against the upstream README.
+    """
 
     id: str
     name: str
     description: str
-    command: str
-    args: list[str]
-    env_vars: list[str]
+    command: str = ""
+    args: list[str] = []
+    env_vars: list[str] = []
     homepage: str
     category: str
+    url: str | None = None
+    transport: str = "stdio"
+    auth_type: str = "none"
+    tools: list[str] = []
 
 
 # ─── Custom MCP Servers (user-added) ──────────────────
