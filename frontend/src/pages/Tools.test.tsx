@@ -1,0 +1,79 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import Tools from './Tools'
+import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { useAuthStore } from '@/stores/authStore'
+
+vi.mock('@/services/api', () => ({
+  default: { get: vi.fn(), post: vi.fn(), delete: vi.fn(), patch: vi.fn() },
+}))
+
+import api from '@/services/api'
+
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+const registeredTools = [
+  { id: 'tool-1', name: 'Calculator', slug: 'calculator', description: 'Do math', tool_type: 'builtin', source: 'builtin', is_active: true, created_at: '2026-12-06T00:00:00Z' },
+]
+
+const mcpTools = [
+  { id: 'mcp:server-1:search', slug: 'search', name: 'Fake Search: search', description: 'Search the web', tool_type: 'mcp', server_id: 'server-1', server_name: 'Fake Search', schema_definition: { type: 'object', properties: { q: { type: 'string' } } } },
+  { id: 'mcp:server-1:fetch', slug: 'fetch', name: 'Fake Search: fetch', description: 'Fetch a URL', tool_type: 'mcp', server_id: 'server-1', server_name: 'Fake Search', schema_definition: { type: 'object', properties: {} } },
+]
+
+function renderTools() {
+  return render(
+    <MemoryRouter initialEntries={['/tools']}>
+      <QueryClientProvider client={queryClient}>
+        <Tools />
+      </QueryClientProvider>
+    </MemoryRouter>,
+  )
+}
+
+describe('Tools - MCP section', () => {
+  beforeEach(() => {
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1', selectedWorkspaceName: 'Core' })
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never })
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1/tools') return Promise.resolve({ data: registeredTools })
+      if (url === '/workspaces/ws1/mcp-tools') return Promise.resolve({ data: mcpTools })
+      if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
+      return Promise.resolve({ data: [] })
+    })
+  })
+
+  it('lists MCP tools in their own section, next to registered tools', async () => {
+    renderTools()
+    expect(await screen.findByText('Calculator')).toBeInTheDocument()
+    expect(screen.getByText('MCP tools (2)')).toBeInTheDocument()
+    expect(screen.getByText('Fake Search: search')).toBeInTheDocument()
+    expect(screen.getByText(/search · mcp · Fake Search/)).toBeInTheDocument()
+    expect(screen.getByText('3 tools')).toBeInTheDocument()
+  })
+
+  it('clicking an MCP tool opens its detail with a Test run box and no Edit button', async () => {
+    const user = userEvent.setup()
+    renderTools()
+    await user.click(await screen.findByText('Fake Search: search'))
+    expect(await screen.findByText('Test run')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Run test' })).toBeInTheDocument()
+    expect(screen.getByText('MCP server: Fake Search')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
+  })
+
+  it('search filters the MCP section too', async () => {
+    const user = userEvent.setup()
+    renderTools()
+    await screen.findByText('Fake Search: search')
+    await user.type(screen.getByPlaceholderText('Search tools...'), 'fetch')
+    expect(screen.queryByText('Fake Search: search')).not.toBeInTheDocument()
+    expect(screen.getByText('Fake Search: fetch')).toBeInTheDocument()
+    expect(screen.queryByText('Calculator')).not.toBeInTheDocument()
+  })
+})

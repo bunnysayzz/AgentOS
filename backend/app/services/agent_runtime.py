@@ -92,7 +92,10 @@ async def load_agent_tools(db: FirestoreDB, agent: dict) -> list[dict]:
 
     Enabled custom MCP servers in the workspace add their tools too:
     a server an admin enabled is available to every agent in that
-    workspace, with schemas from the stored tools/list result.
+    workspace, with schemas from the stored tools/list result. That is
+    the default, but an agent that binds specific ``mcp:`` tool ids
+    gets only those: a binding is a choice, not a hint, so a second
+    enabled server's tools do not leak into the run.
 
     One dead MCP server never fails the run: its tools are skipped
     with a warning, and the rest still resolve (T-10). The only
@@ -106,9 +109,16 @@ async def load_agent_tools(db: FirestoreDB, agent: dict) -> list[dict]:
         tool = await tool_service.get_tool_by_id(db, tool_id)
         if tool and tool.get("is_active") and not tool.get("deleted_at"):
             tools.append(tool)
+    bound_mcp_ids = {
+        str(tool_id)
+        for tool_id in agent.get("tool_ids") or []
+        if str(tool_id).startswith("mcp:")
+    }
     mcp_tools, unavailable = await custom_mcp_service.list_enabled_mcp_tools(
         db, agent.get("workspace_id")
     )
+    if bound_mcp_ids:
+        mcp_tools = [t for t in mcp_tools if str(t.get("id")) in bound_mcp_ids]
     tools.extend(mcp_tools)
     if unavailable:
         bound_dead = []

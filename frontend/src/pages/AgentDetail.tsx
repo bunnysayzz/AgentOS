@@ -95,9 +95,20 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   const agentRuns: PublicRun[] = Array.isArray(agentRunsData?.runs) ? agentRunsData.runs : []
 
   // ── Available tools for binding ──
+  // Registered tools plus the workspace's MCP tools: enabled MCP
+  // servers expose their tools here too, so a user can bind one
+  // specific MCP tool to an agent instead of getting every enabled
+  // server's tools by default. An mcp: id already in tool_ids matches
+  // a row in this merged list, so assigned MCP tools show up and can
+  // be unassigned.
   const { data: availableTools } = useQuery({
     queryKey: ['tools', wsId],
     queryFn: () => api.get(`/workspaces/${wsId}/tools`).then((r) => r.data),
+    enabled: !!wsId,
+  })
+  const { data: availableMcpTools } = useQuery({
+    queryKey: ['mcp-tools', wsId],
+    queryFn: () => api.get(`/workspaces/${wsId}/mcp-tools`).then((r) => r.data),
     enabled: !!wsId,
   })
 
@@ -171,7 +182,10 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
 
   const list: Agent[] = Array.isArray(agents) ? agents : []
   const execList: AgentExecution[] = Array.isArray(executions) ? executions : []
-  const toolsList: Tool[] = Array.isArray(availableTools) ? availableTools : []
+  const toolsList: Tool[] = [
+    ...(Array.isArray(availableTools) ? availableTools : []),
+    ...(Array.isArray(availableMcpTools) ? availableMcpTools : []),
+  ]
   const secretsList: SecretSummary[] = Array.isArray(availableSecrets) ? availableSecrets : []
 
 
