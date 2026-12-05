@@ -85,21 +85,19 @@ jobs:
           TEST_MONGODB_URI: ${{ matrix.mongodb_uri }}
           TEST_MONGODB_DATABASE: agentos
         run: pytest tests_integration/ -q 2>&1 | tee pytest-db.log; test ${PIPESTATUS[0]} -eq 0
-      - name: Post failure output to the PR
+      - name: Surface failure as check annotations
         # Temporary debug aid while the new job is bedded in: the pytest
-        # tail lands on the PR so the failure is readable without pulling
-        # job logs. Remove once the job is green.
-        if: failure() && github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # tail lands on the check run as annotations, readable via the
+        # Checks API without pulling job logs. Remove once green.
+        if: failure()
         run: |
-          {
-            echo "db-integration (${{ matrix.backend }}) failed. pytest tail:"
-            echo '```'
-            sed 's/agentos-test/[redacted]/g' pytest-db.log | tail -80
-            echo '```'
-          } > /tmp/db-failure.md
-          gh pr comment ${{ github.event.pull_request.number }} --body-file /tmp/db-failure.md
+          python3 - <<'PY'
+          tail = open('pytest-db.log', errors='replace').read().splitlines()
+          tail = [l.replace('agentos-test', '[redacted]') for l in tail]
+          msg = '\n'.join(tail[-40:])
+          msg = msg.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print(f"::error::{msg}")
+          PY
 
   frontend:
     name: Frontend unit tests
