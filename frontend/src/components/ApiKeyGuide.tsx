@@ -92,7 +92,7 @@ function Snippet({ title, hint, text }: { title: string; hint?: string; text: st
         <CopyButton text={text} label={title} />
       </div>
       {hint && <p className="text-xs text-surface-500 mb-2">{hint}</p>}
-      <pre className="bg-surface-950 rounded-xl p-4 border border-surface-700/50 text-xs font-mono text-surface-300 overflow-x-auto whitespace-pre">
+      <pre className="bg-surface-950 rounded-xl p-4 border border-surface-700/50 text-xs font-mono text-surface-300 whitespace-pre-wrap break-all">
         {text}
       </pre>
     </div>

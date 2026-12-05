@@ -1,5 +1,5 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { cn } from '@/utils/cn'
 import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, FileTextIcon, GitBranchIcon, GlobeIcon, KeyIcon, LogInIcon, LogoIcon, LogOutIcon, PlusIcon, ServerIcon, SettingsIcon, TrendingUpIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
 import type { IconProps } from '@/components/Icons'
@@ -8,7 +8,6 @@ import { useUIStore } from '@/stores/uiStore'
 import { isLocalMode } from '@/utils/localMode'
 import { firebaseAuth, firebaseSignOut } from '@/services/firebase'
 import { CommandPaletteTrigger } from '@/components/CommandPalette'
-import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
@@ -17,6 +16,26 @@ import { fetchSetupStatus } from '@/services/demo'
 import { instanceName } from '@/utils/setupFlags'
 
 // ─── Navigation, grouped like industry tools (Overview / Build / …) ──
+
+// Small media-query hook (no shared one exists yet): the sidebar is
+// off-canvas below md, so this tells us when it is actually on screen.
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia(query).matches,
+  )
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const mql = window.matchMedia(query)
+    const onChange = () => setMatches(mql.matches)
+    mql.addEventListener('change', onChange)
+    return () => mql.removeEventListener('change', onChange)
+  }, [query])
+  return matches
+}
+
 const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon: React.FC<IconProps> }[] }[] = [
   {
     label: 'Overview',
@@ -252,6 +271,13 @@ export default function Sidebar() {
     return () => { document.body.style.overflow = '' }
   }, [mobileSidebarOpen])
 
+  // Below md the closed sidebar is translated off-canvas but stays in
+  // the accessibility tree, so screen readers see every nav link twice
+  // (once in the sidebar, once in the visible page). Hide it from the
+  // tree while it is off screen; on md and up it is always visible.
+  const isMobile = useMediaQuery('(max-width: 767px)')
+  const sidebarHidden = isMobile && !mobileSidebarOpen
+
   return (
     <>
       {mobileSidebarOpen && (
@@ -262,6 +288,8 @@ export default function Sidebar() {
       )}
 
       <aside
+        aria-hidden={sidebarHidden || undefined}
+        inert={sidebarHidden || undefined}
         className={cn(
           'fixed left-0 top-0 h-full z-40 flex flex-col',
           'app-sidebar border-r border-surface-700/30',

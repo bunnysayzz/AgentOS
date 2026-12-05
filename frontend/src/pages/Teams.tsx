@@ -181,7 +181,7 @@ function TeamsContent({ wsId }: { wsId: string }) {
         <EmptyState
           icon={<BotIcon size={24} />}
           title="No teams yet"
-          description="Create a team: pick a supervisor agent and the member agents it can delegate to."
+          description="Create a team: pick a supervisor agent and the member agents it can delegate to. Runs and schedules live on each team, and appear here once a team exists."
           action={<button onClick={() => setShowCreate(true)} className="btn-primary">New team</button>}
         />
       ) : (

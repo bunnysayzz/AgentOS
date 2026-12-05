@@ -179,6 +179,7 @@ export default function Dashboard() {
       return {
         workspaces,
         workspaceCount: d.workspace_count ?? 0,
+        demoWorkspace: d.demo_workspace ?? null,
         modelCount: d.model_count ?? 0,
         callCount: d.call_count ?? 0,
         totalTokens: d.total_tokens ?? 0,
@@ -251,6 +252,12 @@ export default function Dashboard() {
   const wsStats = stats.ws
   const wsId = selectedWorkspaceId || stats.firstWs || ''
   const isLoading = globalStatsQuery.isLoading
+  // The card and the greeting count every workspace the switcher
+  // lists: the user's own plus the public demo workspace. The
+  // onboarding logic below keeps using workspaceCount (memberships
+  // only): a user who only has the demo workspace has still not
+  // created one of their own.
+  const workspaceTotal = stats.workspaceCount + (stats.demoWorkspace ? 1 : 0)
 
   // ─── Onboarding state ─────────────────────────────────────────────
   const isNewUser = isAuthenticated && !isLoading && stats.workspaceCount === 0
@@ -308,7 +315,7 @@ export default function Dashboard() {
   const resourceCards = [
     {
       label: 'Workspaces', desc: 'Where your work lives', icon: UsersIcon,
-      color: 'from-primary-500 to-primary-600', value: stats.workspaceCount,
+      color: 'from-primary-500 to-primary-600', value: workspaceTotal,
       path: '/workspaces', show: true,
     },
     {
@@ -395,8 +402,8 @@ export default function Dashboard() {
                   Welcome back{firstName ? `, ${firstName}` : ''}
                 </h1>
                 <p className="text-surface-400 mt-1 text-sm">
-                  {stats.workspaceCount > 0
-                    ? `You have ${stats.workspaceCount} workspace${stats.workspaceCount !== 1 ? 's' : ''} and ${stats.configuredProviders} provider${stats.configuredProviders !== 1 ? 's' : ''} ready. Pick up where you left off.`
+                  {workspaceTotal > 0
+                    ? `You have ${workspaceTotal} workspace${workspaceTotal !== 1 ? 's' : ''} and ${stats.configuredProviders} provider${stats.configuredProviders !== 1 ? 's' : ''} ready. Pick up where you left off.`
                     : 'Let\'s set up your studio - it takes about a minute.'}
                 </p>
               </div>

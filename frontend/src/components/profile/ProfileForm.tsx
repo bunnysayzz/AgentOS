@@ -122,10 +122,14 @@ export default function ProfileForm({
           <span className={isVerified ? 'text-emerald-400' : 'text-amber-400'}>
             {isVerified ? '✅ Verified' : '⚠️ Not verified'}
           </span>
-          <span className="text-surface-600">|</span>
-          <span className="text-surface-500">
-            Joined {display?.created_at ? new Date(display.created_at).toLocaleDateString() : '-'}
-          </span>
+          {display?.created_at && (
+            <>
+              <span className="text-surface-600">|</span>
+              <span className="text-surface-500">
+                Joined {new Date(display.created_at).toLocaleDateString()}
+              </span>
+            </>
+          )}
           {display?.last_login_at && (
             <>
               <span className="text-surface-600">|</span>
