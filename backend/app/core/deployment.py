@@ -73,6 +73,15 @@ SETTING_KEYS = (
     "demo_budget_daily_usd",
     "guest_chat_per_minute",
     "guest_chat_per_hour",
+    "password_min_length",
+    "session_timeout_hours",
+    "allow_user_provider_keys",
+    "artifact_max_size_mb",
+    "telemetry_retention_days",
+    "audit_retention_days",
+    "instance_name",
+    "instance_tagline",
+    "demo_reset_enabled",
 )
 
 # Env var (on Settings) for each key. None means "no env var for this key".
@@ -87,6 +96,16 @@ ENV_FOR_KEY = {
     "demo_budget_daily_usd": "AGENTOS_DEMO_BUDGET_DAILY_USD",
     "guest_chat_per_minute": "AGENTOS_GUEST_CHAT_PER_MINUTE",
     "guest_chat_per_hour": "AGENTOS_GUEST_CHAT_PER_HOUR",
+    # New keys have no env var: saved/file/default only.
+    "password_min_length": None,
+    "session_timeout_hours": None,
+    "allow_user_provider_keys": None,
+    "artifact_max_size_mb": None,
+    "telemetry_retention_days": None,
+    "audit_retention_days": None,
+    "instance_name": None,
+    "instance_tagline": None,
+    "demo_reset_enabled": None,
 }
 
 # Sane per-mode defaults. The public demo (shared/demo) keeps guest
@@ -108,6 +127,15 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "demo_budget_daily_usd": 5.0,
         "guest_chat_per_minute": 5,
         "guest_chat_per_hour": 20,
+        "password_min_length": 8,
+        "session_timeout_hours": 24,
+        "allow_user_provider_keys": False,
+        "artifact_max_size_mb": 10,
+        "telemetry_retention_days": 90,
+        "audit_retention_days": 90,
+        "instance_name": "AgentOS Studio",
+        "instance_tagline": "",
+        "demo_reset_enabled": True,
     },
     "local": {
         "guest_enabled": False,
@@ -120,6 +148,15 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "demo_budget_daily_usd": 5.0,
         "guest_chat_per_minute": 5,
         "guest_chat_per_hour": 20,
+        "password_min_length": 8,
+        "session_timeout_hours": 24,
+        "allow_user_provider_keys": False,
+        "artifact_max_size_mb": 10,
+        "telemetry_retention_days": 90,
+        "audit_retention_days": 90,
+        "instance_name": "AgentOS Studio",
+        "instance_tagline": "",
+        "demo_reset_enabled": True,
     },
     "demo": {
         "guest_enabled": True,
@@ -132,6 +169,15 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "demo_budget_daily_usd": 5.0,
         "guest_chat_per_minute": 5,
         "guest_chat_per_hour": 20,
+        "password_min_length": 8,
+        "session_timeout_hours": 24,
+        "allow_user_provider_keys": False,
+        "artifact_max_size_mb": 10,
+        "telemetry_retention_days": 90,
+        "audit_retention_days": 90,
+        "instance_name": "AgentOS Studio",
+        "instance_tagline": "",
+        "demo_reset_enabled": True,
     },
     "server": {
         "guest_enabled": False,
@@ -144,6 +190,15 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "demo_budget_daily_usd": 5.0,
         "guest_chat_per_minute": 5,
         "guest_chat_per_hour": 20,
+        "password_min_length": 8,
+        "session_timeout_hours": 24,
+        "allow_user_provider_keys": False,
+        "artifact_max_size_mb": 10,
+        "telemetry_retention_days": 90,
+        "audit_retention_days": 90,
+        "instance_name": "AgentOS Studio",
+        "instance_tagline": "",
+        "demo_reset_enabled": True,
     },
 }
 
@@ -363,6 +418,30 @@ def is_registration_open(db=None) -> bool:
 def is_gallery_public(db=None) -> bool:
     """Whether the gallery lists without a login."""
     return bool(effective_values(db).get("gallery_public", True))
+
+
+def is_demo_reset_enabled(db=None) -> bool:
+    """Whether the hourly demo reset loop may run.
+
+    Both flags must be on: demo mode itself, and the operator's reset
+    switch (default True). A manual superuser POST /demo/reset is
+    unaffected by this flag.
+    """
+    values = effective_values(db)
+    return bool(values.get("demo_enabled", False)) and bool(values.get("demo_reset_enabled", True))
+
+
+def user_may_write_provider_keys(db, user) -> bool:
+    """Whether this user may overwrite instance provider keys.
+
+    Superusers always may. Anyone else only when the operator turned on
+    allow_user_provider_keys (default False). Workspace provider
+    overrides are a separate path and are not gated here.
+    """
+    is_super = user.get("is_superuser") if isinstance(user, dict) else bool(getattr(user, "is_superuser", False))
+    if is_super:
+        return True
+    return bool(effective_values(db).get("allow_user_provider_keys", False))
 
 
 def save_stored_settings(db, updates: dict[str, Any]) -> dict[str, Any]:

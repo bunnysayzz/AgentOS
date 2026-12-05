@@ -160,7 +160,7 @@ async def _demo_reset_loop() -> None:
         try:
             await asyncio.sleep(3600)
             db = make_db()
-            if deployment.is_demo_enabled(db):
+            if deployment.is_demo_reset_enabled(db):
                 await demo_service.reset_demo_workspace(db)
                 print("🔄 Demo workspace reset to seed state (hourly)")
         except asyncio.CancelledError:
