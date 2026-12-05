@@ -37,9 +37,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-# Collections known to exist in AgentOS. The list is a default only:
-# --collections overrides it, --list-collections shows what the source
-# actually holds (for backends that can enumerate collections).
+# Collections known to exist in AgentOS. This list is only a fallback
+# for source backends that cannot enumerate their own collections: the
+# copy set now defaults to what the source actually holds (see
+# resolve_collections). --collections overrides it, --list-collections
+# shows what the source holds (for backends that can enumerate).
 COLLECTIONS = [
     "users",
     "workspaces",
@@ -113,13 +115,31 @@ def list_collections(db) -> list[str]:
             rows = db._conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'"
             ).fetchall()
-            return sorted(r[0] for r in rows)
+            # sqlite_sequence is SQLite bookkeeping, not a collection.
+            return sorted(r[0] for r in rows if not str(r[0]).startswith("sqlite_"))
         except Exception:
             pass
     return []
 
 
-def main() -> int:
+def resolve_collections(source, override: list[str] | None) -> list[str]:
+    """Collections to copy, in priority order.
+
+    An explicit --collections override wins. Otherwise copy everything
+    the source backend actually holds, so collections added since the
+    hardcoded list was written (agent_runs, llm_calls, run_schedules
+    and the rest) are never silently left behind. The hardcoded list
+    is only a fallback for a source that cannot enumerate at all.
+    """
+    if override:
+        return list(override)
+    found = list_collections(source)
+    if found:
+        return found
+    return list(COLLECTIONS)
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Copy AgentOS data between storage backends.")
     parser.add_argument("--source", required=True, help="Source backend")
     parser.add_argument("--target", required=True, help="Target backend")
@@ -130,11 +150,11 @@ def main() -> int:
     parser.add_argument("--source-path", default=None, help="Source SQLite file")
     parser.add_argument("--target-path", default=None, help="Target SQLite file")
     parser.add_argument("--database", default="agentos", help="MongoDB database name")
-    parser.add_argument("--collections", nargs="+", default=None, help="Collections to copy (default: known list)")
+    parser.add_argument("--collections", nargs="+", default=None, help="Collections to copy (default: everything the source holds)")
     parser.add_argument("--list-collections", action="store_true", help="List source collections and exit")
     parser.add_argument("--dry-run", action="store_true", help="Show counts, copy nothing")
     parser.add_argument("--yes", action="store_true", help="Skip the confirmation prompt")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     source = build_backend(args.source, args.source_url, args.source_uri, args.source_path, args.database)
     if args.list_collections:
@@ -144,7 +164,7 @@ def main() -> int:
             print(f"  {name} ({source.count(name)} docs)")
         return 0
 
-    collections = args.collections or COLLECTIONS
+    collections = resolve_collections(source, args.collections)
     counts = {name: source.count(name) for name in collections}
     total = sum(counts.values())
     print(f"Source ({args.source}) -> target ({args.target}), {total} docs in {len(collections)} collections:")
