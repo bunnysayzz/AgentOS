@@ -204,6 +204,29 @@ async def list_user_workspaces(
     return rows[start : start + page_size], total
 
 
+def pick_default_workspace(workspaces: list[dict]) -> dict | None:
+    """The stable default workspace: the oldest own non-demo one.
+
+    The list arrives sorted by updated_at DESC, so taking the first row
+    made the default flip whenever any workspace was touched - the
+    dashboard showed a different workspace's numbers from one load to
+    the next. The oldest own workspace (usually "Personal", created at
+    registration) never moves, so it is the default. A demo workspace is
+    never the default: the public demo carries is_demo, and a user-seeded
+    copy has no flag but is always named "Demo Workspace" by the seeder.
+    If every workspace is a demo, fall back to the oldest one rather
+    than nothing.
+    """
+    if not workspaces:
+        return None
+    own = [
+        w for w in workspaces
+        if not w.get("is_demo") and w.get("name") != "Demo Workspace"
+    ]
+    pool = own if own else list(workspaces)
+    return min(pool, key=lambda w: (w.get("created_at") or "", w.get("id") or ""))
+
+
 async def update_workspace(
     db: FirestoreDB, workspace: dict, workspace_in: WorkspaceUpdate
 ) -> dict:

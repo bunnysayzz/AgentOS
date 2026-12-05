@@ -84,7 +84,9 @@ async def get_demo_workspace(db: FirestoreDB) -> dict | None:
     return None
 
 
-async def seed_public_demo_workspace(db: FirestoreDB) -> dict:
+async def seed_public_demo_workspace(
+    db: FirestoreDB, force_new: bool = False
+) -> dict:
     """Create (or return) the public demo workspace guests read.
 
     Idempotent: an existing demo workspace is returned, never duplicated.
@@ -92,14 +94,18 @@ async def seed_public_demo_workspace(db: FirestoreDB) -> dict:
     when its slug was suffixed. Content is the same real seed as a
     signed-in user's demo workspace (4 agents, 3 published, 3 workflows,
     prompts, tools, memory, eval suite, A/B draft, budget, IaC artifact).
+
+    ``force_new`` always seeds a fresh workspace: the reset path uses it
+    so the replacement is complete before the old one is deleted.
     """
-    existing = await get_demo_workspace(db)
-    if existing is not None:
-        if not existing.get("is_demo"):
-            existing["is_demo"] = True
-            db.set("workspaces", existing["id"], dict(existing))
-        return existing
-    ws = await seed_demo_workspace(db, DEMO_OWNER)
+    if not force_new:
+        existing = await get_demo_workspace(db)
+        if existing is not None:
+            if not existing.get("is_demo"):
+                existing["is_demo"] = True
+                db.set("workspaces", existing["id"], dict(existing))
+            return existing
+    ws = await seed_demo_workspace(db, DEMO_OWNER, force_new=force_new)
     ws["is_demo"] = True
     db.set("workspaces", ws["id"], dict(ws))
     logger.info("Seeded public demo workspace %s", ws["id"])
@@ -160,19 +166,23 @@ async def demo_workspace_summary(db: FirestoreDB) -> dict | None:
 async def reset_demo_workspace(db: FirestoreDB) -> dict:
     """Delete the public demo workspace and re-seed it from scratch.
 
-    Removes the workspace doc, its membership rows and every doc the
-    seeder owns in that workspace (agents, workflows, prompts, tools,
+    Seed-first: the replacement workspace is fully seeded before the old
+    one is deleted, so a dashboard load during the reset sees a complete
+    demo workspace (old or new), never a half-deleted, half-seeded one
+    with wrong counts. The old workspace doc, its membership rows and
+    every doc the seeder owns in it (agents, workflows, prompts, tools,
     memory, artifacts, eval suites/runs/results, A/B tests/variants/
-    results), then re-seeds. Budget settings live on the workspace doc,
-    so they go with it. Public tools/prompts (workspace_id None) are
-    shared content and are left alone. The demo workspace is read-only
-    for guests and unlisted for everyone else, so in practice this only
-    repairs operator drift - but the hourly reset job calls it, so the
-    banner's "data resets hourly" is literally true.
+    results) are removed after the replacement exists. Budget settings
+    live on the workspace doc, so they go with it. Public tools/prompts
+    (workspace_id None) are shared content and are left alone. The demo
+    workspace is read-only for guests and unlisted for everyone else, so
+    in practice this only repairs operator drift - but the hourly reset
+    job calls it, so the banner's "data resets hourly" is literally true.
     """
-    ws = await get_demo_workspace(db)
-    if ws is not None:
-        ws_id = str(ws["id"])
+    old = await get_demo_workspace(db)
+    new = await seed_public_demo_workspace(db, force_new=True)
+    if old is not None and str(old["id"]) != str(new["id"]):
+        ws_id = str(old["id"])
         for coll in (
             "agents",
             "agent_executions",
@@ -200,7 +210,7 @@ async def reset_demo_workspace(db: FirestoreDB) -> dict:
             db.delete("workspace_members", str(row["id"]))
         db.delete("workspaces", ws_id)
         logger.info("Reset public demo workspace %s", ws_id)
-    return await seed_public_demo_workspace(db)
+    return new
 
 
 # ─── Demo orders ────────────────────────────────────────────────────
@@ -464,9 +474,16 @@ async def _find_existing(db: FirestoreDB, user: dict) -> dict | None:
     return None
 
 
-async def seed_demo_workspace(db: FirestoreDB, user: dict) -> dict:
-    """Create (or return) a populated demo workspace for ``user``."""
-    existing = await _find_existing(db, user)
+async def seed_demo_workspace(
+    db: FirestoreDB, user: dict, force_new: bool = False
+) -> dict:
+    """Create (or return) a populated demo workspace for ``user``.
+
+    ``force_new`` always creates a fresh workspace: the reset path uses
+    it to seed the replacement before deleting the old one, so readers
+    never see a half-deleted, half-seeded demo workspace.
+    """
+    existing = None if force_new else await _find_existing(db, user)
     if existing is not None:
         return existing
 
