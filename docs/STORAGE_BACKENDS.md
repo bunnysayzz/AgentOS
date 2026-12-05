@@ -106,6 +106,44 @@ Change the passwords in the compose file (or set `POSTGRES_PASSWORD`
 - `GET /health/db` - database health: same ping as `/ready`, always 200
   with the result and the backend name (never the connection string).
 
+## Proven against real servers
+
+The backends are not only unit-tested. The `db-integration` CI job
+runs `backend/tests_integration/test_db_integration.py` against real
+service containers on every push and PR: Postgres 16, MySQL 8.0 and
+MongoDB 7, one matrix leg per backend. Each leg proves two layers:
+
+1. **Adapter CRUD** on the real server: set/get roundtrip (including
+   explicit `None`, unicode, nested docs), add/query/count, bool vs int
+   filters, overwrite/delete, `query_since` / `query_top`, aggregates,
+   and provider-config rows.
+2. **App boot + HTTP CRUD**: the real uvicorn server starts in local
+   mode on that backend, `/ready` reports the backend as ready, then
+   workspace -> agent -> memory entry are created, read and deleted
+   over the API, and provider configs are listed.
+
+Run the same suite locally (needs the servers running, e.g. via the
+compose files above, or a local install):
+
+```bash
+# Postgres
+TEST_STORAGE_BACKEND=postgres \
+  TEST_DATABASE_URL='postgresql+psycopg://agentos:agentos-test@localhost:5432/agentos' \
+  pytest backend/tests_integration/ -q
+
+# MySQL
+TEST_STORAGE_BACKEND=mysql \
+  TEST_DATABASE_URL='mysql+pymysql://agentos:agentos-test@localhost:3306/agentos' \
+  pytest backend/tests_integration/ -q
+
+# MongoDB
+TEST_STORAGE_BACKEND=mongo TEST_MONGODB_URI='mongodb://localhost:27017/agentos' \
+  pytest backend/tests_integration/ -q
+```
+
+Without `TEST_STORAGE_BACKEND` the tests skip, so a plain `pytest`
+run never needs a server.
+
 ## Notes and limits
 
 - Table creation on the SQL backend runs under a Postgres advisory lock,

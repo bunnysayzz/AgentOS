@@ -604,7 +604,10 @@ class SQLAlchemyDB:
                 coll,
                 self._metadata,
                 Column("seq", Integer, primary_key=True, autoincrement=True),
-                Column("id", String, unique=True, nullable=False),
+                # Length is required: MySQL refuses a bare VARCHAR, and
+                # Postgres/SQLite accept the length fine. Ids are UUIDs
+                # (36 chars), so 255 leaves plenty of room.
+                Column("id", String(255), unique=True, nullable=False),
                 Column("doc", JSON, nullable=False),
                 extend_existing=True,
             )
