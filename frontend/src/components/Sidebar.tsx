@@ -9,7 +9,7 @@ import { isLocalMode } from '@/utils/localMode'
 import { firebaseAuth, firebaseSignOut } from '@/services/firebase'
 import { CommandPaletteTrigger } from '@/components/CommandPalette'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import api from '@/services/api'
+import api, { serverLogout } from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 import { useIsGuest } from '@/utils/guest'
@@ -258,6 +258,7 @@ export default function Sidebar() {
   }
 
   const handleSignOut = async () => {
+    await serverLogout()
     try { await firebaseSignOut(firebaseAuth) } catch { /* ignore */ }
     clearAuth()
     clearSelectedWorkspace()

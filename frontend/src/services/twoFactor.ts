@@ -25,6 +25,7 @@ export interface SessionUser {
 export interface TwoFactorVerifyResult {
   backup_codes: string[]
   access_token?: string
+  refresh_token?: string
   user?: SessionUser
 }
 
@@ -65,8 +66,8 @@ export async function regenerateBackupCodes(): Promise<string[]> {
 export async function submitTwoFactorChallenge(
   challengeToken: string,
   code: string,
-): Promise<{ access_token: string; user: SessionUser }> {
-  const { data } = await api.post<{ access_token: string; user: SessionUser }>('/auth/2fa/challenge', {
+): Promise<{ access_token: string; refresh_token: string; user: SessionUser }> {
+  const { data } = await api.post<{ access_token: string; refresh_token: string; user: SessionUser }>('/auth/2fa/challenge', {
     challenge_token: challengeToken,
     code,
   })

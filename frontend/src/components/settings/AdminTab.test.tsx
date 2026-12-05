@@ -26,6 +26,7 @@ const SETTINGS: Record<string, { value: string | number | boolean; source: strin
   guest_chat_per_hour: { value: 20, source: 'default', locked: false },
   password_min_length: { value: 8, source: 'default', locked: false },
   session_timeout_hours: { value: 24, source: 'default', locked: false },
+  max_sessions_per_user: { value: 5, source: 'default', locked: false },
   allow_user_provider_keys: { value: false, source: 'default', locked: false },
   artifact_max_size_mb: { value: 10, source: 'default', locked: false },
   telemetry_retention_days: { value: 90, source: 'default', locked: false },
@@ -69,12 +70,12 @@ describe('AdminSettings flagship page', () => {
     })
   })
 
-  it('renders all 25 settings with a Live badge each', async () => {
+  it('renders all 26 settings with a Live badge each', async () => {
     renderSettings()
     await waitFor(() => expect(screen.getByText('Minimum password length')).toBeVisible())
-    expect(screen.getByText('Showing 25 of 25 settings.')).toBeVisible()
-    // 25 settings plus the SSO & 2FA section badge below them.
-    expect(screen.getAllByText('Live')).toHaveLength(26)
+    expect(screen.getByText('Showing 26 of 26 settings.')).toBeVisible()
+    // 26 settings plus the SSO & 2FA section badge below them.
+    expect(screen.getAllByText('Live')).toHaveLength(27)
     expect(screen.getByRole('heading', { name: 'General' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Auth & access' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Single sign-on' })).toBeVisible()
@@ -89,7 +90,7 @@ describe('AdminSettings flagship page', () => {
     expect(screen.getByText('Minimum password length')).toBeVisible()
     expect(screen.queryByText('Demo mode')).toBeNull()
     expect(screen.queryByText('Default provider')).toBeNull()
-    expect(screen.getByText('Showing 1 of 25 settings for "password".')).toBeVisible()
+    expect(screen.getByText('Showing 1 of 26 settings for "password".')).toBeVisible()
   })
 
   it('section chips filter to one section, and a miss shows the empty state', async () => {
@@ -98,13 +99,13 @@ describe('AdminSettings flagship page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retention' }))
     expect(screen.getByText('Telemetry retention (days)')).toBeVisible()
     expect(screen.queryByText('Minimum password length')).toBeNull()
-    expect(screen.getByText('Showing 2 of 25 settings in Retention.')).toBeVisible()
+    expect(screen.getByText('Showing 2 of 26 settings in Retention.')).toBeVisible()
 
     fireEvent.click(screen.getByRole('button', { name: 'All' }))
     fireEvent.change(screen.getByLabelText('Search settings'), { target: { value: 'zzz-no-match' } })
     expect(screen.getByText('No settings match')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Clear search and filters' }))
-    expect(screen.getByText('Showing 25 of 25 settings.')).toBeVisible()
+    expect(screen.getByText('Showing 26 of 26 settings.')).toBeVisible()
   })
 
   it('toggles a bool setting and marks the form dirty', async () => {

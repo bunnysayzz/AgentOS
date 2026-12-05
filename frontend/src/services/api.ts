@@ -36,6 +36,27 @@ function processPendingRequests(token: string | null, error?: unknown) {
 // ─── Debounced logout to prevent multiple redirects ──────────────────
 let logoutTimer: ReturnType<typeof setTimeout> | null = null
 
+/**
+ * Tell the server to revoke the current session (local JWT sign-ins).
+ * Best effort: a failed call still clears the client session below.
+ * Uses the bare axios instance so a 401 here never re-enters the
+ * response interceptor. Firebase sign-ins have no server-side session
+ * to revoke, so the call is a harmless no-op for them.
+ */
+export async function serverLogout(): Promise<void> {
+  const token = useAuthStore.getState().accessToken
+  if (!token || isLocalMode()) return
+  try {
+    await axios.post(
+      `${API_BASE}/auth/logout`,
+      {},
+      { headers: { Authorization: `Bearer ${token}` } },
+    )
+  } catch {
+    /* ignore: client-side logout still happens */
+  }
+}
+
 function debouncedLogout() {
   // Local mode: there is no session to log out of - never clear auth or
   // navigate away. (The local user is constant; see stores/authStore.ts.)
@@ -44,6 +65,7 @@ function debouncedLogout() {
   if (logoutTimer) return // already scheduled
   logoutTimer = setTimeout(async () => {
     logoutTimer = null
+    await serverLogout()
     try { await firebaseSignOut(firebaseAuth) } catch { /* ignore */ }
     const { clearAuth } = useAuthStore.getState()
     clearAuth()
@@ -73,9 +95,11 @@ export function requestInterceptor(config: InternalAxiosRequestConfig): Internal
 }
 
 /**
- * Handles 401 responses by refreshing the Firebase ID token (Firebase SDK
- * auto-rotates it) and retrying queued requests.
- * Exported so tests can invoke it with a plain error object.
+ * Handles 401 responses by refreshing the session token and retrying
+ * queued requests. Local JWT sign-ins refresh through POST
+ * /auth/refresh (server-side session, rotated); Firebase sign-ins
+ * refresh through the Firebase SDK as before. Exported so tests can
+ * invoke it with a plain error object.
  *
  * Guest mode: when there's no active session at all (visitor browsing the
  * app without signing in), 401s are passed through WITHOUT logging out or
@@ -124,6 +148,37 @@ export async function responseErrorInterceptor(error: AxiosError) {
   isRefreshing = true
 
   try {
+    // Local JWT session: try the server-side refresh first. A stored
+    // refresh token means a local sign-in (Firebase sign-ins store an
+    // empty refresh token). The bare axios instance is used so a 401
+    // from /auth/refresh never re-enters this interceptor.
+    if (currentState.refreshToken) {
+      try {
+        const resp = await axios.post(`${API_BASE}/auth/refresh`, {
+          refresh_token: currentState.refreshToken,
+        })
+        const data = resp?.data
+        if (data?.access_token) {
+          currentState.setAuth(
+            data.access_token,
+            data.refresh_token ?? '',
+            currentState.user,
+          )
+          processPendingRequests(data.access_token)
+          if (originalRequest.headers) {
+            originalRequest.headers.Authorization = `Bearer ${data.access_token}`
+          }
+          return api(originalRequest)
+        }
+        throw new Error('Refresh returned no access token')
+      } catch (localRefreshError) {
+        // The refresh token is dead (logged out elsewhere, session
+        // timed out, cap hit): fall through to the Firebase path,
+        // which fails the same way and logs out.
+        void localRefreshError
+      }
+    }
+
     // Force the Firebase SDK to mint a fresh ID token (it caches internally)
     const newToken = await getCurrentIdToken(true)
     if (!newToken) {
