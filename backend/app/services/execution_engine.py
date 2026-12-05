@@ -1339,6 +1339,21 @@ async def _run_workflow_sub_workflow(
     return output
 
 
+async def _trigger_source_for_execution(execution: dict) -> str:
+    """Map a workflow execution's trigger to the run-store trigger_source.
+
+    A scheduled workflow used to trace its agent runs as manual, so the
+    trace never said the run came from a schedule. Anything that is not
+    a schedule or a webhook is a manual run.
+    """
+    triggered_by = str(execution.get("triggered_by") or "")
+    if triggered_by == "scheduler":
+        return "schedule"
+    if triggered_by == "webhook":
+        return "webhook"
+    return "manual"
+
+
 async def _run_workflow_agent(
     db: FirestoreDB,
     workflow: dict,
@@ -1388,6 +1403,9 @@ async def _run_workflow_agent(
             # execution id, so the trace, telemetry and budget all join
             # this node's spend to the workflow run instead of losing it.
             execution_id=str(execution["id"]),
+            # The traced run carries where the run came from: a schedule
+            # firing shows trigger_source schedule, not manual.
+            trigger_source=await _trigger_source_for_execution(execution),
         )
         if result.get("status") != "completed":
             raise RuntimeError(result.get("error") or "agent run failed")
@@ -1465,6 +1483,7 @@ async def _run_workflow_team(
             team,
             _user_text_from_input(node_input),
             session_id=f"workflow-{execution['id']}",
+            trigger_source=await _trigger_source_for_execution(execution),
         )
         if result.get("status") != "completed":
             raise RuntimeError(result.get("error") or "team run failed")
