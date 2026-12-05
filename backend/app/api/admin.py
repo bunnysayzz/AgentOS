@@ -130,6 +130,10 @@ def _public_flags(db) -> dict:
         "gallery_public": values["gallery_public"],
         "default_provider": values["default_provider"],
         "default_model": values["default_model"],
+        "password_min_length": values["password_min_length"],
+        "session_timeout_hours": values["session_timeout_hours"],
+        "instance_name": values["instance_name"],
+        "instance_tagline": values["instance_tagline"],
     }
 
 

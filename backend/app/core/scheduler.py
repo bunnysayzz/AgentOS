@@ -72,7 +72,12 @@ async def scheduler_tick(db: FirestoreDB) -> int:
 
     Each workflow runs at most once per minute (tracked via
     ``last_scheduled_run``). Returns the number of executions started.
+    Retention pruning runs from the same tick, at most once a day.
     """
+    try:
+        maybe_prune_retention(db)
+    except Exception:
+        pass
     now = datetime.now(timezone.utc)
     stamp = now.strftime("%Y-%m-%dT%H:%M")
     fired = 0
@@ -117,3 +122,28 @@ async def run_scheduler(db: FirestoreDB, interval_seconds: int = 60) -> None:
         except Exception:
             pass
         await asyncio.sleep(interval_seconds)
+
+
+SYSTEM_STATE = "system_state"
+RETENTION_PRUNER_DOC = "retention_pruner"
+
+
+def maybe_prune_retention(db: FirestoreDB, now: datetime | None = None) -> dict:
+    """Prune telemetry/audit rows past retention, at most once a day.
+
+    The last run date is stored in a ``system_state`` doc so a restart
+    does not re-prune immediately. Returns the prune counts, or
+    ``{"skipped": True}`` when today already ran. Never raises.
+    """
+    from app.services import telemetry_service
+
+    now = now or datetime.now(timezone.utc)
+    try:
+        last = db.get(SYSTEM_STATE, RETENTION_PRUNER_DOC) or {}
+        if (last.get("last_run_at") or "")[:10] == now.strftime("%Y-%m-%d"):
+            return {"skipped": True}
+        counts = telemetry_service.prune_retention(db, now=now)
+        db.set(SYSTEM_STATE, RETENTION_PRUNER_DOC, {"last_run_at": now.isoformat(), **counts})
+        return counts
+    except Exception:
+        return {"skipped": True}
