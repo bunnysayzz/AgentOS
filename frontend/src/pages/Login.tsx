@@ -5,6 +5,9 @@ import { apiErrorMessage, errorCode, errorMessage } from '@/types/api'
 import AuthLayout, { AuthLoading } from '@/components/AuthLayout'
 import { useAuthStore } from '@/stores/authStore'
 import { fetchSetupStatus } from '@/services/demo'
+import { fetchSsoConfig, ssoLoginUrl, type SsoConfig } from '@/services/sso'
+import { submitTwoFactorChallenge } from '@/services/twoFactor'
+import TwoFactorSetup from '@/components/TwoFactorSetup'
 import { instanceEyebrow } from '@/utils/setupFlags'
 import { loginWithGoogle, checkGoogleRedirect, loginWithFirebaseEmail, firebaseUserToStoreUser, type FirebaseUser } from '@/services/firebase'
 import axios from 'axios'
@@ -73,6 +76,68 @@ export default function Login() {
   const [error, setError] = useState('')
   const [searchParams] = useSearchParams()
 
+  // SSO (generic OIDC): shown when the instance configured a provider.
+  const [ssoConfig, setSsoConfig] = useState<SsoConfig | null>(null)
+  const [ssoLoading, setSsoLoading] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    fetchSsoConfig()
+      .then((c) => {
+        if (!cancelled) setSsoConfig(c)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Second-factor step: set when a login needs a TOTP code (or 2FA
+  // enrolment, when the instance requires it and the account has none).
+  const [challenge, setChallenge] = useState<{ token: string; setupRequired: boolean } | null>(null)
+  const [challengeCode, setChallengeCode] = useState('')
+  const [useBackupCode, setUseBackupCode] = useState(false)
+  const [challengeError, setChallengeError] = useState('')
+  const [challengeBusy, setChallengeBusy] = useState(false)
+
+  // Returning from the SSO provider: ?sso_token= (session token),
+  // ?sso_error= (provider refused the login), ?two_factor= (challenge
+  // token, with &setup=1 when enrolment is needed first).
+  useEffect(() => {
+    const ssoToken = searchParams.get('sso_token')
+    const ssoError = searchParams.get('sso_error')
+    const twoFactor = searchParams.get('two_factor')
+    if (ssoError) {
+      setError(ssoError)
+      setGoogleLoading(false)
+      return
+    }
+    if (twoFactor) {
+      setChallenge({ token: twoFactor, setupRequired: searchParams.get('setup') === '1' })
+      setGoogleLoading(false)
+      return
+    }
+    if (!ssoToken) return
+    setSsoLoading(true)
+    axios
+      .get(`${API_BASE}/auth/me`, { headers: { Authorization: `Bearer ${ssoToken}` } })
+      .then(({ data: u }) => {
+        setAuth(ssoToken, '', {
+          id: u.id, email: u.email, username: u.username,
+          fullName: u.full_name, avatarUrl: u.avatar_url, isSuperuser: u.is_superuser,
+        })
+        navigate(safeRedirect ?? '/dashboard', { replace: true })
+      })
+      .catch(() => {
+        setError('The SSO sign-in did not complete. Please try again.')
+      })
+      .finally(() => {
+        setSsoLoading(false)
+        setGoogleLoading(false)
+      })
+    // Only on mount: the params are consumed once, then stripped by the
+    // navigate above (or left for the user to retry).
+  }, [])
+
   // Deployment posture: local email/password auth is available on
   // Firebase-less installs (or first-admin mode); Google sign-in only
   // when a Firebase project is configured. Until the status loads, keep
@@ -109,7 +174,26 @@ export default function Login() {
   // superuser flag) refreshes in the background once it arrives. Unverified
   // email accounts are routed to the verification screen first; otherwise the
   // user lands back on the page they were headed to (or the dashboard).
+  // First, the backend exchange checks two-factor auth: when the account
+  // has TOTP on (or the instance requires 2FA and the account has none),
+  // it answers 401 with a challenge instead of the profile, and the
+  // login page shows the code form (or the setup flow) instead.
   const finishAuth = async (idToken: string, user: FirebaseUser) => {
+    try {
+      await axios.post(`${API_BASE}/auth/firebase`, { id_token: idToken })
+    } catch (err: unknown) {
+      const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+      if (detail && typeof detail === 'object' && (detail as { code?: string }).code === 'two_factor_required') {
+        setChallenge({
+          token: (detail as { challenge_token: string }).challenge_token,
+          setupRequired: Boolean((detail as { setup_required?: boolean }).setup_required),
+        })
+        setGoogleLoading(false)
+        return
+      }
+      // Any other exchange failure is not fatal: the profile fetch below
+      // still authenticates via the token (non-2FA accounts).
+    }
     setAuth(idToken, '', firebaseUserToStoreUser(user))
     const dest = user.emailVerified === false ? '/verify-email' : (safeRedirect ?? '/dashboard')
     navigate(dest, { replace: true })
@@ -242,15 +326,122 @@ export default function Login() {
       const { user, idToken } = await loginWithFirebaseEmail(form.email, form.password)
       await finishAuth(idToken, user)
     } catch (err: unknown) {
+      // Local sign-in with 2FA on: the backend answers 401 with a
+      // challenge instead of a token - show the code form, not an error.
+      const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+      if (detail && typeof detail === 'object' && (detail as { code?: string }).code === 'two_factor_required') {
+        setChallenge({
+          token: (detail as { challenge_token: string }).challenge_token,
+          setupRequired: Boolean((detail as { setup_required?: boolean }).setup_required),
+        })
+        return
+      }
       setError(useLocalAuth ? apiErrorMessage(err, 'Invalid email or password.') : firebaseAuthErrorMessage(err))
     } finally {
       setLoading(false)
     }
   }
 
+  const handleChallengeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!challenge) return
+    setChallengeError('')
+    setChallengeBusy(true)
+    try {
+      const result = await submitTwoFactorChallenge(challenge.token, challengeCode.trim())
+      const u = result.user
+      setAuth(result.access_token, '', {
+        id: u.id, email: u.email, username: u.username,
+        fullName: u.full_name ?? '', avatarUrl: u.avatar_url ?? undefined, isSuperuser: u.is_superuser,
+      })
+      navigate(safeRedirect ?? '/dashboard', { replace: true })
+    } catch (err: unknown) {
+      setChallengeError(apiErrorMessage(err, 'That code was not accepted. Try again.'))
+    } finally {
+      setChallengeBusy(false)
+    }
+  }
+
   // Show spinner while checking for Google redirect result
-  if (googleLoading) {
+  if (googleLoading || ssoLoading) {
     return <AuthLoading message="Signing you in…" />
+  }
+
+  // Second-factor step: a code from the authenticator app (or a backup
+  // code), or the setup flow when the instance requires 2FA and this
+  // account has none yet.
+  if (challenge) {
+    if (challenge.setupRequired) {
+      return (
+        <AuthLayout eyebrow={instanceEyebrow(setupStatus)} title="Set up two-factor auth" subtitle="This instance requires a second step at sign-in">
+          <TwoFactorSetup
+            challengeToken={challenge.token}
+            onDone={(result) => {
+              if (result.access_token && result.user) {
+                const u = result.user
+                setAuth(result.access_token, '', {
+                  id: u.id, email: u.email, username: u.username,
+                  fullName: u.full_name ?? '', avatarUrl: u.avatar_url ?? undefined, isSuperuser: u.is_superuser,
+                })
+                navigate(safeRedirect ?? '/dashboard', { replace: true })
+              }
+            }}
+            onCancel={() => setChallenge(null)}
+          />
+        </AuthLayout>
+      )
+    }
+    return (
+      <AuthLayout eyebrow={instanceEyebrow(setupStatus)} title="Two-factor auth" subtitle="Enter the code from your authenticator app">
+        <form onSubmit={handleChallengeSubmit} className="space-y-4">
+          {challengeError && (
+            <div data-testid="auth-error" className="px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
+              {challengeError}
+            </div>
+          )}
+          <div>
+            <label htmlFor="challenge-code" className="block text-sm font-medium text-surface-300 mb-1.5">
+              {useBackupCode ? 'Backup code' : '6-digit code'}
+            </label>
+            <input
+              id="challenge-code"
+              inputMode={useBackupCode ? 'text' : 'numeric'}
+              autoComplete="one-time-code"
+              placeholder={useBackupCode ? 'Backup code' : '123456'}
+              value={challengeCode}
+              onChange={(e) => setChallengeCode(
+                useBackupCode
+                  ? e.target.value.trim().slice(0, 10)
+                  : e.target.value.replace(/[^0-9]/g, '').slice(0, 6),
+              )}
+              className="input-field w-full"
+              required
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={challengeBusy || !challengeCode}
+            className="btn-primary w-full flex items-center justify-center gap-2 py-2.5 disabled:opacity-50"
+          >
+            {challengeBusy ? 'Checking...' : 'Verify and sign in'}
+          </button>
+          <button
+            type="button"
+            onClick={() => { setUseBackupCode((v) => !v); setChallengeCode('') }}
+            className="w-full text-center text-xs text-primary-400 hover:text-primary-300 font-medium"
+          >
+            {useBackupCode ? 'Use an authenticator code instead' : 'Lost your authenticator? Use a backup code'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setChallenge(null)}
+            className="w-full text-center text-xs text-surface-500 hover:text-surface-300"
+          >
+            Back to sign-in
+          </button>
+        </form>
+      </AuthLayout>
+    )
   }
 
   return (
@@ -279,6 +470,19 @@ export default function Login() {
           >
             <GoogleIcon size={18} />
             <span>Sign in with Google</span>
+          </button>
+          )}
+
+          {/* SSO - generic OIDC provider, shown when the instance configured one. */}
+          {ssoConfig?.configured && (
+          <button
+            type="button"
+            onClick={() => { window.location.href = ssoLoginUrl(safeRedirect) }}
+            disabled={loading}
+            className="w-full flex items-center justify-center gap-3 py-2.5 px-4 rounded-xl bg-surface-900/80 hover:bg-surface-800/80 border border-surface-700/50 text-surface-100 font-medium text-sm transition-all shadow-sm hover:shadow-md hover:border-surface-600 disabled:opacity-50"
+          >
+            <LogInIcon size={18} />
+            <span>Sign in with {ssoConfig.display_name}</span>
           </button>
           )}
 
