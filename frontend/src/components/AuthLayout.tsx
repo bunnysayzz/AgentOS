@@ -1,4 +1,5 @@
 import { type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { LogoIcon } from '@/components/Icons'
 
@@ -34,9 +35,13 @@ export default function AuthLayout({ eyebrow, title, subtitle, children, footer 
       />
       <div className="w-full max-w-md relative">
         <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-[#16151a] to-[#08080b] border border-primary-600/40 shadow-lg shadow-primary-500/25 mb-5">
+          <Link
+            to="/"
+            aria-label="AgentOS Studio - home"
+            className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-[#16151a] to-[#08080b] border border-primary-600/40 shadow-lg shadow-primary-500/25 mb-5"
+          >
             <LogoIcon size={30} />
-          </div>
+          </Link>
           <p className="microlabel mb-3">{eyebrow}</p>
           <h1 className="text-4xl font-semibold tracking-tight text-surface-100">{title}</h1>
           <p className="text-surface-400 text-sm mt-2">{subtitle}</p>
