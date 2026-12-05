@@ -1,12 +1,17 @@
 import { expect, test, type Page } from '@playwright/test'
+import fs from 'fs'
 
 // The sandbox cache holds chromium-1255; the installed Playwright wants
 // 1234, and downloading it is not available here. Point at the cached
-// build instead (same major Chromium, protocol-compatible for these specs).
+// build only when it exists: CI runners download their own browser, so
+// the spec must not hardcode this path there.
+const SANDBOX_CHROMIUM =
+  '/home/hatch/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome'
+
 test.use({
-  launchOptions: {
-    executablePath: '/home/hatch/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome',
-  },
+  ...(fs.existsSync(SANDBOX_CHROMIUM)
+    ? { launchOptions: { executablePath: SANDBOX_CHROMIUM } }
+    : {}),
 })
 
 /**
