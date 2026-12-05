@@ -4,13 +4,15 @@ import { defineConfig } from '@playwright/test'
 // Responsive BYOK spec on a scratch port: the default 5173 is often held
 // by another worker's dev server. Backend stays on :8000 (free), which
 // the vite proxy and the spec's API calls already target. Not for CI.
+const servers = Array.isArray(base.webServer) ? base.webServer : [base.webServer]
+
 export default defineConfig({
   ...base,
   use: {
     ...base.use,
     baseURL: 'http://127.0.0.1:5174',
   },
-  webServer: (base.webServer as any[]).map((server: any) =>
+  webServer: servers.map((server) =>
     server.cwd === '.'
       ? {
           ...server,
