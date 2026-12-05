@@ -25,7 +25,7 @@ from app.services import execution_engine
 
 async def fake_route_chat_completion(
     db, request, workspace_id=None, agent_id=None, execution_id=None,
-    use_fallback=True, preferred_provider=None,
+    use_fallback=True, preferred_provider=None, user_id=None,
 ):
     from datetime import datetime, timezone
 
