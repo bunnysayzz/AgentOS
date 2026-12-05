@@ -212,6 +212,34 @@ async def test_demo_chat_with_mocked_provider_200(client: AsyncClient, auth_head
     assert resp.json()["choices"][0]["message"]["content"] == "Mock LLM response"
 
 
+async def test_demo_chat_all_published_agents_answer_on_demo_provider(
+    client: AsyncClient, auth_headers: dict, monkeypatch
+):
+    """Every published demo agent answers with only the demo provider set.
+
+    Regression: Support Hero and Brief Writer were seeded on openai with
+    no OpenAI key on the deployment, so their demo chat 503d with "no
+    demo provider key is set" while Research Analyst (agentrouter)
+    answered. All demo agents now run on the AgentRouter model the
+    deployment configures, so configuring that one provider is enough.
+    """
+    from app.api import demo as demo_api
+
+    demo_api._chat_hits.clear()
+    demo = await _demo_workspace(client)
+    agents = demo["published_agents"]
+    assert len(agents) == 3, agents
+    await _configure_provider_for_agent(client, auth_headers, agents[0], monkeypatch)
+    for agent in agents:
+        assert agent["model_provider"] == "agentrouter", agent["name"]
+        resp = await client.post(
+            "/api/v1/demo/chat",
+            json={"agent_id": agent["id"], "messages": [{"role": "user", "content": "Hello"}]},
+        )
+        assert resp.status_code == 200, (agent["name"], resp.text)
+        assert resp.json()["choices"][0]["message"]["content"] == "Mock LLM response"
+
+
 async def test_demo_chat_rate_limit_429(client: AsyncClient, auth_headers: dict, monkeypatch):
     demo = await _demo_workspace(client)
     agent = demo["published_agents"][0]

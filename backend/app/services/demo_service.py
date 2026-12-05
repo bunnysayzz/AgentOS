@@ -12,6 +12,7 @@ instead of duplicating (same slug + same owner).
 """
 
 import logging
+from datetime import datetime, timedelta, timezone
 
 import yaml
 
@@ -161,6 +162,21 @@ async def demo_workspace_summary(db: FirestoreDB) -> dict | None:
         },
         "published_agents": published,
     }
+
+
+def seconds_until_next_hour(now: datetime | None = None) -> float:
+    """Seconds from ``now`` (UTC) until the next wall-clock hour boundary.
+
+    The hourly demo reset loop sleeps this long instead of a flat 3600s:
+    a flat sleep restarts on every deploy, so on a busy night of deploys
+    the reset never fires at all (the public demo id stayed put for
+    3 hours across a dozen releases). Sleeping to the next hour boundary
+    means the reset fires once an hour of wall-clock time no matter how
+    often the process restarts. Exactly on the hour means a full hour.
+    """
+    now = now or datetime.now(timezone.utc)
+    next_hour = now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    return max(0.0, (next_hour - now).total_seconds())
 
 
 async def reset_demo_workspace(db: FirestoreDB) -> dict:
@@ -579,6 +595,12 @@ async def seed_demo_workspace(
         db.add("orders", {"workspace_id": ws_id, **order})
 
     # ─── 3. Agents ───────────────────────────────────────────────────
+    # All four demo agents run on the AgentRouter DeepSeek model, so they
+    # can actually run with the provider the live app already configures
+    # from the AGENTROUTER_API_KEY env var. Two of them used to be on
+    # openai/gpt-4o-mini, and the deployment has no OpenAI key, so their
+    # demo chat 503d with "no demo provider key is set" while Research
+    # Analyst answered fine. No key is stored or hardcoded here.
     support_agent = await agent_service.create_agent(
         db,
         ws_id,
@@ -593,8 +615,8 @@ async def seed_demo_workspace(
                 "- Keep replies short, warm and action-oriented.\n"
                 "- Never invent order details."
             ),
-            model_provider="openai",
-            model_name="gpt-4o-mini",
+            model_provider="agentrouter",
+            model_name="deepseek/deepseek-v4-flash",
             temperature=0.4,
             max_tokens=1024,
             tool_ids=tool_ids[:2],
@@ -611,17 +633,14 @@ async def seed_demo_workspace(
                 "You are Brief Writer. Convert the user's notes into a tight "
                 "executive brief: headline, key points, recommendation."
             ),
-            model_provider="openai",
-            model_name="gpt-4o-mini",
+            model_provider="agentrouter",
+            model_name="deepseek/deepseek-v4-flash",
             temperature=0.7,
             max_tokens=1024,
             tool_ids=[],
         ),
     )
 
-    # Two more agents, both on the AgentRouter DeepSeek model, so they can
-    # actually run with the provider the live app already configures from
-    # the AGENTROUTER_API_KEY env var. No key is stored or hardcoded here.
     research_agent = await agent_service.create_agent(
         db,
         ws_id,

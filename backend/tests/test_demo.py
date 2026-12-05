@@ -80,3 +80,37 @@ async def test_seed_demo_requires_auth(client: AsyncClient):
         assert resp.json()["slug"] == "demo-workspace"
     else:
         assert resp.status_code in (401, 403)
+
+@pytest.mark.asyncio
+async def test_seeded_demo_agents_all_use_the_demo_provider(
+    client: AsyncClient, auth_headers: dict
+):
+    """Every seeded demo agent runs on the deployment's demo provider.
+
+    Regression: Support Hero and Brief Writer were seeded on openai with
+    no OpenAI key on the deployment, so their demo chat 503d while
+    Research Analyst answered. The seed now puts all four agents on the
+    AgentRouter model the deployment configures.
+    """
+    resp = await client.post("/api/v1/demo/seed", headers=auth_headers)
+    assert resp.status_code == 201, resp.text
+    agents = await client.get(
+        f"/api/v1/workspaces/{resp.json()['id']}/agents", headers=auth_headers
+    )
+    assert len(agents.json()) == 4
+    for agent in agents.json():
+        assert agent["model_provider"] == "agentrouter", agent["name"]
+        assert agent["model_name"] == "deepseek/deepseek-v4-flash", agent["name"]
+
+
+def test_seconds_until_next_hour():
+    """The reset loop sleeps to the hour boundary, not a flat 3600s."""
+    from datetime import datetime, timezone
+
+    from app.services.demo_service import seconds_until_next_hour
+
+    utc = timezone.utc
+    assert seconds_until_next_hour(datetime(2026, 12, 6, 0, 30, tzinfo=utc)) == 1800
+    assert seconds_until_next_hour(datetime(2026, 12, 6, 23, 59, 30, tzinfo=utc)) == 30
+    assert seconds_until_next_hour(datetime(2026, 12, 6, 0, 0, tzinfo=utc)) == 3600
+    assert seconds_until_next_hour(datetime(2026, 12, 6, 12, 0, 1, tzinfo=utc)) == 3599
