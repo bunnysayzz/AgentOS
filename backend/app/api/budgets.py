@@ -17,7 +17,8 @@ class BudgetUpdate(BaseModel):
     daily_limit_usd: float | None = Field(None, ge=0, description="Daily spending cap (null = unlimited)")
     alert_threshold_pct: int = Field(80, ge=1, le=100, description="Alert at this % of budget")
     hard_limit: bool = Field(False, description="Block calls when budget exceeded")
-    alert_emails: list[str] = Field(default_factory=list, description="Email addresses for alerts")
+    # No alert_emails field: email alerts are not implemented (no SMTP
+    # transport) and the Budget page no longer collects addresses.
     alert_webhook: str | None = Field(None, description="Webhook URL for alerts")
 
 

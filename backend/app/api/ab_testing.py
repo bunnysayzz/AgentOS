@@ -66,6 +66,7 @@ async def create_test(
         description=test_in.description,
         prompt_id=test_in.prompt_id,
         variants=test_in.variants,
+        traffic_split=test_in.traffic_split,
     )
 
 

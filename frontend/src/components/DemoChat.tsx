@@ -9,9 +9,12 @@ import { apiErrorDetail, apiErrorStatus } from '../utils/apiError'
  * Runs on the operator's env-configured demo key, 5 messages a minute /
  * 20 an hour per visitor, no tools, no stored history. When no demo key
  * is configured the backend answers 503 and this shows the honest state
- * instead of faking a reply. Guests never type a key here: session-only
- * BYOK is a follow-up, not built yet.
+ * instead of faking a reply. A guest can also paste their own provider
+ * key for the session: it lives in sessionStorage only, is sent as a
+ * header with each message, and is never stored on the server.
  */
+const BYOK_STORAGE_KEY = 'demo-byok-key'
+
 export default function DemoChat({
   agent,
   onClose,
@@ -24,6 +27,8 @@ export default function DemoChat({
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [keyMissing, setKeyMissing] = useState(false)
+  const [ownKey, setOwnKey] = useState(() => sessionStorage.getItem(BYOK_STORAGE_KEY) || '')
+  const [showKeyInput, setShowKeyInput] = useState(false)
 
   const send = async () => {
     const text = input.trim()
@@ -34,7 +39,10 @@ export default function DemoChat({
     setMessages(next)
     setSending(true)
     try {
-      const data = await demoChat(agent.id, next.slice(-10))
+      const key = ownKey.trim()
+      const data = key
+        ? await demoChat(agent.id, next.slice(-10), key)
+        : await demoChat(agent.id, next.slice(-10))
       const reply = data.choices?.[0]?.message?.content || '(no reply)'
       setMessages([...next, { role: 'assistant' as const, content: reply }])
     } catch (err: unknown) {
@@ -46,6 +54,12 @@ export default function DemoChat({
     } finally {
       setSending(false)
     }
+  }
+
+  const saveOwnKey = (value: string) => {
+    setOwnKey(value)
+    if (value.trim()) sessionStorage.setItem(BYOK_STORAGE_KEY, value.trim())
+    else sessionStorage.removeItem(BYOK_STORAGE_KEY)
   }
 
   return (
@@ -121,13 +135,34 @@ export default function DemoChat({
             }}
             placeholder={`Message ${agent.name}…`}
             maxLength={2000}
-            disabled={sending || keyMissing}
+            disabled={sending || (keyMissing && !ownKey.trim())}
             className="input-field flex-1"
           />
-          <button onClick={send} disabled={!input.trim() || sending || keyMissing} className="btn-primary px-3 py-2" aria-label="Send message">
+          <button onClick={send} disabled={!input.trim() || sending || (keyMissing && !ownKey.trim())} className="btn-primary px-3 py-2" aria-label="Send message">
             <SendIcon size={16} />
           </button>
         </div>
+        {showKeyInput || keyMissing ? (
+          <div className="pt-3">
+            <input
+              type="password"
+              value={ownKey}
+              onChange={(e) => saveOwnKey(e.target.value)}
+              placeholder="Your provider key, for this session only"
+              autoComplete="off"
+              className="input-field"
+            />
+            <p className="text-[11px] text-surface-500 mt-1.5">
+              {ownKey.trim()
+                ? 'Using your key for this chat. It lives only in this browser tab and is never saved on the server. Clear it to go back to the demo key.'
+                : 'No demo key is configured on this deployment, so paste your own provider key to chat. It lives only in this browser tab and is never saved on the server.'}
+            </p>
+          </div>
+        ) : (
+          <button onClick={() => setShowKeyInput(true)} className="text-[11px] text-surface-500 hover:text-surface-300 mt-2 underline underline-offset-2">
+            Use your own provider key for this session instead
+          </button>
+        )}
         <p className="text-[11px] text-surface-500 mt-2 text-center">
           Guest demo - read-only, 5 messages a minute. Nothing you type is saved.
         </p>

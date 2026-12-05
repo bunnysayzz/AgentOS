@@ -1,7 +1,7 @@
 """Demo workspace seeder - one-click, realistic first-run experience.
 
 Creates a fully-populated workspace for a user so the product is never an
-empty shell on first sign-in: four agents (two published to the public
+empty shell on first sign-in: four agents (three published to the public
 gallery), three workflows, versioned prompt templates, reusable tools,
 conversation memory, an evaluation suite, an A/B test, a budget and an
 IaC export artifact. It also seeds the global public tools and public
@@ -90,7 +90,7 @@ async def seed_public_demo_workspace(db: FirestoreDB) -> dict:
     Idempotent: an existing demo workspace is returned, never duplicated.
     The workspace is flagged ``is_demo`` so guest reads can find it even
     when its slug was suffixed. Content is the same real seed as a
-    signed-in user's demo workspace (4 agents, 2 published, 3 workflows,
+    signed-in user's demo workspace (4 agents, 3 published, 3 workflows,
     prompts, tools, memory, eval suite, A/B draft, budget, IaC artifact).
     """
     existing = await get_demo_workspace(db)
@@ -262,6 +262,61 @@ PUBLIC_TOOLS: list[ToolCreate] = [
         is_public=True,
         tags=["utility", "time"],
     ),
+    ToolCreate(
+        name="UUID Generator",
+        slug="uuid-generator",
+        description="Generate one or more random UUIDs (v4).",
+        tool_type="builtin",
+        source="builtin",
+        schema_definition={
+            "type": "object",
+            "properties": {
+                "count": {"type": "integer", "description": "How many UUIDs to generate"},
+            },
+            "required": [],
+        },
+        parameters=None,
+        auth_type="none",
+        is_public=True,
+        tags=["utility", "ids"],
+    ),
+    ToolCreate(
+        name="JSON Formatter",
+        slug="json-formatter",
+        description="Pretty-print or minify a JSON document.",
+        tool_type="builtin",
+        source="builtin",
+        schema_definition={
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "JSON text to format"},
+                "indent": {"type": "integer", "description": "Spaces per level"},
+            },
+            "required": ["text"],
+        },
+        parameters=None,
+        auth_type="none",
+        is_public=True,
+        tags=["utility", "json"],
+    ),
+    ToolCreate(
+        name="Word Counter",
+        slug="word-counter",
+        description="Count words, characters and lines in a piece of text.",
+        tool_type="builtin",
+        source="builtin",
+        schema_definition={
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Text to measure"},
+            },
+            "required": ["text"],
+        },
+        parameters=None,
+        auth_type="none",
+        is_public=True,
+        tags=["utility", "text"],
+    ),
 ]
 
 PUBLIC_PROMPTS: list[PromptCreate] = [
@@ -302,6 +357,46 @@ PUBLIC_PROMPTS: list[PromptCreate] = [
         initial_content=(
             "Explain {{topic}} as if I am five years old. Use a simple "
             "analogy, keep it under 150 words, and end with one example."
+        ),
+    ),
+    PromptCreate(
+        name="Cold Outreach Email",
+        slug="cold-outreach-email",
+        description="Short, specific first email to a prospect.",
+        prompt_type="template",
+        is_public=True,
+        tags=["sales", "email"],
+        initial_content=(
+            "Write a cold outreach email under 120 words to {{recipient}} "
+            "at {{company}}. Lead with one specific observation about "
+            "{{observation}}, tie it to {{value}}, and end with one "
+            "low-friction ask. No flattery, no buzzwords."
+        ),
+    ),
+    PromptCreate(
+        name="Bug Report Writer",
+        slug="bug-report-writer",
+        description="Turn a vague bug complaint into a report a dev can act on.",
+        prompt_type="template",
+        is_public=True,
+        tags=["engineering", "support"],
+        initial_content=(
+            "Turn this bug report into: Summary, Steps to reproduce, "
+            "Expected vs actual, Environment, and Severity guess. Ask for "
+            "any missing detail instead of inventing it:\n\n{{report}}"
+        ),
+    ),
+    PromptCreate(
+        name="Explain SQL Query",
+        slug="explain-sql-query",
+        description="Explain what a SQL query does, in plain language.",
+        prompt_type="template",
+        is_public=True,
+        tags=["engineering", "sql"],
+        initial_content=(
+            "Explain what this SQL query does, step by step, in plain "
+            "language. Name the tables it reads, the filters it applies, "
+            "and what each selected column means:\n\n{{query}}"
         ),
     ),
 ]
@@ -427,7 +522,6 @@ async def seed_demo_workspace(db: FirestoreDB, user: dict) -> dict:
         tools.append(await tool_service.create_tool(db, t, workspace_id=ws_id))
 
     tool_ids = [str(t["id"]) for t in tools]
-    slack_tool_id = str(tools[2]["id"])  # Slack Notify webhook tool
 
     # ─── 3. Agents ───────────────────────────────────────────────────
     support_agent = await agent_service.create_agent(
@@ -452,7 +546,7 @@ async def seed_demo_workspace(db: FirestoreDB, user: dict) -> dict:
         ),
     )
 
-    await agent_service.create_agent(
+    brief_writer = await agent_service.create_agent(
         db,
         ws_id,
         AgentCreate(
@@ -513,17 +607,19 @@ async def seed_demo_workspace(db: FirestoreDB, user: dict) -> dict:
         ),
     )
 
-    # Publish the two flagship agents to the public gallery. Only ACTIVE
+    # Publish the three flagship agents to the public gallery. Only ACTIVE
     # agents can be published, so activate them first.
-    for agent in (support_agent, research_agent):
+    for agent in (support_agent, research_agent, brief_writer):
         agent["status"] = AgentStatus.ACTIVE.value
         db.set("agents", agent["id"], agent)
         await agent_service.set_published(db, agent, True)
 
     # ─── 4. Workflow ─────────────────────────────────────────────────
-    # Note: the demo DAG ends in a webhook-style Slack Notify node with no
-    # real webhook URL configured - running it will fail at that node by
-    # design (it's a structural example, not a live integration).
+    # The demo DAG used to end in a Slack Notify webhook node with no real
+    # webhook URL configured, so every demo run finished red at the last
+    # step. It now ends in an agent step that summarises the triage
+    # outcome: the whole DAG runs with no external credentials. The Slack
+    # Notify tool itself stays in the workspace for anyone who wires it up.
     await workflow_service.create_workflow(
         db,
         ws_id,
@@ -531,7 +627,7 @@ async def seed_demo_workspace(db: FirestoreDB, user: dict) -> dict:
             name="Support Triage",
             description=(
                 "Classifies an incoming ticket, drafts a response with the "
-                "support agent, then notifies Slack for urgent issues."
+                "support agent, then summarises the outcome."
             ),
             trigger_type="manual",
             dag_definition={
@@ -556,10 +652,13 @@ async def seed_demo_workspace(db: FirestoreDB, user: dict) -> dict:
                         "depends_on": ["classify"],
                     },
                     {
-                        "id": "notify",
-                        "name": "Notify Slack",
-                        "type": "tool",
-                        "config": {"tool_id": slack_tool_id, "message": "New support ticket: {{input}}"},
+                        "id": "summarize",
+                        "name": "Summarize outcome",
+                        "type": "agent",
+                        "config": {
+                            "agent_id": str(support_agent["id"]),
+                            "prompt": "Summarize the triage outcome in two lines: ticket type and what was sent: {{input}}",
+                        },
                         "depends_on": ["respond"],
                     },
                 ]

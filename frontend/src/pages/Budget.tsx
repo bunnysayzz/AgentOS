@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   DollarSignIcon, AlertTriangleIcon, ShieldIcon, TrendingUpIcon,
-  MailIcon, SaveIcon,
+  SaveIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
 import { apiErrorDetail } from '@/types/api'
@@ -19,7 +19,6 @@ interface BudgetSettings {
   daily_limit_usd: number | null
   alert_threshold_pct: number
   hard_limit: boolean
-  alert_emails: string[]
   alert_webhook: string | null
 }
 
@@ -55,10 +54,8 @@ function BudgetContent({ wsId }: { wsId: string }) {
     daily_limit_usd: null,
     alert_threshold_pct: 80,
     hard_limit: false,
-    alert_emails: [],
     alert_webhook: null,
   })
-  const [newEmail, setNewEmail] = useState('')
 
   const { data: budgetData, isLoading } = useQuery({
     queryKey: ['budget', wsId],
@@ -102,17 +99,6 @@ function BudgetContent({ wsId }: { wsId: string }) {
   const startEdit = () => {
     setForm(budget?.budget || form)
     setEditing(true)
-  }
-
-  const addEmail = () => {
-    if (newEmail && newEmail.includes('@')) {
-      setForm({ ...form, alert_emails: [...form.alert_emails, newEmail] })
-      setNewEmail('')
-    }
-  }
-
-  const removeEmail = (email: string) => {
-    setForm({ ...form, alert_emails: form.alert_emails.filter((e) => e !== email) })
   }
 
   return (
@@ -337,29 +323,15 @@ function BudgetContent({ wsId }: { wsId: string }) {
                 </button>
               </div>
 
-              {/* Alert Emails */}
-              <div>
-                <label className="block text-sm font-medium text-surface-300 mb-1.5">Alert Emails</label>
-                <div className="flex flex-wrap gap-2 mb-2">
-                  {form.alert_emails.map((email) => (
-                    <span key={email} className="flex items-center gap-1 px-2 py-1 rounded-lg bg-primary-500/10 border border-primary-500/20 text-xs">
-                      <MailIcon size={10} />
-                      {email}
-                      <button onClick={() => removeEmail(email)} className="text-surface-500 hover:text-red-400">×</button>
-                    </span>
-                  ))}
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    type="email"
-                    placeholder="Add email..."
-                    value={newEmail}
-                    onChange={(e) => setNewEmail(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && addEmail()}
-                    className="input-field flex-1"
-                  />
-                  <button onClick={addEmail} className="btn-secondary text-sm">Add</button>
-                </div>
+              {/* Email alerts are not available: the app has no SMTP
+                  transport, so no email field is collected. Webhook alerts
+                  below are the supported path. */}
+              <div className="p-3 rounded-xl bg-surface-800/50 border border-surface-700/50">
+                <p className="text-sm font-medium">Email alerts not available</p>
+                <p className="text-xs text-surface-500 mt-0.5">
+                  This deployment has no SMTP configured, so budget alerts cannot be emailed.
+                  Use the webhook URL below instead.
+                </p>
               </div>
 
               {/* Webhook URL */}

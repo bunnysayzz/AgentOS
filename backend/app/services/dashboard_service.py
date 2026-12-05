@@ -33,8 +33,10 @@ async def get_dashboard_stats(
     guest/onboarding state without touching any collections. The synthetic
     guest role (``is_guest``) gets the public demo workspace's stats, so a
     guest dashboard shows real demo numbers instead of a landing hero.
-    Global counters (calls, tokens, spend, keys, providers) stay zeroed
-    for guests: they describe other users' usage, not the demo.
+    Usage counters (calls, tokens, spend) come from the demo workspace's
+    own LLM-call ledger only, and the provider count is the real number
+    of active instance providers: nothing about other users ever leaks
+    to a guest, the public front door just stops saying 0 on a working app.
     """
     if user is None:
         return _empty_stats()
@@ -46,15 +48,24 @@ async def get_dashboard_stats(
         if demo is None:
             return {**_empty_stats(), "is_guest": True, "demo_available": False}
         ws_id = str(demo["id"])
+        # Real demo-surface aggregates only: the demo workspace's own
+        # calls in the window, and the active provider count.
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        demo_calls = db.query_since(mcp_service.LLM_CALLS, "workspace_id", ws_id, cutoff)
+        demo_call_count = len(demo_calls)
+        demo_tokens = sum(r.get("total_tokens") or 0 for r in demo_calls)
+        demo_cost = float(sum(r.get("cost_usd") or 0 for r in demo_calls))
+        provider_configs = await provider_service.list_provider_configs(db)
+        demo_providers = sum(1 for c in provider_configs if c.get("is_active"))
         return {
             "workspaces": [{"id": ws_id, "name": demo.get("name"), "role": "guest"}],
             "workspace_count": 1,
             "model_count": len(await mcp_service.get_available_models(db)),
-            "call_count": 0,
-            "total_tokens": 0,
-            "total_cost_usd": 0.0,
+            "call_count": demo_call_count,
+            "total_tokens": demo_tokens,
+            "total_cost_usd": round(demo_cost, 6),
             "key_count": 0,
-            "configured_providers": 0,
+            "configured_providers": demo_providers,
             "first_ws": ws_id,
             "workspace": await _workspace_stats(db, ws_id, days),
             "is_guest": True,

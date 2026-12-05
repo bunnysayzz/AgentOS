@@ -147,42 +147,165 @@ async def search_memory(
 
 # ─── Memory Consolidation ──────────────────────────
 
+_SUMMARY_SYSTEM_PROMPT = (
+    "You summarise conversation memory. Given old memory entries, write a "
+    "short summary that keeps every durable fact, preference, decision and "
+    "open thread, and drops greetings, repetition and filler. Use plain "
+    "bullet lines, no preamble, no hedging. Keep it under 400 words."
+)
+
+# A summarisation that failed (no provider, provider error) answers with
+# the gateway's simulated-failure text; that is not a summary.
+_FAILED_SUMMARY_PREFIX = "⚠️ All providers unavailable"
+
+
+async def _summarise_entries(
+    db: FirestoreDB,
+    entries: list[dict],
+    workspace_id: str | None,
+) -> str | None:
+    """Summarise old entries with the configured provider.
+
+    Returns the summary text, or None when no provider is configured or
+    the call fails. Never raises: consolidation must still prune when
+    summarisation cannot run.
+    """
+    if not entries:
+        return None
+    try:
+        from app.services import provider_service
+        from app.services.provider_metadata import get_provider_metadata
+
+        configs = [
+            c for c in await provider_service.list_provider_configs(db)
+            if c.get("is_active")
+        ]
+        if not configs:
+            return None
+        # A workspace override counts too: a workspace whose only key is
+        # an override still gets a real summary.
+        model = None
+        if workspace_id:
+            overrides = await provider_service.list_workspace_provider_configs(
+                db, str(workspace_id)
+            )
+            for o in overrides:
+                if o.get("default_model"):
+                    model = o["default_model"]
+                    break
+        if model is None:
+            for c in configs:
+                model = c.get("default_model") or get_provider_metadata(
+                    c.get("provider") or ""
+                ).get("default_model")
+                if model:
+                    break
+        if not model:
+            return None
+
+        from app.schemas.mcp import ChatCompletionRequest, ChatMessage
+        from app.services import mcp_service
+
+        lines = []
+        for e in entries[:20]:
+            text = (e.get("content") or "").strip()
+            if not text:
+                continue
+            lines.append(f"- [{e.get('role') or 'user'}] {text[:400]}")
+        if not lines:
+            return None
+        response = await mcp_service.route_chat_completion(
+            db=db,
+            request=ChatCompletionRequest(
+                model=model,
+                messages=[
+                    ChatMessage(role="system", content=_SUMMARY_SYSTEM_PROMPT),
+                    ChatMessage(
+                        role="user",
+                        content="Summarise these memory entries:\n" + "\n".join(lines),
+                    ),
+                ],
+                temperature=0.2,
+                max_tokens=800,
+            ),
+            workspace_id=str(workspace_id) if workspace_id else None,
+        )
+        content = (response.choices[0]["message"]["content"] or "").strip()
+        if not content or content.startswith(_FAILED_SUMMARY_PREFIX):
+            return None
+        return content
+    except Exception:
+        return None
+
+
+async def _consolidate(
+    db: FirestoreDB,
+    rows: list[dict],
+    workspace_id: str | None,
+    session_id: str | None,
+    max_entries: int,
+) -> dict:
+    """Summarise the overflow, store the summary, then prune.
+
+    Returns {"deleted", "summarized", "summary_entry_id"}. When no
+    provider can summarise, the overflow is still pruned (the old
+    behaviour) and ``summarized`` is False, so the caller can say so
+    honestly instead of claiming a summary was made.
+    """
+    if len(rows) <= max_entries:
+        return {"deleted": 0, "summarized": False, "summary_entry_id": None}
+    rows.sort(key=lambda r: r.get("created_at") or "")
+    to_delete = rows[: len(rows) - max_entries]
+    summary = await _summarise_entries(db, to_delete, workspace_id)
+    summary_entry_id = None
+    if summary:
+        entry = await create_entry(
+            db,
+            MemoryEntryCreate(
+                role="system",
+                content=summary,
+                memory_type="summary",
+                session_id=session_id,
+                metadata={"source": "consolidation", "summarised_entries": len(to_delete)},
+            ),
+            workspace_id=workspace_id,
+            agent_id=to_delete[0].get("agent_id"),
+        )
+        summary_entry_id = str(entry["id"])
+    for entry in to_delete:
+        db.delete(MEMORY, entry["id"])
+    return {
+        "deleted": len(to_delete),
+        "summarized": summary is not None,
+        "summary_entry_id": summary_entry_id,
+    }
+
 
 async def consolidate_session_memory(
     db: FirestoreDB,
     session_id: str,
     agent_id: str | None = None,
     max_entries: int = 50,
-) -> int:
-    """Delete the oldest entries once a session exceeds max_entries."""
+) -> dict:
+    """Summarise then trim a session's oldest entries past max_entries."""
     rows = [r for r in db.query(MEMORY, "session_id", session_id)]
     if agent_id:
         rows = [r for r in rows if str(r.get("agent_id") or "") == str(agent_id)]
-
-    if len(rows) <= max_entries:
-        return 0
-
-    rows.sort(key=lambda r: r.get("created_at") or "")
-    to_delete = rows[: len(rows) - max_entries]
-    for entry in to_delete:
-        db.delete(MEMORY, entry["id"])
-    return len(to_delete)
+    workspace_id = rows[0].get("workspace_id") if rows else None
+    return await _consolidate(db, rows, workspace_id, session_id, max_entries)
 
 
 async def consolidate_workspace_memory(
     db: FirestoreDB,
     workspace_id: str,
     max_entries: int = 50,
-) -> int:
-    """Trim the oldest workspace memory entries once the workspace exceeds
-    ``max_entries`` (global consolidation). Higher-importance entries are kept."""
+) -> dict:
+    """Summarise then trim a workspace's oldest, least-important entries
+    past ``max_entries``. Higher-importance entries are kept."""
     rows = [
         r for r in db.query(MEMORY, "workspace_id", str(workspace_id))
         if not r.get("deleted_at")
     ]
-    if len(rows) <= max_entries:
-        return 0
-
     # Delete the oldest, least-important overflow first: sort ascending by
     # (importance with None treated as lowest, then created_at), and drop the
     # head of the list. High-importance entries always survive trimming.
@@ -191,10 +314,32 @@ async def consolidate_workspace_memory(
         r.get("importance_score") or 0,
         r.get("created_at") or "",
     ))
-    to_delete = rows[: len(rows) - max_entries]
-    for entry in to_delete:
+    overflow = rows[: max(0, len(rows) - max_entries)]
+    if not overflow:
+        return {"deleted": 0, "summarized": False, "summary_entry_id": None}
+    summary = await _summarise_entries(db, overflow, workspace_id)
+    summary_entry_id = None
+    if summary:
+        entry = await create_entry(
+            db,
+            MemoryEntryCreate(
+                role="system",
+                content=summary,
+                memory_type="summary",
+                session_id=None,
+                metadata={"source": "consolidation", "summarised_entries": len(overflow)},
+            ),
+            workspace_id=workspace_id,
+            agent_id=overflow[0].get("agent_id"),
+        )
+        summary_entry_id = str(entry["id"])
+    for entry in overflow:
         db.delete(MEMORY, entry["id"])
-    return len(to_delete)
+    return {
+        "deleted": len(overflow),
+        "summarized": summary is not None,
+        "summary_entry_id": summary_entry_id,
+    }
 
 
 async def update_importance(

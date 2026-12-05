@@ -212,35 +212,124 @@ async def delete_provider_config(db: FirestoreDB, provider) -> bool:
     return True
 
 
-async def test_connection(db: FirestoreDB, provider) -> tuple[bool, str]:
-    """Test the connection to a provider by making a minimal API call.
+# ─── Workspace-scoped provider overrides ─────────────────────────────
+# A workspace can bring its own key for a provider. The override is
+# stored in its own collection (one doc per workspace + provider, same
+# Fernet encryption as instance configs) and wins over the instance
+# default for that workspace only: the gateway resolves the override
+# first whenever a workspace_id is in play, everywhere else the
+# instance config is untouched. Listing never returns the key.
 
-    Supports every provider the gateway can route to: OpenAI-compatible
-    providers (OpenAI, Groq, Cerebras, OpenRouter, Mistral, DeepSeek, LLM API,
-    Together, Fireworks, and friends) are tested with a lightweight GET to
-    their ``/models`` endpoint; Anthropic and Google use their native health
-    calls; Ollama checks the local tags endpoint.
-    """
+WORKSPACE_PROVIDER_CONFIGS = "workspace_provider_configs"
+
+
+def _ws_doc_id(workspace_id: str, provider) -> str:
+    return f"{workspace_id}:{_doc_id(provider)}"
+
+
+def _public_ws_config(row: dict) -> dict:
+    """Workspace override without the encrypted key (safe to return)."""
+    return {
+        "id": row.get("id"),
+        "workspace_id": row.get("workspace_id"),
+        "provider": row.get("provider"),
+        "base_url": row.get("base_url"),
+        "default_model": row.get("default_model"),
+        "is_active": row.get("is_active", True),
+        "last_tested_at": row.get("last_tested_at"),
+        "last_error": row.get("last_error"),
+        "created_at": row.get("created_at"),
+        "updated_at": row.get("updated_at"),
+    }
+
+
+async def get_workspace_provider_config(
+    db: FirestoreDB, workspace_id: str, provider
+) -> dict | None:
+    """The workspace override for one provider, if one is set."""
+    return db.get(WORKSPACE_PROVIDER_CONFIGS, _ws_doc_id(workspace_id, provider))
+
+
+async def list_workspace_provider_configs(db: FirestoreDB, workspace_id: str) -> list[dict]:
+    """All provider overrides for a workspace (keys stripped)."""
+    rows = db.query(WORKSPACE_PROVIDER_CONFIGS, "workspace_id", str(workspace_id))
+    rows.sort(key=lambda r: r.get("provider") or "")
+    return [_public_ws_config(r) for r in rows]
+
+
+async def upsert_workspace_provider_config(
+    db: FirestoreDB, workspace_id: str, config_in: ProviderConfigCreate
+) -> dict:
+    """Create or update a workspace provider override (key encrypted)."""
+    doc_id = _ws_doc_id(workspace_id, config_in.provider)
+    existing = db.get(WORKSPACE_PROVIDER_CONFIGS, doc_id)
+    if existing:
+        existing["encrypted_api_key"] = _encrypt_key(config_in.api_key)
+        if config_in.base_url is not None:
+            existing["base_url"] = config_in.base_url
+        if config_in.default_model is not None:
+            existing["default_model"] = config_in.default_model
+        if config_in.config is not None:
+            existing["config"] = config_in.config
+        existing["is_active"] = True
+        existing["last_error"] = None
+        existing["updated_at"] = now_iso()
+    else:
+        existing = AttrDict({
+            "id": new_id(),
+            "workspace_id": str(workspace_id),
+            "provider": _doc_id(config_in.provider),
+            "encrypted_api_key": _encrypt_key(config_in.api_key),
+            "base_url": config_in.base_url,
+            "default_model": config_in.default_model,
+            "config": config_in.config,
+            "is_active": True,
+            "last_tested_at": None,
+            "last_error": None,
+            "created_at": now_iso(),
+            "updated_at": now_iso(),
+        })
+    db.set(WORKSPACE_PROVIDER_CONFIGS, doc_id, existing)
+    return _public_ws_config(existing)
+
+
+async def delete_workspace_provider_config(
+    db: FirestoreDB, workspace_id: str, provider
+) -> bool:
+    """Delete a workspace provider override (falls back to instance)."""
+    doc_id = _ws_doc_id(workspace_id, provider)
+    if db.get(WORKSPACE_PROVIDER_CONFIGS, doc_id) is None:
+        return False
+    db.delete(WORKSPACE_PROVIDER_CONFIGS, doc_id)
+    return True
+
+
+async def test_workspace_provider_connection(
+    db: FirestoreDB, workspace_id: str, provider
+) -> tuple[bool, str]:
+    """Test a workspace override's key against the provider (no writes
+    to the instance config)."""
+    config = await get_workspace_provider_config(db, workspace_id, provider)
+    if config is None:
+        return False, "No workspace override set for this provider"
+    api_key = _decrypt_key(config["encrypted_api_key"])
+    base_url = config.get("base_url")
+    success, error = await _probe_provider(provider, api_key, base_url)
+    config["last_tested_at"] = datetime.now(timezone.utc).isoformat()
+    config["last_error"] = error
+    db.set(WORKSPACE_PROVIDER_CONFIGS, _ws_doc_id(workspace_id, provider), config)
+    return success, error or "Connection successful"
+
+
+async def _probe_provider(provider, api_key: str, base_url: str | None) -> tuple[bool, str | None]:
+    """One live probe of a provider key. Shared by the instance and
+    workspace test paths so both test the same way."""
     from app.models.mcp import LLMProvider
     from app.services.provider_metadata import get_provider_metadata
 
-    config = await get_provider_config(db, provider)
-    if config is None:
-        return False, "Provider not configured"
-
-    api_key = _decrypt_key(config["encrypted_api_key"])
-    base_url = config.get("base_url") or get_provider_metadata(provider).get("base_url") or ""
-
+    base_url = base_url or get_provider_metadata(provider).get("base_url") or ""
     import httpx
 
-    async def _record(success: bool, error: str | None = None) -> tuple[bool, str]:
-        config["last_tested_at"] = datetime.now(timezone.utc).isoformat()
-        config["last_error"] = error
-        db.set(PROVIDER_CONFIGS, _doc_id(provider), config)
-        invalidate_provider_cache()
-        return success, error or "Connection successful"
-
-    # Native providers have their own API formats
     try:
         if provider == LLMProvider.ANTHROPIC:
             headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
@@ -256,52 +345,74 @@ async def test_connection(db: FirestoreDB, provider) -> tuple[bool, str]:
                     },
                 )
                 if r.status_code in (200, 201):
-                    return await _record(True)
+                    return True, None
                 try:
                     error = r.json().get("error", {}).get("message", str(r.status_code))
                 except Exception:
                     error = str(r.status_code)
-                return await _record(False, error)
+                return False, error
 
         elif provider == LLMProvider.GOOGLE:
             url = (base_url or f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}")
             async with httpx.AsyncClient(timeout=10) as client:
                 r = await client.get(url)
                 if r.status_code == 200:
-                    return await _record(True)
+                    return True, None
                 try:
                     error = r.json().get("error", {}).get("message", str(r.status_code))
                 except Exception:
                     error = str(r.status_code)
-                return await _record(False, error)
+                return False, error
 
         elif provider == LLMProvider.OLLAMA:
             url = (base_url or "http://localhost:11434").rstrip("/") + "/api/tags"
             async with httpx.AsyncClient(timeout=10) as client:
                 r = await client.get(url)
                 if r.status_code == 200:
-                    return await _record(True)
-                return await _record(False, f"HTTP {r.status_code}")
+                    return True, None
+                return False, f"HTTP {r.status_code}"
 
         else:
-            # All other providers (172+ from models.dev) are OpenAI-compatible
             url = (base_url or "https://api.openai.com/v1").rstrip("/") + "/models"
             headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
             async with httpx.AsyncClient(timeout=10) as client:
                 r = await client.get(url, headers=headers)
                 if r.status_code == 200:
-                    return await _record(True)
+                    return True, None
                 try:
                     error = r.json().get("error", {}).get("message", str(r.status_code))
                 except Exception:
                     error = str(r.status_code)
-                return await _record(False, error)
+                return False, error
 
     except Exception as e:
         error_msg = str(e)
         if api_key and len(api_key) > 6:
             error_msg = error_msg.replace(api_key, api_key[:4] + '****' + api_key[-4:])
-        return await _record(False, error_msg)
+        return False, error_msg
+
+
+async def test_connection(db: FirestoreDB, provider) -> tuple[bool, str]:
+    """Test the connection to a provider by making a minimal API call.
+
+    Supports every provider the gateway can route to: OpenAI-compatible
+    providers (OpenAI, Groq, Cerebras, OpenRouter, Mistral, DeepSeek, LLM API,
+    Together, Fireworks, and friends) are tested with a lightweight GET to
+    their ``/models`` endpoint; Anthropic and Google use their native health
+    calls; Ollama checks the local tags endpoint. The probe itself lives in
+    :func:`_probe_provider` (shared with workspace overrides).
+    """
+    config = await get_provider_config(db, provider)
+    if config is None:
+        return False, "Provider not configured"
+
+    api_key = _decrypt_key(config["encrypted_api_key"])
+    success, error = await _probe_provider(provider, api_key, config.get("base_url"))
+    config["last_tested_at"] = datetime.now(timezone.utc).isoformat()
+    config["last_error"] = error
+    db.set(PROVIDER_CONFIGS, _doc_id(provider), config)
+    invalidate_provider_cache()
+    return success, error or "Connection successful"
 
 
 def get_api_key_for_provider(provider_config: dict | None) -> str | None:
