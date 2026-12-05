@@ -1,6 +1,6 @@
 import { Suspense, useEffect } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
-import { AnimatePresence, motion } from 'framer-motion'
+import { motion } from 'framer-motion'
 import { useQuery } from '@tanstack/react-query'
 import Sidebar from './Sidebar'
 import ToastContainer from './Toast'
@@ -108,7 +108,12 @@ export default function Layout() {
 
   return (
     <ErrorBoundary>
-    <div className="min-h-screen text-surface-100">
+    {/* One source of truth for the sidebar width: the sidebar and the
+        main margin both read --sidebar-width, so they can never drift
+        apart and put content under the sidebar. The shadcn/ui Sidebar
+        pattern: the inset moves with the sidebar, children need no
+        offset of their own. */}
+    <div className="min-h-screen text-surface-100" style={{ '--sidebar-width': collapsed ? '4rem' : '15rem' } as React.CSSProperties}>
       {/* Ambient stage - fixed radial glows + film grain (AgentOS look).
           The wrapper above must stay transparent (no bg-*) so the negative-
           z stage shows through; body supplies the base background. */}
@@ -127,31 +132,30 @@ export default function Layout() {
 
       <main className={cn(
         'min-h-screen transition-[margin] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]',
-        'md:ml-60',
-        collapsed && 'md:ml-16',
+        'md:ml-[var(--sidebar-width)]',
         'pt-14 md:pt-0',
       )}>
         {/* Content caps at 1280px and stays centered. */}
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8">
           {/* One persistent banner on every guest-readable page. */}
           {isGuest && <GuestBanner />}
-          {/* Page transitions - true cross-fade on every route change.
-              popLayout pops the leaving page out of document flow, so the
-              incoming page fades in exactly where it will sit - no stacking,
-              no height jump, no scroll bounce. */}
-          <AnimatePresence initial={false} mode="popLayout">
-            <motion.div
-              key={location.pathname}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4, transition: { duration: 0.12, ease: 'easeOut' } }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            >
-              <Suspense fallback={<SkeletonPage />}>
-                <Outlet />
-              </Suspense>
-            </motion.div>
-          </AnimatePresence>
+          {/* Page transitions - enter fade only, no exit animation.
+              The old AnimatePresence mode="popLayout" popped the leaving
+              page out of flow with a frozen position snapshot: any layout
+              change during the exit (resize, sidebar collapse) left the
+              whole page rendered under the sidebar, and a stuck exit left
+              a black main area until reload. Pages now swap in place and
+              fade in, so no frame can ever sit under the sidebar. */}
+          <motion.div
+            key={location.pathname}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.15, ease: 'easeOut' }}
+          >
+            <Suspense fallback={<SkeletonPage />}>
+              <Outlet />
+            </Suspense>
+          </motion.div>
         </div>
       </main>
 
