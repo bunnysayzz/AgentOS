@@ -25,6 +25,7 @@ from app.api.webhooks import router as webhooks_router
 from app.api.dashboard import router as dashboard_router
 from app.api.demo import router as demo_router
 from app.api.budgets import router as budgets_router
+from app.api.outbound_webhooks import router as outbound_webhooks_router
 from app.api.webhook_debugger import router as webhook_debugger_router
 from app.api.evaluations import router as evaluations_router
 from app.api.iac import router as iac_router
@@ -63,6 +64,7 @@ router.include_router(webhooks_router)
 router.include_router(dashboard_router)
 router.include_router(demo_router)
 router.include_router(budgets_router)
+router.include_router(outbound_webhooks_router)
 router.include_router(webhook_debugger_router)
 router.include_router(evaluations_router)
 router.include_router(iac_router)

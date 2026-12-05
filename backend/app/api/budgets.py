@@ -20,6 +20,10 @@ class BudgetUpdate(BaseModel):
     # No alert_emails field: email alerts are not implemented (no SMTP
     # transport) and the Budget page no longer collects addresses.
     alert_webhook: str | None = Field(None, description="Webhook URL for alerts")
+    # Monthly caps that bind one agent or one user only. Other agents
+    # and users keep running when one of them hits its cap.
+    per_agent_limits: dict[str, float] | None = Field(None, description="Monthly cap per agent id (USD)")
+    per_user_limits: dict[str, float] | None = Field(None, description="Monthly cap per user id (USD)")
 
 
 @router.get("")
@@ -62,3 +66,15 @@ async def get_costs(
     """Get cost breakdown for a workspace by period (monthly/daily/30d)."""
     workspace = await get_workspace_or_404(workspace_id, db, current_user)
     return budget_service.get_period_costs(db, workspace["id"], period)
+
+
+@router.get("/costs/breakdown")
+async def get_cost_breakdown(
+    workspace_id: str,
+    period: str = "monthly",
+    db: FirestoreDB = Depends(get_db),
+    current_user: dict = Depends(get_current_active_user),
+):
+    """Cost breakdown by agent and by user, from the llm_calls ledger."""
+    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    return budget_service.get_cost_breakdown(db, workspace["id"], period)

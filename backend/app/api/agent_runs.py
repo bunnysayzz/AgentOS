@@ -33,6 +33,7 @@ from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.api.deps import get_current_user
 from app.api.workspaces import get_workspace_for_guest_read, get_workspace_for_run
+from app.services import budget_service, outbound_webhooks
 from app.models.workspace import Workspace
 from app.services import agent_runtime, agent_service, run_store
 
@@ -137,6 +138,37 @@ async def _post_webhook(url: str, payload: dict) -> None:
         logger.warning("run webhook POST to %s failed: %s", url, exc)
 
 
+async def _notify_run_finished(db: FirestoreDB, agent: dict, result: dict) -> None:
+    """Fan a finished run out to webhook subscriptions and re-check budget.
+
+    Best-effort: a dead subscriber never fails the run. The budget
+    check is the spend-path alert trigger: spend changed when the run
+    spent, so a crossed threshold alerts here, not only on a Budget
+    page view.
+    """
+    workspace_id = agent.get("workspace_id")
+    if not workspace_id:
+        return
+    status = result.get("status")
+    event = "run.completed" if status == "completed" else "run.failed"
+    payload = {
+        "event": event,
+        "run_id": str(result.get("run_id") or ""),
+        "agent_id": str(agent.get("id") or ""),
+        "status": status,
+        "output": result.get("output"),
+        "error": result.get("error"),
+    }
+    try:
+        await outbound_webhooks.dispatch_event(db, str(workspace_id), event, payload)
+    except Exception as exc:  # noqa: BLE001 - a dead subscriber never fails the run
+        logger.warning("run event dispatch failed: %s", exc)
+    try:
+        await budget_service.check_budget_and_notify(db, str(workspace_id))
+    except Exception:  # noqa: BLE001 - the budget check never fails the run
+        pass
+
+
 async def _run_background(
     db: FirestoreDB, agent: dict, run: dict, body: RunCreate, user_id: str | None
 ) -> None:
@@ -155,6 +187,7 @@ async def _run_background(
         result = {"run_id": str(run["id"]), "status": "failed", "error": str(exc)}
     if body.webhook_url:
         await _post_webhook(body.webhook_url, _envelope(result))
+    await _notify_run_finished(db, agent, result)
 
 
 # ─── Create a run ───────────────────────────────────────────────
@@ -208,6 +241,7 @@ async def create_run(
         budget_overrides=_budget_overrides(body),
         trigger_source=body.trigger_source,
     )
+    await _notify_run_finished(db, agent, result)
     return _envelope(result)
 
 
