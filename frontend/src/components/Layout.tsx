@@ -13,6 +13,8 @@ import { useUIStore } from '@/stores/uiStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useIsGuest } from '@/utils/guest'
 import { fetchDemoWorkspace } from '@/services/demo'
+import { fetchSetupStatus } from '@/services/demo'
+import { instanceName } from '@/utils/setupFlags'
 import api from '@/services/api'
 import { cn } from '@/utils/cn'
 import { MenuIcon, SunIcon, MoonIcon } from '@/components/Icons'
@@ -77,6 +79,15 @@ export default function Layout() {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
   }, [location.pathname])
 
+  // Instance brand from setup status (name from Admin Settings).
+  const { data: setupStatus } = useQuery({
+    queryKey: ['setup-status'],
+    queryFn: fetchSetupStatus,
+    staleTime: 10 * 60_000,
+    retry: false,
+  })
+  const brand = instanceName(setupStatus)
+
   // Per-route document titles so tabs and history stay meaningful.
   useEffect(() => {
     const TITLES: Record<string, string> = {
@@ -92,8 +103,8 @@ export default function Layout() {
     const segments = location.pathname.split('/').filter(Boolean)
     let label = ''
     for (const seg of segments) if (TITLES[seg]) label = TITLES[seg]
-    document.title = label ? `${label} · AgentOS` : 'AgentOS Studio'
-  }, [location.pathname])
+    document.title = label ? `${label} · ${brand}` : brand
+  }, [location.pathname, brand])
 
   return (
     <ErrorBoundary>

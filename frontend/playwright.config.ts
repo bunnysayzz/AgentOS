@@ -27,6 +27,28 @@ export default defineConfig({
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
+      // @mobile-tagged specs run on the device projects below, not here.
+      grepInvert: /@mobile/,
+    },
+    // Device projects (shadcn sidebar pattern): real mobile emulation,
+    // not a resized desktop window. Each runs only @mobile-tagged specs.
+    // browserName chromium: CI installs chromium only, and the iPhone
+    // device defaults to webkit; viewport/touch/UA still come from the
+    // device descriptor.
+    {
+      name: 'mobile-iphone-15',
+      use: { ...devices['iPhone 15'], browserName: 'chromium' },
+      grep: /@mobile/,
+    },
+    {
+      name: 'mobile-pixel-7',
+      use: { ...devices['Pixel 7'], browserName: 'chromium' },
+      grep: /@mobile/,
+    },
+    {
+      name: 'tablet-ipad-pro-11',
+      use: { ...devices['iPad Pro 11'], browserName: 'chromium' },
+      grep: /@mobile/,
     },
   ],
   webServer: [

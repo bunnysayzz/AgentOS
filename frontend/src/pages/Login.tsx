@@ -5,6 +5,7 @@ import { apiErrorMessage, errorCode, errorMessage } from '@/types/api'
 import AuthLayout, { AuthLoading } from '@/components/AuthLayout'
 import { useAuthStore } from '@/stores/authStore'
 import { fetchSetupStatus } from '@/services/demo'
+import { instanceEyebrow } from '@/utils/setupFlags'
 import { loginWithGoogle, checkGoogleRedirect, loginWithFirebaseEmail, firebaseUserToStoreUser, type FirebaseUser } from '@/services/firebase'
 import axios from 'axios'
 
@@ -253,7 +254,7 @@ export default function Login() {
   }
 
   return (
-    <AuthLayout eyebrow="AgentOS Studio | agent orchestration" title={'Welcome back'} subtitle={'Sign in to your account'}>
+    <AuthLayout eyebrow={instanceEyebrow(setupStatus)} title={'Welcome back'} subtitle={'Sign in to your account'}>
           {/* One-line reason the guest was sent here (RequireAuth), e.g.
               "Secrets need an account" - shown above the form, not hidden. */}
           {reason && (

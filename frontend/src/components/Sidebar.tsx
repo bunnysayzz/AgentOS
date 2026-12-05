@@ -13,6 +13,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
+import { fetchSetupStatus } from '@/services/demo'
+import { instanceName } from '@/utils/setupFlags'
 
 // ─── Navigation, grouped like industry tools (Overview / Build / …) ──
 const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon: React.FC<IconProps> }[] }[] = [
@@ -158,6 +160,15 @@ export default function Sidebar() {
   const isSuperuser = useAuthStore((s) => s.user?.isSuperuser)
   const clearSelectedWorkspace = useWorkspaceStore((s) => s.clearSelectedWorkspace)
   const queryClient = useQueryClient()
+  // Instance brand from setup status (name + tagline from Admin Settings).
+  const { data: setupStatus } = useQuery({
+    queryKey: ['setup-status'],
+    queryFn: fetchSetupStatus,
+    staleTime: 10 * 60_000,
+    retry: false,
+  })
+  const brand = instanceName(setupStatus)
+  const tagline = (setupStatus?.instance_tagline || '').trim()
   const location = useLocation()
   const navigate = useNavigate()
 
@@ -228,12 +239,25 @@ export default function Sidebar() {
             </div>
             {!collapsed && (
               <div className="min-w-0 leading-tight">
-                <span className="text-sm font-semibold tracking-tight text-surface-100">
-                  Agent<span className="text-primary-400">OS</span>
-                </span>
-                <span className="microlabel block mt-0.5">
-                  studio
-                </span>
+                {brand === 'AgentOS Studio' ? (
+                  <>
+                    <span className="text-sm font-semibold tracking-tight text-surface-100">
+                      Agent<span className="text-primary-400">OS</span>
+                    </span>
+                    <span className="microlabel block mt-0.5">
+                      {tagline || 'studio'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-sm font-semibold tracking-tight text-surface-100 truncate block">
+                      {brand}
+                    </span>
+                    <span className="microlabel block mt-0.5 truncate">
+                      {tagline || 'studio'}
+                    </span>
+                  </>
+                )}
               </div>
             )}
           </div>

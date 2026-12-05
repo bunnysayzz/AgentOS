@@ -8,6 +8,37 @@ import RequireAuth from '@/components/RequireAuth'
 import { LogoIcon } from '@/components/Icons'
 import { isLocalMode } from '@/utils/localMode'
 import { fetchSetupStatus } from '@/services/demo'
+import { useAuthStore } from '@/stores/authStore'
+import { firebaseSignOut, firebaseAuth } from '@/services/firebase'
+
+// App-level session cap (session_timeout_hours deployment setting):
+// Firebase tokens refresh hourly underneath, but a sign-in only stays
+// valid for N hours from sign-in time. Checked on navigation and once a
+// minute; on expiry the store is cleared and Firebase signs out, so the
+// next route hits the login wall.
+function SessionTimeoutWatcher() {
+  const location = useLocation()
+  const { data } = useQuery({
+    queryKey: ['setup-status'],
+    queryFn: fetchSetupStatus,
+    staleTime: 60_000,
+    retry: false,
+  })
+  useEffect(() => {
+    if (isLocalMode()) return
+    const timeoutHours = data?.session_timeout_hours
+    if (!(timeoutHours && timeoutHours > 0)) return
+    const check = () => {
+      if (useAuthStore.getState().checkSessionTimeout(timeoutHours)) {
+        void firebaseSignOut(firebaseAuth).catch(() => {})
+      }
+    }
+    check()
+    const id = window.setInterval(check, 60_000)
+    return () => window.clearInterval(id)
+  }, [data?.session_timeout_hours, location.pathname])
+  return null
+}
 
 // Visible loading state for lazy route chunks. The public routes (login,
 // setup, …) sit outside Layout, which is the only Suspense boundary in
@@ -143,6 +174,7 @@ function App() {
   return (
     <>
       <SetupRedirect />
+      <SessionTimeoutWatcher />
       <Suspense fallback={<RouteLoading />}>
       <Routes>
         {/* Public routes */}
