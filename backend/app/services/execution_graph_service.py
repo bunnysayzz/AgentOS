@@ -253,6 +253,31 @@ async def get_execution_trace(db: FirestoreDB, execution_id: str) -> dict | None
         for call in await mcp_service.get_recent_calls(db, limit=500, execution_id=run_id):
             if call["id"] not in {c["id"] for c in llm_calls}:
                 llm_calls.append(call)
+    # Legacy rows: runs recorded before the ledger carried the run id
+    # have execution_id None. Claim those that belong to a linked run
+    # by agent and time window, never a row already owned by another
+    # run, so old runs still trace even though nothing can re-tag them.
+    if runs:
+        seen_ids = {c["id"] for c in llm_calls}
+        agent_ids = {str(r.get("agent_id") or "") for r in runs}
+        legacy = await mcp_service.get_recent_calls(
+            db, limit=500, workspace_id=str(known_ws_id) if known_ws_id else None
+        )
+        for call in legacy:
+            if call.get("execution_id") is not None or call["id"] in seen_ids:
+                continue
+            if str(call.get("agent_id") or "") not in agent_ids:
+                continue
+            created = call.get("created_at") or ""
+            for row in runs:
+                if str(row.get("agent_id") or "") != str(call.get("agent_id") or ""):
+                    continue
+                started = row.get("started_at") or row.get("created_at") or ""
+                finished = row.get("completed_at") or ""
+                if created >= started and (not finished or created <= finished):
+                    llm_calls.append(call)
+                    seen_ids.add(call["id"])
+                    break
     llm_calls.sort(key=lambda c: c.get("created_at") or "")
 
     events, _total = await telemetry_service.list_events(

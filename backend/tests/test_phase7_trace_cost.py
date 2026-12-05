@@ -788,3 +788,99 @@ class TestTeamTrace:
         assert parent["child_cost_usd"] == pytest.approx(0.0002)
         assert parent["child_tokens"] == 30
         assert trace_body["totals"]["run_cost_usd"] == pytest.approx(0.0005)
+
+
+# ─── 8. Standalone runs: no execution id, the run id is the ledger key ───
+
+
+class TestStandaloneRunLedger:
+    async def test_standalone_run_lands_in_ledger_under_run_id(
+        self, client, auth_headers, db_session, test_user, monkeypatch
+    ):
+        """A run started with no execution id (runs API, demo chat,
+        plain execute) must still join the trace: the runtime tags its
+        model calls with the run id, and the trace totals agree."""
+        ws = await _make_ws(db_session, test_user, "Standalone WS")
+        agent = await _make_agent(db_session, ws, model_name="gpt-4o-mini")
+        agent["model_provider"] = "openai"
+        db_session.set(agent_service.AGENTS, agent["id"], agent)
+        await provider_service.upsert_provider_config(
+            db_session,
+            ProviderConfigCreate(provider=LLMProvider.OPENAI, api_key="test-key"),
+        )
+        monkeypatch.setattr(
+            mcp_service, "_call_openai_compatible",
+            _transport_fake(prompt=1000, completion=500),
+        )
+        result = await agent_runtime.run_agent(db_session, agent, "What is 2+3?")
+        assert result["status"] == "completed", result
+        run_id = result["run_id"]
+        assert result["usage"]["total_tokens"] == 1500
+
+        calls = await mcp_service.get_recent_calls(db_session, limit=10, execution_id=run_id)
+        assert len(calls) == 1, "the call must be findable by run id"
+        assert calls[0]["total_tokens"] == 1500
+        assert calls[0]["cost_usd"] == pytest.approx(
+            calculate_cost("gpt-4o-mini", 1000, 500)
+        )
+
+        trace = await client.get(
+            f"/api/v1/workspaces/{ws['id']}/executions/{run_id}/trace",
+            headers=auth_headers,
+        )
+        assert trace.status_code == 200, trace.text
+        totals = trace.json()["totals"]
+        assert totals["ledger_tokens"] == 1500
+        assert totals["ledger_cost_usd"] == pytest.approx(totals["run_cost_usd"])
+        assert totals["totals_agree"] is True
+
+    async def test_legacy_null_execution_row_claimed_by_time_window(
+        self, client, auth_headers, db_session, test_user
+    ):
+        """A run recorded before the ledger carried the run id has a
+        ledger row with execution_id None. The trace still claims it
+        when agent and time window match, and ignores a row outside
+        the window."""
+        ws = await _make_ws(db_session, test_user, "Legacy WS")
+        agent = await _make_agent(db_session, ws, model_name="gpt-4o-mini")
+        agent_row = await agent_service.get_agent_by_id(db_session, agent["id"])
+        run = await run_store.create_run(db_session, agent_row, "hi", execution_id=None)
+        # The run row totals come from the steps, so give it a step.
+        await run_store.add_step(db_session, run, {
+            "kind": "model", "name": "model call", "status": "completed",
+            "model": "gpt-4o-mini", "prompt_tokens": 100, "completion_tokens": 50,
+            "cost_usd": calculate_cost("gpt-4o-mini", 100, 50),
+        })
+        # The legacy call happened while the run was still running, as a
+        # real call would: after start, before completion.
+        inside = mcp_service._record_call(
+            db_session, ws["id"], agent["id"], None, LLMProvider.OPENAI,
+            "gpt-4o-mini", None, [{"role": "user", "content": "hi"}],
+            0.7, None, "hello", "stop", 100, 50,
+            calculate_cost("gpt-4o-mini", 100, 50), 90, False, None, False,
+        )
+        run = run_store.finish_run(db_session, run, status="completed", output="hello")
+        run = await run_store.get_run(db_session, str(run["id"]))
+        assert run["total_tokens"] == 150
+
+        outside = mcp_service._record_call(
+            db_session, ws["id"], agent["id"], None, LLMProvider.OPENAI,
+            "gpt-4o-mini", None, [{"role": "user", "content": "old"}],
+            0.7, None, "old", "stop", 10, 5,
+            calculate_cost("gpt-4o-mini", 10, 5), 90, False, None, False,
+        )
+        # Move the outside row before the run started.
+        outside["created_at"] = "2001-01-01T00:00:00+00:00"
+        db_session.set(mcp_service.LLM_CALLS, outside["id"], outside)
+
+        trace = await client.get(
+            f"/api/v1/workspaces/{ws['id']}/executions/{run['id']}/trace",
+            headers=auth_headers,
+        )
+        assert trace.status_code == 200, trace.text
+        body = trace.json()
+        call_ids = {c["id"] for c in body["llm_calls"]}
+        assert inside["id"] in call_ids, "in-window legacy row must be claimed"
+        assert outside["id"] not in call_ids, "out-of-window row must not be claimed"
+        assert body["totals"]["ledger_tokens"] == 150
+        assert body["totals"]["totals_agree"] is True
