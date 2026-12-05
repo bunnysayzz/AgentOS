@@ -123,7 +123,9 @@ describe('Layout workspace defaults', () => {
 
   it('signed-in user who explicitly switched to the demo workspace stays there', async () => {
     asSignedIn()
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'demo-new', selectedWorkspaceName: 'Demo Workspace' })
+    // Tagged 'signed-in': the user picked demo during this signed-in
+    // session, so the heal must keep it.
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'demo-new', selectedWorkspaceName: 'Demo Workspace', selectedWorkspaceMode: 'signed-in' })
     renderLayout()
 
     // Let every query settle, then confirm nothing yanked the user out.
@@ -132,6 +134,36 @@ describe('Layout workspace defaults', () => {
     })
     await new Promise((r) => setTimeout(r, 200))
     expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('demo-new')
+  })
+
+  it('signed-in user with a demo selection carried over from guest mode lands on their own workspace', async () => {
+    // Regression: the re-test browser was already signed in from an
+    // earlier session (no auth flip), holding a demo selection stored
+    // while a guest. The heal kept it because "selected === demo id"
+    // looked like an explicit choice. The mode tag is what tells the
+    // two apart: a guest-tagged demo selection is stale for a
+    // signed-in user.
+    asSignedIn()
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'demo-new', selectedWorkspaceName: 'Demo Workspace', selectedWorkspaceMode: 'guest' })
+    renderLayout()
+
+    await waitFor(() => {
+      expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('ws-personal')
+    })
+    expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Personal')
+  })
+
+  it('signed-in user with an untagged demo selection (stored before the mode tag existed) lands on their own workspace', async () => {
+    // A selection persisted before this fix has no mode tag (null after
+    // rehydrate). It cannot be proven to be an explicit signed-in
+    // choice, so a demo id with no tag is treated as stale too.
+    asSignedIn()
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'demo-new', selectedWorkspaceName: 'Demo Workspace', selectedWorkspaceMode: null })
+    renderLayout()
+
+    await waitFor(() => {
+      expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('ws-personal')
+    })
   })
 
   it('guest never fires the user-only workspace list request', async () => {
@@ -144,5 +176,24 @@ describe('Layout workspace defaults', () => {
     })
     const urls = (api.get as any).mock.calls.map((c: any[]) => c[0])
     expect(urls).not.toContain('/workspaces/')
+  })
+
+  it('rendering the switchers does not mutate the shared workspaces query cache', async () => {
+    // Regression: the sidebar and top-bar switchers merged the demo
+    // entry into the query data array in place, so the cached
+    // ['workspaces'] list gained the demo id and Layout's membership
+    // check treated demo as an own workspace. The heal could then never
+    // fire for a demo selection at all.
+    asSignedIn()
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-personal', selectedWorkspaceName: 'Personal', selectedWorkspaceMode: 'signed-in' })
+    renderLayout()
+
+    await waitFor(() => {
+      expect(queryClient.getQueryData(['demo-workspace'])).toBeDefined()
+    })
+    await new Promise((r) => setTimeout(r, 200))
+    const cached = queryClient.getQueryData(['workspaces']) as { id: string }[]
+    expect(Array.isArray(cached)).toBe(true)
+    expect(cached.map((w) => w.id)).toEqual(['ws-personal', 'ws-copy'])
   })
 })
