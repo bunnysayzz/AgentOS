@@ -25,6 +25,21 @@ interface Tool {
   config?: Record<string, unknown>; created_at: string
 }
 
+interface McpTool {
+  id: string; name: string; slug: string; description?: string; tool_type: string
+  server_id: string; server_name: string
+  schema_definition?: Record<string, unknown> | null
+}
+
+// MCP rows from GET /workspaces/{id}/mcp-tools, normalized to the
+// registered-tool shape so the detail view and Test run work the same.
+function mcpToolToRow(m: McpTool): Tool {
+  return {
+    id: m.id, name: m.name, slug: m.slug, description: m.description,
+    tool_type: 'mcp', source: m.server_name, is_active: true, created_at: '',
+  }
+}
+
 const TOOL_TABS: TabItem<'workspace' | 'public'>[] = [
   { id: 'workspace', label: 'Workspace' },
   { id: 'public', label: 'Public', icon: GlobeIcon },
@@ -107,6 +122,18 @@ function ToolsContent({ wsId }: { wsId: string }) {
     enabled: tab === 'public',
   })
 
+  // ── MCP tools: tools from the workspace's enabled MCP servers.
+  // They live in their own section below, and share the detail view
+  // and Test run with registered tools. Managed on the MCP page.
+  const { data: mcpToolsData } = useQuery({
+    queryKey: ['mcp-tools', wsId],
+    queryFn: () => api.get(`/workspaces/${wsId}/mcp-tools`).then((r) => r.data),
+    enabled: !!wsId && tab === 'workspace',
+  })
+  const mcpTools: McpTool[] = tab === 'workspace'
+    ? (Array.isArray(mcpToolsData) ? mcpToolsData : [])
+    : []
+
   const { mutate: create, isPending: creating } = useMutation({
     mutationFn: (d: ToolFormPayload) => api.post(`/workspaces/${wsId}/tools`, d).then((r) => r.data),
     onSuccess: (created) => {
@@ -151,12 +178,20 @@ function ToolsContent({ wsId }: { wsId: string }) {
     t.slug.toLowerCase().includes(search.toLowerCase()) ||
     t.tool_type.toLowerCase().includes(search.toLowerCase())
   )
+  const filteredMcp = mcpTools.filter((t) =>
+    !search || t.name.toLowerCase().includes(search.toLowerCase()) ||
+    t.slug.toLowerCase().includes(search.toLowerCase()) ||
+    t.server_name.toLowerCase().includes(search.toLowerCase())
+  )
   const isLoading = tab === 'workspace' ? wsLoading : pubLoading
+  const shownCount = filtered.length + filteredMcp.length
 
 
   // ── Detail View ──
   if (detailId) {
+    const isMcpTool = detailId.startsWith('mcp:')
     const tool = allTools.find((t) => t.id === detailId)
+      ?? (isMcpTool ? mcpTools.map(mcpToolToRow).find((t) => t.id === detailId) : undefined)
     if (!tool) return <div className="space-y-4"><button onClick={() => setDetailId(null)} className="text-primary-400">&larr; Back</button><p>Not found</p></div>
     return (
       <div className="space-y-6">
@@ -176,7 +211,8 @@ function ToolsContent({ wsId }: { wsId: string }) {
           </div>
           <div className="flex items-center gap-2">
             <span className="chip">{tool.tool_type}</span>
-            {tab === 'workspace' && canAdmin && (
+            {isMcpTool && <span className="chip">MCP server: {tool.source}</span>}
+            {tab === 'workspace' && canAdmin && !isMcpTool && (
               <>
                 <button onClick={() => setEditing(tool)} className="btn-secondary text-sm">Edit</button>
                 <button
@@ -198,6 +234,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
             <p className="text-xs text-surface-500 mb-1">Type</p>
             <p className="text-sm capitalize font-medium">{tool.tool_type}</p>
             {tool.source && <p className="text-xs text-surface-500 mt-1">Source: {tool.source}</p>}
+            {isMcpTool && <p className="text-xs text-surface-500 mt-1">Managed on the <Link to="/mcp" className="text-primary-400">MCP page</Link></p>}
           </div>
         </div>
         {tool.config && (
@@ -239,7 +276,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
     <div className="space-y-6">
       <PageHeader
         title="Tools"
-        subtitle={`${filtered.length} tool${filtered.length !== 1 ? 's' : ''}`}
+        subtitle={`${shownCount} tool${shownCount !== 1 ? 's' : ''}`}
         workspacePicker
         actions={isGuest ? (<Link to="/login?next=/tools&reason=Creating+tools+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating tools needs an account"><PlusIcon size={16} />New Tool</Link>) : canAdmin ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Tool</button>) : undefined}
       />
@@ -271,7 +308,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
 
       {isLoading ? (
         <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
-      ) : filtered.length === 0 ? (
+      ) : shownCount === 0 ? (
         <EmptyState
           icon={<WrenchIcon size={24} />}
           title={search ? 'No matching tools' : 'No tools found'}
@@ -323,6 +360,34 @@ function ToolsContent({ wsId }: { wsId: string }) {
               </div>
             </div>
           ))}
+        </div>
+      )}
+      {tab === 'workspace' && filteredMcp.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex items-baseline justify-between gap-2">
+            <h2 className="font-medium flex items-center gap-2">
+              <CpuIcon size={16} className="text-primary-400" />
+              MCP tools ({filteredMcp.length})
+            </h2>
+            <Link to="/mcp" className="text-xs text-primary-400 shrink-0">Manage servers on the MCP page</Link>
+          </div>
+          <p className="text-xs text-surface-500">Tools from the workspace's enabled MCP servers. Click one to test it, then bind it to an agent from the agent's Tools tab.</p>
+          <div className="grid gap-3">
+            {filteredMcp.map((tool) => (
+              <div key={tool.id} className="card flex items-center justify-between group cursor-pointer hover:border-surface-600/50 transition-all" onClick={() => setDetailId(tool.id)}>
+                <div className="flex items-center gap-4 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-surface-800 border border-surface-700/50 flex items-center justify-center flex-shrink-0">
+                    <CpuIcon size={18} className="text-primary-400" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="font-medium truncate group-hover:text-primary-400 transition-colors">{tool.name}</p>
+                    <p className="text-xs text-surface-500 truncate">{tool.slug} · mcp · {tool.server_name}{tool.description ? ` · ${tool.description.slice(0, 60)}` : ''}</p>
+                  </div>
+                </div>
+                <ChevronRightIcon size={16} className="text-surface-500 flex-shrink-0" />
+              </div>
+            ))}
+          </div>
         </div>
       )}
       {showCreate && !isGuest && canAdmin && (
