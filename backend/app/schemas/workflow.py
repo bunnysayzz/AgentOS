@@ -59,6 +59,7 @@ class WorkflowExecutionResponse(BaseModel):
     duration_ms: int | None
     total_tokens: int | None = None
     total_cost_usd: float | None = None
+    workflow_version: int | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}

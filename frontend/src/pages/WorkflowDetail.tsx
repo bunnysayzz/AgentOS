@@ -395,6 +395,9 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <span className={cn('chip text-xs capitalize flex-shrink-0', WORKFLOW_STATUS_COLORS[ex.status] || 'text-surface-400')}>{ex.status}</span>
+                    {ex.workflow_version != null && (
+                      <span className="chip text-xs flex-shrink-0" title="Workflow version this run was frozen at">v{ex.workflow_version}</span>
+                    )}
                     <span className="text-xs text-surface-500 font-mono truncate hidden sm:inline">{ex.id.slice(0, 12)}...</span>
                   </div>
                   <div className="flex items-center gap-3 flex-shrink-0">

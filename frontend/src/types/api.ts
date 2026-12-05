@@ -141,6 +141,7 @@ export interface WorkflowExecution {
   started_at?: string | null
   completed_at?: string | null
   duration_ms?: number | null
+  workflow_version?: number | null
   created_at: string
 }
 
