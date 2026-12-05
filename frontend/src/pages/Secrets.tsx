@@ -25,6 +25,11 @@ function SecretsContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const [showCreate, setShowCreate] = useState(false)
   const [form, setForm] = useState({ name: '', slug: '', description: '', value: '', environment: '', provider: 'generic' })
+  // Show-once: the value is never returned by the API, so the only copy
+  // the user ever sees is the one they just typed. Show it once after
+  // creation with a copy button, then drop it from state on dismiss.
+  const [justCreated, setJustCreated] = useState<{ name: string; slug: string; value: string } | null>(null)
+  const [copied, setCopied] = useState(false)
 
   const { data: secrets, isLoading } = useQuery({
     queryKey: ['secrets', wsId],
@@ -34,7 +39,13 @@ function SecretsContent({ wsId }: { wsId: string }) {
 
   const { mutate: create, isPending: creating } = useMutation({
     mutationFn: (d: typeof form) => api.post(`/workspaces/${wsId}/secrets/`, d).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['secrets', wsId] }); qc.invalidateQueries({ queryKey: ['dashboard-stats'] }); setShowCreate(false); setForm({ name: '', slug: '', description: '', value: '', environment: '', provider: 'generic' }) },
+    onSuccess: (_data, vars) => {
+      qc.invalidateQueries({ queryKey: ['secrets', wsId] }); qc.invalidateQueries({ queryKey: ['dashboard-stats'] });
+      setShowCreate(false);
+      setJustCreated({ name: vars.name, slug: vars.slug || vars.name.toLowerCase().replace(/[^a-z0-9_]/g, '_'), value: vars.value });
+      setCopied(false);
+      setForm({ name: '', slug: '', description: '', value: '', environment: '', provider: 'generic' });
+    },
   })
 
   const { mutate: remove } = useMutation({
@@ -53,6 +64,39 @@ function SecretsContent({ wsId }: { wsId: string }) {
         workspacePicker
         actions={<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Secret</button>}
       />
+
+      {/* How secrets are used: by reference, resolved server-side only */}
+      <div className="rounded-2xl bg-surface-800/50 border border-surface-700/50 p-4">
+        <p className="text-sm font-medium">Use secrets in agents, tools and MCP servers</p>
+        <p className="text-xs text-surface-500 mt-1 leading-relaxed">
+          Write <code className="font-mono text-surface-300">{`{{secrets.${list[0]?.slug || 'MY_KEY'}}}`}</code> in an
+          agent&apos;s instructions, a tool&apos;s auth config, or an MCP server header. The value is filled in on the
+          server at run time only: it is never shown in the UI, never stored in the agent, and never travels in an
+          exported or cloned agent. A missing secret fails the run with a clear error instead of sending a blank value.
+        </p>
+      </div>
+
+      {/* Show-once: the value is never returned by the API again */}
+      {justCreated && (
+        <div className="rounded-2xl bg-amber-500/10 border border-amber-500/30 p-4 space-y-2">
+          <p className="text-sm font-medium text-amber-300">Secret saved: {justCreated.name}</p>
+          <p className="text-xs text-surface-400 leading-relaxed">
+            Copy this value now. It is shown once only and can never be retrieved again.
+            Reference it as <code className="font-mono text-surface-200">{`{{secrets.${justCreated.slug}}}`}</code>.
+          </p>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <code className="flex-1 min-w-0 break-all rounded-lg bg-surface-950/70 border border-surface-700/30 px-3 py-2 font-mono text-xs text-surface-200">{justCreated.value}</code>
+            <button
+              onClick={async () => { try { await navigator.clipboard.writeText(justCreated.value); setCopied(true) } catch { /* clipboard unavailable */ } }}
+              className="btn-secondary text-sm flex-shrink-0"
+            >
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+            <button onClick={() => setJustCreated(null)} className="btn-secondary text-sm flex-shrink-0">Done</button>
+          </div>
+        </div>
+      )}
+
       {isLoading ? (
         <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
       ) : list.length === 0 ? (
@@ -64,12 +108,12 @@ function SecretsContent({ wsId }: { wsId: string }) {
         />
       ) : (
         <div className="grid gap-3">{list.map((sec) => (
-          <div key={sec.id} className="card flex items-center justify-between group">
-            <div className="flex items-center gap-4">
-              <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/10 flex items-center justify-center"><KeyIcon size={18} className="text-amber-400" /></div>
-              <div><p className="font-medium">{sec.name}</p><p className="text-xs text-surface-500">/{sec.slug}{sec.environment ? ` · ${sec.environment}` : ''}</p></div>
+          <div key={sec.id} className="card flex items-center justify-between gap-3 group">
+            <div className="flex items-center gap-4 min-w-0 flex-1">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/10 flex items-center justify-center flex-shrink-0"><KeyIcon size={18} className="text-amber-400" /></div>
+              <div className="min-w-0"><p className="font-medium truncate">{sec.name}</p><p className="text-xs text-surface-500 truncate">/{sec.slug}{sec.environment ? ` · ${sec.environment}` : ''} · use as {`{{secrets.${sec.slug}}}`}</p></div>
             </div>
-            <button onClick={() => confirm.danger('Delete Secret?', `Delete "${sec.name}"? This cannot be undone.`, async () => remove(sec.id))} className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-red-500/10 text-surface-500 hover:text-red-400 transition-all">
+            <button onClick={() => confirm.danger('Delete Secret?', `Delete "${sec.name}"? This cannot be undone.`, async () => remove(sec.id))} className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-red-500/10 text-surface-500 hover:text-red-400 transition-all flex-shrink-0">
               <Trash2Icon size={14} />
             </button>
           </div>

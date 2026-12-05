@@ -12,8 +12,6 @@ import time
 from datetime import datetime, timezone
 
 from cryptography.fernet import Fernet
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 from app.core.db import AttrDict, FirestoreDB, new_id, now_iso
 from app.core.config import settings
@@ -45,14 +43,9 @@ _FERNET_PREFIX = "fernet:"
 
 def _get_fernet() -> Fernet:
     """Derive a Fernet key from ENCRYPTION_KEY (matches secret_service)."""
-    kdf = PBKDF2HMAC(
-        algorithm=hashes.SHA256(),
-        length=32,
-        salt=b"agentos-provider-config",
-        iterations=100_000,
-    )
-    key = base64.urlsafe_b64encode(kdf.derive(settings.ENCRYPTION_KEY.encode()))
-    return Fernet(key)
+    from app.services.key_provider import get_fernet as _provider_fernet
+
+    return _provider_fernet("provider-config")
 
 
 def _encrypt_key(api_key: str) -> str:
@@ -80,6 +73,56 @@ def _decrypt_key(encrypted: str) -> str:
 
 def _doc_id(provider) -> str:
     return provider.value if hasattr(provider, "value") else str(provider)
+
+
+def masked_key_hint(encrypted: str | None) -> str | None:
+    """Dify-style masked hint for a stored key: first 2 + *** + last 2.
+
+    The UI shows this after creation so the user can tell keys apart.
+    The full key is never returned anywhere.
+    """
+    if not encrypted:
+        return None
+    try:
+        key = _decrypt_key(encrypted)
+    except Exception:
+        return None
+    if len(key) <= 4:
+        return "****"
+    return f"{key[:2]}***{key[-2:]}"
+
+
+def _validate_custom_config(config_in: ProviderConfigCreate, existing: dict | None) -> None:
+    """Fail loud on an incomplete custom provider (LibreChat anti-pattern).
+
+    LibreChat silently drops custom endpoints missing name/baseURL/apiKey/
+    models. AgentOS does the opposite: saving a custom provider without
+    a base URL or a default model is a 400 naming the missing field,
+    at add time, not a silent failure at first chat. Merged values count:
+    an update that omits base_url keeps the stored one.
+    """
+    if _doc_id(config_in.provider) != "custom":
+        return
+    base_url = (
+        config_in.base_url
+        if config_in.base_url is not None
+        else (existing or {}).get("base_url")
+    )
+    default_model = (
+        config_in.default_model
+        if config_in.default_model is not None
+        else (existing or {}).get("default_model")
+    )
+    if not (base_url or "").strip():
+        raise ValueError(
+            "Custom provider needs a base URL: set 'base_url' to your "
+            "OpenAI-compatible endpoint, e.g. https://my-gateway.example.com/v1."
+        )
+    if not (default_model or "").strip():
+        raise ValueError(
+            "Custom provider needs a default model: set 'default_model' to "
+            "a model id the endpoint serves, e.g. my-model."
+        )
 
 
 async def get_provider_config(db: FirestoreDB, provider) -> dict | None:
@@ -110,8 +153,16 @@ async def list_provider_configs(db: FirestoreDB) -> list[dict]:
 
 async def upsert_provider_config(db: FirestoreDB, config_in: ProviderConfigCreate) -> dict:
     """Create or update a provider config."""
+    from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed
+
     doc_id = _doc_id(config_in.provider)
+    if config_in.base_url:
+        try:
+            check_url_allowed(config_in.base_url)
+        except SSRFBlockedError as e:
+            raise ValueError(str(e))
     existing = db.get(PROVIDER_CONFIGS, doc_id)
+    _validate_custom_config(config_in, existing)
 
     if existing:
         existing["encrypted_api_key"] = _encrypt_key(config_in.api_key)
@@ -119,6 +170,8 @@ async def upsert_provider_config(db: FirestoreDB, config_in: ProviderConfigCreat
             existing["base_url"] = config_in.base_url
         if config_in.default_model is not None:
             existing["default_model"] = config_in.default_model
+        if config_in.display_name is not None:
+            existing["display_name"] = config_in.display_name
         if config_in.config is not None:
             existing["config"] = config_in.config
         existing["is_active"] = True
@@ -130,6 +183,7 @@ async def upsert_provider_config(db: FirestoreDB, config_in: ProviderConfigCreat
             "encrypted_api_key": _encrypt_key(config_in.api_key),
             "base_url": config_in.base_url,
             "default_model": config_in.default_model,
+            "display_name": config_in.display_name,
             "config": config_in.config,
             "is_active": True,
             "last_tested_at": None,
@@ -235,6 +289,8 @@ def _public_ws_config(row: dict) -> dict:
         "provider": row.get("provider"),
         "base_url": row.get("base_url"),
         "default_model": row.get("default_model"),
+        "display_name": row.get("display_name"),
+        "key_hint": masked_key_hint(row.get("encrypted_api_key")),
         "is_active": row.get("is_active", True),
         "last_tested_at": row.get("last_tested_at"),
         "last_error": row.get("last_error"),
@@ -261,14 +317,24 @@ async def upsert_workspace_provider_config(
     db: FirestoreDB, workspace_id: str, config_in: ProviderConfigCreate
 ) -> dict:
     """Create or update a workspace provider override (key encrypted)."""
+    from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed
+
+    if config_in.base_url:
+        try:
+            check_url_allowed(config_in.base_url)
+        except SSRFBlockedError as e:
+            raise ValueError(str(e))
     doc_id = _ws_doc_id(workspace_id, config_in.provider)
     existing = db.get(WORKSPACE_PROVIDER_CONFIGS, doc_id)
+    _validate_custom_config(config_in, existing)
     if existing:
         existing["encrypted_api_key"] = _encrypt_key(config_in.api_key)
         if config_in.base_url is not None:
             existing["base_url"] = config_in.base_url
         if config_in.default_model is not None:
             existing["default_model"] = config_in.default_model
+        if config_in.display_name is not None:
+            existing["display_name"] = config_in.display_name
         if config_in.config is not None:
             existing["config"] = config_in.config
         existing["is_active"] = True
@@ -282,6 +348,7 @@ async def upsert_workspace_provider_config(
             "encrypted_api_key": _encrypt_key(config_in.api_key),
             "base_url": config_in.base_url,
             "default_model": config_in.default_model,
+            "display_name": config_in.display_name,
             "config": config_in.config,
             "is_active": True,
             "last_tested_at": None,
@@ -331,6 +398,35 @@ async def _probe_provider(provider, api_key: str, base_url: str | None) -> tuple
     import httpx
 
     try:
+        if provider == LLMProvider.CUSTOM:
+            # A custom provider is any OpenAI-compatible endpoint: it has
+            # no hardcoded base URL, so one is required, and the probe is
+            # the plain GET {base_url}/models call. Without the branch the
+            # generic path below would silently probe api.openai.com with
+            # the user's key for their gateway, which fails confusingly.
+            from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed
+
+            if not (base_url or "").strip():
+                return False, (
+                    "Custom provider needs a base URL. Set it on the "
+                    "Providers page, then test again."
+                )
+            try:
+                check_url_allowed(base_url)
+            except SSRFBlockedError as e:
+                return False, str(e)
+            url = base_url.rstrip("/") + "/models"
+            headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+            async with httpx.AsyncClient(timeout=10) as client:
+                r = await client.get(url, headers=headers)
+                if r.status_code == 200:
+                    return True, None
+                try:
+                    error = r.json().get("error", {}).get("message", str(r.status_code))
+                except Exception:
+                    error = str(r.status_code)
+                return False, error
+
         if provider == LLMProvider.ANTHROPIC:
             headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
             url = (base_url or "https://api.anthropic.com").rstrip("/") + "/v1/messages"
@@ -420,3 +516,64 @@ def get_api_key_for_provider(provider_config: dict | None) -> str | None:
     if provider_config is None:
         return None
     return _decrypt_key(provider_config["encrypted_api_key"])
+
+
+async def fetch_provider_models(
+    db: FirestoreDB,
+    provider,
+    api_key: str | None = None,
+    base_url: str | None = None,
+    workspace_id: str | None = None,
+) -> list[str]:
+    """Live model list for a provider via GET {base_url}/models.
+
+    Uses the supplied key/URL when given (the fetch-models form, nothing
+    stored), else the stored config: workspace override first, then the
+    instance config. Raises ValueError with a plain message on any
+    failure; the caller turns it into a 400.
+    """
+    import httpx
+
+    from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed
+
+    if api_key is None or base_url is None:
+        config = None
+        if workspace_id:
+            config = await get_workspace_provider_config(db, str(workspace_id), provider)
+        if config is None:
+            config = await get_provider_config(db, provider)
+        if config is None:
+            raise ValueError("Provider not configured")
+        if api_key is None:
+            api_key = _decrypt_key(config["encrypted_api_key"])
+        if base_url is None:
+            base_url = config.get("base_url")
+    if not (base_url or "").strip():
+        if provider == "custom" or str(provider) == "custom":
+            raise ValueError("Custom provider needs a base URL before models can be listed")
+        from app.services.provider_metadata import get_provider_metadata
+
+        base_url = get_provider_metadata(provider).get("base_url") or ""
+    if not (base_url or "").strip():
+        raise ValueError("No base URL for this provider")
+    try:
+        check_url_allowed(base_url)
+    except SSRFBlockedError as e:
+        raise ValueError(str(e))
+    url = base_url.rstrip("/") + "/models"
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            r = await client.get(
+                url,
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            )
+    except Exception as e:
+        raise ValueError(f"Could not reach the provider: {e}")
+    if r.status_code != 200:
+        try:
+            error = r.json().get("error", {}).get("message", str(r.status_code))
+        except Exception:
+            error = str(r.status_code)
+        raise ValueError(f"Provider returned HTTP {r.status_code}: {error}")
+    data = r.json().get("data") or []
+    return [str(item.get("id")) for item in data if isinstance(item, dict) and item.get("id")]

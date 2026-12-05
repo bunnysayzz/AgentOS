@@ -61,7 +61,7 @@ export default function AddProviderForm({
         ))}
       </div>
 
-      <div className="flex gap-3">
+      <div className="flex flex-col sm:flex-row gap-3">
         <input
           ref={keyInputRef}
           type="text"
@@ -69,7 +69,7 @@ export default function AddProviderForm({
           onChange={(e) => onApiKeyChange(e.target.value)}
           placeholder="Paste your API key here..."
           className={cn(
-            'input-field flex-1 font-mono text-sm transition-all',
+            'input-field flex-1 font-mono text-sm transition-all min-w-0',
             addStatus === 'done' && 'border-emerald-500/50 bg-emerald-500/5',
             addStatus === 'error' && 'border-red-500/50',
           )}
@@ -80,7 +80,7 @@ export default function AddProviderForm({
         <button
           onClick={onAdd}
           disabled={!apiKeyInput.trim() || addStatus === 'detecting' || addStatus === 'saving'}
-          className="btn-primary flex items-center gap-2 whitespace-nowrap min-w-[120px] justify-center"
+          className="btn-primary flex items-center gap-2 whitespace-nowrap w-full sm:w-auto sm:min-w-[120px] justify-center"
         >
           {addStatus === 'detecting' || addStatus === 'saving' ? (
             <>
