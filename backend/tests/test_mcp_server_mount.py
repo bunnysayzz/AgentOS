@@ -122,3 +122,19 @@ def test_mcp_initialize_lists_tools_and_calls_one(mcp_client):
         result = _sse_payloads(resp)[0]["result"]
         assert result["isError"] is False
         assert result["structuredContent"] == {"result": []}
+
+
+def test_mcp_tools_rest_lists_live_server_tools(mcp_client):
+    """GET /api/v1/mcp/tools reads the live server object, so the API
+    Keys guide renders the real tool list without hardcoding it."""
+    with mcp_client as client:
+        resp = client.get("/api/v1/mcp/tools")
+        assert resp.status_code == 200
+        tools = resp.json()
+        names = [t["name"] for t in tools]
+        assert names == [
+            "list_workspaces", "list_agents", "run_agent", "list_tools",
+            "execute_tool", "chat", "memory_search", "memory_store",
+        ]
+        # Every tool carries a description - the guide renders it.
+        assert all(t["description"] for t in tools)

@@ -12,6 +12,7 @@ from app.api.deps import get_current_active_user, get_optional_user, require_sup
 from app.schemas.mcp import (
     ChatCompletionRequest,
     ChatCompletionResponse,
+    MCPToolInfo,
     ModelInfo,
     ModelListResponse,
     CostSummary,
@@ -63,6 +64,21 @@ async def delete_mcp_marketplace_entry(
     if not mcp_service.delete_marketplace_entry(db, entry_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Marketplace entry not found")
     return None
+
+
+# ─── Server tools (live) ──────────────────────────────────
+
+
+@router.get("/mcp/tools", response_model=list[MCPToolInfo])
+async def list_mcp_tools():
+    """List the tools the AgentOS MCP server exposes, read live from the
+    server object - not a hardcoded list. If a tool is added or removed
+    in app.services.mcp_server, this list changes with it on the next
+    load, and the API Keys guide renders it without a code change."""
+    from app.services.mcp_server import mcp
+
+    tools = await mcp.list_tools()
+    return [MCPToolInfo(name=t.name, description=t.description or "") for t in tools]
 
 
 # ─── Chat/Completion ────────────────────────────────
