@@ -304,6 +304,16 @@ somewhere nobody can resume it), and condition, loop and sub-workflow
 nodes are built through the DAG JSON for now, the linear step editor
 only builds agent, tool and prompt steps until the canvas editor lands.
 
+Per-node failure handling: a node config can carry `retry`
+(`{max_attempts` 1 to 5, `backoff_ms` 0 to 60000, `backoff_factor` 1 to
+10) and `on_error` (`stop`, the default, `continue`, or
+`continue_with_default` with a `default_output` object). A retried node
+records its attempt count on its output and graph node, and each attempt
+leaves its own graph node, so the trace shows what was tried. With
+`continue`, the run carries on with `{"error": ...}` as the node output;
+a failed condition with `continue` counts as false. The step editor has
+a retries number and an on-error picker per step.
+
 ## Contributing
 
 AgentOS Studio is open source under the MIT license and welcomes contributors.
