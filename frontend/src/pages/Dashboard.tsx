@@ -651,7 +651,10 @@ export default function Dashboard() {
               {established ? 'Here\'s what\'s happening across your studio.' : 'Finish setting up your studio.'}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          {/* Workspace picker: wraps instead of stretching the page.
+              With many workspaces the row was 5k px wide and pushed the
+              whole dashboard sideways at phone widths. */}
+          <div className="flex flex-wrap items-center gap-2">
             {stats.workspaceCount > 1 && (
               <>
                 {stats.workspaces.map((ws: { id: string; name: string }) => (
