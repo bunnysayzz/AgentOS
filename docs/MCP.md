@@ -21,6 +21,17 @@ One of these, as a `Bearer` token:
 
 No token returns 401. There is no anonymous access.
 
+### Opening /mcp in a browser
+
+Opening the URL in a browser is not a protocol call, so it does not
+show the 401 a machine client gets. A browser GET returns a small
+landing page explaining the endpoint, with a Claude Desktop config
+snippet and a link back to this doc. A non-browser GET returns 405
+with a JSON-RPC error and an `Allow: POST, OPTIONS` header, per the
+MCP spec (a server MUST answer 405 when it offers no GET SSE stream).
+Protocol calls (POST) without a token still return 401, with a message
+saying where to create a key.
+
 ### Tools
 
 Every tool takes an explicit `workspace_id` (except `chat`). List
