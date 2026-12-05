@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner.svg" alt="AgentOS Studio | Self-hosted agent studio. Your keys. Your data." width="100%" />
+<img src="assets/banner.svg" alt="AgentOS Studio - self-hosted agent studio. Your keys. Your data." width="100%" />
 
 <br />
 
@@ -11,9 +11,11 @@
 
 ## Self-hosted agent studio. Your keys. Your data.
 
-AgentOS Studio is a **bring-your-own-key** control plane for AI agents - the part of the stack that OpenAI's ChatGPT and hosted platforms keep locked in. Run it on your own infrastructure, connect your own LLM API keys, and get chat, agents, workflows, tools, secrets, and execution tracing in one deploy.
+AgentOS Studio is a **bring-your-own-key** control plane for AI agents: workspaces with real roles, versioned agents and prompts, a ReAct run loop you can call from outside, tools that resolve fresh on every run, enforcing guardrails, durable traces with tokens and cost, and memory that chats actually write and agents actually read. Run it on your own infrastructure, connect your own LLM API keys, and keep your data where you put it.
 
 No per-seat pricing. No inference markup. No data leaving your infrastructure.
+
+![AgentOS Studio demo - open an agent, send a chat, watch the reply and the trace with tokens and cost](docs/assets/demo.gif)
 
 ---
 
@@ -27,49 +29,55 @@ Building real AI agents means juggling a pile of disconnected pieces:
 - **Reinventing the wheel** - every team rebuilds the same chat + agent + workflow plumbing
 - **No safe way to share** an agent that works with someone else
 
-AgentOS Studio turns that pile into one self-hosted control plane: **workspaces with real roles, versioned agents and prompts, an execution engine with approval gates, encrypted secrets, tool bindings, node-level tracing, and cost telemetry.**
-
-## What's inside
-
-| | |
-|---|---|
-| 🤖 **Agents** | Configurable models, system prompts, tool bindings, full lifecycle (start / pause / resume / cancel) |
-| ⚡ **Workflows** | Sequential & approval-gated flows with manual / webhook / cron triggers |
-| 💬 **Chat** | LLM chat completions through your own providers (OpenAI-compatible) |
-| 🧠 **Memory** | Session-based persistent memory with search, consolidation & importance scoring |
-| 🔧 **Tools** | Versioned tool definitions with per-agent binding |
-| 🛡️ **Guardrails** | Input rail (injection + PII), budget reservation, approval pause on write tools, SSRF guard, output validation |
-| 📝 **Prompts** | Version-controlled prompt templates with variables & rollback |
-| 🔐 **Secrets** | Encrypted credential storage, workspace & environment-scoped |
-| 🔌 **MCP Gateway** | Model routing, usage analytics, and live completions |
-| 🔀 **Execution Graphs** | Node-level execution tracing & debugging |
-| 📊 **Telemetry** | Event logging, audit trails, cost & duration dashboards |
-| 🎯 **Evaluations** | Test-case suites, LLM-judged runs, pass rates & regression detection |
-| 🔀 **A/B Testing** | Split-test prompt variants, compare scores, latency & feedback |
-| 🏗️ **Infrastructure as Code** | Export / import agents, workflows, prompts & tools as YAML manifests |
-| 🌐 **Community Gallery** | Publish an agent, or clone one someone else built, with one click |
-| 👥 **Workspaces** | Multi-tenant isolation with Owner / Admin / Member / Viewer roles |
-
-> 📖 Full architecture walkthrough (API map, data model, state machines, auth flow): **[ARCHITECTURE.md](ARCHITECTURE.md)**
-
----
+AgentOS Studio turns that pile into one self-hosted control plane. The point is not the list of features, it is that they agree with each other: a run you start in chat shows up in the dashboard and in telemetry with the same tokens and cost, its trace shows the tool call, and the memory it wrote is there on the next run.
 
 ## Screenshots
 
-Taken from the live demo at https://agentos-3e03748b3b01.herokuapp.com/ in guest mode, no sign-in needed. The demo workspace is read-only and resets hourly.
+Captured from the real app: Dashboard and agent chat from the guest demo (no sign-in), Teams and Settings from a local run.
 
-| Dashboard | Agents |
+| Dashboard | Agent chat with trace |
 |---|---|
-| ![Dashboard - demo workspace overview with agent, workflow, prompt, tool and artifact counts](docs/screenshots/dashboard.png) | ![Agents - Research Analyst, Support Hero, Code Reviewer and Brief Writer](docs/screenshots/agents.png) |
-| ![Gallery - community agent gallery with Research Analyst and Support Hero](docs/screenshots/gallery.png) | ![Tools - Calculator, Current Date and Time, Get Order Status, Search Knowledge Base and Slack Notify](docs/screenshots/tools.png) |
+| ![Dashboard - workspace overview with agent, workflow, prompt, tool and artifact counts](docs/assets/dashboard.png) | ![Agent chat - a run with its trace, tokens and cost](docs/assets/chat-trace.png) |
+| Teams | Settings |
+| ![Teams - supervisor team with member agents, runs and schedules](docs/assets/teams.png) | ![Settings - Profile, Security, API Keys and Admin tabs on one page](docs/assets/settings.png) |
 
-![Demo workspace - workspace overview with counts and workspace domains](docs/screenshots/demo-workspace.png)
+---
+
+## What is inside
+
+| | |
+|---|---|
+| Agents | Configurable models, system prompts, tool bindings, full lifecycle (start / pause / resume / cancel) |
+| ReAct runner | A real run loop with tool calling, callable from the UI and from outside: `POST /agents/{id}/runs` (sync, stream, background), trace read-back by run id |
+| Tool sync | One tool registry, resolved fresh at run start. MCP servers refresh on a schedule and on demand, dead servers are isolated and named instead of failing the run, per-tool retry plus circuit breaker, native tool calling on Anthropic and Google |
+| Guardrails | Enforcing, not labels: input rail (injection + PII), pre-call budget reservation, approval pause on write tools, SSRF guard, output validation, tool-output rail, full audit trail |
+| Super-agent teams | A supervisor agent delegates to member agents with `delegate_to_<member>` tool calls, never prose. Each delegation is a first-class sub-run linked by `parent_run_id`, with its own tokens and cost |
+| Scheduling | One-time and cron schedules for agents and teams, timezone aware, traced like manual runs with the trigger source shown |
+| Workflows | Sequential and approval-gated flows with manual, webhook, and cron triggers |
+| Chat | LLM chat completions through your own providers (OpenAI-compatible) |
+| Memory | Session-based persistent memory with search, consolidation, and importance scoring. Chats write it, agents read it |
+| Tools | Versioned tool definitions with per-agent binding |
+| Prompts | Version-controlled prompt templates with variables and rollback |
+| Secrets | Encrypted credential storage, workspace and environment scoped |
+| MCP server | A real MCP server at `/mcp` (Streamable HTTP) with 8 tools: list_workspaces, list_agents, run_agent, list_tools, execute_tool, chat, memory_search, memory_store. Connect Claude Desktop, Cursor, Claude Code, or MCP Inspector with an API key from Settings |
+| MCP Gateway | Custom MCP servers with Verify Connection, curated marketplace, SSRF guardrail |
+| Execution traces | Node-level tracing for agent, team, and workflow runs, with tokens and cost on every run |
+| Telemetry | Event logging, audit trails, cost and duration dashboards |
+| Evaluations | Test-case suites, LLM-judged runs, pass rates, regression detection |
+| A/B Testing | Split-test prompt variants, compare scores, latency, and feedback |
+| Infrastructure as Code | Export and import agents, workflows, prompts, and tools as YAML manifests |
+| Community Gallery | Publish an agent, or clone one someone else built, with one click |
+| Workspaces | Multi-tenant isolation with Owner / Admin / Member / Viewer roles. Guest mode is read-only demo, signed-in users get their own Personal workspace |
+| Settings | One page, tabs for Profile, Security, API Keys, and Admin. API keys, SSO (generic OIDC), and TOTP 2FA live there |
+| Storage | Pluggable databases (Firestore, SQLite, Postgres, MySQL, MongoDB) and any S3-compatible object storage, or local disk |
+
+> Full architecture walkthrough (API map, data model, state machines, auth flow): **[ARCHITECTURE.md](ARCHITECTURE.md)**
 
 ---
 
 ## Quick start (local dev)
 
-**Prereqs:** Python 3.11+ and Node 20+. Storage is pluggable: Cloud Firestore (shared mode default), local SQLite (local mode default), any SQL database behind a `DATABASE_URL` (Postgres, MySQL), or MongoDB. No migrations to run: tables/collections are created on first use. A Firebase project (Firestore + Auth) is only needed for shared mode with Firebase auth; local mode runs with no Firebase and no account, and server mode can run with local email/password auth and any database instead (see below and [docs/STORAGE_BACKENDS.md](docs/STORAGE_BACKENDS.md)).
+**Prereqs:** Python 3.11+ and Node 20+. Storage is pluggable: Cloud Firestore (shared mode default), local SQLite (local mode default), any SQL database behind a `DATABASE_URL` (Postgres, MySQL), or MongoDB. No migrations to run: tables and collections are created on first use. A Firebase project (Firestore + Auth) is only needed for shared mode with Firebase auth; local mode runs with no Firebase and no account, and server mode can run with local email/password auth and any database instead (see below and [docs/STORAGE_BACKENDS.md](docs/STORAGE_BACKENDS.md)).
 
 ```bash
 # 1. Backend
@@ -83,7 +91,7 @@ uvicorn app.main:app --reload --port 8000
 cd frontend
 npm install
 cp .env.example .env          # fill in VITE_API_URL + Firebase web config
-npm run dev                   # → http://localhost:5173
+npm run dev                   # -> http://localhost:5173
 ```
 
 > Tip: use the `Makefile` shortcuts - `make dev-backend`, `make dev-frontend`, or `make install`.
@@ -101,14 +109,14 @@ LOCAL_MODE=1 STORAGE_BACKEND=sqlite uvicorn app.main:app --reload --port 8000
 
 # 2. Frontend (in a second terminal)
 cd frontend
-VITE_LOCAL_MODE=1 npm run dev   # → http://localhost:5173
+VITE_LOCAL_MODE=1 npm run dev   # -> http://localhost:5173
 ```
 
 Or copy the `.env.example` files and set `LOCAL_MODE=1` / `STORAGE_BACKEND=sqlite` (backend) and `VITE_LOCAL_MODE=1` (frontend). Local mode signs you in automatically as the local user (`local@agentos.local`, superuser) with a default `local` workspace. For shared, multi-user deployments, leave local mode off and configure Firebase as in [Quick start](#quick-start-local-dev). The two auth modes are compared in [docs/README.md](docs/README.md#auth-modes).
 
 ---
 
-## Deploy on Render (one service, one URL)
+## Deploy (one service, one URL)
 
 The repo ships a [Render Blueprint](render.yaml) **and** a root [Dockerfile](Dockerfile). Either deploys in one click - the backend serves the built frontend, so **everything lives on a single URL**:
 
@@ -119,13 +127,84 @@ The repo ships a [Render Blueprint](render.yaml) **and** a root [Dockerfile](Doc
 | `/admin` | Backend admin console (interactive API docs) |
 | `/api/v1/*` | The backend API |
 | `/health` | Health check |
+| `/mcp` | The MCP server (Streamable HTTP) |
 
-1. Push this repo to GitHub (already at `bunnysayzz/AgentOS`).
-2. In Render: **New + → Blueprint** (recommended) and select the repo - or **New + → Web Service** and let it pick up the root `Dockerfile`.
+1. Push this repo to GitHub.
+2. In Render: **New + -> Blueprint** (recommended) and select the repo - or **New + -> Web Service** and let it pick up the root `Dockerfile`.
 3. Set the env vars: `SECRET_KEY`, `ENCRYPTION_KEY`, Firebase credentials, and the `VITE_FIREBASE_*` web config if you want Google Sign-In.
 4. Deploy. **No database migrations**: shared mode stores everything in Cloud Firestore (local mode uses SQLite instead).
 
-> **Free-tier note:** Render spins down free web services after ~15 min of inactivity; the first request after idle takes ~30–50 s to wake up.
+> **Free-tier note:** Render spins down free web services after ~15 min of inactivity; the first request after idle takes ~30-50 s to wake up.
+
+One container serves the whole app (frontend + backend) on a single URL, so it runs on any host that can run a Docker image. Full steps, env vars, and cost notes: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+- **Heroku** - container stack, see `heroku.yml` + `app.json`
+- **Render** - Blueprint (`render.yaml`) or Web Service from the root `Dockerfile`
+- **Railway** - deploy from the repo, see `railway.json`
+- **Fly.io** - `flyctl launch` with `fly.toml`
+- **Docker / self-host** - `docker run -p 8000:8000 agentos`, or `docker compose -f docker-compose.prod.yml up --build`
+- **Vercel / Netlify** - frontend only and browse-only, the API needs a backend host (see the docs)
+
+Every deploy needs the same env vars: `SECRET_KEY`, `ENCRYPTION_KEY`, Firebase credentials, and any LLM provider keys you want. Data lives in Cloud Firestore in production.
+
+---
+
+## Architecture
+
+```
+                +------------------+
+                |  React frontend  |  pages, one store per domain,
+                |  Vite + TS       |  TanStack Query, live data only
+                +--------+---------+
+                         |  REST /api/v1, Streamable HTTP /mcp
+                +--------v---------+
+                |  FastAPI backend |  routers (thin) -> services (logic)
+                |                  |  -> run store, trace store, tool
+                |                  |  registry, guardrails, scheduler
+                +--------+---------+
+                         |
+            +------------+------------+
+            |                         |
+   +--------v--------+      +---------v--------+
+   |  Storage        |      |  LLM providers   |
+   |  Firestore /    |      |  BYOK keys,      |
+   |  SQLite / SQL / |      |  OpenAI-compat   |
+   |  Mongo, S3      |      |  + custom MCP    |
+   +-----------------+      +------------------+
+```
+
+One chat run, end to end: the frontend posts to the runs API, the runner resolves the agent's tools fresh from the registry, the model decides tool calls, guardrails check the input, the budget, and each write tool before it executes, every step lands in the trace store with tokens and cost, and the dashboard and telemetry read the same run rows, so the numbers agree on every page. The same runner backs the UI chat, the external API, scheduled runs, workflow agent nodes, and team member runs.
+
+---
+
+## API and MCP
+
+**REST** (base `/api/v1`, interactive docs at `/admin`):
+
+- `POST /agents/{id}/runs` - run an agent: `mode` sync, stream, or background (202 + run id, optional `webhook_url` for the result)
+- `GET /agents/{id}/runs/{run_id}` - trace read-back for a run
+- `POST /teams/{id}/runs` - same contract for a supervisor team, child runs expanded in the trace
+- `POST /workspaces/{id}/schedules` - one-time or cron schedules for agents and teams
+- `GET /workspaces/{id}/memory/sessions` - session list for the Memory page
+- `GET /mcp/tools`, `GET /mcp/models` - live tool list and model registry for the API key guide
+
+**MCP server** (`POST /mcp`, Streamable HTTP, auth is a Bearer `agos_` API key from Settings > API Keys):
+
+```json
+{
+  "mcpServers": {
+    "agentos": {
+      "type": "http",
+      "url": "http://localhost:8000/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_API_KEY"
+      }
+    }
+  }
+}
+```
+
+The URL is your own deployment's origin plus `/mcp` (the guide on the API Keys page fills it in from the app you are looking at). Tools: `list_workspaces`, `list_agents`, `run_agent`, `list_tools`, `execute_tool`, `chat`, `memory_search`, `memory_store`. Full details: [docs/MCP.md](docs/MCP.md).
 
 ---
 
@@ -152,8 +231,8 @@ The repo ships a [Render Blueprint](render.yaml) **and** a root [Dockerfile](Doc
 | `AGENTOS_ENABLE_PERSISTENT_CONFIG` | | `false` makes env vars authoritative; Admin UI edits are NOT saved |
 | `AGENTOS_RESET_SETTINGS_ON_START` | | `true` wipes stored deployment settings once at boot (lock-out recovery) |
 | `STORAGE_BACKEND` | | `sqlite` (default in local mode) or `firestore` (shared mode) |
-| `SECRET_KEY` | ✅ | JWT signing secret (`python -c "import secrets; print(secrets.token_urlsafe(32))"`) (generated automatically in local mode) |
-| `ENCRYPTION_KEY` | ✅ | Secret-encryption key (32+ bytes) (generated automatically in local mode) |
+| `SECRET_KEY` | Yes | JWT signing secret (`python -c "import secrets; print(secrets.token_urlsafe(32))"`) (generated automatically in local mode) |
+| `ENCRYPTION_KEY` | Yes | Secret-encryption key (32+ bytes) (generated automatically in local mode) |
 | `CORS_ORIGINS` | | JSON list of allowed frontend origins |
 | `FIREBASE_PROJECT_ID` | | Firebase project |
 | `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY` | | Firebase service account (production Firestore access) |
@@ -166,12 +245,12 @@ The repo ships a [Render Blueprint](render.yaml) **and** a root [Dockerfile](Doc
 |---|---|---|
 | `VITE_API_URL` | | Backend base URL. Optional: the SPA reads it from the backend's `/config.js` at runtime first, then the build-time value, then the same-origin default `/api/v1` (`http://localhost:8000/api/v1` in dev) |
 | `VITE_LOCAL_MODE` | | `1` enables local mode in the frontend: no sign-in, local user |
-| `VITE_FIREBASE_API_KEY` | ⬜ | Firebase web API key - **optional**, only for Google Sign-In |
-| `VITE_FIREBASE_AUTH_DOMAIN` | ⬜ | e.g. `your-project.firebaseapp.com` |
-| `VITE_FIREBASE_PROJECT_ID` | ⬜ | Firebase project ID |
-| `VITE_FIREBASE_STORAGE_BUCKET` | ⬜ | Firebase storage bucket |
-| `VITE_FIREBASE_MESSAGING_SENDER_ID` | ⬜ | Firebase sender ID |
-| `VITE_FIREBASE_APP_ID` | ⬜ | Firebase web app ID |
+| `VITE_FIREBASE_API_KEY` | | Firebase web API key - **optional**, only for Google Sign-In |
+| `VITE_FIREBASE_AUTH_DOMAIN` | | e.g. `your-project.firebaseapp.com` |
+| `VITE_FIREBASE_PROJECT_ID` | | Firebase project ID |
+| `VITE_FIREBASE_STORAGE_BUCKET` | | Firebase storage bucket |
+| `VITE_FIREBASE_MESSAGING_SENDER_ID` | | Firebase sender ID |
+| `VITE_FIREBASE_APP_ID` | | Firebase web app ID |
 
 > Firebase is **optional**: email/password auth and the full agent engine work with zero Firebase config beyond Firestore itself. Google Sign-In activates only when the `VITE_FIREBASE_*` vars are present. In local mode Firebase is not needed at all.
 
@@ -183,14 +262,14 @@ The repo ships a [Render Blueprint](render.yaml) **and** a root [Dockerfile](Doc
 make test   # backend + frontend + E2E
 ```
 
-| Suite | Command | Count |
-|---|---|---|
-| Backend (pytest) | `cd backend && pytest -q --cov=app --cov-fail-under=70` | 416 tests, 82% coverage |
-| Frontend unit (Vitest) | `cd frontend && npm test` | 140 tests |
-| Frontend typecheck | `cd frontend && npm run typecheck` | - |
-| Frontend lint | `cd frontend && npm run lint` | - |
-| E2E (Playwright) | `cd frontend && npm run test:e2e` | 4 pass / 6 skip |
-| Live smoke (real Firebase) | `cd backend && python ../scripts/smoke_live.py` | 5 read-only checks |
+| Suite | Command |
+|---|---|
+| Backend (pytest) | `cd backend && pytest -q --cov=app --cov-fail-under=70` |
+| Frontend unit (Vitest) | `cd frontend && npm test` |
+| Frontend typecheck | `cd frontend && npm run typecheck` |
+| Frontend lint | `cd frontend && npm run lint` |
+| E2E (Playwright) | `cd frontend && npm run test:e2e` |
+| Live smoke (real Firebase) | `cd backend && python ../scripts/smoke_live.py` |
 
 Backend tests run against an in-memory fake Firestore - they never touch your real data. `scripts/smoke_live.py` boots the app with `backend/.env` and probes read-only endpoints against real Firebase (exit 0 = all green). The full pipeline is enforced in CI (`.github/workflows/ci.yml`).
 
@@ -198,10 +277,10 @@ Backend tests run against an in-memory fake Firestore - they never touch your re
 
 ## Tech stack (for contributors)
 
-- **Backend:** Python 3.12 · FastAPI · Firebase Auth (shared mode) · Cloud Firestore or local SQLite (no PostgreSQL)
-- **Frontend:** React 18 · TypeScript · Vite · Tailwind CSS · Zustand · TanStack Query
-- **Infra:** Docker · Render Blueprint · GitHub Actions CI
-- **Observability:** Sentry (optional, env-gated) · privacy-friendly analytics (optional)
+- **Backend:** Python 3.12, FastAPI, Firebase Auth (shared mode), pluggable storage: Firestore, SQLite, Postgres, MySQL, MongoDB
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS, Zustand, TanStack Query
+- **Infra:** Docker, Render Blueprint, GitHub Actions CI
+- **Observability:** Sentry (optional, env-gated), privacy-friendly analytics (optional)
 
 ## Project structure
 
@@ -221,15 +300,21 @@ AgentOS/
 ## Roadmap
 
 - [x] Agents, workflows, memory, tools, prompts, secrets, artifacts, MCP gateway, tracing, telemetry
-- [x] Guest mode (browse-only) + community agent gallery
+- [x] Guest mode (read-only demo) + community agent gallery
 - [x] Local mode: full use with no account and no Firebase (SQLite storage)
-- [x] GDPR: account data export & deletion (proven by `backend/tests/test_account_lifecycle.py`)
-- [x] Agent evals & regression testing (trace-level scoring, proven by `backend/tests/test_evaluations_ab_iac.py`)
+- [x] GDPR: account data export and deletion (proven by `backend/tests/test_account_lifecycle.py`)
+- [x] Agent evals and regression testing (trace-level scoring, proven by `backend/tests/test_evaluations_ab_iac.py`)
 - [x] Budget enforcement: hard limits block chat, threshold webhooks fire (proven by `backend/tests/test_budget_limits.py`)
-- [x] Shared agent templates (one-click creation) & provider presets
+- [x] Shared agent templates (one-click creation) and provider presets
 - [x] MCP server marketplace (curated catalog + copy-paste configs)
 - [x] Guardrails that enforce: input rail, pre-call budget reservation, approval pause on write tools, SSRF guard on tool calls, output validation with retries, tool-call audit trail (proven by `backend/tests/test_guardrails.py`)
 - [x] Supervisor teams: a supervisor agent delegates to member agents with `delegate_to_<member>` tool calls, one level deep, each delegation a first-class sub-run linked by `parent_run_id` (proven by `backend/tests/test_supervisor_teams.py`)
+- [x] ReAct runner with external runs API and durable traces (proven by `backend/tests/test_agent_runs_api.py`)
+- [x] Tool sync: single registry, fresh resolve at run start, MCP refresh with diffs, dead-server isolation, retry plus circuit breaker (proven by `backend/tests/test_phase2_tool_sync.py`)
+- [x] Scheduling: one-time and cron runs for agents and teams, timezone aware (proven by `backend/tests/test_run_schedules.py`)
+- [x] One Settings page with tabs, one reusable tab bar, live API key guide (proven by `frontend/src/pages/Settings.test.tsx`)
+- [x] SSO (generic OIDC) and TOTP 2FA (proven by `backend/tests/test_sso_2fa.py`)
+- [x] Pluggable databases and any S3-compatible storage (proven by `backend/tests/test_storage_backends.py`)
 
 ## Guardrails
 
@@ -344,21 +429,3 @@ pull requests.
 
 Questions about licensing or using this project commercially? Open an issue and the
 maintainers will help.
-
----
-
-## Host it anywhere
-
-One container serves the whole app (frontend + backend) on a single URL, so it runs on any host that can run a Docker image. Full steps, env vars, and cost notes: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
-
-[![Deploy to Heroku](https://www.herokucdn.com/deploy/button.svg)](https://heroku.com/deploy?template=https://github.com/bunnysayzz/AgentOS)
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/bunnysayzz/AgentOS)
-
-- **Heroku** - container stack, see `heroku.yml` + `app.json`
-- **Render** - Blueprint (`render.yaml`) or Web Service from the root `Dockerfile`
-- **Railway** - deploy from the repo, see `railway.json`
-- **Fly.io** - `flyctl launch` with `fly.toml`
-- **Docker / self-host** - `docker run -p 8000:8000 agentos`, or `docker compose -f docker-compose.prod.yml up --build`
-- **Vercel / Netlify** - frontend only and browse-only, the API needs a backend host (see the docs)
-
-Every deploy needs the same env vars: `SECRET_KEY`, `ENCRYPTION_KEY`, Firebase credentials, and any LLM provider keys you want. Data lives in Cloud Firestore in production.
