@@ -75,7 +75,13 @@ async def create_agent(
     db: FirestoreDB = Depends(get_db),
 ):
     """Create a new agent (Member+ required)."""
-    agent = await agent_service.create_agent(db, workspace.id, agent_in)
+    try:
+        agent = await agent_service.create_agent(db, workspace.id, agent_in)
+    except agent_service.AgentError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    agent["warnings"] = await agent_service.agent_provider_warnings(
+        db, agent["model_provider"], str(workspace.id)
+    )
     return AgentResponse.model_validate(agent)
 
 
@@ -100,7 +106,13 @@ async def create_agent_from_template(
         model_provider=template["model_provider"],
         model_name=template["model_name"],
     )
-    agent = await agent_service.create_agent(db, workspace.id, agent_in)
+    try:
+        agent = await agent_service.create_agent(db, workspace.id, agent_in)
+    except agent_service.AgentError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    agent["warnings"] = await agent_service.agent_provider_warnings(
+        db, agent["model_provider"], str(workspace.id)
+    )
     return AgentResponse.model_validate(agent)
 
 
@@ -120,7 +132,13 @@ async def update_agent(
     db: FirestoreDB = Depends(get_db),
 ):
     """Update an agent (Member+)."""
-    agent = await agent_service.update_agent(db, agent, agent_in)
+    try:
+        agent = await agent_service.update_agent(db, agent, agent_in)
+    except agent_service.AgentError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    agent["warnings"] = await agent_service.agent_provider_warnings(
+        db, agent["model_provider"], str(workspace.id)
+    )
     return AgentResponse.model_validate(agent)
 
 
