@@ -45,6 +45,8 @@ function PromptsContent({ wsId }: { wsId: string }) {
 
   const [detailId, setDetailId] = useState<string | null>(null)
   const [viewVersion, setViewVersion] = useState<number | null>(null)
+  const [showNewVersion, setShowNewVersion] = useState(false)
+  const [newVersionContent, setNewVersionContent] = useState('')
   const [form, setForm] = useState({ name: '', slug: '', description: '', initial_content: '' })
 
   const { data: prompts, isLoading } = useQuery({
@@ -134,7 +136,38 @@ function PromptsContent({ wsId }: { wsId: string }) {
               </div>
             ))}
           </div>
-          <button onClick={() => { const c = prompt('Enter new content:'); if (c) createVersion(c) }} className="btn-secondary mt-3 w-full text-sm">+ New Version</button>
+          <button onClick={() => { setNewVersionContent(''); setShowNewVersion(true) }} className="btn-secondary mt-3 w-full text-sm">+ New Version</button>
+          {showNewVersion && (
+            <CreateModal
+              title="New Version"
+              subtitle="Write the new prompt content. It becomes the next version."
+              onClose={() => setShowNewVersion(false)}
+              footer={
+                <>
+                  <button onClick={() => setShowNewVersion(false)} className="btn-secondary flex-1">Cancel</button>
+                  <button
+                    onClick={() => { createVersion(newVersionContent); setShowNewVersion(false) }}
+                    disabled={!newVersionContent.trim()}
+                    className="btn-primary flex-1"
+                  >
+                    Create version
+                  </button>
+                </>
+              }
+            >
+              <div>
+                <label className="block text-sm font-medium text-surface-300 mb-1.5">Content</label>
+                <textarea
+                  value={newVersionContent}
+                  onChange={(e) => setNewVersionContent(e.target.value)}
+                  placeholder="You are a {{role}} assistant..."
+                  className="input-field min-h-[160px] resize-none font-mono text-sm"
+                  rows={8}
+                  autoFocus
+                />
+              </div>
+            </CreateModal>
+          )}
         </div>
 
         {/* Render Prompt */}

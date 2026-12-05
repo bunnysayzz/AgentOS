@@ -11,6 +11,7 @@ import { apiErrorMessage } from '@/types/api'
 import ProviderCard from '@/components/providers/ProviderCard'
 import AddProviderForm from '@/components/providers/AddProviderForm'
 import WorkspaceOverrides from '@/components/providers/WorkspaceOverrides'
+import { confirm } from '@/components/ConfirmDialog'
 import {
   getProviderColor, getProviderLabel,
   type AddStatus, type DetectResult, type ProviderConfig,
@@ -224,7 +225,7 @@ export default function Providers() {
               savePending={saveMutation.isPending}
               testPending={testMutation.isPending}
               onTest={(provider) => testMutation.mutate(provider)}
-              onDelete={(provider) => { if (window.confirm(`Remove ${getProviderLabel(provider)} API key?`)) deleteMutation.mutate(provider) }}
+              onDelete={(provider) => confirm.danger('Remove API key?', `Remove the ${getProviderLabel(provider)} API key? Agents using this provider will stop working until a key is added again.`, async () => deleteMutation.mutate(provider))}
               onToggleEdit={(provider) => setEditProvider(editProvider === provider ? null : provider)}
               onTogglePassword={(provider) => setShowPassword((p) => ({ ...p, [provider]: !p[provider] }))}
               onSave={(provider, apiKey) => {
