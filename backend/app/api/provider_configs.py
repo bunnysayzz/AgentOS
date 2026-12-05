@@ -4,11 +4,29 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.db import FirestoreDB
 from app.core.database import get_db
+from app.core import deployment
 from app.api.deps import get_current_active_user
 from app.schemas.mcp import ProviderConfigCreate, ProviderConfigResponse
 from app.models.user import User
 from app.models.mcp import LLMProvider
 from app.services import provider_service
+
+
+def _require_provider_write(db, current_user) -> None:
+    """Block non-superusers from instance provider keys when the operator
+    has not allowed user provider keys (default off). Superusers always
+    pass; workspace overrides are a separate route and are not gated."""
+    if deployment.user_may_write_provider_keys(db, current_user):
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=(
+            "Only admins can change instance provider keys while user "
+            "provider keys are off. Ask an admin to turn on 'Allow users "
+            "to add their own provider keys' in Admin Settings, or use a "
+            "workspace provider override instead."
+        ),
+    )
 
 router = APIRouter(prefix="/mcp/providers", tags=["MCP Provider Configs"], redirect_slashes=False)
 
@@ -124,6 +142,7 @@ async def upsert_provider(
     current_user: User = Depends(get_current_active_user),
 ):
     """Create or update an LLM provider config (API key, base URL, etc.)."""
+    _require_provider_write(db, current_user)
     # Ensure the provider in the URL matches the body
     if config_in.provider != provider:
         config_in.provider = provider
@@ -145,6 +164,7 @@ async def delete_provider(
     current_user: User = Depends(get_current_active_user),
 ):
     """Delete a provider config."""
+    _require_provider_write(db, current_user)
     deleted = await provider_service.delete_provider_config(db, provider)
     if not deleted:
         raise HTTPException(

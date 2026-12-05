@@ -10,6 +10,7 @@ from app.api.workspaces import get_workspace_for_guest_read, get_workspace_or_40
 from app.schemas.artifact import ArtifactCreate, ArtifactUpdate, ArtifactResponse
 from app.models.workspace import Workspace, MembershipRole
 from app.services import artifact_service
+from app.services.artifact_service import ArtifactError
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/artifacts",
@@ -41,7 +42,10 @@ async def create_artifact(
     db: FirestoreDB = Depends(get_db),
 ):
     """Register a new artifact."""
-    artifact = await artifact_service.create_artifact(db, workspace.id, artifact_in)
+    try:
+        artifact = await artifact_service.create_artifact(db, workspace.id, artifact_in)
+    except ArtifactError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     return ArtifactResponse.model_validate(artifact)
 
 
@@ -70,7 +74,10 @@ async def update_artifact(
     if artifact is None or artifact.workspace_id != workspace.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact not found")
 
-    artifact = await artifact_service.update_artifact(db, artifact, artifact_in)
+    try:
+        artifact = await artifact_service.update_artifact(db, artifact, artifact_in)
+    except ArtifactError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     return ArtifactResponse.model_validate(artifact)
 
 

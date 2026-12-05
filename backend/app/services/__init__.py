@@ -174,6 +174,7 @@ from app.services.telemetry_service import (
     create_audit_log,
     list_audit_logs,
     get_workspace_stats,
+    prune_retention,
     TelemetryError,
     TelemetryEventNotFoundError,
 )
@@ -330,6 +331,7 @@ __all__ = [
     "list_events",
     "create_audit_log",
     "list_audit_logs",
+    "prune_retention",
     "get_workspace_stats",
     "TelemetryError",
     "TelemetryEventNotFoundError",
