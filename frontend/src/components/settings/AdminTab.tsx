@@ -6,7 +6,7 @@ import { fetchStorageSettings, saveStorageSettings, testStorageConnection } from
 import { useAuthStore } from '@/stores/authStore'
 import { SettingsIcon, DownloadIcon, CheckIcon } from '@/components/Icons'
 import { toast } from '@/components/Toast'
-import { apiErrorDetail } from '../utils/apiError'
+import { apiErrorDetail } from '@/utils/apiError'
 
 /** Admin Settings: deployment posture, editable live.
  *
@@ -18,7 +18,7 @@ import { apiErrorDetail } from '../utils/apiError'
  * Open WebUI pattern). Secrets never appear here - keys live in env only.
  * SSO and 2FA are live: the Single sign-on section configures OIDC
  * (client secret stays env-only), the Auth & access section can require
- * 2FA for everyone, and enrolment lives on each user's Profile page.
+ * 2FA for everyone, and enrolment lives on each user's Settings page, Security tab.
  *
  * Layout is mobile-first: stacked rows, full-width inputs and buttons on
  * a phone, side-by-side controls from sm: up, 44px touch targets on the
@@ -209,7 +209,7 @@ function ObjectStorageSection() {
   )
 }
 
-export default function AdminSettings() {
+export default function AdminTab() {
   const qc = useQueryClient()
   const user = useAuthStore((s) => s.user)
   const [draft, setDraft] = useState<Record<string, string | number | boolean>>({})
@@ -351,7 +351,7 @@ export default function AdminSettings() {
     <div className="space-y-6 min-w-0">
       <div className="flex flex-col gap-4 min-w-0 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold">Admin Settings</h1>
+          <h2 className="text-xl font-bold">Admin Settings</h2>
           <p className="text-surface-400 text-sm mt-1 break-words">
             Mode <span className="text-surface-200 font-medium">{data?.mode}</span> ({data?.mode_source}) · auth{' '}
             <span className="text-surface-200 font-medium">{data?.auth_mode}</span> · storage{' '}
@@ -432,7 +432,7 @@ export default function AdminSettings() {
 
       {/* Single sign-on and two-factor auth are live: SSO is configured
           in the section above (client secret stays env-only), and 2FA
-          enrolment lives on each user's Profile page. Admins can require
+          enrolment lives on each user's Settings page, Security tab. Admins can require
           2FA for everyone with the toggle in Auth & access, and reset
           2FA for a locked-out user from the users list. */}
       <section className="glass-panel p-6 min-w-0">
@@ -443,7 +443,7 @@ export default function AdminSettings() {
         <p className="text-sm text-surface-400 mt-2 break-words">
           Single sign-on (generic OIDC) is configured in the section above. The client secret is set with the
           AGENTOS_SSO_CLIENT_SECRET env var only: it is never stored in the database and never shown here.
-          Two-factor auth (TOTP) is enrolled per user on their Profile page, with backup codes as the recovery
+          Two-factor auth (TOTP) is enrolled per user in Settings, Security tab, with backup codes as the recovery
           path. Turn on &quot;Require two-factor auth&quot; in Auth &amp; access to make every account enrol at
           next sign-in.
         </p>

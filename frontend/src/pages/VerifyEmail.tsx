@@ -111,7 +111,7 @@ export default function VerifyEmail() {
             <AlertCircleIcon size={12} />
             <span>
               Want to use a different email?{' '}
-              <Link to="/profile" className="text-primary-400 hover:text-primary-300 transition-colors">
+              <Link to="/settings?tab=profile" className="text-primary-400 hover:text-primary-300 transition-colors">
                 Manage your account
               </Link>
             </span>

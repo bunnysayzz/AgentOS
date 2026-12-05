@@ -82,10 +82,10 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
   {
     group: 'Settings',
     items: [
-      { label: 'Profile', path: '/profile', icon: UserIcon, keywords: 'account user settings' },
-      { label: 'Admin Settings', path: '/admin/settings', icon: ServerIcon, keywords: 'admin instance deployment settings', superuserOnly: true },
+      { label: 'Settings', path: '/settings', icon: UserIcon, keywords: 'account user profile settings' },
+      { label: 'Admin Settings', path: '/settings?tab=admin', icon: ServerIcon, keywords: 'admin instance deployment settings', superuserOnly: true },
       { label: 'Providers', path: '/providers', icon: GlobeIcon, keywords: 'api keys openai anthropic' },
-      { label: 'API Keys', path: '/api-keys', icon: KeyIcon, keywords: 'tokens programmatic access' },
+      { label: 'API Keys', path: '/settings?tab=api-keys', icon: KeyIcon, keywords: 'tokens programmatic access' },
       { label: 'Secrets', path: '/secrets', icon: KeyIcon, keywords: 'credentials vault' },
     ],
   },

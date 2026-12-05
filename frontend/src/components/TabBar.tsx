@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { cn } from '@/utils/cn'
 
@@ -13,37 +13,94 @@ interface TabBarProps<T extends string> {
   active: T
   onChange: (id: T) => void
   className?: string
+  ariaLabel?: string
 }
 
 /**
- * The app's single tab treatment - a pill bar where a gradient pill slides
- * between tabs with a spring. Every page (MCP Gateway, Telemetry, Agents,
- * Tools…) renders the same component, so tabs look and feel identical
- * everywhere.
+ * The app's single tab treatment, used by every tabbed surface
+ * (Settings, Telemetry, Agents, Tools, Workflows, MCP Gateway, API key
+ * guide). Pattern copied from the shadcn/ui animated Tabs family
+ * (Radix Tabs semantics + a Motion shared-layout pill, as in Arc UI's
+ * Tabs and Ballmac UI's Animated Tabs): one shared pill glides between
+ * tabs on a spring instead of jumping, the bar spans the full width
+ * with tabs sharing the space evenly, labels stay centered, and on a
+ * narrow screen the strip scrolls horizontally with the active tab
+ * kept in view instead of wrapping or cutting anything off.
+ * Keyboard: ArrowLeft/ArrowRight move between tabs, Home/End jump to
+ * the ends (Radix roving-focus behaviour, activation follows focus).
  */
-export default function TabBar<T extends string>({ tabs, active, onChange, className }: TabBarProps<T>) {
+export default function TabBar<T extends string>({ tabs, active, onChange, className, ariaLabel }: TabBarProps<T>) {
   // Unique per instance so pills never animate across sibling bars.
   const pillId = useId()
+  const listRef = useRef<HTMLDivElement>(null)
+  const buttonRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const firstRender = useRef(true)
+
+  // Keep the active tab visible when it changes (and on mount, when the
+  // bar loads mid-scroll on a phone). Instant under reduced motion.
+  useEffect(() => {
+    const el = buttonRefs.current[tabs.findIndex((t) => t.id === active)]
+    if (!el) return
+    const reduced =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    el.scrollIntoView({
+      behavior: firstRender.current || reduced ? 'auto' : 'smooth',
+      inline: 'nearest',
+      block: 'nearest',
+    })
+    firstRender.current = false
+  }, [active, tabs])
+
+  const focusTab = (index: number) => {
+    const next = (index + tabs.length) % tabs.length
+    buttonRefs.current[next]?.focus()
+    onChange(tabs[next].id)
+  }
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const index = tabs.findIndex((t) => t.id === active)
+    if (e.key === 'ArrowRight') {
+      e.preventDefault()
+      focusTab(index + 1)
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault()
+      focusTab(index - 1)
+    } else if (e.key === 'Home') {
+      e.preventDefault()
+      focusTab(0)
+    } else if (e.key === 'End') {
+      e.preventDefault()
+      focusTab(tabs.length - 1)
+    }
+  }
 
   return (
     <div
+      ref={listRef}
       role="tablist"
+      aria-label={ariaLabel}
+      onKeyDown={onKeyDown}
       className={cn(
-        'flex gap-1 p-1 rounded-2xl bg-surface-800/40 border border-surface-700/20 w-fit flex-wrap',
+        'no-scrollbar flex w-full gap-1 overflow-x-auto p-1 rounded-2xl bg-surface-800/40 border border-surface-700/20',
         className,
       )}
     >
-      {tabs.map((t) => {
+      {tabs.map((t, i) => {
         const isActive = t.id === active
         const Icon = t.icon
         return (
           <button
             key={t.id}
+            ref={(el) => {
+              buttonRefs.current[i] = el
+            }}
             role="tab"
             aria-selected={isActive}
+            tabIndex={isActive ? 0 : -1}
             onClick={() => onChange(t.id)}
             className={cn(
-              'relative px-4 py-2 rounded-xl text-sm font-medium transition-colors duration-150',
+              'relative flex-1 basis-0 min-w-max px-4 py-2 rounded-xl text-sm font-medium transition-colors duration-150 whitespace-nowrap',
               isActive ? 'text-white' : 'text-surface-400 hover:text-surface-200',
             )}
           >
@@ -54,7 +111,7 @@ export default function TabBar<T extends string>({ tabs, active, onChange, class
                 transition={{ type: 'spring', stiffness: 400, damping: 32 }}
               />
             )}
-            <span className="relative z-10 flex items-center gap-1.5">
+            <span className="relative z-10 flex items-center justify-center gap-1.5">
               {Icon && <Icon size={14} />}
               {t.label}
             </span>

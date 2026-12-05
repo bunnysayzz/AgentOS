@@ -25,8 +25,8 @@ test.describe('responsive admin settings @mobile', () => {
   })
 
   test('settings page has no horizontal overflow at 360/768/1024/1440', async ({ page }) => {
-    await page.goto('/admin/settings')
-    await expect(page.getByRole('heading', { level: 1, name: 'Admin Settings' })).toBeVisible()
+    await page.goto('/settings?tab=admin')
+    await expect(page.getByRole('heading', { level: 2, name: 'Admin Settings' })).toBeVisible()
     for (const width of WIDTHS) {
       await page.setViewportSize({ width, height: 800 })
       await page.waitForTimeout(100)
@@ -38,8 +38,8 @@ test.describe('responsive admin settings @mobile', () => {
   })
 
   test('settings search and section filter work by tap', async ({ page }) => {
-    await page.goto('/admin/settings')
-    await expect(page.getByRole('heading', { level: 1, name: 'Admin Settings' })).toBeVisible()
+    await page.goto('/settings?tab=admin')
+    await expect(page.getByRole('heading', { level: 2, name: 'Admin Settings' })).toBeVisible()
     const search = page.getByLabel('Search settings')
     await search.tap()
     await search.fill('password')
@@ -57,14 +57,14 @@ test.describe('responsive admin settings @mobile', () => {
 
   test('SSO section and profile 2FA section have no overflow at phone width', async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 800 })
-    await page.goto('/admin/settings')
-    await expect(page.getByRole('heading', { level: 1, name: 'Admin Settings' })).toBeVisible()
+    await page.goto('/settings?tab=admin')
+    await expect(page.getByRole('heading', { level: 2, name: 'Admin Settings' })).toBeVisible()
     await page.getByLabel('Search settings').fill('sso')
     await expect(page.getByText('Single sign-on (OIDC)')).toBeVisible()
     await expect(page.getByText('SSO issuer URL')).toBeVisible()
     await assertNoHorizontalOverflow(page)
 
-    await page.goto('/profile')
+    await page.goto('/settings?tab=security')
     await expect(page.getByText('Two-factor authentication')).toBeVisible()
     await assertNoHorizontalOverflow(page)
   })
