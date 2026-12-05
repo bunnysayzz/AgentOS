@@ -538,6 +538,152 @@ def _node_input(node: dict, context: dict) -> dict:
     return result
 
 
+def _flatten_template_vars(context: dict, execution_input: dict | None) -> dict:
+    """Flatten run context into string vars for ``{{node.field}}`` templates.
+
+    Each upstream node contributes its id (whole output as JSON) and one
+    var per scalar field of a dict output. The workflow input contributes
+    ``input`` and ``input.<field>``. Unknown refs are left untouched by
+    the renderer so a typo shows up in the output instead of silently
+    becoming an empty string.
+    """
+    variables: dict[str, str] = {}
+    for key, value in (context or {}).items():
+        if isinstance(value, dict):
+            for field, field_value in value.items():
+                if isinstance(field_value, (str, int, float, bool)) or field_value is None:
+                    variables[f"{key}.{field}"] = "" if field_value is None else str(field_value)
+            variables[key] = json.dumps(value, default=str)
+        elif isinstance(value, (str, int, float, bool)) or value is None:
+            variables[key] = "" if value is None else str(value)
+        else:
+            variables[key] = json.dumps(value, default=str)
+    data = execution_input or {}
+    if isinstance(data, dict):
+        variables["input"] = str(data.get("input") or "") if data.get("input") else json.dumps(data, default=str)
+        for field, field_value in data.items():
+            if isinstance(field_value, (str, int, float, bool)) or field_value is None:
+                variables[f"input.{field}"] = "" if field_value is None else str(field_value)
+    return variables
+
+
+def _render_template(text: str, context: dict, execution_input: dict | None = None) -> str:
+    """Render ``{{node.field}}``, ``{{node}}`` and ``{{input}}`` refs in a string."""
+    if not isinstance(text, str) or "{{" not in text:
+        return text
+    variables = _flatten_template_vars(context, execution_input)
+    rendered = text
+    for key in sorted(variables.keys(), key=len, reverse=True):
+        value = variables[key]
+        rendered = rendered.replace("{{" + key + "}}", value)
+        rendered = rendered.replace("{{ " + key + " }}", value)
+        rendered = rendered.replace("{" + key + "}", value)
+    return rendered
+
+
+_CONDITION_OPERATORS = (
+    "equals", "not_equals", "contains", "not_contains",
+    "starts_with", "ends_with", "greater_than", "less_than",
+    "greater_or_equal", "less_or_equal", "is_empty", "is_not_empty",
+)
+
+
+def _eval_condition(expr, context: dict, execution_input: dict | None = None) -> tuple[bool, dict]:
+    """Evaluate a condition node expression over the run context.
+
+    Accepts a dict ``{left, operator, right}`` (left/right are templates)
+    or a bare template string, which is truthy unless it renders to an
+    empty string, "false", "no" or "0". Returns (result, detail) where
+    detail records what was compared, so the graph node shows its work.
+    """
+    if isinstance(expr, str):
+        rendered = _render_template(expr, context, execution_input).strip()
+        result = rendered.lower() not in ("", "false", "no", "0", "none", "null")
+        return result, {"left": rendered, "operator": "truthy", "right": ""}
+    if not isinstance(expr, dict):
+        raise ValueError("Condition node needs an expression object or a template string")
+    operator = str(expr.get("operator") or "equals").lower()
+    if operator not in _CONDITION_OPERATORS:
+        raise ValueError(f"Unknown condition operator '{operator}'")
+    left = _render_template(str(expr.get("left") or ""), context, execution_input)
+    right = _render_template(str(expr.get("right") or ""), context, execution_input)
+    if operator == "is_empty":
+        result = left.strip() == ""
+    elif operator == "is_not_empty":
+        result = left.strip() != ""
+    elif operator == "equals":
+        result = left == right
+    elif operator == "not_equals":
+        result = left != right
+    elif operator == "contains":
+        result = right in left
+    elif operator == "not_contains":
+        result = right not in left
+    elif operator == "starts_with":
+        result = left.startswith(right)
+    elif operator == "ends_with":
+        result = left.endswith(right)
+    else:
+        try:
+            left_num, right_num = float(left), float(right)
+            numeric = True
+        except (TypeError, ValueError):
+            numeric = False
+        if numeric:
+            result = {
+                "greater_than": left_num > right_num,
+                "less_than": left_num < right_num,
+                "greater_or_equal": left_num >= right_num,
+                "less_or_equal": left_num <= right_num,
+            }[operator]
+        else:
+            result = {
+                "greater_than": left > right,
+                "less_than": left < right,
+                "greater_or_equal": left >= right,
+                "less_or_equal": left <= right,
+            }[operator]
+    return result, {"left": left, "operator": operator, "right": right}
+
+
+def _node_active(
+    node_id: str,
+    edges: list[dict],
+    skipped: set,
+    condition_results: dict,
+) -> bool:
+    """Decide whether a node runs, from its incoming edges.
+
+    A node with no incoming edges always runs. Otherwise it runs when at
+    least one incoming edge is live: its source ran, and the edge either
+    carries no condition label or its label matches the source condition
+    node's result. A join after a branch therefore runs when any branch
+    reached it, and the untaken branch stays skipped.
+    """
+    incoming = [e for e in edges if e.get("target") == node_id]
+    if not incoming:
+        return True
+    for edge in incoming:
+        source = edge.get("source")
+        if source in skipped:
+            continue
+        label = edge.get("condition")
+        if label is None:
+            return True
+        if str(label).lower() in ("true", "false"):
+            if condition_results.get(source) == (str(label).lower() == "true"):
+                return True
+    return False
+
+
+# Max sub-workflow nesting: A calling B calling A is caught by the chain
+# check below, but a long chain still needs a hard stop.
+MAX_SUB_WORKFLOW_DEPTH = 3
+# Max items a loop node iterates over in one run.
+MAX_LOOP_ITEMS = 100
+DEFAULT_LOOP_ITEMS = 10
+
+
 async def _resolve_agent_by_name(db: FirestoreDB, workspace_id: str, name: str) -> dict | None:
     agents, _ = await agent_service.list_workspace_agents(db, workspace_id)
     return next((a for a in agents if (a.get("name") or "").lower() == (name or "").lower()), None)
@@ -613,8 +759,15 @@ async def _execute_workflow_node(
     node: dict,
     context: dict,
     graph_nodes: dict,
+    parent_node_id: str | None = None,
+    depth: int = 0,
+    workflow_chain: tuple = (),
 ) -> dict:
-    """Execute a single DAG node; returns its output dict."""
+    """Execute a single DAG node; returns its output dict.
+
+    ``parent_node_id`` links body nodes of a loop to the loop graph node.
+    ``depth``/``workflow_chain`` bound sub-workflow nesting.
+    """
     ntype = (node.get("type") or "").lower()
     nname = node.get("name") or node.get("id")
     ws_id = workflow["workspace_id"]
@@ -625,7 +778,10 @@ async def _execute_workflow_node(
         agent = await _resolve_agent(db, ws_id, name=nname, agent_id=config.get("agent_id"))
         if agent is None:
             raise ValueError(f"Agent '{nname}' not found in workspace")
-        return await _run_workflow_agent(db, workflow, execution, node, agent, node_input, graph_nodes)
+        return await _run_workflow_agent(
+            db, workflow, execution, node, agent, node_input, graph_nodes,
+            context=context, parent_node_id=parent_node_id,
+        )
 
     if ntype == "team":
         team = None
@@ -640,26 +796,341 @@ async def _execute_workflow_node(
             team = await agent_team_service.get_team_by_name(db, ws_id, nname)
         if team is None:
             raise ValueError(f"Team '{nname}' not found in workspace")
-        return await _run_workflow_team(db, workflow, execution, node, team, node_input, graph_nodes)
+        return await _run_workflow_team(
+            db, workflow, execution, node, team, node_input, graph_nodes,
+            parent_node_id=parent_node_id,
+        )
 
     if ntype in ("tool", "tool_call", "webhook"):
         tool = await _resolve_tool(db, ws_id, name=nname, tool_id=config.get("tool_id"))
         if tool is None:
             raise ValueError(f"Tool '{nname}' not found in workspace")
-        return await _run_workflow_tool(db, workflow, execution, node, tool, node_input, graph_nodes)
+        return await _run_workflow_tool(
+            db, workflow, execution, node, tool, node_input, graph_nodes,
+            parent_node_id=parent_node_id,
+        )
 
     if ntype in ("approval_gate", "approval", "human_input"):
         return {"status": "awaiting_approval"}
 
+    if ntype == "condition":
+        return await _run_workflow_condition(
+            db, execution, node, context, graph_nodes,
+            parent_node_id=parent_node_id,
+        )
+
+    if ntype in ("loop", "iteration"):
+        return await _run_workflow_loop(
+            db, workflow, execution, node, context, graph_nodes,
+            parent_node_id=parent_node_id, depth=depth,
+        )
+
+    if ntype in ("sub_workflow", "subworkflow", "workflow"):
+        return await _run_workflow_sub_workflow(
+            db, workflow, execution, node, node_input, graph_nodes,
+            parent_node_id=parent_node_id, depth=depth,
+            workflow_chain=workflow_chain,
+        )
+
+    if ntype == "prompt":
+        return await _run_workflow_prompt(
+            db, execution, node, context, graph_nodes,
+            parent_node_id=parent_node_id,
+        )
+
     # Unknown/pass-through node types: mark skipped and pass input through.
     gnode = await execution_graph_service.create_node(
-        db, execution["id"], NodeType.FUNCTION, node_name=nname
+        db, execution["id"], NodeType.FUNCTION, node_name=nname,
+        parent_node_id=parent_node_id, input_data=node_input,
     )
     await execution_graph_service.update_node_status(
         db, gnode, NodeStatus.SKIPPED, output_data={"type": ntype or "unknown"}
     )
     graph_nodes[node.get("id")] = gnode
     return {"type": ntype or "unknown", "input": node_input}
+
+
+async def _run_workflow_condition(
+    db: FirestoreDB,
+    execution: dict,
+    node: dict,
+    context: dict,
+    graph_nodes: dict,
+    parent_node_id: str | None = None,
+) -> dict:
+    """Evaluate a condition node and record its branch decision."""
+    config = node.get("config") or {}
+    expression = config.get("expression", config.get("condition", ""))
+    gnode = await execution_graph_service.create_node(
+        db,
+        execution["id"],
+        NodeType.CONDITION,
+        node_name=node.get("name") or node.get("id"),
+        parent_node_id=parent_node_id,
+        input_data={"expression": expression},
+    )
+    graph_nodes[node.get("id")] = gnode
+    await execution_graph_service.update_node_status(db, gnode, NodeStatus.RUNNING)
+    started = time.monotonic()
+    try:
+        result, detail = _eval_condition(expression, context, execution.get("input_data"))
+    except Exception as exc:
+        await execution_graph_service.update_node_status(
+            db, gnode, NodeStatus.FAILED, error_message=str(exc),
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        raise
+    output = {"result": result, **detail}
+    await execution_graph_service.update_node_status(
+        db, gnode, NodeStatus.COMPLETED, output_data=output,
+        duration_ms=int((time.monotonic() - started) * 1000),
+    )
+    return output
+
+
+async def _run_workflow_prompt(
+    db: FirestoreDB,
+    execution: dict,
+    node: dict,
+    context: dict,
+    graph_nodes: dict,
+    parent_node_id: str | None = None,
+) -> dict:
+    """Render a prompt node: a stored prompt version, or an inline template.
+
+    The version used is recorded on the output and the graph node, so the
+    run shows exactly which prompt version produced its text.
+    """
+    from app.services import prompt_service
+
+    config = node.get("config") or {}
+    gnode = await execution_graph_service.create_node(
+        db,
+        execution["id"],
+        NodeType.PROMPT,
+        node_name=node.get("name") or node.get("id"),
+        parent_node_id=parent_node_id,
+        input_data={"prompt_id": config.get("prompt_id"), "version": config.get("version")},
+    )
+    graph_nodes[node.get("id")] = gnode
+    await execution_graph_service.update_node_status(db, gnode, NodeStatus.RUNNING)
+    started = time.monotonic()
+    try:
+        prompt_id = config.get("prompt_id")
+        if prompt_id:
+            prompt = await prompt_service.get_prompt_by_id(db, str(prompt_id))
+            if prompt is None:
+                raise ValueError(f"Prompt '{prompt_id}' not found")
+            version = config.get("version")
+            variables = {
+                key: value
+                for key, value in _flatten_template_vars(context, execution.get("input_data")).items()
+            }
+            text = await prompt_service.render_prompt(db, prompt, variables, version=version)
+            used_version = version or prompt.get("current_version") or 0
+            output = {
+                "text": text,
+                "prompt_id": str(prompt["id"]),
+                "prompt_name": prompt.get("name"),
+                "version": used_version,
+            }
+        elif config.get("prompt"):
+            text = _render_template(str(config["prompt"]), context, execution.get("input_data"))
+            output = {"text": text, "prompt_id": None, "version": None}
+        else:
+            raise ValueError("Prompt node needs config.prompt_id or an inline config.prompt")
+    except Exception as exc:
+        await execution_graph_service.update_node_status(
+            db, gnode, NodeStatus.FAILED, error_message=str(exc),
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        raise
+    await execution_graph_service.update_node_status(
+        db, gnode, NodeStatus.COMPLETED, output_data=output,
+        duration_ms=int((time.monotonic() - started) * 1000),
+    )
+    return output
+
+
+async def _run_workflow_loop(
+    db: FirestoreDB,
+    workflow: dict,
+    execution: dict,
+    node: dict,
+    context: dict,
+    graph_nodes: dict,
+    parent_node_id: str | None = None,
+    depth: int = 0,
+) -> dict:
+    """Run a loop node: its body DAG once per item, with a hard item cap.
+
+    Body nodes attach to this run's trace with this node as parent, so the
+    trace reads as one loop with one row per iteration step.
+    """
+    config = node.get("config") or {}
+    body_nodes = config.get("nodes") or []
+    body_edges = config.get("edges") or []
+    if not body_nodes:
+        raise ValueError("Loop node needs a body: config.nodes with at least one node")
+    items_ref = config.get("items")
+    if items_ref is None:
+        raise ValueError("Loop node needs config.items: a {{node.field}} ref or a list")
+    if isinstance(items_ref, str):
+        resolved = _render_template(items_ref, context, execution.get("input_data"))
+        try:
+            items = json.loads(resolved)
+        except Exception:
+            items = [resolved]
+    else:
+        items = items_ref
+    if not isinstance(items, list):
+        items = [items]
+    max_items = config.get("max_items", DEFAULT_LOOP_ITEMS)
+    try:
+        max_items = int(max_items)
+    except (TypeError, ValueError):
+        raise ValueError("Loop node max_items must be a number")
+    if max_items < 1 or max_items > MAX_LOOP_ITEMS:
+        raise ValueError(f"Loop node max_items must be between 1 and {MAX_LOOP_ITEMS}")
+    if len(items) > max_items:
+        raise ValueError(
+            f"Loop node has {len(items)} items, over the max_items cap of {max_items}"
+        )
+    item_var = config.get("item_var") or "item"
+
+    gnode = await execution_graph_service.create_node(
+        db,
+        execution["id"],
+        NodeType.LOOP,
+        node_name=node.get("name") or node.get("id"),
+        parent_node_id=parent_node_id,
+        input_data={"items": items_ref, "item_var": item_var, "item_count": len(items)},
+    )
+    graph_nodes[node.get("id")] = gnode
+    await execution_graph_service.update_node_status(db, gnode, NodeStatus.RUNNING)
+    started = time.monotonic()
+    results: list = []
+    try:
+        for index, item in enumerate(items):
+            iteration_context = dict(context)
+            iteration_context[item_var] = item
+            iteration_context["index"] = index
+            _iteration_context, parked = await _walk_dag(
+                db, workflow, execution, body_nodes, body_edges,
+                iteration_context, graph_nodes,
+                depth=depth + 1, parent_node_id=gnode["id"],
+                persist_heartbeat=False,
+            )
+            if parked:
+                raise RuntimeError(
+                    "Loop body parked at an approval gate, which is not "
+                    "supported inside a loop body"
+                )
+            iteration_context = _iteration_context
+            results.append(
+                {nid: iteration_context.get(nid) for nid in [n.get("id") for n in body_nodes if n.get("id")]}
+            )
+    except Exception as exc:
+        await execution_graph_service.update_node_status(
+            db, gnode, NodeStatus.FAILED, error_message=str(exc),
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        raise
+    output = {"results": results, "count": len(results), "item_var": item_var}
+    await execution_graph_service.update_node_status(
+        db, gnode, NodeStatus.COMPLETED, output_data=output,
+        duration_ms=int((time.monotonic() - started) * 1000),
+    )
+    return output
+
+
+async def _run_workflow_sub_workflow(
+    db: FirestoreDB,
+    workflow: dict,
+    execution: dict,
+    node: dict,
+    node_input: dict,
+    graph_nodes: dict,
+    parent_node_id: str | None = None,
+    depth: int = 0,
+    workflow_chain: tuple = (),
+) -> dict:
+    """Run another workflow as one node, with its own execution id.
+
+    The child run is a real execution row (own trace, own cost), linked
+    from this node's output and graph node by child_execution_id.
+    """
+    config = node.get("config") or {}
+    child_id = config.get("workflow_id") or node.get("workflow_id")
+    if not child_id:
+        raise ValueError("Sub-workflow node needs config.workflow_id")
+    child = await workflow_service.get_workflow_by_id(db, str(child_id))
+    if child is None:
+        raise ValueError(f"Sub-workflow '{child_id}' not found")
+    if str(child["id"]) == str(workflow["id"]):
+        raise ValueError("Sub-workflow node cannot call its own workflow")
+    if depth >= MAX_SUB_WORKFLOW_DEPTH:
+        raise ValueError(
+            f"Sub-workflow nesting too deep (max {MAX_SUB_WORKFLOW_DEPTH})"
+        )
+    if str(child_id) in [str(w) for w in workflow_chain]:
+        raise ValueError(f"Sub-workflow cycle: workflow '{child_id}' already runs above this node")
+
+    gnode = await execution_graph_service.create_node(
+        db,
+        execution["id"],
+        NodeType.SUB_WORKFLOW,
+        node_name=node.get("name") or child.get("name") or node.get("id"),
+        parent_node_id=parent_node_id,
+        input_data=node_input,
+    )
+    graph_nodes[node.get("id")] = gnode
+    await execution_graph_service.update_node_status(db, gnode, NodeStatus.RUNNING)
+    started = time.monotonic()
+    child_execution = await workflow_service.create_execution(
+        db, child, input_data=node_input or execution.get("input_data"),
+        triggered_by=f"sub-workflow:{execution['id']}",
+    )
+    try:
+        child_execution = await workflow_service.start_execution(db, child_execution)
+        child_dag = child.get("dag_definition") or {}
+        child_context: dict = {}
+        _child_context, parked = await _walk_dag(
+            db, child, child_execution,
+            child_dag.get("nodes") or [], child_dag.get("edges") or [],
+            child_context, {},
+            depth=depth + 1,
+            workflow_chain=workflow_chain + (str(workflow["id"]),),
+            persist_heartbeat=False,
+        )
+        if parked:
+            raise RuntimeError(
+                "Sub-workflow parked at an approval gate, which is not "
+                "supported inside a sub-workflow body"
+            )
+        child_execution = await workflow_service.complete_execution(
+            db, child_execution,
+            output_data={"results": {k: v for k, v in _child_context.items()}},
+        )
+    except Exception as exc:
+        child_execution = await workflow_service.get_execution(db, child_execution["id"])
+        if child_execution is not None and child_execution.get("status") == WorkflowExecutionStatus.RUNNING.value:
+            await workflow_service.fail_execution(db, child_execution, str(exc))
+        await execution_graph_service.update_node_status(
+            db, gnode, NodeStatus.FAILED, error_message=str(exc),
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        raise
+    output = {
+        "child_execution_id": str(child_execution["id"]),
+        "child_workflow_id": str(child["id"]),
+        "results": (child_execution.get("output_data") or {}).get("results") or {},
+    }
+    await execution_graph_service.update_node_status(
+        db, gnode, NodeStatus.COMPLETED, output_data=output,
+        duration_ms=int((time.monotonic() - started) * 1000),
+    )
+    return output
 
 
 async def _run_workflow_agent(
@@ -670,6 +1141,8 @@ async def _run_workflow_agent(
     agent: dict,
     node_input: dict,
     graph_nodes: dict,
+    context: dict | None = None,
+    parent_node_id: str | None = None,
 ) -> dict:
     gnode = await execution_graph_service.create_node(
         db,
@@ -678,6 +1151,8 @@ async def _run_workflow_agent(
         node_name=agent.get("name"),
         model_provider=agent.get("model_provider"),
         model_name=agent.get("model_name"),
+        parent_node_id=parent_node_id,
+        input_data=node_input,
     )
     graph_nodes[node.get("id")] = gnode
     await execution_graph_service.update_node_status(db, gnode, NodeStatus.RUNNING)
@@ -686,14 +1161,24 @@ async def _run_workflow_agent(
     try:
         # Workflow agent nodes run through the same runtime loop as
         # standalone runs, so the agent keeps its tools inside a workflow.
-        # The run is standalone (no agent execution id) so its telemetry
-        # is recorded as agent_run_* and the workflow's own completion
-        # event stays the single workflow-level record.
+        # The sub-run links to this workflow execution id, so the workflow
+        # trace and the agent trace are one story, not two. A node-level
+        # prompt template (config.prompt, as the demo DAG carries) renders
+        # against upstream outputs and the workflow input; without one the
+        # node input decides the message, as before.
+        config = node.get("config") or {}
+        if config.get("prompt"):
+            user_text = _render_template(
+                str(config["prompt"]), context or {}, execution.get("input_data")
+            )
+        else:
+            user_text = _user_text_from_input(node_input)
         result = await agent_runtime.run_agent(
             db,
             agent,
-            _user_text_from_input(node_input),
+            user_text,
             session_id=f"workflow-{execution['id']}",
+            execution_id=str(execution["id"]),
         )
         if result.get("status") != "completed":
             raise RuntimeError(result.get("error") or "agent run failed")
@@ -742,6 +1227,7 @@ async def _run_workflow_team(
     team: dict,
     node_input: dict,
     graph_nodes: dict,
+    parent_node_id: str | None = None,
 ) -> dict:
     """Run a team as one workflow node (Phase 5 supervisor).
 
@@ -757,6 +1243,8 @@ async def _run_workflow_team(
         execution["id"],
         NodeType.AGENT_CALL,
         node_name=team.get("name"),
+        parent_node_id=parent_node_id,
+        input_data=node_input,
     )
     graph_nodes[node.get("id")] = gnode
     await execution_graph_service.update_node_status(db, gnode, NodeStatus.RUNNING)
@@ -814,9 +1302,11 @@ async def _run_workflow_tool(
     tool: dict,
     node_input: dict,
     graph_nodes: dict,
+    parent_node_id: str | None = None,
 ) -> dict:
     gnode = await execution_graph_service.create_node(
-        db, execution["id"], NodeType.TOOL_CALL, node_name=tool.get("name")
+        db, execution["id"], NodeType.TOOL_CALL, node_name=tool.get("name"),
+        parent_node_id=parent_node_id, input_data=node_input,
     )
     graph_nodes[node.get("id")] = gnode
     await execution_graph_service.update_node_status(db, gnode, NodeStatus.RUNNING)
@@ -845,6 +1335,107 @@ async def _run_workflow_tool(
         raise
 
 
+async def _walk_dag(
+    db: FirestoreDB,
+    workflow: dict,
+    execution: dict,
+    nodes: list[dict],
+    edges: list[dict],
+    context: dict,
+    graph_nodes: dict,
+    depth: int = 0,
+    parent_node_id: str | None = None,
+    workflow_chain: tuple = (),
+    persist_heartbeat: bool = True,
+    approval_node_id: str | None = None,
+) -> tuple[dict, bool]:
+    """Walk one DAG in topological order, executing each live node.
+
+    Returns (context, parked): parked is True when the walk stopped at an
+    approval gate, which only the top-level walk may do. Branch edges
+    labelled ``condition: "true"`` / ``"false"`` follow the matching
+    condition result; untaken branches are marked SKIPPED, never run.
+    Nested walks (loop bodies, sub-workflows) share this code so a node
+    behaves the same at any depth.
+    """
+    order = _topological_order(nodes, edges)
+    skipped: set = set()
+    condition_results: dict = {}
+    gate_marked = False
+
+    for node in order:
+        nid = node.get("id")
+        if not nid:
+            continue
+
+        # Mark the previously parked approval gate as passed once we resume.
+        if approval_node_id and not gate_marked:
+            gate_node = await execution_graph_service.get_node_by_id(db, approval_node_id)
+            if gate_node is not None:
+                await execution_graph_service.update_node_status(
+                    db, gate_node, NodeStatus.COMPLETED, output_data={"approved": True}
+                )
+            gate_marked = True
+
+        if not _node_active(nid, edges, skipped, condition_results):
+            gnode = await execution_graph_service.create_node(
+                db, execution["id"], NodeType.FUNCTION,
+                node_name=node.get("name") or nid,
+                parent_node_id=parent_node_id,
+                input_data=_node_input(node, context),
+            )
+            graph_nodes[nid] = gnode
+            await execution_graph_service.update_node_status(
+                db, gnode, NodeStatus.SKIPPED,
+                output_data={"type": node.get("type") or "unknown", "skipped_branch": True},
+            )
+            skipped.add(nid)
+            context[nid] = {"skipped": True}
+            continue
+
+        ntype = (node.get("type") or "").lower()
+        # Stop at approval gates: request approval and park execution.
+        # Nested walks cannot park (there is no resume for a body), so a
+        # gate inside a loop or sub-workflow is a plain error instead.
+        if ntype in ("approval_gate", "approval", "human_input"):
+            if depth > 0:
+                raise ValueError(
+                    "Approval gates are not supported inside loop or "
+                    "sub-workflow bodies"
+                )
+            gnode = await execution_graph_service.create_node(
+                db, execution["id"], NodeType.APPROVAL_GATE, node_name=node.get("name") or nid,
+                parent_node_id=parent_node_id,
+            )
+            await execution_graph_service.update_node_status(
+                db, gnode, NodeStatus.AWAITING_INPUT
+            )
+            await workflow_service.request_approval(db, execution)
+            execution["snapshot"] = {
+                "context": context,
+                "pending_node": nid,
+                "approval_node_id": gnode["id"],
+            }
+            db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
+            return context, True
+
+        output = await _execute_workflow_node(
+            db, workflow, execution, node, context, graph_nodes,
+            parent_node_id=parent_node_id, depth=depth,
+            workflow_chain=workflow_chain,
+        )
+        context[nid] = output
+        if ntype == "condition":
+            condition_results[nid] = bool(output.get("result"))
+
+        # Heartbeat: persist progress so resume/cancel can see where we are.
+        if persist_heartbeat:
+            execution["snapshot"] = {"context": context}
+            db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
+
+    return context, False
+
+
 async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
     """Walk a workflow DAG in topological order, executing each node."""
     execution = await workflow_service.get_execution(db, execution_id)
@@ -862,7 +1453,7 @@ async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
     dag = workflow.get("dag_definition") or {}
     nodes = dag.get("nodes") or []
     edges = dag.get("edges") or []
-    order = _topological_order(nodes, edges)
+    node_count = len(nodes)
     snapshot = execution.get("snapshot") or {}
     context = dict(snapshot.get("context") or {})
     graph_nodes: dict = {}
@@ -873,59 +1464,28 @@ async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
     if pending_node:
         seen_gate = False
         remaining = []
-        for node in order:
+        for node in _topological_order(nodes, edges):
             if not seen_gate:
                 if node.get("id") == pending_node:
                     seen_gate = True
                 continue  # drop nodes already executed before the gate
             remaining.append(node)
-        order = remaining
+        nodes = remaining
+        # Keep only the edges between the remaining nodes.
+        remaining_ids = {n.get("id") for n in remaining}
+        edges = [e for e in edges if e.get("source") in remaining_ids and e.get("target") in remaining_ids]
 
     # The parked approval gate's graph node should read as passed on resume.
     approval_node_id = snapshot.get("approval_node_id")
-    gate_marked = False
 
     try:
-        for node in order:
-            nid = node.get("id")
-            if not nid:
-                continue
-
-            # Mark the previously parked approval gate as passed once we resume.
-            if approval_node_id and not gate_marked:
-                gate_node = await execution_graph_service.get_node_by_id(db, approval_node_id)
-                if gate_node is not None:
-                    await execution_graph_service.update_node_status(
-                        db, gate_node, NodeStatus.COMPLETED, output_data={"approved": True}
-                    )
-                gate_marked = True
-
-            ntype = (node.get("type") or "").lower()
-            # Stop at approval gates: request approval and park execution.
-            if ntype in ("approval_gate", "approval", "human_input"):
-                gnode = await execution_graph_service.create_node(
-                    db, execution["id"], NodeType.APPROVAL_GATE, node_name=node.get("name") or nid
-                )
-                await execution_graph_service.update_node_status(
-                    db, gnode, NodeStatus.AWAITING_INPUT
-                )
-                await workflow_service.request_approval(db, execution)
-                execution["snapshot"] = {
-                    "context": context,
-                    "pending_node": nid,
-                    "approval_node_id": gnode["id"],
-                }
-                db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
-                return
-
-            output = await _execute_workflow_node(
-                db, workflow, execution, node, context, graph_nodes
-            )
-            context[nid] = output
-
-            # Heartbeat: persist progress so resume/cancel can see where we are.
-            execution["snapshot"] = {"context": context}
-            db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
+        context, parked = await _walk_dag(
+            db, workflow, execution, nodes, edges, context, graph_nodes,
+            depth=0, workflow_chain=(str(workflow["id"]),),
+            approval_node_id=approval_node_id,
+        )
+        if parked:
+            return
 
         await workflow_service.complete_execution(
             db, execution, output_data={"results": {k: v for k, v in context.items()}}
@@ -939,7 +1499,7 @@ async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
             attributes={
                 "workflow_id": str(workflow["id"]),
                 "workflow_name": workflow.get("name"),
-                "node_count": len(order),
+                "node_count": node_count,
             },
             duration_ms=None,
         )

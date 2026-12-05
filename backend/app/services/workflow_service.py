@@ -63,6 +63,21 @@ def validate_dag(dag: dict | None) -> list[str]:
             errors.append(f"Edge {i}: source '{source}' not found in nodes")
         if target and target not in node_ids:
             errors.append(f"Edge {i}: target '{target}' not found in nodes")
+        label = edge.get("condition")
+        if label is not None:
+            if str(label).lower() not in ("true", "false"):
+                errors.append(
+                    f"Edge {i}: condition label must be 'true' or 'false', got '{label}'"
+                )
+            elif source:
+                source_node = next((n for n in nodes if n.get("id") == source), None)
+                if source_node is not None and (source_node.get("type") or "").lower() != "condition":
+                    errors.append(
+                        f"Edge {i}: condition label only makes sense from a "
+                        f"condition node, but '{source}' is a '{source_node.get('type')}' node"
+                    )
+
+    _validate_workflow_node_configs(nodes, errors)
 
     if node_ids and _has_cycle(nodes, edges):
         errors.append("DAG contains a cycle - workflows must be acyclic")
@@ -80,6 +95,63 @@ def validate_dag(dag: dict | None) -> list[str]:
                 errors.append(f"Node '{nid}' is disconnected (no incoming or outgoing edges)")
 
     return errors
+
+
+_CONDITION_OPERATORS = (
+    "equals", "not_equals", "contains", "not_contains",
+    "starts_with", "ends_with", "greater_than", "less_than",
+    "greater_or_equal", "less_or_equal", "is_empty", "is_not_empty",
+)
+
+
+def _validate_workflow_node_configs(nodes: list[dict], errors: list[str]) -> None:
+    """Shape-check per-node config for the node types that need it.
+
+    Existence of referenced prompts/workflows is checked at run time
+    (they can be created after the workflow), but a node missing the
+    config it needs to run at all is a save-time error.
+    """
+    for node in nodes:
+        nid = node.get("id") or "?"
+        ntype = (node.get("type") or "").lower()
+        config = node.get("config") or {}
+        if ntype == "condition":
+            expr = config.get("expression", config.get("condition"))
+            if expr is None or expr == "":
+                errors.append(f"Node '{nid}': condition node needs config.expression")
+            elif isinstance(expr, dict):
+                operator = str(expr.get("operator") or "equals").lower()
+                if operator not in _CONDITION_OPERATORS:
+                    errors.append(f"Node '{nid}': unknown condition operator '{operator}'")
+                if "left" not in expr:
+                    errors.append(f"Node '{nid}': condition expression needs a 'left' value")
+        elif ntype in ("loop", "iteration"):
+            if config.get("items") is None:
+                errors.append(f"Node '{nid}': loop node needs config.items")
+            body = config.get("nodes") or []
+            if not body:
+                errors.append(f"Node '{nid}': loop node needs a body in config.nodes")
+            else:
+                body_ids = {n.get("id") for n in body if n.get("id")}
+                if len(body_ids) != len(body):
+                    errors.append(f"Node '{nid}': loop body nodes need unique ids")
+                for edge in config.get("edges") or []:
+                    if edge.get("source") not in body_ids or edge.get("target") not in body_ids:
+                        errors.append(
+                            f"Node '{nid}': loop body edge references a node "
+                            f"outside the body"
+                        )
+            max_items = config.get("max_items", 10)
+            if not isinstance(max_items, int) or isinstance(max_items, bool) or not 1 <= max_items <= 100:
+                errors.append(f"Node '{nid}': loop max_items must be between 1 and 100")
+        elif ntype in ("sub_workflow", "subworkflow", "workflow"):
+            if not config.get("workflow_id") and not node.get("workflow_id"):
+                errors.append(f"Node '{nid}': sub-workflow node needs config.workflow_id")
+        elif ntype == "prompt":
+            if not config.get("prompt_id") and not config.get("prompt"):
+                errors.append(
+                    f"Node '{nid}': prompt node needs config.prompt_id or an inline config.prompt"
+                )
 
 
 def _has_cycle(nodes: list[dict], edges: list[dict]) -> bool:
