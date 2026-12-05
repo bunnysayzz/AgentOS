@@ -5,6 +5,8 @@ import { ChevronDownIcon, ChevronUpIcon, PlusIcon, TrashIcon } from '@/component
 
 export type WorkflowStepType = 'agent' | 'tool' | 'prompt'
 
+export type WorkflowStepOnError = 'stop' | 'continue' | 'continue_with_default'
+
 export interface WorkflowStep {
   id: string
   type: WorkflowStepType
@@ -14,6 +16,12 @@ export interface WorkflowStep {
    * so a rename never breaks the step and nobody has to type (or paste)
    * a name to use a tool in a workflow. */
   refId?: string
+  /** Extra attempts after the first try (0 to 4). Saved as
+   * config.retry.max_attempts. */
+  retries?: number
+  /** What the run does when this step still fails after its retries.
+   * Saved as config.on_error. */
+  onError?: WorkflowStepOnError
 }
 
 const STEP_TYPES: { value: WorkflowStepType; label: string }[] = [
@@ -110,6 +118,10 @@ export function stepsToDag(steps: WorkflowStep[]): { nodes: Record<string, unkno
       }
     }
     if (s.refId) cfg[REF_ID_KEY[s.type]] = s.refId
+    if (typeof s.retries === 'number' && s.retries > 0) {
+      cfg.retry = { max_attempts: Math.min(5, s.retries + 1) }
+    }
+    if (s.onError && s.onError !== 'stop') cfg.on_error = s.onError
     if (Object.keys(cfg).length > 0) node.config = cfg
     return node
   })
@@ -126,6 +138,8 @@ export function dagToSteps(dag: { nodes?: { id?: string; type?: string; name?: s
     const type = (['agent', 'tool', 'prompt'].includes(n.type || '') ? n.type : 'agent') as WorkflowStepType
     let refId: string | undefined
     let config = ''
+    let retries: number | undefined
+    let onError: WorkflowStepOnError | undefined
     if (n.config && typeof n.config === 'object' && !Array.isArray(n.config)) {
       const cfg = { ...(n.config as Record<string, unknown>) }
       const idKey = REF_ID_KEY[type]
@@ -133,6 +147,15 @@ export function dagToSteps(dag: { nodes?: { id?: string; type?: string; name?: s
       delete cfg.agent_id
       delete cfg.tool_id
       delete cfg.prompt_id
+      const retry = cfg.retry as { max_attempts?: unknown } | undefined
+      if (retry && typeof retry === 'object' && typeof retry.max_attempts === 'number' && retry.max_attempts > 1) {
+        retries = Math.min(4, retry.max_attempts - 1)
+      }
+      delete cfg.retry
+      if (cfg.on_error === 'continue' || cfg.on_error === 'continue_with_default') {
+        onError = cfg.on_error
+      }
+      delete cfg.on_error
       if (Object.keys(cfg).length > 0) config = JSON.stringify(cfg, null, 2)
     } else if (typeof n.config === 'string') {
       config = n.config
@@ -145,6 +168,8 @@ export function dagToSteps(dag: { nodes?: { id?: string; type?: string; name?: s
       name: n.name || n.id || '',
       config,
       ...(refId ? { refId } : {}),
+      ...(typeof retries === 'number' ? { retries } : {}),
+      ...(onError ? { onError } : {}),
     }
   })
 }
@@ -256,6 +281,36 @@ export default function WorkflowStepsEditor({ steps, onChange, wsId }: { steps: 
             className="input-field py-1.5 text-sm font-mono"
             aria-label={`Step ${i + 1} config`}
           />
+          <div className="flex items-center gap-4">
+            <label className="flex items-center gap-1.5 text-xs text-surface-400">
+              Retries
+              <input
+                type="number"
+                min={0}
+                max={4}
+                value={step.retries ?? 0}
+                onChange={(e) => {
+                  const v = Math.max(0, Math.min(4, Number(e.target.value) || 0))
+                  update(i, { retries: v === 0 ? undefined : v })
+                }}
+                className="input-field w-16 py-1 text-sm"
+                aria-label={`Step ${i + 1} retries`}
+              />
+            </label>
+            <label className="flex items-center gap-1.5 text-xs text-surface-400">
+              On error
+              <select
+                value={step.onError ?? 'stop'}
+                onChange={(e) => update(i, { onError: e.target.value === 'stop' ? undefined : (e.target.value as WorkflowStepOnError) })}
+                className="input-field py-1 text-sm"
+                aria-label={`Step ${i + 1} on error`}
+              >
+                <option value="stop">Stop the run</option>
+                <option value="continue">Continue with error</option>
+                <option value="continue_with_default">Continue with default output</option>
+              </select>
+            </label>
+          </div>
         </div>
         )
       })}
