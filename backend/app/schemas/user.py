@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, EmailStr, field_validator
 
 # ─── User ─────────────────────────────────────────────────
 
+
 class UserBase(BaseModel):
     email: EmailStr
     username: str = Field(..., max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
@@ -35,6 +36,10 @@ class UserResponse(UserBase):
     is_active: bool
     is_superuser: bool
     is_verified: bool
+    # Two-factor auth is on for this account (TOTP enrolled and
+    # verified). Defaults False so legacy docs without the field
+    # validate. The secret itself never leaves the server.
+    totp_enabled: bool = False
     avatar_url: str | None = None
     last_login_at: datetime | None = None
     created_at: datetime
@@ -59,7 +64,13 @@ class UserResponse(UserBase):
     def _clean_optional_str(cls, v):
         if v is None:
             return None
-        if isinstance(v, str) and v.strip().lower() in ("", "none", "null", "nan", "undefined"):
+        if isinstance(v, str) and v.strip().lower() in (
+            "",
+            "none",
+            "null",
+            "nan",
+            "undefined",
+        ):
             return None
         return v
 
@@ -91,6 +102,7 @@ class UserLookupResponse(BaseModel):
 
 # ─── API Key ──────────────────────────────────────────────
 
+
 class ApiKeyCreate(BaseModel):
     name: str = Field(..., max_length=128)
     scopes: list[str] | None = None
@@ -112,10 +124,12 @@ class ApiKeyResponse(BaseModel):
 
 class ApiKeyCreatedResponse(ApiKeyResponse):
     """Includes the full key value (only returned on creation)."""
+
     full_key: str
 
 
 # ─── Password Change ────────────────────────────────────────
+
 
 class PasswordChange(BaseModel):
     current_password: str = Field(..., min_length=1)

@@ -16,10 +16,11 @@ from app.api import router as api_router
 
 
 # ─── Deployment config validation (fail fast, before serving) ────────
-# An invalid AGENTOS_MODE / AGENTOS_AUTH_MODE (including "sso", which is
-# not implemented yet) or a local-mode bind on 0.0.0.0 without the explicit
-# risk flag must kill startup with a clear error, never serve a deployment
-# the operator did not ask for.
+# An invalid AGENTOS_MODE / AGENTOS_AUTH_MODE or a local-mode bind on
+# 0.0.0.0 without the explicit risk flag must kill startup with a clear
+# error, never serve a deployment the operator did not ask for. SSO is
+# an extra login path (AGENTOS_SSO_*), not an auth mode, so "sso" is
+# still not a valid AGENTOS_AUTH_MODE value (see config.py).
 settings.mode  # raises ValueError on an unknown mode
 settings.effective_auth_mode  # raises ValueError on an unknown auth mode
 settings.validate_local_mode_bind()
@@ -104,6 +105,7 @@ async def lifespan(app: FastAPI):
     if settings.SCHEDULER_ENABLED:
         try:
             from app.core.scheduler import run_scheduler
+
             scheduler_task = asyncio.create_task(
                 run_scheduler(make_db(), settings.SCHEDULER_INTERVAL_SECONDS)
             )
@@ -209,7 +211,9 @@ def _deployment_bootstrap_sync() -> None:
     db = make_db()
     if settings.AGENTOS_RESET_SETTINGS_ON_START:
         deployment.reset_stored_settings(db)
-        print("⚠️  AGENTOS_RESET_SETTINGS_ON_START: stored deployment settings wiped - unset the flag now")
+        print(
+            "⚠️  AGENTOS_RESET_SETTINGS_ON_START: stored deployment settings wiped - unset the flag now"
+        )
     if settings.is_local_mode:
         return
     if deployment.is_setup_completed(db):
@@ -220,11 +224,16 @@ def _deployment_bootstrap_sync() -> None:
         stored["admin_email"] = admin_email
         if settings.AGENTOS_ADMIN_NAME:
             stored["admin_name"] = settings.AGENTOS_ADMIN_NAME.strip()
-        if deployment._env_value("registration_open") is None and "registration_open" not in deployment.load_config_file():
+        if (
+            deployment._env_value("registration_open") is None
+            and "registration_open" not in deployment.load_config_file()
+        ):
             stored["registration_open"] = False
         db.set(deployment.DEPLOYMENT_SETTINGS, deployment.DEPLOYMENT_DOC_ID, stored)
         deployment.mark_setup_completed(db)
-        print(f"✅ Headless setup: admin nominated ({admin_email}), signup closed, setup complete")
+        print(
+            f"✅ Headless setup: admin nominated ({admin_email}), signup closed, setup complete"
+        )
         return
     token = setup_token.get_setup_token()
     print(
@@ -243,6 +252,7 @@ def _seed_models_sync() -> None:
 
     try:
         from app.services.mcp_service import seed_default_models
+
         _asyncio.run(seed_default_models(make_db()))
     except Exception as e:
         print(f"⚠️  Model registry seed skipped: {e}")
@@ -263,9 +273,13 @@ def _seed_agentrouter_sync() -> None:
 
     # Map of env var -> (LLMProvider, base_url override, default_model override)
     env_providers = [
-        (settings.AGENTROUTER_API_KEY, LLMProvider.AGENTROUTER,
-         settings.AGENTROUTER_BASE_URL or "https://agentrouter-5c61ba90b667.herokuapp.com/v1",
-         "deepseek/deepseek-v4-flash"),
+        (
+            settings.AGENTROUTER_API_KEY,
+            LLMProvider.AGENTROUTER,
+            settings.AGENTROUTER_BASE_URL
+            or "https://agentrouter-5c61ba90b667.herokuapp.com/v1",
+            "deepseek/deepseek-v4-flash",
+        ),
         (settings.OPENAI_API_KEY, LLMProvider.OPENAI, None, None),
         (settings.ANTHROPIC_API_KEY, LLMProvider.ANTHROPIC, None, None),
         (settings.GOOGLE_API_KEY, LLMProvider.GOOGLE, None, None),
@@ -328,7 +342,9 @@ def _seed_agentrouter_sync() -> None:
     # configs would overwrite the user's manually-configured keys.
     try:
         all_configs = _asyncio.run(provider_service.list_provider_configs(db))
-        configured_slugs = {c.get("provider") for c in all_configs if c.get("encrypted_api_key")}
+        configured_slugs = {
+            c.get("provider") for c in all_configs if c.get("encrypted_api_key")
+        }
     except Exception as e:
         print(f"⚠️  Provider auto-seed skipped: Firestore unreachable ({e})")
         return
@@ -348,7 +364,9 @@ def _seed_agentrouter_sync() -> None:
         except ValueError:
             continue
         if slug == LLMProvider.AGENTROUTER.value and settings.AGENTROUTER_BASE_URL:
-            if provider_service.heal_provider_base_url(db, existing_enum, settings.AGENTROUTER_BASE_URL):
+            if provider_service.heal_provider_base_url(
+                db, existing_enum, settings.AGENTROUTER_BASE_URL
+            ):
                 print(f"🔧 Healed {slug} base URL from env vars")
         if provider_service.heal_retired_default_model(db, existing_enum):
             print(f"🔧 Healed {slug} retired default model")
@@ -366,15 +384,17 @@ def _seed_agentrouter_sync() -> None:
         base_url = base_url_override or meta.get("base_url") or None
         default_model = default_model or meta.get("default_model") or None
 
-        _asyncio.run(provider_service.upsert_provider_config(
-            db,
-            ProviderConfigCreate(
-                provider=provider_enum,
-                api_key=api_key,
-                base_url=base_url,
-                default_model=default_model,
-            ),
-        ))
+        _asyncio.run(
+            provider_service.upsert_provider_config(
+                db,
+                ProviderConfigCreate(
+                    provider=provider_enum,
+                    api_key=api_key,
+                    base_url=base_url,
+                    default_model=default_model,
+                ),
+            )
+        )
         seeded += 1
 
     if seeded:
@@ -414,7 +434,10 @@ async def _reap_orphaned_executions(db: FirestoreDB | SQLiteDB | None = None) ->
     # started_at (falling back to created_at for never-started PENDING rows)
     # so a long-queued execution that only just began is not reaped.
     for row in db.query(agent_service.EXECUTIONS):
-        if row.get("status") not in (ExecutionStatus.RUNNING.value, ExecutionStatus.PENDING.value):
+        if row.get("status") not in (
+            ExecutionStatus.RUNNING.value,
+            ExecutionStatus.PENDING.value,
+        ):
             continue
         if (row.get("started_at") or row.get("created_at") or "") < cutoff:
             row["status"] = ExecutionStatus.FAILED.value
@@ -459,10 +482,12 @@ app.add_middleware(
 
 # Rate limiting (per-IP sliding window; in-memory, single-instance safe)
 from app.core.rate_limit import RateLimitMiddleware
+
 app.add_middleware(RateLimitMiddleware)
 
 # Security hardening headers (CSP, X-Frame-Options, HSTS, nosniff, …)
 from app.core.security_headers import SecurityHeadersMiddleware
+
 app.add_middleware(SecurityHeadersMiddleware)
 
 
@@ -546,6 +571,7 @@ def _mcp_auth_middleware(mcp_app):
             valid = bool(token) and hmac.compare_digest(token, shared)
         elif token.startswith("agos_"):  # cheap pre-check before touching the store
             from app.services import api_key_service
+
             db = make_db()
             valid = api_key_service.verify_api_key(db, token) is not None
         else:
@@ -586,7 +612,13 @@ if settings.MCP_ENABLED:
         from app.services.mcp_server import mcp as agentos_mcp
 
         app.add_middleware(_McpBarePathMiddleware)
-        app.mount("/mcp", _mcp_auth_middleware(agentos_mcp.streamable_http_app(streamable_http_path="/")), name="mcp")
+        app.mount(
+            "/mcp",
+            _mcp_auth_middleware(
+                agentos_mcp.streamable_http_app(streamable_http_path="/")
+            ),
+            name="mcp",
+        )
     except Exception as e:
         print(f"⚠️  MCP server mount skipped: {e}")
 
@@ -603,6 +635,7 @@ if settings.is_local_mode:
     print("ℹ️  Local mode: Firebase auth proxy skipped (no Firebase project)")
 else:
     from app.core.auth_proxy import register_auth_proxy
+
     register_auth_proxy(app)
 
 
@@ -621,7 +654,10 @@ async def cache_control_headers(request: Request, call_next):
     path = request.url.path
     if path.startswith("/assets/"):
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-    elif path.startswith(("/api/", "/docs", "/redoc")) or path in ("/health", "/openapi.json"):
+    elif path.startswith(("/api/", "/docs", "/redoc")) or path in (
+        "/health",
+        "/openapi.json",
+    ):
         response.headers["Cache-Control"] = "no-store"
     else:
         response.headers["Cache-Control"] = "no-cache"

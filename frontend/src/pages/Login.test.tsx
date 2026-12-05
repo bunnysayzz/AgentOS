@@ -8,6 +8,17 @@ import Login from './Login'
 import axios from 'axios'
 import { useAuthStore } from '@/stores/authStore'
 import { loginWithFirebaseEmail, loginWithGoogle } from '@/services/firebase'
+import { fetchSsoConfig, ssoLoginUrl } from '@/services/sso'
+import { submitTwoFactorChallenge } from '@/services/twoFactor'
+
+vi.mock('@/services/sso', () => ({
+  fetchSsoConfig: vi.fn(),
+  ssoLoginUrl: vi.fn(() => 'https://idp.example.com/oauth/authorize'),
+}))
+
+vi.mock('@/services/twoFactor', () => ({
+  submitTwoFactorChallenge: vi.fn(),
+}))
 
 function renderLogin() {
   return render(
@@ -27,6 +38,9 @@ describe('Login', () => {
       isAuthenticated: false,
     })
     vi.clearAllMocks()
+    ;(fetchSsoConfig as any).mockResolvedValue({
+      enabled: false, configured: false, display_name: 'SSO', issuer_url: '',
+    })
   })
 
   it('renders the sign-in form', async () => {
@@ -218,5 +232,47 @@ describe('Login', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('shows the SSO button when the instance configured a provider', async () => {
+    ;(fetchSsoConfig as any).mockResolvedValue({
+      enabled: true, configured: true, display_name: 'Company SSO', issuer_url: 'https://idp.example.com',
+    })
+    renderLogin()
+    const button = await screen.findByRole('button', { name: /sign in with company sso/i })
+    expect(button).toBeInTheDocument()
+    fireEvent.click(button)
+    expect(ssoLoginUrl).toHaveBeenCalled()
+  })
+
+  it('shows the two-factor code form when the backend asks for a second factor', async () => {
+    ;(loginWithFirebaseEmail as any).mockResolvedValueOnce({
+      user: { email: 'a@b.com', displayName: 'A B', photoURL: 'https://x/p.png' },
+      idToken: 'firebase-id-token',
+    })
+    ;(axios.post as any).mockRejectedValueOnce({
+      response: { data: { detail: { code: 'two_factor_required', challenge_token: 'challenge-1', setup_required: false } } },
+    })
+    ;(submitTwoFactorChallenge as any).mockResolvedValueOnce({
+      access_token: 'local-jwt',
+      user: { id: 'u1', email: 'a@b.com', username: 'ab', full_name: 'A B', avatar_url: null, is_superuser: false },
+    })
+
+    const user = userEvent.setup()
+    renderLogin()
+
+    await user.type(await screen.findByPlaceholderText('you@example.com'), 'a@b.com')
+    await user.type(screen.getByPlaceholderText('••••••••'), 'password123')
+    await user.click(screen.getByRole('button', { name: /sign in$/i }))
+
+    expect(await screen.findByText('Two-factor auth')).toBeInTheDocument()
+    expect(useAuthStore.getState().isAuthenticated).toBe(false)
+
+    await user.type(screen.getByLabelText('6-digit code'), '123456')
+    await user.click(screen.getByRole('button', { name: 'Verify and sign in' }))
+
+    await waitFor(() => expect(useAuthStore.getState().isAuthenticated).toBe(true))
+    expect(useAuthStore.getState().accessToken).toBe('local-jwt')
+    expect(submitTwoFactorChallenge).toHaveBeenCalledWith('challenge-1', '123456')
   })
 })
