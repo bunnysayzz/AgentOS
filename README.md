@@ -139,6 +139,8 @@ The repo ships a [Render Blueprint](render.yaml) **and** a root [Dockerfile](Doc
 | `AGENTOS_MODE` | | `local` (same as `LOCAL_MODE=1`), `server`, `demo`, or `shared` (default). Pre-selects the first-run wizard mode and the posture defaults; see [docs/GUEST_MODE.md](docs/GUEST_MODE.md) |
 | `AGENTOS_AUTH_MODE` | | `local` / `first-admin` / `shared` (auto from mode). `sso` is not implemented and fails startup |
 | `AGENTOS_HOST` | | Bind host (default: `127.0.0.1` in local mode, `0.0.0.0` otherwise) |
+| `AGENTOS_PUBLIC_URL` | | Canonical public origin, e.g. `https://agentos.example.com` (empty = derive from the request; `sitemap.xml` and `robots.txt` are generated from it) |
+| `ROOT_PATH` | | Subpath prefix, e.g. `/agentos` (uvicorn `--root-path`; empty = root hosting) |
 | `AGENTOS_PUBLIC_UNAUTHENTICATED_I_UNDERSTAND_THE_RISK` | | `true` allows local mode to bind `0.0.0.0` without auth (explicit opt-in only) |
 | `AGENTOS_SETUP_TOKEN` / `AGENTOS_INIT_PASSWORD` | | Gate for first-run `/setup` (else a token is generated and printed in the startup logs) |
 | `AGENTOS_ADMIN_EMAIL` / `AGENTOS_ADMIN_NAME` | | Headless setup: nominate the admin on first boot, skip the wizard |
@@ -162,7 +164,7 @@ The repo ships a [Render Blueprint](render.yaml) **and** a root [Dockerfile](Doc
 
 | Variable | Required | Description |
 |---|---|---|
-| `VITE_API_URL` | ✅ | Backend base URL (`http://localhost:8000/api/v1` dev, `/api/v1` prod) |
+| `VITE_API_URL` | | Backend base URL. Optional: the SPA reads it from the backend's `/config.js` at runtime first, then the build-time value, then the same-origin default `/api/v1` (`http://localhost:8000/api/v1` in dev) |
 | `VITE_LOCAL_MODE` | | `1` enables local mode in the frontend: no sign-in, local user |
 | `VITE_FIREBASE_API_KEY` | ⬜ | Firebase web API key - **optional**, only for Google Sign-In |
 | `VITE_FIREBASE_AUTH_DOMAIN` | ⬜ | e.g. `your-project.firebaseapp.com` |

@@ -21,7 +21,13 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Run pytest
-        run: pytest -q --cov=app --cov-report=term-missing --cov-fail-under=70
+        run: pytest -q --cov=app --cov-report=term-missing --cov-fail-under=70 2>&1 | tee pytest.log
+      - name: Annotate failing tests
+        if: failure()
+        run: |
+          grep '^FAILED' pytest.log | while IFS= read -r line; do echo "::error::${line}"; done || true
+          grep '^ERROR' pytest.log | while IFS= read -r line; do echo "::error::${line}"; done || true
+          tail -2 pytest.log | while IFS= read -r line; do echo "::error::${line}"; done || true
 
   db-integration:
     name: Database integration (${{ matrix.backend }})

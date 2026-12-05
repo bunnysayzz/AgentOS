@@ -9,8 +9,9 @@ import { cn } from '@/utils/cn'
 import { SendIcon, StopIcon, BotIcon, UserIcon, Trash2Icon, ChevronDownIcon, CopyIcon, CheckIcon } from '@/components/Icons'
 import { toast } from '@/components/Toast'
 import Markdown from 'react-markdown'
+import { getApiBaseUrl } from '@/utils/runtimeEnv'
 
-const API_BASE = import.meta.env.VITE_API_URL
+const API_BASE = getApiBaseUrl()
 
 interface Message {
   id: string

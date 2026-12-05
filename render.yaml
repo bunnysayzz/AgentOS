@@ -37,7 +37,7 @@ services:
       npm --prefix ../frontend ci
       npm --prefix ../frontend run build
       pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT ${ROOT_PATH:+--root-path $ROOT_PATH}
     healthCheckPath: /health
     envVars:
       - key: PYTHON_VERSION
@@ -90,11 +90,20 @@ services:
       # This email is promoted to superuser on first sign-in.
       - key: FIRST_SUPERUSER_EMAIL
         sync: false
+      # Canonical public origin (see AGENTOS_PUBLIC_URL in
+      # backend/.env.example). Empty means derive it from the request;
+      # sitemap.xml and robots.txt are generated from it.
+      - key: AGENTOS_PUBLIC_URL
+        value: ""
+      # Subpath hosting: set to a prefix like /agentos to serve the app
+      # under it (uvicorn --root-path, see docs/DEPLOYMENT.md).
+      - key: ROOT_PATH
+        value: ""
       # AgentRouter (DeepSeek V4 proxy)
       - key: AGENTROUTER_API_KEY
         sync: false
       - key: AGENTROUTER_BASE_URL
-        value: https://deepseek-console-913582f071dc.herokuapp.com/v1
+        sync: false
       # LLM Provider API Keys (set any to auto-register the provider)
       - key: OPENAI_API_KEY
         sync: false

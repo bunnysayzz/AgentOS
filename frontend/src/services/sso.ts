@@ -1,4 +1,5 @@
 import api from './api'
+import { getApiBaseUrl } from '@/utils/runtimeEnv'
 
 export interface SsoConfig {
   enabled: boolean
@@ -15,7 +16,7 @@ export async function fetchSsoConfig(): Promise<SsoConfig> {
 
 /** The URL that starts an SSO login (browser navigates there). */
 export function ssoLoginUrl(next?: string | null): string {
-  const base = import.meta.env.VITE_API_URL as string
+  const base = getApiBaseUrl()
   const params = new URLSearchParams({
     frontend_origin: window.location.origin,
   })

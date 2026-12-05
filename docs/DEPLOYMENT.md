@@ -22,7 +22,10 @@ platforms set the same vars in the dashboard (or `flyctl secrets set` /
 | `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY` | No | Service-account fields, use only if you do not set the JSON above |
 | `FIREBASE_REFRESH_TOKEN` / `FIREBASE_CLIENT_ID` | No | Firebase CLI OAuth fallback, local dev only |
 | `FIRST_SUPERUSER_EMAIL` | No | Email promoted to superuser on first sign-in |
-| `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID` (+ storage bucket, sender id) | No | Firebase web config, only for Google Sign-In. These are baked in at frontend build time, so on hosted platforms they only take effect if passed as Docker build args. Email/password auth works without them |
+| `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID` (+ storage bucket, sender id) | No | Firebase web config, only for Google Sign-In. Served at runtime via `/config.js`, so no frontend rebuild is needed to change them. Email/password auth works without them |
+| `AGENTOS_PUBLIC_URL` | No | Canonical public origin of this deployment, e.g. `https://agentos.example.com`. Empty means derive it from the incoming request. `sitemap.xml` and `robots.txt` are generated from it; never put another deployment's URL here |
+| `ROOT_PATH` | No | Subpath prefix, e.g. `/agentos` (uvicorn `--root-path`). Empty means root hosting. See "Subpath hosting" below |
+| `AGENTROUTER_BASE_URL` | No | Your AgentRouter proxy URL. No default: when empty the AgentRouter provider is not seeded, so nothing depends on a proxy you do not control |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, ... | No | LLM provider keys. Set any to auto-register that provider. Full list in `backend/.env.example` |
 
 ## Firestore vs SQLite
@@ -109,6 +112,26 @@ docker compose -f docker-compose.prod.yml up --build -d
 on :8000, frontend on :3000). Use `docker-compose.prod.yml` for real
 self-hosting. Set `PORT=9000` to run on a different host port.
 
+## Subpath hosting
+
+Set `ROOT_PATH` to a prefix (e.g. `/agentos`) to serve the app under
+`https://your-host/agentos`. The backend honors it via uvicorn
+`--root-path` (passed by `backend/entrypoint.sh` and `render.yaml`):
+the API, `/docs`, `/health`, `/config.js`, `/sitemap.xml` and
+`/robots.txt` all work under the prefix. Honest limit: the SPA itself
+uses absolute asset paths (`/config.js`, `/favicon.svg`), so the
+frontend does not fully load under a subpath yet - it needs a matching
+frontend base at build time. Root hosting (the default) is unaffected.
+
+## Firebase Authorized domains (Google Sign-In)
+
+Google Sign-In only works after your deployment's domain is allowed in
+Firebase: Firebase Console > Authentication > Settings > Authorized
+domains > Add domain, then add your host (e.g. `agentos.example.com`).
+Without this step the Google popup fails with an unauthorized-domain
+error even when every env var is correct. Local dev needs
+`localhost` there too (Firebase includes it by default).
+
 ## Vercel / Netlify
 
 Honest note: these host static frontends only, not this app. The frontend
@@ -124,3 +147,5 @@ single-container deploy above is simpler and keeps everything on one URL.
 2. `FIREBASE_SERVICE_ACCOUNT_JSON` is set, not the local OAuth fallback.
 3. `FIRST_SUPERUSER_EMAIL` is your email, so you own the first workspace.
 4. `/health` returns OK.
+5. Your domain is in Firebase Authorized domains (see above), or Google Sign-In will fail.
+6. `AGENTROUTER_BASE_URL` points at your own proxy (or is empty) - the app ships no default proxy.
