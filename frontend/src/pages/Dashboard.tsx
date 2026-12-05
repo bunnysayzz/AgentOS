@@ -157,7 +157,7 @@ export default function Dashboard() {
         params: selectedWorkspaceId ? { workspace_id: selectedWorkspaceId, days: 7 } : { days: 7 },
       })
       const d = data || {}
-      const workspaces: { id: string; name: string }[] = Array.isArray(d.workspaces) ? d.workspaces : []
+      const workspaces: { id: string; name: string; created_at?: string }[] = Array.isArray(d.workspaces) ? d.workspaces : []
       // The server returns snake_case keys; normalize the workspace tallies
       // to camelCase so the cards below can read them directly.
       const rawWs = d.workspace || null
@@ -167,6 +167,7 @@ export default function Dashboard() {
             workflowCount: rawWs.workflow_count ?? 0,
             promptCount: rawWs.prompt_count ?? 0,
             toolCount: rawWs.tool_count ?? 0,
+            teamCount: rawWs.team_count ?? 0,
             secretCount: rawWs.secret_count ?? 0,
             artifactCount: rawWs.artifact_count ?? 0,
             telemetryEvents: rawWs.telemetry_events ?? 0,
@@ -347,6 +348,11 @@ export default function Dashboard() {
       path: '/tools', show: !!wsId,
     },
     {
+      label: 'Teams', desc: 'Supervisor teams in this workspace', icon: UsersIcon,
+      color: 'from-violet-500 to-violet-600', value: wsStats?.teamCount ?? 0,
+      path: '/teams', show: !!wsId,
+    },
+    {
       label: 'Secrets', desc: 'Encrypted credentials', icon: KeyIcon,
       color: 'from-cyan-500 to-cyan-600', value: wsStats?.secretCount ?? 0,
       path: '/secrets', show: !!wsId,
@@ -358,14 +364,23 @@ export default function Dashboard() {
     },
   ].filter((c) => c.show)
 
+  // Usage cards show the SELECTED workspace's numbers, not the sum
+  // across all own workspaces: the rest of this page (resource cards,
+  // recent runs, activity pulse) is per-workspace, so global totals
+  // read as a contradiction - 0 calls next to runs with tokens. When
+  // no workspace is selected yet, fall back to the global totals.
+  const usageScope = wsStats && wsId ? 'in this workspace' : 'across your workspaces'
+  const usageCalls = wsStats && wsId ? wsStats.callCount : stats.callCount
+  const usageTokens = wsStats && wsId ? wsStats.totalTokens : stats.totalTokens
+  const usageCost = wsStats && wsId ? wsStats.totalCost : stats.totalCost
   const platformCards = [
     {
       label: 'LLM Calls', icon: ActivityIcon, color: 'text-sky-400',
-      value: stats.callCount, sub: 'in the last 7 days', path: '/telemetry',
+      value: usageCalls, sub: `in the last 7 days · ${usageScope}`, path: '/telemetry',
     },
     {
       label: 'Tokens Processed', icon: CpuIcon, color: 'text-amber-400',
-      value: stats.totalTokens, sub: '7-day total', path: '/telemetry',
+      value: usageTokens, sub: `7-day total · ${usageScope}`, path: '/telemetry',
     },
     {
       label: 'Configured Providers', icon: GlobeIcon, color: 'text-emerald-400',
@@ -373,7 +388,7 @@ export default function Dashboard() {
     },
     {
       label: 'Total Spend', icon: DollarSignIcon, color: 'text-rose-400',
-      value: stats.totalCost > 0 ? `$${stats.totalCost.toFixed(6)}` : '$0', sub: '7-day total', path: '/budget',
+      value: usageCost > 0 ? `$${usageCost.toFixed(6)}` : '$0', sub: `7-day total · ${usageScope}`, path: '/budget',
     },
   ]
 
@@ -784,12 +799,12 @@ export default function Dashboard() {
             </div>
           </section>
 
-          {/* Platform metrics - 7-day usage */}
+          {/* Usage metrics - 7-day usage for the selected workspace */}
           <section>
             <div className="flex items-center gap-2 mb-3">
-              <h2 className="microlabel">Platform Metrics</h2>
+              <h2 className="microlabel">Usage & Providers</h2>
               <span className="h-px flex-1 bg-white/[0.06]" />
-              <span className="chip">last 7 days</span>
+              <span className="chip">last 7 days · {usageScope}</span>
             </div>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               {platformCards.map((card) => (
@@ -834,11 +849,11 @@ export default function Dashboard() {
                   <p className="text-xs text-surface-500 mt-1">Errors (7d)</p>
                 </div>
                 <div className="rounded-xl bg-surface-800/40 border border-surface-700/25 p-4">
-                  <p className="text-2xl font-bold text-surface-100 tabular-nums">{stats.totalTokens.toLocaleString()}</p>
+                  <p className="text-2xl font-bold text-surface-100 tabular-nums">{usageTokens.toLocaleString()}</p>
                   <p className="text-xs text-surface-500 mt-1">Tokens (7d)</p>
                 </div>
                 <div className="rounded-xl bg-surface-800/40 border border-surface-700/25 p-4">
-                  <p className="text-2xl font-bold text-emerald-400 tabular-nums">{stats.totalCost > 0 ? `$${stats.totalCost.toFixed(4)}` : '$0'}</p>
+                  <p className="text-2xl font-bold text-emerald-400 tabular-nums">{usageCost > 0 ? `$${usageCost.toFixed(4)}` : '$0'}</p>
                   <p className="text-xs text-surface-500 mt-1">Spend (7d)</p>
                 </div>
               </div>

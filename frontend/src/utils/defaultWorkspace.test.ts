@@ -19,6 +19,17 @@ describe('pickDefaultWorkspace', () => {
     expect(pickDefaultWorkspace(list)?.id).toBe('personal')
   })
 
+  it('picks the oldest non-demo workspace, not the first row of a list sorted by updated_at', () => {
+    // Regression: the list arrives sorted by updated_at DESC, so the
+    // first non-demo row was whichever workspace was touched last and
+    // the landing workspace changed from one load to the next.
+    const list = [
+      { id: 'touched', name: 'Touched', created_at: '2026-12-06T00:00:00Z' },
+      { id: 'personal', name: 'Personal', created_at: '2026-12-01T00:00:00Z' },
+    ]
+    expect(pickDefaultWorkspace(list)?.id).toBe('personal')
+  })
+
   it('falls back to the first workspace when everything is a demo', () => {
     const list = [{ id: 'copy', name: 'Demo Workspace' }]
     expect(pickDefaultWorkspace(list)?.id).toBe('copy')

@@ -8,7 +8,7 @@ clone one into their workspace with a single call.
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
 
 from app.core.database import get_db
@@ -96,10 +96,16 @@ async def get_gallery_agent(
 @router.post("/{agent_id}/clone", response_model=AgentResponse, status_code=status.HTTP_201_CREATED)
 async def clone_gallery_agent(
     agent_id: UUID,
+    response: Response,
     db=Depends(get_db),
     current_user: dict = Depends(get_current_active_user),
 ):
-    """Clone a published agent into the caller's workspace (auth required)."""
+    """Clone a published agent into the caller's workspace (auth required).
+
+    Idempotent per source agent and workspace: cloning the same gallery
+    agent twice returns the same draft instead of stacking
+    identically-named drafts in the workspace.
+    """
     source = await agent_service.get_published_agent_by_id(db, str(agent_id))
     if source is None:
         raise HTTPException(
@@ -107,17 +113,31 @@ async def clone_gallery_agent(
             detail="Agent not found or not published",
         )
 
-    # Target workspace: the user's first workspace, or a fresh "Personal"
-    # workspace when they don't have one yet.
+    # Target workspace: the user's stable default (oldest own workspace),
+    # or a fresh "Personal" workspace when they don't have one yet. The
+    # list arrives sorted by updated_at, so taking the first row would
+    # send clones to whichever workspace was touched last.
     workspaces, _ = await workspace_service.list_user_workspaces(
-        db, current_user, page=1, page_size=1
+        db, current_user
     )
-    if workspaces:
-        target = workspaces[0]
-    else:
+    target = workspace_service.pick_default_workspace(workspaces)
+    if target is None:
         target = await workspace_service.create_workspace(
             db, WorkspaceCreate(name="Personal"), current_user
         )
+
+    existing = next(
+        (
+            row
+            for row in db.query(agent_service.AGENTS, "workspace_id", str(target["id"]))
+            if str(row.get("cloned_from") or "") == str(agent_id)
+            and not row.get("deleted_at")
+        ),
+        None,
+    )
+    if existing is not None:
+        response.status_code = status.HTTP_200_OK
+        return AgentResponse.model_validate(existing)
 
     agent = await agent_service.clone_agent(db, source, target["id"])
     return AgentResponse.model_validate(agent)
