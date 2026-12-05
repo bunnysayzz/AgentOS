@@ -16,10 +16,13 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 })
 
-const recentEntries = [
-  { id: 'e1', session_id: 'sess-aaaa1111', role: 'user', content: 'First message', memory_type: 'conversation', importance_score: 0.4, created_at: '2026-08-02T10:00:00Z' },
-  { id: 'e2', session_id: 'sess-aaaa1111', role: 'assistant', content: 'A reply', memory_type: 'conversation', importance_score: 0.9, created_at: '2026-08-03T10:00:00Z' },
-  { id: 'e3', session_id: 'sess-bbbb2222', role: 'user', content: 'Older session', memory_type: 'conversation', importance_score: 0.1, created_at: '2026-08-01T10:00:00Z' },
+const sessionSummaries = [
+  { session_id: 'sess-aaaa1111', entry_count: 2, first_created_at: '2026-08-02T10:00:00Z', last_created_at: '2026-08-03T10:00:00Z', agent_ids: ['agent-1'], preview: 'First message' },
+  { session_id: 'sess-bbbb2222', entry_count: 1, first_created_at: '2026-08-01T10:00:00Z', last_created_at: '2026-08-01T10:00:00Z', agent_ids: [], preview: 'Older session' },
+]
+
+const agents = [
+  { id: 'agent-1', name: 'Research Analyst' },
 ]
 
 const sessionEntries = [
@@ -43,34 +46,55 @@ describe('Memory', () => {
     vi.clearAllMocks()
   })
 
-  it('lists recent sessions derived from workspace entries', async () => {
+  it('lists sessions from the server with preview, agent, count and full ID', async () => {
     ;(api.get as any).mockImplementation((url: string) => {
-      if (url.endsWith('/memory')) return Promise.resolve({ data: recentEntries })
+      if (url.endsWith('/memory/sessions')) return Promise.resolve({ data: sessionSummaries })
+      if (url.endsWith('/agents/')) return Promise.resolve({ data: agents })
       return Promise.resolve({ data: [] })
     })
 
     renderMemory()
 
-    expect(await screen.findByText(/sess-aaaa11/)).toBeInTheDocument()
-    expect(screen.getByText(/sess-bbbb22/)).toBeInTheDocument()
+    expect(await screen.findByText('First message')).toBeInTheDocument()
+    expect(screen.getByText('Older session')).toBeInTheDocument()
+    expect(screen.getByText(/Research Analyst · 2 entries/)).toBeInTheDocument()
+    expect(screen.getByText(/No agent · 1 entry/)).toBeInTheDocument()
+    // Full IDs are visible (copyable), not truncated to 12 chars.
+    expect(screen.getByText('sess-aaaa1111')).toBeInTheDocument()
+    expect(screen.getByText('sess-bbbb2222')).toBeInTheDocument()
+    expect(screen.getByLabelText('Copy session ID sess-aaaa1111')).toBeInTheDocument()
   })
 
-  it('opens a session by clicking its recent chip and shows importance stars', async () => {
+  it('opens a session by clicking its row and shows importance stars', async () => {
     const user = userEvent.setup()
     ;(api.get as any).mockImplementation((url: string) => {
-      if (url.endsWith('/memory')) return Promise.resolve({ data: recentEntries })
+      if (url.endsWith('/memory/sessions')) return Promise.resolve({ data: sessionSummaries })
+      if (url.endsWith('/agents/')) return Promise.resolve({ data: agents })
       if (url.includes('/sessions/')) return Promise.resolve({ data: sessionEntries })
       return Promise.resolve({ data: [] })
     })
 
     renderMemory()
 
-    await user.click(await screen.findByText(/sess-aaaa11/))
+    await user.click(await screen.findByText('First message'))
 
-    expect(await screen.findByText('First message')).toBeInTheDocument()
-    expect(screen.getByText(/★ 0.4/)).toBeInTheDocument()
+    expect(await screen.findByText(/★ 0.4/)).toBeInTheDocument()
     await waitFor(() =>
       expect(api.get).toHaveBeenCalledWith('/workspaces/ws1/memory/sessions/sess-aaaa1111'),
     )
+  })
+
+  it('shows an honest empty state when there are no sessions', async () => {
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.endsWith('/memory/sessions')) return Promise.resolve({ data: [] })
+      if (url.endsWith('/agents/')) return Promise.resolve({ data: [] })
+      return Promise.resolve({ data: [] })
+    })
+
+    renderMemory()
+
+    expect(await screen.findByText(/No sessions yet/)).toBeInTheDocument()
+    expect(screen.getByPlaceholderText(/Jump to a session by ID/)).toBeInTheDocument()
+    expect(screen.getByText(/Session IDs are created by agent chats/)).toBeInTheDocument()
   })
 })
