@@ -97,6 +97,39 @@ async def test_guest_dashboard_stats(client: AsyncClient):
     assert data["workspace"]["agent_count"] == 4
 
 
+async def test_guest_dashboard_stats_contain_no_user_workspace_ids(
+    client: AsyncClient, auth_headers: dict
+):
+    # A signed-in user has their own workspace; the guest stats payload
+    # must never mention it. Guests see the demo workspace only.
+    own_id = await _own_workspace_id(client, auth_headers)
+    demo = await _demo_workspace(client)
+    resp = await client.get("/api/v1/dashboard/stats")
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["is_guest"] is True
+    assert data["workspace_count"] == 1
+    ws_ids = [w["id"] for w in data["workspaces"]]
+    assert ws_ids == [demo["id"]]
+    assert own_id not in ws_ids
+    assert data["first_ws"] == demo["id"]
+
+
+async def test_signed_in_workspace_list_excludes_public_demo(
+    client: AsyncClient, auth_headers: dict
+):
+    # The public demo workspace is never a membership, so a signed-in
+    # user's own list must not contain it - the default-workspace heal
+    # relies on this list containing only their own workspaces.
+    demo = await _demo_workspace(client)
+    own_id = await _own_workspace_id(client, auth_headers)
+    resp = await client.get("/api/v1/workspaces/", headers=auth_headers)
+    assert resp.status_code == 200, resp.text
+    ws_ids = [w["id"] for w in resp.json()]
+    assert own_id in ws_ids
+    assert demo["id"] not in ws_ids
+
+
 async def test_demo_summary_tool_count_matches_tools_page(client: AsyncClient):
     """Demo summary tools count agrees with the Tools page (workspace + public).
 

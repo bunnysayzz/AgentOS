@@ -9,6 +9,7 @@ import { LogoIcon } from '@/components/Icons'
 import { isLocalMode } from '@/utils/localMode'
 import { fetchSetupStatus } from '@/services/demo'
 import { useAuthStore } from '@/stores/authStore'
+import AuthModeReset from '@/components/AuthModeReset'
 import { firebaseSignOut, firebaseAuth } from '@/services/firebase'
 
 // App-level session cap (session_timeout_hours deployment setting):
@@ -181,6 +182,7 @@ function App() {
     <>
       <SetupRedirect />
       <SessionTimeoutWatcher />
+      <AuthModeReset />
       <Suspense fallback={<RouteLoading />}>
       <Routes>
         {/* Public routes */}
