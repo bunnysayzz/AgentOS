@@ -128,3 +128,35 @@ class TestMemoryLifecycle:
         assert len(remaining) == 10
         assert "entry-0" not in remaining  # oldest trimmed
         assert "entry-11" in remaining  # newest kept
+
+
+class TestMemorySessionList:
+    async def test_lists_sessions_with_counts_and_preview(self, client, auth_headers, test_workspace):
+        for sid, content in [("s1", "first question"), ("s1", "second question"), ("s2", "other chat")]:
+            await client.post(
+                f"/api/v1/workspaces/{test_workspace['id']}/memory",
+                json={"role": "user", "content": content, "session_id": sid},
+                headers=auth_headers,
+            )
+        resp = await client.get(
+            f"/api/v1/workspaces/{test_workspace['id']}/memory/sessions",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        sessions = resp.json()
+        assert len(sessions) == 2
+        by_id = {s["session_id"]: s for s in sessions}
+        assert by_id["s1"]["entry_count"] == 2
+        assert by_id["s1"]["preview"] == "first question"
+        assert by_id["s2"]["entry_count"] == 1
+        assert by_id["s2"]["preview"] == "other chat"
+        # Most recently active session first.
+        assert sessions[0]["session_id"] == "s2"
+
+    async def test_session_list_empty_workspace(self, client, auth_headers, test_workspace):
+        resp = await client.get(
+            f"/api/v1/workspaces/{test_workspace['id']}/memory/sessions",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        assert resp.json() == []
