@@ -1094,6 +1094,7 @@ async def route_chat_completion_raw(
     execution_id: str | None = None,
     preferred_provider: LLMProvider | None = None,
     tools: list[dict] | None = None,
+    api_key_override: str | None = None,
 ) -> dict:
     """Like ``route_chat_completion`` but returns the raw first-choice message
     (content **and** ``tool_calls``) so callers can run a tool-calling loop.
@@ -1118,6 +1119,8 @@ async def route_chat_completion_raw(
     for attempt_idx, provider in enumerate(providers_to_try):
         provider_config = await _get_provider_config_for_workspace(db, provider, workspace_id)
         api_key = get_api_key_for_provider(provider_config)
+        if api_key_override and provider == primary_provider:
+            api_key = api_key_override
         is_fallback = provider != primary_provider
         if not api_key:
             continue

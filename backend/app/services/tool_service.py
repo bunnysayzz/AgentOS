@@ -64,7 +64,17 @@ def _duration_ms(started_iso: str | None) -> int | None:
 async def create_tool(
     db: FirestoreDB, tool_in: ToolCreate, workspace_id: str | None = None
 ) -> dict:
-    """Create a new tool."""
+    """Create a new tool.
+
+    The argument schema is validated here, at registration, not at call
+    time: a bad schema is refused with a clear error instead of failing
+    mid-run when the model tries to call the tool.
+    """
+    from app.services.agent_runtime import validate_tool_schema
+
+    schema_problems = validate_tool_schema({"schema_definition": tool_in.schema_definition})
+    if schema_problems:
+        raise ToolError("Invalid tool schema: " + "; ".join(schema_problems))
     slug = tool_in.slug
     if slug is None:
         slug = tool_in.name.lower().replace(" ", "-").replace("_", "-")
@@ -170,6 +180,13 @@ async def list_public_tools(
 async def update_tool(db: FirestoreDB, tool: dict, tool_in: ToolUpdate) -> dict:
     """Update a tool."""
     update_data = tool_in.model_dump(exclude_unset=True)
+
+    if "schema_definition" in update_data:
+        from app.services.agent_runtime import validate_tool_schema
+
+        schema_problems = validate_tool_schema({"schema_definition": update_data["schema_definition"]})
+        if schema_problems:
+            raise ToolError("Invalid tool schema: " + "; ".join(schema_problems))
 
     config_fields = {"schema_definition", "parameters", "auth_config"}
     if config_fields & set(update_data.keys()):

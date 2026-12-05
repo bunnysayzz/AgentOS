@@ -114,11 +114,13 @@ function TelemetryContent({ wsId }: { wsId: string }) {
         <div>
           {stats ? (
             <>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-6">
                 <div className="card"><ActivityIcon size={18} className="text-primary-400 mb-2" /><p className="text-2xl font-bold">{stats.total_events}</p><p className="text-xs text-surface-500">Events (7d)</p></div>
                 <div className="card"><AlertTriangleIcon size={18} className="text-red-400 mb-2" /><p className="text-2xl font-bold">{stats.errors}</p><p className="text-xs text-surface-500">Errors (7d)</p></div>
                 <div className="card"><DollarSignIcon size={18} className="text-emerald-400 mb-2" /><p className="text-2xl font-bold">${stats.total_cost_usd?.toFixed(4) || '0'}</p><p className="text-xs text-surface-500">Total Cost (7d)</p></div>
                 <div className="card"><ClockIcon size={18} className="text-amber-400 mb-2" /><p className="text-2xl font-bold">{stats.avg_duration_ms?.toFixed(0) || '0'}ms</p><p className="text-xs text-surface-500">Avg Duration</p></div>
+                <div className="card"><ListOrderedIcon size={18} className="text-sky-400 mb-2" /><p className="text-2xl font-bold">{stats.agent_runs ?? 0}</p><p className="text-xs text-surface-500">Agent Runs (7d)</p></div>
+                <div className="card"><ActivityIcon size={18} className="text-violet-400 mb-2" /><p className="text-2xl font-bold">{(stats.llm_calls ?? 0).toLocaleString()}</p><p className="text-xs text-surface-500">LLM Calls · {(stats.total_tokens ?? 0).toLocaleString()} tokens (7d)</p></div>
               </div>
 
               {stats.events_by_type && Object.keys(stats.events_by_type).length > 0 && (

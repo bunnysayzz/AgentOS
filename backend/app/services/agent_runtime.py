@@ -1,0 +1,991 @@
+"""Agent runtime: one ReAct run loop behind the existing agent definition.
+
+This is the missing verb the audit points at. Every surface that runs an
+agent (standalone executions, workflow agent nodes, the external runs API,
+demo chat) goes through :func:`run_agent` here, so an agent behaves the
+same everywhere and every run lands in the same durable trace store.
+
+The loop, copied from LangGraph ``create_react_agent`` and the OpenAI
+Agents SDK ``Runner``:
+
+- load the agent definition + session history + memory summaries at run start
+- resolve tools fresh from the single registry at run start
+- fail fast before the first model call when a bound tool is missing
+- loop at most ``max_turns`` (default 10, agent config overridable, hard
+  cap 25) calling the LLM with bound tools
+- validate tool-call args against the tool JSON Schema before executing
+- execute tools with a timeout, retrying transient errors (429/5xx) once
+  with backoff, never retrying 4xx auth errors
+- stop with an error after 3 identical tool calls, never loop silently
+- check the run budget (max steps, max tokens, max cost, max wall time)
+  before every LLM call
+- checkpoint state to the run store after every step so a restart or a
+  pause can resume instead of failing
+- persist the run + trace + usage before returning
+
+Tool loading lives here now (lifted out of ``execution_engine`` so there
+is exactly one copy). ``execution_engine`` imports these helpers back.
+"""
+
+import asyncio
+import copy
+import json
+import logging
+import re
+import time
+from datetime import datetime, timezone
+
+from app.core.db import FirestoreDB, now_iso
+from app.models.mcp import LLMProvider
+from app.schemas.mcp import ChatCompletionRequest, ChatMessage
+from app.services import (
+    custom_mcp_service,
+    mcp_service,
+    run_store,
+    secret_service,
+    telemetry_service,
+    tool_service,
+)
+from app.models.telemetry import EventSeverity
+from app.schemas.telemetry import TelemetryEventCreate
+
+logger = logging.getLogger(__name__)
+
+# ─── Run budgets (defaults; agent config overrides, hard caps win) ──
+
+DEFAULT_MAX_TURNS = 10
+HARD_MAX_TURNS = 25
+DEFAULT_MAX_TOKENS_TOTAL = 50000
+DEFAULT_MAX_WALL_SECONDS = 300
+HARD_MAX_WALL_SECONDS = 900
+MAX_REPEATED_TOOL_CALLS = 3
+TOOL_RETRY_BACKOFF_SECONDS = 0.5
+
+# How much session history the model sees at run start.
+SESSION_HISTORY_MESSAGES = 10
+
+
+class RunError(Exception):
+    """A run failed for a reason the caller should report, not retry blindly."""
+
+
+class BudgetExceededError(RunError):
+    """A run budget (turns, tokens, cost, wall time) was hit."""
+
+
+class ToolUnavailableError(RunError):
+    """A bound tool was missing or had an invalid schema at run start."""
+
+
+# ─── Tool resolution (single copy; execution_engine imports this) ───
+
+
+async def load_agent_tools(db: FirestoreDB, agent: dict) -> list[dict]:
+    """Resolve an agent's configured tools (active, not deleted).
+
+    Enabled custom MCP servers in the workspace add their tools too:
+    a server an admin enabled is available to every agent in that
+    workspace, with schemas from the stored tools/list result.
+    """
+    tools: list[dict] = []
+    for tool_id in agent.get("tool_ids") or []:
+        tool = await tool_service.get_tool_by_id(db, tool_id)
+        if tool and tool.get("is_active") and not tool.get("deleted_at"):
+            tools.append(tool)
+    try:
+        tools.extend(
+            await custom_mcp_service.list_enabled_mcp_tools(db, agent.get("workspace_id"))
+        )
+    except custom_mcp_service.CustomMCPError:
+        # Fail loud, never silently run with zero tools: an enabled MCP
+        # server that never listed tools is down or misconfigured, and
+        # the run must say so instead of answering without the tools.
+        raise
+    except Exception as exc:  # noqa: BLE001 - MCP servers must not break agents
+        logger.warning("custom MCP tools unavailable for agent %s: %s", agent.get("id"), exc)
+    return tools
+
+
+async def resolve_tool_secret_refs(db: FirestoreDB, tool: dict) -> dict:
+    """Return a copy of a tool with {{secrets.NAME}} refs resolved.
+
+    The stored tool keeps the placeholders, so the plaintext never leaves
+    the backend in a stored or exported form; resolution happens here, at
+    execution time only. A missing secret fails the call, not the run.
+    """
+    workspace_id = tool.get("workspace_id")
+    resolved = copy.deepcopy(tool)
+    source = resolved.get("source")
+    if isinstance(source, str) and "{{secrets." in source:
+        resolved["source"] = await secret_service.resolve_secret_refs(db, workspace_id, source)
+    parameters = resolved.get("parameters") or {}
+    url_template = parameters.get("url_template")
+    if isinstance(url_template, str) and "{{secrets." in url_template:
+        parameters["url_template"] = await secret_service.resolve_secret_refs(
+            db, workspace_id, url_template
+        )
+    auth_config = resolved.get("auth_config") or {}
+    if auth_config:
+        resolved["auth_config"] = await secret_service.resolve_secret_refs_in_dict(
+            db, workspace_id, auth_config
+        )
+    return resolved
+
+
+def find_tool_by_name(tools: list[dict], name: str) -> dict | None:
+    """Match a tool by slug, name, or id."""
+    return next(
+        (
+            t for t in tools
+            if (t.get("slug") or "") == name or (t.get("name") or "") == name or (t.get("id") or "") == name
+        ),
+        None,
+    )
+
+
+def tool_parameters(tool: dict) -> dict:
+    """The tool's argument schema, in either stored shape.
+
+    Some tools store ``schema_definition.parameters`` (the wrapped shape);
+    the seeded builtin tools store the parameters object itself as
+    ``schema_definition`` (type object + properties at the top level).
+    Both mean the same thing, so accept both instead of silently
+    dropping the real arguments.
+    """
+    schema = tool.get("schema_definition") or {}
+    if not isinstance(schema, dict):
+        return {}
+    wrapped = schema.get("parameters")
+    if isinstance(wrapped, dict):
+        return wrapped
+    if schema.get("type") == "object" and isinstance(schema.get("properties"), dict):
+        return schema
+    return {}
+
+
+def tool_to_openai_schema(tool: dict) -> dict:
+    """Convert a registered tool into an OpenAI function-calling schema.
+
+    Uses the tool's argument schema when present; otherwise derives the
+    real arguments from the ``{placeholder}`` fields in the URL template
+    (never the implementation fields like ``method``/``url_template``).
+    """
+    parameters = tool_parameters(tool)
+    if not isinstance(parameters, dict) or parameters.get("type") != "object":
+        properties: dict = {}
+        url_template = str((tool.get("parameters") or {}).get("url_template") or "")
+        for placeholder in re.findall(r"\{(\w+)\}", url_template):
+            properties.setdefault(
+                placeholder,
+                {"type": "string", "description": f"Parameter '{placeholder}'"},
+            )
+        if not properties:
+            properties = {
+                "input": {"type": "string", "description": "Input for the tool"}
+            }
+        parameters = {"type": "object", "properties": properties}
+
+    return {
+        "type": "function",
+        "function": {
+            "name": tool.get("slug") or tool["id"],
+            "description": (tool.get("description") or f"Call the '{tool.get('name')}' tool")[:1024],
+            "parameters": parameters,
+        },
+    }
+
+
+# ─── Tool schema validation ─────────────────────────────────────────
+
+
+def validate_tool_schema(tool: dict) -> list[str]:
+    """Check a tool's argument schema. Returns a list of problems (empty = ok).
+
+    Runs at registration time (tool create/update) and again at run start,
+    so a bad schema is refused early instead of failing mid-run when the
+    model tries to call the tool.
+    """
+    problems: list[str] = []
+    schema = tool.get("schema_definition") or {}
+    if not isinstance(schema, dict):
+        return ["schema_definition must be an object"]
+    if not schema:
+        return problems
+    parameters = tool_parameters(tool)
+    if not parameters:
+        # No argument schema stored: the model-facing schema is derived
+        # from the URL template at run time, so there is nothing to
+        # validate here.
+        return problems
+    if parameters.get("type") != "object":
+        problems.append("tool parameters.type must be 'object'")
+    properties = parameters.get("properties") or {}
+    if not isinstance(properties, dict):
+        problems.append("tool parameters.properties must be an object")
+        return problems
+    for name, prop in properties.items():
+        if not isinstance(prop, dict):
+            problems.append(f"parameter '{name}' must be an object with a type")
+        elif prop.get("type") not in (
+            "string", "integer", "number", "boolean", "object", "array", "null",
+        ):
+            problems.append(f"parameter '{name}' has unknown type {prop.get('type')!r}")
+    required = parameters.get("required") or []
+    if not isinstance(required, list) or not all(isinstance(r, str) for r in required):
+        problems.append("tool parameters.required must be a list of strings")
+    else:
+        for name in required:
+            if name not in properties:
+                problems.append(f"required parameter '{name}' is not in properties")
+    return problems
+
+
+_JSON_TYPES = {
+    "string": str,
+    "integer": int,
+    "number": (int, float),
+    "boolean": bool,
+    "object": dict,
+    "array": list,
+}
+
+
+def validate_tool_args(tool: dict, args: dict) -> list[str]:
+    """Validate model-supplied tool args against the tool JSON Schema.
+
+    Returns a list of problems (empty = ok). Runs before the tool
+    executes, so a bad call fails fast with a clear error instead of
+    hitting the outside world with garbage.
+    """
+    problems: list[str] = []
+    if not isinstance(args, dict):
+        return ["tool arguments must be a JSON object"]
+    parameters = tool_parameters(tool)
+    if not isinstance(parameters, dict) or parameters.get("type") != "object":
+        return problems
+    properties = parameters.get("properties") or {}
+    for name in parameters.get("required") or []:
+        if name not in args or args[name] is None:
+            problems.append(f"missing required argument: '{name}'")
+    for name, value in args.items():
+        prop = properties.get(name)
+        if prop is None:
+            if parameters.get("additionalProperties") is False:
+                problems.append(f"unknown argument: '{name}'")
+            continue
+        expected = prop.get("type")
+        if expected is None or value is None:
+            continue
+        want = _JSON_TYPES.get(expected)
+        if want is None:
+            continue
+        if expected == "integer" and isinstance(value, bool):
+            problems.append(f"argument '{name}' must be an integer")
+        elif expected == "number" and isinstance(value, bool):
+            problems.append(f"argument '{name}' must be a number")
+        elif not isinstance(value, want):
+            problems.append(f"argument '{name}' must be {expected}")
+        if expected == "string" and isinstance(value, str):
+            enum = prop.get("enum")
+            if enum and value not in enum:
+                problems.append(f"argument '{name}' must be one of {enum}")
+    return problems
+
+
+# ─── Tool execution with retry ──────────────────────────────────────
+
+_TRANSIENT_HTTP = {429, 500, 502, 503, 504}
+_HTTP_CODE_RE = re.compile(r"HTTP (\d{3})")
+
+
+def _is_transient_tool_error(result: dict) -> bool:
+    """True when a failed tool call is worth one retry.
+
+    Transient is 429/5xx and transport errors (timeouts, connect
+    failures). 4xx auth errors (400/401/403/404) are never retried:
+    retrying a bad credential or a bad request just burns the budget.
+    """
+    if result.get("ok"):
+        return False
+    if result.get("retryable"):
+        return True
+    error = str(result.get("error") or "")
+    match = _HTTP_CODE_RE.search(error)
+    if match:
+        return int(match.group(1)) in _TRANSIENT_HTTP
+    lowered = error.lower()
+    return any(
+        token in lowered
+        for token in ("timed out", "timeout", "connecterror", "connection", "temporarily")
+    )
+
+
+async def execute_tool(
+    db: FirestoreDB,
+    tool: dict,
+    args: dict,
+    execution_id: str | None = None,
+) -> tuple[dict, int]:
+    """Execute one tool call with one retry for transient errors.
+
+    Returns (result, attempts). The builtin branch and the HTTP path both
+    live in ``execution_engine.run_tool``; this wrapper only adds the
+    retry policy, so there is one execution path for every caller.
+    """
+    from app.services.execution_engine import run_tool
+
+    attempts = 0
+    result: dict = {"ok": False, "error": "tool was not attempted"}
+    while attempts < 2:
+        attempts += 1
+        result = await run_tool(db, tool, params=args, execution_id=execution_id)
+        if result.get("ok") or not _is_transient_tool_error(result):
+            return result, attempts
+        if attempts < 2:
+            await asyncio.sleep(TOOL_RETRY_BACKOFF_SECONDS)
+    return result, attempts
+
+
+# ─── Run budgets ────────────────────────────────────────────────────
+
+
+def resolve_budget(agent: dict, overrides: dict | None = None) -> dict:
+    """Run budget from the agent config, with overrides, capped hard."""
+    config = dict(agent.get("config") or {})
+    if overrides:
+        config.update({k: v for k, v in overrides.items() if v is not None})
+    try:
+        max_turns = int(config.get("max_turns") or config.get("max_tool_iterations") or DEFAULT_MAX_TURNS)
+    except (TypeError, ValueError):
+        max_turns = DEFAULT_MAX_TURNS
+    max_turns = max(1, min(max_turns, HARD_MAX_TURNS))
+    try:
+        max_tokens = int(config.get("max_tokens_total") or DEFAULT_MAX_TOKENS_TOTAL)
+    except (TypeError, ValueError):
+        max_tokens = DEFAULT_MAX_TOKENS_TOTAL
+    max_tokens = max(1, max_tokens)
+    max_cost = config.get("max_cost_usd")
+    try:
+        max_cost = float(max_cost) if max_cost is not None else None
+    except (TypeError, ValueError):
+        max_cost = None
+    try:
+        max_wall = int(config.get("timeout_seconds") or config.get("max_wall_seconds") or DEFAULT_MAX_WALL_SECONDS)
+    except (TypeError, ValueError):
+        max_wall = DEFAULT_MAX_WALL_SECONDS
+    max_wall = max(1, min(max_wall, HARD_MAX_WALL_SECONDS))
+    return {
+        "max_turns": max_turns,
+        "max_tokens_total": max_tokens,
+        "max_cost_usd": max_cost,
+        "max_wall_seconds": max_wall,
+    }
+
+
+def _check_budget(budget: dict, run: dict, started_mono: float) -> None:
+    """Raise BudgetExceededError when any budget is already spent."""
+    if (run.get("step_count") or 0) >= budget["max_turns"] * 2:
+        raise BudgetExceededError("run hit the max step budget")
+    if (run.get("total_tokens") or 0) >= budget["max_tokens_total"]:
+        raise BudgetExceededError(
+            f"run hit the max token budget ({budget['max_tokens_total']} tokens)"
+        )
+    if budget["max_cost_usd"] is not None and (run.get("cost_usd") or 0.0) >= budget["max_cost_usd"]:
+        raise BudgetExceededError(
+            f"run hit the max cost budget (${budget['max_cost_usd']})"
+        )
+    if time.monotonic() - started_mono >= budget["max_wall_seconds"]:
+        raise BudgetExceededError(
+            f"run hit the max wall time ({budget['max_wall_seconds']}s)"
+        )
+
+
+# ─── Model call ─────────────────────────────────────────────────────
+
+
+def _preferred_provider(agent: dict):
+    try:
+        return LLMProvider(agent.get("model_provider") or "openai")
+    except ValueError:
+        return None
+
+
+async def _call_model(
+    db: FirestoreDB,
+    agent: dict,
+    messages: list[ChatMessage],
+    tool_schemas: list[dict] | None,
+    execution_id: str | None,
+    api_key_override: str | None = None,
+) -> dict:
+    """One LLM call with tools when bound, plain completion otherwise.
+
+    Returns a raw-style dict: {provider, model, message, usage, cost_usd}.
+    The tool-free path keeps using ``route_chat_completion`` (same call
+    the engine always made); the tool path uses ``route_chat_completion_raw``
+    so tool calls come back.
+    """
+    preferred = _preferred_provider(agent)
+    request = ChatCompletionRequest(
+        model=agent.get("model_name") or "gpt-4o",
+        messages=messages,
+        temperature=agent.get("temperature"),
+        max_tokens=agent.get("max_tokens"),
+    )
+    # api_key_override is only passed when set: gateway stand-ins in
+    # tests (and older callers) do not accept the kwarg, and None means
+    # "use the stored key" anyway.
+    extra: dict = {}
+    if api_key_override is not None:
+        extra["api_key_override"] = api_key_override
+    if tool_schemas:
+        return await mcp_service.route_chat_completion_raw(
+            db,
+            request,
+            workspace_id=agent.get("workspace_id"),
+            agent_id=agent["id"],
+            execution_id=execution_id,
+            preferred_provider=preferred,
+            tools=tool_schemas,
+            **extra,
+        )
+    response = await mcp_service.route_chat_completion(
+        db,
+        request,
+        workspace_id=agent.get("workspace_id"),
+        agent_id=agent["id"],
+        execution_id=execution_id,
+        preferred_provider=preferred,
+        **extra,
+    )
+    return {
+        "provider": response.provider.value,
+        "model": response.model,
+        "message": {
+            "role": "assistant",
+            "content": response.choices[0]["message"]["content"] if response.choices else "",
+            "tool_calls": [],
+        },
+        "usage": {
+            "prompt_tokens": response.usage.get("prompt_tokens", 0),
+            "completion_tokens": response.usage.get("completion_tokens", 0),
+            "total_tokens": response.usage.get("total_tokens", 0),
+        },
+        "cost_usd": response.cost_usd,
+    }
+
+
+# ─── Session history + memory ───────────────────────────────────────
+
+
+async def _load_history(db: FirestoreDB, agent: dict, session_id: str) -> list[ChatMessage]:
+    """Session history + memory summaries for the run start.
+
+    Conversation entries become history messages (last 10, oldest
+    first); non-conversation entries (summaries) become one system
+    context block so the model sees what was remembered without the
+    full transcript. A missing memory store never fails the run.
+    """
+    history: list[ChatMessage] = []
+    try:
+        from app.services import memory_service
+
+        entries = await memory_service.list_session_memory(db, session_id, agent_id=str(agent["id"]), limit=50)
+    except Exception as exc:  # noqa: BLE001 - memory is best-effort at run start
+        logger.warning("session history unavailable for run: %s", exc)
+        return history
+    summaries = [e for e in entries if (e.get("memory_type") or "conversation") != "conversation"]
+    if summaries:
+        joined = "\n".join(str(e.get("content") or "") for e in summaries[-3:])
+        history.append(ChatMessage(
+            role="system",
+            content=f"Remembered context from earlier in this session:\n{joined}",
+        ))
+    convo = [e for e in entries if (e.get("memory_type") or "conversation") == "conversation"]
+    for entry in convo[-SESSION_HISTORY_MESSAGES:]:
+        role = entry.get("role") or "user"
+        if role not in ("user", "assistant"):
+            continue
+        history.append(ChatMessage(role=role, content=str(entry.get("content") or "")))
+    return history
+
+
+async def _store_turn(db: FirestoreDB, agent: dict, session_id: str, input_text: str, output: str) -> None:
+    """Store the turn as session memory so the next run sees it."""
+    try:
+        from app.services import memory_service
+        from app.schemas.memory import MemoryEntryCreate
+
+        await memory_service.create_entry(
+            db,
+            MemoryEntryCreate(role="user", content=input_text, memory_type="conversation", session_id=session_id),
+            workspace_id=agent.get("workspace_id"),
+            agent_id=str(agent["id"]),
+        )
+        await memory_service.create_entry(
+            db,
+            MemoryEntryCreate(role="assistant", content=output, memory_type="conversation", session_id=session_id),
+            workspace_id=agent.get("workspace_id"),
+            agent_id=str(agent["id"]),
+        )
+    except Exception as exc:  # noqa: BLE001 - memory write failure never fails a run
+        logger.warning("storing run turn in memory failed: %s", exc)
+
+
+# ─── Telemetry ──────────────────────────────────────────────────────
+
+
+async def _record_run_telemetry(
+    db: FirestoreDB, run: dict, agent: dict, status: str, error_message: str | None
+) -> None:
+    """One telemetry event per run, best-effort. Never raises.
+
+    Runs tied to an agent execution keep the existing event names
+    (``agent_execution_completed`` / ``agent_execution_failed``) so the
+    execution telemetry tests and the dashboard counts keep working;
+    standalone runs (runs API, demo chat) record ``agent_run_*``.
+    Either way there is exactly one event per run, so the Telemetry
+    cost totals never double-count.
+    """
+    try:
+        if run.get("execution_id"):
+            name = "agent_execution_completed" if status == "completed" else "agent_execution_failed"
+        else:
+            name = "agent_run_completed" if status == "completed" else "agent_run_failed"
+        severity = EventSeverity.INFO if status == "completed" else EventSeverity.ERROR
+        await telemetry_service.create_event(
+            db,
+            agent.get("workspace_id"),
+            TelemetryEventCreate(
+                event_name=name,
+                event_type="execution",
+                severity=severity,
+                attributes={
+                    "agent_id": str(agent["id"]),
+                    "agent_name": agent.get("name"),
+                    "run_id": str(run["id"]),
+                    "session_id": run.get("session_id"),
+                    "provider": run.get("_provider"),
+                    "model": run.get("_model"),
+                    "prompt_tokens": run.get("prompt_tokens") or 0,
+                    "completion_tokens": run.get("completion_tokens") or 0,
+                    "step_count": run.get("step_count") or 0,
+                },
+                duration_ms=run.get("duration_ms"),
+                error_message=(error_message or "")[:500] if error_message else None,
+                cost_usd=run.get("cost_usd") or 0.0,
+            ),
+            execution_id=str(run.get("execution_id")) if run.get("execution_id") else str(run["id"]),
+        )
+    except Exception as exc:  # noqa: BLE001 - telemetry must not fail a run
+        logger.warning("run telemetry record failed: %s", exc)
+
+
+# ─── The loop ───────────────────────────────────────────────────────
+
+
+def _is_all_providers_error(content: str) -> bool:
+    return bool(content) and content.startswith("⚠️ All providers unavailable")
+
+
+async def run_agent_stream(
+    db: FirestoreDB,
+    agent: dict,
+    input_text: str,
+    session_id: str | None = None,
+    user_id: str | None = None,
+    execution_id: str | None = None,
+    existing_run: dict | None = None,
+    budget_overrides: dict | None = None,
+    max_tokens_per_call: int | None = None,
+    api_key_override: str | None = None,
+    store_memory: bool = True,
+    history: list[ChatMessage] | None = None,
+):
+    """Run the ReAct loop, yielding SSE-shaped events as it goes.
+
+    Events: run_started, model_delta, tool_call_started,
+    tool_call_completed, run_completed, run_failed, run_paused. The
+    stored trace carries the same steps, so watching live and reading
+    later never disagree.
+    """
+    started_mono = time.monotonic()
+    budget = resolve_budget(agent, budget_overrides)
+    run = existing_run
+    resumed = False
+    messages: list[ChatMessage] = []
+    tool_calls_out: list[dict] = []
+    repeated: dict[str, int] = {}
+
+    # ─── Run row + fail-fast tool check ──────────────────────────
+    try:
+        if run is None:
+            # The run row is created first so even a fail-fast failure
+            # leaves a trace: the caller can fetch it by run_id and see
+            # exactly which tool was unavailable, before any model spend.
+            run = await run_store.create_run(
+                db, agent, input_text,
+                session_id=session_id, user_id=user_id,
+                execution_id=execution_id,
+            )
+            tools_preview = await load_agent_tools(db, agent)
+            missing = [
+                tid for tid in (agent.get("tool_ids") or [])
+                if not any(str(t.get("id")) == str(tid) for t in tools_preview)
+            ]
+            if missing:
+                raise ToolUnavailableError(
+                    "tool " + ", ".join(str(m) for m in missing) + " unavailable: "
+                    "it was deleted, deactivated, or never existed. "
+                    "Remove it from the agent or restore it before running."
+                )
+            for tool in tools_preview:
+                problems = validate_tool_schema(tool)
+                if problems:
+                    raise ToolUnavailableError(
+                        f"tool '{tool.get('slug') or tool.get('name')}' has an invalid schema: "
+                        + "; ".join(problems)
+                    )
+            run["tool_versions"] = [
+                {"name": t.get("slug") or t.get("id"), "version": t.get("version") or 1}
+                for t in tools_preview
+            ]
+        else:
+            resumed = True
+            tools_preview = await load_agent_tools(db, agent)
+            run["tool_versions"] = [
+                {"name": t.get("slug") or t.get("id"), "version": t.get("version") or 1}
+                for t in tools_preview
+            ]
+        run["status"] = "running"
+        run["started_at"] = run.get("started_at") or now_iso()
+        run_store.save_run(db, run)
+
+        yield {
+            "type": "run_started",
+            "run_id": str(run["id"]),
+            "session_id": run.get("session_id"),
+            "agent_id": str(agent["id"]),
+            "status": "running",
+        }
+
+        # ─── Messages: system prompt, history, current input ─────
+        tools = tools_preview
+        tool_schemas = [tool_to_openai_schema(t) for t in tools] if tools else None
+        if resumed and run.get("checkpoint") and run["checkpoint"].get("messages"):
+            messages = [ChatMessage(**m) for m in run["checkpoint"]["messages"]]
+            tool_calls_out = []
+        else:
+            if agent.get("system_prompt"):
+                system = await secret_service.resolve_secret_refs(
+                    db, agent.get("workspace_id"), agent["system_prompt"]
+                )
+                messages.append(ChatMessage(role="system", content=system))
+            messages.extend(await _load_history(db, agent, str(run["session_id"])))
+            # Caller-supplied history (e.g. the guest chat turns in one
+            # demo request) goes after stored history, before the input.
+            for item in history or []:
+                if item.role in ("user", "assistant"):
+                    messages.append(item)
+            messages.append(ChatMessage(role="user", content=input_text))
+            if max_tokens_per_call is not None:
+                agent = dict(agent)
+                agent["max_tokens"] = min(
+                    int(agent.get("max_tokens") or max_tokens_per_call), max_tokens_per_call
+                )
+
+        final_content = ""
+        provider_used = ""
+        model_used = ""
+
+        # ─── The loop ────────────────────────────────────────────
+        for turn in range(budget["max_turns"]):
+            _check_budget(budget, run, started_mono)
+            fresh = await run_store.get_run(db, str(run["id"]))
+            if fresh is not None:
+                if fresh.get("cancel_requested"):
+                    run_store.finish_run(db, run, "cancelled", error_message="Run cancelled.")
+                    yield {"type": "run_failed", "run_id": str(run["id"]), "status": "cancelled", "error": "Run cancelled."}
+                    return
+                if fresh.get("pause_requested"):
+                    run_store.checkpoint_run(db, run, [m.model_dump() for m in messages])
+                    run_store.finish_run(db, run, "paused")
+                    run_store.clear_control_flags(db, run)
+                    yield {"type": "run_paused", "run_id": str(run["id"]), "status": "paused"}
+                    return
+
+            model_started = time.monotonic()
+            try:
+                raw = await _call_model(db, agent, messages, tool_schemas, execution_id, api_key_override)
+            except Exception as exc:
+                raise RunError(str(exc))
+            provider_used = raw.get("provider") or provider_used
+            model_used = raw.get("model") or model_used
+            run["_provider"] = provider_used
+            run["_model"] = model_used
+            usage = raw.get("usage") or {}
+            prompt_tokens = usage.get("prompt_tokens") or 0
+            completion_tokens = usage.get("completion_tokens") or 0
+            cost = raw.get("cost_usd") or 0.0
+            message = raw.get("message") or {}
+            content = message.get("content") or ""
+            tool_calls = message.get("tool_calls") or []
+
+            await run_store.add_step(db, run, {
+                "kind": "model",
+                "name": f"model turn {turn + 1}",
+                "status": "completed",
+                "model": model_used,
+                "provider": provider_used,
+                "input": f"{len(messages)} messages",
+                "output": content,
+                "duration_ms": int((time.monotonic() - model_started) * 1000),
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "cost_usd": cost,
+            })
+            run_store.checkpoint_run(db, run, [m.model_dump() for m in messages])
+            yield {
+                "type": "model_delta",
+                "run_id": str(run["id"]),
+                "content": content,
+                "model": model_used,
+                "usage": {
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                    "total_tokens": prompt_tokens + completion_tokens,
+                    "cost_usd": cost,
+                },
+            }
+
+            if _is_all_providers_error(content):
+                raise RunError(content[:200])
+            if not tool_calls:
+                final_content = content
+                break
+
+            messages.append(ChatMessage(
+                role="assistant", content=content, tool_calls=tool_calls,
+            ))
+            for tc in tool_calls:
+                fn = tc.get("function") or {}
+                fn_name = fn.get("name") or ""
+                try:
+                    args = json.loads(fn.get("arguments") or "{}") or {}
+                except Exception:
+                    args = {}
+                if not isinstance(args, dict):
+                    args = {"input": args}
+                call_key = fn_name + ":" + json.dumps(args, sort_keys=True, default=str)
+                repeated[call_key] = repeated.get(call_key, 0) + 1
+                if repeated[call_key] > MAX_REPEATED_TOOL_CALLS:
+                    raise RunError(
+                        f"stopped after {MAX_REPEATED_TOOL_CALLS} identical calls to "
+                        f"'{fn_name}' with the same arguments: the agent is looping, "
+                        "not making progress."
+                    )
+                tool = find_tool_by_name(tools, fn_name)
+                yield {
+                    "type": "tool_call_started",
+                    "run_id": str(run["id"]),
+                    "tool": fn_name,
+                    "args": args,
+                }
+                tool_started = time.monotonic()
+                if tool is None:
+                    result: dict = {"ok": False, "error": f"Unknown tool '{fn_name}'"}
+                    attempts = 1
+                    problems: list[str] = []
+                else:
+                    problems = validate_tool_args(tool, args)
+                    if problems:
+                        result = {"ok": False, "error": "Invalid tool arguments: " + "; ".join(problems)}
+                        attempts = 1
+                    else:
+                        result, attempts = await execute_tool(db, tool, args, execution_id=execution_id)
+                tool_calls_out.append({
+                    "tool": fn_name,
+                    "args": args,
+                    "ok": bool(result.get("ok")),
+                    "attempts": attempts,
+                    "output": run_store.summarize(result),
+                })
+                await run_store.add_step(db, run, {
+                    "kind": "tool",
+                    "name": fn_name,
+                    "status": "completed" if result.get("ok") else "failed",
+                    "tool_name": fn_name,
+                    "tool_version": (tool or {}).get("version") or 1,
+                    "tool_args": args,
+                    "input": json.dumps(args, default=str),
+                    "output": result,
+                    "duration_ms": int((time.monotonic() - tool_started) * 1000),
+                    "error_message": None if result.get("ok") else str(result.get("error") or "tool call failed"),
+                    "attempts": attempts,
+                })
+                run_store.checkpoint_run(db, run, [m.model_dump() for m in messages])
+                yield {
+                    "type": "tool_call_completed",
+                    "run_id": str(run["id"]),
+                    "tool": fn_name,
+                    "ok": bool(result.get("ok")),
+                    "attempts": attempts,
+                    "output": run_store.summarize(result),
+                }
+                messages.append(ChatMessage(
+                    role="tool",
+                    content=json.dumps(result, default=str),
+                    tool_call_id=tc.get("id"),
+                ))
+        else:
+            final_content = final_content or "(Agent reached the max turns without a final answer)"
+
+        run_store.finish_run(db, run, "completed", output=final_content)
+        await _record_run_telemetry(db, run, agent, "completed", None)
+        if store_memory and user_id:
+            await _store_turn(db, agent, str(run["session_id"]), input_text, final_content)
+        yield {
+            "type": "run_completed",
+            "run_id": str(run["id"]),
+            "session_id": run.get("session_id"),
+            "status": "completed",
+            "output": final_content,
+            "tool_calls": tool_calls_out,
+            "usage": {
+                "prompt_tokens": run.get("prompt_tokens") or 0,
+                "completion_tokens": run.get("completion_tokens") or 0,
+                "total_tokens": run.get("total_tokens") or 0,
+                "cost_usd": run.get("cost_usd") or 0.0,
+            },
+        }
+    except (BudgetExceededError, ToolUnavailableError, RunError) as exc:
+        error = str(exc)
+        if run is not None:
+            run_store.finish_run(db, run, "failed", error_message=error)
+            await _record_run_telemetry(db, run, agent, "failed", error)
+        yield {
+            "type": "run_failed",
+            "run_id": str(run["id"]) if run is not None else None,
+            "status": "failed",
+            "error": error,
+        }
+    except Exception as exc:  # noqa: BLE001 - a run failure is a failed run, never a crash
+        error = str(exc)
+        logger.exception("agent run failed: %s", error)
+        if run is not None:
+            run_store.finish_run(db, run, "failed", error_message=error)
+            await _record_run_telemetry(db, run, agent, "failed", error)
+        yield {
+            "type": "run_failed",
+            "run_id": str(run["id"]) if run is not None else None,
+            "status": "failed",
+            "error": error,
+        }
+
+
+async def run_agent(
+    db: FirestoreDB,
+    agent: dict,
+    input_text: str,
+    session_id: str | None = None,
+    user_id: str | None = None,
+    execution_id: str | None = None,
+    existing_run: dict | None = None,
+    budget_overrides: dict | None = None,
+    max_tokens_per_call: int | None = None,
+    api_key_override: str | None = None,
+    store_memory: bool = True,
+    history: list[ChatMessage] | None = None,
+) -> dict:
+    """Run an agent to completion and return the run envelope.
+
+    Returns {run_id, session_id, status, output, error, tool_calls,
+    usage}. The run row + steps are already persisted when this returns.
+    """
+    events: list[dict] = []
+    async for event in run_agent_stream(
+        db, agent, input_text,
+        session_id=session_id, user_id=user_id, execution_id=execution_id,
+        existing_run=existing_run, budget_overrides=budget_overrides,
+        max_tokens_per_call=max_tokens_per_call, api_key_override=api_key_override,
+        store_memory=store_memory, history=history,
+    ):
+        events.append(event)
+    final = events[-1] if events else {}
+    run_id = final.get("run_id")
+    run = await run_store.get_run(db, str(run_id)) if run_id else None
+    usage = final.get("usage") or {}
+    if run is not None and not usage:
+        usage = {
+            "prompt_tokens": run.get("prompt_tokens") or 0,
+            "completion_tokens": run.get("completion_tokens") or 0,
+            "total_tokens": run.get("total_tokens") or 0,
+            "cost_usd": run.get("cost_usd") or 0.0,
+        }
+    return {
+        "run_id": run_id,
+        "session_id": final.get("session_id") or (run or {}).get("session_id"),
+        "status": final.get("status") or "failed",
+        "output": final.get("output"),
+        "error": final.get("error"),
+        "tool_calls": final.get("tool_calls") or [],
+        "usage": usage,
+        "provider": (run or {}).get("_provider") or "",
+        "model": (run or {}).get("_model") or "",
+        "events": events,
+    }
+
+
+async def continue_run(
+    db: FirestoreDB,
+    run: dict,
+    agent: dict,
+    user_id: str | None = None,
+) -> dict:
+    """Resume a paused (or approval-parked) run from its checkpoint.
+
+    The checkpoint holds the message list, so the loop picks up where it
+    stopped instead of starting over. Only paused runs resume; anything
+    else is reported, not re-run.
+    """
+    if run.get("status") not in ("paused", "awaiting_approval"):
+        return {
+            "run_id": str(run["id"]),
+            "session_id": run.get("session_id"),
+            "status": run.get("status"),
+            "output": run.get("output"),
+            "error": f"Run is {run.get('status')}, only paused runs can continue.",
+            "tool_calls": [],
+            "usage": {
+                "prompt_tokens": run.get("prompt_tokens") or 0,
+                "completion_tokens": run.get("completion_tokens") or 0,
+                "total_tokens": run.get("total_tokens") or 0,
+                "cost_usd": run.get("cost_usd") or 0.0,
+            },
+            "events": [],
+        }
+    if not (run.get("checkpoint") or {}).get("messages"):
+        return {
+            "run_id": str(run["id"]),
+            "session_id": run.get("session_id"),
+            "status": "failed",
+            "output": None,
+            "error": "Paused run has no checkpoint to resume from.",
+            "tool_calls": [],
+            "usage": {
+                "prompt_tokens": run.get("prompt_tokens") or 0,
+                "completion_tokens": run.get("completion_tokens") or 0,
+                "total_tokens": run.get("total_tokens") or 0,
+                "cost_usd": run.get("cost_usd") or 0.0,
+            },
+            "events": [],
+        }
+    run["status"] = "running"
+    run["completed_at"] = None
+    run_store.clear_control_flags(db, run)
+    return await run_agent(
+        db, agent, run.get("input") or "",
+        session_id=run.get("session_id"), user_id=user_id,
+        execution_id=run.get("execution_id"),
+        existing_run=run,
+    )

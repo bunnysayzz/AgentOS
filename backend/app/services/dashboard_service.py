@@ -149,8 +149,23 @@ async def get_workspace_resource_counts(db: FirestoreDB, ws_id: str) -> dict:
 async def _workspace_stats(
     db: FirestoreDB, ws_id: str, days: int
 ) -> dict | None:
-    """Counts for one workspace (aggregate count queries + date-bounded)."""
+    """Counts for one workspace (aggregate count queries + date-bounded).
+
+    Usage (calls, tokens, spend) comes from the LLM-call ledger and the
+    run store, not only from telemetry events: chat and demo runs used
+    to write llm_calls rows but no telemetry event, so the workspace
+    stats showed entity counts and zero usage even after real runs.
+    ``recent_runs`` is the last 5 runs with model, tokens, cost and
+    timestamp, so a run is visible on the Dashboard the moment it lands.
+    """
+    from app.services import run_store
+
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+
+    calls = db.query_since(mcp_service.LLM_CALLS, "workspace_id", str(ws_id), since)
+    recent_runs, _ = await run_store.list_runs(
+        db, workspace_id=str(ws_id), page=1, page_size=5
+    )
 
     return {
         **await get_workspace_resource_counts(db, ws_id),
@@ -159,6 +174,23 @@ async def _workspace_stats(
             1 for r in db.query_since(EVENTS, "workspace_id", str(ws_id), since)
             if r.get("severity") in ("error", "critical")
         ),
+        "call_count": len(calls),
+        "total_tokens": sum(r.get("total_tokens") or 0 for r in calls),
+        "total_cost_usd": round(float(sum(r.get("cost_usd") or 0 for r in calls)), 6),
+        "run_count": db.count(run_store.RUNS, "workspace_id", str(ws_id)),
+        "recent_runs": [
+            {
+                "run_id": str(r["id"]),
+                "agent_id": str(r.get("agent_id") or ""),
+                "agent_name": r.get("agent_name"),
+                "status": r.get("status"),
+                "model": (r.get("_model") or ""),
+                "total_tokens": r.get("total_tokens") or 0,
+                "cost_usd": r.get("cost_usd") or 0.0,
+                "created_at": r.get("created_at"),
+            }
+            for r in recent_runs
+        ],
     }
 
 

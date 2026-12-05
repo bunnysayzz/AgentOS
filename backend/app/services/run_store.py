@@ -1,0 +1,333 @@
+"""Durable run + trace store.
+
+One row per run in ``agent_runs``, one row per step in
+``agent_run_steps``. This is the source of truth the external run API
+serves: ``GET .../runs/{run_id}`` returns the same steps the SSE stream
+showed, because both read these rows.
+
+A run carries: run id, agent id + agent/prompt/tool versions,
+session id, user id, workspace id, status, timestamps, total tokens +
+total cost, final output or error, and a checkpoint (messages + step
+count + totals) so a restart or a pause can resume instead of failing.
+A step carries: sequence number, kind (model / tool / guardrail /
+approval), name, input summary, output summary, model + tokens + cost
+for model steps, tool name + version + args + duration + status for
+tool steps, and timestamps.
+
+Tool arguments are stored as given; tool results are stored as a
+summary (truncated) so a runaway tool cannot blow up the trace.
+"""
+
+import copy
+
+from app.core.db import FirestoreDB, now_iso, stamp
+
+RUNS = "agent_runs"
+RUN_STEPS = "agent_run_steps"
+
+RUN_STATUSES = ("pending", "running", "completed", "failed", "cancelled", "paused")
+
+# Result summaries are capped so one huge tool result cannot bloat the trace.
+STEP_OUTPUT_MAX_CHARS = 2000
+
+
+def summarize(value, max_chars: int = STEP_OUTPUT_MAX_CHARS):
+    """Truncate a step output to a short string for the trace."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value
+    else:
+        import json
+
+        try:
+            text = json.dumps(value, default=str)
+        except Exception:
+            text = str(value)
+    if len(text) > max_chars:
+        return text[:max_chars] + f"... [truncated, {len(text)} chars total]"
+    return text
+
+
+# ─── Runs ───────────────────────────────────────────────────────────
+
+
+async def create_run(
+    db: FirestoreDB,
+    agent: dict,
+    input_text: str,
+    session_id: str | None = None,
+    user_id: str | None = None,
+    execution_id: str | None = None,
+    mode: str = "sync",
+    webhook_url: str | None = None,
+    tool_versions: list[dict] | None = None,
+) -> dict:
+    """Create a run row in pending status. The caller flips it to running."""
+    import uuid
+
+    run = stamp({
+        "agent_id": str(agent["id"]),
+        "agent_version": agent.get("version") or 1,
+        "agent_name": agent.get("name"),
+        "system_prompt_version": agent.get("version") or 1,
+        "workspace_id": str(agent.get("workspace_id") or ""),
+        "session_id": session_id or str(uuid.uuid4()),
+        "user_id": str(user_id) if user_id else None,
+        "execution_id": str(execution_id) if execution_id else None,
+        "status": "pending",
+        "mode": mode,
+        "webhook_url": webhook_url,
+        "input": input_text,
+        "output": None,
+        "error_message": None,
+        "tool_versions": tool_versions or [],
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "cost_usd": 0.0,
+        "step_count": 0,
+        "started_at": None,
+        "completed_at": None,
+        "duration_ms": None,
+        "cancel_requested": False,
+        "pause_requested": False,
+        "checkpoint": None,
+    })
+    db.add(RUNS, run)
+    return run
+
+
+async def get_run(db: FirestoreDB, run_id: str) -> dict | None:
+    """Get a run row by id."""
+    return db.get(RUNS, str(run_id))
+
+
+async def get_run_by_execution(db: FirestoreDB, execution_id: str) -> dict | None:
+    """Get the run linked to an agent execution, if any."""
+    rows = db.query(RUNS, "execution_id", str(execution_id))
+    if not rows:
+        return None
+    rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+    return rows[0]
+
+
+def _duration_ms(started_iso: str | None) -> int | None:
+    if not started_iso:
+        return None
+    from datetime import datetime, timezone
+
+    try:
+        start = datetime.fromisoformat(started_iso.replace("Z", "+00:00"))
+        return int((datetime.now(timezone.utc) - start).total_seconds() * 1000)
+    except Exception:
+        return None
+
+
+def _merge_control_flags(db: FirestoreDB, run: dict) -> None:
+    """Keep cancel/pause flags set by another request.
+
+    The runtime holds the run row in memory and rewrites it after every
+    step. A cancel or pause request that lands between two writes sets
+    the flag on the stored row; a blind rewrite from the stale in-memory
+    copy would wipe it and the run would never stop. The stored flag
+    wins when it is set.
+    """
+    current = db.get(RUNS, str(run["id"]))
+    if current is not None:
+        if current.get("cancel_requested"):
+            run["cancel_requested"] = True
+        if current.get("pause_requested"):
+            run["pause_requested"] = True
+
+
+def save_run(db: FirestoreDB, run: dict) -> dict:
+    """Persist a mutated run row."""
+    _merge_control_flags(db, run)
+    db.set(RUNS, run["id"], run)
+    return run
+
+
+def clear_control_flags(db: FirestoreDB, run: dict) -> dict:
+    """Clear cancel/pause flags with a raw write.
+
+    The merge in :func:`save_run` preserves flags set by another
+    request, so clearing must bypass it: after a run pauses, the stored
+    pause flag is cleared here, and ``continue_run`` clears both flags
+    before resuming, or the resumed run would pause again at once.
+    """
+    run["pause_requested"] = False
+    run["cancel_requested"] = False
+    db.set(RUNS, run["id"], run)
+    return run
+
+
+def checkpoint_run(db: FirestoreDB, run: dict, messages: list[dict]) -> dict:
+    """Persist the loop state after a step so a restart can resume.
+
+    The checkpoint holds the message list (plain dicts), the step count
+    and the running totals. It is best-effort: a checkpoint failure is
+    logged by the caller, never fatal to the run.
+    """
+    run["checkpoint"] = {
+        "messages": copy.deepcopy(messages),
+        "step_count": run.get("step_count") or 0,
+        "prompt_tokens": run.get("prompt_tokens") or 0,
+        "completion_tokens": run.get("completion_tokens") or 0,
+        "cost_usd": run.get("cost_usd") or 0.0,
+    }
+    _merge_control_flags(db, run)
+    db.set(RUNS, run["id"], run)
+    return run
+
+
+def finish_run(
+    db: FirestoreDB,
+    run: dict,
+    status: str,
+    output: str | None = None,
+    error_message: str | None = None,
+) -> dict:
+    """Mark a run terminal (completed / failed / cancelled / paused)."""
+    run["status"] = status
+    run["output"] = output
+    run["error_message"] = error_message
+    run["completed_at"] = now_iso()
+    run["duration_ms"] = _duration_ms(run.get("started_at"))
+    run["total_tokens"] = (run.get("prompt_tokens") or 0) + (run.get("completion_tokens") or 0)
+    _merge_control_flags(db, run)
+    db.set(RUNS, run["id"], run)
+    return run
+
+
+# ─── Steps ──────────────────────────────────────────────────────────
+
+
+async def add_step(db: FirestoreDB, run: dict, step: dict) -> dict:
+    """Append one ordered step to the trace and bump the run counters."""
+    seq = (run.get("step_count") or 0) + 1
+    row = stamp({
+        "run_id": str(run["id"]),
+        "agent_id": str(run.get("agent_id") or ""),
+        "workspace_id": str(run.get("workspace_id") or ""),
+        "execution_id": str(run.get("execution_id") or "") if run.get("execution_id") else None,
+        "seq": seq,
+        "kind": step.get("kind") or "model",
+        "name": step.get("name"),
+        "status": step.get("status") or "completed",
+        "model": step.get("model"),
+        "provider": step.get("provider"),
+        "input": summarize(step.get("input")),
+        "output": summarize(step.get("output")),
+        "tool_name": step.get("tool_name"),
+        "tool_version": step.get("tool_version"),
+        "tool_args": step.get("tool_args"),
+        "duration_ms": step.get("duration_ms"),
+        "prompt_tokens": step.get("prompt_tokens") or 0,
+        "completion_tokens": step.get("completion_tokens") or 0,
+        "cost_usd": step.get("cost_usd") or 0.0,
+        "error_message": step.get("error_message"),
+        "attempts": step.get("attempts") or 1,
+    })
+    db.add(RUN_STEPS, row)
+    run["step_count"] = seq
+    run["prompt_tokens"] = (run.get("prompt_tokens") or 0) + (step.get("prompt_tokens") or 0)
+    run["completion_tokens"] = (run.get("completion_tokens") or 0) + (step.get("completion_tokens") or 0)
+    run["cost_usd"] = round((run.get("cost_usd") or 0.0) + (step.get("cost_usd") or 0.0), 6)
+    run["total_tokens"] = run["prompt_tokens"] + run["completion_tokens"]
+    _merge_control_flags(db, run)
+    db.set(RUNS, run["id"], run)
+    return row
+
+
+async def list_steps(db: FirestoreDB, run_id: str) -> list[dict]:
+    """All steps for a run, in order."""
+    rows = db.query(RUN_STEPS, "run_id", str(run_id))
+    rows.sort(key=lambda r: (r.get("seq") or 0, r.get("created_at") or ""))
+    return rows
+
+
+# ─── Listing ────────────────────────────────────────────────────────
+
+
+async def list_runs(
+    db: FirestoreDB,
+    agent_id: str | None = None,
+    workspace_id: str | None = None,
+    session_id: str | None = None,
+    status: str | None = None,
+    since_iso: str | None = None,
+    page: int = 1,
+    page_size: int = 50,
+) -> tuple[list[dict], int]:
+    """List runs with optional filters, newest first."""
+    if agent_id:
+        rows = db.query(RUNS, "agent_id", str(agent_id))
+    elif workspace_id:
+        rows = db.query(RUNS, "workspace_id", str(workspace_id))
+    else:
+        rows = db.query(RUNS)
+    if session_id:
+        rows = [r for r in rows if str(r.get("session_id") or "") == str(session_id)]
+    if status:
+        rows = [r for r in rows if r.get("status") == status]
+    if since_iso:
+        rows = [r for r in rows if (r.get("created_at") or "") >= since_iso]
+    rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+    total = len(rows)
+    start = (page - 1) * page_size
+    return rows[start : start + page_size], total
+
+
+def public_run(run: dict, steps: list[dict] | None = None) -> dict:
+    """The trace shape the API returns: run + every step in order."""
+    return {
+        "run_id": str(run["id"]),
+        "agent_id": str(run.get("agent_id") or ""),
+        "agent_name": run.get("agent_name"),
+        "agent_version": run.get("agent_version"),
+        "workspace_id": str(run.get("workspace_id") or ""),
+        "session_id": run.get("session_id"),
+        "user_id": run.get("user_id"),
+        "execution_id": run.get("execution_id"),
+        "status": run.get("status"),
+        "mode": run.get("mode"),
+        "input": run.get("input"),
+        "output": run.get("output"),
+        "error_message": run.get("error_message"),
+        "tool_versions": run.get("tool_versions") or [],
+        "usage": {
+            "prompt_tokens": run.get("prompt_tokens") or 0,
+            "completion_tokens": run.get("completion_tokens") or 0,
+            "total_tokens": run.get("total_tokens") or 0,
+            "cost_usd": run.get("cost_usd") or 0.0,
+        },
+        "step_count": run.get("step_count") or 0,
+        "started_at": run.get("started_at"),
+        "completed_at": run.get("completed_at"),
+        "duration_ms": run.get("duration_ms"),
+        "created_at": run.get("created_at"),
+        "steps": [
+            {
+                "seq": s.get("seq"),
+                "kind": s.get("kind"),
+                "name": s.get("name"),
+                "status": s.get("status"),
+                "model": s.get("model"),
+                "provider": s.get("provider"),
+                "input": s.get("input"),
+                "output": s.get("output"),
+                "tool_name": s.get("tool_name"),
+                "tool_version": s.get("tool_version"),
+                "tool_args": s.get("tool_args"),
+                "duration_ms": s.get("duration_ms"),
+                "prompt_tokens": s.get("prompt_tokens") or 0,
+                "completion_tokens": s.get("completion_tokens") or 0,
+                "cost_usd": s.get("cost_usd") or 0.0,
+                "error_message": s.get("error_message"),
+                "attempts": s.get("attempts") or 1,
+                "created_at": s.get("created_at"),
+            }
+            for s in (steps or [])
+        ],
+    }

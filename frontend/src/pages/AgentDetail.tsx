@@ -229,7 +229,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
       {agentDetailTab === 'chat' && isGuest ? (
         <div className="glass-panel p-6 text-center">
           <BotIcon className="w-10 h-10 text-surface-600 mx-auto mb-2" />
-          <p className="text-surface-400 text-sm">Guest chat runs on the demo provider key - capped, no tools, nothing saved.</p>
+          <p className="text-surface-400 text-sm">Guest chat runs on the demo provider key - capped, and every run is traced.</p>
           <button
             onClick={() => setChatAgent({ id: agent.id, name: agent.name, description: agent.description ?? null, model_provider: agent.model_provider ?? 'agentrouter', model_name: agent.model_name })}
             className="btn-primary mt-4"
@@ -242,6 +242,8 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
           systemPrompt={agent.system_prompt}
           defaultModel={agent.model_name || 'gpt-4o-mini'}
           workspaceId={wsId!}
+          agentId={agent.id}
+          showProviderSelector={false}
           title={agent.name}
           height="500px"
         />
