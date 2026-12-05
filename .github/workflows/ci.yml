@@ -23,6 +23,69 @@ jobs:
       - name: Run pytest
         run: pytest -q --cov=app --cov-report=term-missing --cov-fail-under=70
 
+  db-integration:
+    name: Database integration (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: postgres
+            database_url: postgresql+psycopg://agentos:agentos-test@postgres:5432/agentos
+          - backend: mysql
+            database_url: mysql+pymysql://agentos:agentos-test@mysql:3306/agentos
+          - backend: mongo
+            mongodb_uri: mongodb://mongo:27017/agentos
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: agentos
+          POSTGRES_PASSWORD: agentos-test
+          POSTGRES_DB: agentos
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: agentos-test
+          MYSQL_DATABASE: agentos
+          MYSQL_USER: agentos
+          MYSQL_PASSWORD: agentos-test
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost -u root -p$MYSQL_ROOT_PASSWORD"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      mongo:
+        image: mongo:7
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping: 1})'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Run live-database integration tests
+        env:
+          TEST_STORAGE_BACKEND: ${{ matrix.backend }}
+          TEST_DATABASE_URL: ${{ matrix.database_url }}
+          TEST_MONGODB_URI: ${{ matrix.mongodb_uri }}
+          TEST_MONGODB_DATABASE: agentos
+        run: pytest tests_integration/ -q
+
   frontend:
     name: Frontend unit tests
     runs-on: ubuntu-latest
