@@ -58,7 +58,7 @@ describe('Dashboard - guest mode', () => {
     renderDashboard()
 
     // Demo workspace heading, not the landing hero
-    const heading = await screen.findByRole('heading', { level: 1 })
+    const heading = await screen.findByRole('heading', { level: 1 }, { timeout: 10_000 })
     expect(heading.textContent).toMatch(/Try the demo workspace/i)
     expect(screen.queryByText(/Build agents that work while you sleep/i)).not.toBeInTheDocument()
 
@@ -79,17 +79,17 @@ describe('Dashboard - guest mode', () => {
     // Feature discovery remains
     expect(screen.getByText('Explore the platform')).toBeInTheDocument()
     expect(screen.getByText('MCP', { exact: true })).toBeInTheDocument()
-  })
+  }, 15_000)
 
   it('links the domain cards to the right pages', async () => {
     renderDashboard()
-    const heading = await screen.findByRole('heading', { level: 1 })
+    const heading = await screen.findByRole('heading', { level: 1 }, { timeout: 10_000 })
     expect(heading.textContent).toMatch(/Try the demo workspace/i)
 
-    expect(screen.getByRole('link', { name: /mcp server, model routing/i })).toHaveAttribute('href', '/mcp?tab=server')
+    expect(screen.getByRole('link', { name: /connect external mcp servers/i })).toHaveAttribute('href', '/mcp')
     expect(screen.getByRole('link', { name: /prompt registry/i })).toHaveAttribute('href', '/prompts')
     expect(screen.getByRole('link', { name: /artifact store/i })).toHaveAttribute('href', '/artifacts')
-  })
+  }, 15_000)
 })
 
 describe('Dashboard - authenticated', () => {

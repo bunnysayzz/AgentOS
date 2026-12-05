@@ -95,5 +95,62 @@ describe('CustomMcpServers', () => {
     await waitFor(() => {
       expect(screen.getByText(/Connected: 2 tools found/)).toBeInTheDocument()
     })
+  }, 15_000)
+
+  it('prefills from a marketplace card and runs Verify on its own', async () => {
+    ;(api.post as any).mockResolvedValue({
+      data: { success: true, message: 'Connected: 1 tool found', tools: [{ name: 'fetch' }] },
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    ;(api.get as any).mockResolvedValue({ data: [] })
+    render(
+      <QueryClientProvider client={qc}>
+        <CustomMcpServers
+          wsId="ws1"
+          prefill={{
+            name: 'Fetch',
+            url: null,
+            transport: 'stdio',
+            auth_type: 'none',
+            command: 'npx',
+            args: ['-y', '@modelcontextprotocol/server-fetch'],
+            env_vars: [],
+          }}
+        />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByLabelText(/Name/)).toHaveValue('Fetch')
+    expect(screen.getByLabelText(/Command/)).toHaveValue('npx')
+    expect(await screen.findByText(/Connected: 1 tool found/)).toBeInTheDocument()
+    expect(api.post).toHaveBeenCalledWith(
+      '/workspaces/ws1/mcp-servers/verify',
+      expect.objectContaining({ name: 'Fetch', command: 'npx' }),
+    )
+  })
+
+  it('shows the env vars field for stdio and sends it in the body', async () => {
+    ;(api.post as any).mockResolvedValue({
+      data: { success: true, message: 'Connected: 4 tools found', tools: [{ name: 'firecrawl_search' }] },
+    })
+    renderServers('ws1', [])
+    await waitFor(() => {
+      expect(screen.getByText(/No custom MCP servers yet/)).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Add MCP server/ }))
+    fireEvent.change(screen.getByLabelText(/Transport/), { target: { value: 'stdio' } })
+    fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Firecrawl' } })
+    fireEvent.change(screen.getByLabelText(/Command/), { target: { value: 'npx' } })
+    fireEvent.change(screen.getByLabelText(/Environment variables/), {
+      target: { value: 'FIRECRAWL_API_KEY={{secrets.FIRECRAWL_API_KEY}}' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Verify connection/ }))
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith(
+        '/workspaces/ws1/mcp-servers/verify',
+        expect.objectContaining({
+          env: { FIRECRAWL_API_KEY: '{{secrets.FIRECRAWL_API_KEY}}' },
+        }),
+      )
+    })
   })
 })

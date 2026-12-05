@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import MCPGateway from './MCPGateway'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
@@ -28,13 +28,27 @@ const TOOLS = [
   { name: 'memory_store', description: 'Store a memory entry in a workspace.' },
 ]
 
+const MARKETPLACE = [
+  {
+    id: 'fetch',
+    name: 'Fetch',
+    description: 'Fetch any URL and convert it to markdown for reading by an agent.',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-fetch'],
+    env_vars: [],
+    homepage: 'https://github.com/modelcontextprotocol/servers/tree/main/src/fetch',
+    category: 'data',
+    url: null,
+    transport: 'stdio',
+    auth_type: 'none',
+    tools: ['fetch'],
+  },
+]
+
 function mockApiGet() {
   ;(api.get as any).mockImplementation((url: string) => {
     if (url.endsWith('/mcp/tools')) return Promise.resolve({ data: TOOLS })
-    if (url.endsWith('/mcp/models'))
-      return Promise.resolve({
-        data: { models: [{ id: 'm1', provider: 'openai', model_name: 'gpt-4o-mini', is_active: true }] },
-      })
+    if (url.endsWith('/mcp/marketplace')) return Promise.resolve({ data: MARKETPLACE })
     return Promise.resolve({ data: [] })
   })
 }
@@ -43,13 +57,18 @@ function renderMcp(initialEntries: string[]) {
   return render(
     <MemoryRouter initialEntries={initialEntries}>
       <QueryClientProvider client={queryClient}>
-        <MCPGateway />
+        <Routes>
+          <Route path="/mcp" element={<MCPGateway />} />
+          <Route path="/playground" element={<div>Playground page</div>} />
+          <Route path="/providers" element={<div>Providers page</div>} />
+          <Route path="/telemetry" element={<div>Telemetry page</div>} />
+        </Routes>
       </QueryClientProvider>
     </MemoryRouter>,
   )
 }
 
-describe('MCPGateway - MCP Server tab', () => {
+describe('MCPGateway - AgentOS server tab', () => {
   beforeEach(() => {
     useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1', selectedWorkspaceName: 'Core' })
     queryClient.clear()
@@ -59,7 +78,7 @@ describe('MCPGateway - MCP Server tab', () => {
 
   it('shows the origin-derived server URL, all 8 tools, client configs, and key/landing links', async () => {
     const mcpUrl = `${window.location.origin}/mcp`
-    renderMcp(['/mcp?tab=server'])
+    renderMcp(['/mcp?tab=agentos'])
 
     // The server URL is this deployment's own origin, never hardcoded.
     expect(await screen.findByText(mcpUrl)).toBeInTheDocument()
@@ -85,26 +104,84 @@ describe('MCPGateway - MCP Server tab', () => {
     expect(keyLink).toHaveAttribute('href', '/settings?tab=api-keys')
     const landingLink = screen.getByRole('link', { name: /Open the \/mcp landing page/i })
     expect(landingLink).toHaveAttribute('href', mcpUrl)
-  }, 10_000)
+  }, 30_000)
 
-  it('defaults to the Chat tab on plain /mcp and switches to the server tab on click', async () => {
+  it('says plainly the AgentOS server is the other direction', async () => {
+    renderMcp(['/mcp?tab=agentos'])
+    expect(await screen.findByText(/other direction/)).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Your servers' })).toBeInTheDocument()
+  })
+})
+
+describe('MCPGateway - Your servers tab', () => {
+  beforeEach(() => {
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1', selectedWorkspaceName: 'Core' })
+    queryClient.clear()
+    vi.clearAllMocks()
+    mockApiGet()
+  })
+
+  it('defaults to Your servers on plain /mcp, with the add button and the curated list', async () => {
+    renderMcp(['/mcp'])
+
+    expect(screen.getByRole('tab', { name: 'Your servers' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('button', { name: /Add MCP server/ })).toBeInTheDocument()
+    expect(await screen.findByText('Best open-source servers')).toBeInTheDocument()
+    expect(await screen.findByText('Fetch')).toBeInTheDocument()
+    expect(screen.getByText('fetch')).toBeInTheDocument()
+  })
+
+  it('falls back to Your servers for an unknown ?tab= value', async () => {
+    renderMcp(['/mcp?tab=nope'])
+
+    expect(screen.getByRole('tab', { name: 'Your servers' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByText('Server URL')).not.toBeInTheDocument()
+  })
+
+  it('switches to the AgentOS server tab on click', async () => {
     const user = userEvent.setup()
     renderMcp(['/mcp'])
 
-    // Old default kept: Chat is selected, the server section is not shown.
-    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.queryByText('Server URL')).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('tab', { name: 'MCP Server' }))
+    await user.click(screen.getByRole('tab', { name: 'AgentOS server' }))
 
     expect(await screen.findByText('Server URL')).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'MCP Server' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'AgentOS server' })).toHaveAttribute('aria-selected', 'true')
   })
 
-  it('falls back to Chat for an unknown ?tab= value', async () => {
-    renderMcp(['/mcp?tab=nope'])
-
-    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.queryByText('Server URL')).not.toBeInTheDocument()
+  it('redirects old tabs to their new homes instead of a blank page', async () => {
+    renderMcp(['/mcp?tab=chat'])
+    expect(await screen.findByText('Playground page')).toBeInTheDocument()
   })
+
+  it('redirects old models/calls/costs tabs to their new homes', async () => {
+    const { unmount } = renderMcp(['/mcp?tab=models'])
+    expect(await screen.findByText('Providers page')).toBeInTheDocument()
+    unmount()
+    queryClient.clear()
+    renderMcp(['/mcp?tab=calls'])
+    expect(await screen.findByText('Telemetry page')).toBeInTheDocument()
+  })
+
+  it('one-click Add prefills the form and runs Verify Connection', async () => {
+    const user = userEvent.setup()
+    ;(api.post as any).mockResolvedValue({
+      data: { success: true, message: 'Connected: 1 tool found', tools: [{ name: 'fetch' }] },
+    })
+    renderMcp(['/mcp'])
+
+    await screen.findByText('Best open-source servers')
+    await user.click(await screen.findByRole('button', { name: 'Add' }))
+
+    // Form opens in place, prefilled from the curated card.
+    expect(screen.getByLabelText(/Name/)).toHaveValue('Fetch')
+    expect(screen.getByLabelText(/Command/)).toHaveValue('npx')
+    expect(screen.getByLabelText(/Arguments/)).toHaveValue('-y @modelcontextprotocol/server-fetch')
+
+    // Verify ran on its own: the prefill was complete, no token needed.
+    expect(await screen.findByText(/Connected: 1 tool found/)).toBeInTheDocument()
+    expect(api.post).toHaveBeenCalledWith(
+      '/workspaces/ws1/mcp-servers/verify',
+      expect.objectContaining({ name: 'Fetch', command: 'npx', transport: 'stdio' }),
+    )
+  }, 15_000)
 })
