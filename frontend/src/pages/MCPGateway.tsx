@@ -1,62 +1,44 @@
-import { useMemo } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { motion } from 'framer-motion'
+import { useState } from 'react'
+import { Navigate, useSearchParams } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
 import {
-  ActivityIcon, ArrowRightIcon, CheckCircleIcon, ClockIcon,
-  CopyIcon, CpuIcon, DatabaseIcon, DollarSignIcon, GlobeIcon,
-  MessageSquareIcon, PhoneIcon, RefreshCwIcon, ServerIcon,
+  ArrowRightIcon, CopyIcon, DatabaseIcon, GlobeIcon, PlusIcon, ServerIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
-import ChatInterface from '@/components/ChatInterface'
-import CustomMcpServers from '@/components/mcp/CustomMcpServers'
+import CustomMcpServers, { type MarketplacePrefill } from '@/components/mcp/CustomMcpServers'
 import McpServerSection from '@/components/mcp/McpServerSection'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import TabBar, { type TabItem } from '@/components/TabBar'
-import { ProviderAvatar } from '@/components/ProviderIcon'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
 
-interface Model { id: string; model_name: string; provider: string; input_price_per_1k: number; output_price_per_1k: number; is_active: boolean }
-interface Call { id: string; model_name: string; provider: string; prompt_tokens: number; completion_tokens: number; cost_usd: number; created_at: string; status: string }
 interface MarketplaceServer {
   id: string; name: string; description: string; command: string;
-  args: string[]; env_vars: string[]; homepage: string; category: string
+  args: string[]; env_vars: string[]; homepage: string; category: string;
+  url: string | null; transport: string; auth_type: string; tools: string[];
 }
 
-type TabId = 'server' | 'chat' | 'models' | 'calls' | 'costs' | 'servers'
+type TabId = 'servers' | 'agentos'
 
+// Two directions, kept apart on purpose. "Your servers" is what MCP
+// means here: external MCP servers the user connects to, so their tools
+// reach agents in this workspace. "AgentOS server" is the other way:
+// external clients connecting TO AgentOS, with a key from Settings.
 const TABS: TabItem<TabId>[] = [
-  { id: 'server', label: 'MCP Server', icon: ServerIcon },
-  { id: 'chat', label: 'Chat', icon: MessageSquareIcon },
-  { id: 'models', label: 'Models', icon: CpuIcon },
-  { id: 'calls', label: 'Calls', icon: PhoneIcon },
-  { id: 'costs', label: 'Costs', icon: DollarSignIcon },
-  { id: 'servers', label: 'Servers', icon: DatabaseIcon },
+  { id: 'servers', label: 'Your servers', icon: DatabaseIcon },
+  { id: 'agentos', label: 'AgentOS server', icon: ServerIcon },
 ]
 
-const PROVIDER_LABELS: Record<string, string> = {
-  openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google Gemini',
-  groq: 'Groq', mistral: 'Mistral AI', deepseek: 'DeepSeek',
-  openrouter: 'OpenRouter', cerebras: 'Cerebras',
-  huggingface: 'HuggingFace', together_ai: 'Together AI',
-  ollama: 'Ollama', azure: 'Azure OpenAI',
-  agentrouter: 'AgentRouter', custom: 'Custom',
-}
-
-const PROVIDER_COLORS: Record<string, string> = {
-  openai: 'from-emerald-500 to-emerald-600',
-  anthropic: 'from-amber-500 to-amber-600',
-  google: 'from-blue-500 to-blue-600',
-  groq: 'from-primary-500 to-primary-600',
-  cerebras: 'from-orange-500 to-orange-600',
-  openrouter: 'from-rose-500 to-rose-600',
-  mistral: 'from-sky-500 to-sky-600',
-  deepseek: 'from-blue-700 to-blue-800',
-  agentrouter: 'from-primary-500 to-primary-600',
-  custom: 'from-surface-500 to-surface-600',
+// Old tabs moved out: chat lives in the Playground, models on the
+// Providers page, calls and costs on Telemetry. Old deep links redirect
+// to the new home instead of landing on a blank page.
+const MOVED_TABS: Record<string, string> = {
+  chat: '/playground',
+  models: '/providers?section=models',
+  calls: '/telemetry?tab=calls',
+  costs: '/telemetry?tab=costs',
 }
 
 const CATEGORY_COLORS: Record<string, string> = {
@@ -67,80 +49,12 @@ const CATEGORY_COLORS: Record<string, string> = {
   automation: 'text-rose-400 bg-rose-500/10 border-rose-500/15',
 }
 
-function providerLabel(p: string) { return PROVIDER_LABELS[p] || p.replace(/_/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase()) }
-function providerColor(p: string) { return PROVIDER_COLORS[p] || 'from-surface-600 to-surface-700' }
-
-function fmtUsd(n: number) {
-  if (n >= 1) return `$${n.toFixed(2)}`
-  if (n > 0) return `$${n.toFixed(6)}`
-  return '$0'
-}
-
-// ─── Shared building blocks ──────────────────────────────────────────
-function StatCard({ icon: Icon, label, value, sub, color }: {
-  icon: React.FC<{ size?: number; className?: string }>
-  label: string; value: React.ReactNode; sub?: string
-  color: string
-}) {
-  return (
-    <div className="group relative rounded-2xl bg-gradient-to-b from-surface-800/60 to-surface-800/30 border border-surface-700/25 p-5 transition-all duration-200 hover:border-surface-600/40 hover:-translate-y-0.5">
-      <div className="flex items-center justify-between mb-4">
-        <div className={cn('w-10 h-10 rounded-xl bg-gradient-to-br flex items-center justify-center shadow-lg shadow-black/20', color)}>
-          <Icon size={18} className="text-white" />
-        </div>
-      </div>
-      <p className="text-2xl font-semibold tracking-tight text-surface-100">{value}</p>
-      <p className="text-sm text-surface-400 mt-0.5">{label}</p>
-      {sub && <p className="text-xs text-surface-500 mt-1">{sub}</p>}
-    </div>
-  )
-}
-
-function TabSkeleton({ cards = 4 }: { cards?: number }) {
-  return (
-    <div className="space-y-4 animate-pulse" aria-busy="true">
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        {Array.from({ length: cards }).map((_, i) => (
-          <div key={i} className="h-32 rounded-2xl bg-surface-800/40 border border-surface-700/20" />
-        ))}
-      </div>
-      <div className="grid gap-2">
-        {Array.from({ length: 3 }).map((_, i) => (
-          <div key={i} className="h-16 rounded-2xl bg-surface-800/40 border border-surface-700/20" />
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function StatusBadge({ status }: { status: string }) {
-  const s = status?.toLowerCase() || ''
-  const styles =
-    s === 'error' || s === 'failed'
-      ? 'text-red-400 bg-red-500/10 border-red-500/20'
-      : s === 'running' || s === 'pending'
-        ? 'text-amber-400 bg-amber-500/10 border-amber-500/20'
-        : 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
-  const label = s === 'error' || s === 'failed' ? 'Failed' : s === 'running' || s === 'pending' ? 'Running' : 'Success'
-  return (
-    <span className={cn('inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide border', styles)}>
-      <span className={cn('w-1 h-1 rounded-full', s === 'error' || s === 'failed' ? 'bg-red-400' : s === 'running' || s === 'pending' ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400')} />
-      {label}
-    </span>
-  )
-}
-
 export default function MCPGateway() {
-  const qc = useQueryClient()
-  // Tab lives in the URL, like Settings: /mcp?tab=server deep-links to
-  // the server section, and the sidebar points there. Anything else
-  // falls back to Chat, the old default.
+  // Tab lives in the URL, like Settings. Plain /mcp opens Your servers.
   const [searchParams, setSearchParams] = useSearchParams()
   const requested = searchParams.get('tab')
-  const tab: TabId = TABS.some((t) => t.id === requested)
-    ? (requested as TabId)
-    : 'chat'
   const wsId = useWorkspaceId()
+  const [prefill, setPrefill] = useState<MarketplacePrefill | null>(null)
 
   const marketplaceQuery = useQuery({
     queryKey: ['mcp-marketplace'],
@@ -149,268 +63,84 @@ export default function MCPGateway() {
   })
   const serverList: MarketplaceServer[] = Array.isArray(marketplaceQuery.data) ? marketplaceQuery.data : []
 
-  const modelsQuery = useQuery({
-    queryKey: ['mcp-models'],
-    queryFn: () => api.get('/mcp/models').then((r) => r.data),
-  })
-  const callsQuery = useQuery({
-    queryKey: ['mcp-calls'],
-    queryFn: () => api.get('/mcp/calls').then((r) => r.data),
-  })
-
-  const { mutate: seedModels, isPending: seeding } = useMutation({
-    mutationFn: () => api.post('/mcp/models/seed').then((r) => r.data),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['mcp-models'] })
-      qc.invalidateQueries({ queryKey: ['mcp-costs'] })
-      toast.success('Models seeded', 'Default LLM models loaded.')
-    },
-  })
+  if (requested && MOVED_TABS[requested]) {
+    return <Navigate to={MOVED_TABS[requested]} replace />
+  }
+  const tab: TabId = TABS.some((t) => t.id === requested) ? (requested as TabId) : 'servers'
 
   const copyServerConfig = async (server: MarketplaceServer) => {
-    const lines = [
-      `# ${server.name}`,
-      `# ${server.description}`,
-      `"${server.command}", ${server.args.map((a) => `"${a}"`).join(', ')}`,
-      ...(server.env_vars.length ? [`# env: ${server.env_vars.join(', ')}`] : []),
-    ]
+    const lines = server.url
+      ? [
+          `# ${server.name}`,
+          `# ${server.description}`,
+          server.url,
+          ...(server.auth_type === 'bearer' ? ['# auth: Bearer token (or {{secrets.NAME}})'] : []),
+          ...(server.env_vars.length ? [`# env: ${server.env_vars.join(', ')}`] : []),
+        ]
+      : [
+          `# ${server.name}`,
+          `# ${server.description}`,
+          `"${server.command}", ${server.args.map((a) => `"${a}"`).join(', ')}`,
+          ...(server.env_vars.length ? [`# env: ${server.env_vars.join(', ')}`] : []),
+        ]
     try {
       await navigator.clipboard.writeText(lines.join('\n'))
-      toast.success('Config copied', `${server.name} command copied to clipboard.`)
+      toast.success('Config copied', `${server.name} config copied to clipboard.`)
     } catch {
       toast.error('Copy failed', 'Clipboard not available in this browser.')
     }
   }
 
-  const modelList: Model[] = modelsQuery.data?.models || (Array.isArray(modelsQuery.data) ? modelsQuery.data : [])
-  const callList: Call[] = Array.isArray(callsQuery.data) ? callsQuery.data : []
-
-  const totalTokens = callList.reduce((s, c) => s + (c.prompt_tokens || 0) + (c.completion_tokens || 0), 0)
-  const totalCost = callList.reduce((s, c) => s + (c.cost_usd || 0), 0)
-  const recentCalls = callList.slice(-5).reverse()
-  const activeModels = modelList.filter((m) => m.is_active).length
-
-  // Per-model cost breakdown for the Costs tab
-  const byModel = useMemo(() => {
-    const map = new Map<string, { cost: number; tokens: number; calls: number }>()
-    for (const c of callList) {
-      const cur = map.get(c.model_name) || { cost: 0, tokens: 0, calls: 0 }
-      cur.cost += c.cost_usd || 0
-      cur.tokens += (c.prompt_tokens || 0) + (c.completion_tokens || 0)
-      cur.calls += 1
-      map.set(c.model_name, cur)
-    }
-    return [...map.entries()].sort((a, b) => b[1].cost - a[1].cost)
-  }, [callList])
+  const addServer = (server: MarketplaceServer) => {
+    setPrefill({
+      name: server.name,
+      url: server.url,
+      transport: server.transport,
+      auth_type: server.auth_type,
+      command: server.command,
+      args: server.args,
+      env_vars: server.env_vars,
+    })
+    document.getElementById('mcp-servers-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="MCP"
-        subtitle="Connect external AI clients, route models, and track costs"
-        icon={<CpuIcon size={19} className="text-primary-400" />}
+        subtitle="Connect external MCP servers so their tools are available to agents in this workspace"
+        icon={<ServerIcon size={19} className="text-primary-400" />}
       />
 
       {/* Tabs - shared animated pill treatment */}
       <TabBar tabs={TABS} active={tab} onChange={(t) => setSearchParams({ tab: t })} ariaLabel="MCP sections" />
 
-      {/* ── MCP SERVER ── */}
-      {tab === 'server' && <McpServerSection />}
-
-      {/* ── CHAT ── */}
-      {tab === 'chat' && (
-        <ChatInterface
-          title="MCP Chat"
-          height="min(760px, calc(100vh - 190px))"
-          showProviderSelector={true}
-          placeholder="Ask the AI anything..."
-        />
-      )}
-
-      {/* ── MODELS ── */}
-      {tab === 'models' && (
-        <div className="grid gap-3">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <StatCard icon={CpuIcon} label="Total Models" value={modelList.length} sub="in the catalog" color="from-primary-500 to-primary-600" />
-            <StatCard icon={CheckCircleIcon} label="Active" value={activeModels} sub="ready to route" color="from-emerald-500 to-emerald-600" />
-            <StatCard icon={ActivityIcon} label="Total Calls" value={callList.length} sub="all time" color="from-amber-500 to-amber-600" />
-            <StatCard icon={DollarSignIcon} label="Total Cost" value={fmtUsd(totalCost)} sub={`${totalTokens.toLocaleString()} tokens`} color="from-rose-500 to-rose-600" />
-          </div>
-
-          {modelsQuery.isLoading ? (
-            <TabSkeleton />
-          ) : modelList.length === 0 ? (
-            <EmptyState
-              icon={<CpuIcon size={26} />}
-              title="No models loaded"
-              description="Populate the catalog with the default LLM models to start routing calls."
-              action={
-                <button onClick={() => seedModels()} disabled={seeding} className="btn-primary flex items-center gap-2 mx-auto">
-                  {seeding ? (
-                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  ) : (
-                    <DatabaseIcon size={15} />
-                  )}
-                  {seeding ? 'Seeding…' : 'Seed Models'}
-                </button>
-              }
-            />
-          ) : (
-            <>
-              <div className="flex justify-end">
-                <button onClick={() => seedModels()} disabled={seeding} className="btn-secondary flex items-center gap-2 text-sm">
-                  {seeding ? <RefreshCwIcon size={14} className="animate-spin" /> : <DatabaseIcon size={14} />}
-                  Seed Models
-                </button>
-              </div>
-              <div className="grid gap-2">
-                {modelList.map((m) => (
-                  <div key={m.id} className="group rounded-2xl bg-gradient-to-b from-surface-800/50 to-surface-800/25 border border-surface-700/25 hover:border-surface-600/40 transition-all duration-200 p-4 flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-4 min-w-0">
-                      <ProviderAvatar provider={m.provider} color={providerColor(m.provider)} />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <p className="font-medium text-sm text-surface-100 truncate">{m.model_name}</p>
-                          <span className={cn('w-1.5 h-1.5 rounded-full flex-shrink-0', m.is_active ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)]' : 'bg-surface-600')} title={m.is_active ? 'Active' : 'Inactive'} />
-                        </div>
-                        <p className="text-xs text-surface-500 mt-0.5">{providerLabel(m.provider)}</p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                      <span className="px-2.5 py-1 rounded-lg bg-surface-900/60 border border-surface-700/30 text-[11px] font-mono text-surface-300">
-                        <span className="text-surface-500">in </span>${m.input_price_per_1k}/1K
-                      </span>
-                      <span className="px-2.5 py-1 rounded-lg bg-surface-900/60 border border-surface-700/30 text-[11px] font-mono text-surface-300">
-                        <span className="text-surface-500">out </span>${m.output_price_per_1k}/1K
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
+      {/* ── AGENTOS SERVER ── */}
+      {tab === 'agentos' && (
+        <div className="space-y-4">
+          <p className="text-sm text-surface-400">
+            This is the other direction: external clients connecting <span className="text-surface-200 font-medium">to AgentOS</span>.
+            Your own servers live on the <span className="text-surface-200 font-medium">Your servers</span> tab.
+            The key for this server comes from Settings &gt; API Keys.
+          </p>
+          <McpServerSection />
         </div>
       )}
 
-      {/* ── CALLS ── */}
-      {tab === 'calls' && (
-        <div className="grid gap-3">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <StatCard icon={PhoneIcon} label="Total Calls" value={callList.length} sub="all time" color="from-primary-500 to-primary-600" />
-            <StatCard icon={ActivityIcon} label="Total Tokens" value={totalTokens.toLocaleString()} sub="in + out" color="from-amber-500 to-amber-600" />
-            <StatCard icon={DollarSignIcon} label="Total Cost" value={fmtUsd(totalCost)} sub={`avg ${callList.length ? (totalCost / callList.length).toFixed(6) : '0.000000'}/call`} color="from-emerald-500 to-emerald-600" />
-            <StatCard icon={ClockIcon} label="Latest Call" value={recentCalls.length > 0 ? recentCalls[0].created_at?.slice(0, 10) : '-'} sub={recentCalls[0]?.model_name || 'no activity yet'} color="from-sky-500 to-sky-600" />
-          </div>
-
-          {callsQuery.isLoading ? (
-            <TabSkeleton />
-          ) : callList.length === 0 ? (
-            <EmptyState
-              icon={<PhoneIcon size={26} />}
-              title="No calls yet"
-              description="Start a chat or run an agent to see LLM calls tracked here."
-              action={
-                <button onClick={() => setSearchParams({ tab: 'chat' })} className="btn-primary flex items-center gap-2 mx-auto">
-                  <MessageSquareIcon size={15} />
-                  Open Chat
-                </button>
-              }
-            />
-          ) : (
-            <div className="grid gap-2">
-              {callList.map((c) => (
-                <div key={c.id} className="rounded-2xl bg-gradient-to-b from-surface-800/50 to-surface-800/25 border border-surface-700/25 hover:border-surface-600/40 transition-all duration-200 p-4 flex items-center justify-between gap-4">
-                  <div className="flex items-center gap-4 min-w-0">
-                    <ProviderAvatar provider={c.provider} color={providerColor(c.provider)} size="sm" />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <p className="font-medium text-sm text-surface-100 truncate">{c.model_name}</p>
-                        <StatusBadge status={c.status} />
-                      </div>
-                      <p className="text-xs text-surface-500 mt-0.5">
-                        {providerLabel(c.provider)} · {((c.prompt_tokens || 0) + (c.completion_tokens || 0)).toLocaleString()} tokens
-                      </p>
-                    </div>
-                  </div>
-                  <div className="text-right flex-shrink-0">
-                    <p className="text-sm font-semibold text-surface-100">{fmtUsd(c.cost_usd)}</p>
-                    <p className="text-xs text-surface-500 mt-0.5">{c.created_at?.slice(0, 10)}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ── COSTS ── */}
-      {tab === 'costs' && (
-        <div className="grid gap-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <StatCard icon={DollarSignIcon} label="Lifetime Spend" value={fmtUsd(totalCost)} sub={`${callList.length} calls tracked`} color="from-emerald-500 to-emerald-600" />
-            <StatCard icon={ActivityIcon} label="Tokens Processed" value={totalTokens.toLocaleString()} sub={`${byModel.length} model${byModel.length !== 1 ? 's' : ''} in use`} color="from-amber-500 to-amber-600" />
-          </div>
-
-          {callsQuery.isLoading ? (
-            <TabSkeleton cards={2} />
-          ) : byModel.length === 0 ? (
-            <EmptyState
-              icon={<DollarSignIcon size={26} />}
-              title="No cost data yet"
-              description="Cost data appears after you make LLM calls through the chat."
-              action={
-                <button onClick={() => setSearchParams({ tab: 'chat' })} className="btn-primary flex items-center gap-2 mx-auto">
-                  <MessageSquareIcon size={15} />
-                  Start Chatting
-                </button>
-              }
-            />
-          ) : (
-            <div className="glass-panel p-5">
-              <div className="flex items-center gap-2 mb-4">
-                <DollarSignIcon size={15} className="text-primary-400" />
-                <h3 className="font-medium text-sm text-surface-100">Spend by model</h3>
-                <span className="h-px flex-1 bg-white/[0.06]" />
-              </div>
-              <div className="space-y-4">
-                {byModel.map(([name, stat]) => {
-                  const pct = totalCost > 0 ? (stat.cost / totalCost) * 100 : 0
-                  return (
-                    <div key={name}>
-                      <div className="flex items-center justify-between mb-1.5 gap-3">
-                        <p className="text-sm text-surface-200 truncate font-medium">{name}</p>
-                        <div className="flex items-center gap-3 flex-shrink-0 text-xs">
-                          <span className="text-surface-500">{stat.calls} call{stat.calls !== 1 ? 's' : ''} · {stat.tokens.toLocaleString()} tok</span>
-                          <span className="font-mono text-surface-200">{fmtUsd(stat.cost)}</span>
-                          <span className="w-10 text-right text-surface-500 font-mono">{pct.toFixed(0)}%</span>
-                        </div>
-                      </div>
-                      <div className="h-1.5 rounded-full bg-surface-800/80 overflow-hidden">
-                        <motion.div
-                          className="h-full rounded-full bg-gradient-to-r from-primary-500 to-primary-400"
-                          initial={{ width: 0 }}
-                          animate={{ width: `${Math.max(pct, 1)}%` }}
-                          transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-                        />
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ── SERVERS ── */}
+      {/* ── YOUR SERVERS ── */}
       {tab === 'servers' && (
         <div className="space-y-4">
-          <CustomMcpServers wsId={wsId} />
+          <CustomMcpServers wsId={wsId} prefill={prefill} onPrefillUsed={() => setPrefill(null)} />
+
           <div className="flex items-center gap-2">
-            <h2 className="microlabel">Popular MCP servers</h2>
+            <h2 className="microlabel">Best open-source servers</h2>
             <span className="h-px flex-1 bg-white/[0.06]" />
             <span className="chip">{serverList.length} available</span>
           </div>
+          <p className="text-xs text-surface-500 -mt-2">
+            The best-maintained open-source MCP servers, verified against their upstream repos.
+            Add prefills the form above and runs Verify Connection; the custom form stays for any other server.
+          </p>
           {marketplaceQuery.isLoading ? (
             <TabSkeleton cards={3} />
           ) : serverList.length === 0 ? (
@@ -456,8 +186,22 @@ export default function MCPGateway() {
                     )}
                   </div>
                   <p className="text-xs text-surface-400 leading-relaxed mb-3 flex-1">{server.description}</p>
+                  {(server.tools?.length ?? 0) > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mb-3">
+                      {server.tools.slice(0, 6).map((t) => (
+                        <span key={t} className="px-2 py-0.5 rounded-md text-[11px] bg-surface-800/60 text-surface-300 border border-surface-700/30 font-mono truncate max-w-full">
+                          {t}
+                        </span>
+                      ))}
+                      {server.tools.length > 6 && (
+                        <span className="px-2 py-0.5 rounded-md text-[11px] bg-surface-800/60 text-surface-500 border border-surface-700/30 font-mono">
+                          +{server.tools.length - 6} more
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <div className="rounded-xl bg-surface-950/70 border border-surface-700/25 px-3 py-2.5 font-mono text-[11px] text-surface-300 break-all">
-                    {server.command} {server.args.join(' ')}
+                    {server.url ? server.url : `${server.command} ${server.args.join(' ')}`}
                   </div>
                   {server.env_vars.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 mt-2">
@@ -468,20 +212,46 @@ export default function MCPGateway() {
                       ))}
                     </div>
                   )}
-                  <button
-                    onClick={() => copyServerConfig(server)}
-                    className="mt-3 flex items-center justify-center gap-2 text-xs py-2 rounded-xl bg-surface-700/30 border border-surface-600/20 text-surface-300 hover:bg-surface-700/50 hover:text-surface-100 active:scale-[0.98] transition-all"
-                  >
-                    <CopyIcon size={13} />
-                    Copy config
-                    <ArrowRightIcon size={11} className="opacity-0 group-hover:opacity-100 -ml-1 transition-opacity" />
-                  </button>
+                  <div className="flex gap-2 mt-3">
+                    <button
+                      onClick={() => addServer(server)}
+                      className="btn-primary flex-1 flex items-center justify-center gap-2 text-xs py-2"
+                    >
+                      <PlusIcon size={13} />
+                      Add
+                    </button>
+                    <button
+                      onClick={() => copyServerConfig(server)}
+                      className="flex items-center justify-center gap-2 text-xs py-2 px-3 rounded-xl bg-surface-700/30 border border-surface-600/20 text-surface-300 hover:bg-surface-700/50 hover:text-surface-100 active:scale-[0.98] transition-all"
+                    >
+                      <CopyIcon size={13} />
+                      Copy config
+                      <ArrowRightIcon size={11} className="opacity-0 group-hover:opacity-100 -ml-1 transition-opacity" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+function TabSkeleton({ cards = 4 }: { cards?: number }) {
+  return (
+    <div className="space-y-4 animate-pulse" aria-busy="true">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        {Array.from({ length: cards }).map((_, i) => (
+          <div key={i} className="h-32 rounded-2xl bg-surface-800/40 border border-surface-700/20" />
+        ))}
+      </div>
+      <div className="grid gap-2">
+        {Array.from({ length: 3 }).map((_, i) => (
+          <div key={i} className="h-16 rounded-2xl bg-surface-800/40 border border-surface-700/20" />
+        ))}
+      </div>
     </div>
   )
 }

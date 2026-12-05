@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { toast } from '@/components/Toast'
@@ -9,6 +9,19 @@ import {
 } from '@/components/Icons'
 import { cn } from '@/utils/cn'
 import { confirm } from '@/components/ConfirmDialog'
+
+/** One-click add from the curated marketplace: the card prefills this
+ * form. Env lines arrive as KEY={{secrets.KEY}} so the value stays in
+ * Secrets and is resolved server-side at verify/call time. */
+export interface MarketplacePrefill {
+  name: string
+  url: string | null
+  transport: string
+  auth_type: string
+  command: string
+  args: string[]
+  env_vars: string[]
+}
 
 /** A user-added MCP server: remote URL or stdio command, with auth. */
 export interface CustomMcpServer {
@@ -46,6 +59,7 @@ const EMPTY_FORM = {
   headers: '',
   command: '',
   args: '',
+  env: '',
   timeout_seconds: '15',
 }
 
@@ -58,11 +72,49 @@ const EMPTY_FORM = {
  * tools to every agent in this workspace; a server that is down fails
  * agent runs loudly instead of answering without its tools.
  */
-export default function CustomMcpServers({ wsId }: { wsId: string | null }) {
+export default function CustomMcpServers({ wsId, prefill, onPrefillUsed }: {
+  wsId: string | null
+  prefill?: MarketplacePrefill | null
+  onPrefillUsed?: () => void
+}) {
   const qc = useQueryClient()
   const [form, setForm] = useState(EMPTY_FORM)
   const [verify, setVerify] = useState<VerifyResult | null>(null)
   const [showForm, setShowForm] = useState(false)
+  const appliedPrefill = useRef('')
+
+  // One-click add from the marketplace: prefill the form, open it, and
+  // run Verify Connection right away when the prefill is complete (a
+  // token-bearing prefill resolves {{secrets.NAME}} server-side; when
+  // the secret does not exist yet the verify fails with a clear message
+  // and the user pastes the token instead).
+  useEffect(() => {
+    if (!prefill) return
+    const key = `${prefill.name}|${prefill.url || ''}|${prefill.command}`
+    if (appliedPrefill.current === key) return
+    appliedPrefill.current = key
+    const next = {
+      ...EMPTY_FORM,
+      name: prefill.name,
+      url: prefill.url || '',
+      transport: prefill.transport,
+      auth_type: prefill.auth_type,
+      auth_token: prefill.auth_type === 'bearer' && prefill.env_vars.length ? `{{secrets.${prefill.env_vars[0]}}}` : '',
+      command: prefill.command,
+      args: prefill.args.join(' '),
+      env: prefill.env_vars.map((v) => `${v}={{secrets.${v}}}`).join('\n'),
+    }
+    setForm(next)
+    setVerify(null)
+    setShowForm(true)
+    onPrefillUsed?.()
+    const complete =
+      !!next.name.trim() &&
+      (next.transport === 'stdio' ? !!next.command.trim() : !!next.url.trim()) &&
+      (next.auth_type !== 'bearer' || !!next.auth_token.trim())
+    if (complete) verifyMutation.mutate(buildBody(next))
+    // Prefill only - run once per prefill.
+  }, [prefill])
 
   const { data: servers, isLoading } = useQuery({
     queryKey: ['custom-mcp-servers', wsId],
@@ -135,22 +187,29 @@ export default function CustomMcpServers({ wsId }: { wsId: string | null }) {
     (isStdio ? !!form.command.trim() : !!form.url.trim()) &&
     (form.auth_type !== 'bearer' || !!form.auth_token.trim())
 
-  const buildBody = (): Record<string, unknown> => {
+  const buildBody = (values = form): Record<string, unknown> => {
     const headers: Record<string, string> = {}
-    for (const line of form.headers.split('\n')) {
+    for (const line of values.headers.split('\n')) {
       const idx = line.indexOf(':')
       if (idx > 0) headers[line.slice(0, idx).trim()] = line.slice(idx + 1).trim()
     }
+    const env: Record<string, string> = {}
+    for (const line of values.env.split('\n')) {
+      const idx = line.indexOf('=')
+      if (idx > 0) env[line.slice(0, idx).trim()] = line.slice(idx + 1).trim()
+    }
+    const isStdioBody = values.transport === 'stdio'
     return {
-      name: form.name.trim(),
-      url: isRemote ? form.url.trim() : null,
-      transport: form.transport,
-      auth_type: form.auth_type,
-      auth_token: form.auth_token.trim() || null,
+      name: values.name.trim(),
+      url: !isStdioBody ? values.url.trim() : null,
+      transport: values.transport,
+      auth_type: values.auth_type,
+      auth_token: values.auth_token.trim() || null,
       headers: Object.keys(headers).length ? headers : null,
-      command: isStdio ? form.command.trim() : null,
-      args: isStdio && form.args.trim() ? form.args.trim().split(/\s+/) : null,
-      timeout_seconds: Math.max(5, Math.min(120, parseInt(form.timeout_seconds, 10) || 15)),
+      command: isStdioBody ? values.command.trim() : null,
+      args: isStdioBody && values.args.trim() ? values.args.trim().split(/\s+/) : null,
+      env: isStdioBody && Object.keys(env).length ? env : null,
+      timeout_seconds: Math.max(5, Math.min(120, parseInt(values.timeout_seconds, 10) || 15)),
     }
   }
 
@@ -166,7 +225,7 @@ export default function CustomMcpServers({ wsId }: { wsId: string | null }) {
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3" id="mcp-servers-form">
       <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:justify-between">
         <div className="min-w-0">
           <h2 className="microlabel">Your MCP servers</h2>
@@ -216,6 +275,14 @@ export default function CustomMcpServers({ wsId }: { wsId: string | null }) {
                 <label className="block text-xs text-surface-500 mb-1" htmlFor="mcp-args">Arguments</label>
                 <input id="mcp-args" type="text" value={form.args} onChange={(e) => setForm({ ...form, args: e.target.value })} placeholder="-y @modelcontextprotocol/server-fetch" className="input-field w-full font-mono text-sm" autoComplete="off" />
               </div>
+            </div>
+          )}
+
+          {isStdio && (
+            <div className="min-w-0">
+              <label className="block text-xs text-surface-500 mb-1" htmlFor="mcp-env">Environment variables (one per line, KEY=value)</label>
+              <textarea id="mcp-env" value={form.env} onChange={(e) => setForm({ ...form, env: e.target.value })} placeholder={'FIRECRAWL_API_KEY={{secrets.FIRECRAWL_API_KEY}}'} rows={2} className="input-field w-full font-mono text-sm" spellCheck={false} />
+              <p className="text-[11px] text-surface-500 mt-1">A {'{{secrets.NAME}}'} reference is resolved server-side at call time and never shown again.</p>
             </div>
           )}
 

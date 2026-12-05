@@ -58,7 +58,7 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
       { label: 'Workflows', path: '/workflows', icon: WorkflowIcon, keywords: 'automation dag pipeline' },
       { label: 'Prompts', path: '/prompts', icon: FileTextIcon, keywords: 'template prompt registry' },
       { label: 'Tools', path: '/tools', icon: WrenchIcon, keywords: 'functions mcp webhook' },
-      { label: 'MCP', path: '/mcp?tab=server', icon: CpuIcon, keywords: 'mcp server connect claude cursor llm chat models routing' },
+      { label: 'MCP', path: '/mcp', icon: CpuIcon, keywords: 'mcp servers external connect tools agents' },
     ],
   },
   {

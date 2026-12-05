@@ -78,6 +78,7 @@ const Secrets = lazy(() => import('@/pages/Secrets'))
 const Artifacts = lazy(() => import('@/pages/Artifacts'))
 const Memory = lazy(() => import('@/pages/Memory'))
 const MCPGateway = lazy(() => import('@/pages/MCPGateway'))
+const Playground = lazy(() => import('@/pages/Playground'))
 const Telemetry = lazy(() => import('@/pages/Telemetry'))
 const ExecutionGraphs = lazy(() => import('@/pages/ExecutionGraphs'))
 const Providers = lazy(() => import('@/pages/Providers'))
@@ -110,6 +111,7 @@ const PRELOAD = [
   import('@/pages/Tools'),
   import('@/pages/Prompts'),
   import('@/pages/MCPGateway'),
+  import('@/pages/Playground'),
   import('@/pages/Providers'),
   import('@/pages/Memory'),
   import('@/pages/Secrets'),
@@ -247,6 +249,7 @@ function App() {
             <Route path="/memory" element={<Memory />} />
             <Route path="/gallery" element={<Gallery />} />
             <Route path="/mcp" element={<MCPGateway />} />
+            <Route path="/playground" element={<Playground />} />
             <Route path="/telemetry" element={<Telemetry />} />
             <Route path="/graphs" element={<ExecutionGraphs />} />
 
