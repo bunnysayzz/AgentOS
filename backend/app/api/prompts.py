@@ -78,6 +78,48 @@ async def get_prompt_or_404(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
     # Check access for workspace-scoped prompts
+    return await _check_prompt_access(db, prompt, current_user)
+
+
+async def get_prompt_for_read(
+    prompt_id: UUID,
+    db: FirestoreDB = Depends(get_db),
+    current_user: dict = Depends(get_current_user_or_guest),
+) -> Prompt:
+    """Get a prompt for a read-only endpoint.
+
+    Same as :func:`get_prompt_or_404`, except the public demo workspace is
+    readable by everyone, signed-in or not. The list endpoint already works
+    that way through ``get_workspace_for_guest_read``; this dependency did
+    not, so a signed-in user who is not a demo member could list the demo
+    prompts but got 403 on every detail call (versions, single version,
+    render) and the detail page showed empty sections with no error.
+    Mutations keep using :func:`get_prompt_or_404`, which still requires a
+    real membership.
+    """
+    from app.services import demo_service
+
+    prompt = await prompt_service.get_prompt_by_id(db, prompt_id)
+    if prompt is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Prompt not found")
+
+    if not prompt.workspace_id:
+        return prompt
+
+    demo = await demo_service.get_demo_workspace(db)
+    if demo is not None and str(prompt.workspace_id) == str(demo["id"]):
+        return prompt
+
+    return await _check_prompt_access(db, prompt, current_user)
+
+
+async def _check_prompt_access(db, prompt, current_user) -> Prompt:
+    """Membership check shared by the read and mutation dependencies."""
+    from app.api.deps import is_guest_user
+
+    if is_guest_user(current_user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
     if not current_user.get("is_superuser"):
         from app.services import workspace_service
         membership = await workspace_service.get_workspace_membership(
@@ -170,7 +212,7 @@ async def list_public_prompts(
 
 
 @router.get("/prompts/{prompt_id}", response_model=PromptResponse)
-async def get_prompt(prompt: Prompt = Depends(get_prompt_or_404)):
+async def get_prompt(prompt: Prompt = Depends(get_prompt_for_read)):
     """Get a prompt by ID."""
     return PromptResponse.model_validate(prompt)
 
@@ -204,7 +246,7 @@ async def delete_prompt(
     response_model=list[PromptVersionResponse],
 )
 async def list_versions(
-    prompt: Prompt = Depends(get_prompt_or_404),
+    prompt: Prompt = Depends(get_prompt_for_read),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: FirestoreDB = Depends(get_db),
@@ -237,7 +279,7 @@ async def create_version(
 )
 async def get_version(
     version: int,
-    prompt: Prompt = Depends(get_prompt_or_404),
+    prompt: Prompt = Depends(get_prompt_for_read),
     db: FirestoreDB = Depends(get_db),
 ):
     """Get a specific version of a prompt."""
@@ -274,7 +316,7 @@ async def rollback_version(
 async def render_prompt(
     variables: dict[str, str] | None = None,
     version: int | None = Query(None),
-    prompt: Prompt = Depends(get_prompt_or_404),
+    prompt: Prompt = Depends(get_prompt_for_read),
     db: FirestoreDB = Depends(get_db),
 ):
     """Render a prompt template with variable substitution."""
