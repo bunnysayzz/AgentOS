@@ -12,7 +12,7 @@ import {
   SearchIcon, UsersIcon, BotIcon, WorkflowIcon, BrainIcon, WrenchIcon,
   CpuIcon, FileTextIcon, KeyIcon, ArchiveIcon, GitBranchIcon, ActivityIcon,
   GlobeIcon, DashboardIcon, PlusIcon, ArrowRightIcon, LayersIcon,
-  BarChart3Icon, TrendingUpIcon, ServerIcon, WalletIcon, WebhookIcon, UserIcon,
+  BarChart3Icon, TrendingUpIcon, ServerIcon, WalletIcon, WebhookIcon, UserIcon, UserPlusIcon,
 } from '@/components/Icons'
 import type { IconProps } from '@/components/Icons'
 
@@ -46,6 +46,7 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
     items: [
       { label: 'Dashboard', path: '/dashboard', icon: DashboardIcon },
       { label: 'Workspaces', path: '/workspaces', icon: UsersIcon, keywords: 'project team org' },
+      { label: 'My invites', path: '/invites', icon: UserPlusIcon, keywords: 'invite team join accept' },
       { label: 'Gallery', path: '/gallery', icon: GlobeIcon, keywords: 'public agents templates' },
     ],
   },
@@ -113,7 +114,7 @@ export default function CommandPalette() {
   const navigate = useNavigate()
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
-  const { setSelectedWorkspace } = useWorkspaceStore()
+  const { setSelectedWorkspace, selectedWorkspaceId } = useWorkspaceStore()
   // Admin Settings is superuser-only, same gate as the sidebar Admin
   // button and the page itself. CmdK used to omit it entirely, so the
   // page was only reachable by typing the URL.
@@ -194,6 +195,7 @@ export default function CommandPalette() {
 
     const quick: CmdItem[] = [
       { id: 'new-ws', label: 'New workspace', hint: 'Create', icon: PlusIcon, group: 'Actions', keywords: 'create workspace new', action: () => { navigate('/workspaces'); close() } },
+      { id: 'invite-teammate', label: 'Invite teammate', hint: 'Invite', icon: UserPlusIcon, group: 'Actions', keywords: 'invite teammate member add team', action: () => { if (selectedWorkspaceId) navigate(`/workspaces/${selectedWorkspaceId}`); else navigate('/workspaces'); close() } },
       { id: 'new-agent', label: 'New agent', hint: 'Create', icon: BotIcon, group: 'Actions', keywords: 'create agent new', action: () => { navigate('/agents'); close() } },
       { id: 'new-workflow', label: 'New workflow', hint: 'Create', icon: WorkflowIcon, group: 'Actions', keywords: 'create workflow new', action: () => { navigate('/workflows'); close() } },
       { id: 'new-prompt', label: 'New prompt', hint: 'Create', icon: FileTextIcon, group: 'Actions', keywords: 'create prompt new', action: () => { navigate('/prompts'); close() } },
@@ -202,7 +204,7 @@ export default function CommandPalette() {
     ]
 
     return [...navItems, ...wsItems, ...quick]
-  }, [query, wsList, demoWorkspace, navigate, setSelectedWorkspace, isSuperuser])
+  }, [query, wsList, demoWorkspace, navigate, setSelectedWorkspace, isSuperuser, selectedWorkspaceId])
 
   // Group for display
   const groups = useMemo(() => {
