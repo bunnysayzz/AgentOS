@@ -110,12 +110,29 @@ async def get_dashboard_stats(
     ws_id = workspace_id or (workspaces[0]["id"] if workspaces else None)
     ws_stats = await _workspace_stats(db, ws_id, days) if ws_id else None
 
+    # The public demo workspace is not a membership, so workspace_count
+    # (and the workspaces list above) only counts the user's own. The
+    # switcher lists the demo workspace too, so the dashboard card said
+    # "1 Workspaces" while the switcher showed 2. Report the demo
+    # workspace separately: the card adds it to the total, while the
+    # onboarding logic keeps using the membership count (a user who only
+    # has the demo workspace has still not created one of their own).
+    from app.services import demo_service
+
+    demo_ws = await demo_service.get_demo_workspace(db)
+    demo_workspace = (
+        {"id": str(demo_ws["id"]), "name": demo_ws.get("name")}
+        if demo_ws is not None
+        else None
+    )
+
     return {
         "workspaces": [
             {"id": w["id"], "name": w["name"], "role": w.get("role")}
             for w in workspaces
         ],
         "workspace_count": workspace_count,
+        "demo_workspace": demo_workspace,
         "model_count": model_count,
         "call_count": call_count,
         "total_tokens": total_tokens,

@@ -108,6 +108,46 @@ async def get_workspace_for_guest_read(
     return workspace
 
 
+async def get_workspace_for_run(
+    workspace_id: UUID,
+    db: FirestoreDB = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+) -> Workspace:
+    """Get a workspace for starting an agent run: members run in their
+    own workspaces, and any signed-in user may run an agent in the public
+    demo workspace. Nobody is a member of the demo workspace, so the
+    membership check in :func:`get_workspace_or_404` denied exactly the
+    people the demo is for: a signed-in chat with a demo agent answered
+    403 Access denied. Mutations still need a membership - this
+    dependency never authorizes creates, updates or deletes. Guests
+    cannot reach it at all: the runs API needs a Bearer token or API
+    key, and guests use the capped POST /demo/chat instead.
+    """
+    workspace = await workspace_service.get_workspace_by_id(db, workspace_id)
+    if workspace is None:
+        # Local mode: any lookup resolves to the default workspace, same
+        # as get_workspace_or_404 above.
+        if settings.is_local_mode:
+            return await workspace_service.get_or_create_default_workspace(
+                db, current_user
+            )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+
+    if workspace.get("is_demo"):
+        return workspace
+
+    if current_user.is_superuser:
+        return workspace
+
+    membership = await workspace_service.get_workspace_membership(
+        db, current_user.id, workspace_id
+    )
+    if membership is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    return workspace
+
+
 def require_workspace_role(required_role: MembershipRole):
     """Dependency factory: require a minimum role in a workspace."""
     role_hierarchy = {

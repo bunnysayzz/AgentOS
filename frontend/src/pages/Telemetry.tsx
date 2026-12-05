@@ -174,15 +174,15 @@ function TelemetryContent({ wsId }: { wsId: string }) {
         ) : (
           <div className="glass-panel overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[640px]">
+              <table className="w-full">
                 <thead>
                   <tr className="border-b border-white/[0.06] bg-white/[0.02]">
                     <Th>Event</Th>
-                    <Th>Type</Th>
+                    <Th className="hidden md:table-cell">Type</Th>
                     <Th>Severity</Th>
-                    <Th className="text-right">Duration</Th>
+                    <Th className="hidden text-right md:table-cell">Duration</Th>
                     <Th className="text-right">Cost</Th>
-                    <Th className="text-right">Timestamp</Th>
+                    <Th className="hidden text-right lg:table-cell">Timestamp</Th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.04]">
@@ -191,11 +191,11 @@ function TelemetryContent({ wsId }: { wsId: string }) {
                       <Td className="max-w-[280px]">
                         <span className="font-medium text-surface-200 truncate block">{e.event_name}</span>
                       </Td>
-                      <Td><span className="text-surface-400">{e.event_type}</span></Td>
+                      <Td className="hidden md:table-cell"><span className="text-surface-400">{e.event_type}</span></Td>
                       <Td><span className={sevBadge(e.severity)}>{e.severity}</span></Td>
-                      <Td className="text-right text-surface-400 tabular-nums">{e.duration_ms != null ? `${e.duration_ms}ms` : '-'}</Td>
+                      <Td className="hidden text-right text-surface-400 tabular-nums md:table-cell">{e.duration_ms != null ? `${e.duration_ms}ms` : '-'}</Td>
                       <Td className="text-right text-surface-400 tabular-nums">{e.cost_usd != null ? `$${e.cost_usd.toFixed(4)}` : '-'}</Td>
-                      <Td className="text-right text-surface-500 text-xs">
+                      <Td className="hidden text-right text-surface-500 text-xs lg:table-cell">
                         {e.created_at ? (
                           <span title={e.created_at}>{e.created_at.slice(0, 19).replace('T', ' ')}</span>
                         ) : '-'}
@@ -250,12 +250,12 @@ function TelemetryContent({ wsId }: { wsId: string }) {
         ) : (
           <div className="glass-panel overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[560px]">
+              <table className="w-full">
                 <thead>
                   <tr className="border-b border-white/[0.06] bg-white/[0.02]">
                     <Th>Action</Th>
                     <Th>Resource</Th>
-                    <Th>Resource ID</Th>
+                    <Th className="hidden md:table-cell">Resource ID</Th>
                     <Th className="text-right">Timestamp</Th>
                   </tr>
                 </thead>
@@ -264,7 +264,7 @@ function TelemetryContent({ wsId }: { wsId: string }) {
                     <tr key={l.id} className="group hover:bg-white/[0.03] transition-colors duration-100">
                       <Td><span className={actionBadge(l.action)}>{l.action}</span></Td>
                       <Td><span className="text-surface-200">{l.resource_type}</span></Td>
-                      <Td>
+                      <Td className="hidden md:table-cell">
                         {l.resource_id ? (
                           <span className="text-xs text-surface-500 font-mono" title={l.resource_id}>{l.resource_id.slice(0, 12)}…</span>
                         ) : '-'}

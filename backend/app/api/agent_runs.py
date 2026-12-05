@@ -32,8 +32,8 @@ from pydantic import BaseModel, Field
 from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.api.deps import get_current_user
-from app.api.workspaces import get_workspace_for_guest_read, require_workspace_role
-from app.models.workspace import MembershipRole, Workspace
+from app.api.workspaces import get_workspace_for_guest_read, get_workspace_for_run
+from app.models.workspace import Workspace
 from app.services import agent_runtime, agent_service, run_store
 
 logger = logging.getLogger(__name__)
@@ -164,7 +164,7 @@ async def _run_background(
 async def create_run(
     body: RunCreate,
     agent_id: UUID,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(get_workspace_for_run),
     current_user: dict = Depends(get_current_user),
     db: FirestoreDB = Depends(get_db),
 ):
@@ -354,7 +354,7 @@ async def stream_run(
 async def cancel_run(
     run_id: UUID,
     agent_id: UUID,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(get_workspace_for_run),
     db: FirestoreDB = Depends(get_db),
 ):
     """Cancel a run. A pending run is cancelled at once; a running run is
@@ -379,7 +379,7 @@ async def continue_run_endpoint(
     run_id: UUID,
     agent_id: UUID,
     body: ContinueRun | None = None,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(get_workspace_for_run),
     current_user: dict = Depends(get_current_user),
     db: FirestoreDB = Depends(get_db),
 ):

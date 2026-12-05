@@ -90,6 +90,127 @@ async def test_signed_in_user_cannot_mutate_demo_workspace(client: AsyncClient, 
     assert create.status_code == 403, create.text
 
 
+async def test_signed_in_user_can_run_demo_agent(client: AsyncClient, auth_headers: dict, monkeypatch):
+    """Regression for the Dec 5 signed-in UI test: chatting with Brief
+    Writer in the demo workspace answered 403 Access denied. The runs
+    API required a workspace membership, and nobody is a member of the
+    public demo workspace. Signed-in users may run demo agents; only
+    mutations still need a membership."""
+    from datetime import datetime, timezone
+
+    from app.models.mcp import LLMProvider
+    from app.schemas.mcp import ChatCompletionResponse
+    from app.services import agent_runtime
+
+    async def fake_completion(db, request, **kwargs):
+        return ChatCompletionResponse(
+            id="chatcmpl-test",
+            model="deepseek/deepseek-v4-flash",
+            provider=LLMProvider.AGENTROUTER,
+            choices=[{"index": 0, "message": {"role": "assistant", "content": "A tight brief."}, "finish_reason": "stop"}],
+            usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+            cost_usd=0.0001,
+            created=datetime.now(timezone.utc),
+        )
+
+    monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion", fake_completion)
+
+    demo = await _demo_workspace(client)
+    demo_id = demo["id"]
+    agents = await client.get(f"/api/v1/workspaces/{demo_id}/agents", headers=auth_headers)
+    assert agents.status_code == 200, agents.text
+    brief = next(a for a in agents.json() if a["name"] == "Brief Writer")
+
+    resp = await client.post(
+        f"/api/v1/workspaces/{demo_id}/agents/{brief['id']}/runs",
+        json={"input": "hi", "mode": "sync"},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "completed"
+    assert "tight brief" in resp.json()["output"]
+
+
+async def test_signed_in_user_still_cannot_run_in_other_workspace(
+    client: AsyncClient, auth_headers: dict, second_user: dict, monkeypatch
+):
+    """The demo exception is narrow: a signed-in user still gets 403
+    running an agent in someone else's private workspace."""
+    from datetime import datetime, timezone
+
+    from app.models.mcp import LLMProvider
+    from app.schemas.mcp import ChatCompletionResponse
+    from app.services import agent_runtime
+
+    async def fake_completion(db, request, **kwargs):
+        return ChatCompletionResponse(
+            id="chatcmpl-test",
+            model="deepseek/deepseek-v4-flash",
+            provider=LLMProvider.AGENTROUTER,
+            choices=[{"index": 0, "message": {"role": "assistant", "content": "Nope."}, "finish_reason": "stop"}],
+            usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+            cost_usd=0.0001,
+            created=datetime.now(timezone.utc),
+        )
+
+    monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion", fake_completion)
+
+    second_headers = second_user["auth_headers"]
+    other_id = await _own_workspace_id(client, second_headers)
+    agents = await client.get(f"/api/v1/workspaces/{other_id}/agents", headers=second_headers)
+    assert agents.status_code == 200, agents.text
+    assert len(agents.json()) >= 1
+    agent_id = agents.json()[0]["id"]
+
+    resp = await client.post(
+        f"/api/v1/workspaces/{other_id}/agents/{agent_id}/runs",
+        json={"input": "hi", "mode": "sync"},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 403, resp.text
+
+
+async def test_signed_in_user_can_run_demo_agent(client: AsyncClient, auth_headers: dict, monkeypatch):
+    """Regression for the Dec 5 signed-in UI test: chatting with Brief
+    Writer in the demo workspace answered 403 Access denied. The runs
+    API required a workspace membership, and nobody is a member of the
+    public demo workspace. Signed-in users may run demo agents; only
+    mutations still need a membership."""
+    from datetime import datetime, timezone
+
+    from app.models.mcp import LLMProvider
+    from app.schemas.mcp import ChatCompletionResponse
+    from app.services import agent_runtime
+
+    async def fake_completion(db, request, **kwargs):
+        return ChatCompletionResponse(
+            id="chatcmpl-test",
+            model="deepseek/deepseek-v4-flash",
+            provider=LLMProvider.AGENTROUTER,
+            choices=[{"index": 0, "message": {"role": "assistant", "content": "A tight brief."}, "finish_reason": "stop"}],
+            usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+            cost_usd=0.0001,
+            created=datetime.now(timezone.utc),
+        )
+
+    monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion", fake_completion)
+
+    demo = await _demo_workspace(client)
+    demo_id = demo["id"]
+    agents = await client.get(f"/api/v1/workspaces/{demo_id}/agents", headers=auth_headers)
+    assert agents.status_code == 200, agents.text
+    brief = next(a for a in agents.json() if a["name"] == "Brief Writer")
+
+    resp = await client.post(
+        f"/api/v1/workspaces/{demo_id}/agents/{brief['id']}/runs",
+        json={"input": "hi", "mode": "sync"},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "completed"
+    assert "tight brief" in resp.json()["output"]
+
+
 async def test_demo_tool_count_skips_invalid_row(
     client: AsyncClient, auth_headers: dict, db_session: FirestoreDB
 ):
