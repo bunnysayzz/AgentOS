@@ -1,14 +1,16 @@
-import { useState, useMemo } from 'react'
+import { useMemo } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
 import {
   ActivityIcon, ArrowRightIcon, CheckCircleIcon, ClockIcon,
   CopyIcon, CpuIcon, DatabaseIcon, DollarSignIcon, GlobeIcon,
-  MessageSquareIcon, PhoneIcon, RefreshCwIcon,
+  MessageSquareIcon, PhoneIcon, RefreshCwIcon, ServerIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
 import ChatInterface from '@/components/ChatInterface'
 import CustomMcpServers from '@/components/mcp/CustomMcpServers'
+import McpServerSection from '@/components/mcp/McpServerSection'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
@@ -24,9 +26,10 @@ interface MarketplaceServer {
   args: string[]; env_vars: string[]; homepage: string; category: string
 }
 
-type TabId = 'chat' | 'models' | 'calls' | 'costs' | 'servers'
+type TabId = 'server' | 'chat' | 'models' | 'calls' | 'costs' | 'servers'
 
 const TABS: TabItem<TabId>[] = [
+  { id: 'server', label: 'MCP Server', icon: ServerIcon },
   { id: 'chat', label: 'Chat', icon: MessageSquareIcon },
   { id: 'models', label: 'Models', icon: CpuIcon },
   { id: 'calls', label: 'Calls', icon: PhoneIcon },
@@ -129,7 +132,14 @@ function StatusBadge({ status }: { status: string }) {
 
 export default function MCPGateway() {
   const qc = useQueryClient()
-  const [tab, setTab] = useState<TabId>('chat')
+  // Tab lives in the URL, like Settings: /mcp?tab=server deep-links to
+  // the server section, and the sidebar points there. Anything else
+  // falls back to Chat, the old default.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const requested = searchParams.get('tab')
+  const tab: TabId = TABS.some((t) => t.id === requested)
+    ? (requested as TabId)
+    : 'chat'
   const wsId = useWorkspaceId()
 
   const marketplaceQuery = useQuery({
@@ -196,13 +206,16 @@ export default function MCPGateway() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="MCP Gateway"
-        subtitle="LLM model routing, pricing, and cost tracking"
+        title="MCP"
+        subtitle="Connect external AI clients, route models, and track costs"
         icon={<CpuIcon size={19} className="text-primary-400" />}
       />
 
       {/* Tabs - shared animated pill treatment */}
-      <TabBar tabs={TABS} active={tab} onChange={setTab} />
+      <TabBar tabs={TABS} active={tab} onChange={(t) => setSearchParams({ tab: t })} ariaLabel="MCP sections" />
+
+      {/* ── MCP SERVER ── */}
+      {tab === 'server' && <McpServerSection />}
 
       {/* ── CHAT ── */}
       {tab === 'chat' && (
@@ -297,7 +310,7 @@ export default function MCPGateway() {
               title="No calls yet"
               description="Start a chat or run an agent to see LLM calls tracked here."
               action={
-                <button onClick={() => setTab('chat')} className="btn-primary flex items-center gap-2 mx-auto">
+                <button onClick={() => setSearchParams({ tab: 'chat' })} className="btn-primary flex items-center gap-2 mx-auto">
                   <MessageSquareIcon size={15} />
                   Open Chat
                 </button>
@@ -346,7 +359,7 @@ export default function MCPGateway() {
               title="No cost data yet"
               description="Cost data appears after you make LLM calls through the chat."
               action={
-                <button onClick={() => setTab('chat')} className="btn-primary flex items-center gap-2 mx-auto">
+                <button onClick={() => setSearchParams({ tab: 'chat' })} className="btn-primary flex items-center gap-2 mx-auto">
                   <MessageSquareIcon size={15} />
                   Start Chatting
                 </button>

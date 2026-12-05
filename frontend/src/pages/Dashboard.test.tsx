@@ -78,7 +78,7 @@ describe('Dashboard - guest mode', () => {
 
     // Feature discovery remains
     expect(screen.getByText('Explore the platform')).toBeInTheDocument()
-    expect(screen.getByText('MCP Gateway')).toBeInTheDocument()
+    expect(screen.getByText('MCP', { exact: true })).toBeInTheDocument()
   })
 
   it('links the domain cards to the right pages', async () => {
@@ -86,7 +86,7 @@ describe('Dashboard - guest mode', () => {
     const heading = await screen.findByRole('heading', { level: 1 })
     expect(heading.textContent).toMatch(/Try the demo workspace/i)
 
-    expect(screen.getByRole('link', { name: /mcp gateway/i })).toHaveAttribute('href', '/mcp')
+    expect(screen.getByRole('link', { name: /mcp server, model routing/i })).toHaveAttribute('href', '/mcp?tab=server')
     expect(screen.getByRole('link', { name: /prompt registry/i })).toHaveAttribute('href', '/prompts')
     expect(screen.getByRole('link', { name: /artifact store/i })).toHaveAttribute('href', '/artifacts')
   })
