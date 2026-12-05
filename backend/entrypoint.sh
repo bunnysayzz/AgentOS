@@ -31,4 +31,12 @@ fi
 # the web process command is passed as arguments to the image
 # ENTRYPOINT, so "$@" would be "./entrypoint.sh" and uvicorn dies
 # with "Got unexpected extra argument". The command is fixed here.
-exec uvicorn app.main:app --host "$HOST" --port "${PORT:-8000}"
+#
+# Subpath hosting: ROOT_PATH (e.g. /agentos) is passed to uvicorn as
+# --root-path. FastAPI reads root_path from the server; hardcoding it
+# in FastAPI() is deprecated as of FastAPI 0.146. See docs/DEPLOYMENT.md.
+ROOT_PATH_ARGS=()
+if [ -n "${ROOT_PATH:-}" ]; then
+  ROOT_PATH_ARGS=(--root-path "$ROOT_PATH")
+fi
+exec uvicorn app.main:app --host "$HOST" --port "${PORT:-8000}" "${ROOT_PATH_ARGS[@]}"

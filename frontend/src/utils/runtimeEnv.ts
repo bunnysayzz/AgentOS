@@ -20,6 +20,18 @@ export function getRuntimeEnv(key: string): string | undefined {
   return buildtime || undefined
 }
 
+/**
+ * API base URL, resolved the same way as every other runtime value:
+ * /config.js first (so a split-origin deploy can change the API URL
+ * without rebuilding the frontend), then the build-time value, then
+ * the same-origin default. The old code threw when VITE_API_URL was
+ * empty at build time, which made the runtime value unusable: the
+ * bundle never got far enough to read /config.js.
+ */
+export function getApiBaseUrl(): string {
+  return getRuntimeEnv('VITE_API_URL') || '/api/v1'
+}
+
 export interface FirebaseWebConfig {
   apiKey: string
   authDomain: string

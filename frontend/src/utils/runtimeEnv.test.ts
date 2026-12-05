@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { getFirebaseWebConfig, getRuntimeEnv } from '@/utils/runtimeEnv'
+import { getApiBaseUrl, getFirebaseWebConfig, getRuntimeEnv } from '@/utils/runtimeEnv'
 
 function setRuntimeEnv(values: Record<string, string>) {
   ;(window as unknown as { __AGENTOS_ENV__?: Record<string, string> }).__AGENTOS_ENV__ = values
@@ -26,6 +26,27 @@ describe('getRuntimeEnv', () => {
 
   it('returns undefined when neither source has a value', () => {
     expect(getRuntimeEnv('VITE_FIREBASE_API_KEY')).toBeUndefined()
+  })
+})
+
+describe('getApiBaseUrl', () => {
+  it('prefers the runtime /config.js value over the build-time value', () => {
+    vi.stubEnv('VITE_API_URL', 'http://localhost:8000/api/v1')
+    setRuntimeEnv({ VITE_API_URL: 'https://api.example.com/api/v1' })
+
+    expect(getApiBaseUrl()).toBe('https://api.example.com/api/v1')
+  })
+
+  it('falls back to the build-time value when no runtime config is present', () => {
+    vi.stubEnv('VITE_API_URL', 'http://localhost:8000/api/v1')
+
+    expect(getApiBaseUrl()).toBe('http://localhost:8000/api/v1')
+  })
+
+  it('defaults to the same-origin /api/v1 when nothing is configured', () => {
+    vi.stubEnv('VITE_API_URL', '')
+
+    expect(getApiBaseUrl()).toBe('/api/v1')
   })
 })
 

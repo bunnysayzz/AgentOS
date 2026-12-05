@@ -323,9 +323,13 @@ PROVIDER_METADATA: dict[str, dict] = {
         "icon": "agentrouter",
         "tagline": "DeepSeek V4 Flash & Pro - fast reasoning via proxy",
         "default_model": "deepseek/deepseek-v4-flash",
-        # The old deepseek-console Heroku app was deleted ("No such app");
-        # the live proxy is agentrouter-5c61ba90b667.herokuapp.com.
-        "base_url": "https://agentrouter-5c61ba90b667.herokuapp.com/v1",
+        # No default base URL: the proxy is the operator's own
+        # infrastructure, set with AGENTROUTER_BASE_URL. The old default
+        # pointed every self-hoster at the owner's personal Heroku
+        # proxy, and the one before it (deepseek-console) is already
+        # dead. A missing base URL falls through to the stored provider
+        # config; without one the provider is simply not usable.
+        "base_url": "",
         "free_tier": "Self-hosted proxy",
         "fallback_priority": 4,
     },
