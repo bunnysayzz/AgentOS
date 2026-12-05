@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { fetchDeploymentSettings, saveDeploymentSettings, exportSettings, type DeploymentSetting } from '@/services/demo'
+import { fetchStorageSettings, saveStorageSettings, testStorageConnection } from '@/services/storage'
 import { useAuthStore } from '@/stores/authStore'
 import { SettingsIcon, DownloadIcon, CheckIcon } from '@/components/Icons'
 import { toast } from '@/components/Toast'
@@ -61,6 +62,141 @@ const SOURCE_BADGE: Record<string, string> = {
   saved: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30',
   default: 'bg-surface-700/40 text-surface-400 border-surface-600/30',
   'local-mode': 'bg-amber-500/10 text-amber-400 border-amber-500/30',
+}
+
+/** Object storage: local disk (default) or any S3-compatible bucket
+ * (AWS S3, MinIO, Cloudflare R2, Backblaze B2, Wasabi, DigitalOcean
+ * Spaces). Env- or file-locked fields are read-only. The secret key is
+ * never returned by the API, so the field only ever sets a new one.
+ * Switching backends never moves existing files: new artifact files go
+ * to the new backend, old ones stay where they are (see
+ * scripts/migrate_storage.py to copy them). */
+function ObjectStorageSection() {
+  const qc = useQueryClient()
+  const [draft, setDraft] = useState<Record<string, string>>({})
+  const [testResult, setTestResult] = useState<{ ok: boolean; backend: string; detail: string } | null>(null)
+
+  const { data, isLoading } = useQuery({
+    queryKey: ['storage-settings'],
+    queryFn: fetchStorageSettings,
+    retry: false,
+  })
+
+  useEffect(() => {
+    if (data) {
+      setDraft({
+        provider: data.provider,
+        endpoint_url: data.endpoint_url,
+        bucket: data.bucket,
+        region: data.region,
+        access_key_id: data.access_key_id,
+        addressing_style: data.addressing_style,
+        key_prefix: data.key_prefix,
+        secret: '',
+      })
+      setTestResult(null)
+    }
+  }, [data])
+
+  const save = useMutation({
+    mutationFn: (updates: Record<string, string>) => saveStorageSettings(updates),
+    onSuccess: (saved) => {
+      qc.invalidateQueries({ queryKey: ['storage-settings'] })
+      setDraft((d) => ({ ...d, secret: '' }))
+      toast.success('Storage settings saved', `Object storage is now ${saved.provider}. New artifact files go there; existing files stay where they are.`)
+    },
+    onError: (err) => {
+      toast.error('Save failed', apiErrorDetail(err) || 'Could not save storage settings.')
+    },
+  })
+
+  const test = useMutation({
+    mutationFn: () => testStorageConnection(),
+    onSuccess: (result) => setTestResult(result),
+    onError: (err) => setTestResult({ ok: false, backend: '', detail: apiErrorDetail(err) || 'Connection test failed.' }),
+  })
+
+  if (isLoading || !data) return null
+
+  const locked = (key: string) => Boolean(data.locked[key])
+  const set = (key: string, value: string) => setDraft((d) => ({ ...d, [key]: value }))
+  const changed: Record<string, string> = {}
+  for (const [key, value] of Object.entries(draft)) {
+    const current = key === 'secret' ? '' : String((data as unknown as Record<string, unknown>)[key] ?? '')
+    if (value !== current) changed[key] = value
+  }
+  const dirty = Object.keys(changed).length > 0
+
+  const field = (key: string, label: string, desc: string, opts?: { type?: string; placeholder?: string; options?: string[] }) => (
+    <div className="flex items-center justify-between gap-4 py-4 border-b border-surface-700/20 last:border-0">
+      <div className="min-w-0">
+        <p className="text-sm font-medium flex items-center gap-2 flex-wrap">
+          {label}
+          <span className={`text-[10px] px-2 py-0.5 rounded-full border ${SOURCE_BADGE[data.sources[key] ?? 'default']}`}>
+            {data.sources[key] ?? 'default'}
+          </span>
+          {locked(key) && <span className="text-[10px] px-2 py-0.5 rounded-full border bg-red-500/10 text-red-400 border-red-500/30">env/file locked</span>}
+        </p>
+        <p className="text-xs text-surface-500 mt-0.5">{desc}</p>
+      </div>
+      {opts?.options ? (
+        <select value={draft[key] ?? ''} disabled={locked(key)} onChange={(e) => set(key, e.target.value)} className="input-field w-48 disabled:opacity-40">
+          {opts.options.map((o) => <option key={o} value={o}>{o}</option>)}
+        </select>
+      ) : (
+        <input
+          type={opts?.type ?? 'text'}
+          value={draft[key] ?? ''}
+          disabled={locked(key)}
+          placeholder={opts?.placeholder}
+          onChange={(e) => set(key, e.target.value)}
+          className="input-field w-64 disabled:opacity-40"
+        />
+      )}
+    </div>
+  )
+
+  return (
+    <section className="glass-panel px-6 py-2">
+      <h2 className="font-medium pt-4">Object storage</h2>
+      <p className="text-xs text-surface-500">
+        Where artifact files live. Local disk by default; pick S3 for any S3-compatible bucket
+        (AWS S3, MinIO, Cloudflare R2, Backblaze B2, Wasabi, DigitalOcean Spaces).
+        {data.secret_configured && <> Secret key is set ({data.secret_source}).</>}
+      </p>
+      {field('provider', 'Storage provider', 'local keeps files on disk; s3 uses the bucket below.', { options: ['local', 's3'] })}
+      {draft.provider === 's3' && (
+        <>
+          {field('endpoint_url', 'S3 endpoint URL', 'Only for S3-compatible services, e.g. https://minio.example.com or https://<id>.r2.cloudflarestorage.com. Leave empty for AWS S3.', { placeholder: 'https://...' })}
+          {field('bucket', 'Bucket name', 'Must already exist. AgentOS never auto-creates buckets.', { placeholder: 'agentos-files' })}
+          {field('region', 'Region', 'us-east-1 is fine for MinIO/R2, which mostly ignore it.')}
+          {field('access_key_id', 'Access key ID', 'S3 access key for the bucket.')}
+          {field('secret', 'Secret access key', 'Stored encrypted, never shown again. Leave empty to keep the saved one.', { type: 'password', placeholder: data.secret_configured ? 'Saved - enter a new one to replace it' : 'S3 secret access key' })}
+          {field('addressing_style', 'Addressing style', 'path for MinIO-style endpoints, virtual for AWS.', { options: ['auto', 'path', 'virtual'] })}
+          {field('key_prefix', 'Key prefix', 'Folder inside the bucket for artifact files.')}
+        </>
+      )}
+      <div className="flex items-center gap-3 py-4">
+        <button onClick={() => save.mutate(changed)} disabled={!dirty || save.isPending} className="btn-primary flex items-center gap-2 disabled:opacity-50">
+          {save.isPending ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <CheckIcon size={15} />}
+          Save storage settings
+        </button>
+        <button onClick={() => test.mutate()} disabled={test.isPending} className="btn-secondary disabled:opacity-50">
+          {test.isPending ? 'Testing...' : 'Test connection'}
+        </button>
+        {testResult && (
+          <span className={`text-xs ${testResult.ok ? 'text-emerald-400' : 'text-red-400'}`}>
+            {testResult.ok ? 'OK' : 'Failed'}: {testResult.detail}
+          </span>
+        )}
+      </div>
+      <p className="text-xs text-surface-500 pb-4">
+        Switching backends never moves existing files. New artifact files go to the new backend;
+        old ones keep working from where they are. To copy local files into a bucket, run
+        <span className="font-mono"> scripts/migrate_storage.py</span>.
+      </p>
+    </section>
+  )
 }
 
 export default function AdminSettings() {
@@ -211,6 +347,8 @@ export default function AdminSettings() {
           </section>
         )
       })}
+
+      <ObjectStorageSection />
 
       {/* SSO / 2FA are not implemented in this build. This is a plain
           notice, not a control: there is nothing to toggle yet. */}
