@@ -5,8 +5,8 @@ import { apiErrorDetail } from '@/types/api'
 import { toast } from '@/components/Toast'
 import { confirm } from '@/components/ConfirmDialog'
 import { SkeletonTable } from '@/components/Skeleton'
-import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
+import ApiKeyGuide from '@/components/ApiKeyGuide'
 import { KeyIcon, PlusIcon, CopyIcon, EyeIcon, EyeOffIcon, Trash2Icon, CheckCircleIcon } from '@/components/Icons'
 import { cn } from '@/utils/cn'
 
@@ -25,7 +25,7 @@ interface ApiKeyCreated extends ApiKey {
   full_key: string
 }
 
-export default function ApiKeys() {
+export default function ApiKeysTab() {
   const qc = useQueryClient()
   const [showCreate, setShowCreate] = useState(false)
   const [keyName, setKeyName] = useState('')
@@ -82,20 +82,17 @@ export default function ApiKeys() {
   const keyList: ApiKey[] = Array.isArray(keys) ? keys : []
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6">
-      <PageHeader
-        title="API Keys"
-        subtitle="Manage API keys for programmatic access"
-        actions={
-          <button
-            onClick={() => { setShowCreate(true); setCreatedKey(null) }}
-            className="btn-primary flex items-center gap-2"
-          >
-            <PlusIcon size={16} />
-            Create Key
-          </button>
-        }
-      />
+    <div className="space-y-6">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-sm text-surface-400">Manage API keys for programmatic access.</p>
+        <button
+          onClick={() => { setShowCreate(true); setCreatedKey(null) }}
+          className="btn-primary flex items-center gap-2 flex-shrink-0"
+        >
+          <PlusIcon size={16} />
+          Create Key
+        </button>
+      </div>
 
       {/* Create Form */}
       {showCreate && !createdKey && (
@@ -167,6 +164,9 @@ export default function ApiKeys() {
           </p>
         </div>
       )}
+
+      {/* Connect an AI agent - copy-paste setup guide */}
+      <ApiKeyGuide createdKey={createdKey?.full_key ?? null} />
 
       {/* Keys List */}
       <div className="glass-panel overflow-hidden">

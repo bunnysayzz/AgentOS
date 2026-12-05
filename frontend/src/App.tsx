@@ -80,8 +80,6 @@ const MCPGateway = lazy(() => import('@/pages/MCPGateway'))
 const Telemetry = lazy(() => import('@/pages/Telemetry'))
 const ExecutionGraphs = lazy(() => import('@/pages/ExecutionGraphs'))
 const Providers = lazy(() => import('@/pages/Providers'))
-const Profile = lazy(() => import('@/pages/Profile'))
-const ApiKeys = lazy(() => import('@/pages/ApiKeys'))
 const Terms = lazy(() => import('@/pages/Terms'))
 const Privacy = lazy(() => import('@/pages/Privacy'))
 const Gallery = lazy(() => import('@/pages/Gallery'))
@@ -91,10 +89,10 @@ const Evaluations = lazy(() => import('@/pages/Evaluations'))
 const ABTesting = lazy(() => import('@/pages/ABTesting'))
 const IaC = lazy(() => import('@/pages/IaC'))
 const Setup = lazy(() => import('@/pages/Setup'))
-const AdminSettings = lazy(() => import('@/pages/AdminSettings'))
 const InviteAccept = lazy(() => import('@/pages/InviteAccept'))
 const Invites = lazy(() => import('@/pages/Invites'))
 const Teams = lazy(() => import('@/pages/Teams'))
+const Settings = lazy(() => import('@/pages/Settings'))
 
 // Preload all route chunks eagerly so navigation is instant
 // (lazy() deduplicates, so calling import() multiple times is safe)
@@ -110,7 +108,6 @@ const PRELOAD = [
   import('@/pages/Prompts'),
   import('@/pages/MCPGateway'),
   import('@/pages/Providers'),
-  import('@/pages/ApiKeys'),
   import('@/pages/Memory'),
   import('@/pages/Secrets'),
   import('@/pages/Artifacts'),
@@ -121,7 +118,7 @@ const PRELOAD = [
   import('@/pages/Evaluations'),
   import('@/pages/ABTesting'),
   import('@/pages/IaC'),
-  import('@/pages/Profile'),
+  import('@/pages/Settings'),
   import('@/pages/Gallery'),
   import('@/pages/InviteAccept'),
   import('@/pages/Invites'),
@@ -135,12 +132,11 @@ Promise.all(PRELOAD).catch(() => {})
 // user with no token, so these render under ProtectedRoute only, with no
 // RequireAuth gate. Single list, rendered gated or ungated below.
 const ACCOUNT_ROUTES: { path: string; element: ReactNode }[] = [
-  { path: '/profile', element: <Profile /> },
-  // /settings has no page of its own: the sidebar Settings entry goes to
-  // /profile, and typing /settings used to hit the 404 page. Redirect
-  // instead of adding a second settings surface.
-  { path: '/settings', element: <Navigate to="/profile" replace /> },
-  { path: '/api-keys', element: <ApiKeys /> },
+  // One Settings surface with tabs (profile, security, api-keys,
+  // admin). The old URLs stay as aliases that land on the right tab.
+  { path: '/settings', element: <Settings /> },
+  { path: '/profile', element: <Navigate to="/settings?tab=profile" replace /> },
+  { path: '/api-keys', element: <Navigate to="/settings?tab=api-keys" replace /> },
   { path: '/secrets', element: <Secrets /> },
   { path: '/workspaces/:workspaceId/secrets', element: <Secrets /> },
   { path: '/providers', element: <Providers /> },
@@ -152,7 +148,7 @@ const ACCOUNT_ROUTES: { path: string; element: ReactNode }[] = [
   { path: '/workspaces/:workspaceId/ab-testing', element: <ABTesting /> },
   { path: '/iac', element: <IaC /> },
   { path: '/workspaces/:workspaceId/iac', element: <IaC /> },
-  { path: '/admin/settings', element: <AdminSettings /> },
+  { path: '/admin/settings', element: <Navigate to="/settings?tab=admin" replace /> },
 ]
 
 // Fail-closed first-run gate (client side of the server 409): in

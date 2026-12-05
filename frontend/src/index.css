@@ -183,6 +183,16 @@
   ::-webkit-scrollbar-thumb:hover {
     @apply bg-surface-500;
   }
+
+  /* Tab strips scroll without a visible scrollbar: the active tab is
+     always scrolled into view, so the bar never needs a thumb. */
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 @layer components {

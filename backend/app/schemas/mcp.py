@@ -46,6 +46,13 @@ class ChatCompletionResponse(BaseModel):
     ab_variant_id: str | None = None
 
 
+# ─── MCP server tools (live, from the server object) ──────────
+
+class MCPToolInfo(BaseModel):
+    name: str
+    description: str = ""
+
+
 # ─── Models ─────────────────────────────────────────
 
 class ModelInfo(BaseModel):

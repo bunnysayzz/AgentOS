@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import AdminSettings from './AdminSettings'
+import AdminTab from './AdminTab'
 import { useAuthStore } from '@/stores/authStore'
 
 vi.mock('@/services/demo', () => ({
@@ -47,7 +47,7 @@ function renderSettings() {
   return render(
     <MemoryRouter>
       <QueryClientProvider client={queryClient}>
-        <AdminSettings />
+        <AdminTab />
       </QueryClientProvider>
     </MemoryRouter>,
   )
