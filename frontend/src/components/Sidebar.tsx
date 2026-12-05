@@ -1,7 +1,7 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useEffect } from 'react'
 import { cn } from '@/utils/cn'
-import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, FileTextIcon, GitBranchIcon, GlobeIcon, KeyIcon, LogInIcon, LogoIcon, LogOutIcon, ServerIcon, SettingsIcon, TrendingUpIcon, UserIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
+import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, FileTextIcon, GitBranchIcon, GlobeIcon, KeyIcon, LogInIcon, LogoIcon, LogOutIcon, PlusIcon, ServerIcon, SettingsIcon, TrendingUpIcon, UserIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
 import type { IconProps } from '@/components/Icons'
 import { useAuthStore } from '@/stores/authStore'
 import { useUIStore } from '@/stores/uiStore'
@@ -22,7 +22,6 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     label: 'Overview',
     items: [
       { label: 'Dashboard', path: '/dashboard', icon: DashboardIcon },
-      { label: 'Workspaces', path: '/workspaces', icon: UsersIcon },
       { label: 'Invites', path: '/invites', icon: UserPlusIcon },
       { label: 'Gallery', path: '/gallery', icon: GlobeIcon },
     ],
@@ -71,6 +70,7 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
 // Workspace switcher embedded in the sidebar (collapsed → chevron only)
 function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
   const [open, setOpen] = useState(false)
+  const navigate = useNavigate()
   const { selectedWorkspaceId, selectedWorkspaceName, setSelectedWorkspace } = useWorkspaceStore()
   const { data: workspaces } = useQuery({
     queryKey: ['workspaces'],
@@ -98,14 +98,23 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
 
   if (list.length === 0) return null
 
+  // Switching workspace always lands on that workspace's dashboard,
+  // even from another page - never leave the old page behind with the
+  // workspace silently changed underneath it.
+  const handleSelect = (ws: { id: string; name: string }) => {
+    setSelectedWorkspace(ws.id, ws.name)
+    setOpen(false)
+    navigate('/')
+  }
+
   return (
-    <div className="relative px-2">
+    <div className={cn('relative px-2', !collapsed && 'flex items-center gap-1')}>
       <button
         onClick={() => setOpen(!open)}
         className={cn(
-          'w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm transition-all duration-200',
+          'flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm transition-all duration-200',
           'bg-surface-900/60 border border-surface-700/30 hover:border-surface-600/60 text-surface-200',
-          collapsed && 'justify-center px-1',
+          collapsed ? 'w-full justify-center px-1' : 'flex-1 min-w-0',
         )}
         title={selectedWorkspaceName || 'Select workspace'}
       >
@@ -125,6 +134,21 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
         )}
       </button>
 
+      {/* Workspace settings: opens the current workspace's management
+          page. Hidden when collapsed (no room) - the top-bar selector
+          carries the same gear. The demo workspace stays read-only
+          there; its management actions already 403. */}
+      {!collapsed && selectedWorkspaceId && (
+        <button
+          onClick={() => navigate(`/workspaces/${selectedWorkspaceId}`)}
+          className="w-9 h-9 flex-shrink-0 flex items-center justify-center rounded-xl bg-surface-900/60 border border-surface-700/30 hover:border-surface-600/60 text-surface-400 hover:text-surface-200 transition-all duration-200"
+          title="Workspace settings"
+          aria-label="Workspace settings"
+        >
+          <SettingsIcon size={16} />
+        </button>
+      )}
+
       {open && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
@@ -132,10 +156,7 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
             {list.map((ws) => (
               <button
                 key={ws.id}
-                onClick={() => {
-                  setSelectedWorkspace(ws.id, ws.name)
-                  setOpen(false)
-                }}
+                onClick={() => handleSelect(ws)}
                 className={cn(
                   'w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-all duration-150',
                   selectedWorkspaceId === ws.id
@@ -148,6 +169,29 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
                 {selectedWorkspaceId === ws.id && <CheckIcon size={13} className="flex-shrink-0" />}
               </button>
             ))}
+            <div className="border-t border-surface-700/50 mt-1 pt-1">
+              <button
+                onClick={() => {
+                  setOpen(false)
+                  // ?new=1 opens the same CreateModal the /workspaces
+                  // page uses, instead of landing on the list first.
+                  navigate('/workspaces?new=1')
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-surface-300 hover:bg-surface-800 transition-all duration-150"
+              >
+                <PlusIcon size={14} className="flex-shrink-0" />
+                <span className="flex-1 text-left">New workspace</span>
+              </button>
+              <button
+                onClick={() => {
+                  setOpen(false)
+                  navigate('/workspaces')
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-surface-300 hover:bg-surface-800 transition-all duration-150"
+              >
+                <span className="flex-1 text-left">View all workspaces</span>
+              </button>
+            </div>
           </div>
         </>
       )}
@@ -178,11 +222,6 @@ export default function Sidebar() {
   // the global route (/agents) and the workspace-scoped twin
   // (/workspaces/:id/agents) that Workspace detail cards link to.
   const isNavItemActive = (itemPath: string, pathname: string) => {
-    if (itemPath === '/workspaces') {
-      // Detail page (no trailing resource segment) counts as Workspaces;
-      // scoped resource pages below it belong to their own nav item instead.
-      return pathname === '/workspaces' || /^\/workspaces\/[^/]+$/.test(pathname)
-    }
     if (pathname === itemPath) return true
     const scoped = pathname.match(/^\/workspaces\/[^/]+(?:\/(.+))?$/)
     return scoped ? itemPath === `/${scoped[1] || ''}` : false

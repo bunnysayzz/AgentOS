@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { CheckIcon, ChevronDownIcon } from '@/components/Icons'
+import { useNavigate } from 'react-router-dom'
+import { CheckIcon, ChevronDownIcon, PlusIcon, SettingsIcon } from '@/components/Icons'
 import { useEffect, useState } from 'react'
 import api from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
@@ -8,6 +9,7 @@ import { cn } from '@/utils/cn'
 
 export default function WorkspaceSelector() {
   const [open, setOpen] = useState(false)
+  const navigate = useNavigate()
   const { selectedWorkspaceId, selectedWorkspaceName, setSelectedWorkspace } = useWorkspaceStore()
 
   const { data: workspaces } = useQuery({
@@ -37,8 +39,17 @@ export default function WorkspaceSelector() {
 
   if (list.length === 0) return null
 
+  // Switching workspace always lands on that workspace's dashboard,
+  // even from another page - never leave the old page behind with the
+  // workspace silently changed underneath it.
+  const handleSelect = (ws: { id: string; name: string }) => {
+    setSelectedWorkspace(ws.id, ws.name)
+    setOpen(false)
+    navigate('/')
+  }
+
   return (
-    <div className="relative">
+    <div className="relative flex items-center gap-1.5">
       <button
         onClick={() => setOpen(!open)}
         className="flex items-center gap-2 px-3 py-2 rounded-xl bg-surface-800 border border-surface-700/50 hover:border-surface-600 text-sm text-surface-200 transition-all duration-200"
@@ -49,6 +60,21 @@ export default function WorkspaceSelector() {
         <ChevronDownIcon size={14} className="text-surface-500 flex-shrink-0" />
       </button>
 
+      {/* Workspace settings: opens the current workspace's management
+          page (rename, members, delete). Only when a workspace is
+          selected. The demo workspace stays read-only there - its
+          management actions already 403, nothing here makes it editable. */}
+      {selectedWorkspaceId && (
+        <button
+          onClick={() => navigate(`/workspaces/${selectedWorkspaceId}`)}
+          className="w-9 h-9 flex-shrink-0 flex items-center justify-center rounded-xl bg-surface-800 border border-surface-700/50 hover:border-surface-600 text-surface-400 hover:text-surface-200 transition-all duration-200"
+          title="Workspace settings"
+          aria-label="Workspace settings"
+        >
+          <SettingsIcon size={15} />
+        </button>
+      )}
+
       {open && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
@@ -56,10 +82,7 @@ export default function WorkspaceSelector() {
             {list.map((ws) => (
               <button
                 key={ws.id}
-                onClick={() => {
-                  setSelectedWorkspace(ws.id, ws.name)
-                  setOpen(false)
-                }}
+                onClick={() => handleSelect(ws)}
                 className={cn(
                   'w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-all duration-150',
                   selectedWorkspaceId === ws.id
@@ -72,6 +95,29 @@ export default function WorkspaceSelector() {
                 {selectedWorkspaceId === ws.id && <CheckIcon size={14} className="flex-shrink-0" />}
               </button>
             ))}
+            <div className="border-t border-surface-700/50 mt-1 pt-1">
+              <button
+                onClick={() => {
+                  setOpen(false)
+                  // ?new=1 opens the same CreateModal the /workspaces
+                  // page uses, instead of landing on the list first.
+                  navigate('/workspaces?new=1')
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-surface-300 hover:bg-surface-800 transition-all duration-150"
+              >
+                <PlusIcon size={14} className="flex-shrink-0" />
+                <span className="flex-1 text-left">New workspace</span>
+              </button>
+              <button
+                onClick={() => {
+                  setOpen(false)
+                  navigate('/workspaces')
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-surface-300 hover:bg-surface-800 transition-all duration-150"
+              >
+                <span className="flex-1 text-left">View all workspaces</span>
+              </button>
+            </div>
           </div>
         </>
       )}
