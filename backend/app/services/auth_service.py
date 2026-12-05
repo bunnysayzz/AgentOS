@@ -187,11 +187,11 @@ def get_or_create_user_from_firebase(db: FirestoreDB, fb: dict) -> dict:
         return normalize_user(user)
 
     # New account: registration must be open on this deployment. The
-    # default is open (current behaviour); the operator closes it from
-    # first-run setup or the Admin UI. Checked only on creation, so
-    # closing registration never locks out an existing user. The email
-    # nominated as admin by first-run setup is always allowed in: closing
-    # registration must never lock out the admin themselves.
+    # default is closed; the operator opens it from first-run setup or
+    # the Admin UI. Checked only on creation, so closing registration
+    # never locks out an existing user. The email nominated as admin by
+    # first-run setup is always allowed in: closing registration must
+    # never lock out the admin themselves.
     admin_email = deployment.get_admin_email(db)
     if not deployment.is_registration_open(db) and email.lower() != (admin_email or "").lower():
         raise RegistrationClosedError(

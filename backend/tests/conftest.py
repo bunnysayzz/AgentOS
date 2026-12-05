@@ -148,6 +148,21 @@ def fake_firebase_token_auth(monkeypatch, firestore_client):
     monkeypatch.setattr(auth_module, "verify_firebase_token", fake_verify_firebase_token)
     monkeypatch.setattr(firebase_core, "verify_firebase_token", fake_verify_firebase_token)
 
+    # Tests run as an instance where the operator opened signup (the old
+    # default): most tests create users by first sign-in, which needs
+    # registration open. Fresh-install defaults are asserted directly in
+    # test_deployment_config, where tests replace the settings doc, and
+    # tests for the closed posture store registration_open False
+    # themselves. Seeding here never leaks into those: a stored value is
+    # per-test fake Firestore, wiped with the next test.
+    from app.core import deployment as deployment_module
+
+    FirestoreDB(client=firestore_client).set(
+        deployment_module.DEPLOYMENT_SETTINGS,
+        deployment_module.DEPLOYMENT_DOC_ID,
+        {"registration_open": True},
+    )
+
     def _override_get_db():
         yield FirestoreDB(client=firestore_client)
 
