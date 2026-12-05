@@ -333,7 +333,13 @@ def _build_tool_url(tool: dict, params: dict) -> str:
 
 
 def _build_tool_headers(tool: dict) -> dict:
-    """Resolve auth headers from the tool's auth config."""
+    """Resolve auth headers from the tool's auth config.
+
+    Extra static headers from ``parameters.headers`` are merged on top:
+    a tool author can send an ``X-Tenant`` or ``Accept`` header without
+    touching auth. Values may be ``{{secrets.NAME}}`` refs; they are
+    resolved by :func:`_resolve_tool_secret_refs` before this runs.
+    """
     auth_type = (tool.get("auth_type") or "none").lower()
     auth_config = tool.get("auth_config") or {}
     headers = {"Content-Type": "application/json"}
@@ -347,6 +353,9 @@ def _build_tool_headers(tool: dict) -> dict:
                 headers[header_name] = f"{scheme} {token}"
             else:
                 headers[header_name] = token
+    for key, value in ((tool.get("parameters") or {}).get("headers") or {}).items():
+        if key and value is not None:
+            headers[str(key)] = str(value)
     return headers
 
 
@@ -414,6 +423,7 @@ async def run_tool(
     execution_id: str | None = None,
     user_id: str | None = None,
     run_id: str | None = None,
+    workspace_id: str | None = None,
     max_retries: int | None = None,
 ) -> tuple[dict, int]:
     """Execute one tool call with per-tool retry and a circuit breaker.
@@ -425,6 +435,12 @@ async def run_tool(
     policy and the breaker around it. ``user_id``/``run_id`` are only
     for the tool-call audit trail. A tool whose breaker is open fails
     fast with 0 attempts and no outbound call.
+
+    ``workspace_id`` is the workspace the call runs in (the agent
+    run's, the workflow's, or the API caller's); builtin tools that
+    read workspace secrets or write workspace artifacts need it, and
+    public tools carry no workspace of their own, so it defaults to
+    the tool row's.
 
     ``max_retries`` overrides the tool's own retry config when given.
     Workflow tool nodes pass 0: the node retry policy owns retries
@@ -447,7 +463,7 @@ async def run_tool(
         attempts += 1
         result = await _run_tool_recorded(
             db, tool, params=params, execution_id=execution_id,
-            user_id=user_id, run_id=run_id,
+            user_id=user_id, run_id=run_id, workspace_id=workspace_id,
         )
         if result.get("ok") or not _is_transient_tool_error(result):
             break
@@ -468,6 +484,7 @@ async def _run_tool_recorded(
     execution_id: str | None = None,
     user_id: str | None = None,
     run_id: str | None = None,
+    workspace_id: str | None = None,
 ) -> dict:
     """Invoke a tool once and record the tool execution.
 
@@ -475,10 +492,16 @@ async def _run_tool_recorded(
     (who called what, when, with what args) so every tool call, from
     any caller, lands in the audit trail. ``user_id``/``run_id`` come
     from the agent runtime; other callers leave them blank. Each
-    retry attempt is a separate recorded call.
+    retry attempt is a separate recorded call. ``workspace_id`` is the
+    workspace the call runs in; builtin tools that read workspace
+    secrets or write workspace artifacts need it, and public tools
+    carry no workspace of their own, so it defaults to the tool row's.
     """
     started = time.monotonic()
-    output = await _run_tool_once(db, tool, params=params, execution_id=execution_id)
+    output = await _run_tool_once(
+        db, tool, params=params, execution_id=execution_id,
+        workspace_id=workspace_id,
+    )
     await guardrails.record_tool_audit(
         db,
         {
@@ -498,9 +521,11 @@ async def _run_tool_once(
     tool: dict,
     params: dict | None = None,
     execution_id: str | None = None,
+    workspace_id: str | None = None,
 ) -> dict:
     """Invoke a tool's HTTP endpoint and record the tool execution."""
     params = params or {}
+    workspace_id = workspace_id or tool.get("workspace_id")
     tool_exec = await tool_service.create_tool_execution(
         db, tool["id"], input_params=params, execution_id=execution_id
     )
@@ -512,7 +537,9 @@ async def _run_tool_once(
         # through to the HTTP path and fail with "no resolvable source
         # URL" because source is the literal string "builtin".
         if builtin_tools.is_builtin_tool(tool):
-            output = await builtin_tools.execute_builtin(tool, params, db)
+            output = await builtin_tools.execute_builtin(
+                tool, params, db=db, workspace_id=workspace_id
+            )
             if output.get("ok"):
                 tool_exec = await tool_service.complete_tool_execution(db, tool_exec, output_data=output)
             else:
@@ -1545,6 +1572,7 @@ async def _run_workflow_tool(
         # with its default would retry again and double-count attempts.
         output, _attempts = await run_tool(
             db, tool, params=node_input, execution_id=execution["id"],
+            workspace_id=str(workflow.get("workspace_id") or ""),
             max_retries=0,
         )
         if not output.get("ok"):

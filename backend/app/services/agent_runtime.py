@@ -151,6 +151,11 @@ async def resolve_tool_secret_refs(db: FirestoreDB, tool: dict) -> dict:
         parameters["url_template"] = await secret_service.resolve_secret_refs(
             db, workspace_id, url_template
         )
+    headers = parameters.get("headers")
+    if isinstance(headers, dict):
+        parameters["headers"] = await secret_service.resolve_secret_refs_in_dict(
+            db, workspace_id, {str(k): v for k, v in headers.items()}
+        )
     auth_config = resolved.get("auth_config") or {}
     if auth_config:
         resolved["auth_config"] = await secret_service.resolve_secret_refs_in_dict(
@@ -794,6 +799,7 @@ async def run_agent_stream(
                         result, attempts = await run_tool(
                             db, tool, params=args, execution_id=execution_id,
                             user_id=run.get("user_id"), run_id=str(run["id"]),
+                            workspace_id=str(agent.get("workspace_id") or ""),
                         )
                         result_for_model = result
                     elif decision.get("decision") == "reject":
@@ -841,6 +847,7 @@ async def run_agent_stream(
                             result, attempts = await run_tool(
                                 db, tool, params=call_args, execution_id=execution_id,
                                 user_id=run.get("user_id"), run_id=str(run["id"]),
+                                workspace_id=str(agent.get("workspace_id") or ""),
                             )
                             result_for_model = result
                 duration_ms = int((time.monotonic() - tool_started) * 1000)
