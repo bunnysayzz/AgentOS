@@ -262,10 +262,13 @@ async def run_team(
                 run.get("cost_usd") or 0.0,
                 supervisor.get("model_name") or "gpt-4o",
                 messages, supervisor.get("max_tokens"),
+                agent_id=str(supervisor["id"]),
+                user_id=run.get("user_id"),
             )
             model_started = time.monotonic()
             raw = await agent_runtime._call_model(
                 db, supervisor, messages, tool_schemas, execution_id=None,
+                user_id=run.get("user_id"),
             )
             run["_provider"] = raw.get("provider") or run.get("_provider")
             run["_model"] = raw.get("model") or run.get("_model")
@@ -437,6 +440,7 @@ async def run_team(
             ))
             raw = await agent_runtime._call_model(
                 db, supervisor, messages, None, execution_id=None,
+                user_id=run.get("user_id"),
             )
             usage = raw.get("usage") or {}
             final_content = (raw.get("message") or {}).get("content") or ""

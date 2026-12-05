@@ -32,7 +32,7 @@ from app.api.agent_runs import _post_webhook
 from app.api.deps import get_current_user
 from app.api.workspaces import get_workspace_for_guest_read, require_workspace_role
 from app.models.workspace import MembershipRole, Workspace
-from app.services import agent_service, agent_team_service, run_store, supervisor_service
+from app.services import agent_service, agent_team_service, budget_service, outbound_webhooks, run_store, supervisor_service
 from app.services.agent_team_service import TeamValidationError
 
 logger = logging.getLogger(__name__)
@@ -214,6 +214,35 @@ async def _run_team_background(
         result = {"run_id": str(run["id"]), "status": "failed", "error": str(exc)}
     if body.webhook_url:
         await _post_webhook(body.webhook_url, result)
+    await _notify_team_run_finished(db, team, result)
+
+
+async def _notify_team_run_finished(db: FirestoreDB, team: dict, result: dict) -> None:
+    """Fan a finished team run out to webhook subscriptions and re-check budget.
+
+    Best-effort: a dead subscriber never fails the run.
+    """
+    workspace_id = team.get("workspace_id")
+    if not workspace_id:
+        return
+    status = result.get("status")
+    event = "run.completed" if status == "completed" else "run.failed"
+    payload = {
+        "event": event,
+        "run_id": str(result.get("run_id") or ""),
+        "team_id": str(team.get("id") or ""),
+        "status": status,
+        "output": result.get("output"),
+        "error": result.get("error"),
+    }
+    try:
+        await outbound_webhooks.dispatch_event(db, str(workspace_id), event, payload)
+    except Exception as exc:  # noqa: BLE001 - a dead subscriber never fails the run
+        logger.warning("team run event dispatch failed: %s", exc)
+    try:
+        await budget_service.check_budget_and_notify(db, str(workspace_id))
+    except Exception:  # noqa: BLE001 - the budget check never fails the run
+        pass
 
 
 async def _team_run_events(db: FirestoreDB, run: dict):
@@ -334,7 +363,7 @@ async def run_team_endpoint(
         _schedule(db, lambda: _run_team_background(db, team, run, body, user_id))
         return StreamingResponse(_team_run_events(db, run), media_type="text/event-stream")
     try:
-        return await supervisor_service.run_team(
+        result = await supervisor_service.run_team(
             db, team, body.input,
             session_id=body.session_id,
             user_id=user_id,
@@ -344,6 +373,8 @@ async def run_team_endpoint(
         )
     except supervisor_service.TeamRunError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    await _notify_team_run_finished(db, team, result)
+    return result
 
 
 async def _get_supervisor_agent(db: FirestoreDB, team: dict) -> dict:
