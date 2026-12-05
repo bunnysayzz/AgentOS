@@ -10,6 +10,8 @@ import { cn } from '@/utils/cn'
 import CreateModal from '@/components/CreateModal'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useIsGuest } from '@/utils/guest'
+import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
+import { pickDefaultWorkspace } from '@/utils/defaultWorkspace'
 
 interface WorkspaceMember { user_id: string; username?: string; email?: string; role: string }
 
@@ -54,6 +56,39 @@ export default function WorkspaceDetail() {
     queryFn: () => api.get(`/workspaces/${workspaceId}`).then((r) => r.data),
     enabled: !!workspaceId,
   })
+
+  // Where a dead id redirects to: the current demo workspace for guests,
+  // the default own workspace for signed-in users. Both queries share
+  // their cache keys with Layout and the switcher, so this is a cache
+  // hit, not an extra request.
+  const { data: demoWorkspace, isFetched: demoFetched } = useDemoWorkspace()
+  const { data: workspaces, isFetched: workspacesFetched } = useQuery({
+    queryKey: ['workspaces'],
+    queryFn: () => api.get('/workspaces/').then((r) => r.data),
+    enabled: !isGuest,
+  })
+
+  // A workspace id that loads nothing (deleted, the demo id after its
+  // hourly reset rotated it, or a guest opening a private workspace)
+  // used to strand the visitor on a dead end. Land on a working
+  // workspace instead: the current demo workspace for guests, the
+  // default own workspace for signed-in users, the list when neither
+  // exists. The not-found panel below only shows while the target is
+  // still resolving.
+  useEffect(() => {
+    if (isLoading || workspace) return
+    if (isGuest) {
+      if (!demoFetched) return
+      if (demoWorkspace?.id) navigate(`/workspaces/${demoWorkspace.id}`, { replace: true })
+      else navigate('/workspaces', { replace: true })
+      return
+    }
+    if (!workspacesFetched) return
+    const list: { id: string; name: string; is_demo?: boolean }[] = Array.isArray(workspaces) ? workspaces : []
+    const target = pickDefaultWorkspace(list)
+    if (target) navigate(`/workspaces/${target.id}`, { replace: true })
+    else navigate('/workspaces', { replace: true })
+  }, [isLoading, workspace, isGuest, demoWorkspace, demoFetched, workspaces, workspacesFetched, navigate])
 
   useEffect(() => {
     if (workspace?.id && workspace?.name) {
@@ -252,6 +287,9 @@ export default function WorkspaceDetail() {
     )
   }
 
+  // Last resort only: the redirect effect above lands on a working
+  // workspace as soon as its target is known, so this panel shows only
+  // while that resolves (or when no workspace exists at all).
   if (!workspace) {
     return (
       <div className="flex flex-col items-center justify-center py-20">

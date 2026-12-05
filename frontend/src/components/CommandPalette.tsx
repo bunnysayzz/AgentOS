@@ -7,6 +7,7 @@ import api from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
+import { useIsGuest } from '@/utils/guest'
 import { cn } from '@/utils/cn'
 import {
   SearchIcon, UsersIcon, BotIcon, WorkflowIcon, BrainIcon, WrenchIcon,
@@ -120,11 +121,14 @@ export default function CommandPalette() {
   // page was only reachable by typing the URL.
   const isSuperuser = useAuthStore((s) => s.user?.isSuperuser)
 
-  // Workspaces for jump-to (fetched lazily once the palette opens)
+  // Workspaces for jump-to (fetched lazily once the palette opens).
+  // Signed-in only: a guest opening the palette must not fire the
+  // user-only list endpoint (it 401s and can never return data for them).
+  const isGuest = useIsGuest()
   const { data: workspaces } = useQuery({
     queryKey: ['workspaces'],
     queryFn: () => api.get('/workspaces/').then((r) => r.data),
-    enabled: isOpen,
+    enabled: isOpen && !isGuest,
     staleTime: 60_000,
   })
   const wsList: { id: string; name: string }[] = Array.isArray(workspaces) ? workspaces : []
