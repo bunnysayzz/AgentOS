@@ -28,7 +28,9 @@ DEFAULT_BUDGET = {
     "daily_limit_usd": None,
     "alert_threshold_pct": 80,       # alert when this % of budget is reached
     "hard_limit": True,              # if True, block calls when over budget
-    "alert_emails": [],              # email addresses to notify
+    # No alert_emails key: email alerts were collected but never sent
+    # (the app has no SMTP transport), so the field was dropped instead
+    # of kept as a dead input. Webhook alerts are the supported path.
     "alert_webhook": None,           # optional webhook URL for alerts
 }
 
@@ -41,7 +43,6 @@ LEGACY_DEFAULT_BUDGET = {
     "daily_limit_usd": None,
     "alert_threshold_pct": 80,
     "hard_limit": False,
-    "alert_emails": [],
     "alert_webhook": None,
 }
 
@@ -67,7 +68,13 @@ def get_budget_settings(db: FirestoreDB, workspace_id: str) -> dict:
 
 
 def update_budget_settings(db: FirestoreDB, workspace_id: str, budget_in: dict) -> dict:
-    """Update budget settings for a workspace."""
+    """Update budget settings for a workspace.
+
+    ``alert_emails`` is dropped on the floor when it shows up: email
+    alerts are not implemented (no SMTP transport) and the Budget page
+    no longer collects addresses, so a stale stored list must not survive
+    a save and look like it does something.
+    """
     ws = db.get(WORKSPACES, workspace_id)
     if not ws:
         from app.services.workspace_service import WorkspaceNotFoundError
@@ -75,6 +82,7 @@ def update_budget_settings(db: FirestoreDB, workspace_id: str, budget_in: dict) 
     settings = ws.get("settings") or {}
     current_budget = settings.get("budget") or {}
     updated_budget = {**DEFAULT_BUDGET, **current_budget, **budget_in}
+    updated_budget.pop("alert_emails", None)
     settings["budget"] = updated_budget
     ws["settings"] = settings
     db.set(WORKSPACES, workspace_id, ws)
@@ -179,8 +187,9 @@ async def check_budget_and_notify(db: FirestoreDB, workspace_id: str) -> dict:
 
     Fires at most once per alert state (e.g. monthly_exceeded) until the
     state clears, so a dashboard page view or repeated checks don't spam the
-    webhook. Email delivery (``alert_emails``) is not implemented - the app
-    has no SMTP transport; webhook delivery covers machine notifications.
+    webhook. There is no email delivery: the app has no SMTP transport and
+    the Budget page no longer collects alert emails; webhook delivery is
+    the only alert path.
     """
     result = check_budget(db, workspace_id)
 

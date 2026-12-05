@@ -69,6 +69,8 @@ async def chat_completions(
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to workspace")
 
     try:
+        # request.prompt_id / request.ab_test_id ride along on the request:
+        # route_chat_completion uses them for A/B variant routing.
         response = await mcp_service.route_chat_completion(
             db=db,
             request=request,

@@ -114,16 +114,23 @@ async def consolidate_memory(
     max_entries: int = Query(50, ge=10, le=1000),
     db: FirestoreDB = Depends(get_db),
 ):
-    """Consolidate memory (Admin+). Trims old entries beyond max_entries."""
+    """Consolidate memory (Admin+).
+
+    Old entries past ``max_entries`` are summarised into one summary
+    entry via the configured provider first, then pruned. When no
+    provider is available the overflow is still pruned and
+    ``summarized`` comes back False: the response says what actually
+    happened instead of claiming a summary was made.
+    """
     if session_id:
-        count = await memory_service.consolidate_session_memory(
+        result = await memory_service.consolidate_session_memory(
             db, session_id, agent_id=agent_id, max_entries=max_entries
         )
     else:
-        count = await memory_service.consolidate_workspace_memory(
+        result = await memory_service.consolidate_workspace_memory(
             db, workspace.id, max_entries=max_entries
         )
-    return {"consolidated": count}
+    return {"consolidated": result["deleted"], **result}
 
 
 @router.get(
