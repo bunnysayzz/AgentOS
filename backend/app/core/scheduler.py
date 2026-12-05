@@ -16,8 +16,12 @@ from app.services import workflow_service
 from app.services.execution_engine import run_workflow_execution, schedule as _schedule
 
 
-def parse_cron_field(field: str, lo: int, hi: int) -> set[int]:
-    """Parse one cron field (supports *, a-b, */n, a-b/n, a,b)."""
+def parse_cron_field(field: str, lo: int, hi: int, sunday_seven: bool = False) -> set[int]:
+    """Parse one cron field (supports *, a-b, */n, a-b/n, a,b).
+
+    ``sunday_seven`` maps 7 to 0: cron lets Sunday be 0 or 7, and the
+    day-of-week field is the only one where 7 is legal.
+    """
     values: set[int] = set()
     for part in field.split(","):
         part = part.strip()
@@ -46,11 +50,79 @@ def parse_cron_field(field: str, lo: int, hi: int) -> set[int]:
                 values.add(int(part))
             except ValueError:
                 continue
+    if sunday_seven and 7 in values:
+        values.discard(7)
+        values.add(0)
     return values
 
 
+_CRON_FIELD_RANGES = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))
+_CRON_PART_RE = None
+
+
+def _cron_part_ok(part: str, lo: int, hi: int) -> bool:
+    """Strict check for one comma-separated piece of a cron field."""
+    import re
+
+    if part == "*":
+        return True
+    if part.startswith("*/"):
+        try:
+            return 1 <= int(part[2:]) <= max(hi - lo, 1)
+        except ValueError:
+            return False
+    if "/" in part:
+        base, _, step_s = part.partition("/")
+        try:
+            step = int(step_s)
+        except ValueError:
+            return False
+        if step < 1:
+            return False
+        if base == "*":
+            return True
+        return _cron_part_ok(base, lo, hi)
+    if "-" in part:
+        a, b = part.split("-", 1)
+        try:
+            return lo <= int(a) <= int(b) <= hi
+        except ValueError:
+            return False
+    try:
+        return lo <= int(part) <= hi
+    except ValueError:
+        return False
+
+
+def validate_cron(expr: str) -> str:
+    """Validate a 5-field cron expression at save time.
+
+    Returns the normalized expression (single spaces) or raises
+    ValueError naming the bad field. A bad expression must never be
+    stored: it would silently never fire.
+    """
+    if not expr or not isinstance(expr, str):
+        raise ValueError("cron expression is required")
+    parts = expr.strip().split()
+    if len(parts) != 5:
+        raise ValueError("cron needs exactly 5 fields: minute hour day month weekday")
+    names = ("minute", "hour", "day of month", "month", "weekday")
+    for name, part, (lo, hi) in zip(names, parts, _CRON_FIELD_RANGES):
+        for piece in part.split(","):
+            if not _cron_part_ok(piece.strip(), lo, hi):
+                raise ValueError(f"cron {name} field has an invalid value: '{piece}'")
+    return " ".join(parts)
+
+
 def cron_matches(expr: str, dt: datetime | None = None) -> bool:
-    """True when a 5-field cron expression matches the given time (default: now UTC)."""
+    """True when a 5-field cron expression matches the given time (default: now UTC).
+
+    The time given is the time the fields are matched against, so pass
+    the schedule's local time for timezone-aware schedules. Weekday
+    uses the cron convention (Sunday 0, Saturday 6, 7 also Sunday):
+    ``datetime.weekday()`` is Monday 0 to Sunday 6, so it is converted
+    here. A Sunday cron firing on Monday was a real bug until this fix.
+    """
     if not expr:
         return False
     parts = expr.strip().split()
@@ -58,12 +130,13 @@ def cron_matches(expr: str, dt: datetime | None = None) -> bool:
         return False
     minute, hour, dom, month, dow = parts
     dt = dt or datetime.now(timezone.utc)
+    cron_dow = (dt.weekday() + 1) % 7
     return (
         dt.minute in parse_cron_field(minute, 0, 59)
         and dt.hour in parse_cron_field(hour, 0, 23)
         and dt.day in parse_cron_field(dom, 1, 31)
         and dt.month in parse_cron_field(month, 1, 12)
-        and dt.weekday() in parse_cron_field(dow, 0, 6)
+        and cron_dow in parse_cron_field(dow, 0, 7, sunday_seven=True)
     )
 
 
@@ -110,6 +183,16 @@ async def scheduler_tick(db: FirestoreDB) -> int:
         except Exception:
             # A broken workflow shouldn't break the whole tick.
             continue
+
+    # Agent and team run schedules (see run_schedule_service): same
+    # once-per-minute dedupe, same mark-before-run rule, same never-
+    # break-the-tick guard. A broken schedule is skipped, not fatal.
+    try:
+        from app.services import run_schedule_service
+
+        fired += await run_schedule_service.fire_due_schedules(db, now)
+    except Exception:
+        pass
 
     return fired
 

@@ -3,26 +3,39 @@
 A Team is a supervisor agent plus member agents with roles. Endpoints:
 
 - POST/GET /workspaces/{wid}/teams, GET/PATCH/DELETE .../teams/{team_id}
-- POST .../teams/{team_id}/runs: run the team (sync, supervisor loop)
+- POST .../teams/{team_id}/runs: run the team in sync, stream, or
+  background mode, same contract as the single-agent runs API
+  (POST .../agents/{id}/runs): sync blocks with the envelope, stream
+  replays the stored steps as SSE, background returns 202 + run_id
+  and posts the result to webhook_url when it finishes.
 - GET .../teams/{team_id}/runs: list parent runs for the team
 - GET .../teams/{team_id}/runs/{run_id}: parent trace with child runs
+- GET .../teams/{team_id}/runs/{run_id}/stream: re-attach to a run's
+  event stream
 
 This is ``api/teams.py`` (agent teams). The workspace invites API is
 ``api/team.py`` (singular) and is untouched.
 """
 
+import asyncio
+import json
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.core.db import FirestoreDB
 from app.core.database import get_db
+from app.api.agent_runs import _post_webhook
 from app.api.deps import get_current_user
 from app.api.workspaces import get_workspace_for_guest_read, require_workspace_role
 from app.models.workspace import MembershipRole, Workspace
-from app.services import agent_team_service, run_store, supervisor_service
+from app.services import agent_service, agent_team_service, run_store, supervisor_service
 from app.services.agent_team_service import TeamValidationError
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/teams",
@@ -59,6 +72,15 @@ class TeamUpdate(BaseModel):
 class TeamRunCreate(BaseModel):
     input: str = Field(..., min_length=1, max_length=20000)
     session_id: str | None = Field(None, max_length=128)
+    user_id: str | None = Field(None, max_length=128)
+    # Same modes as the single-agent runs API: sync blocks with the
+    # envelope, stream replays the stored steps as SSE, background
+    # returns 202 + run_id and posts the result to webhook_url.
+    mode: str = Field("sync", pattern="^(sync|stream|background)$")
+    webhook_url: str | None = Field(None, max_length=2048)
+    # How this run was started. An external caller passes "api" so its
+    # runs show up as API runs in the trace list. Defaults to manual.
+    trigger_source: str | None = Field(None, max_length=32)
     max_handoffs: int | None = Field(None, ge=1, le=25)
     max_turns: int | None = Field(None, ge=1, le=25)
     max_tokens_total: int | None = Field(None, ge=1)
@@ -163,6 +185,106 @@ async def delete_team(
     return {"deleted": True, "team_id": str(team["id"])}
 
 
+async def _run_team_background(
+    db: FirestoreDB, team: dict, run: dict, body: TeamRunCreate, user_id: str | None
+) -> None:
+    """Background-mode worker: run the team, then notify the webhook."""
+    try:
+        result = await supervisor_service.run_team(
+            db, team, body.input,
+            session_id=run.get("session_id"),
+            user_id=user_id,
+            budget_overrides=_budget_overrides(body),
+            max_handoffs=body.max_handoffs,
+            existing_run=run,
+            trigger_source=body.trigger_source,
+        )
+    except Exception as exc:  # noqa: BLE001 - background failures are recorded, not raised
+        logger.exception("background team run %s failed: %s", run.get("id"), exc)
+        # run_team finishes the row itself once the loop starts, but a
+        # failure before that (e.g. the supervisor was deleted) would
+        # leave it "running" forever. Finish it here so the trace
+        # always ends in a terminal state.
+        try:
+            fresh = await run_store.get_run(db, str(run["id"]))
+            if fresh is not None and fresh.get("status") not in ("completed", "failed", "cancelled"):
+                run_store.finish_run(db, fresh, "failed", error_message=str(exc))
+        except Exception:
+            pass
+        result = {"run_id": str(run["id"]), "status": "failed", "error": str(exc)}
+    if body.webhook_url:
+        await _post_webhook(body.webhook_url, result)
+
+
+async def _team_run_events(db: FirestoreDB, run: dict):
+    """Replay a team run's stored steps as SSE events, then wait for it.
+
+    Same shape as the agent stream: model steps become ModelDelta,
+    handoff steps become ToolCallCompleted, and the run ends with
+    RunCompleted / RunFailed / RunPaused. A finished run replays and
+    ends at once; a live run waits up to 60 seconds for new steps.
+    """
+    seen = 0
+    deadline = asyncio.get_event_loop().time() + 60
+    while True:
+        fresh = await run_store.get_run(db, str(run["id"]))
+        steps = await run_store.list_steps(db, str(run["id"]))
+        if not seen:
+            yield "event: RunStarted\ndata: " + json.dumps({
+                "type": "run_started", "run_id": str(run["id"]),
+                "session_id": fresh.get("session_id"),
+                "team_id": fresh.get("team_id"), "status": fresh.get("status"),
+            }, default=str) + "\n\n"
+        for step in steps[seen:]:
+            kind = step.get("kind")
+            if kind == "model":
+                name, payload = "ModelDelta", {
+                    "type": "model_delta", "run_id": str(run["id"]),
+                    "content": step.get("output") or "",
+                    "model": step.get("model"),
+                    "usage": {
+                        "prompt_tokens": step.get("prompt_tokens") or 0,
+                        "completion_tokens": step.get("completion_tokens") or 0,
+                        "cost_usd": step.get("cost_usd") or 0.0,
+                    },
+                }
+            elif kind == "handoff":
+                name, payload = "ToolCallCompleted", {
+                    "type": "tool_call_completed", "run_id": str(run["id"]),
+                    "tool": step.get("tool_name"),
+                    "ok": step.get("status") == "completed",
+                    "attempts": step.get("attempts") or 1,
+                    "output": step.get("output"),
+                }
+            else:
+                continue
+            yield f"event: {name}\ndata: {json.dumps(payload, default=str)}\n\n"
+        seen = len(steps)
+        status = (fresh or {}).get("status")
+        if status in ("completed", "failed", "cancelled", "paused", "awaiting_approval"):
+            if status in ("paused", "awaiting_approval"):
+                name, event_type = "RunPaused", "run_paused"
+            else:
+                name = "RunCompleted" if status == "completed" else "RunFailed"
+                event_type = "run_completed" if status == "completed" else "run_failed"
+            yield "event: " + name + "\ndata: " + json.dumps({
+                "type": event_type,
+                "run_id": str(run["id"]), "session_id": fresh.get("session_id"),
+                "status": status, "output": fresh.get("output"),
+                "error": fresh.get("error_message"),
+                "usage": {
+                    "prompt_tokens": fresh.get("prompt_tokens") or 0,
+                    "completion_tokens": fresh.get("completion_tokens") or 0,
+                    "total_tokens": fresh.get("total_tokens") or 0,
+                    "cost_usd": fresh.get("cost_usd") or 0.0,
+                },
+            }, default=str) + "\n\n"
+            return
+        if asyncio.get_event_loop().time() >= deadline:
+            return
+        await asyncio.sleep(1)
+
+
 @router.post("/{team_id}/runs", status_code=status.HTTP_200_OK)
 async def run_team_endpoint(
     team_id: UUID,
@@ -173,21 +295,63 @@ async def run_team_endpoint(
 ):
     """Run the team: the supervisor delegates to members, then synthesizes.
 
-    Sync only: the caller blocks until the supervisor finishes or fails.
+    Sync blocks until the supervisor finishes or fails. Stream replays
+    the stored steps as SSE while the run goes. Background returns 202
+    + run_id at once and posts the result to webhook_url when done.
     Each delegation is a first-class sub-run; the response links every
     child run id with its own tokens and cost.
     """
     team = await _get_team_or_404(db, workspace, team_id)
+    user_id = body.user_id or str(current_user.get("id") or "")
+    if body.mode == "background":
+        from app.services.execution_engine import schedule as _schedule
+
+        supervisor = await _get_supervisor_agent(db, team)
+        run = await run_store.create_run(
+            db, supervisor, body.input,
+            session_id=body.session_id, user_id=user_id,
+            team_id=str(team["id"]), trigger_source=body.trigger_source,
+        )
+        _schedule(db, lambda: _run_team_background(db, team, run, body, user_id))
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content={
+                "run_id": str(run["id"]),
+                "team_run_id": str(run["id"]),
+                "session_id": run.get("session_id"),
+                "status": "pending",
+            },
+        )
+    if body.mode == "stream":
+        from app.services.execution_engine import schedule as _schedule
+
+        supervisor = await _get_supervisor_agent(db, team)
+        run = await run_store.create_run(
+            db, supervisor, body.input,
+            session_id=body.session_id, user_id=user_id,
+            team_id=str(team["id"]), trigger_source=body.trigger_source,
+        )
+        _schedule(db, lambda: _run_team_background(db, team, run, body, user_id))
+        return StreamingResponse(_team_run_events(db, run), media_type="text/event-stream")
     try:
         return await supervisor_service.run_team(
             db, team, body.input,
             session_id=body.session_id,
-            user_id=str(current_user.get("id") or ""),
+            user_id=user_id,
             budget_overrides=_budget_overrides(body),
             max_handoffs=body.max_handoffs,
+            trigger_source=body.trigger_source,
         )
     except supervisor_service.TeamRunError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+async def _get_supervisor_agent(db: FirestoreDB, team: dict) -> dict:
+    """Load the team's supervisor agent (or 400 when it is gone)."""
+    supervisor = await agent_service.get_agent_by_id(db, str(team["supervisor_agent_id"]))
+    if supervisor is None or supervisor.get("deleted_at"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="supervisor agent not found or deleted")
+    return supervisor
 
 
 @router.get("/{team_id}/runs")
@@ -195,6 +359,7 @@ async def list_team_runs(
     team_id: UUID,
     workspace: Workspace = Depends(get_workspace_for_guest_read),
     status_filter: str | None = Query(None, alias="status"),
+    trigger_source: str | None = Query(None, description="manual, api, schedule, webhook"),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: FirestoreDB = Depends(get_db),
@@ -204,7 +369,7 @@ async def list_team_runs(
     runs, total = await run_store.list_runs(
         db, workspace_id=str(workspace.id), team_id=str(team["id"]),
         status=status_filter, page=page, page_size=page_size,
-        parent_only=True,
+        parent_only=True, trigger_source=trigger_source,
     )
     return {
         "runs": [run_store.public_run(r) for r in runs],
@@ -212,6 +377,25 @@ async def list_team_runs(
         "page": page,
         "page_size": page_size,
     }
+
+
+@router.get("/{team_id}/runs/{run_id}/stream")
+async def stream_team_run(
+    team_id: UUID,
+    run_id: UUID,
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Re-attach to a team run's event stream (same events as POST stream)."""
+    team = await _get_team_or_404(db, workspace, team_id)
+    run = await run_store.get_run(db, str(run_id))
+    if (
+        run is None
+        or str(run.get("team_id") or "") != str(team["id"])
+        or run.get("parent_run_id")
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Team run not found")
+    return StreamingResponse(_team_run_events(db, run), media_type="text/event-stream")
 
 
 @router.get("/{team_id}/runs/{run_id}")

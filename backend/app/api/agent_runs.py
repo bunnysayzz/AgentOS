@@ -66,6 +66,10 @@ class RunCreate(BaseModel):
     max_turns: int | None = Field(None, ge=1, le=25)
     max_tokens_total: int | None = Field(None, ge=1)
     max_cost_usd: float | None = Field(None, ge=0)
+    # How this run was started. The UI and the scheduler set it; an
+    # external caller passes "api" so its runs show up as API runs in
+    # the trace list. Anything else falls back to "manual".
+    trigger_source: str | None = Field(None, max_length=32)
 
 
 class ContinueRun(BaseModel):
@@ -144,6 +148,7 @@ async def _run_background(
             user_id=user_id,
             existing_run=run,
             budget_overrides=_budget_overrides(body),
+            trigger_source=body.trigger_source,
         )
     except Exception as exc:  # noqa: BLE001 - background failures are recorded, not raised
         logger.exception("background run %s failed: %s", run.get("id"), exc)
@@ -172,6 +177,7 @@ async def create_run(
             db, agent, body.input,
             session_id=body.session_id, user_id=user_id,
             mode="background", webhook_url=body.webhook_url,
+            trigger_source=body.trigger_source,
         )
         from app.services.execution_engine import schedule
 
@@ -188,6 +194,7 @@ async def create_run(
                 db, agent, body.input,
                 session_id=body.session_id, user_id=user_id,
                 budget_overrides=_budget_overrides(body),
+                trigger_source=body.trigger_source,
             ):
                 name = _SSE_EVENT_NAMES.get(event.get("type") or "", "RunFailed")
                 payload = json.dumps(event, default=str)
@@ -199,6 +206,7 @@ async def create_run(
         db, agent, body.input,
         session_id=body.session_id, user_id=user_id,
         budget_overrides=_budget_overrides(body),
+        trigger_source=body.trigger_source,
     )
     return _envelope(result)
 
@@ -212,6 +220,7 @@ async def list_runs(
     workspace: Workspace = Depends(get_workspace_for_guest_read),
     session_id: str | None = Query(None),
     status_filter: str | None = Query(None, alias="status"),
+    trigger_source: str | None = Query(None, description="manual, api, schedule, webhook"),
     since: str | None = Query(None, description="ISO date, e.g. 2026-12-01"),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
@@ -229,6 +238,7 @@ async def list_runs(
         db, agent_id=str(agent["id"]),
         session_id=session_id, status=status_filter,
         since_iso=since_iso, page=page, page_size=page_size,
+        trigger_source=trigger_source,
     )
     return {
         "runs": [run_store.public_run(r) for r in runs],
