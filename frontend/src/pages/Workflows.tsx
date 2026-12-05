@@ -12,6 +12,8 @@ import { SkeletonCard } from '@/components/Skeleton'
 import { toast } from '@/components/Toast'
 import { apiErrorMessage } from '@/types/api'
 import type { WF } from '@/pages/WorkflowDetail'
+import WorkflowStepsEditor, { stepsToDag, type WorkflowStep } from '@/components/WorkflowStepsEditor'
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 
 const DEFAULT_FORM = { name: '', description: '', trigger_type: 'manual', schedule_cron: '' }
 import { useIsGuest } from '@/utils/guest'
@@ -31,6 +33,8 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
   const { workspaceId: paramWsId } = useParams<{ workspaceId?: string }>()
   const [showCreate, setShowCreate] = useState(false)
   const isGuest = useIsGuest()
+  const { canWrite } = useWorkspaceRole(wsId)
+  const [steps, setSteps] = useState<WorkflowStep[]>([])
   const [searchParams, setSearchParams] = useSearchParams()
   // ?new=1 (dashboard CTA) opens the create form directly.
   useEffect(() => {
@@ -54,12 +58,13 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
   const detailPath = (id: string) => paramWsId ? `/workspaces/${paramWsId}/workflows/${id}` : `/workflows/${id}`
 
   const { mutate: create, isPending: creating } = useMutation({
-    mutationFn: (d: typeof form) => api.post<WF>(`/workspaces/${wsId}/workflows/`, d).then((r) => r.data),
+    mutationFn: (d: typeof form) => api.post<WF>(`/workspaces/${wsId}/workflows/`, { ...d, dag_definition: stepsToDag(steps) ?? undefined }).then((r) => r.data),
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ['workflows', wsId] })
       qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
       setShowCreate(false)
       setForm(DEFAULT_FORM)
+      setSteps([])
       // Continue the story: land on the new workflow's detail page.
       navigate(detailPath(data.id))
       toast.success('Workflow created', `"${data.name}" is ready.`)
@@ -75,7 +80,7 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
         title="Workflows"
         subtitle={`${list.length} workflow${list.length !== 1 ? 's' : ''}`}
         workspacePicker
-        actions={isGuest ? (<Link to="/login?next=/workflows&reason=Creating+workflows+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating workflows needs an account"><PlusIcon size={16} />New Workflow</Link>) : (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Workflow</button>)}
+        actions={isGuest ? (<Link to="/login?next=/workflows&reason=Creating+workflows+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating workflows needs an account"><PlusIcon size={16} />New Workflow</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Workflow</button>) : undefined}
       />
       {isLoading ? (
         <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
@@ -84,7 +89,7 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
           icon={<WorkflowIcon size={24} />}
           title="No workflows yet"
           description="Create your first workflow to automate AI agent tasks"
-          action={isGuest ? (<Link to="/login?next=/workflows&reason=Creating+workflows+needs+an+account" className="btn-primary">Create Workflow</Link>) : (<button onClick={() => setShowCreate(true)} className="btn-primary">Create Workflow</button>)}
+          action={isGuest ? (<Link to="/login?next=/workflows&reason=Creating+workflows+needs+an+account" className="btn-primary">Create Workflow</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary">Create Workflow</button>) : undefined}
         />
       ) : (
         <div className="grid gap-3">
@@ -104,7 +109,7 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
           ))}
         </div>
       )}
-      {showCreate && !isGuest && (
+      {showCreate && !isGuest && canWrite && (
         <CreateModal
           title="Create Workflow"
           onClose={() => setShowCreate(false)}
@@ -134,6 +139,7 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
               <p className="text-xs text-surface-500 mt-1">5 fields: minute hour day-of-month month day-of-week (UTC)</p>
             </div>
           )}
+          <WorkflowStepsEditor steps={steps} onChange={setSteps} />
         </CreateModal>
       )}
     </div>

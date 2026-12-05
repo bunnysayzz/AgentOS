@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ActivityIcon, ArchiveIcon, ArrowLeftIcon, BotIcon, BrainIcon, CheckIcon, EditIcon, FileTextIcon, KeyIcon, PlusIcon, SettingsIcon, Trash2Icon, UserCogIcon, UserMinusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon } from '@/components/Icons'
+import { ActivityIcon, ArchiveIcon, ArrowLeftIcon, BotIcon, BrainIcon, CheckIcon, EditIcon, FileTextIcon, KeyIcon, MailIcon, PlusIcon, SettingsIcon, Trash2Icon, UserCogIcon, UserMinusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { apiErrorMessage, isApiError } from '@/types/api'
 import { confirm } from '@/components/ConfirmDialog'
@@ -12,6 +12,8 @@ import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useIsGuest } from '@/utils/guest'
 
 interface WorkspaceMember { user_id: string; username?: string; email?: string; role: string }
+
+interface TeamInvite { id: string; email: string; role: string; status: string; created_at: string }
 
 const tabs = [
   { label: 'Overview', key: 'overview', icon: SettingsIcon },
@@ -38,6 +40,9 @@ export default function WorkspaceDetail() {
   const [renameValue, setRenameValue] = useState('')
   const [newMemberUserId, setNewMemberUserId] = useState('')
   const [newMemberRole, setNewMemberRole] = useState('member')
+  const [inviteEmail, setInviteEmail] = useState('')
+  const [inviteRole, setInviteRole] = useState('member')
+  const [inviteError, setInviteError] = useState('')
   const [addError, setAddError] = useState('')
   const [lookingUp, setLookingUp] = useState(false)
   const [addedLabel, setAddedLabel] = useState('')
@@ -62,6 +67,33 @@ export default function WorkspaceDetail() {
     // 403s for them - react-query holds the error quietly and the members
     // section below stays hidden (gated on myRole), so nothing shows.
     enabled: !!workspaceId && !isGuest,
+  })
+
+  const { data: invites } = useQuery({
+    queryKey: ['workspace-invites', workspaceId],
+    queryFn: () => api.get<TeamInvite[]>(`/workspaces/${workspaceId}/team/invites`).then((r) => r.data),
+    enabled: !!workspaceId && !isGuest,
+  })
+
+  const { mutate: sendInvite, isPending: sendingInvite } = useMutation({
+    mutationFn: (payload: { email: string; role: string }) =>
+      api.post(`/workspaces/${workspaceId}/team/invites`, payload).then((r) => r.data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['workspace-invites', workspaceId] })
+      setInviteEmail('')
+      setInviteError('')
+      toast.success('Invite sent', 'They join the workspace by accepting the invite after signing in.')
+    },
+    onError: (err: unknown) => setInviteError(apiErrorMessage(err, 'Could not send the invite.')),
+  })
+
+  const { mutate: cancelInvite } = useMutation({
+    mutationFn: (inviteId: string) => api.post(`/workspaces/${workspaceId}/team/invites/${inviteId}/cancel`).then((r) => r.data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['workspace-invites', workspaceId] })
+      toast.success('Invite cancelled', 'The invite can no longer be accepted.')
+    },
+    onError: (err: unknown) => toast.error('Cancel failed', apiErrorMessage(err, 'Could not cancel the invite.')),
   })
 
   // Real counts for the overview cards. The page used to hardcode "-" for
@@ -405,6 +437,61 @@ export default function WorkspaceDetail() {
             ))
           )}
         </div>
+        {canManage && (
+          <div className="mt-6 pt-5 border-t border-surface-700/30">
+            <h4 className="font-medium flex items-center gap-2 mb-1">
+              <MailIcon size={15} />Pending invites ({Array.isArray(invites) ? invites.length : 0})
+            </h4>
+            <p className="text-xs text-surface-500 mb-3">
+              Invite someone by email. They accept the invite after signing in; no account ID needed.
+            </p>
+            <form
+              className="flex flex-wrap items-center gap-2 mb-3"
+              onSubmit={(e) => { e.preventDefault(); if (inviteEmail.includes('@') && !sendingInvite) sendInvite({ email: inviteEmail.trim(), role: inviteRole }) }}
+            >
+              <input
+                type="email"
+                placeholder="teammate@example.com"
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                className="input-field flex-1 min-w-[200px] py-2 text-sm"
+                aria-label="Invite email"
+              />
+              <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} className="input-field w-32 py-2 text-sm" aria-label="Invite role">
+                <option value="viewer">Viewer</option>
+                <option value="member">Member</option>
+                <option value="admin">Admin</option>
+              </select>
+              <button type="submit" disabled={!inviteEmail.includes('@') || sendingInvite} className="btn-primary text-xs py-2 px-3">
+                {sendingInvite ? 'Sending…' : 'Send invite'}
+              </button>
+            </form>
+            {inviteError && (
+              <div className="px-3 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm mb-3">{inviteError}</div>
+            )}
+            {Array.isArray(invites) && invites.length > 0 && (
+              <div className="space-y-2">
+                {invites.map((inv) => (
+                  <div key={inv.id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50">
+                    <div className="min-w-0">
+                      <span className="text-sm font-medium truncate block">{inv.email}</span>
+                      <span className="text-xs text-surface-500">{inv.role} · invited {inv.created_at?.slice(0, 10)}</span>
+                    </div>
+                    <button
+                      onClick={() => cancelInvite(inv.id)}
+                      className="text-xs px-2.5 py-1 rounded-lg border border-surface-700 text-surface-400 hover:text-red-400 hover:border-red-500/40 transition-colors flex-shrink-0"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {Array.isArray(invites) && invites.length === 0 && (
+              <p className="text-sm text-surface-500">No pending invites.</p>
+            )}
+          </div>
+        )}
       </div>
 
       )}
