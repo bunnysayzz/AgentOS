@@ -23,11 +23,14 @@ n8n, Langflow and Agno converge on):
 
 - ``shared`` (default): Firebase multi-user. First account is a normal
   user; ``FIRST_SUPERUSER_EMAIL`` names the admin. Guest demo on,
-  registration open, gallery public.
+  gallery public, registration closed by default (the admin opens it
+  from Admin Settings when the instance is meant to be public).
 - ``local``: single synthetic user, SQLite, no login, loopback only.
   There is no guest state and no setup.
 - ``demo``: public demo. Guest role on, demo workspace seeded, capped
-  demo chat on, registration open, gallery public.
+  demo chat on, gallery public. Registration is closed by default:
+  anyone who could register could run agents on the instance-wide
+  provider key, so the operator opens it deliberately, if at all.
 - ``server``: self-hosted multi-user. First-admin setup at /setup:
   the operator nominates the admin email and picks the toggles; the
   admin claims it on first sign-in. Registration closes after setup
@@ -86,15 +89,18 @@ ENV_FOR_KEY = {
     "guest_chat_per_hour": "AGENTOS_GUEST_CHAT_PER_HOUR",
 }
 
-# Sane per-mode defaults. The public demo (shared/demo) is open by
-# default because the Heroku demo is the funnel; a self-hosted server is
-# closed by default because an exposed box must not be open (n8n /
-# LibreChat first-admin rule: create the admin first, then decide).
+# Sane per-mode defaults. The public demo (shared/demo) keeps guest
+# and demo on because the Heroku demo is the funnel, but registration
+# is closed in every mode by default: an open signup lets anyone run
+# agents on the instance-wide provider key. An operator who wants
+# public signup opens it from Admin Settings (or the setup wizard),
+# which stores the choice, so existing instances that already opened
+# it are untouched by this default.
 MODE_DEFAULTS: dict[str, dict[str, Any]] = {
     "shared": {
         "guest_enabled": True,
         "demo_enabled": True,
-        "registration_open": True,
+        "registration_open": False,
         "gallery_public": True,
         "default_provider": "openai",
         "default_model": "gpt-4o",
@@ -118,7 +124,7 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
     "demo": {
         "guest_enabled": True,
         "demo_enabled": True,
-        "registration_open": True,
+        "registration_open": False,
         "gallery_public": True,
         "default_provider": "agentrouter",
         "default_model": "deepseek/deepseek-v4-flash",

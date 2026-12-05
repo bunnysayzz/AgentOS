@@ -4,7 +4,7 @@ from httpx import AsyncClient
 
 from app.core.db import FirestoreDB, stamp
 from app.models.mcp import LLMProvider
-from app.services import mcp_service
+from app.services import budget_service, mcp_service
 
 
 def _record_call(db: FirestoreDB, workspace_id: str, cost: float = 0.25, tokens: int = 100) -> dict:
@@ -69,7 +69,7 @@ class TestBudgetTracksLedger:
         _record_call(db, test_workspace["id"], cost=1.25)
         await _set_budget(
             client, test_workspace["id"], auth_headers,
-            monthly_limit_usd=1.0, alert_threshold_pct=80,
+            monthly_limit_usd=1.0, alert_threshold_pct=80, hard_limit=False,
         )
 
         resp = await client.get(
@@ -179,6 +179,7 @@ class TestWebhookAlerts:
         await _set_budget(
             client, ws_id, auth_headers,
             monthly_limit_usd=1.0, alert_webhook="https://hooks.example.com/alert",
+            hard_limit=False,
         )
 
         first = await client.get(f"/api/v1/workspaces/{ws_id}/budget", headers=auth_headers)
@@ -233,3 +234,61 @@ class TestWebhookAlerts:
         await _set_budget(client, ws_id, auth_headers, monthly_limit_usd=1.0)
         await client.get(f"/api/v1/workspaces/{ws_id}/budget", headers=auth_headers)
         assert len(calls) == 2
+
+
+class TestDefaultBudgetCap:
+    """New workspaces start capped; pre-cap workspaces keep working."""
+
+    async def test_new_workspace_gets_capped_default(
+        self, client, auth_headers, test_workspace
+    ):
+        """A workspace created with no explicit budget is $10/month, hard limit."""
+        resp = await client.get(
+            f"/api/v1/workspaces/{test_workspace['id']}/budget", headers=auth_headers
+        )
+        assert resp.status_code == 200
+        budget = resp.json()["budget"]
+        assert budget["monthly_limit_usd"] == 10.0
+        assert budget["hard_limit"] is True
+
+    async def test_new_workspace_blocks_spend_over_default_cap(
+        self, client, auth_headers, test_workspace, firestore_client
+    ):
+        """A registered non-admin user cannot spend past the default cap.
+
+        No budget was ever set on this workspace: the $10 default alone
+        must block the call once the ledger passes it.
+        """
+        ws_id = test_workspace["id"]
+        db = FirestoreDB(client=firestore_client)
+        _record_call(db, ws_id, cost=10.50)
+
+        chat = await client.post(
+            "/api/v1/mcp/chat/completions",
+            params={"workspace_id": ws_id},
+            json={"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}]},
+            headers=auth_headers,
+        )
+        assert chat.status_code == 402
+        assert "budget" in chat.json()["detail"].lower()
+
+    async def test_pre_cap_workspace_keeps_unlimited_default(self, db_session):
+        """A workspace stored with no budget (created before the cap)
+        keeps the old unlimited default instead of suddenly blocking."""
+        ws = stamp({
+            "name": "Legacy Workspace",
+            "slug": "legacy-workspace",
+            "owner_id": "legacy-owner",
+            "settings": None,
+            "member_count": 1,
+        })
+        db_session.add(budget_service.WORKSPACES, ws)
+        budget = budget_service.get_budget_settings(db_session, ws["id"])
+        assert budget["monthly_limit_usd"] is None
+        assert budget["hard_limit"] is False
+
+    async def test_unknown_workspace_fails_closed(self, db_session):
+        """A workspace id with no doc gets the capped default, not unlimited."""
+        budget = budget_service.get_budget_settings(db_session, "no-such-workspace")
+        assert budget["monthly_limit_usd"] == 10.0
+        assert budget["hard_limit"] is True
