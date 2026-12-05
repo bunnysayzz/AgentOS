@@ -13,6 +13,7 @@ interface PasswordFormProps {
   onToggleShowNewPassword: () => void
   pending: boolean
   onSubmit: (e: React.FormEvent) => void
+  minPasswordLength?: number
 }
 
 /** Password section - handled by Firebase Auth, not the backend. */
@@ -20,7 +21,7 @@ export default function PasswordForm({
   currentPassword, newPassword, confirmPassword,
   onCurrentPasswordChange, onNewPasswordChange, onConfirmPasswordChange,
   showPassword, showNewPassword, onToggleShowPassword, onToggleShowNewPassword,
-  pending, onSubmit,
+  pending, onSubmit, minPasswordLength = 8,
 }: PasswordFormProps) {
   return (
     <form onSubmit={onSubmit} className="glass-panel p-6 space-y-5">
@@ -64,10 +65,10 @@ export default function PasswordForm({
             type={showNewPassword ? 'text' : 'password'}
             value={newPassword}
             onChange={(e) => onNewPasswordChange(e.target.value)}
-            placeholder="At least 6 characters"
+            placeholder={`At least ${minPasswordLength} characters`}
             className="input-field pr-10"
             required
-            minLength={6}
+            minLength={minPasswordLength}
           />
           <button
             type="button"

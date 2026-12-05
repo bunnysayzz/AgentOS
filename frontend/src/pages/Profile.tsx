@@ -6,6 +6,8 @@ import { toast } from '@/components/Toast'
 import { SkeletonPage } from '@/components/Skeleton'
 import PageHeader from '@/components/PageHeader'
 import { uploadAvatar, changeFirebasePassword, firebaseAuth, resendVerificationEmail, reloadFirebaseUser, firebaseSignOut, deleteAvatar } from '@/services/firebase'
+import { fetchSetupStatus } from '@/services/demo'
+import { passwordMinLength } from '@/utils/setupFlags'
 import { confirm } from '@/components/ConfirmDialog'
 import { apiErrorMessage, errorCode } from '@/types/api'
 import ProfileForm from '@/components/profile/ProfileForm'
@@ -48,6 +50,15 @@ export default function Profile() {
     queryFn: () => api.get<UserProfile>('/users/me').then((r) => r.data),
     retry: 1,
   })
+
+  // Minimum password length from Admin Settings (default 8, Firebase floor 6).
+  const { data: setupStatus } = useQuery({
+    queryKey: ['setup-status'],
+    queryFn: fetchSetupStatus,
+    staleTime: 10 * 60_000,
+    retry: false,
+  })
+  const minPasswordLength = passwordMinLength(setupStatus)
 
   // Fallback profile assembled from the auth store (kept in sync on login
   // and after profile saves), so the page is never blank even if the API
@@ -148,7 +159,7 @@ export default function Profile() {
       if (code.includes('wrong-password') || code.includes('invalid-credential')) {
         toast.error('Password change failed', 'Current password is incorrect.')
       } else if (code.includes('weak-password')) {
-        toast.error('Password change failed', 'New password is too weak. Use at least 6 characters.')
+        toast.error('Password change failed', `New password is too weak. Use at least ${minPasswordLength} characters.`)
       } else {
         toast.error('Password change failed', apiErrorMessage(err, 'Could not change password'))
       }
@@ -170,8 +181,8 @@ export default function Profile() {
       toast.error('Passwords do not match', 'Please make sure both passwords match.')
       return
     }
-    if (newPassword.length < 6) {
-      toast.error('Password too short', 'Password must be at least 6 characters.')
+    if (newPassword.length < minPasswordLength) {
+      toast.error('Password too short', `Password must be at least ${minPasswordLength} characters.`)
       return
     }
     passwordMutation.mutate({ current_password: currentPassword, new_password: newPassword })
@@ -292,6 +303,7 @@ export default function Profile() {
         onToggleShowNewPassword={() => setShowNewPassword(!showNewPassword)}
         pending={passwordMutation.isPending}
         onSubmit={handlePasswordSubmit}
+        minPasswordLength={minPasswordLength}
       />
 
       <DangerZone
