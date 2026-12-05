@@ -248,15 +248,25 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
           </button>
         </div>
       ) : agentDetailTab === 'chat' ? (
-        <ChatInterface
-          systemPrompt={agent.system_prompt}
-          defaultModel={agent.model_name || 'gpt-4o-mini'}
-          workspaceId={wsId!}
-          agentId={agent.id}
-          showProviderSelector={false}
-          title={agent.name}
-          height="500px"
-        />
+        <div className="space-y-3">
+          <div className="flex justify-end">
+            <Link
+              to={`/playground?type=agent&agentId=${encodeURIComponent(agent.id)}`}
+              className="btn-secondary flex items-center gap-2 text-sm"
+            >
+              <PlayIcon size={14} /> Open in Playground
+            </Link>
+          </div>
+          <ChatInterface
+            systemPrompt={agent.system_prompt}
+            defaultModel={agent.model_name || 'gpt-4o-mini'}
+            workspaceId={wsId!}
+            agentId={agent.id}
+            showProviderSelector={false}
+            title={agent.name}
+            height="500px"
+          />
+        </div>
       ) : null}
       {chatAgent && <DemoChat agent={chatAgent} onClose={() => setChatAgent(null)} />}
 
