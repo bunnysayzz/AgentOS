@@ -114,7 +114,13 @@ async def get_dashboard_stats(
         demo = await demo_service.get_demo_workspace(db)
         if demo is None or str(demo["id"]) != str(workspace_id):
             workspace_id = None
-    ws_id = workspace_id or (workspaces[0]["id"] if workspaces else None)
+    # The default is the oldest own workspace, never the first row of a
+    # list sorted by updated_at: that row changes whenever any workspace
+    # is touched, so the dashboard showed a different workspace's numbers
+    # from one load to the next. Same rule as the frontend's
+    # pickDefaultWorkspace, so both ends heal to the same workspace.
+    default_ws = workspace_service.pick_default_workspace(workspaces)
+    ws_id = workspace_id or (str(default_ws["id"]) if default_ws else None)
     ws_stats = await _workspace_stats(db, ws_id, days) if ws_id else None
 
     # The public demo workspace is not a membership, so workspace_count
@@ -135,7 +141,15 @@ async def get_dashboard_stats(
 
     return {
         "workspaces": [
-            {"id": w["id"], "name": w["name"], "role": w.get("role")}
+            {
+                "id": w["id"],
+                "name": w["name"],
+                "role": w.get("role"),
+                # The frontend's pickDefaultWorkspace applies the same
+                # oldest-own-workspace rule as the backend fallback, so
+                # it needs the timestamp the rule sorts on.
+                "created_at": w.get("created_at"),
+            }
             for w in workspaces
         ],
         "workspace_count": workspace_count,
@@ -156,15 +170,29 @@ async def get_workspace_resource_counts(db: FirestoreDB, ws_id: str) -> dict:
 
     Tool count uses :func:`tool_service.count_workspace_tools` (workspace
     tools + public tools), not a raw workspace_id count - the Tools page
-    lists both, so a raw count disagrees with it on screen.
+    lists both, so a raw count disagrees with it on screen. Team count
+    uses the same query the Teams page lists from, so the dashboard card
+    and the Teams page can never disagree.
     """
-    from app.services import agent_service, artifact_service, prompt_service, tool_service, workflow_service
+    from app.services import (
+        agent_service,
+        agent_team_service,
+        artifact_service,
+        prompt_service,
+        tool_service,
+        workflow_service,
+    )
+
+    _teams, team_total = await agent_team_service.list_workspace_teams(
+        db, str(ws_id)
+    )
 
     return {
         "agent_count": db.count(agent_service.AGENTS, "workspace_id", str(ws_id)),
         "workflow_count": db.count(workflow_service.WORKFLOWS, "workspace_id", str(ws_id)),
         "prompt_count": db.count(prompt_service.PROMPTS, "workspace_id", str(ws_id)),
         "tool_count": await tool_service.count_workspace_tools(db, str(ws_id)),
+        "team_count": team_total,
         "secret_count": db.count("secrets", "workspace_id", str(ws_id)),
         "artifact_count": db.count(artifact_service.ARTIFACTS, "workspace_id", str(ws_id)),
     }
