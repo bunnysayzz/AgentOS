@@ -57,7 +57,7 @@ const SECTIONS: { title: string; desc: string; keys: string[] }[] = [
 
 const SOURCE_BADGE: Record<string, string> = {
   env: 'bg-sky-500/10 text-sky-400 border-sky-500/30',
-  file: 'bg-violet-500/10 text-violet-400 border-violet-500/30',
+  file: 'bg-primary-500/10 text-primary-400 border-primary-500/30',
   saved: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30',
   default: 'bg-surface-700/40 text-surface-400 border-surface-600/30',
   'local-mode': 'bg-amber-500/10 text-amber-400 border-amber-500/30',

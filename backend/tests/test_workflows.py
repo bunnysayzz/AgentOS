@@ -184,3 +184,32 @@ class TestWorkflowExecution:
             headers=auth_headers,
         )
         assert resp.status_code == 404
+
+    async def test_workspace_recent_executions(self, client, auth_headers, test_workspace):
+        wf = await _create_workflow(client, auth_headers, test_workspace["id"], name="WF Recent")
+        await client.patch(
+            f"/api/v1/workspaces/{test_workspace['id']}/workflows/{wf['id']}",
+            json={"status": "active"},
+            headers=auth_headers,
+        )
+        await client.post(
+            f"/api/v1/workspaces/{test_workspace['id']}/workflows/{wf['id']}/execute",
+            json={},
+            headers=auth_headers,
+        )
+        listing = await client.get(
+            f"/api/v1/workspaces/{test_workspace['id']}/executions",
+            headers=auth_headers,
+        )
+        assert listing.status_code == 200
+        assert len(listing.json()) == 1
+        assert listing.json()[0]["workflow_name"] == "WF Recent"
+        assert listing.json()[0]["workflow_id"] == wf["id"]
+
+    async def test_workspace_recent_executions_empty(self, client, auth_headers, test_workspace):
+        listing = await client.get(
+            f"/api/v1/workspaces/{test_workspace['id']}/executions",
+            headers=auth_headers,
+        )
+        assert listing.status_code == 200
+        assert listing.json() == []

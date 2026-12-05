@@ -96,11 +96,11 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
           {list.map((wf) => (
             <div key={wf.id} onClick={() => navigate(detailPath(wf.id))} className="card flex items-center justify-between group cursor-pointer hover:border-surface-600/50 transition-all duration-200">
               <div className="flex items-center gap-4">
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-violet-500/20 to-violet-600/20 border border-violet-500/10 flex items-center justify-center">
-                  <WorkflowIcon size={18} className="text-violet-400" />
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500/20 to-primary-600/20 border border-primary-500/10 flex items-center justify-center">
+                  <WorkflowIcon size={18} className="text-primary-400" />
                 </div>
                 <div>
-                  <p className="font-medium group-hover:text-violet-400 transition-colors">{wf.name}</p>
+                  <p className="font-medium group-hover:text-primary-400 transition-colors">{wf.name}</p>
                   <p className="text-sm text-surface-500">{wf.trigger_type || 'manual'} · {wf.status} · {wf.created_at?.slice(0, 10)}</p>
                 </div>
               </div>

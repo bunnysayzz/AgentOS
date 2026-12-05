@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.db import FirestoreDB
 from app.core.database import get_db
@@ -11,13 +11,35 @@ from app.schemas.execution_graph import (
     ExecutionGraphNodeResponse,
     ExecutionGraphResponse,
 )
+from app.schemas.workflow import WorkspaceExecutionResponse
 from app.models.workspace import Workspace
-from app.services import execution_graph_service
+from app.services import execution_graph_service, workflow_service
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/executions/{execution_id}",
     tags=["Execution Graph"],
 )
+
+# Workspace-wide recent executions, for the Execution Graphs picker.
+recent_router = APIRouter(
+    prefix="/workspaces/{workspace_id}/executions",
+    tags=["Execution Graph"],
+)
+
+
+@recent_router.get("", response_model=list[WorkspaceExecutionResponse])
+@recent_router.get("/", response_model=list[WorkspaceExecutionResponse])
+async def list_recent_executions(
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Recent executions across every workflow in the workspace, newest first."""
+    executions, _ = await workflow_service.list_workspace_executions(
+        db, str(workspace.id), page=page, page_size=page_size
+    )
+    return [WorkspaceExecutionResponse.model_validate(e) for e in executions]
 
 
 @router.get("/graph", response_model=ExecutionGraphResponse)
