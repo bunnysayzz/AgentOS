@@ -12,6 +12,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
+import { useIsGuest } from '@/utils/guest'
 import { fetchSetupStatus } from '@/services/demo'
 import { instanceName } from '@/utils/setupFlags'
 
@@ -92,9 +93,14 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
   const [open, setOpen] = useState(false)
   const navigate = useNavigate()
   const { selectedWorkspaceId, selectedWorkspaceName, setSelectedWorkspace } = useWorkspaceStore()
+  const isGuest = useIsGuest()
+  // Signed-in only: guests have no workspace list, and firing this as a
+  // guest just 401s against an endpoint that can never return data for
+  // them. Their only workspace is the demo one, merged in below.
   const { data: workspaces } = useQuery({
     queryKey: ['workspaces'],
     queryFn: () => api.get('/workspaces/').then((r) => r.data),
+    enabled: !isGuest,
   })
   // The public demo workspace is not a membership, so GET /workspaces
   // never lists it - merge it in here so signed-in users can switch to

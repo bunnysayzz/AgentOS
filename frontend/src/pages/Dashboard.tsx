@@ -14,6 +14,7 @@ import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { isLocalMode } from '@/utils/localMode'
 import { useIsGuest } from '@/utils/guest'
 import { fetchDemoWorkspace, type DemoAgent } from '@/services/demo'
+import { pickDefaultWorkspace } from '@/utils/defaultWorkspace'
 import DemoChat from '@/components/DemoChat'
 import MyInvites from '@/components/MyInvites'
 import { cn } from '@/utils/cn'
@@ -223,17 +224,21 @@ export default function Dashboard() {
   })
 
   // If nothing is selected yet (fresh login, direct deep link) but the user
-  // has workspaces, adopt the first one so dashboard + sidebar agree.
-  // A persisted selection can also point at a workspace that no longer
-  // exists (deleted, or the public demo workspace after its hourly reset
-  // rotated its id): the dashboard then shows that phantom's zeros until
-  // the user re-selects a real workspace. Heal the store to the first
-  // real workspace - unless the user is viewing the demo workspace,
+  // has workspaces, adopt the default own workspace so dashboard + sidebar
+  // agree. A persisted selection can also point at a workspace that no
+  // longer exists (deleted, or the public demo workspace after its hourly
+  // reset rotated its id): the dashboard then shows that phantom's zeros
+  // until the user re-selects a real workspace. Heal the store to the
+  // default own workspace - unless the user is viewing the demo workspace,
   // which is never in the membership list by design, and not until the
-  // demo id is known, so a demo viewer is never yanked out of it.
+  // demo id is known, so a demo viewer is never yanked out of it. The
+  // demo selection can only reach a signed-in user by an explicit switch:
+  // sign-in clears the persisted selection (see AuthModeReset), so a
+  // carried-over demo selection never lands here.
   useEffect(() => {
     if (!isAuthenticated || !stats?.workspaceCount || !stats.workspaces?.length) return
-    const first = stats.workspaces[0]
+    const first = pickDefaultWorkspace(stats.workspaces)
+    if (!first) return
     if (!selectedWorkspaceId) {
       setSelectedWorkspace(first.id, first.name)
       return

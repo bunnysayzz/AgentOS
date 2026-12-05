@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import WorkspaceDetail from './WorkspaceDetail'
 import { useAuthStore } from '@/stores/authStore'
@@ -12,7 +12,13 @@ vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }))
 
+vi.mock('@/services/demo', () => ({
+  fetchDemoWorkspace: vi.fn(),
+  fetchSetupStatus: vi.fn(),
+}))
+
 import api from '@/services/api'
+import { fetchDemoWorkspace } from '@/services/demo'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
@@ -368,6 +374,123 @@ describe('WorkspaceDetail - team invites', () => {
 
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith('/workspaces/ws-1/team/invites/inv-1/cancel')
+    })
+  })
+})
+
+function LocationDisplay() {
+  const location = useLocation()
+  return <div data-testid="location">{location.pathname}</div>
+}
+
+function renderStaleDetail() {
+  return render(
+    <MemoryRouter initialEntries={['/workspaces/ws-stale']}>
+      <LocationDisplay />
+      <Routes>
+        <Route
+          path="/workspaces/:workspaceId"
+          element={
+            <QueryClientProvider client={queryClient}>
+              <WorkspaceDetail />
+            </QueryClientProvider>
+          }
+        />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+const DEMO_WS = {
+  id: 'demo-new',
+  name: 'Demo Workspace',
+  slug: 'demo-workspace',
+  description: null,
+  is_demo: true,
+  counts: { agents: 0, workflows: 0, prompts: 0, tools: 0, memory_entries: 0, artifacts: 0 },
+  published_agents: [],
+}
+
+describe('WorkspaceDetail - stale id redirects instead of a dead end', () => {
+  beforeEach(() => {
+    queryClient.clear()
+    vi.clearAllMocks()
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-stale', selectedWorkspaceName: 'Stale' })
+  })
+
+  function mockStaleBackend(ownList: { id: string; name: string }[]) {
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws-stale') {
+        return Promise.reject({ response: { status: 404, data: { detail: 'Workspace not found' } } })
+      }
+      if (url === '/workspaces/demo-new') {
+        return Promise.resolve({ data: { id: 'demo-new', name: 'Demo Workspace', is_demo: true } })
+      }
+      if (url === '/workspaces/ws-personal') {
+        return Promise.resolve({ data: { id: 'ws-personal', name: 'Personal' } })
+      }
+      if (url === '/workspaces/') {
+        return Promise.resolve({ data: ownList })
+      }
+      return Promise.resolve({ data: [] })
+    })
+  }
+
+  it('guest with a stale id lands on the current demo workspace', async () => {
+    useAuthStore.setState({
+      accessToken: null, refreshToken: null, user: null,
+      isAuthenticated: false, justSignedIn: false, signedInAt: null,
+    })
+    ;(fetchDemoWorkspace as any).mockResolvedValue(DEMO_WS)
+    mockStaleBackend([])
+    renderStaleDetail()
+
+    await waitFor(() => {
+      expect(screen.getByTestId('location')).toHaveTextContent('/workspaces/demo-new')
+    })
+  })
+
+  it('guest with a stale id and no demo workspace lands on the list', async () => {
+    useAuthStore.setState({
+      accessToken: null, refreshToken: null, user: null,
+      isAuthenticated: false, justSignedIn: false, signedInAt: null,
+    })
+    ;(fetchDemoWorkspace as any).mockRejectedValue({ response: { status: 403 } })
+    mockStaleBackend([])
+    renderStaleDetail()
+
+    await waitFor(() => {
+      expect(screen.getByTestId('location')).toHaveTextContent(/^\/workspaces$/)
+    })
+  })
+
+  it('signed-in user with a stale id lands on their own workspace', async () => {
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true, justSignedIn: false,
+      user: { id: 'u-1', email: 'u@example.com', username: 'user', fullName: 'User' },
+      signedInAt: Date.now(),
+    })
+    ;(fetchDemoWorkspace as any).mockResolvedValue(DEMO_WS)
+    mockStaleBackend([{ id: 'ws-personal', name: 'Personal' }])
+    renderStaleDetail()
+
+    await waitFor(() => {
+      expect(screen.getByTestId('location')).toHaveTextContent('/workspaces/ws-personal')
+    })
+  })
+
+  it('signed-in user with a stale id and no workspaces lands on the list', async () => {
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true, justSignedIn: false,
+      user: { id: 'u-1', email: 'u@example.com', username: 'user', fullName: 'User' },
+      signedInAt: Date.now(),
+    })
+    ;(fetchDemoWorkspace as any).mockResolvedValue(DEMO_WS)
+    mockStaleBackend([])
+    renderStaleDetail()
+
+    await waitFor(() => {
+      expect(screen.getByTestId('location')).toHaveTextContent(/^\/workspaces$/)
     })
   })
 })
