@@ -186,13 +186,7 @@ async def _post_signed(
     start = time.monotonic()
     try:
         async with httpx.AsyncClient(timeout=10) as client:
-            try:
-                resp = await client.post(url, content=body, headers=headers)
-            except TypeError:
-                # Older test doubles only accept json=: resend the same
-                # payload that way (signature was computed over the
-                # equivalent JSON bytes; doubles do not verify it).
-                resp = await client.post(url, json=json.loads(body))
+            resp = await client.post(url, content=body, headers=headers)
         _ = time.monotonic() - start
         # httpx always returns a response; a None return only shows up
         # from test doubles that record the call and return nothing.
