@@ -21,6 +21,15 @@ class MemorySearchQuery(BaseModel):
     limit: int = Field(10, ge=1, le=100)
 
 
+class MemorySessionSummary(BaseModel):
+    session_id: str
+    entry_count: int
+    first_created_at: datetime | None = None
+    last_created_at: datetime | None = None
+    agent_ids: list[str] = []
+    preview: str | None = None
+
+
 class MemoryEntryResponse(BaseModel):
     id: UUID
     workspace_id: UUID | None
