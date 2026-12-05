@@ -202,7 +202,10 @@ async def test_slack_notify_posts_to_configured_webhook(db_session: FirestoreDB,
 
 @pytest.mark.asyncio
 async def test_public_builtin_tools_execute_via_run_tool(db_session: FirestoreDB):
-    """All six public builtin tools run through run_tool and return real results."""
+    """The original six public builtin tools run through run_tool and return real results.
+
+    GitHub search and write-code are covered in test_builtin_tools_v2.py.
+    """
     await demo_service.seed_public_content(db_session)
     cases = [
         ("calculator", {"expression": "(12 + 8) * 3"}, lambda d: d["result"] == 60),
