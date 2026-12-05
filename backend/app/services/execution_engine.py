@@ -752,6 +752,96 @@ async def _resolve_tool(
     return None
 
 
+async def _execute_node_with_policy(
+    db: FirestoreDB,
+    workflow: dict,
+    execution: dict,
+    node: dict,
+    context: dict,
+    graph_nodes: dict,
+    parent_node_id: str | None = None,
+    depth: int = 0,
+    workflow_chain: tuple = (),
+) -> dict:
+    """Run one node with its retry and error policy.
+
+    ``config.retry`` is ``{max_attempts, backoff_ms, backoff_factor}``
+    (max_attempts 1 means no retry, the default). ``config.on_error``
+    is ``stop`` (default: the failure fails the run),
+    ``continue`` (the run carries on with ``{"error": ...}`` as the node
+    output), or ``continue_with_default`` (the run carries on with
+    ``config.default_output``). The attempt count lands on the node
+    output and the graph node, so a retried node shows its work.
+    """
+    config = node.get("config") or {}
+    retry = config.get("retry") or {}
+    try:
+        max_attempts = int(retry.get("max_attempts", 1))
+    except (TypeError, ValueError):
+        max_attempts = 1
+    max_attempts = max(1, min(max_attempts, 5))
+    try:
+        backoff_ms = int(retry.get("backoff_ms", 500))
+    except (TypeError, ValueError):
+        backoff_ms = 500
+    backoff_ms = max(0, min(backoff_ms, 60000))
+    try:
+        backoff_factor = float(retry.get("backoff_factor", 2.0))
+    except (TypeError, ValueError):
+        backoff_factor = 2.0
+    backoff_factor = max(1.0, min(backoff_factor, 10.0))
+    on_error = str(config.get("on_error") or "stop").lower()
+    if on_error not in ("stop", "continue", "continue_with_default"):
+        on_error = "stop"
+
+    last_exc: Exception | None = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            output = await _execute_workflow_node(
+                db, workflow, execution, node, context, graph_nodes,
+                parent_node_id=parent_node_id, depth=depth,
+                workflow_chain=workflow_chain,
+            )
+            if attempt > 1:
+                output["attempts"] = attempt
+                await _annotate_node_attempts(db, graph_nodes.get(node.get("id")), output, attempt)
+            return output
+        except Exception as exc:  # noqa: BLE001 - policy decides, not the type
+            last_exc = exc
+            if attempt < max_attempts:
+                await asyncio.sleep(backoff_ms * (backoff_factor ** (attempt - 1)) / 1000.0)
+
+    error_text = str(last_exc) if last_exc is not None else "node failed"
+    if on_error == "continue":
+        output = {"error": error_text, "continued": True, "attempts": max_attempts}
+        await _annotate_node_attempts(db, graph_nodes.get(node.get("id")), output, max_attempts)
+        return output
+    if on_error == "continue_with_default":
+        output = dict(config.get("default_output") or {})
+        output["continued"] = True
+        output["attempts"] = max_attempts
+        await _annotate_node_attempts(db, graph_nodes.get(node.get("id")), output, max_attempts)
+        return output
+    raise last_exc  # type: ignore[misc]
+
+
+async def _annotate_node_attempts(
+    db: FirestoreDB, gnode: dict | None, output: dict, attempts: int
+) -> None:
+    """Record the attempt count on a graph node without dropping its output."""
+    if gnode is None:
+        return
+    merged = dict(gnode.get("output_data") or {})
+    merged.update(output)
+    merged["attempts"] = attempts
+    try:
+        await execution_graph_service.update_node_status(
+            db, gnode, gnode.get("status") or NodeStatus.COMPLETED, output_data=merged
+        )
+    except Exception:  # noqa: BLE001 - annotation is best-effort
+        logger.warning("could not annotate node attempts for %s", gnode.get("id"))
+
+
 async def _execute_workflow_node(
     db: FirestoreDB,
     workflow: dict,
@@ -1452,7 +1542,7 @@ async def _walk_dag(
             db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
             return context, True
 
-        output = await _execute_workflow_node(
+        output = await _execute_node_with_policy(
             db, workflow, execution, node, context, graph_nodes,
             parent_node_id=parent_node_id, depth=depth,
             workflow_chain=workflow_chain,

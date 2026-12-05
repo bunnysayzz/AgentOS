@@ -87,6 +87,28 @@ describe('stepsToDag / dagToSteps', () => {
       { id: 'step-2', type: 'agent', name: 'Research', config: '', refId: 'agent-1' },
     ])
   })
+
+  it('round-trips retries and on-error policy through the node config', () => {
+    const steps: WorkflowStep[] = [
+      { id: 'step-1', type: 'tool', name: 'Flaky', config: '', retries: 2, onError: 'continue' },
+      { id: 'step-2', type: 'tool', name: 'Plain', config: '', onError: 'continue_with_default' },
+    ]
+    const dag = stepsToDag(steps)
+    expect(dag?.nodes).toEqual([
+      {
+        id: 'step-1', type: 'tool', name: 'Flaky',
+        config: { retry: { max_attempts: 3 }, on_error: 'continue' },
+      },
+      {
+        id: 'step-2', type: 'tool', name: 'Plain',
+        config: { on_error: 'continue_with_default' },
+      },
+    ])
+    expect(dagToSteps(dag)).toEqual([
+      { id: 'step-1', type: 'tool', name: 'Flaky', config: '', retries: 2, onError: 'continue' },
+      { id: 'step-2', type: 'tool', name: 'Plain', config: '', onError: 'continue_with_default' },
+    ])
+  })
 })
 
 describe('WorkflowStepsEditor', () => {
