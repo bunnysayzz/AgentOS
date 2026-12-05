@@ -319,7 +319,7 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
             </div>
             {editingSteps ? (
               <div className="space-y-4">
-                <WorkflowStepsEditor steps={steps} onChange={setSteps} />
+                <WorkflowStepsEditor steps={steps} onChange={setSteps} wsId={wsId || undefined} />
                 <div className="flex gap-2">
                   <button onClick={() => setEditingSteps(false)} className="btn-secondary flex-1">Cancel</button>
                   <button onClick={() => saveSteps(stepsToDag(steps))} disabled={savingSteps} className="btn-primary flex-1">

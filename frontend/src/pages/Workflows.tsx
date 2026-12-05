@@ -139,7 +139,7 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
               <p className="text-xs text-surface-500 mt-1">5 fields: minute hour day-of-month month day-of-week (UTC)</p>
             </div>
           )}
-          <WorkflowStepsEditor steps={steps} onChange={setSteps} />
+          <WorkflowStepsEditor steps={steps} onChange={setSteps} wsId={wsId || undefined} />
         </CreateModal>
       )}
     </div>
