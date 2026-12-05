@@ -257,21 +257,28 @@ async def get_cost_dashboard(
 @router.get("/mcp/calls", response_model=list[dict])
 async def list_recent_calls(
     workspace_id: UUID | None = Query(None),
+    execution_id: UUID | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
     db: FirestoreDB = Depends(get_db),
     current_user: dict | None = Depends(get_optional_user),
 ):
     """List recent LLM calls for observability."""
-    calls = await mcp_service.get_recent_calls(db, workspace_id=workspace_id, limit=limit)
+    calls = await mcp_service.get_recent_calls(
+        db, workspace_id=workspace_id, limit=limit, execution_id=execution_id
+    )
     return [
         {
             "id": str(c.get("id", "")),
             "provider": c.get("provider", ""),
             "model_name": c.get("model_name", ""),
+            "execution_id": c.get("execution_id"),
+            "agent_id": c.get("agent_id"),
             "prompt_tokens": c.get("prompt_tokens", 0),
             "completion_tokens": c.get("completion_tokens", 0),
             "total_tokens": c.get("total_tokens", 0),
             "cost_usd": c.get("cost_usd", 0),
+            "cost_known": c.get("cost_known", True),
+            "cost_source": c.get("cost_source", "table"),
             "duration_ms": c.get("duration_ms", 0),
             "is_error": c.get("is_error", False),
             "status": "error" if c.get("is_error") else "success",

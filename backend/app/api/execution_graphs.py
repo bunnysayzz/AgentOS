@@ -42,6 +42,37 @@ async def list_recent_executions(
     return [WorkspaceExecutionResponse.model_validate(e) for e in executions]
 
 
+@router.get("/trace")
+async def get_execution_trace(
+    execution_id: UUID,
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    db: FirestoreDB = Depends(get_db),
+):
+    """One trace for one run: execution, graph nodes, linked runs and
+    steps, ledger calls, and telemetry events, with the totals from
+    each source side by side.
+
+    The id may be a workflow execution id or an agent/team run id.
+    A 404 means no execution or run with that id exists in this
+    workspace. Runs from another workspace are never returned: the
+    trace is checked against the workspace the execution belongs to.
+    """
+    trace = await execution_graph_service.get_execution_trace(db, execution_id)
+    if trace is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
+    trace_ws = trace.get("workspace_id")
+    if trace_ws and str(trace_ws) != str(workspace.id):
+        # The demo workspace is readable by guests; a signed-in user
+        # asking for a trace there passes the same check as the graph
+        # endpoint, which allows the demo workspace through.
+        from app.services import demo_service
+
+        demo = await demo_service.get_demo_workspace(db)
+        if demo is None or str(demo["id"]) != str(trace_ws):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
+    return trace
+
+
 @router.get("/graph", response_model=ExecutionGraphResponse)
 async def get_execution_graph(
     execution_id: UUID,
