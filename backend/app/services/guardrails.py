@@ -320,7 +320,10 @@ def estimate_call_cost_usd(model: str, messages, max_tokens: int | None) -> floa
     return estimate_cost(model or "gpt-4o", input_tokens, output_tokens)
 
 
-def check_reservation(db, workspace_id: str | None, budget: dict, run_cost_usd: float, model: str, messages, max_tokens: int | None) -> None:
+def check_reservation(
+    db, workspace_id: str | None, budget: dict, run_cost_usd: float, model: str, messages, max_tokens: int | None,
+    agent_id: str | None = None, user_id: str | None = None,
+) -> None:
     """Reserve the next call against every budget that applies.
 
     Raises :class:`BudgetExceededError` before the provider call when
@@ -328,6 +331,10 @@ def check_reservation(db, workspace_id: str | None, budget: dict, run_cost_usd: 
     the estimated max cost of the next call. Parallel runs share the
     workspace ledger, so each call re-reads it: two runs racing the
     same cap both see the other's spend on their next call.
+
+    A per-agent or per-user cap blocks only that agent or user: the
+    check reads that scope's spend from the same llm_calls ledger and
+    never touches other agents' or users' runs.
     """
     estimate = estimate_call_cost_usd(model, messages, max_tokens)
     max_cost = budget.get("max_cost_usd")
@@ -347,7 +354,9 @@ def check_reservation(db, workspace_id: str | None, budget: dict, run_cost_usd: 
         return
     monthly_limit = settings.get("monthly_limit_usd")
     daily_limit = settings.get("daily_limit_usd")
-    if monthly_limit is None and daily_limit is None:
+    agent_limit = (settings.get("per_agent_limits") or {}).get(str(agent_id)) if agent_id else None
+    user_limit = (settings.get("per_user_limits") or {}).get(str(user_id)) if user_id else None
+    if monthly_limit is None and daily_limit is None and agent_limit is None and user_limit is None:
         return
     if monthly_limit is not None:
         spent = budget_service.get_period_costs(db, str(workspace_id), "monthly")["total_cost_usd"]
@@ -365,6 +374,26 @@ def check_reservation(db, workspace_id: str | None, budget: dict, run_cost_usd: 
                 f"exceeded by the next model call (estimated ${estimate:.6f}, "
                 f"already spent ${spent:.6f} today)."
             )
+    if agent_id:
+        if agent_limit is not None:
+            spent = budget_service.get_agent_spend(db, str(workspace_id), str(agent_id), "monthly")
+            if spent + estimate > float(agent_limit):
+                raise BudgetExceededError(
+                    f"agent budget ${float(agent_limit):g} would be exceeded "
+                    f"by the next model call (estimated ${estimate:.6f}, agent "
+                    f"already spent ${spent:.6f} this month). Other agents are "
+                    "not affected."
+                )
+    if user_id:
+        if user_limit is not None:
+            spent = budget_service.get_user_spend(db, str(workspace_id), str(user_id), "monthly")
+            if spent + estimate > float(user_limit):
+                raise BudgetExceededError(
+                    f"user budget ${float(user_limit):g} would be exceeded "
+                    f"by the next model call (estimated ${estimate:.6f}, user "
+                    f"already spent ${spent:.6f} this month). Other users are "
+                    "not affected."
+                )
 
 
 # ─── Output validation (CrewAI guardrail shape) ──────────────────

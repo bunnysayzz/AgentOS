@@ -390,6 +390,7 @@ async def _call_model(
     tool_schemas: list[dict] | None,
     execution_id: str | None,
     api_key_override: str | None = None,
+    user_id: str | None = None,
 ) -> dict:
     """One LLM call with tools when bound, plain completion otherwise.
 
@@ -420,6 +421,7 @@ async def _call_model(
             execution_id=execution_id,
             preferred_provider=preferred,
             tools=tool_schemas,
+            user_id=user_id,
             **extra,
         )
     response = await mcp_service.route_chat_completion(
@@ -429,6 +431,7 @@ async def _call_model(
         agent_id=agent["id"],
         execution_id=execution_id,
         preferred_provider=preferred,
+        user_id=user_id,
         **extra,
     )
     return {
@@ -976,6 +979,8 @@ async def run_agent_stream(
                     run.get("cost_usd") or 0.0,
                     agent.get("model_name") or "gpt-4o",
                     messages, agent.get("max_tokens"),
+                    agent_id=str(agent["id"]),
+                    user_id=run.get("user_id"),
                 )
             except BudgetExceededError as exc:
                 await run_store.add_step(db, run, {
@@ -1001,7 +1006,7 @@ async def run_agent_stream(
 
             model_started = time.monotonic()
             try:
-                raw = await _call_model(db, agent, messages, tool_schemas, execution_id, api_key_override)
+                raw = await _call_model(db, agent, messages, tool_schemas, execution_id, api_key_override, run.get("user_id"))
             except Exception as exc:
                 raise RunError(str(exc))
             provider_used = raw.get("provider") or provider_used

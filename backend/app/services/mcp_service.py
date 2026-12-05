@@ -460,6 +460,7 @@ def _record_call(
     cost_source: str = "table",
     eval_run_id: str | None = None,
     trace_id: str | None = None,
+    user_id: str | None = None,
 ) -> dict:
     """Persist an LLM call record to Firestore.
 
@@ -468,10 +469,13 @@ def _record_call(
     can say the cost is unknown instead of showing a made-up number.
     ``eval_run_id`` tags judge and agent calls made by an eval run, so
     eval spend can be separated from user spend (telemetry S7).
+    ``user_id`` tags the call with the user who ran it, so per-user
+    budgets and the by-user cost breakdown read the same ledger.
     """
     call = stamp({
         "workspace_id": str(workspace_id) if workspace_id else None,
         "agent_id": str(agent_id) if agent_id else None,
+        "user_id": str(user_id) if user_id else None,
         "execution_id": str(execution_id) if execution_id else None,
         "provider": provider.value,
         "model_name": model_name,
@@ -1048,6 +1052,7 @@ async def route_chat_completion(
     agent_id: str | None = None,
     execution_id: str | None = None,
     eval_run_id: str | None = None,
+    user_id: str | None = None,
     use_fallback: bool = True,
     preferred_provider: LLMProvider | None = None,
     api_key_override: str | None = None,
@@ -1216,6 +1221,7 @@ async def route_chat_completion(
                 cost_known=priced["pricing_known"],
                 cost_source=priced["cost_source"],
                 eval_run_id=eval_run_id,
+                user_id=user_id,
             )
 
             # A/B routing: record which variant served this request, so
@@ -1273,6 +1279,7 @@ async def route_chat_completion(
                 temperature, request.max_tokens,
                 "", "error", 0, 0, 0.0, duration_ms,
                 True, f"Fallback from {provider.value}: {error_str}", request.stream,
+                user_id=user_id,
             )
 
             if is_fallback or (is_rate_limit_error(error_str) and len(providers_to_try) > 1):
@@ -1306,6 +1313,7 @@ async def route_chat_completion(
         response_content, "stop", prompt_tokens, completion_tokens, cost_usd,
         0, True, f"All providers failed. Last: {last_error}", request.stream,
         cost_known=True, cost_source="no_call",
+        user_id=user_id,
     )
 
     return ChatCompletionResponse(
@@ -1441,6 +1449,7 @@ async def route_chat_completion_raw(
     agent_id: str | None = None,
     execution_id: str | None = None,
     eval_run_id: str | None = None,
+    user_id: str | None = None,
     preferred_provider: LLMProvider | None = None,
     tools: list[dict] | None = None,
     api_key_override: str | None = None,
@@ -1548,6 +1557,7 @@ async def route_chat_completion_raw(
                 cost_known=priced["pricing_known"],
                 cost_source=priced["cost_source"],
                 eval_run_id=eval_run_id,
+                user_id=user_id,
             )
 
             return {
@@ -1660,6 +1670,7 @@ async def stream_chat_completion(
     agent_id: str | None = None,
     execution_id: str | None = None,
     eval_run_id: str | None = None,
+    user_id: str | None = None,
     preferred_provider: LLMProvider | None = None,
 ):
     """Stream a chat completion to an LLM provider.
@@ -1788,6 +1799,7 @@ async def stream_chat_completion(
                 cost_known=priced["pricing_known"],
                 cost_source=priced["cost_source"],
                 eval_run_id=eval_run_id,
+                user_id=user_id,
             )
 
             yield {
@@ -1824,6 +1836,7 @@ async def stream_chat_completion(
             primary_provider, model_name, system_prompt, messages_dict,
             temperature, request.max_tokens, "", "error", 0, 0, 0.0,
             0, True, f"Streaming failed: {last_error or 'No configured providers'}", True,
+            user_id=user_id,
         )
     except Exception:
         pass
