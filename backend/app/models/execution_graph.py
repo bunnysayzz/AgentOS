@@ -19,6 +19,7 @@ class NodeType(str, enum.Enum):
     HUMAN_INPUT = "human_input"
     APPROVAL_GATE = "approval_gate"
     SUB_WORKFLOW = "sub_workflow"
+    PROMPT = "prompt"
     FUNCTION = "function"
 
 
