@@ -14,6 +14,7 @@ class WorkflowBase(BaseModel):
     trigger_type: str | None = Field(None, max_length=64)
     trigger_config: dict | None = None
     schedule_cron: str | None = Field(None, max_length=128)
+    schedule_timezone: str | None = Field(None, max_length=64, description="IANA timezone for schedule_cron, e.g. Asia/Kolkata. Default UTC.")
     timeout_seconds: int | None = None
 
 
@@ -29,6 +30,7 @@ class WorkflowUpdate(BaseModel):
     trigger_config: dict | None = None
     status: WorkflowStatus | None = None
     schedule_cron: str | None = Field(None, max_length=128)
+    schedule_timezone: str | None = Field(None, max_length=64)
     timeout_seconds: int | None = None
 
 

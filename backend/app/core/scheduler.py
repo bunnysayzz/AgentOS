@@ -8,12 +8,35 @@ replace it when scaling out. Guarded so a slow tick never blocks the API.
 """
 
 import asyncio
+import logging
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.core.db import FirestoreDB
 from app.models.workflow import WorkflowStatus
 from app.services import workflow_service
 from app.services.execution_engine import run_workflow_execution, schedule as _schedule
+
+logger = logging.getLogger(__name__)
+
+# One claim row per workflow firing. The doc id is workflow + local minute,
+# so exactly one scheduler can own a firing: the claim is the atomic
+# guard, the workflow row's last_scheduled_run is only the display value.
+SCHEDULER_CLAIMS = "scheduler_claims"
+
+
+def validate_timezone(name: str | None) -> str:
+    """Validate a schedule timezone at save time; returns the name.
+
+    A bad timezone must never be stored: the schedule would silently
+    never fire. Empty means UTC.
+    """
+    tz_name = (name or "UTC").strip() or "UTC"
+    try:
+        ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValueError(f"unknown timezone: '{tz_name}'")
+    return tz_name
 
 
 def parse_cron_field(field: str, lo: int, hi: int, sunday_seven: bool = False) -> set[int]:
@@ -140,19 +163,22 @@ def cron_matches(expr: str, dt: datetime | None = None) -> bool:
     )
 
 
-async def scheduler_tick(db: FirestoreDB) -> int:
+async def scheduler_tick(db: FirestoreDB, now: datetime | None = None) -> int:
     """Fire scheduled workflows whose cron matches this minute.
 
-    Each workflow runs at most once per minute (tracked via
-    ``last_scheduled_run``). Returns the number of executions started.
-    Retention pruning runs from the same tick, at most once a day.
+    Each workflow fires at most once per minute in its own timezone.
+    The firing is claimed atomically first (a claim row keyed by
+    workflow + local minute, created only when absent), so two ticks
+    in the same minute, or two scheduler processes, cannot double-fire
+    it. A workflow that fails to start leaves a FAILED execution row
+    and a log line instead of vanishing silently. Retention pruning
+    runs from the same tick, at most once a day.
     """
     try:
         maybe_prune_retention(db)
     except Exception:
         pass
-    now = datetime.now(timezone.utc)
-    stamp = now.strftime("%Y-%m-%dT%H:%M")
+    now = now or datetime.now(timezone.utc)
     fired = 0
 
     for wf in db.query(workflow_service.WORKFLOWS):
@@ -161,10 +187,40 @@ async def scheduler_tick(db: FirestoreDB) -> int:
         if (wf.get("trigger_type") or "") != "schedule":
             continue
         cron = wf.get("schedule_cron") or ""
-        if not cron or not cron_matches(cron, now):
+        if not cron:
             continue
-        if (wf.get("last_scheduled_run") or "")[:16] >= stamp:
-            continue  # already fired this minute
+        try:
+            tz_name = validate_timezone(wf.get("schedule_timezone"))
+        except ValueError as exc:
+            logger.warning("workflow %s skipped: %s", wf.get("id"), exc)
+            continue
+        local_now = now.astimezone(ZoneInfo(tz_name))
+        if not cron_matches(cron, local_now):
+            continue
+        stamp = local_now.strftime("%Y-%m-%dT%H:%M")
+
+        # Atomic claim: first writer owns this firing, losers skip.
+        # The claim is the dedupe authority: last_scheduled_run is a
+        # UTC timestamp, so it cannot be compared against a local
+        # minute stamp. Backends without set_if_absent fall back to
+        # the old UTC-minute check on the workflow row.
+        claim_id = f"{wf['id']}:{stamp}"
+        claim = getattr(db, "set_if_absent", None)
+        if claim is None:
+            if (wf.get("last_scheduled_run") or "")[:16] >= now.strftime("%Y-%m-%dT%H:%M"):
+                continue  # already fired this minute
+        else:
+            try:
+                claimed = claim(
+                    SCHEDULER_CLAIMS,
+                    claim_id,
+                    {"workflow_id": str(wf["id"]), "minute": stamp, "timezone": tz_name},
+                )
+            except Exception as exc:  # noqa: BLE001 - a claim store error never breaks the tick
+                logger.warning("schedule claim for workflow %s failed: %s", wf.get("id"), exc)
+                claimed = True
+            if not claimed:
+                continue
 
         # Mark as fired BEFORE creating the execution so a failure can't cause
         # a duplicate run on the next tick.
@@ -180,9 +236,12 @@ async def scheduler_tick(db: FirestoreDB) -> int:
             execution = await workflow_service.start_execution(db, execution)
             _schedule(db, lambda: run_workflow_execution(db, str(execution["id"])))
             fired += 1
-        except Exception:
-            # A broken workflow shouldn't break the whole tick.
-            continue
+        except Exception as exc:
+            # A broken scheduled workflow used to fail silently every
+            # minute forever. Now the miss is visible: a FAILED
+            # execution row the user can see, plus a log line.
+            logger.error("scheduled workflow %s failed to start: %s", wf.get("id"), exc)
+            _record_missed_firing(db, wf, cron, now, str(exc))
 
     # Agent and team run schedules (see run_schedule_service): same
     # once-per-minute dedupe, same mark-before-run rule, same never-
@@ -195,6 +254,34 @@ async def scheduler_tick(db: FirestoreDB) -> int:
         pass
 
     return fired
+
+
+def _record_missed_firing(db: FirestoreDB, wf: dict, cron: str, now: datetime, error: str) -> None:
+    """Write a FAILED execution row for a schedule that never started.
+
+    Best-effort: the row is the user's only evidence that a firing was
+    missed, so a failure to write it must not break the tick either.
+    """
+    try:
+        from app.core.db import now_iso, stamp
+        from app.models.workflow import WorkflowExecutionStatus
+
+        db.add(workflow_service.WORKFLOW_EXECUTIONS, stamp({
+            "workflow_id": str(wf["id"]),
+            "status": WorkflowExecutionStatus.FAILED.value,
+            "input_data": {"trigger": "schedule", "cron": cron, "fired_at": now.isoformat()},
+            "triggered_by": "scheduler",
+            "trigger_event": None,
+            "output_data": None,
+            "error_message": f"scheduled run failed to start: {error}"[:500],
+            "started_at": now_iso(),
+            "completed_at": now_iso(),
+            "duration_ms": 0,
+            "checkpoint_path": None,
+            "snapshot": None,
+        }))
+    except Exception:
+        pass
 
 
 async def run_scheduler(db: FirestoreDB, interval_seconds: int = 60) -> None:
