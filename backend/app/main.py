@@ -154,13 +154,18 @@ async def lifespan(app: FastAPI):
 
 
 async def _demo_reset_loop() -> None:
-    """Re-seed the public demo workspace once an hour while serving."""
+    """Re-seed the public demo workspace once an hour while serving.
+
+    Sleeps to the next wall-clock hour boundary, not a flat 3600s: a
+    flat sleep restarts on every deploy, so on a busy night of deploys
+    the reset never fires at all.
+    """
     from app.core import deployment
     from app.services import demo_service
 
     while True:
         try:
-            await asyncio.sleep(3600)
+            await asyncio.sleep(demo_service.seconds_until_next_hour())
             db = make_db()
             if deployment.is_demo_reset_enabled(db):
                 await demo_service.reset_demo_workspace(db)
