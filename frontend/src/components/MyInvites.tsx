@@ -1,0 +1,110 @@
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import api from '@/services/api'
+import { apiErrorMessage } from '@/types/api'
+import { apiErrorStatus } from '@/utils/apiError'
+import { toast } from '@/components/Toast'
+import { CheckIcon, MailIcon, XIcon } from '@/components/Icons'
+
+export interface MyInvite {
+  id: string
+  workspace_id: string
+  workspace_name?: string | null
+  email: string
+  role: string
+  invited_by_name?: string | null
+  expires_at?: string | null
+  created_at: string
+}
+
+interface MyInvitesProps {
+  // On the /invites page an empty list gets a plain empty state. On the
+  // dashboard the section stays hidden until there is something to show.
+  emptyText?: string
+}
+
+export default function MyInvites({ emptyText }: MyInvitesProps) {
+  const qc = useQueryClient()
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['my-invites'],
+    queryFn: () => api.get<MyInvite[]>('/invites/mine').then((r) => r.data),
+    retry: false,
+  })
+
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ['my-invites'] })
+    qc.invalidateQueries({ queryKey: ['workspaces'] })
+    qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+  }
+
+  // Accept/decline go through the workspace-scoped endpoint by invite id:
+  // the /invites/mine list never carries the raw token (it is only shown
+  // once, at creation), and the endpoint checks the invited email, so a
+  // leaked id cannot be used by the wrong account.
+  const { mutate: accept, isPending: accepting } = useMutation({
+    mutationFn: (inv: MyInvite) =>
+      api.post(`/workspaces/${inv.workspace_id}/team/invites/accept`, { invite_id: inv.id }).then((r) => r.data),
+    onSuccess: () => {
+      invalidate()
+      toast.success('Invite accepted', 'You are now a member of the workspace.')
+    },
+    onError: (err: unknown) => toast.error('Could not accept', apiErrorMessage(err, 'Could not accept the invite.')),
+  })
+
+  const { mutate: decline, isPending: declining } = useMutation({
+    mutationFn: (inv: MyInvite) =>
+      api.post(`/invites/by-id/${inv.id}/decline`).then((r) => r.data),
+    onSuccess: () => {
+      invalidate()
+      toast.success('Invite declined', 'The invite is gone.')
+    },
+    onError: (err: unknown) => toast.error('Could not decline', apiErrorMessage(err, 'Could not decline the invite.')),
+  })
+
+  const invites: MyInvite[] = Array.isArray(data) ? data : []
+
+  // Guests and signed-out users have no invites to list.
+  if (error && apiErrorStatus(error) === 401) return null
+  if (isLoading) return null
+  if (invites.length === 0) {
+    if (!emptyText) return null
+    return <p className="text-sm text-surface-500">{emptyText}</p>
+  }
+
+  return (
+    <div className="space-y-2">
+      {invites.map((inv) => (
+        <div key={inv.id} className="flex items-center justify-between gap-3 py-3 px-4 rounded-xl bg-surface-800/50">
+          <div className="min-w-0">
+            <p className="text-sm font-medium truncate">
+              {inv.workspace_name || 'A workspace'}
+              <span className="text-surface-500 font-normal"> · {inv.role}</span>
+            </p>
+            <p className="text-xs text-surface-500 truncate">
+              {inv.invited_by_name ? `Invited by ${inv.invited_by_name}` : 'Invited by a workspace admin'}
+              {inv.expires_at ? ` · expires ${inv.expires_at.slice(0, 10)}` : ''}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <button
+              onClick={() => accept(inv)}
+              disabled={accepting || declining}
+              className="btn-primary text-xs py-1.5 px-3 inline-flex items-center gap-1"
+            >
+              <CheckIcon size={13} /> Accept
+            </button>
+            <button
+              onClick={() => decline(inv)}
+              disabled={accepting || declining}
+              className="text-xs px-3 py-1.5 rounded-lg border border-surface-700 text-surface-400 hover:text-red-400 hover:border-red-500/40 transition-colors inline-flex items-center gap-1"
+            >
+              <XIcon size={13} /> Decline
+            </button>
+          </div>
+        </div>
+      ))}
+      <p className="text-xs text-surface-500 flex items-center gap-1.5 pt-1">
+        <MailIcon size={13} /> Invites are addressed to your signed-in email. A link sent to a different address cannot be accepted here.
+      </p>
+    </div>
+  )
+}
