@@ -13,7 +13,7 @@ import {
   SearchIcon, UsersIcon, BotIcon, WorkflowIcon, BrainIcon, WrenchIcon,
   CpuIcon, FileTextIcon, KeyIcon, ArchiveIcon, GitBranchIcon, ActivityIcon,
   GlobeIcon, DashboardIcon, PlusIcon, ArrowRightIcon, LayersIcon,
-  BarChart3Icon, TrendingUpIcon, ServerIcon, WalletIcon, WebhookIcon, UserIcon, UserPlusIcon,
+  BarChart3Icon, TrendingUpIcon, ServerIcon, WalletIcon, WebhookIcon, UserIcon, UserPlusIcon, PlayIcon,
 } from '@/components/Icons'
 import type { IconProps } from '@/components/Icons'
 
@@ -73,6 +73,7 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
   {
     group: 'Test & Ship',
     items: [
+      { label: 'Playground', path: '/playground', icon: PlayIcon, keywords: 'playground test agent team chat run trace' },
       { label: 'Evaluations', path: '/evaluations', icon: BarChart3Icon, keywords: 'eval suites test cases regression scoring' },
       { label: 'A/B Testing', path: '/ab-testing', icon: TrendingUpIcon, keywords: 'split test variants experiment prompts' },
       { label: 'Infrastructure', path: '/iac', icon: ServerIcon, keywords: 'iac manifest yaml import export infrastructure' },
