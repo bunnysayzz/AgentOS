@@ -14,7 +14,7 @@ import { cn } from '@/utils/cn'
  * models before saving, so a typo in the URL fails here, not at first chat.
  * Keys live in React state only, never in localStorage.
  */
-export default function CustomProviderForm() {
+export default function CustomProviderForm({ embedded = false }: { embedded?: boolean }) {
   const qc = useQueryClient()
   const [name, setName] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
@@ -90,16 +90,20 @@ export default function CustomProviderForm() {
   }
 
   return (
-    <div className="glass-panel p-5">
-      <div className="flex items-center gap-3 mb-1">
-        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-surface-500 to-surface-700 flex items-center justify-center shadow-lg flex-shrink-0">
-          <KeyIcon size={18} className="text-white" />
+    <div className={embedded ? '' : 'glass-panel p-5'}>
+      {embedded ? (
+        <p className="text-xs text-surface-500 mb-1">Any OpenAI-compatible endpoint: your own gateway, Ollama, vLLM, OpenRouter, anything with a /v1 API.</p>
+      ) : (
+        <div className="flex items-center gap-3 mb-1">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-surface-500 to-surface-700 flex items-center justify-center shadow-lg flex-shrink-0">
+            <KeyIcon size={18} className="text-white" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="font-semibold text-sm">Add a custom provider</h2>
+            <p className="text-xs text-surface-500">Any OpenAI-compatible endpoint: your own gateway, Ollama, vLLM, OpenRouter, anything with a /v1 API.</p>
+          </div>
         </div>
-        <div className="min-w-0">
-          <h2 className="font-semibold text-sm">Add a custom provider</h2>
-          <p className="text-xs text-surface-500">Any OpenAI-compatible endpoint: your own gateway, Ollama, vLLM, OpenRouter, anything with a /v1 API.</p>
-        </div>
-      </div>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-2 mt-4">
         <div className="min-w-0">
