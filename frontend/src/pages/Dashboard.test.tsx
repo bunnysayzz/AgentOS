@@ -73,7 +73,7 @@ describe('Dashboard - guest mode', () => {
     expect(screen.getByText('Workflows', { exact: true })).toBeInTheDocument()
 
     // Zero-stats platform sections stay hidden for guests
-    expect(screen.queryByText('Platform Metrics')).not.toBeInTheDocument()
+    expect(screen.queryByText('Usage & Providers')).not.toBeInTheDocument()
     expect(screen.queryByText('Resources')).not.toBeInTheDocument()
 
     // Feature discovery remains
@@ -118,7 +118,7 @@ describe('Dashboard - authenticated', () => {
     // New user with no data gets guided, not shown a wall of zeros
     expect(await screen.findByText('Getting Started')).toBeInTheDocument()
     expect(screen.queryByText('Resources')).not.toBeInTheDocument()
-    expect(screen.queryByText('Platform Metrics')).not.toBeInTheDocument()
+    expect(screen.queryByText('Usage & Providers')).not.toBeInTheDocument()
   })
 
   it('welcomes the user and shows real stats when a workspace exists', async () => {
@@ -143,7 +143,7 @@ describe('Dashboard - authenticated', () => {
 
     expect(await screen.findByText(/Welcome back, Ada/i)).toBeInTheDocument()
     expect(await screen.findByText('Resources')).toBeInTheDocument()
-    expect(screen.getByText('Platform Metrics')).toBeInTheDocument()
+    expect(screen.getByText('Usage & Providers')).toBeInTheDocument()
 
     // Single workspace renders a stat card, not the multi-workspace selector
     expect(screen.queryByText('Prod')).not.toBeInTheDocument()
@@ -173,7 +173,9 @@ describe('Dashboard - authenticated', () => {
             key_count: 2, configured_providers: 2, first_ws: 'ws-1',
             workspace: {
               agent_count: 2, workflow_count: 1, prompt_count: 4, tool_count: 3,
-              secret_count: 2, artifact_count: 5, telemetry_events: 120, telemetry_errors: 3,
+              team_count: 1, secret_count: 2, artifact_count: 5,
+              call_count: 42, total_tokens: 12000, total_cost_usd: 0.0042,
+              telemetry_events: 120, telemetry_errors: 3,
             },
           },
         })
@@ -187,13 +189,49 @@ describe('Dashboard - authenticated', () => {
     expect(screen.queryByText(/Welcome back/i)).not.toBeInTheDocument()
     expect(await screen.findByText('Overview')).toBeInTheDocument()
     expect(await screen.findByText('Resources')).toBeInTheDocument()
-    expect(screen.getByText('Platform Metrics')).toBeInTheDocument()
+    expect(screen.getByText('Usage & Providers')).toBeInTheDocument()
 
     // Detailed data renders instead of onboarding copy
     expect(screen.getByText('42')).toBeInTheDocument()
     expect(screen.getByText('LLM Calls')).toBeInTheDocument()
     expect(screen.getByText('Activity pulse')).toBeInTheDocument()
     expect(screen.queryByText('Getting Started')).not.toBeInTheDocument()
+    // Teams card reads the same team_count the Teams page lists
+    expect(screen.getByText('Teams')).toBeInTheDocument()
+  })
+
+  it('shows the selected workspace usage, not the global total, when they disagree', async () => {
+    // Regression: the usage cards read the global totals while the rest
+    // of the page is per-workspace, so the dashboard showed 0 calls
+    // next to recent runs with tokens, or a global count in a workspace
+    // that had run nothing.
+    mockAuth({ justSignedIn: false })
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/dashboard/stats') {
+        return Promise.resolve({
+          data: {
+            workspaces: [{ id: 'ws-1', name: 'Prod', created_at: '2026-12-01T00:00:00Z' }],
+            workspace_count: 1, model_count: 3, call_count: 42, total_tokens: 12000,
+            total_cost_usd: 0.0042, key_count: 2, configured_providers: 2, first_ws: 'ws-1',
+            workspace: {
+              agent_count: 0, workflow_count: 0, prompt_count: 0, tool_count: 0,
+              team_count: 0, secret_count: 0, artifact_count: 0,
+              call_count: 0, total_tokens: 0, total_cost_usd: 0,
+              telemetry_events: 0, telemetry_errors: 0,
+            },
+          },
+        })
+      }
+      return Promise.resolve({ data: [] })
+    })
+
+    renderDashboard()
+
+    expect(await screen.findByText('Overview')).toBeInTheDocument()
+    // The workspace ran nothing: the card says 0, never the global 42.
+    expect(screen.getByText('LLM Calls')).toBeInTheDocument()
+    expect(screen.queryByText('42')).not.toBeInTheDocument()
+    expect(screen.getByText('last 7 days · in this workspace')).toBeInTheDocument()
   })
 
   it('switching the workspace chip updates the shared store and refetches stats', async () => {

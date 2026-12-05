@@ -13,13 +13,23 @@ export interface DefaultWorkspaceCandidate {
   id: string
   name: string
   is_demo?: boolean
+  created_at?: string
 }
 
 export function pickDefaultWorkspace<T extends DefaultWorkspaceCandidate>(
   list: T[] | null | undefined,
 ): T | null {
   if (!Array.isArray(list) || list.length === 0) return null
-  return (
-    list.find((w) => !w.is_demo && w.name !== 'Demo Workspace') ?? list[0]
+  // The default is the OLDEST own non-demo workspace, not the first row
+  // of a list sorted by updated_at: that row changes whenever any
+  // workspace is touched, so the landing workspace (and the dashboard
+  // numbers) changed from one load to the next. Same rule as the
+  // backend's workspace_service.pick_default_workspace, so both ends
+  // heal to the same workspace. Without created_at, fall back to list
+  // order.
+  const own = list.filter((w) => !w.is_demo && w.name !== 'Demo Workspace')
+  const pool = own.length > 0 ? own : list
+  return pool.reduce((oldest, w) =>
+    (w.created_at || '') < (oldest.created_at || '') ? w : oldest,
   )
 }
