@@ -469,7 +469,7 @@ class TestCustomMCP:
         assert out["ok"] is True
         assert out["data"]["content"][0]["text"] == "tool-result"
 
-    async def test_enabled_server_without_tools_fails_loud(
+    async def test_enabled_server_without_tools_isolates(
         self, db_session: FirestoreDB, monkeypatch
     ):
         # A server whose test failed at add time (unreachable host).
@@ -496,21 +496,29 @@ class TestCustomMCP:
         assert result["success"] is False
         assert "Could not reach" in result["message"]
         assert server["last_error"]
-        # Agent tool loading must fail loud, not silently run with no tools.
-        with pytest.raises(CustomMCPError, match="Fake Search"):
-            await custom_mcp_service.list_enabled_mcp_tools(db_session, "ws1")
+        # Phase 2 (T-10): a dead server no longer fails every agent.
+        # Its tools are skipped and it lands in `unavailable` naming
+        # the server; the loud failure stays at add time, above.
+        tools, unavailable = await custom_mcp_service.list_enabled_mcp_tools(
+            db_session, "ws1"
+        )
+        assert tools == []
+        assert len(unavailable) == 1
+        assert unavailable[0]["server_name"] == "Fake Search"
+        assert unavailable[0]["server_id"] == server["id"]
 
     async def test_disable_stops_tool_loading(self, db_session: FirestoreDB, monkeypatch):
         monkeypatch.setattr(httpx, "AsyncClient", FakeMCPClient)
         server, _ = await custom_mcp_service.create_custom_mcp_server(
             db_session, "ws1", _mcp_create()
         )
-        tools = await custom_mcp_service.list_enabled_mcp_tools(db_session, "ws1")
+        tools, _unavailable = await custom_mcp_service.list_enabled_mcp_tools(db_session, "ws1")
         assert len(tools) == 2
         await custom_mcp_service.set_custom_mcp_server_enabled(
             db_session, await custom_mcp_service.get_custom_mcp_server(db_session, server["id"]), False
         )
-        assert await custom_mcp_service.list_enabled_mcp_tools(db_session, "ws1") == []
+        tools, _unavailable = await custom_mcp_service.list_enabled_mcp_tools(db_session, "ws1")
+        assert tools == []
 
     async def test_per_server_timeout_used(self, db_session: FirestoreDB, monkeypatch):
         seen = {}

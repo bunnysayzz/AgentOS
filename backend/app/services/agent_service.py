@@ -66,8 +66,55 @@ def _duration_ms(started_iso: str | None) -> int | None:
 # ─── Agent CRUD ─────────────────────────────────────
 
 
+def _validate_model_provider(provider: str) -> None:
+    """Reject a model_provider that is not a known LLMProvider (400).
+
+    The old free string let an agent be created with a provider that
+    no gateway code knows, and the run failed later with a confusing
+    routing error instead of a clear refusal at create time.
+    """
+    from app.models.mcp import LLMProvider
+
+    try:
+        LLMProvider(str(provider or "").strip().lower())
+    except ValueError:
+        raise AgentError(f"Unknown model provider '{provider}'", status_code=400)
+
+
+async def agent_provider_warnings(
+    db: FirestoreDB, provider_slug: str, workspace_id: str
+) -> list[str]:
+    """Warnings for an agent's provider: a known provider with no
+    configured key yet. The agent is still created (keys can be added
+    after), but the caller sees the warning on the response instead of
+    finding out at run time.
+    """
+    from app.models.mcp import LLMProvider
+    from app.services import provider_service
+
+    try:
+        LLMProvider(str(provider_slug or "").strip().lower())
+    except ValueError:
+        return [f"Unknown model provider '{provider_slug}'"]
+    configured: set[str] = set()
+    for cfg in await provider_service.list_provider_configs(db):
+        if cfg.get("is_active"):
+            configured.add(str(cfg.get("provider") or ""))
+    for cfg in await provider_service.list_workspace_provider_configs(
+        db, str(workspace_id)
+    ):
+        configured.add(str(cfg.get("provider") or ""))
+    if str(provider_slug) not in configured:
+        return [
+            f"Provider '{provider_slug}' has no API key configured yet. "
+            "Add one on the Providers page or the agent will fail at run time."
+        ]
+    return []
+
+
 async def create_agent(db: FirestoreDB, workspace_id: str, agent_in: AgentCreate) -> dict:
     """Create a new agent within a workspace."""
+    _validate_model_provider(agent_in.model_provider)
     agent = stamp({
         "workspace_id": str(workspace_id),
         "name": agent_in.name,
@@ -112,6 +159,8 @@ async def list_workspace_agents(
 async def update_agent(db: FirestoreDB, agent: dict, agent_in: AgentUpdate) -> dict:
     """Update an agent."""
     update_data = agent_in.model_dump(exclude_unset=True)
+    if "model_provider" in update_data and update_data.get("model_provider"):
+        _validate_model_provider(update_data["model_provider"])
 
     config_fields = {"system_prompt", "model_provider", "model_name", "temperature", "max_tokens", "config", "tool_ids"}
     if config_fields & set(update_data.keys()):
@@ -204,6 +253,50 @@ async def clone_agent(db: FirestoreDB, source: dict, target_workspace_id: str) -
     config = dict(source.get("config") or {})
     config.pop("injected_secrets", None)
 
+    # Tool bindings: copy the ids that exist in the target workspace
+    # (the same slug in the target workspace counts as the same tool);
+    # anything else is dropped with a warning on the clone, never
+    # silently. Secret refs in the prompt are checked against the
+    # target workspace the same way; the clone stays a DRAFT so the
+    # user reviews it before it can run.
+    from app.services import secret_service, tool_service
+
+    clone_warnings: list[str] = []
+    copied_tool_ids: list[str] = []
+    target_tools, _total = await tool_service.list_workspace_tools(
+        db, str(target_workspace_id)
+    )
+    for tool_id in source.get("tool_ids") or []:
+        tool = await tool_service.get_tool_by_id(db, str(tool_id))
+        if tool is None:
+            clone_warnings.append(
+                f"tool '{tool_id}' was not copied: it no longer exists"
+            )
+            continue
+        if str(tool.get("workspace_id") or "") == str(target_workspace_id) or tool.get("is_public"):
+            copied_tool_ids.append(str(tool["id"]))
+            continue
+        match = next(
+            (t for t in target_tools if (t.get("slug") or "") == (tool.get("slug") or "")),
+            None,
+        )
+        if match is not None:
+            copied_tool_ids.append(str(match["id"]))
+        else:
+            clone_warnings.append(
+                f"tool '{tool.get('name')}' was not copied: no matching "
+                "tool in the target workspace"
+            )
+    for secret_name in secret_service.find_secret_refs(source.get("system_prompt") or ""):
+        value = await secret_service.get_secret_value_by_slug(
+            db, str(target_workspace_id), secret_name
+        )
+        if value is None:
+            clone_warnings.append(
+                f"secret '{secret_name}' referenced in the system prompt "
+                "does not exist in the target workspace"
+            )
+
     source_desc = (source.get("description") or "").strip()
     description = source_desc + (
         "\n\nCloned from the AgentOS community gallery." if source_desc
@@ -220,12 +313,13 @@ async def clone_agent(db: FirestoreDB, source: dict, target_workspace_id: str) -
         "temperature": source.get("temperature", 0.7),
         "max_tokens": source.get("max_tokens", 4096),
         "config": config,
-        "tool_ids": [],
+        "tool_ids": copied_tool_ids,
         "status": AgentStatus.DRAFT.value,
         "version": 1,
         "published": False,
         "published_at": None,
         "cloned_from": source.get("id"),
+        "clone_warnings": clone_warnings,
     })
     db.add(AGENTS, agent)
     return agent

@@ -542,9 +542,67 @@ async def _resolve_agent_by_name(db: FirestoreDB, workspace_id: str, name: str) 
     return next((a for a in agents if (a.get("name") or "").lower() == (name or "").lower()), None)
 
 
+async def _resolve_agent(
+    db: FirestoreDB, workspace_id: str, name: str | None = None, agent_id: str | None = None
+) -> dict | None:
+    """Resolve a workflow agent node: id binding first, name fallback.
+
+    A node that carries ``config.agent_id`` survives the agent being
+    renamed; old workflows without the id still resolve by name.
+    """
+    if agent_id:
+        agent = await agent_service.get_agent_by_id(db, str(agent_id))
+        if agent is not None and str(agent.get("workspace_id") or "") == str(workspace_id):
+            return agent
+    if name:
+        return await _resolve_agent_by_name(db, workspace_id, name)
+    return None
+
+
+def _tool_matches(tool: dict, name: str) -> bool:
+    """Match a tool row by id, slug, then name (case-insensitive names)."""
+    wanted = (name or "").lower()
+    return (
+        str(tool.get("id") or "") == name
+        or (tool.get("slug") or "").lower() == wanted
+        or (tool.get("name") or "").lower() == wanted
+    )
+
+
 async def _resolve_tool_by_name(db: FirestoreDB, workspace_id: str, name: str) -> dict | None:
+    """Resolve a tool by id, slug, or name across registered tools AND
+    enabled MCP server tools (T-3).
+
+    The old resolver only searched registered workspace tools, so a
+    workflow tool node naming an MCP tool always failed with "not
+    found" even though the same tool worked inside an agent run. MCP
+    synthetic rows carry ids like ``mcp:{server}:{name}``.
+    """
     tools, _ = await tool_service.list_workspace_tools(db, workspace_id)
-    return next((t for t in tools if (t.get("name") or "").lower() == (name or "").lower()), None)
+    hit = next((t for t in tools if _tool_matches(t, name)), None)
+    if hit is not None:
+        return hit
+    mcp_tools, _unavailable = await custom_mcp_service.list_enabled_mcp_tools(db, workspace_id)
+    return next((t for t in mcp_tools if _tool_matches(t, name)), None)
+
+
+async def _resolve_tool(
+    db: FirestoreDB, workspace_id: str, name: str | None = None, tool_id: str | None = None
+) -> dict | None:
+    """Resolve a workflow tool node: id binding first, name fallback."""
+    if tool_id:
+        tool = await tool_service.get_tool_by_id(db, str(tool_id))
+        if tool is not None and (
+            str(tool.get("workspace_id") or "") == str(workspace_id) or tool.get("is_public")
+        ):
+            return tool
+        mcp_tools, _unavailable = await custom_mcp_service.list_enabled_mcp_tools(db, workspace_id)
+        hit = next((t for t in mcp_tools if str(t.get("id")) == str(tool_id)), None)
+        if hit is not None:
+            return hit
+    if name:
+        return await _resolve_tool_by_name(db, workspace_id, name)
+    return None
 
 
 async def _execute_workflow_node(
@@ -560,9 +618,10 @@ async def _execute_workflow_node(
     nname = node.get("name") or node.get("id")
     ws_id = workflow["workspace_id"]
     node_input = _node_input(node, context)
+    config = node.get("config") or {}
 
     if ntype in ("agent", "agent_call"):
-        agent = await _resolve_agent_by_name(db, ws_id, nname)
+        agent = await _resolve_agent(db, ws_id, name=nname, agent_id=config.get("agent_id"))
         if agent is None:
             raise ValueError(f"Agent '{nname}' not found in workspace")
         return await _run_workflow_agent(db, workflow, execution, node, agent, node_input, graph_nodes)
@@ -583,7 +642,7 @@ async def _execute_workflow_node(
         return await _run_workflow_team(db, workflow, execution, node, team, node_input, graph_nodes)
 
     if ntype in ("tool", "tool_call", "webhook"):
-        tool = await _resolve_tool_by_name(db, ws_id, nname)
+        tool = await _resolve_tool(db, ws_id, name=nname, tool_id=config.get("tool_id"))
         if tool is None:
             raise ValueError(f"Tool '{nname}' not found in workspace")
         return await _run_workflow_tool(db, workflow, execution, node, tool, node_input, graph_nodes)
