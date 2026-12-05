@@ -33,8 +33,10 @@ from app.schemas.mcp import ChatCompletionRequest, ChatMessage
 from app.schemas.telemetry import TelemetryEventCreate
 from app.services import (
     agent_service,
+    custom_mcp_service,
     execution_graph_service,
     mcp_service,
+    secret_service,
     telemetry_service,
     tool_service,
     workflow_service,
@@ -126,13 +128,57 @@ def _is_all_providers_error(content: str) -> bool:
 
 
 async def _load_agent_tools(db: FirestoreDB, agent: dict) -> list[dict]:
-    """Resolve an agent's configured tools (active, not deleted)."""
+    """Resolve an agent's configured tools (active, not deleted).
+
+    Enabled custom MCP servers in the workspace add their tools too:
+    a server an admin enabled is available to every agent in that
+    workspace, with schemas from the stored tools/list result.
+    """
     tools: list[dict] = []
     for tool_id in agent.get("tool_ids") or []:
         tool = await tool_service.get_tool_by_id(db, tool_id)
         if tool and tool.get("is_active") and not tool.get("deleted_at"):
             tools.append(tool)
+    try:
+        tools.extend(
+            await custom_mcp_service.list_enabled_mcp_tools(db, agent.get("workspace_id"))
+        )
+    except custom_mcp_service.CustomMCPError:
+        # Fail loud, never silently run with zero tools: an enabled MCP
+        # server that never listed tools is down or misconfigured, and
+        # the run must say so instead of answering without the tools.
+        raise
+    except Exception as exc:  # noqa: BLE001 - MCP servers must not break agents
+        logger.warning("custom MCP tools unavailable for agent %s: %s", agent.get("id"), exc)
     return tools
+
+
+async def _resolve_tool_secret_refs(db: FirestoreDB, tool: dict) -> dict:
+    """Return a copy of a tool with {{secrets.NAME}} refs resolved.
+
+    The stored tool keeps the placeholders, so the plaintext never leaves
+    the backend in a stored or exported form; resolution happens here, at
+    execution time only. A missing secret fails the call, not the run.
+    """
+    import copy
+
+    workspace_id = tool.get("workspace_id")
+    resolved = copy.deepcopy(tool)
+    source = resolved.get("source")
+    if isinstance(source, str) and "{{secrets." in source:
+        resolved["source"] = await secret_service.resolve_secret_refs(db, workspace_id, source)
+    parameters = resolved.get("parameters") or {}
+    url_template = parameters.get("url_template")
+    if isinstance(url_template, str) and "{{secrets." in url_template:
+        parameters["url_template"] = await secret_service.resolve_secret_refs(
+            db, workspace_id, url_template
+        )
+    auth_config = resolved.get("auth_config") or {}
+    if auth_config:
+        resolved["auth_config"] = await secret_service.resolve_secret_refs_in_dict(
+            db, workspace_id, auth_config
+        )
+    return resolved
 
 
 def _find_tool_by_name(tools: list[dict], name: str) -> dict | None:
@@ -281,6 +327,20 @@ async def run_agent_execution(db: FirestoreDB, execution_id: str) -> None:
 
     try:
         from app.models.mcp import LLMProvider
+
+        # Secrets by reference, resolved server-side at execution time
+        # only: the stored instructions keep the {{secrets.NAME}}
+        # placeholder, so the plaintext never reaches the frontend and
+        # never travels in an exported or cloned agent. A missing secret
+        # fails this run with a clear error (see the except below).
+        for i, m in enumerate(messages):
+            if m.role == "system":
+                messages[i] = ChatMessage(
+                    role="system",
+                    content=await secret_service.resolve_secret_refs(
+                        db, agent.get("workspace_id"), m.content
+                    ),
+                )
 
         preferred = None
         try:
@@ -453,6 +513,26 @@ async def run_tool(
     started = time.monotonic()
 
     try:
+        tool = await _resolve_tool_secret_refs(db, tool)
+        mcp_params = tool.get("parameters") or {}
+        if mcp_params.get("mcp_server_id"):
+            # Synthetic tool row from an enabled custom MCP server: call
+            # back through the MCP client instead of an HTTP endpoint.
+            output = await custom_mcp_service.call_custom_mcp_tool(
+                db,
+                tool.get("workspace_id"),
+                mcp_params["mcp_server_id"],
+                mcp_params.get("mcp_tool_name") or "",
+                params,
+            )
+            if output.get("ok"):
+                tool_exec = await tool_service.complete_tool_execution(db, tool_exec, output_data=output)
+            else:
+                tool_exec = await tool_service.fail_tool_execution(
+                    db, tool_exec, output.get("error") or "MCP tool call failed"
+                )
+            return output
+
         url = _build_tool_url(tool, params)
         if not url:
             raise ValueError(f"Tool '{tool.get('name')}' has no resolvable source URL")
@@ -643,6 +723,16 @@ async def _run_workflow_agent(
         preferred = None
 
     try:
+        # Same server-side secret resolution as run_agent_execution: the
+        # stored instructions keep the {{secrets.NAME}} placeholder.
+        for i, m in enumerate(messages):
+            if m.role == "system":
+                messages[i] = ChatMessage(
+                    role="system",
+                    content=await secret_service.resolve_secret_refs(
+                        db, workflow.get("workspace_id"), m.content
+                    ),
+                )
         response = await mcp_service.route_chat_completion(
             db,
             ChatCompletionRequest(

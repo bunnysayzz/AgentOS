@@ -1,12 +1,9 @@
 """Secrets Manager service - encrypted storage, CRUD (Firestore-backed)."""
 
-import base64
+import re
 
 from cryptography.fernet import Fernet
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
-from app.core.config import settings
 from app.core.db import FirestoreDB, now_iso, stamp
 from app.schemas.secret import SecretCreate, SecretUpdate
 
@@ -18,11 +15,9 @@ SECRETS = "secrets"
 
 def _get_fernet() -> Fernet:
     """Get a Fernet instance using the configured encryption key."""
-    key = settings.ENCRYPTION_KEY.encode()
-    salt = b"agentos_studio_salt"  # Fixed salt for deterministic key
-    kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=100000)
-    fernet_key = base64.urlsafe_b64encode(kdf.derive(key))
-    return Fernet(fernet_key)
+    from app.services.key_provider import get_fernet as _provider_fernet
+
+    return _provider_fernet("secret")
 
 
 def encrypt_value(value: str) -> str:
@@ -102,6 +97,91 @@ async def get_secret_value(db: FirestoreDB, secret_id: str) -> str | None:
         return decrypt_value(secret["encrypted_value"])
     except Exception:
         return None
+
+
+async def get_secret_value_by_slug(db: FirestoreDB, workspace_id: str, slug: str) -> str | None:
+    """Decrypted value of a workspace secret by slug, or None when missing."""
+    for row in db.query(SECRETS, "workspace_id", str(workspace_id)):
+        if row.get("slug") == slug and not row.get("deleted_at"):
+            if not row.get("encrypted_value"):
+                return None
+            try:
+                return decrypt_value(row["encrypted_value"])
+            except Exception:
+                return None
+    return None
+
+
+# ─── Reference resolution (server-side only) ──────────
+
+_SECRET_REF_RE = re.compile(r"\{\{\s*secrets\.([A-Za-z0-9_\-]+)\s*\}\}")
+
+
+class SecretRefError(SecretError):
+    """Raised when a {{secrets.NAME}} reference cannot be resolved."""
+
+    def __init__(self, slug: str):
+        super().__init__(
+            f"Secret '{slug}' not found in this workspace. Add it on the "
+            "Secrets page, or remove the reference.",
+            status_code=400,
+        )
+        self.slug = slug
+
+
+def find_secret_refs(text: str | None) -> list[str]:
+    """Slugs referenced as {{secrets.NAME}} in a piece of stored text."""
+    if not text:
+        return []
+    return _SECRET_REF_RE.findall(text)
+
+
+async def resolve_secret_refs(db: FirestoreDB, workspace_id: str | None, text: str | None) -> str | None:
+    """Replace {{secrets.NAME}} refs with decrypted values, server-side only.
+
+    Runs at execution time: agent instructions, tool configs and MCP
+    header values are stored with the placeholder intact, so the plaintext
+    never reaches the frontend and never travels in an exported or cloned
+    agent. An unknown slug fails loudly instead of silently sending the
+    placeholder to a provider.
+    """
+    if not text or "{{secrets." not in text:
+        return text
+    if not workspace_id:
+        match = _SECRET_REF_RE.search(text)
+        raise SecretRefError(match.group(1) if match else "unknown")
+
+    async def _replace(match: "re.Match[str]") -> str:
+        slug = match.group(1)
+        value = await get_secret_value_by_slug(db, str(workspace_id), slug)
+        if value is None:
+            raise SecretRefError(slug)
+        return value
+
+    # Resolve refs one at a time (each lookup is async).
+    out = []
+    last = 0
+    for match in _SECRET_REF_RE.finditer(text):
+        out.append(text[last:match.start()])
+        out.append(await _replace(match))
+        last = match.end()
+    out.append(text[last:])
+    return "".join(out)
+
+
+async def resolve_secret_refs_in_dict(
+    db: FirestoreDB, workspace_id: str | None, values: dict
+) -> dict:
+    """Resolve {{secrets.NAME}} refs in every string value of a dict."""
+    resolved = {}
+    for key, value in (values or {}).items():
+        if isinstance(value, str):
+            resolved[key] = await resolve_secret_refs(db, workspace_id, value)
+        elif isinstance(value, dict):
+            resolved[key] = await resolve_secret_refs_in_dict(db, workspace_id, value)
+        else:
+            resolved[key] = value
+    return resolved
 
 
 async def list_workspace_secrets(

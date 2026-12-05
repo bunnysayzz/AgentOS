@@ -1,0 +1,803 @@
+"""Custom MCP servers - add any MCP server by URL (Firestore).
+
+Remote servers speak Streamable HTTP first, SSE second. Auth is none,
+Bearer, or custom headers; header values may reference {{secrets.NAME}},
+resolved server-side at call time only. stdio is admin-only, disabled by
+default, and gated by an explicit command allowlist when enabled: a
+hosted multi-tenant server cannot safely spawn user processes per
+tenant (the Open WebUI / Flowise rule). Every user-supplied URL passes
+the SSRF guardrail in hosted mode.
+
+Auth tokens and header/env maps are Fernet-encrypted at rest (same
+scheme as provider keys and secrets). API responses carry names only,
+never values. Enabled servers expose their tools to agents in the same
+workspace: the execution engine synthesizes tool schemas from the stored
+tools/list result and calls back through here.
+"""
+
+import asyncio
+import json
+from datetime import datetime, timezone
+
+import httpx
+
+from app.core.config import settings
+from app.core.db import AttrDict, FirestoreDB, new_id, now_iso
+from app.schemas.mcp import CustomMCPServerCreate, CustomMCPServerUpdate
+from app.services import secret_service
+from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed
+
+CUSTOM_MCP_SERVERS = "custom_mcp_servers"
+
+TRANSPORTS = ("streamable-http", "sse", "stdio")
+AUTH_TYPES = ("none", "bearer", "headers")
+
+_MCP_CLIENT_INFO = {"name": "agentos", "version": "0.1.0"}
+
+
+class CustomMCPError(Exception):
+    def __init__(self, message: str, status_code: int = 400):
+        self.message = message
+        self.status_code = status_code
+        super().__init__(self.message)
+
+
+# ─── stdio gating ────────────────────────────────────────
+
+
+def stdio_enabled() -> bool:
+    """stdio servers are off unless the operator turns them on."""
+    return bool(settings.AGENTOS_MCP_STDIO_ENABLED)
+
+
+def stdio_allowed_commands() -> list[str]:
+    """Explicit command allowlist, e.g. AGENTOS_MCP_STDIO_ALLOWED_COMMANDS=npx,uvx."""
+    raw = (settings.AGENTOS_MCP_STDIO_ALLOWED_COMMANDS or "").strip()
+    if not raw:
+        return []
+    return [c.strip() for c in raw.split(",") if c.strip()]
+
+
+def _check_stdio(command: str | None) -> None:
+    if not stdio_enabled():
+        raise CustomMCPError(
+            "stdio MCP servers are disabled on this instance. Ask an admin "
+            "to enable them (AGENTOS_MCP_STDIO_ENABLED) with an explicit "
+            "command allowlist, or use a remote HTTP server instead."
+        )
+    allowed = stdio_allowed_commands()
+    if not allowed:
+        raise CustomMCPError(
+            "stdio MCP servers are enabled but no command allowlist is set "
+            "(AGENTOS_MCP_STDIO_ALLOWED_COMMANDS). Refusing to run an "
+            "unlisted command."
+        )
+    if (command or "").strip() not in allowed:
+        raise CustomMCPError(
+            f"Command '{command}' is not on the stdio allowlist "
+            f"({', '.join(allowed)})."
+        )
+
+
+# ─── Validation ──────────────────────────────────────────
+
+
+def _validate_server_fields(data: dict) -> None:
+    """Validate a create/update payload (raises CustomMCPError)."""
+    transport = data.get("transport") or "streamable-http"
+    if transport not in TRANSPORTS:
+        raise CustomMCPError(f"Unknown transport '{transport}'")
+    if transport in ("streamable-http", "sse"):
+        url = (data.get("url") or "").strip()
+        if not url:
+            raise CustomMCPError("A remote MCP server needs a URL")
+        try:
+            check_url_allowed(url)
+        except SSRFBlockedError as e:
+            raise CustomMCPError(str(e))
+    if transport == "stdio":
+        _check_stdio(data.get("command"))
+    auth_type = data.get("auth_type") or "none"
+    if auth_type not in AUTH_TYPES:
+        raise CustomMCPError(f"Unknown auth type '{auth_type}'")
+    if auth_type == "bearer" and not (data.get("auth_token") or "").strip():
+        raise CustomMCPError("Bearer auth needs a token (or {{secrets.NAME}})")
+
+
+# ─── Storage ─────────────────────────────────────────────
+
+
+def _encrypt_blob(values: dict | None) -> str | None:
+    if not values:
+        return None
+    return secret_service.encrypt_value(json.dumps(values))
+
+
+def _decrypt_blob(blob: str | None) -> dict:
+    if not blob:
+        return {}
+    try:
+        parsed = json.loads(secret_service.decrypt_value(blob))
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def _public_server(row: dict) -> dict:
+    """Server row safe to return: no token, no header/env values."""
+    headers = _decrypt_blob(row.get("encrypted_headers"))
+    env = _decrypt_blob(row.get("encrypted_env"))
+    return {
+        "id": row.get("id"),
+        "workspace_id": row.get("workspace_id"),
+        "name": row.get("name"),
+        "url": row.get("url"),
+        "transport": row.get("transport"),
+        "auth_type": row.get("auth_type"),
+        "has_auth_token": bool(row.get("encrypted_auth_token")),
+        "header_names": sorted(headers.keys()),
+        "env_names": sorted(env.keys()),
+        "command": row.get("command"),
+        "args": row.get("args"),
+        "timeout_seconds": row.get("timeout_seconds") or 15,
+        "enabled": row.get("enabled", True),
+        "tool_count": row.get("tool_count"),
+        "tools": row.get("tools"),
+        "last_tested_at": row.get("last_tested_at"),
+        "last_error": row.get("last_error"),
+        "created_at": row.get("created_at"),
+        "updated_at": row.get("updated_at"),
+    }
+
+
+def _row_workspace(row: dict) -> str | None:
+    return row.get("workspace_id")
+
+
+async def list_custom_mcp_servers(
+    db: FirestoreDB, workspace_id: str | None, include_instance: bool = False
+) -> list[dict]:
+    """Servers for a workspace (plus instance-level ones when asked)."""
+    rows = db.query(CUSTOM_MCP_SERVERS)
+    out = []
+    for row in rows:
+        ws = _row_workspace(row)
+        if ws is not None and str(ws) == str(workspace_id):
+            out.append(_public_server(row))
+        elif ws is None and include_instance:
+            out.append(_public_server(row))
+    out.sort(key=lambda r: (r.get("name") or "").lower())
+    return out
+
+
+async def list_instance_mcp_servers(db: FirestoreDB) -> list[dict]:
+    """Instance-level servers (admins only)."""
+    rows = [r for r in db.query(CUSTOM_MCP_SERVERS) if _row_workspace(r) is None]
+    rows.sort(key=lambda r: (r.get("name") or "").lower())
+    return [_public_server(r) for r in rows]
+
+
+async def get_custom_mcp_server(db: FirestoreDB, server_id: str) -> dict | None:
+    return db.get(CUSTOM_MCP_SERVERS, str(server_id))
+
+
+async def create_custom_mcp_server(
+    db: FirestoreDB, workspace_id: str | None, data_in: CustomMCPServerCreate
+) -> tuple[dict, dict]:
+    """Create a server, then test it right away (Dify/n8n pattern).
+
+    A failed test does not block the save: the server is stored with the
+    error on it and the result is returned alongside, so a bad URL or key
+    fails loudly at add time instead of at first chat.
+    """
+    data = data_in.model_dump()
+    _validate_server_fields(data)
+    row = AttrDict({
+        "id": new_id(),
+        "workspace_id": str(workspace_id) if workspace_id else None,
+        "name": data["name"].strip(),
+        "url": (data.get("url") or "").strip() or None,
+        "transport": data.get("transport") or "streamable-http",
+        "auth_type": data.get("auth_type") or "none",
+        "encrypted_auth_token": (
+            secret_service.encrypt_value(data["auth_token"])
+            if (data.get("auth_token") or "").strip()
+            else None
+        ),
+        "encrypted_headers": _encrypt_blob(data.get("headers")),
+        "encrypted_env": _encrypt_blob(data.get("env")),
+        "command": (data.get("command") or "").strip() or None,
+        "args": data.get("args") or [],
+        "timeout_seconds": data.get("timeout_seconds") or 15,
+        "enabled": True,
+        "tool_count": None,
+        "tools": None,
+        "last_tested_at": None,
+        "last_error": None,
+        "created_at": now_iso(),
+        "updated_at": now_iso(),
+    })
+    db.set(CUSTOM_MCP_SERVERS, row["id"], row)
+    result = await test_custom_mcp_server(db, row)
+    return _public_server(db.get(CUSTOM_MCP_SERVERS, row["id"])), result
+
+
+async def update_custom_mcp_server(
+    db: FirestoreDB, server: dict, data_in: CustomMCPServerUpdate
+) -> tuple[dict, dict | None]:
+    """Update a server. URL/transport/auth changes re-run the test."""
+    data = data_in.model_dump(exclude_unset=True)
+    merged = {
+        "transport": data.get("transport", server.get("transport")),
+        "url": data.get("url", server.get("url")),
+        "auth_type": data.get("auth_type", server.get("auth_type")),
+        "auth_token": data.get("auth_token", None),
+        "command": data.get("command", server.get("command")),
+    }
+    # A bearer update without a new token keeps the stored one.
+    if merged["auth_type"] == "bearer" and not merged["auth_token"]:
+        merged["auth_token"] = "keep"
+    _validate_server_fields(merged)
+    if "name" in data and data["name"]:
+        server["name"] = data["name"].strip()
+    if "url" in data:
+        server["url"] = (data.get("url") or "").strip() or None
+    if "transport" in data:
+        server["transport"] = data["transport"]
+    if "auth_type" in data:
+        server["auth_type"] = data["auth_type"]
+    if data.get("auth_token"):
+        server["encrypted_auth_token"] = secret_service.encrypt_value(data["auth_token"])
+    if "headers" in data:
+        server["encrypted_headers"] = _encrypt_blob(data.get("headers"))
+    if "command" in data:
+        server["command"] = (data.get("command") or "").strip() or None
+    if "args" in data:
+        server["args"] = data.get("args") or []
+    if "timeout_seconds" in data and data.get("timeout_seconds"):
+        server["timeout_seconds"] = data["timeout_seconds"]
+    if "env" in data:
+        server["encrypted_env"] = _encrypt_blob(data.get("env"))
+    if "enabled" in data:
+        server["enabled"] = bool(data["enabled"])
+    server["updated_at"] = now_iso()
+    db.set(CUSTOM_MCP_SERVERS, server["id"], server)
+    retest = any(k in data for k in ("url", "transport", "auth_type", "auth_token", "headers", "command", "args", "env", "timeout_seconds"))
+    result = await test_custom_mcp_server(db, server) if retest else None
+    return _public_server(db.get(CUSTOM_MCP_SERVERS, server["id"])), result
+
+
+async def delete_custom_mcp_server(db: FirestoreDB, server: dict) -> None:
+    db.delete(CUSTOM_MCP_SERVERS, server["id"])
+
+
+async def set_custom_mcp_server_enabled(db: FirestoreDB, server: dict, enabled: bool) -> dict:
+    server["enabled"] = bool(enabled)
+    server["updated_at"] = now_iso()
+    db.set(CUSTOM_MCP_SERVERS, server["id"], server)
+    return _public_server(server)
+
+
+# ─── Auth + secret refs ──────────────────────────────────
+
+
+async def _resolved_headers(db: FirestoreDB, server: dict) -> dict[str, str]:
+    """Auth headers with {{secrets.NAME}} refs resolved server-side."""
+    workspace_id = _row_workspace(server)
+    headers: dict[str, str] = {}
+    if (server.get("auth_type") or "none") == "bearer":
+        token = None
+        if server.get("encrypted_auth_token"):
+            try:
+                token = secret_service.decrypt_value(server["encrypted_auth_token"])
+            except Exception:
+                token = None
+        if token:
+            token = await secret_service.resolve_secret_refs(db, workspace_id, token)
+            headers["Authorization"] = f"Bearer {token}"
+    for key, value in _decrypt_blob(server.get("encrypted_headers")).items():
+        headers[key] = await secret_service.resolve_secret_refs(db, workspace_id, str(value))
+    return headers
+
+
+async def _resolved_env(db: FirestoreDB, server: dict) -> dict[str, str]:
+    """stdio env with {{secrets.NAME}} refs resolved server-side."""
+    workspace_id = _row_workspace(server)
+    env = _decrypt_blob(server.get("encrypted_env"))
+    return await secret_service.resolve_secret_refs_in_dict(db, workspace_id, env)
+
+
+# ─── MCP protocol (JSON-RPC over HTTP / SSE / stdio) ─────
+
+
+def _parse_sse_payloads(text: str) -> list[dict]:
+    """Pull JSON-RPC messages out of an SSE stream body."""
+    messages = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if payload == "[DONE]":
+            continue
+        try:
+            parsed = json.loads(payload)
+        except Exception:
+            continue
+        if isinstance(parsed, dict):
+            messages.append(parsed)
+    return messages
+
+
+def _rpc_result(payload: dict) -> dict | None:
+    """Result of a JSON-RPC response, or None when it carries an error."""
+    if not isinstance(payload, dict):
+        return None
+    if "error" in payload and payload["error"]:
+        return None
+    return payload.get("result")
+
+
+def _rpc_error(payload: dict) -> str | None:
+    if isinstance(payload, dict) and payload.get("error"):
+        err = payload["error"]
+        if isinstance(err, dict):
+            return str(err.get("message") or err)
+        return str(err)
+    return None
+
+
+async def _post_jsonrpc(
+    client: httpx.AsyncClient, url: str, headers: dict, method: str, params: dict, req_id: int
+) -> tuple[dict | None, str | None, str | None]:
+    """One JSON-RPC call. Returns (result, error, session_id)."""
+    body = {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
+    resp = await client.post(url, json=body, headers=headers)
+    session_id = resp.headers.get("mcp-session-id") or resp.headers.get("Mcp-Session-Id")
+    content_type = (resp.headers.get("content-type") or "").lower()
+    if resp.status_code >= 400:
+        return None, f"HTTP {resp.status_code}", session_id
+    if "text/event-stream" in content_type:
+        messages = _parse_sse_payloads(resp.text)
+        for msg in messages:
+            err = _rpc_error(msg)
+            if err:
+                return None, err, session_id
+            result = _rpc_result(msg)
+            if result is not None:
+                return result, None, session_id
+        return None, "Empty response from MCP server", session_id
+    try:
+        payload = resp.json()
+    except Exception:
+        return None, "MCP server did not return JSON", session_id
+    err = _rpc_error(payload)
+    if err:
+        return None, err, session_id
+    return _rpc_result(payload), None, session_id
+
+
+async def _list_tools_via_http(client: httpx.AsyncClient, url: str, headers: dict) -> list[dict]:
+    """initialize, then tools/list, over one Streamable HTTP endpoint."""
+    result, error, session_id = await _post_jsonrpc(
+        client, url, headers, "initialize",
+        {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": _MCP_CLIENT_INFO},
+        req_id=1,
+    )
+    if error:
+        raise CustomMCPError(f"initialize failed: {error}")
+    if session_id:
+        headers = {**headers, "Mcp-Session-Id": session_id}
+    # Best-effort initialized notification; some servers 404 it, ignore that.
+    try:
+        await client.post(
+            url,
+            json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+            headers=headers,
+        )
+    except Exception:
+        pass
+    result, error, _ = await _post_jsonrpc(
+        client, url, headers, "tools/list", {}, req_id=2
+    )
+    if error:
+        raise CustomMCPError(f"tools/list failed: {error}")
+    tools = (result or {}).get("tools") or []
+    return [
+        {
+            "name": t.get("name"),
+            "description": t.get("description") or "",
+            "inputSchema": t.get("inputSchema") or {"type": "object", "properties": {}},
+        }
+        for t in tools
+        if isinstance(t, dict) and t.get("name")
+    ]
+
+
+async def _list_tools_via_sse(client: httpx.AsyncClient, url: str, headers: dict) -> list[dict]:
+    """SSE transport: GET the stream, find the endpoint event, POST there."""
+    sse_headers = {**headers, "Accept": "text/event-stream"}
+    endpoint = None
+    try:
+        async with client.stream("GET", url, headers=sse_headers) as resp:
+            if resp.status_code >= 400:
+                raise CustomMCPError(f"HTTP {resp.status_code} opening SSE stream")
+            async for line in resp.aiter_lines():
+                line = (line or "").strip()
+                if line.startswith("event:") and "endpoint" in line:
+                    continue
+                if line.startswith("data:"):
+                    endpoint = line[5:].strip()
+                    break
+    except CustomMCPError:
+        raise
+    except Exception as e:
+        raise CustomMCPError(f"Could not open SSE stream: {e}")
+    if not endpoint:
+        raise CustomMCPError("SSE stream gave no endpoint event")
+    if endpoint.startswith("/"):
+        from urllib.parse import urlparse, urljoin
+
+        base = urlparse(url)
+        endpoint = f"{base.scheme}://{base.netloc}{endpoint}"
+    elif not endpoint.startswith("http"):
+        from urllib.parse import urljoin
+
+        endpoint = urljoin(url, endpoint)
+    return await _list_tools_via_http(client, endpoint, headers)
+
+
+async def _list_tools_via_stdio(db: FirestoreDB, server: dict, timeout_seconds: int = 15) -> list[dict]:
+    """stdio transport: spawn the allowlisted command, speak JSON-RPC."""
+    import os
+
+    env = {**os.environ, **(await _resolved_env(db, server))}
+    command = (server.get("command") or "").strip()
+    args = server.get("args") or []
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            command, *args,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=env,
+        )
+    except Exception as e:
+        raise CustomMCPError(f"Could not start '{command}': {e}")
+
+    async def _rpc(method: str, params: dict, req_id: int) -> dict:
+        body = json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}) + "\n"
+        proc.stdin.write(body.encode())
+        await proc.stdin.drain()
+        line = await asyncio.wait_for(proc.stdout.readline(), timeout=timeout_seconds)
+        if not line:
+            raise CustomMCPError(f"stdio server '{command}' closed the connection")
+        try:
+            payload = json.loads(line.decode())
+        except Exception:
+            raise CustomMCPError("stdio server did not return JSON")
+        err = _rpc_error(payload)
+        if err:
+            raise CustomMCPError(f"{method} failed: {err}")
+        return _rpc_result(payload) or {}
+
+    try:
+        await _rpc("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": _MCP_CLIENT_INFO}, 1)
+        proc.stdin.write(b'{"jsonrpc": "2.0", "method": "notifications/initialized"}\n')
+        await proc.stdin.drain()
+        result = await _rpc("tools/list", {}, 2)
+    finally:
+        try:
+            proc.terminate()
+            await asyncio.wait_for(proc.wait(), timeout=5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    tools = result.get("tools") or []
+    return [
+        {
+            "name": t.get("name"),
+            "description": t.get("description") or "",
+            "inputSchema": t.get("inputSchema") or {"type": "object", "properties": {}},
+        }
+        for t in tools
+        if isinstance(t, dict) and t.get("name")
+    ]
+
+
+def _server_timeout(server: dict) -> int:
+    """Per-server timeout in seconds (5-120, default 15)."""
+    try:
+        return max(5, min(120, int(server.get("timeout_seconds") or 15)))
+    except (TypeError, ValueError):
+        return 15
+
+
+async def _probe_tools(db: FirestoreDB, server: dict) -> list[dict]:
+    """List a server's tools over its transport (raises CustomMCPError)."""
+    transport = server.get("transport") or "streamable-http"
+    if transport == "stdio":
+        return await _list_tools_via_stdio(db, server, _server_timeout(server))
+    url = (server.get("url") or "").strip()
+    try:
+        check_url_allowed(url)
+    except SSRFBlockedError as e:
+        raise CustomMCPError(str(e))
+    headers = await _resolved_headers(db, server)
+    headers = {
+        "Accept": "application/json, text/event-stream",
+        "Content-Type": "application/json",
+        **headers,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=_server_timeout(server)) as client:
+            if transport == "sse":
+                return await _list_tools_via_sse(client, url, headers)
+            return await _list_tools_via_http(client, url, headers)
+    except CustomMCPError:
+        raise
+    except secret_service.SecretRefError as e:
+        raise CustomMCPError(str(e.message))
+    except httpx.HTTPError as e:
+        raise CustomMCPError(f"Could not reach the MCP server: {e}")
+    except Exception as e:
+        raise CustomMCPError(str(e))
+
+
+async def verify_custom_mcp_server(
+    db: FirestoreDB, workspace_id: str | None, data_in: CustomMCPServerCreate
+) -> dict:
+    """Verify Connection (Open WebUI pattern): handshake + tool discovery
+    against an unsaved server config. Nothing is stored; the form shows
+    the discovered tool count (or the server's error) before Save."""
+    data = data_in.model_dump()
+    _validate_server_fields(data)
+    row = AttrDict({
+        "id": "preview",
+        "workspace_id": str(workspace_id) if workspace_id else None,
+        "name": data["name"].strip(),
+        "url": (data.get("url") or "").strip() or None,
+        "transport": data.get("transport") or "streamable-http",
+        "auth_type": data.get("auth_type") or "none",
+        "encrypted_auth_token": (
+            secret_service.encrypt_value(data["auth_token"])
+            if (data.get("auth_token") or "").strip()
+            else None
+        ),
+        "encrypted_headers": _encrypt_blob(data.get("headers")),
+        "encrypted_env": _encrypt_blob(data.get("env")),
+        "command": (data.get("command") or "").strip() or None,
+        "args": data.get("args") or [],
+        "timeout_seconds": data.get("timeout_seconds") or 15,
+        "enabled": True,
+        "tool_count": None,
+        "tools": None,
+        "last_tested_at": None,
+        "last_error": None,
+    })
+    try:
+        tools = await _probe_tools(db, row)
+        message = (
+            f"Connected: {len(tools)} tool{'s' if len(tools) != 1 else ''} found"
+            if tools
+            else "Connected, but the server lists no tools"
+        )
+        return {"server_id": "preview", "success": True, "message": message, "tools": tools}
+    except CustomMCPError as e:
+        return {"server_id": "preview", "success": False, "message": e.message, "tools": []}
+    except Exception as e:
+        return {"server_id": "preview", "success": False, "message": str(e), "tools": []}
+
+
+async def test_custom_mcp_server(db: FirestoreDB, server: dict) -> dict:
+    """Test a server (initialize + tools/list) and store the outcome."""
+    server_id = server["id"]
+    try:
+        tools = await _probe_tools(db, server)
+        message = (
+            f"Connected: {len(tools)} tool{'s' if len(tools) != 1 else ''} found"
+            if tools
+            else "Connected, but the server lists no tools"
+        )
+        success, error = True, None
+    except CustomMCPError as e:
+        tools, message, success, error = [], e.message, False, e.message
+    except Exception as e:
+        tools, message, success, error = [], str(e), False, str(e)
+    fresh = db.get(CUSTOM_MCP_SERVERS, server_id)
+    if fresh is not None:
+        fresh["last_tested_at"] = datetime.now(timezone.utc).isoformat()
+        fresh["last_error"] = error
+        fresh["tool_count"] = len(tools) if success else fresh.get("tool_count")
+        fresh["tools"] = tools if success else fresh.get("tools")
+        fresh["updated_at"] = now_iso()
+        db.set(CUSTOM_MCP_SERVERS, server_id, fresh)
+    return {"server_id": server_id, "success": success, "message": message, "tools": tools}
+
+
+async def call_custom_mcp_tool(
+    db: FirestoreDB, workspace_id: str | None, server_id: str, tool_name: str, args: dict
+) -> dict:
+    """Call one tool on a remote MCP server (agent execution path)."""
+    server = await get_custom_mcp_server(db, server_id)
+    if server is None:
+        return {"ok": False, "error": f"MCP server '{server_id}' not found"}
+    if not server.get("enabled", True):
+        return {"ok": False, "error": f"MCP server '{server.get('name')}' is disabled"}
+    if _row_workspace(server) is not None and workspace_id is not None:
+        if str(_row_workspace(server)) != str(workspace_id):
+            return {"ok": False, "error": "MCP server belongs to another workspace"}
+    transport = server.get("transport") or "streamable-http"
+    try:
+        if transport == "stdio":
+            return await _call_stdio_tool(db, server, tool_name, args)
+        url = (server.get("url") or "").strip()
+        check_url_allowed(url)
+        headers = await _resolved_headers(db, server)
+        headers = {
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+            **headers,
+        }
+        async with httpx.AsyncClient(timeout=_server_timeout(server)) as client:
+            post_url = url
+            if transport == "sse":
+                post_url = await _sse_endpoint(client, url, headers)
+            result, error, session_id = await _post_jsonrpc(
+                client, post_url, headers, "initialize",
+                {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": _MCP_CLIENT_INFO},
+                req_id=1,
+            )
+            if error:
+                return {"ok": False, "error": f"initialize failed: {error}"}
+            if session_id:
+                headers = {**headers, "Mcp-Session-Id": session_id}
+            try:
+                await client.post(
+                    post_url,
+                    json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+                    headers=headers,
+                )
+            except Exception:
+                pass
+            result, error, _ = await _post_jsonrpc(
+                client, post_url, headers, "tools/call",
+                {"name": tool_name, "arguments": args or {}},
+                req_id=2,
+            )
+            if error:
+                return {"ok": False, "error": error}
+            return {"ok": True, "data": result}
+    except CustomMCPError as e:
+        return {"ok": False, "error": e.message}
+    except secret_service.SecretRefError as e:
+        return {"ok": False, "error": e.message}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+async def _sse_endpoint(client: httpx.AsyncClient, url: str, headers: dict) -> str:
+    """Resolve an SSE server's POST endpoint from its event stream."""
+    sse_headers = {**headers, "Accept": "text/event-stream"}
+    endpoint = None
+    async with client.stream("GET", url, headers=sse_headers) as resp:
+        if resp.status_code >= 400:
+            raise CustomMCPError(f"HTTP {resp.status_code} opening SSE stream")
+        async for line in resp.aiter_lines():
+            line = (line or "").strip()
+            if line.startswith("data:"):
+                endpoint = line[5:].strip()
+                break
+    if not endpoint:
+        raise CustomMCPError("SSE stream gave no endpoint event")
+    if endpoint.startswith("/"):
+        from urllib.parse import urlparse
+
+        base = urlparse(url)
+        return f"{base.scheme}://{base.netloc}{endpoint}"
+    if endpoint.startswith("http"):
+        return endpoint
+    from urllib.parse import urljoin
+
+    return urljoin(url, endpoint)
+
+
+async def _call_stdio_tool(db: FirestoreDB, server: dict, tool_name: str, args: dict) -> dict:
+    """Call one tool on a stdio server (only when stdio is enabled)."""
+    import os
+
+    _check_stdio(server.get("command"))
+    env = {**os.environ, **(await _resolved_env(db, server))}
+    command = (server.get("command") or "").strip()
+    proc = await asyncio.create_subprocess_exec(
+        command, *(server.get("args") or []),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=env,
+    )
+
+    async def _rpc(method: str, params: dict, req_id: int) -> dict:
+        body = json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}) + "\n"
+        proc.stdin.write(body.encode())
+        await proc.stdin.drain()
+        line = await asyncio.wait_for(proc.stdout.readline(), timeout=_server_timeout(server))
+        if not line:
+            raise CustomMCPError(f"stdio server '{command}' closed the connection")
+        payload = json.loads(line.decode())
+        err = _rpc_error(payload)
+        if err:
+            raise CustomMCPError(f"{method} failed: {err}")
+        return _rpc_result(payload) or {}
+
+    try:
+        await _rpc("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": _MCP_CLIENT_INFO}, 1)
+        proc.stdin.write(b'{"jsonrpc": "2.0", "method": "notifications/initialized"}\n')
+        await proc.stdin.drain()
+        result = await _rpc("tools/call", {"name": tool_name, "arguments": args or {}}, 2)
+        return {"ok": True, "data": result}
+    except CustomMCPError as e:
+        return {"ok": False, "error": e.message}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+    finally:
+        try:
+            proc.terminate()
+            await asyncio.wait_for(proc.wait(), timeout=5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+
+# ─── Agent tool bridge ───────────────────────────────────
+
+
+async def list_enabled_mcp_tools(db: FirestoreDB, workspace_id: str | None) -> list[dict]:
+    """Synthetic tool rows for every enabled server in a workspace.
+
+    The execution engine treats these like registered tools: the schema
+    comes from the stored tools/list result, and calls route back through
+    :func:`call_custom_mcp_tool`. Instance-level servers (admins) are
+    included for every workspace.
+    """
+    rows = db.query(CUSTOM_MCP_SERVERS)
+    tools: list[dict] = []
+    for row in rows:
+        ws = _row_workspace(row)
+        if ws is not None and workspace_id is not None and str(ws) != str(workspace_id):
+            continue
+        if not row.get("enabled", True):
+            continue
+        if not (row.get("tools") or []):
+            # Fail loud, never silently run with zero tools (LibreChat
+            # rule): an enabled server that never listed tools is down
+            # or misconfigured, and the agent must say so instead of
+            # answering as if the tools did not exist.
+            reason = row.get("last_error") or "never tested successfully"
+            raise CustomMCPError(
+                f"MCP server '{row.get('name')}' is enabled but has no "
+                f"tools available ({reason}). Disable it or fix the "
+                "connection on the MCP Gateway page."
+            )
+        for tool in row.get("tools") or []:
+            name = tool.get("name")
+            if not name:
+                continue
+            tools.append({
+                "id": f"mcp:{row['id']}:{name}",
+                "slug": name,
+                "name": f"{row.get('name')}: {name}",
+                "description": tool.get("description") or f"MCP tool '{name}' on '{row.get('name')}'",
+                "workspace_id": ws,
+                "is_active": True,
+                "schema_definition": {"parameters": tool.get("inputSchema") or {"type": "object", "properties": {}}},
+                "parameters": {
+                    "mcp_server_id": row["id"],
+                    "mcp_tool_name": name,
+                },
+            })
+    return tools
