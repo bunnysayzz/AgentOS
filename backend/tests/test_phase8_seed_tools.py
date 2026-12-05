@@ -99,8 +99,8 @@ async def test_demo_agent_bound_tools_execute_real_results(
         assert tools, f"{name} resolved no tools from its bindings"
         assert len(tools) == len(agent["tool_ids"])
         for tool in tools:
-            output, attempts = await agent_runtime.execute_tool(
-                db_session, tool, _realistic_params(tool)
+            output, attempts = await run_tool(
+                db_session, tool, params=_realistic_params(tool)
             )
             _assert_real_result(tool, output)
             assert attempts >= 1
@@ -130,7 +130,7 @@ async def test_slack_notify_seeded_but_bound_to_nothing(
 
     # Unconfigured, it fails with a clear configuration error, never
     # with the old "has no executor" stub error.
-    output = await run_tool(
+    output, _attempts = await run_tool(
         db_session, slack, params={"message": "hello", "channel": "general"}
     )
     assert output.get("ok") is False
@@ -185,7 +185,7 @@ async def test_slack_notify_posts_to_configured_webhook(db_session: FirestoreDB,
             ),
             workspace_id=None,
         )
-        output = await run_tool(
+        output, _attempts = await run_tool(
             db_session, tool,
             params={"message": "deploy finished", "channel": "alerts"},
         )
@@ -214,7 +214,7 @@ async def test_public_builtin_tools_execute_via_run_tool(db_session: FirestoreDB
     for slug, params, check in cases:
         tool = await tool_service.get_tool_by_slug(db_session, slug)
         assert tool is not None, f"public tool {slug} was not seeded"
-        output = await run_tool(db_session, tool, params=params)
+        output, _attempts = await run_tool(db_session, tool, params=params)
         assert output.get("ok") is True, f"{slug} failed: {output}"
         assert check(output.get("data") or {}), f"{slug} returned no real result: {output}"
 
@@ -222,7 +222,7 @@ async def test_public_builtin_tools_execute_via_run_tool(db_session: FirestoreDB
     # without network gets a retryable network error instead of a result.
     # Either way the executor ran: only the old stub answered "has no executor".
     tool = await tool_service.get_tool_by_slug(db_session, "web-search")
-    output = await run_tool(db_session, tool, params={"query": "AgentOS"})
+    output, _attempts = await run_tool(db_session, tool, params={"query": "AgentOS"})
     assert "has no executor" not in (output.get("error") or "")
     if output.get("ok") is True:
         assert output["data"]["query"] == "AgentOS"
@@ -242,12 +242,12 @@ async def test_order_status_and_kb_miss_return_honest_empty(
     order_tool = next(t for s, t in tools.items() if s.startswith("get-order-status-"))
     kb_tool = next(t for s, t in tools.items() if s.startswith("search-knowledge-base-"))
 
-    missing = await run_tool(db_session, order_tool, params={"order_id": "ORD-9999"})
+    missing, _attempts = await run_tool(db_session, order_tool, params={"order_id": "ORD-9999"})
     assert missing.get("ok") is True, missing
     assert missing["data"]["found"] is False
     assert missing["data"].get("status") is None
 
-    empty = await run_tool(db_session, kb_tool, params={"query": "zxqv wibble"})
+    empty, _attempts = await run_tool(db_session, kb_tool, params={"query": "zxqv wibble"})
     assert empty.get("ok") is True, empty
     assert empty["data"]["matches"] == []
 

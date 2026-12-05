@@ -83,7 +83,7 @@ def _eval_node(node: ast.AST) -> float:
     raise ValueError("unsupported expression: only numbers and + - * / % ** () are allowed")
 
 
-def _calculator(params: dict) -> dict:
+def _calculator(params: dict, ctx: dict | None = None) -> dict:
     expression = str(params.get("expression") or "").strip()
     if not expression:
         return {"ok": False, "error": "calculator needs an 'expression' argument"}
@@ -101,7 +101,7 @@ def _calculator(params: dict) -> dict:
 # ─── Current date and time ──────────────────────────────────────────
 
 
-def _current_datetime(params: dict) -> dict:
+def _current_datetime(params: dict, ctx: dict | None = None) -> dict:
     tz_name = str(params.get("timezone") or "UTC").strip() or "UTC"
     try:
         from zoneinfo import ZoneInfo
@@ -125,7 +125,7 @@ def _current_datetime(params: dict) -> dict:
 # ─── UUID generator ─────────────────────────────────────────────────
 
 
-def _uuid_generator(params: dict) -> dict:
+def _uuid_generator(params: dict, ctx: dict | None = None) -> dict:
     try:
         count = int(params.get("count") or 1)
     except (TypeError, ValueError):
@@ -138,7 +138,7 @@ def _uuid_generator(params: dict) -> dict:
 # ─── JSON formatter ─────────────────────────────────────────────────
 
 
-def _json_formatter(params: dict) -> dict:
+def _json_formatter(params: dict, ctx: dict | None = None) -> dict:
     text = str(params.get("text") or "")
     if not text.strip():
         return {"ok": False, "error": "json-formatter needs a 'text' argument"}
@@ -158,7 +158,7 @@ def _json_formatter(params: dict) -> dict:
 # ─── Word counter ───────────────────────────────────────────────────
 
 
-def _word_counter(params: dict) -> dict:
+def _word_counter(params: dict, ctx: dict | None = None) -> dict:
     text = str(params.get("text") or "")
     return {
         "ok": True,
@@ -174,7 +174,7 @@ def _word_counter(params: dict) -> dict:
 # ─── Web search (DuckDuckGo instant answer, no key) ────────────────
 
 
-async def _web_search(params: dict) -> dict:
+async def _web_search(params: dict, ctx: dict | None = None) -> dict:
     query = str(params.get("query") or "").strip()
     if not query:
         return {"ok": False, "error": "web-search needs a 'query' argument"}
@@ -391,18 +391,27 @@ _BUILTIN_EXECUTORS = {
 }
 
 
-async def execute_builtin(tool: dict, params: dict | None = None, db=None) -> dict:
+async def execute_builtin(
+    tool: dict,
+    params: dict | None = None,
+    db=None,
+    workspace_id: str | None = None,
+) -> dict:
     """Run a seeded builtin tool. Unknown slugs fail, never crash.
 
-    ``db`` is the workspace database handle, passed by ``run_tool``. The
-    six public tools do not need it; the workspace-seeded tools do (they
-    read the seeded memory entries and demo orders), and fail with a
-    clear error when it is missing instead of returning empty data.
+    ``db``/``workspace_id`` are the workspace the call runs in: the
+    workspace-seeded tools read the seeded memory entries and demo
+    orders from it, the search executors read provider keys from that
+    workspace's Secrets, and the write executors store artifacts
+    there. Public tools carry no workspace of their own, so callers
+    pass the run's workspace. Executors that need no context ignore
+    ``ctx``.
     """
     slug = tool.get("slug") or ""
     executor = _BUILTIN_EXECUTORS.get(slug)
     if executor is not None:
-        result = executor(params or {})
+        ctx = {"db": db, "workspace_id": workspace_id}
+        result = executor(params or {}, ctx)
         if hasattr(result, "__await__"):
             result = await result
         return result

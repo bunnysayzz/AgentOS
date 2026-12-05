@@ -1,0 +1,499 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import api from '@/services/api'
+import CreateModal from '@/components/CreateModal'
+
+export type ToolKind = 'http' | 'mcp'
+
+export interface ToolFormPayload {
+  name: string
+  slug: string
+  description: string
+  tool_type: string
+  source: string | null
+  schema_definition: Record<string, unknown>
+  parameters: Record<string, unknown>
+  auth_type: string
+  auth_config: Record<string, unknown> | null
+}
+
+/** A stored tool row, as the API returns it, for edit prefill. */
+export interface ToolRow {
+  id: string
+  name: string
+  slug: string
+  description?: string
+  tool_type: string
+  source?: string | null
+  schema_definition?: Record<string, unknown> | null
+  parameters?: Record<string, unknown> | null
+  auth_type?: string
+  auth_config?: Record<string, unknown> | null
+  is_active?: boolean
+}
+
+interface SchemaField {
+  name: string
+  type: string
+  required: boolean
+  description: string
+}
+
+interface McpServer {
+  id: string
+  name: string
+  tools: { name: string; description?: string; inputSchema?: Record<string, unknown> }[] | null
+}
+
+const FIELD_TYPES = ['string', 'integer', 'number', 'boolean', 'object', 'array']
+const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
+
+function slugify(name: string): string {
+  return name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 128)
+}
+
+function schemaToFields(schema: Record<string, unknown> | null | undefined): SchemaField[] {
+  if (!schema || typeof schema !== 'object') return []
+  const params = (schema as Record<string, unknown>).parameters as Record<string, unknown> | undefined
+  const top = params && typeof params === 'object' ? params : schema
+  const props = (top.properties as Record<string, Record<string, unknown>> | undefined) || {}
+  const required = new Set(((top.required as string[] | undefined) || []) as string[])
+  return Object.entries(props).map(([name, prop]) => ({
+    name,
+    type: typeof prop.type === 'string' ? prop.type : 'string',
+    required: required.has(name),
+    description: typeof prop.description === 'string' ? prop.description : '',
+  }))
+}
+
+function fieldsToSchema(fields: SchemaField[]): Record<string, unknown> {
+  const properties: Record<string, unknown> = {}
+  const required: string[] = []
+  for (const f of fields) {
+    if (!f.name.trim()) continue
+    properties[f.name.trim()] = {
+      type: f.type,
+      ...(f.description.trim() ? { description: f.description.trim() } : {}),
+    }
+    if (f.required) required.push(f.name.trim())
+  }
+  return { type: 'object', properties, required }
+}
+
+interface ToolFormProps {
+  wsId: string
+  /** When set, the form edits this tool instead of creating one. */
+  initial?: ToolRow | null
+  submitting: boolean
+  onSubmit: (payload: ToolFormPayload) => void
+  onClose: () => void
+}
+
+/**
+ * Create / edit a tool that can actually run.
+ *
+ * Two kinds only, both with a real executor behind them:
+ * - HTTP: wraps any API (base URL + path template with {param} fills,
+ *   method, headers, body template, auth via Secrets refs).
+ * - MCP server tool: picks one tool from a connected MCP server and
+ *   stores it as a first-class workspace tool row, so an agent can
+ *   bind that one tool without enabling the whole server for everyone.
+ *
+ * The input schema is built with a field builder by default; raw JSON
+ * is an advanced toggle, never the only path. Nothing here stores a
+ * secret: auth values are {{secrets.NAME}} refs, resolved server-side
+ * at call time.
+ */
+export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose }: ToolFormProps) {
+  const isEdit = !!initial
+  const [kind, setKind] = useState<ToolKind>(initial?.tool_type === 'mcp' ? 'mcp' : 'http')
+  const [name, setName] = useState(initial?.name || '')
+  const [slugTouched, setSlugTouched] = useState(isEdit)
+  const [slug, setSlug] = useState(initial?.slug || '')
+  const [description, setDescription] = useState(initial?.description || '')
+
+  // ── HTTP fields ──
+  const [baseUrl, setBaseUrl] = useState(initial?.source || '')
+  const [method, setMethod] = useState(
+    String((initial?.parameters as Record<string, unknown> | undefined)?.method || 'GET'),
+  )
+  const [urlTemplate, setUrlTemplate] = useState(
+    String((initial?.parameters as Record<string, unknown> | undefined)?.url_template || ''),
+  )
+  const [headers, setHeaders] = useState<{ key: string; value: string }[]>(() => {
+    const stored = (initial?.parameters as Record<string, unknown> | undefined)?.headers as
+      | Record<string, string>
+      | undefined
+    if (!stored) return []
+    return Object.entries(stored).map(([key, value]) => ({ key, value: String(value) }))
+  })
+  const [bodyTemplate, setBodyTemplate] = useState(
+    String((initial?.parameters as Record<string, unknown> | undefined)?.body_template || ''),
+  )
+  const [authType, setAuthType] = useState(initial?.auth_type || 'none')
+  const [authValue, setAuthValue] = useState(
+    String(
+      ((initial?.auth_config as Record<string, unknown> | undefined)?.api_key ||
+        (initial?.auth_config as Record<string, unknown> | undefined)?.token ||
+        '') as string,
+    ),
+  )
+  const [authHeader, setAuthHeader] = useState(
+    String(((initial?.auth_config as Record<string, unknown> | undefined)?.header || 'X-Api-Key') as string),
+  )
+  const [timeout, setTimeout] = useState(
+    String((initial?.parameters as Record<string, unknown> | undefined)?.timeout_seconds || '30'),
+  )
+
+  // ── MCP fields ──
+  const [serverId, setServerId] = useState(
+    String((initial?.parameters as Record<string, unknown> | undefined)?.mcp_server_id || ''),
+  )
+  const [mcpToolName, setMcpToolName] = useState(
+    String((initial?.parameters as Record<string, unknown> | undefined)?.mcp_tool_name || ''),
+  )
+
+  // ── Schema builder ──
+  const [fields, setFields] = useState<SchemaField[]>(() => schemaToFields(initial?.schema_definition))
+  const [rawJson, setRawJson] = useState(false)
+  const [rawSchema, setRawSchema] = useState('')
+  const [error, setError] = useState('')
+
+  const { data: servers } = useQuery({
+    queryKey: ['custom-mcp-servers', wsId],
+    queryFn: () => api.get<McpServer[]>(`/workspaces/${wsId}/mcp-servers`).then((r) => r.data),
+    enabled: kind === 'mcp',
+  })
+
+  const selectedServer = useMemo(
+    () => (servers || []).find((s) => s.id === serverId),
+    [servers, serverId],
+  )
+  const selectedMcpTool = useMemo(
+    () => (selectedServer?.tools || []).find((t) => t.name === mcpToolName),
+    [selectedServer, mcpToolName],
+  )
+
+  // Picking an MCP tool fills name/description/schema from the server.
+  // Done in the select handler, not an effect, so there is no stale
+  // closure to lint around.
+  const pickMcpTool = (toolName: string) => {
+    setMcpToolName(toolName)
+    if (isEdit) return
+    const picked = (selectedServer?.tools || []).find((t) => t.name === toolName)
+    if (!picked) return
+    setName((current) => (current.trim() ? current : picked.name))
+    if (picked.description) setDescription(picked.description)
+  }
+
+  useEffect(() => {
+    if (!slugTouched) setSlug(slugify(name))
+  }, [name, slugTouched])
+
+  const submit = () => {
+    setError('')
+    if (!name.trim()) return setError('Name is required.')
+    const finalSlug = (slug.trim() || slugify(name)) as string
+    if (!/^[a-z0-9-]+$/.test(finalSlug)) {
+      return setError('Slug must be lowercase letters, numbers and dashes only.')
+    }
+
+    let schema: Record<string, unknown>
+    if (kind === 'mcp' && selectedMcpTool?.inputSchema) {
+      schema = { parameters: selectedMcpTool.inputSchema }
+    } else if (rawJson) {
+      try {
+        const parsed: unknown = JSON.parse(rawSchema || '{}')
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object')
+        schema = parsed as Record<string, unknown>
+      } catch {
+        return setError('Input schema must be a valid JSON object.')
+      }
+    } else {
+      schema = fieldsToSchema(fields)
+    }
+
+    if (kind === 'http') {
+      if (!baseUrl.trim()) return setError('Base URL is required for an HTTP tool.')
+      try {
+        new URL(baseUrl.trim())
+      } catch {
+        return setError('Base URL must be a valid URL, e.g. https://api.example.com.')
+      }
+      let body: unknown = undefined
+      if (bodyTemplate.trim()) {
+        try {
+          body = JSON.parse(bodyTemplate)
+        } catch {
+          return setError('Body template must be valid JSON, or leave it empty.')
+        }
+      }
+      const headerMap: Record<string, string> = {}
+      for (const h of headers) {
+        if (h.key.trim()) headerMap[h.key.trim()] = h.value
+      }
+      const timeoutNum = parseInt(timeout, 10)
+      const authConfig: Record<string, unknown> | null =
+        authType === 'none'
+          ? null
+          : authType === 'bearer'
+            ? { token: authValue.trim() }
+            : { header: authHeader.trim() || 'X-Api-Key', api_key: authValue.trim() }
+      if (authType !== 'none' && !authValue.trim()) {
+        return setError('Auth is on: paste a {{secrets.NAME}} ref as the token, or switch auth off.')
+      }
+      onSubmit({
+        name: name.trim(),
+        slug: finalSlug,
+        description: description.trim(),
+        tool_type: 'http',
+        source: baseUrl.trim(),
+        schema_definition: schema,
+        parameters: {
+          url_template: urlTemplate.trim(),
+          method,
+          headers: headerMap,
+          ...(body !== undefined ? { body_template: body } : {}),
+          timeout_seconds: Number.isNaN(timeoutNum) ? 30 : Math.max(1, Math.min(timeoutNum, 60)),
+        },
+        auth_type: authType,
+        auth_config: authConfig,
+      })
+      return
+    }
+
+    // MCP server tool
+    if (!serverId) return setError('Pick an MCP server.')
+    if (!mcpToolName) return setError('Pick a tool on that server.')
+    onSubmit({
+      name: name.trim(),
+      slug: finalSlug,
+      description: description.trim(),
+      tool_type: 'mcp',
+      source: selectedServer?.name ? `mcp:${selectedServer.name}` : 'mcp',
+      schema_definition: schema,
+      parameters: {
+        mcp_server_id: serverId,
+        mcp_tool_name: mcpToolName,
+        mcp_server_name: selectedServer?.name || '',
+      },
+      auth_type: 'none',
+      auth_config: null,
+    })
+  }
+
+  const addField = () => setFields([...fields, { name: '', type: 'string', required: false, description: '' }])
+
+  return (
+    <CreateModal
+      title={isEdit ? 'Edit Tool' : 'Create Tool'}
+      subtitle={
+        isEdit
+          ? 'Change how this tool runs. Agents bound to it pick up the new version on their next run.'
+          : 'A tool that can actually run: wrap an API, or bind one tool from a connected MCP server.'
+      }
+      onClose={onClose}
+      wide
+      footer={
+        <>
+          <button onClick={onClose} className="btn-secondary flex-1">Cancel</button>
+          <button onClick={submit} disabled={submitting || !name.trim()} className="btn-primary flex-1">
+            {submitting ? 'Saving…' : isEdit ? 'Save changes' : 'Create tool'}
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
+
+        {/* Kind picker */}
+        <div>
+          <label className="block text-sm font-medium text-surface-300 mb-1.5">Kind</label>
+          <div className="flex gap-2" role="tablist" aria-label="Tool kind">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={kind === 'http'}
+              onClick={() => setKind('http')}
+              className={kind === 'http' ? 'btn-primary flex-1' : 'btn-secondary flex-1'}
+            >
+              HTTP API
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={kind === 'mcp'}
+              onClick={() => setKind('mcp')}
+              className={kind === 'mcp' ? 'btn-primary flex-1' : 'btn-secondary flex-1'}
+            >
+              MCP server tool
+            </button>
+          </div>
+          <p className="text-xs text-surface-500 mt-1.5">
+            {kind === 'http'
+              ? 'Wraps any HTTP API: the model fills the path and body from the schema below.'
+              : 'Binds one tool from a connected MCP server as a first-class workspace tool. The rest of that server stays out of your agents.'}
+          </p>
+        </div>
+
+        <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label><input type="text" placeholder="My Tool" value={name} onChange={(e) => setName(e.target.value)} className="input-field" /></div>
+        <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Slug</label><input type="text" placeholder="my-tool" value={slug} onChange={(e) => { setSlug(e.target.value); setSlugTouched(true) }} className="input-field" /><p className="text-xs text-surface-500 mt-1">The name the model calls. Auto-filled from the name.</p></div>
+        <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Description</label><textarea placeholder="What does this tool do?" value={description} onChange={(e) => setDescription(e.target.value)} className="input-field min-h-[60px] resize-none" rows={2} /></div>
+
+        {kind === 'http' && (
+          <>
+            <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Base URL</label><input type="text" placeholder="https://api.example.com" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className="input-field" /></div>
+            <div className="grid grid-cols-2 gap-3">
+              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Method</label><select value={method} onChange={(e) => setMethod(e.target.value)} className="input-field">{METHODS.map((m) => <option key={m} value={m}>{m}</option>)}</select></div>
+              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Timeout (seconds)</label><input type="number" min={1} max={60} value={timeout} onChange={(e) => setTimeout(e.target.value)} className="input-field" /></div>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-surface-300 mb-1.5">URL path template</label>
+              <input type="text" placeholder="/users/{user_id}" value={urlTemplate} onChange={(e) => setUrlTemplate(e.target.value)} className="input-field font-mono text-sm" />
+              <p className="text-xs text-surface-500 mt-1">Appended to the base URL. {'{name}'} placeholders are filled from the tool arguments; leave empty to call the base URL itself.</p>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-surface-300 mb-1.5">Headers</label>
+              {headers.map((h, i) => (
+                <div key={i} className="flex gap-2 mb-2">
+                  <input type="text" placeholder="X-Tenant" aria-label="Header name" value={h.key} onChange={(e) => setHeaders(headers.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)))} className="input-field flex-1" />
+                  <input type="text" placeholder="value or {{secrets.NAME}}" aria-label="Header value" value={h.value} onChange={(e) => setHeaders(headers.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} className="input-field flex-1 font-mono text-sm" />
+                  <button type="button" onClick={() => setHeaders(headers.filter((_, j) => j !== i))} className="btn-secondary px-3" aria-label="Remove header">×</button>
+                </div>
+              ))}
+              <button type="button" onClick={() => setHeaders([...headers, { key: '', value: '' }])} className="btn-secondary text-sm">+ Add header</button>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-surface-300 mb-1.5">Body template (JSON, optional)</label>
+              <textarea placeholder='{"key": "{value}"}' value={bodyTemplate} onChange={(e) => setBodyTemplate(e.target.value)} className="input-field font-mono text-sm min-h-[60px] resize-none" rows={2} />
+              <p className="text-xs text-surface-500 mt-1">Sent as the JSON body on POST, PUT and PATCH. Leave empty to send the tool arguments as the body.</p>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-surface-300 mb-1.5">Auth</label>
+              <select value={authType} onChange={(e) => setAuthType(e.target.value)} className="input-field">
+                <option value="none">None</option>
+                <option value="bearer">Bearer token</option>
+                <option value="api_key">API key header</option>
+              </select>
+              {authType !== 'none' && (
+                <div className="mt-2 space-y-2">
+                  {authType === 'api_key' && (
+                    <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Header name</label><input type="text" value={authHeader} onChange={(e) => setAuthHeader(e.target.value)} className="input-field" placeholder="X-Api-Key" /></div>
+                  )}
+                  <div>
+                    <label className="block text-sm font-medium text-surface-300 mb-1.5">Token</label>
+                    <input type="text" value={authValue} onChange={(e) => setAuthValue(e.target.value)} className="input-field font-mono text-sm" placeholder="{{secrets.MY_API_KEY}}" />
+                    <p className="text-xs text-surface-500 mt-1">Use a {'{{secrets.NAME}}'} ref to a workspace Secret. The value is resolved server-side at call time and never stored in the tool.</p>
+                  </div>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        {kind === 'mcp' && (
+          <>
+            <div>
+              <label htmlFor="mcp-server-select" className="block text-sm font-medium text-surface-300 mb-1.5">MCP server</label>
+              <select
+                id="mcp-server-select"
+                value={serverId}
+                onChange={(e) => { setServerId(e.target.value); setMcpToolName('') }}
+                className="input-field"
+              >
+                <option value="">Select a server…</option>
+                {(servers || []).map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}{s.tools ? ` (${s.tools.length} tools)` : ''}</option>
+                ))}
+              </select>
+              {servers && servers.length === 0 && (
+                <p className="text-xs text-surface-500 mt-1">No MCP servers connected yet. Add one on the MCP page first.</p>
+              )}
+            </div>
+            {selectedServer && (
+              <div>
+                <label htmlFor="mcp-tool-select" className="block text-sm font-medium text-surface-300 mb-1.5">Tool on this server</label>
+                <select id="mcp-tool-select" value={mcpToolName} onChange={(e) => pickMcpTool(e.target.value)} className="input-field">
+                  <option value="">Select a tool…</option>
+                  {(selectedServer.tools || []).map((t) => (
+                    <option key={t.name} value={t.name}>{t.name}{t.description ? ` — ${t.description.slice(0, 60)}` : ''}</option>
+                  ))}
+                </select>
+                {selectedMcpTool?.inputSchema && (
+                  <p className="text-xs text-surface-500 mt-1">Arguments come from the server tool schema ({Object.keys((selectedMcpTool.inputSchema.properties as Record<string, unknown>) || {}).join(', ') || 'no arguments'}).</p>
+                )}
+              </div>
+            )}
+          </>
+        )}
+
+        {/* Input schema builder */}
+        <div>
+          <div className="flex items-center justify-between mb-1.5">
+            <label className="block text-sm font-medium text-surface-300">Input schema</label>
+            <button
+              type="button"
+              onClick={() => {
+                if (!rawJson) {
+                  // Entering raw JSON seeds the textarea from the
+                  // builder's current fields.
+                  setRawSchema(JSON.stringify(fieldsToSchema(fields), null, 2))
+                } else {
+                  // Leaving raw JSON parses it back into the builder,
+                  // so edits made in JSON are not lost.
+                  try {
+                    const parsed: unknown = JSON.parse(rawSchema || '{}')
+                    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                      setFields(schemaToFields(parsed as Record<string, unknown>))
+                    }
+                  } catch {
+                    // Invalid JSON stays in the textarea; the submit
+                    // validation reports it.
+                  }
+                }
+                setRawJson(!rawJson)
+              }}
+              className="text-xs text-primary-400 hover:underline"
+            >
+              {rawJson ? 'Use field builder' : 'Advanced: edit JSON'}
+            </button>
+          </div>
+          {kind === 'mcp' && selectedMcpTool?.inputSchema ? (
+            <p className="text-xs text-surface-500">The schema comes from the MCP server tool and is shown above. No need to define it here.</p>
+          ) : rawJson ? (
+            <textarea
+              value={rawSchema}
+              onChange={(e) => setRawSchema(e.target.value)}
+              rows={6}
+              className="input-field font-mono text-sm"
+              aria-label="Input schema JSON"
+            />
+          ) : (
+            <>
+              {fields.map((f, i) => (
+                <div key={i} className="flex flex-wrap gap-2 mb-2 items-center">
+                  <input type="text" placeholder="field name" aria-label="Field name" value={f.name} onChange={(e) => setFields(fields.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} className="input-field flex-1 min-w-[120px]" />
+                  <select value={f.type} aria-label="Field type" onChange={(e) => setFields(fields.map((x, j) => (j === i ? { ...x, type: e.target.value } : x)))} className="input-field w-[110px]">
+                    {FIELD_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                  <label className="flex items-center gap-1 text-xs text-surface-300">
+                    <input type="checkbox" checked={f.required} onChange={(e) => setFields(fields.map((x, j) => (j === i ? { ...x, required: e.target.checked } : x)))} /> required
+                  </label>
+                  <input type="text" placeholder="description" aria-label="Field description" value={f.description} onChange={(e) => setFields(fields.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))} className="input-field flex-1 min-w-[140px]" />
+                  <button type="button" onClick={() => setFields(fields.filter((_, j) => j !== i))} className="btn-secondary px-3" aria-label="Remove field">×</button>
+                </div>
+              ))}
+              <button type="button" onClick={addField} className="btn-secondary text-sm">+ Add field</button>
+              <p className="text-xs text-surface-500 mt-1.5">These become the arguments the model must pass. The URL template can reference them as {'{name}'}.</p>
+            </>
+          )}
+        </div>
+      </div>
+    </CreateModal>
+  )
+}

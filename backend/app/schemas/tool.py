@@ -31,6 +31,7 @@ class ToolCreate(ToolBase):
 class ToolUpdate(BaseModel):
     name: str | None = Field(None, max_length=256)
     description: str | None = Field(None, max_length=4096)
+    source: str | None = Field(None, max_length=512)
     schema_definition: dict | None = None
     parameters: dict | None = None
     retry_config: dict | None = None
