@@ -567,6 +567,21 @@ async def _execute_workflow_node(
             raise ValueError(f"Agent '{nname}' not found in workspace")
         return await _run_workflow_agent(db, workflow, execution, node, agent, node_input, graph_nodes)
 
+    if ntype == "team":
+        team = None
+        team_id = node.get("team_id") or (node.get("config") or {}).get("team_id")
+        if team_id:
+            from app.services import agent_team_service
+
+            team = await agent_team_service.get_team_by_id(db, str(team_id))
+        if team is None:
+            from app.services import agent_team_service
+
+            team = await agent_team_service.get_team_by_name(db, ws_id, nname)
+        if team is None:
+            raise ValueError(f"Team '{nname}' not found in workspace")
+        return await _run_workflow_team(db, workflow, execution, node, team, node_input, graph_nodes)
+
     if ntype in ("tool", "tool_call", "webhook"):
         tool = await _resolve_tool_by_name(db, ws_id, nname)
         if tool is None:
@@ -656,6 +671,78 @@ async def _run_workflow_agent(
         "provider": result.get("provider") or "",
         "model": result.get("model") or "",
         "run_id": result.get("run_id"),
+    }
+
+
+async def _run_workflow_team(
+    db: FirestoreDB,
+    workflow: dict,
+    execution: dict,
+    node: dict,
+    team: dict,
+    node_input: dict,
+    graph_nodes: dict,
+) -> dict:
+    """Run a team as one workflow node (Phase 5 supervisor).
+
+    The node output is the supervisor synthesis plus the child run ids
+    with their own usage, so the workflow trace shows which sub-agent
+    did what. A failed team run fails the node, same as a failed agent
+    node, and the workflow execution records it.
+    """
+    from app.services import supervisor_service
+
+    gnode = await execution_graph_service.create_node(
+        db,
+        execution["id"],
+        NodeType.AGENT_CALL,
+        node_name=team.get("name"),
+    )
+    graph_nodes[node.get("id")] = gnode
+    await execution_graph_service.update_node_status(db, gnode, NodeStatus.RUNNING)
+    started = time.monotonic()
+
+    try:
+        result = await supervisor_service.run_team(
+            db,
+            team,
+            _user_text_from_input(node_input),
+            session_id=f"workflow-{execution['id']}",
+        )
+        if result.get("status") != "completed":
+            raise RuntimeError(result.get("error") or "team run failed")
+        content = result.get("output") or ""
+        total_usage = result.get("total_usage") or {}
+    except Exception as exc:
+        await execution_graph_service.update_node_status(
+            db,
+            gnode,
+            NodeStatus.FAILED,
+            error_message=str(exc),
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        raise
+
+    await execution_graph_service.update_node_status(
+        db,
+        gnode,
+        NodeStatus.COMPLETED,
+        output_data={
+            "response": content,
+            "team_id": str(team["id"]),
+            "team_run_id": result.get("run_id"),
+            "child_runs": result.get("child_runs") or [],
+        },
+        duration_ms=int((time.monotonic() - started) * 1000),
+        prompt_tokens=total_usage.get("prompt_tokens", 0),
+        completion_tokens=total_usage.get("completion_tokens", 0),
+        cost_usd=total_usage.get("cost_usd") or 0.0,
+    )
+    return {
+        "response": content,
+        "team_id": str(team["id"]),
+        "team_run_id": result.get("run_id"),
+        "child_runs": result.get("child_runs") or [],
     }
 
 

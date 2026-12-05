@@ -39,6 +39,7 @@ class Workspace(BaseModel):
     members = relationship("WorkspaceMember", back_populates="workspace", cascade="all, delete-orphan")
     agents = relationship("Agent", back_populates="workspace", cascade="all, delete-orphan")
     workflows = relationship("Workflow", back_populates="workspace", cascade="all, delete-orphan")
+    agent_teams = relationship("AgentTeam", back_populates="workspace", cascade="all, delete-orphan")
 
     def __repr__(self):
         return f"<Workspace {self.slug}>"

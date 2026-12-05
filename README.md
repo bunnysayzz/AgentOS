@@ -227,6 +227,7 @@ AgentOS/
 - [x] Shared agent templates (one-click creation) & provider presets
 - [x] MCP server marketplace (curated catalog + copy-paste configs)
 - [x] Guardrails that enforce: input rail, pre-call budget reservation, approval pause on write tools, SSRF guard on tool calls, output validation with retries, tool-call audit trail (proven by `backend/tests/test_guardrails.py`)
+- [x] Supervisor teams: a supervisor agent delegates to member agents with `delegate_to_<member>` tool calls, one level deep, each delegation a first-class sub-run linked by `parent_run_id` (proven by `backend/tests/test_supervisor_teams.py`)
 
 ## Guardrails
 
@@ -241,6 +242,20 @@ Guardrails are interception points in the run loop (`backend/app/services/guardr
 - **Audit trail.** Every tool call is written to the audit log (caller, tool, redacted args, status, duration, run id) and every run step carries the caller's user id, so the run trace answers who called what, when.
 
 Per-agent config lives in `config.guardrails`: `input_rail` (default true), `output_schema`, `output_max_retries`, `approval_mode` (`destructive` default, `all`, or `none`), `approval_required_tools`, `approval_exempt_tools`.
+
+## Teams (supervisor)
+
+A Team is a supervisor agent plus member agents with roles (`backend/app/services/agent_team_service.py`, API in `backend/app/api/teams.py`, run loop in `backend/app/services/supervisor_service.py`). The supervisor does no real work itself: it delegates with `delegate_to_<member>` tool calls, exactly the LangGraph `create_supervisor` shape, and finishes with a synthesis of the member results.
+
+- Supervisor routing only. Sequential and parallel are refused at create time (400) instead of stored as if they worked.
+- One level deep, no swarm, no hierarchical teams. A member run is a plain single-agent run, never another team run.
+- Routing is on a tool call, not on prose. A sentence naming a member does nothing.
+- Handoffs are capped per run (`max_handoffs`, default 10). At the cap the supervisor gets one last no-tools call to synthesize from what it has.
+- A worker gets a short task plus the original request, never the supervisor transcript.
+- A member that finished its task is never delegated to again in the same run, and the same member is never picked twice in a row after a success, so two agents cannot ping-pong a task forever.
+- A failing sub-agent fails its task, not the whole run: the failure comes back as a tool result and the supervisor may retry that member once or report the failure.
+- Each delegation is a first-class run in the trace store with its own run id, tokens and cost, linked by `parent_run_id` on the child and `child_run_ids` on the parent. `GET .../teams/{team_id}/runs/{run_id}` returns the parent trace with every child run expanded.
+- A workflow node of type `team` runs a team as one node (by `team_id` or by team name).
 
 ## Contributing
 
