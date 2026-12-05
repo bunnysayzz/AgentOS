@@ -95,6 +95,56 @@ async def get_tool_or_404(
     return tool
 
 
+async def get_tool_for_read(
+    tool_id: UUID,
+    db: FirestoreDB = Depends(get_db),
+    current_user: dict = Depends(get_current_user_or_guest),
+) -> Tool:
+    """Get a tool for a read-only endpoint.
+
+    Same as :func:`get_tool_or_404`, except the public demo workspace is
+    readable by everyone, signed-in or not. The list endpoint already works
+    that way through ``get_workspace_for_guest_read``; this dependency did
+    not, so a signed-in user who is not a demo member could list the demo
+    tools but got 403 on every detail call. Mutations keep using
+    :func:`get_tool_or_404` (via ``require_tool_edit_permission``), which
+    still requires a real membership.
+    """
+    from app.services import demo_service
+
+    tool = await tool_service.get_tool_by_id(db, tool_id)
+    if tool is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tool not found")
+
+    if tool.is_public or current_user.get("is_superuser"):
+        return tool
+
+    if tool.workspace_id:
+        demo = await demo_service.get_demo_workspace(db)
+        if demo is not None and str(tool.workspace_id) == str(demo["id"]):
+            return tool
+
+    return await _check_tool_access(db, tool, current_user)
+
+
+async def _check_tool_access(db, tool, current_user) -> Tool:
+    """Membership check shared by the read and mutation dependencies."""
+    from app.api.deps import is_guest_user
+
+    if is_guest_user(current_user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    if tool.workspace_id and not current_user.get("is_superuser"):
+        from app.services import workspace_service
+        membership = await workspace_service.get_workspace_membership(
+            db, current_user["id"], tool.workspace_id
+        )
+        if membership is None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    return tool
+
+
 # ─── Workspace Tools ────────────────────────────────
 
 
@@ -303,7 +353,7 @@ async def require_tool_edit_permission(
 
 
 @router.get("/tools/{tool_id}", response_model=ToolResponse)
-async def get_tool(tool: Tool = Depends(get_tool_or_404)):
+async def get_tool(tool: Tool = Depends(get_tool_for_read)):
     """Get a tool by ID."""
     return ToolResponse.model_validate(tool)
 
@@ -339,7 +389,7 @@ async def delete_tool(
 
 @router.get("/tools/{tool_id}/executions", response_model=list[ToolExecutionResponse])
 async def list_tool_executions(
-    tool: Tool = Depends(get_tool_or_404),
+    tool: Tool = Depends(get_tool_for_read),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: FirestoreDB = Depends(get_db),
