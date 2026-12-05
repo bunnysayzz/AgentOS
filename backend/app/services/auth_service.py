@@ -1,16 +1,23 @@
-"""Auth service - Firebase-first user management over Firestore.
+"""Auth service - user management over any storage backend.
 
-Passwords are handled entirely by Firebase Auth (never stored server-side).
-Users are auto-created in Firestore on first authenticated request, and the
-configured FIRST_SUPERUSER_EMAIL is promoted to superuser automatically.
+Firebase Auth owns passwords in shared mode (never stored server-side).
+Local email/password auth exists for Firebase-less installs (server mode
+without a Firebase project): passwords are bcrypt-hashed and stored on
+the user doc, and the API issues local JWTs. Users are auto-created on
+first authenticated request, and the configured FIRST_SUPERUSER_EMAIL is
+promoted to superuser automatically.
 """
 
 from typing import Any
 
 from app.core.config import settings
-from app.core.db import AttrDict, FirestoreDB, now_iso
+from app.core.db import AnyDB, AttrDict, now_iso
+from app.core.security import hash_password, verify_password
 
 USERS = "users"
+
+#: Minimum local password length when the deployment has no stored value.
+LOCAL_PASSWORD_MIN_LENGTH = 8
 
 
 class AuthError(Exception):
@@ -77,6 +84,9 @@ def normalize_user(user: dict) -> dict:
     user["is_active"] = _as_bool(user.get("is_active"), True)
     user["is_superuser"] = _as_bool(user.get("is_superuser"), False)
     user["is_verified"] = _as_bool(user.get("is_verified"), False)
+    # A password hash must never leave the server: strip it from every
+    # user dict handed to an API schema, including local-auth users.
+    user.pop("password_hash", None)
     user["full_name"] = _clean_str(user.get("full_name"))
     user["avatar_url"] = _clean_str(user.get("avatar_url"))
     user["username"] = (
@@ -92,7 +102,7 @@ def normalize_user(user: dict) -> dict:
     return user
 
 
-def get_user_by_id(db: FirestoreDB, user_id: str) -> dict | None:
+def get_user_by_id(db: AnyDB, user_id: str) -> dict | None:
     """Get a user by their UUID (as stored in Firestore)."""
     user = db.get(USERS, str(user_id))
     if user is None or user.get("deleted_at"):
@@ -100,7 +110,7 @@ def get_user_by_id(db: FirestoreDB, user_id: str) -> dict | None:
     return normalize_user(user)
 
 
-def get_user_by_email(db: FirestoreDB, email: str) -> dict | None:
+def get_user_by_email(db: AnyDB, email: str) -> dict | None:
     """Get a non-deleted user by email."""
     for row in db.query(USERS, "email", email):
         if not row.get("deleted_at"):
@@ -108,7 +118,7 @@ def get_user_by_email(db: FirestoreDB, email: str) -> dict | None:
     return None
 
 
-def get_user_by_username(db: FirestoreDB, username: str) -> dict | None:
+def get_user_by_username(db: AnyDB, username: str) -> dict | None:
     """Get a non-deleted user by username."""
     for row in db.query(USERS, "username", username):
         if not row.get("deleted_at"):
@@ -116,7 +126,7 @@ def get_user_by_username(db: FirestoreDB, username: str) -> dict | None:
     return None
 
 
-def _unique_username(db: FirestoreDB, base: str) -> str:
+def _unique_username(db: AnyDB, base: str) -> str:
     """Return a username that doesn't collide with an existing user."""
     import re
 
@@ -141,7 +151,7 @@ class RegistrationClosedError(ValueError):
     """
 
 
-def get_or_create_user_from_firebase(db: FirestoreDB, fb: dict) -> dict:
+def get_or_create_user_from_firebase(db: AnyDB, fb: dict) -> dict:
     """Find a user by Firebase email (or create them) and refresh login info.
 
     ``fb`` is the decoded Firebase ID token payload: ``uid``, ``email``,
@@ -183,6 +193,7 @@ def get_or_create_user_from_firebase(db: FirestoreDB, fb: dict) -> dict:
         updates["is_superuser"] = is_superuser or bool(user.get("is_superuser"))
         updates["firebase_uid"] = fb.get("uid")
         user.update(updates)
+        _preserve_password_hash(db, user)
         db.set(USERS, user["id"], user)
         return normalize_user(user)
 
@@ -216,7 +227,119 @@ def get_or_create_user_from_firebase(db: FirestoreDB, fb: dict) -> dict:
     return normalize_user(user)
 
 
-def _new_user_id(db: FirestoreDB) -> str:
+def _local_password_min_length(db: AnyDB) -> int:
+    """Minimum local password length: stored setting wins, else 8."""
+    try:
+        from app.core import deployment
+
+        value = deployment.effective_values(db).get("password_min_length")
+        if value:
+            return max(4, int(value))
+    except Exception:
+        pass
+    return LOCAL_PASSWORD_MIN_LENGTH
+
+
+def validate_local_password(db: AnyDB, password: str) -> None:
+    """Reject a local password that is too short (stored setting wins)."""
+    if len(password or "") < _local_password_min_length(db):
+        raise AuthError(
+            f"Password must be at least {_local_password_min_length(db)} characters."
+        )
+
+
+def create_local_user(db: AnyDB, email: str, password: str, full_name: str | None = None) -> dict:
+    """Create a user with a local (bcrypt) password - Firebase-less auth.
+
+    The first account on an empty install becomes superuser (the
+    first-user-is-admin pattern Open WebUI and Dify use), which is what
+    bootstraps a Firebase-less server: there is no admin to invite yet.
+    After that, registration follows the same closed-by-default rule as
+    Firebase signups, except the admin email nominated by first-run setup
+    is always allowed in. Local accounts are verified at creation: the
+    user chose the password, so there is no email link to click.
+    """
+    from app.core import deployment
+
+    email = (email or "").strip().lower()
+    if "@" not in email:
+        raise AuthError("Enter a valid email address.")
+    if get_user_by_email(db, email) is not None:
+        raise UserAlreadyExistsError("An account with this email already exists.")
+    validate_local_password(db, password)
+
+    is_first_user = db.count(USERS) == 0
+    admin_email = deployment.get_admin_email(db)
+    if not is_first_user:
+        if not deployment.is_registration_open(db) and email != (admin_email or "").lower():
+            raise RegistrationClosedError(
+                "Registration is closed on this deployment. Ask the operator for an invite."
+            )
+
+    is_superuser = bool(
+        is_first_user
+        or (settings.FIRST_SUPERUSER_EMAIL and email == settings.FIRST_SUPERUSER_EMAIL.lower())
+        or (admin_email and email == admin_email.lower())
+    )
+    username = _unique_username(db, email.split("@")[0] or "user")
+    user = AttrDict({
+        "id": _new_user_id(db),
+        "email": email,
+        "username": username,
+        "full_name": _clean_str(full_name) or email.split("@")[0],
+        "avatar_url": None,
+        "is_active": True,
+        "is_superuser": is_superuser,
+        "is_verified": True,
+        "last_login_at": now_iso(),
+        "failed_login_attempts": 0,
+        "firebase_uid": None,
+        "password_hash": hash_password(password),
+    })
+    db.add(USERS, user)
+    if is_first_user:
+        # Bootstrap complete: a Firebase-less install now has its admin,
+        # so first-run setup is done even if the wizard never ran.
+        try:
+            deployment.mark_setup_completed(db)
+        except Exception:
+            pass
+    return normalize_user(user)
+
+
+def authenticate_local_user(db: AnyDB, email: str, password: str) -> dict:
+    """Check an email/password against the stored bcrypt hash."""
+    email = (email or "").strip().lower()
+    user = get_user_by_email(db, email)
+    if user is None:
+        raise InvalidCredentialsError()
+    stored = db.get(USERS, user["id"])
+    password_hash = (stored or {}).get("password_hash") if stored else None
+    if not password_hash or not verify_password(password or "", password_hash):
+        raise InvalidCredentialsError()
+    if not user.get("is_active"):
+        raise AuthError("This account has been deactivated.", status_code=403)
+    # Write back the raw stored doc (which still holds the hash), not the
+    # normalized user: normalize_user strips password_hash, and saving
+    # that dict would wipe the password.
+    stored["last_login_at"] = now_iso()
+    db.set(USERS, user["id"], dict(stored))
+    return normalize_user(user)
+
+
+def _preserve_password_hash(db: AnyDB, user: dict) -> None:
+    """Re-attach the stored bcrypt hash before a normalized user is saved.
+
+    normalize_user strips password_hash so it never leaves the server;
+    any code path that reads a user and writes it back must restore the
+    hash first, or the account loses its password.
+    """
+    raw = db.get(USERS, user["id"])
+    if raw and raw.get("password_hash"):
+        user["password_hash"] = raw["password_hash"]
+
+
+def _new_user_id(db: AnyDB) -> str:
     """Generate an unused UUID string for a user document."""
     import uuid
 
@@ -226,7 +349,7 @@ def _new_user_id(db: FirestoreDB) -> str:
             return candidate
 
 
-def update_user(db: FirestoreDB, user_id: str, updates: dict) -> dict | None:
+def update_user(db: AnyDB, user_id: str, updates: dict) -> dict | None:
     """Apply partial updates to a user document."""
     user = get_user_by_id(db, user_id)
     if user is None:
@@ -236,11 +359,12 @@ def update_user(db: FirestoreDB, user_id: str, updates: dict) -> dict | None:
         if field in updates:
             updates[field] = _clean_str(updates[field])
     user.update(updates)
+    _preserve_password_hash(db, user)
     db.set(USERS, user["id"], user)
     return normalize_user(user)
 
 
-def list_users(db: FirestoreDB, page: int = 1, page_size: int = 50) -> tuple[list[dict], int]:
+def list_users(db: AnyDB, page: int = 1, page_size: int = 50) -> tuple[list[dict], int]:
     """List non-deleted users (superuser only), newest first."""
     rows = [r for r in db.query(USERS) if not r.get("deleted_at")]
     rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
@@ -249,12 +373,13 @@ def list_users(db: FirestoreDB, page: int = 1, page_size: int = 50) -> tuple[lis
     return rows[start : start + page_size], total
 
 
-def soft_delete_user(db: FirestoreDB, user_id: str) -> dict | None:
+def soft_delete_user(db: AnyDB, user_id: str) -> dict | None:
     """Soft-delete a user (deleted_at + is_active=False)."""
     user = get_user_by_id(db, user_id)
     if user is None:
         return None
     user["deleted_at"] = now_iso()
     user["is_active"] = False
+    _preserve_password_hash(db, user)
     db.set(USERS, user["id"], user)
     return user
