@@ -147,7 +147,7 @@ export default function DemoChat({
             placeholder={`Message ${agent.name}…`}
             maxLength={2000}
             disabled={sending || (keyMissing && !ownKey.trim())}
-            className="input-field flex-1"
+            className="input-field flex-1 min-w-0"
           />
           <button onClick={send} disabled={!input.trim() || sending || (keyMissing && !ownKey.trim())} className="btn-primary px-3 py-2" aria-label="Send message">
             <SendIcon size={16} />
