@@ -1,0 +1,99 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import CustomMcpServers from './CustomMcpServers'
+
+vi.mock('@/services/api', () => ({
+  default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
+}))
+
+import api from '@/services/api'
+
+function renderServers(wsId: string | null, servers: unknown[] = []) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  ;(api.get as any).mockResolvedValue({ data: servers })
+  return render(
+    <QueryClientProvider client={qc}>
+      <CustomMcpServers wsId={wsId} />
+    </QueryClientProvider>,
+  )
+}
+
+const SERVER = {
+  id: 'srv1',
+  workspace_id: 'ws1',
+  name: 'Fake Search',
+  url: 'https://mcp.example.com/mcp',
+  transport: 'streamable-http',
+  auth_type: 'none',
+  has_auth_token: false,
+  header_names: [],
+  env_names: [],
+  command: null,
+  args: null,
+  timeout_seconds: 15,
+  enabled: true,
+  tool_count: 2,
+  tools: [{ name: 'search', description: 'Search the web' }, { name: 'fetch', description: 'Fetch a URL' }],
+  last_tested_at: null,
+  last_error: null,
+}
+
+describe('CustomMcpServers', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('asks for a workspace when none is selected', () => {
+    renderServers(null)
+    expect(screen.getByText(/Pick a workspace first/)).toBeInTheDocument()
+  })
+
+  it('shows the empty state when the workspace has no servers', async () => {
+    renderServers('ws1', [])
+    await waitFor(() => {
+      expect(screen.getByText(/No custom MCP servers yet/)).toBeInTheDocument()
+    })
+  })
+
+  it('lists servers with their tools', async () => {
+    renderServers('ws1', [SERVER])
+    await waitFor(() => {
+      expect(screen.getByText('Fake Search')).toBeInTheDocument()
+    })
+    expect(screen.getByText('search')).toBeInTheDocument()
+    expect(screen.getByText('fetch')).toBeInTheDocument()
+    expect(screen.getByText(/2 tools/)).toBeInTheDocument()
+  })
+
+  it('shows a loud error state when the last connection failed', async () => {
+    renderServers('ws1', [{ ...SERVER, last_error: 'Could not reach the MCP server' }])
+    await waitFor(() => {
+      expect(screen.getByText(/Last connection failed/)).toBeInTheDocument()
+    })
+    expect(screen.getByText(/fail loudly until it is fixed or disabled/)).toBeInTheDocument()
+  })
+
+  it('verifies the connection before saving', async () => {
+    ;(api.post as any).mockResolvedValue({
+      data: { success: true, message: 'Connected: 2 tools found', tools: [{ name: 'search' }, { name: 'fetch' }] },
+    })
+    renderServers('ws1', [])
+    await waitFor(() => {
+      expect(screen.getByText(/No custom MCP servers yet/)).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Add MCP server/ }))
+    fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Fake Search' } })
+    fireEvent.change(screen.getByLabelText(/Server URL/), { target: { value: 'https://mcp.example.com/mcp' } })
+    fireEvent.click(screen.getByRole('button', { name: /Verify connection/ }))
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith(
+        '/workspaces/ws1/mcp-servers/verify',
+        expect.objectContaining({ name: 'Fake Search', url: 'https://mcp.example.com/mcp' }),
+      )
+    })
+    await waitFor(() => {
+      expect(screen.getByText(/Connected: 2 tools found/)).toBeInTheDocument()
+    })
+  })
+})

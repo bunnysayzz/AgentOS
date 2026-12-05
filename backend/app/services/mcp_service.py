@@ -570,6 +570,27 @@ async def _call_google(
     }
 
 
+def _base_url_for_provider(provider: LLMProvider, provider_config: dict | None) -> str:
+    """Base URL for an OpenAI-compatible call.
+
+    A custom provider has no hardcoded endpoint, so a missing base URL is
+    a configuration error, not a cue to fall back to api.openai.com: the
+    old default posted the user's gateway key to OpenAI and failed there.
+    """
+    base_url = (provider_config.get("base_url") if provider_config else None) or ""
+    if not base_url:
+        base_url = get_provider_metadata(provider).get("base_url") or ""
+    if not base_url:
+        if provider == LLMProvider.CUSTOM:
+            raise MCPError(
+                "Custom provider has no base URL configured. "
+                "Set a base URL on the Providers page, or choose a different provider.",
+                status_code=400,
+            )
+        base_url = "https://api.openai.com/v1"
+    return base_url
+
+
 # ─── Chat/Completion ───────────────────────────────
 
 
@@ -585,6 +606,7 @@ def _get_model_for_provider(provider: LLMProvider) -> str | None:
     """Get the default model name for a provider."""
     model_map = {
         LLMProvider.OPENAI: "gpt-4o-mini",
+        LLMProvider.CUSTOM: "custom-model",
         LLMProvider.ANTHROPIC: "claude-3-5-haiku-20241022",
         LLMProvider.GOOGLE: "gemini-2.0-flash",
         LLMProvider.GOOGLE_VERTEX: "gemini-2.0-flash",
@@ -779,12 +801,7 @@ async def route_chat_completion(
 
             if not _is_native_provider(provider):
                 # All OpenAI-compatible providers (172+ from models.dev)
-                base_url = (provider_config.get("base_url") if provider_config else None) or ""
-                if not base_url:
-                    meta = get_provider_metadata(provider)
-                    base_url = meta.get("base_url") or ""
-                if not base_url:
-                    base_url = "https://api.openai.com/v1"
+                base_url = _base_url_for_provider(provider, provider_config)
 
                 result = await _call_openai_compatible(
                     api_key=api_key,
@@ -1115,12 +1132,7 @@ async def route_chat_completion_raw(
 
             if not _is_native_provider(provider):
                 # All OpenAI-compatible providers (172+ from models.dev)
-                base_url = (provider_config.get("base_url") if provider_config else None) or ""
-                if not base_url:
-                    meta = get_provider_metadata(provider)
-                    base_url = meta.get("base_url") or ""
-                if not base_url:
-                    base_url = "https://api.openai.com/v1"
+                base_url = _base_url_for_provider(provider, provider_config)
                 result = await _call_openai_compatible(
                     api_key=api_key, messages=messages_dict, model=actual_model,
                     temperature=temperature, max_tokens=request.max_tokens,
@@ -1319,11 +1331,7 @@ async def stream_chat_completion(
         try:
             if not _is_native_provider(provider):
                 # All OpenAI-compatible providers (172+ from models.dev)
-                base_url = (provider_config.get("base_url") if provider_config else None) or ""
-                if not base_url:
-                    base_url = get_provider_metadata(provider).get("base_url") or ""
-                if not base_url:
-                    base_url = "https://api.openai.com/v1"
+                base_url = _base_url_for_provider(provider, provider_config)
 
                 async for evt in _stream_openai_compatible(
                     api_key=api_key, messages=messages_dict, model=actual_model,

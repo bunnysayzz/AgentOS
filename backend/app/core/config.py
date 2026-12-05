@@ -297,6 +297,19 @@ class Settings(BaseSettings):
     # Optional shared secret for MCP HTTP auth (when unset, API keys are used)
     MCP_ACCESS_TOKEN: str = ""
 
+    # Custom MCP servers, stdio transport: off by default (a hosted
+    # multi-tenant server cannot safely spawn user processes per tenant).
+    # An operator enables it explicitly and lists the commands that may
+    # run, e.g. AGENTOS_MCP_STDIO_ALLOWED_COMMANDS=npx,uvx.
+    AGENTOS_MCP_STDIO_ENABLED: bool = False
+    AGENTOS_MCP_STDIO_ALLOWED_COMMANDS: str = ""
+
+    # Key provider for encrypted credentials (Dify KEY_PROVIDER_TYPE
+    # pattern): "local" (Fernet, derived from ENCRYPTION_KEY) today. A
+    # vault backend registers in app/services/key_provider.py; an unknown
+    # value fails fast at startup, never silently falls back to local.
+    AGENTOS_KEY_PROVIDER_TYPE: str = "local"
+
     # ─── Derived mode helpers ──────────────────────────────────────
 
     @property

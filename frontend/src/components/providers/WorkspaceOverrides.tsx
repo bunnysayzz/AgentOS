@@ -10,6 +10,8 @@ interface WorkspaceOverride {
   provider: string
   base_url: string | null
   default_model: string | null
+  display_name: string | null
+  key_hint: string | null
   is_active: boolean
   last_tested_at: string | null
   last_error: string | null
@@ -33,6 +35,8 @@ export default function WorkspaceOverrides() {
   const [apiKey, setApiKey] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
   const [model, setModel] = useState('')
+  const [displayName, setDisplayName] = useState('')
+  const isCustom = provider === 'custom'
   const [testResult, setTestResult] = useState<{ provider: string; success: boolean; message: string } | null>(null)
 
   const { data: workspaces } = useQuery({
@@ -56,10 +60,11 @@ export default function WorkspaceOverrides() {
         api_key: apiKey.trim(),
         base_url: baseUrl.trim() || null,
         default_model: model.trim() || null,
+        display_name: displayName.trim() || null,
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['workspace-providers', selectedWs] })
-      toast.success(`${getProviderLabel(provider)} override saved for this workspace`)
+      toast.success(`${isCustom ? displayName.trim() || 'Custom' : getProviderLabel(provider)} override saved for this workspace`)
       setApiKey('')
     },
     onError: (err: unknown) => toast.error('Failed to save override', apiErrorMessage(err)),
@@ -117,11 +122,12 @@ export default function WorkspaceOverrides() {
           ) : overrideList.length > 0 ? (
             <div className="grid gap-2">
               {overrideList.map((o) => (
-                <div key={o.provider} className="flex items-center justify-between gap-2 p-3 rounded-xl bg-surface-800/50 border border-surface-700/50">
+                <div key={o.provider} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-surface-800/50 border border-surface-700/50">
                   <div className="min-w-0">
-                    <p className="font-medium text-sm">{getProviderLabel(o.provider)}</p>
+                    <p className="font-medium text-sm">{o.display_name || getProviderLabel(o.provider)}</p>
                     <p className="text-xs text-surface-500 truncate">
                       {o.default_model || 'default model'} {o.base_url ? `· ${o.base_url}` : ''}
+                      {o.key_hint ? ` · key ${o.key_hint}` : ''}
                       {o.last_error ? ` · last test failed: ${o.last_error}` : ''}
                       {testResult?.provider === o.provider ? ` · ${testResult.success ? 'Connected!' : testResult.message}` : ''}
                     </p>
@@ -129,7 +135,7 @@ export default function WorkspaceOverrides() {
                   <div className="flex gap-2 flex-shrink-0">
                     <button onClick={() => testMutation.mutate(o.provider)} disabled={testMutation.isPending} className="btn-secondary text-xs">Test</button>
                     <button
-                      onClick={() => { if (window.confirm(`Remove the ${getProviderLabel(o.provider)} override for this workspace?`)) deleteMutation.mutate(o.provider) }}
+                      onClick={() => { if (window.confirm(`Remove the ${o.display_name || getProviderLabel(o.provider)} override for this workspace?`)) deleteMutation.mutate(o.provider) }}
                       className="btn-secondary text-xs"
                     >
                       Remove
@@ -154,10 +160,11 @@ export default function WorkspaceOverrides() {
                   <option value="agentrouter">AgentRouter (DeepSeek V4)</option>
                   <option value="cerebras">Cerebras</option>
                   <option value="llmapi">LLM API</option>
+                  <option value="custom">Custom provider…</option>
                 </select>
               </div>
               <div>
-                <label className="block text-xs text-surface-500 mb-1">Default model (optional)</label>
+                <label className="block text-xs text-surface-500 mb-1">Default model{isCustom ? ' *' : ' (optional)'}</label>
                 <input
                   type="text"
                   value={model}
@@ -167,6 +174,18 @@ export default function WorkspaceOverrides() {
                 />
               </div>
             </div>
+            {isCustom && (
+              <div>
+                <label className="block text-xs text-surface-500 mb-1">Name *</label>
+                <input
+                  type="text"
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  placeholder="e.g. My vLLM box"
+                  className="input-field"
+                />
+              </div>
+            )}
             <div>
               <label className="block text-xs text-surface-500 mb-1">API key</label>
               <input
@@ -179,19 +198,25 @@ export default function WorkspaceOverrides() {
               />
             </div>
             <div>
-              <label className="block text-xs text-surface-500 mb-1">Base URL (optional)</label>
+              <label className="block text-xs text-surface-500 mb-1">Base URL{isCustom ? ' *' : ' (optional)'}</label>
               <input
                 type="text"
                 value={baseUrl}
                 onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="Leave blank for the provider default"
+                placeholder={isCustom ? 'https://my-gateway.example.com/v1' : 'Leave blank for the provider default'}
                 className="input-field"
               />
             </div>
+            {isCustom && (
+              <p className="text-xs text-surface-500">
+                A custom override needs a name, a base URL and a default model. The server checks
+                all three when you save and says which one is missing.
+              </p>
+            )}
             <button
               onClick={() => saveMutation.mutate()}
-              disabled={!apiKey.trim() || saveMutation.isPending}
-              className="btn-primary text-sm"
+              disabled={!apiKey.trim() || (isCustom && (!displayName.trim() || !baseUrl.trim() || !model.trim())) || saveMutation.isPending}
+              className="btn-primary text-sm w-full sm:w-auto"
             >
               {saveMutation.isPending ? 'Saving…' : 'Save override'}
             </button>

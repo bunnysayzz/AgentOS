@@ -1,6 +1,8 @@
 export interface ProviderConfig {
   provider: string
   default_model: string | null
+  display_name: string | null
+  key_hint: string | null
   is_configured: boolean
   base_url: string | null
   created_at: string
@@ -81,4 +83,5 @@ export interface ProviderSaveData {
   api_key: string
   base_url: string | null
   default_model: string | null
+  display_name?: string | null
 }

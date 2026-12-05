@@ -49,6 +49,9 @@ export default function ProviderCard({
               </div>
               <p className="text-xs text-surface-500 mt-0.5">
                 Model: <span className="font-mono text-surface-400">{model}</span>
+                {config.key_hint && (
+                  <> · Key: <span className="font-mono text-surface-400">{config.key_hint}</span></>
+                )}
               </p>
             </div>
 
