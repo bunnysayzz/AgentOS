@@ -5,6 +5,7 @@ import {
   BotIcon, GlobeIcon, PlusIcon,
 } from '@/components/Icons'
 import { useIsGuest } from '@/utils/guest'
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 import { fetchSetupStatus } from '@/services/demo'
 import api from '@/services/api'
 import { apiErrorMessage, AgentConfig, ModelListResponse, PromptVersion } from '@/types/api'
@@ -78,6 +79,7 @@ export default function Agents() {
 function AgentsContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const isGuest = useIsGuest()
+  const { canWrite } = useWorkspaceRole(wsId)
   const navigate = useNavigate()
   const [showCreate, setShowCreate] = useState(false)
   const [form, setForm] = useState(DEFAULT_FORM)
@@ -267,7 +269,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
         title="Agents"
         subtitle={`${list.length} agent${list.length !== 1 ? 's' : ''}`}
         workspacePicker
-        actions={isGuest ? (<Link to="/login?next=/agents&reason=Creating+agents+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating agents needs an account"><PlusIcon size={16} />New Agent</Link>) : (<button onClick={openCreate} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Agent</button>)}
+        actions={isGuest ? (<Link to="/login?next=/agents&reason=Creating+agents+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating agents needs an account"><PlusIcon size={16} />New Agent</Link>) : canWrite ? (<button onClick={openCreate} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Agent</button>) : undefined}
       />
       {isLoading ? (
         <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
@@ -276,7 +278,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
           icon={<BotIcon size={24} />}
           title="No agents yet"
           description="Create your first AI agent"
-          action={isGuest ? (<Link to="/login?next=/agents&reason=Creating+agents+needs+an+account" className="btn-primary">Create Agent</Link>) : (<button onClick={openCreate} className="btn-primary">Create Agent</button>)}
+          action={isGuest ? (<Link to="/login?next=/agents&reason=Creating+agents+needs+an+account" className="btn-primary">Create Agent</Link>) : canWrite ? (<button onClick={openCreate} className="btn-primary">Create Agent</button>) : undefined}
         />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -293,7 +295,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
                 </div>
                 {/* Publish toggle - signed-in owners only; guests never
                     publish to the gallery (login-required, with reason). */}
-                {!isGuest && (
+                {canWrite && (
                   <button
                     onClick={(e) => { e.stopPropagation(); togglePublish({ id: agent.id, publish: !agent.published }) }}
                     className={cn(
@@ -337,7 +339,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
           ))}
         </div>
       )}
-      {showCreate && !isGuest && (
+      {showCreate && !isGuest && canWrite && (
         <CreateModal
           title="Create Agent"
           wide

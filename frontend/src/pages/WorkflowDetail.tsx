@@ -13,6 +13,8 @@ import EmptyState from '@/components/EmptyState'
 import TabBar, { type TabItem } from '@/components/TabBar'
 import { SkeletonCard } from '@/components/Skeleton'
 import ExecutionGraphView from '@/components/ExecutionGraphView'
+import WorkflowStepsEditor, { dagToSteps, stepsToDag, type WorkflowStep } from '@/components/WorkflowStepsEditor'
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
 import { apiErrorMessage, type ExecutionGraph, type WorkflowExecution } from '@/types/api'
@@ -24,6 +26,7 @@ export interface WF {
   status: string
   trigger_type?: string
   schedule_cron?: string
+  dag_definition?: { nodes?: { id?: string; type?: string; name?: string; config?: unknown }[]; edges?: { source?: string; target?: string }[] }
   created_at: string
 }
 
@@ -106,6 +109,9 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
   const navigate = useNavigate()
   const { id: workflowId, workspaceId: paramWsId } = useParams<{ id?: string; workspaceId?: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
+  const { canWrite } = useWorkspaceRole(wsId)
+  const [editingSteps, setEditingSteps] = useState(false)
+  const [steps, setSteps] = useState<WorkflowStep[]>([])
   const tabParam = searchParams.get('tab')
   const tab: WorkflowTab = VALID_TABS.includes(tabParam as WorkflowTab) ? (tabParam as WorkflowTab) : 'overview'
   const setTab = (t: WorkflowTab) => {
@@ -171,6 +177,16 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
     mutationFn: () => api.post<WorkflowExecution>(`/workspaces/${wsId}/workflows/${workflowId}/execute`).then((r) => r.data),
     onSuccess: () => invalidateExecs(),
     onError: (err: unknown) => toast.error('Execute failed', apiErrorMessage(err)),
+  })
+
+  const { mutate: saveSteps, isPending: savingSteps } = useMutation({
+    mutationFn: (dag: ReturnType<typeof stepsToDag>) => api.patch<WF>(`/workspaces/${wsId}/workflows/${workflowId}`, { dag_definition: dag }).then((r) => r.data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['workflows', wsId] })
+      setEditingSteps(false)
+      toast.success('Steps saved', 'The workflow DAG is updated.')
+    },
+    onError: (err: unknown) => toast.error('Could not save steps', apiErrorMessage(err)),
   })
 
   const execMutations = {
@@ -289,6 +305,48 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
               </button>
             </div>
           )}
+          <div className="glass-panel p-5">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="font-medium">Steps</h3>
+              {canWrite && !editingSteps && (
+                <button
+                  onClick={() => { setSteps(dagToSteps(wf.dag_definition)); setEditingSteps(true) }}
+                  className="btn-secondary text-xs py-1.5 px-3"
+                >
+                  Edit steps
+                </button>
+              )}
+            </div>
+            {editingSteps ? (
+              <div className="space-y-4">
+                <WorkflowStepsEditor steps={steps} onChange={setSteps} />
+                <div className="flex gap-2">
+                  <button onClick={() => setEditingSteps(false)} className="btn-secondary flex-1">Cancel</button>
+                  <button onClick={() => saveSteps(stepsToDag(steps))} disabled={savingSteps} className="btn-primary flex-1">
+                    {savingSteps ? 'Saving…' : 'Save steps'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              (() => {
+                const shown = dagToSteps(wf.dag_definition)
+                if (shown.length === 0) {
+                  return <p className="text-sm text-surface-500">No steps yet. {canWrite ? 'Use Edit steps to add the first one.' : ''}</p>
+                }
+                return (
+                  <ol className="space-y-2">
+                    {shown.map((s, i) => (
+                      <li key={s.id} className="flex items-center gap-3 py-2 px-3 rounded-xl bg-surface-800/50">
+                        <span className="text-xs font-semibold text-surface-500 w-5 flex-shrink-0">{i + 1}.</span>
+                        <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full border border-surface-600/50 text-surface-400 flex-shrink-0">{s.type}</span>
+                        <span className="text-sm font-medium truncate">{s.name}</span>
+                      </li>
+                    ))}
+                  </ol>
+                )
+              })()
+            )}
+          </div>
           {execList.length > 0 && (
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <div className="card"><ActivityIcon size={18} className="text-primary-400 mb-2" /><p className="text-2xl font-bold">{execList.length}</p><p className="text-xs text-surface-500">Total Executions</p></div>

@@ -281,3 +281,54 @@ describe('WorkspaceDetail - overview stats', () => {
     expect(screen.queryByText(/Members \(/)).not.toBeInTheDocument()
   })
 })
+
+describe('WorkspaceDetail - team invites', () => {
+  beforeEach(() => {
+    queryClient.clear()
+    vi.clearAllMocks()
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true,
+      user: { id: 'u-owner', email: 'o@b.com', username: 'owner', fullName: 'Owner' },
+    })
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws-1') {
+        return Promise.resolve({ data: { id: 'ws-1', name: 'My Workspace', description: null, role: 'owner' } })
+      }
+      if (url === '/workspaces/ws-1/members') {
+        return Promise.resolve({ data: [] })
+      }
+      if (url === '/workspaces/ws-1/team/invites') {
+        return Promise.resolve({ data: [{ id: 'inv-1', email: 'pending@example.com', role: 'member', status: 'pending', created_at: '2026-12-05T00:00:00Z' }] })
+      }
+      return Promise.resolve({ data: [] })
+    })
+  })
+
+  it('lists pending invites and sends one by email', async () => {
+    ;(api.post as any).mockResolvedValue({ data: { id: 'inv-2', email: 'new@example.com', role: 'viewer', status: 'pending' } })
+    const user = userEvent.setup()
+    renderDetail()
+
+    expect(await screen.findByText('pending@example.com')).toBeInTheDocument()
+    expect(screen.getByText(/Pending invites \(1\)/)).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('Invite email'), 'new@example.com')
+    await user.click(screen.getByRole('button', { name: /send invite/i }))
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/workspaces/ws-1/team/invites', { email: 'new@example.com', role: 'member' })
+    })
+  })
+
+  it('cancels a pending invite', async () => {
+    ;(api.post as any).mockResolvedValue({ data: { status: 'cancelled' } })
+    const user = userEvent.setup()
+    renderDetail()
+
+    await user.click(await screen.findByRole('button', { name: /cancel/i }))
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/workspaces/ws-1/team/invites/inv-1/cancel')
+    })
+  })
+})
