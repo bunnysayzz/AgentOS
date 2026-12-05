@@ -16,6 +16,7 @@ vi.mock('@/services/demo', () => ({
 
 import api from '@/services/api'
 import { fetchSetupStatus, fetchDemoWorkspace } from '@/services/demo'
+import { useAuthStore } from '@/stores/authStore'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
@@ -37,6 +38,14 @@ function renderSidebar() {
 
 describe('Sidebar brand link', () => {
   beforeEach(() => {
+    // The sidebar switcher tests simulate a signed-in user: the workspace
+    // list query is signed-in only (guests never fire it), so the auth
+    // store must say so or the list never loads.
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true, justSignedIn: false,
+      user: { id: 'u-1', email: 'u@example.com', username: 'user', fullName: 'User' },
+      signedInAt: Date.now(),
+    })
     queryClient.clear()
     vi.clearAllMocks()
     ;(api.get as any).mockResolvedValue({ data: [] })

@@ -15,6 +15,7 @@ import { useIsGuest } from '@/utils/guest'
 import { fetchDemoWorkspace } from '@/services/demo'
 import { fetchSetupStatus } from '@/services/demo'
 import { instanceName } from '@/utils/setupFlags'
+import { pickDefaultWorkspace } from '@/utils/defaultWorkspace'
 import api from '@/services/api'
 import { cn } from '@/utils/cn'
 import { MenuIcon, SunIcon, MoonIcon } from '@/components/Icons'
@@ -28,9 +29,12 @@ export default function Layout() {
   const { selectedWorkspaceId, setSelectedWorkspace } = useWorkspaceStore()
   const isGuest = useIsGuest()
 
-  // Auto-select a workspace as soon as the list is known: the first one if
-  // nothing is chosen yet, or the persisted one if it still exists (a stale
-  // id from another user or a deleted workspace falls back to the first).
+  // Signed-in default: the user's own workspace, never the demo. A
+  // persisted selection can point at a workspace that no longer exists
+  // (deleted, or the public demo workspace after its hourly reset rotated
+  // its id) - heal it to the default instead of showing that phantom's
+  // zeros. An explicit demo selection (the current demo id) stays: the
+  // user switched there on purpose, and the switcher offers it badged.
   // Guests have no workspace list (GET /workspaces is signed-in only), so
   // the query below is skipped for them.
   const { data: workspaces } = useQuery({
@@ -40,29 +44,47 @@ export default function Layout() {
     enabled: !isGuest,
   })
 
-  useEffect(() => {
-    const list: { id: string; name: string }[] = Array.isArray(workspaces) ? workspaces : []
-    if (list.length === 0) return
-    const stillExists = list.some((ws) => ws.id === selectedWorkspaceId)
-    if (!selectedWorkspaceId || !stillExists) {
-      setSelectedWorkspace(list[0].id, list[0].name)
-    }
-  }, [workspaces, selectedWorkspaceId, setSelectedWorkspace])
-
-  // Guests read the public demo workspace: fetch it (first visit seeds it
-  // server-side) and select it, so workspace-scoped pages render demo
-  // content instead of the "Select a workspace" gate. There is no third
-  // state for guests: demo content, or the login wall.
+  // The public demo workspace, for both modes: guests live in it, and
+  // signed-in users need its id to tell an explicit demo selection apart
+  // from a stale persisted one. One cached query (key ['demo-workspace'])
+  // serves every surface; the switcher needs it to offer the badged demo
+  // option. Demo content itself stays guest-only (see Dashboard).
   const { data: demoWorkspace } = useQuery({
     queryKey: ['demo-workspace'],
     queryFn: fetchDemoWorkspace,
     retry: 1,
     staleTime: 5 * 60_000,
-    enabled: isGuest,
   })
 
   useEffect(() => {
-    if (isGuest && demoWorkspace && !selectedWorkspaceId) {
+    if (isGuest) return
+    const list: { id: string; name: string; is_demo?: boolean }[] = Array.isArray(workspaces) ? workspaces : []
+    if (list.length === 0) return
+    const target = pickDefaultWorkspace(list)
+    if (!target) return
+    if (!selectedWorkspaceId) {
+      setSelectedWorkspace(target.id, target.name)
+      return
+    }
+    const own = list.some((ws) => ws.id === selectedWorkspaceId)
+    const onDemo = demoWorkspace?.id === selectedWorkspaceId
+    if (!own && !onDemo) {
+      setSelectedWorkspace(target.id, target.name)
+    }
+  }, [isGuest, workspaces, demoWorkspace, selectedWorkspaceId, setSelectedWorkspace])
+
+  // Guests read the public demo workspace: fetch it (first visit seeds it
+  // server-side) and select it, so workspace-scoped pages render demo
+  // content instead of the "Select a workspace" gate. The selection is
+  // enforced, not just filled when empty: a persisted "Personal" id
+  // survives a session expiring (the timeout path clears the auth, not
+  // the workspace store), and a persisted demo id goes stale every hour
+  // when the reset rotates it. Either stale id used to strand the guest
+  // on "Workspace not found" with the selector showing a workspace a
+  // guest does not have. There is no third state for guests: demo
+  // content, or the login wall.
+  useEffect(() => {
+    if (isGuest && demoWorkspace && selectedWorkspaceId !== demoWorkspace.id) {
       setSelectedWorkspace(demoWorkspace.id, demoWorkspace.name)
     }
   }, [isGuest, demoWorkspace, selectedWorkspaceId, setSelectedWorkspace])

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import WorkspaceSelector from './WorkspaceSelector'
+import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 
 vi.mock('@/services/api', () => ({
@@ -34,7 +35,16 @@ function renderSelector() {
 
 describe('WorkspaceSelector', () => {
   beforeEach(() => {
+    // These tests simulate a signed-in user: the workspace list query is
+    // signed-in only (guests never fire it), so the auth store must say
+    // so or the list never loads.
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true, justSignedIn: false,
+      user: { id: 'u-1', email: 'u@example.com', username: 'user', fullName: 'User' },
+      signedInAt: Date.now(),
+    })
     useWorkspaceStore.getState().clearSelectedWorkspace()
+    queryClient.clear()
     vi.clearAllMocks()
   })
 
