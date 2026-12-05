@@ -643,7 +643,7 @@ class TestSSRFGuard:
         monkeypatch.setattr(
             "httpx.AsyncClient", _fake_http_client(http_calls, {"secret": "nope"})
         )
-        output = await run_tool(db_session, tool, params={})
+        output, _attempts = await run_tool(db_session, tool, params={})
         assert output["ok"] is False
         assert "SSRF" in (output["error"] or "")
         assert http_calls == [], "the guard must block before any request"

@@ -234,7 +234,7 @@ class TestToolExecution:
             "app.services.execution_engine.check_url_allowed", lambda url: url
         )
 
-        output = await run_tool(db_session, tool, params={"msg": "hello"}, execution_id="exec-1")
+        output, _attempts = await run_tool(db_session, tool, params={"msg": "hello"}, execution_id="exec-1")
 
         assert captured["method"] == "GET"
         assert captured["url"] == "https://example.test/api/echo/hello"
@@ -270,7 +270,7 @@ class TestToolExecution:
             "app.services.execution_engine.check_url_allowed", lambda url: url
         )
 
-        output = await run_tool(db_session, tool, params={"msg": "x"}, execution_id="exec-2")
+        output, _attempts = await run_tool(db_session, tool, params={"msg": "x"}, execution_id="exec-2")
         assert output["ok"] is False
 
         execs, total = await tool_service.list_tool_executions(db_session, tool["id"])
