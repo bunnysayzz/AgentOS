@@ -245,3 +245,19 @@ class TestLocalModeAuth:
         assert local_workspace["slug"] == "local"
         slugs = [w["slug"] for w in response.json()]
         assert "local" in slugs
+
+
+def test_normalize_user_fills_missing_created_at():
+    """A stored None or empty created_at used to survive normalize_user
+    (setdefault only fills a missing key), so the profile showed
+    "Joined -" forever for accounts created before the field existed."""
+    from app.services.auth_service import normalize_user
+
+    user = normalize_user({"id": "u1", "email": "a@b.c", "created_at": None})
+    assert user["created_at"]
+    user = normalize_user({"id": "u1", "email": "a@b.c", "created_at": ""})
+    assert user["created_at"]
+    user = normalize_user(
+        {"id": "u1", "email": "a@b.c", "created_at": "2024-01-01T00:00:00Z"}
+    )
+    assert user["created_at"] == "2024-01-01T00:00:00Z"
