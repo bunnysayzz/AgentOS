@@ -80,7 +80,7 @@ export default function ModelCatalog() {
           </div>
           <div className="grid gap-2">
             {modelList.map((m) => (
-              <div key={m.id} className="group rounded-2xl bg-gradient-to-b from-surface-800/50 to-surface-800/25 border border-surface-700/25 hover:border-surface-600/40 transition-all duration-200 p-4 flex items-center justify-between gap-4">
+              <div key={m.id} className="group rounded-2xl bg-gradient-to-b from-surface-800/50 to-surface-800/25 border border-surface-700/25 hover:border-surface-600/40 transition-all duration-200 p-4 flex flex-wrap items-center justify-between gap-4 min-w-0">
                 <div className="flex items-center gap-4 min-w-0">
                   <ProviderAvatar provider={m.provider} color={providerColor(m.provider)} />
                   <div className="min-w-0">
@@ -88,7 +88,7 @@ export default function ModelCatalog() {
                       <p className="font-medium text-sm text-surface-100 truncate">{m.model_name}</p>
                       <span className={cn('w-1.5 h-1.5 rounded-full flex-shrink-0', m.is_active ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)]' : 'bg-surface-600')} title={m.is_active ? 'Active' : 'Inactive'} />
                     </div>
-                    <p className="text-xs text-surface-500 mt-0.5">{providerLabel(m.provider)}</p>
+                    <p className="text-xs text-surface-500 mt-0.5 truncate">{providerLabel(m.provider)}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 flex-shrink-0">

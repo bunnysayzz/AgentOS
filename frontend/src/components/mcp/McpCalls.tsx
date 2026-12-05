@@ -50,7 +50,7 @@ export default function McpCalls() {
       ) : (
         <div className="grid gap-2">
           {callList.map((c) => (
-            <div key={c.id} className="rounded-2xl bg-gradient-to-b from-surface-800/50 to-surface-800/25 border border-surface-700/25 hover:border-surface-600/40 transition-all duration-200 p-4 flex items-center justify-between gap-4">
+            <div key={c.id} className="rounded-2xl bg-gradient-to-b from-surface-800/50 to-surface-800/25 border border-surface-700/25 hover:border-surface-600/40 transition-all duration-200 p-4 flex flex-wrap items-center justify-between gap-4 min-w-0">
               <div className="flex items-center gap-4 min-w-0">
                 <ProviderAvatar provider={c.provider} color={providerColor(c.provider)} size="sm" />
                 <div className="min-w-0">
