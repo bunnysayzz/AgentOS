@@ -1268,6 +1268,9 @@ async def _run_workflow_agent(
             agent,
             user_text,
             session_id=f"workflow-{execution['id']}",
+            # The node's LLM calls land in the ledger under the workflow
+            # execution id, so the trace, telemetry and budget all join
+            # this node's spend to the workflow run instead of losing it.
             execution_id=str(execution["id"]),
         )
         if result.get("status") != "completed":
@@ -1565,6 +1568,21 @@ async def _walk_dag(
             db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
 
     return context, False
+async def _workflow_graph_totals(db: FirestoreDB, execution: dict) -> dict:
+    """Graph sums for one workflow execution, never raising.
+
+    The telemetry event and the execution row read these, so a missing
+    graph still leaves the run with zeros instead of failing it.
+    """
+    try:
+        _nodes, stats = await execution_graph_service.get_execution_graph(db, execution["id"])
+        return {
+            "total_cost_usd": round(stats.get("total_cost_usd") or 0.0, 6),
+            "total_tokens": stats.get("total_tokens") or 0,
+            "total_duration_ms": stats.get("total_duration_ms") or 0,
+        }
+    except Exception:
+        return {"total_cost_usd": 0.0, "total_tokens": 0, "total_duration_ms": 0}
 
 
 async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
@@ -1635,6 +1653,18 @@ async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
         await workflow_service.complete_execution(
             db, fresh or execution, output_data={"results": {k: v for k, v in context.items()}}
         )
+        # The graph already summed per-node cost, tokens and duration;
+        # carry those totals onto the execution row and into the
+        # telemetry event, so Graphs, Telemetry and the trace endpoint
+        # all report the same numbers for this run (telemetry G15).
+        # Totals go on the reloaded row complete_execution wrote, not
+        # the stale copy, or the completed status would be overwritten.
+        target = fresh or execution
+        graph_totals = await _workflow_graph_totals(db, target)
+        target["total_cost_usd"] = graph_totals["total_cost_usd"]
+        target["total_tokens"] = graph_totals["total_tokens"]
+        target["total_duration_ms"] = graph_totals["total_duration_ms"]
+        db.set(workflow_service.WORKFLOW_EXECUTIONS, target["id"], target)
         await _record_telemetry(
             db,
             workflow.get("workspace_id"),
@@ -1646,7 +1676,8 @@ async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
                 "workflow_name": workflow.get("name"),
                 "node_count": node_count,
             },
-            duration_ms=None,
+            duration_ms=graph_totals["total_duration_ms"],
+            cost_usd=graph_totals["total_cost_usd"],
         )
     except Exception as exc:
         # A pause or cancel that lands between the last node and the
@@ -1659,7 +1690,12 @@ async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
             WorkflowExecutionStatus.CANCELLED.value,
         ):
             return
-        await workflow_service.fail_execution(db, fresh or execution, str(exc))
+        target = fresh or execution
+        await workflow_service.fail_execution(db, target, str(exc))
+        graph_totals = await _workflow_graph_totals(db, target)
+        target["total_cost_usd"] = graph_totals["total_cost_usd"]
+        target["total_tokens"] = graph_totals["total_tokens"]
+        db.set(workflow_service.WORKFLOW_EXECUTIONS, target["id"], target)
         await _record_telemetry(
             db,
             workflow.get("workspace_id") if workflow else None,
@@ -1670,5 +1706,7 @@ async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
                 "workflow_id": str(workflow["id"]) if workflow else None,
                 "workflow_name": workflow.get("name") if workflow else None,
             },
+            duration_ms=graph_totals["total_duration_ms"],
+            cost_usd=graph_totals["total_cost_usd"],
             error_message=str(exc)[:500],
         )

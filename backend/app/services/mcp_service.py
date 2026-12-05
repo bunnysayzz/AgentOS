@@ -188,20 +188,31 @@ def delete_marketplace_entry(db: FirestoreDB, entry_id: str) -> bool:
     return True
 
 
-# ─── Default model pricing (per 1K tokens in USD) ──
+from app.services.model_pricing import (
+    MODEL_PRICING,
+    calculate_cost,
+    calculate_cost_detailed,
+    estimate_cost,
+    price_call,
+)
 
+# ─── Default model pricing (per 1K tokens in USD) ──
+# One table lives in model_pricing.py now; every cost surface (budget,
+# dashboard, telemetry, trace) reads it through calculate_cost, so the
+# numbers cannot drift apart again. Kept here as an alias because the
+# models endpoint and the seeder read it from this module.
+_CONTEXT_WINDOWS = {
+    "claude-3-5-sonnet": 200000, "claude-3-haiku": 200000, "claude-3-opus": 200000,
+    "gemini-1.5-pro": 1000000, "gemini-1.5-flash": 1000000,
+}
 DEFAULT_MODEL_PRICING: dict[str, dict] = {
-    "gpt-4o": {"input": 0.0025, "output": 0.01, "context": 128000},
-    "gpt-4o-mini": {"input": 0.00015, "output": 0.0006, "context": 128000},
-    "gpt-4-turbo": {"input": 0.01, "output": 0.03, "context": 128000},
-    "gpt-3.5-turbo": {"input": 0.0005, "output": 0.0015, "context": 16385},
-    "o1-preview": {"input": 0.015, "output": 0.06, "context": 128000},
-    "o1-mini": {"input": 0.003, "output": 0.012, "context": 128000},
-    "claude-3-5-sonnet": {"input": 0.003, "output": 0.015, "context": 200000},
-    "claude-3-haiku": {"input": 0.00025, "output": 0.00125, "context": 200000},
-    "claude-3-opus": {"input": 0.015, "output": 0.075, "context": 200000},
-    "gemini-1.5-pro": {"input": 0.00125, "output": 0.005, "context": 1000000},
-    "gemini-1.5-flash": {"input": 0.000075, "output": 0.0003, "context": 1000000},
+    name: {"input": p["input"], "output": p["output"], "context": _CONTEXT_WINDOWS.get(name, 128000)}
+    for name, p in MODEL_PRICING.items()
+    if name in (
+        "gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-3.5-turbo",
+        "o1", "o1-mini", "claude-3-5-sonnet", "claude-3-haiku",
+        "claude-3-opus", "gemini-1.5-pro", "gemini-1.5-flash",
+    )
 }
 
 
@@ -402,12 +413,27 @@ async def seed_default_models(db: FirestoreDB) -> int:
     return count
 
 
-def calculate_cost(model_name: str, prompt_tokens: int, completion_tokens: int) -> float:
-    """Calculate the cost of an LLM call based on token usage."""
-    pricing = DEFAULT_MODEL_PRICING.get(model_name, {"input": 0.01, "output": 0.03})
-    input_cost = (prompt_tokens / 1000) * pricing["input"]
-    output_cost = (completion_tokens / 1000) * pricing["output"]
-    return round(input_cost + output_cost, 6)
+def _registry_price(db: FirestoreDB, model_name: str) -> dict | None:
+    """Registry price override for a model, if an admin set one.
+
+    The model registry row carries ``input_price_per_1k`` /
+    ``output_price_per_1k``; when set they beat the built-in table.
+    Matches the plain name and the provider-prefixed name.
+    """
+    try:
+        rows = db.query(MODEL_REGISTRY, "model_name", model_name)
+        if not rows and "/" in (model_name or ""):
+            rows = db.query(MODEL_REGISTRY, "model_name", model_name.rsplit("/", 1)[-1])
+        if not rows and "/" not in (model_name or ""):
+            rows = [r for r in db.query(MODEL_REGISTRY) if (r.get("model_name") or "").endswith("/" + model_name)]
+        if not rows:
+            return None
+        row = rows[0]
+        if row.get("input_price_per_1k") is None and row.get("output_price_per_1k") is None:
+            return None
+        return row
+    except Exception:
+        return None
 
 
 def _record_call(
@@ -430,8 +456,19 @@ def _record_call(
     is_error: bool,
     error_message: str | None,
     is_streaming: bool,
+    cost_known: bool = True,
+    cost_source: str = "table",
+    eval_run_id: str | None = None,
+    trace_id: str | None = None,
 ) -> dict:
-    """Persist an LLM call record to Firestore."""
+    """Persist an LLM call record to Firestore.
+
+    ``cost_known`` is False when the model has no price anywhere: the
+    recorded cost is then 0.0, and every surface that sums this ledger
+    can say the cost is unknown instead of showing a made-up number.
+    ``eval_run_id`` tags judge and agent calls made by an eval run, so
+    eval spend can be separated from user spend (telemetry S7).
+    """
     call = stamp({
         "workspace_id": str(workspace_id) if workspace_id else None,
         "agent_id": str(agent_id) if agent_id else None,
@@ -448,6 +485,10 @@ def _record_call(
         "completion_tokens": completion_tokens,
         "total_tokens": prompt_tokens + completion_tokens,
         "cost_usd": cost_usd,
+        "cost_known": bool(cost_known),
+        "cost_source": cost_source,
+        "eval_run_id": str(eval_run_id) if eval_run_id else None,
+        "trace_id": str(trace_id) if trace_id else None,
         "duration_ms": duration_ms,
         "is_cached": False,
         "is_error": is_error,
@@ -1006,6 +1047,7 @@ async def route_chat_completion(
     workspace_id: str | None = None,
     agent_id: str | None = None,
     execution_id: str | None = None,
+    eval_run_id: str | None = None,
     use_fallback: bool = True,
     preferred_provider: LLMProvider | None = None,
     api_key_override: str | None = None,
@@ -1154,7 +1196,14 @@ async def route_chat_completion(
 
             duration_ms = int((time.monotonic() - start_time) * 1000)
             total_tokens = prompt_tokens + completion_tokens
-            cost_usd = calculate_cost(actual_model, prompt_tokens, completion_tokens)
+            # Provider-reported cost beats the price table; the table
+            # beats an invented fallback (see model_pricing.py).
+            priced = price_call(
+                actual_model, prompt_tokens, completion_tokens,
+                usage=result.get("usage") if isinstance(result, dict) else None,
+                overrides=_registry_price(db, actual_model),
+            )
+            cost_usd = priced["cost_usd"]
 
             llm_call = _record_call(
                 db, workspace_id, agent_id, execution_id,
@@ -1164,6 +1213,9 @@ async def route_chat_completion(
                 response_content, finish_reason,
                 prompt_tokens, completion_tokens, cost_usd,
                 duration_ms, False, None, request.stream,
+                cost_known=priced["pricing_known"],
+                cost_source=priced["cost_source"],
+                eval_run_id=eval_run_id,
             )
 
             # A/B routing: record which variant served this request, so
@@ -1242,7 +1294,9 @@ async def route_chat_completion(
     prompt_tokens = max(len(str([m.model_dump() for m in messages])) // 4, 10)
     completion_tokens = max(len(response_content) // 4, 10)
     total_tokens = prompt_tokens + completion_tokens
-    cost_usd = calculate_cost(model_name, prompt_tokens, completion_tokens)
+    # No provider call happened, so no spend happened either. The old
+    # code priced this simulated error reply as a real call.
+    cost_usd = 0.0
 
     llm_call = _record_call(
         db, workspace_id, agent_id, execution_id,
@@ -1251,6 +1305,7 @@ async def route_chat_completion(
         temperature, request.max_tokens,
         response_content, "stop", prompt_tokens, completion_tokens, cost_usd,
         0, True, f"All providers failed. Last: {last_error}", request.stream,
+        cost_known=True, cost_source="no_call",
     )
 
     return ChatCompletionResponse(
@@ -1385,6 +1440,7 @@ async def route_chat_completion_raw(
     workspace_id: str | None = None,
     agent_id: str | None = None,
     execution_id: str | None = None,
+    eval_run_id: str | None = None,
     preferred_provider: LLMProvider | None = None,
     tools: list[dict] | None = None,
     api_key_override: str | None = None,
@@ -1475,7 +1531,12 @@ async def route_chat_completion_raw(
             usage = result.get("usage") or {}
             prompt_tokens = usage.get("prompt_tokens") or 0
             completion_tokens = usage.get("completion_tokens") or 0
-            cost_usd = calculate_cost(actual_model, prompt_tokens, completion_tokens)
+            priced = price_call(
+                actual_model, prompt_tokens, completion_tokens,
+                usage=usage,
+                overrides=_registry_price(db, actual_model),
+            )
+            cost_usd = priced["cost_usd"]
 
             _record_call(
                 db, workspace_id, agent_id, execution_id,
@@ -1484,6 +1545,9 @@ async def route_chat_completion_raw(
                 message.get("content") or "", choice.get("finish_reason") or "stop",
                 prompt_tokens, completion_tokens, cost_usd,
                 int((time.monotonic() - start_time) * 1000), False, None, False,
+                cost_known=priced["pricing_known"],
+                cost_source=priced["cost_source"],
+                eval_run_id=eval_run_id,
             )
 
             return {
@@ -1595,6 +1659,7 @@ async def stream_chat_completion(
     workspace_id: str | None = None,
     agent_id: str | None = None,
     execution_id: str | None = None,
+    eval_run_id: str | None = None,
     preferred_provider: LLMProvider | None = None,
 ):
     """Stream a chat completion to an LLM provider.
@@ -1705,7 +1770,13 @@ async def stream_chat_completion(
                 joined = "".join(chunks)
                 prompt_tokens = max(len(str([m.model_dump() for m in request.messages])) // 4, 10)
                 completion_tokens = max(len(joined) // 4, 10)
-            cost_usd = calculate_cost(actual_model, prompt_tokens, completion_tokens)
+            # Streamed usage has no provider cost block, so this is
+            # always table-priced (and flagged unknown when unpriced).
+            priced = calculate_cost_detailed(
+                actual_model, prompt_tokens, completion_tokens,
+                overrides=_registry_price(db, actual_model),
+            )
+            cost_usd = priced["cost_usd"]
 
             _record_call(
                 db, workspace_id, agent_id, execution_id,
@@ -1714,6 +1785,9 @@ async def stream_chat_completion(
                 "".join(chunks), "stop",
                 prompt_tokens, completion_tokens, cost_usd,
                 duration_ms, False, None, True,
+                cost_known=priced["pricing_known"],
+                cost_source=priced["cost_source"],
+                eval_run_id=eval_run_id,
             )
 
             yield {
@@ -1839,9 +1913,21 @@ async def get_cost_by_model(
 
 
 async def get_recent_calls(
-    db: FirestoreDB, workspace_id: str | None = None, limit: int = 50
+    db: FirestoreDB, workspace_id: str | None = None, limit: int = 50,
+    execution_id: str | None = None,
 ) -> list[dict]:
-    """Get the newest N LLM calls (order+limit pushed to Firestore)."""
+    """Get the newest N LLM calls (order+limit pushed to Firestore).
+
+    ``execution_id`` narrows to one run: the trace endpoint reads its
+    calls this way, so a caller no longer has to page the whole list
+    and filter client side.
+    """
+    if execution_id is not None:
+        rows = db.query(LLM_CALLS, "execution_id", str(execution_id))
+        rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+        if workspace_id is not None:
+            rows = [r for r in rows if str(r.get("workspace_id") or "") == str(workspace_id)]
+        return rows[:limit]
     if workspace_id is None:
         rows = db.query_top(LLM_CALLS, None, None, limit)
     else:
