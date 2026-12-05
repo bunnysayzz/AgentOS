@@ -399,6 +399,20 @@ leaves its own graph node, so the trace shows what was tried. With
 a failed condition with `continue` counts as false. The step editor has
 a retries number and an on-error picker per step.
 
+Run snapshots: when an execution is created it freezes the DAG, the
+workflow version, and every agent node and prompt node it touches
+(agent prompt and model, prompt version and content) onto the
+execution row. The run executes from that snapshot, so editing the
+workflow, renaming or editing an agent, or publishing a new prompt
+version mid-run changes the next run, never the one already going.
+Resume after approval reads the same snapshot, and if the workflow row
+is deleted mid-run the run still finishes from the snapshot. Rows
+created before snapshots existed run from the live workflow. The
+executions list shows the version each run was frozen at (v1, v2...).
+A scheduled workflow run is created by the scheduler with
+triggered_by scheduler, and a scheduled agent or team run carries
+trigger_source schedule into its run row and trace.
+
 ## Contributing
 
 AgentOS Studio is open source under the MIT license and welcomes contributors.
