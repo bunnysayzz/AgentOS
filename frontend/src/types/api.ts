@@ -97,6 +97,28 @@ export interface ExecutionGraph {
   total_tokens: number
 }
 
+export interface ExecutionTrace {
+  execution_id: string
+  kind: string
+  workspace_id?: string | null
+  graph: ExecutionGraph
+  runs: Array<{ run_id: string; agent_name?: string | null; status: string; usage: { total_tokens: number; cost_usd: number }; child_runs?: Array<{ run_id: string; agent_name?: string | null; usage: { total_tokens: number; cost_usd: number } }> }>
+  steps: Array<{ kind: string; name?: string | null; status: string; tool_name?: string | null; tool_version?: number | null; run_id?: string }>
+  llm_calls: Array<{ id: string; model_name: string; total_tokens: number; cost_usd: number; cost_known?: boolean; cost_source?: string }>
+  telemetry_events: Array<{ id: string; event_name: string; cost_usd?: number | null }>
+  totals: {
+    tokens: number
+    cost_usd: number
+    ledger_tokens: number
+    ledger_cost_usd: number
+    graph_tokens: number
+    graph_cost_usd: number
+    run_tokens: number
+    run_cost_usd: number
+    totals_agree: boolean
+  }
+}
+
 export interface AgentExecution {
   id: string
   status: string

@@ -89,11 +89,14 @@ class TestProviderRouting:
 
         costs = {}
 
-        def fake_cost(model_name, prompt_tokens, completion_tokens):
+        def fake_price(model_name, prompt_tokens, completion_tokens, usage=None, overrides=None):
             costs["model"] = model_name
-            return 0.42
+            return {
+                "cost_usd": 0.42, "pricing_known": True, "cost_source": "table",
+                "input_price_per_1k": 0.0, "output_price_per_1k": 0.0,
+            }
 
-        monkeypatch.setattr(mcp_service, "calculate_cost", fake_cost)
+        monkeypatch.setattr(mcp_service, "price_call", fake_price)
 
         resp = await mcp_service.route_chat_completion(
             db_session,

@@ -301,7 +301,7 @@ def estimate_call_cost_usd(model: str, messages, max_tokens: int | None) -> floa
     are the agent's max_tokens (or the default above). Priced from the
     same table recorded costs use, so the estimate and the bill agree.
     """
-    from app.services.mcp_service import calculate_cost
+    from app.services.mcp_service import estimate_cost
 
     chars = 0
     for message in messages or []:
@@ -313,7 +313,11 @@ def estimate_call_cost_usd(model: str, messages, max_tokens: int | None) -> floa
             chars += len(json.dumps(tool_calls, default=str))
     input_tokens = max(1, chars // _CHARS_PER_TOKEN)
     output_tokens = int(max_tokens) if max_tokens else DEFAULT_MAX_OUTPUT_TOKENS
-    return calculate_cost(model or "gpt-4o", input_tokens, output_tokens)
+    # Conservative estimate: an unpriced model is assumed expensive
+    # before the call (the recorded cost still says unknown, never
+    # the estimate), so the reservation cannot be gamed by renaming
+    # a model.
+    return estimate_cost(model or "gpt-4o", input_tokens, output_tokens)
 
 
 def check_reservation(db, workspace_id: str | None, budget: dict, run_cost_usd: float, model: str, messages, max_tokens: int | None) -> None:

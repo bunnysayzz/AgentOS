@@ -9,7 +9,7 @@ import EmptyState from '@/components/EmptyState'
 import PageHeader from '@/components/PageHeader'
 import ExecutionGraphView from '@/components/ExecutionGraphView'
 import { cn } from '@/utils/cn'
-import type { ExecutionGraph, WorkflowExecution } from '@/types/api'
+import type { ExecutionGraph, ExecutionTrace, WorkflowExecution } from '@/types/api'
 
 const EXECUTION_STATUS_COLORS: Record<string, string> = {
   completed: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20',
@@ -72,6 +72,15 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
     enabled: !!wsId && !!loadedExec,
   })
 
+  // One trace for the loaded run: ledger, graph, runs and telemetry
+  // joined by the backend, with the totals from each source so a
+  // mismatch is visible on this page instead of hidden across pages.
+  const { data: trace } = useQuery({
+    queryKey: ['execution-trace', wsId, loadedExec],
+    queryFn: () => api.get<ExecutionTrace>(`/workspaces/${wsId}/executions/${loadedExec}/trace`).then((r) => r.data),
+    enabled: !!wsId && !!loadedExec,
+  })
+
   return (
     <div className="space-y-6">
       <PageHeader title="Execution Graphs" subtitle="Node-level execution tracing" workspacePicker />
@@ -116,6 +125,47 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
       {isLoading && <div className="glass-panel p-12 text-center"><div className="w-8 h-8 border-2 border-primary-500/30 border-t-primary-500 rounded-full animate-spin mx-auto" /></div>}
 
       {graph && !isLoading && <ExecutionGraphView graph={graph} />}
+
+      {trace && (
+        <div className="glass-panel p-5">
+          <p className="microlabel mb-3">Trace: one run, every record</p>
+          <div className="flex flex-wrap gap-2 items-center text-sm">
+            <span className={cn('chip', trace.totals.totals_agree ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20' : 'text-amber-400 bg-amber-500/10 border-amber-500/20')}>
+              {trace.totals.totals_agree ? 'Totals agree' : 'Totals differ, see below'}
+            </span>
+            <span className="text-surface-300">{trace.totals.tokens} tokens · ${trace.totals.cost_usd.toFixed(6)}</span>
+            <span className="text-surface-500">ledger ${trace.totals.ledger_cost_usd.toFixed(6)} · graph ${trace.totals.graph_cost_usd.toFixed(6)} · runs ${trace.totals.run_cost_usd.toFixed(6)}</span>
+          </div>
+          <div className="mt-3 grid sm:grid-cols-3 gap-2 text-sm">
+            <div className="rounded-lg border border-surface-700/30 p-3">
+              <p className="text-surface-500 text-xs">LLM calls</p>
+              <p className="text-surface-100">{trace.llm_calls.length} calls</p>
+              {trace.llm_calls.map((c) => (
+                <p key={c.id} className="text-xs text-surface-400 truncate">
+                  {c.model_name} · {c.total_tokens} tokens · ${c.cost_usd.toFixed(6)}
+                  {c.cost_known === false ? ' · cost unknown' : ''}
+                </p>
+              ))}
+            </div>
+            <div className="rounded-lg border border-surface-700/30 p-3">
+              <p className="text-surface-500 text-xs">Runs and tool steps</p>
+              <p className="text-surface-100">{trace.runs.length} runs · {trace.steps.filter((s) => s.kind === 'tool').length} tool steps</p>
+              {trace.steps.filter((s) => s.kind === 'tool').map((s, i) => (
+                <p key={i} className="text-xs text-surface-400 truncate">
+                  {s.tool_name || s.name} {s.tool_version != null ? `(v${s.tool_version})` : ''} · {s.status}
+                </p>
+              ))}
+            </div>
+            <div className="rounded-lg border border-surface-700/30 p-3">
+              <p className="text-surface-500 text-xs">Telemetry events</p>
+              <p className="text-surface-100">{trace.telemetry_events.length} events</p>
+              {trace.telemetry_events.map((e) => (
+                <p key={e.id} className="text-xs text-surface-400 truncate">{e.event_name}</p>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {loadedExec && !graph && !isLoading && (
         <EmptyState

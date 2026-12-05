@@ -145,3 +145,189 @@ async def get_node_children(db: FirestoreDB, parent_node_id: str) -> list[dict]:
     rows = db.query(NODES, "parent_node_id", str(parent_node_id))
     rows.sort(key=lambda r: r.get("created_at") or "")
     return rows
+
+
+# ─── Single trace ────────────────────────────────────────────
+
+
+async def get_execution_trace(db: FirestoreDB, execution_id: str) -> dict | None:
+    """One trace for one run, joining every record that describes it.
+
+    A run used to live in four places that had to be stitched by hand:
+    the execution row, the graph nodes, the LLM-call ledger and the
+    telemetry events, and the ledger leg could not even be fetched by
+    execution id. This joins them all under the execution id and
+    reports the totals from each source side by side, so a mismatch
+    is visible instead of hidden.
+
+    The id may be a workflow execution id or an agent/team run id
+    (Phase 1 run store). Runs linked to the execution are collected
+    three ways: runs whose ``execution_id`` is this id, runs named in
+    graph node outputs (workflow agent/team nodes carry ``run_id`` /
+    ``team_run_id``), and children of those runs (team delegations).
+    LLM calls are joined by execution id and by those run ids, because
+    a team member's calls carry the member run id, not the workflow id.
+    """
+    from app.services import agent_service, mcp_service, run_store, telemetry_service, workflow_service
+
+    execution = await workflow_service.get_execution(db, str(execution_id))
+    run = None
+    kind = "workflow"
+    known_ws_id = None
+    if execution is None:
+        agent_execution = await agent_service.get_execution_by_id(db, str(execution_id))
+        if agent_execution is not None:
+            kind = "agent"
+            agent = await agent_service.get_agent_by_id(db, str(agent_execution.get("agent_id") or ""))
+            known_ws_id = (agent or {}).get("workspace_id")
+            execution = {
+                "id": agent_execution["id"],
+                "workflow_id": None,
+                "agent_id": agent_execution.get("agent_id"),
+                "status": agent_execution.get("status"),
+                "triggered_by": None,
+                "input_data": agent_execution.get("input_data"),
+                "output_data": agent_execution.get("output_data"),
+                "error_message": agent_execution.get("error_message"),
+                "started_at": agent_execution.get("started_at"),
+                "completed_at": agent_execution.get("completed_at"),
+                "duration_ms": agent_execution.get("duration_ms"),
+                "total_tokens": agent_execution.get("total_tokens"),
+                "total_cost_usd": agent_execution.get("cost_usd"),
+            }
+    if execution is None:
+        run = await run_store.get_run(db, str(execution_id))
+        if run is None:
+            return None
+        kind = "team" if run.get("team_id") else "agent_run"
+        execution = {
+            "id": run["id"],
+            "workflow_id": None,
+            "status": run.get("status"),
+            "triggered_by": run.get("trigger_source"),
+            "input_data": {"input": run.get("input")},
+            "output_data": {"response": run.get("output")},
+            "error_message": run.get("error_message"),
+            "started_at": run.get("started_at"),
+            "completed_at": run.get("completed_at"),
+            "duration_ms": run.get("duration_ms"),
+            "total_tokens": run.get("total_tokens"),
+            "total_cost_usd": run.get("cost_usd"),
+        }
+
+    nodes, graph_stats = await get_execution_graph(db, str(execution_id))
+
+    # Runs linked to this execution.
+    runs: list[dict] = []
+    seen: set[str] = set()
+
+    def _add_run(row: dict | None) -> None:
+        if row is None or str(row["id"]) in seen:
+            return
+        seen.add(str(row["id"]))
+        runs.append(row)
+
+    _add_run(run)
+    for row in db.query(run_store.RUNS, "execution_id", str(execution_id)):
+        _add_run(row)
+    for node in nodes:
+        output = node.get("output_data") or {}
+        for key in ("run_id", "team_run_id"):
+            if output.get(key):
+                _add_run(await run_store.get_run(db, str(output[key])))
+    # Team children of any linked run.
+    for row in list(runs):
+        for child_id in row.get("child_run_ids") or []:
+            _add_run(await run_store.get_run(db, str(child_id)))
+
+    # Steps (with pinned tool versions) for every linked run.
+    steps: list[dict] = []
+    for row in runs:
+        for step in await run_store.list_steps(db, str(row["id"])):
+            steps.append({**step, "run_id": str(row["id"])})
+    steps.sort(key=lambda s: s.get("created_at") or "")
+
+    run_ids = {str(r["id"]) for r in runs}
+    llm_calls = await mcp_service.get_recent_calls(db, limit=500, execution_id=str(execution_id))
+    for run_id in run_ids:
+        for call in await mcp_service.get_recent_calls(db, limit=500, execution_id=run_id):
+            if call["id"] not in {c["id"] for c in llm_calls}:
+                llm_calls.append(call)
+    llm_calls.sort(key=lambda c: c.get("created_at") or "")
+
+    events, _total = await telemetry_service.list_events(
+        db, workspace_id=None, execution_id=str(execution_id), limit=500
+    )
+    ws_id = known_ws_id
+    if ws_id is None and kind == "workflow":
+        workflow = await workflow_service.get_workflow_by_id(db, str(execution.get("workflow_id") or ""))
+        ws_id = (workflow or {}).get("workspace_id")
+    if ws_id is None and runs:
+        ws_id = runs[0].get("workspace_id")
+
+    ledger_tokens = sum(c.get("total_tokens") or 0 for c in llm_calls)
+    ledger_cost = round(float(sum(c.get("cost_usd") or 0 for c in llm_calls)), 6)
+    run_tokens = sum(r.get("total_tokens") or 0 for r in runs)
+    run_cost = round(float(sum(r.get("cost_usd") or 0 for r in runs)), 6)
+    graph_cost = round(graph_stats.get("total_cost_usd") or 0.0, 6)
+    graph_tokens = graph_stats.get("total_tokens") or 0
+    event_cost = round(float(sum(e.get("cost_usd") or 0 for e in events)), 6)
+
+    return {
+        "execution_id": str(execution_id),
+        "kind": kind,
+        "workspace_id": str(ws_id) if ws_id else None,
+        "execution": execution,
+        "graph": {"nodes": nodes, "stats": graph_stats},
+        "runs": [
+            run_store.public_run(
+                r,
+                child_runs=[
+                    run_store.public_run(c)
+                    for c in runs
+                    if str(c.get("parent_run_id") or "") == str(r["id"])
+                ],
+            )
+            for r in runs
+        ],
+        "steps": steps,
+        "llm_calls": [
+            {
+                "id": str(c.get("id", "")),
+                "provider": c.get("provider", ""),
+                "model_name": c.get("model_name", ""),
+                "execution_id": c.get("execution_id"),
+                "agent_id": c.get("agent_id"),
+                "prompt_tokens": c.get("prompt_tokens", 0),
+                "completion_tokens": c.get("completion_tokens", 0),
+                "total_tokens": c.get("total_tokens", 0),
+                "cost_usd": c.get("cost_usd", 0),
+                "cost_known": c.get("cost_known", True),
+                "cost_source": c.get("cost_source", "table"),
+                "duration_ms": c.get("duration_ms", 0),
+                "is_error": c.get("is_error", False),
+                "created_at": c.get("created_at", ""),
+            }
+            for c in llm_calls
+        ],
+        "telemetry_events": events,
+        "totals": {
+            "ledger_tokens": ledger_tokens,
+            "ledger_cost_usd": ledger_cost,
+            "graph_tokens": graph_tokens,
+            "graph_cost_usd": graph_cost,
+            "run_tokens": run_tokens,
+            "run_cost_usd": run_cost,
+            "telemetry_event_cost_usd": event_cost,
+            # The ledger is the single source of truth for cost: the
+            # dashboard, telemetry stats and budget all sum it. Graph
+            # and run totals are reported for comparison, not summed
+            # in, so a drift between them is visible, not averaged away.
+            "tokens": ledger_tokens,
+            "cost_usd": ledger_cost,
+            "totals_agree": (
+                (ledger_cost == graph_cost or graph_cost == 0.0)
+                and (ledger_cost == run_cost or run_cost == 0.0)
+            ),
+        },
+    }

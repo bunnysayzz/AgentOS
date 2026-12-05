@@ -80,9 +80,16 @@ async def get_dashboard_stats(
     model_count = len(await mcp_service.get_available_models(db))
 
     # LLM call usage over the window (date-bounded scan - never the full
-    # collection). Fall back to recent calls when the collection is small.
+    # collection). Scoped to the user's own workspaces: the old code read
+    # the whole instance ledger here, so a signed-in user saw every other
+    # tenant's spend in their headline cards while the workspace block
+    # below showed only theirs. The headline now equals the sum of the
+    # user's workspaces, which is what the Budget page and telemetry
+    # report for the same window.
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-    calls = db.query_since(mcp_service.LLM_CALLS, None, None, cutoff)
+    calls: list[dict] = []
+    for ws in workspaces:
+        calls.extend(db.query_since(mcp_service.LLM_CALLS, "workspace_id", str(ws["id"]), cutoff))
     call_count = len(calls)
     total_tokens = sum(r.get("total_tokens") or 0 for r in calls)
     total_cost = float(sum(r.get("cost_usd") or 0 for r in calls))
