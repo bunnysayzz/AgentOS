@@ -78,6 +78,7 @@ async def create_run(
     tool_versions: list[dict] | None = None,
     parent_run_id: str | None = None,
     team_id: str | None = None,
+    orchestrator_id: str | None = None,
     trigger_source: str | None = None,
 ) -> dict:
     """Create a run row in pending status. The caller flips it to running."""
@@ -115,6 +116,7 @@ async def create_run(
         # are never mixed up in the trace.
         "parent_run_id": str(parent_run_id) if parent_run_id else None,
         "team_id": str(team_id) if team_id else None,
+        "orchestrator_id": str(orchestrator_id) if orchestrator_id else None,
         "child_run_ids": [],
         "child_tokens": 0,
         "child_cost_usd": 0.0,
@@ -295,6 +297,7 @@ async def list_runs(
     page: int = 1,
     page_size: int = 50,
     team_id: str | None = None,
+    orchestrator_id: str | None = None,
     parent_run_id: str | None = None,
     parent_only: bool = False,
     trigger_source: str | None = None,
@@ -308,6 +311,8 @@ async def list_runs(
         rows = db.query(RUNS)
     if team_id:
         rows = [r for r in rows if str(r.get("team_id") or "") == str(team_id)]
+    if orchestrator_id:
+        rows = [r for r in rows if str(r.get("orchestrator_id") or "") == str(orchestrator_id)]
     if parent_run_id:
         rows = [r for r in rows if str(r.get("parent_run_id") or "") == str(parent_run_id)]
     if parent_only:
@@ -344,6 +349,7 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
         "execution_id": run.get("execution_id"),
         "parent_run_id": run.get("parent_run_id"),
         "team_id": run.get("team_id"),
+        "orchestrator_id": run.get("orchestrator_id"),
         "child_run_ids": list(run.get("child_run_ids") or []),
         "child_runs": child_runs if child_runs is not None else [],
         "child_tokens": run.get("child_tokens") or 0,
