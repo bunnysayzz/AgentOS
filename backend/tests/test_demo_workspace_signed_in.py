@@ -121,6 +121,40 @@ async def test_demo_tool_count_skips_invalid_row(
     assert total == valid_count
 
 
+async def test_stale_demo_membership_does_not_duplicate_workspace_list(
+    client: AsyncClient, auth_headers: dict, db_session: FirestoreDB
+):
+    """Regression for the Dec 5 E2E run: /workspaces listed "Demo
+    Workspace" twice, once as the read-only demo card and once as a bare
+    "/undefined" row. The demo workspace is never a membership, so even a
+    stale membership row left by an old seed or a reset must not surface
+    it in GET /workspaces/. The user's own workspace is still listed."""
+    demo = await _demo_workspace(client)
+    demo_id = demo["id"]
+    own_id = await _own_workspace_id(client, auth_headers)
+
+    me = await client.get("/api/v1/auth/me", headers=auth_headers)
+    assert me.status_code == 200, me.text
+    user_id = me.json()["id"]
+
+    # The stale row: a membership on the public demo workspace, which the
+    # user does not own (owner is the demo seed user / system).
+    db_session.add("workspace_members", {
+        "workspace_id": demo_id,
+        "user_id": user_id,
+        "role": "viewer",
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+    })
+
+    listing = await client.get("/api/v1/workspaces/", headers=auth_headers)
+    assert listing.status_code == 200, listing.text
+    ids = [ws["id"] for ws in listing.json()]
+    assert demo_id not in ids
+    assert own_id in ids
+    assert not any(ws.get("slug") is None for ws in listing.json())
+
+
 async def test_personal_workspace_tool_count_agrees_with_list(
     client: AsyncClient, auth_headers: dict, db_session: FirestoreDB
 ):

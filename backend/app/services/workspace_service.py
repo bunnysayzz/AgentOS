@@ -180,7 +180,20 @@ async def list_user_workspaces(
     role_by_ws = {str(r["workspace_id"]): r.get("role") for r in member_rows}
     ws_ids = set(role_by_ws)
 
-    rows = [r for r in db.query(WORKSPACES) if not r.get("deleted_at") and r["id"] in ws_ids]
+    # The public demo workspace is never a membership: guests and signed-in
+    # users alike reach it through the demo card, the switcher and CmdK,
+    # which merge it in from GET /demo/workspace. A stale membership row
+    # (left behind by an old seed or a reset) used to surface it here too,
+    # so /workspaces listed "Demo Workspace" twice. Filter it out unless
+    # the user owns it (their own seeded copy has no is_demo flag).
+    user_id = str(user.get("id") or "")
+    rows = [
+        r
+        for r in db.query(WORKSPACES)
+        if not r.get("deleted_at")
+        and r["id"] in ws_ids
+        and not (r.get("is_demo") and str(r.get("owner_id") or "") != user_id)
+    ]
     rows.sort(key=lambda r: (r.get("updated_at") or "", r.get("created_at") or ""), reverse=True)
     for r in rows:
         r["member_count"] = _member_count(db, r["id"])

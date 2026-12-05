@@ -133,12 +133,19 @@ export default function Workspaces() {
   })
 
   const list: Workspace[] = Array.isArray(workspaces) ? workspaces : []
+  // The public demo workspace has its own card above. The backend now
+  // filters it out of this membership list, but never render it twice:
+  // a stale row reaching the frontend used to show a second bare
+  // "Demo Workspace" entry with no counts. Belt and braces.
+  const ownList = demoWorkspace?.id
+    ? list.filter((ws) => ws.id !== demoWorkspace.id)
+    : list
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Workspaces"
-        subtitle={isGuest ? 'One public demo workspace - read-only, resets hourly' : `${list.length} workspace${list.length !== 1 ? 's' : ''}`}
+        subtitle={isGuest ? 'One public demo workspace - read-only, resets hourly' : `${ownList.length} workspace${ownList.length !== 1 ? 's' : ''}`}
         actions={isGuest ? (
           <Link to="/login?next=/workspaces&reason=Workspace+creation+needs+an+account" className="btn-primary flex items-center gap-2" title="Workspace creation needs an account">
             <PlusIcon size={16} />
@@ -176,7 +183,7 @@ export default function Workspaces() {
           )
         ) : isLoading ? (
           [1, 2, 3].map((i) => <SkeletonCard key={i} />)
-        ) : list.length === 0 ? (
+        ) : ownList.length === 0 ? (
           <EmptyState
             icon={<GlobeIcon size={24} />}
             title="No workspaces yet"
@@ -216,7 +223,7 @@ export default function Workspaces() {
                 <span className="text-xs text-primary-400 flex-shrink-0">Retry</span>
               </button>
             )}
-            {list.map((ws) => (
+            {ownList.map((ws) => (
               <Link
                 key={ws.id}
                 to={`/workspaces/${ws.id}`}
@@ -231,7 +238,10 @@ export default function Workspaces() {
                     {ws.name}
                   </p>
                   <p className="text-sm text-surface-500 truncate">
-                    {ws.description || `/${ws.slug}`}
+                    {/* A row with no slug must never render "/undefined":
+                        a missing slug used to leak through as a literal
+                        string in the subtitle. */}
+                    {ws.description || (ws.slug ? `/${ws.slug}` : '')}
                     {ws.role && (
                       <span className="ml-2 chip">
                         {ws.role.charAt(0).toUpperCase() + ws.role.slice(1)}

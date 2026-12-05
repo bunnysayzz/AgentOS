@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { AnimatePresence, motion } from 'framer-motion'
 import { create } from 'zustand'
 import api from '@/services/api'
+import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 import { cn } from '@/utils/cn'
@@ -39,7 +40,7 @@ interface CmdItem {
 }
 
 // ─── Nav destinations (grouped, industry-style) ─────────────────────
-const NAV: { group: string; items: { label: string; path: string; icon: React.FC<IconProps>; keywords?: string }[] }[] = [
+const NAV: { group: string; items: { label: string; path: string; icon: React.FC<IconProps>; keywords?: string; superuserOnly?: boolean }[] }[] = [
   {
     group: 'Overview',
     items: [
@@ -81,6 +82,7 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
     group: 'Settings',
     items: [
       { label: 'Profile', path: '/profile', icon: UserIcon, keywords: 'account user settings' },
+      { label: 'Admin Settings', path: '/admin/settings', icon: ServerIcon, keywords: 'admin instance deployment settings', superuserOnly: true },
       { label: 'Providers', path: '/providers', icon: GlobeIcon, keywords: 'api keys openai anthropic' },
       { label: 'API Keys', path: '/api-keys', icon: KeyIcon, keywords: 'tokens programmatic access' },
       { label: 'Secrets', path: '/secrets', icon: KeyIcon, keywords: 'credentials vault' },
@@ -112,6 +114,10 @@ export default function CommandPalette() {
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const { setSelectedWorkspace } = useWorkspaceStore()
+  // Admin Settings is superuser-only, same gate as the sidebar Admin
+  // button and the page itself. CmdK used to omit it entirely, so the
+  // page was only reachable by typing the URL.
+  const isSuperuser = useAuthStore((s) => s.user?.isSuperuser)
 
   // Workspaces for jump-to (fetched lazily once the palette opens)
   const { data: workspaces } = useQuery({
@@ -160,6 +166,7 @@ export default function CommandPalette() {
     const navItems: CmdItem[] = []
     for (const group of NAV) {
       for (const item of group.items) {
+        if (item.superuserOnly && !isSuperuser) continue
         const haystack = `${item.label} ${item.keywords || ''} ${group.group}`
         if (matches(query, haystack)) {
           navItems.push({
@@ -195,7 +202,7 @@ export default function CommandPalette() {
     ]
 
     return [...navItems, ...wsItems, ...quick]
-  }, [query, wsList, demoWorkspace, navigate, setSelectedWorkspace])
+  }, [query, wsList, demoWorkspace, navigate, setSelectedWorkspace, isSuperuser])
 
   // Group for display
   const groups = useMemo(() => {

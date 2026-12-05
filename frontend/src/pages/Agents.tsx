@@ -128,7 +128,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
   })
 
   // ── Provider picker: configured providers first ──
-  const { data: providerConfigs } = useQuery({
+  const { data: providerConfigs, isLoading: providersLoading, isError: providersError } = useQuery({
     queryKey: ['provider-configs'],
     queryFn: () => api.get('/mcp/providers').then((r) => r.data),
     enabled: showCreate,
@@ -401,8 +401,15 @@ function AgentsContent({ wsId }: { wsId: string }) {
                       <option key={p.provider} value={p.provider}>{p.label}</option>
                     ))}
                   </select>
-                  {configured.length === 0 && (
+                  {/* The "no provider" hint only fires once the fetch
+                      actually came back empty. While it loads, or if it
+                      fails, the hint would blame the user's setup for a
+                      network blip, same trap as the chat input had. */}
+                  {configured.length === 0 && !providersLoading && !providersError && (
                     <p className="text-[11px] text-surface-500 mt-1">No provider configured yet - add a key in <Link to="/providers" className="text-primary-400 hover:text-primary-300">Providers</Link>.</p>
+                  )}
+                  {configured.length === 0 && providersError && (
+                    <p className="text-[11px] text-surface-500 mt-1">Could not load providers - reopen the form to retry.</p>
                   )}
                 </div>
                 <div>
