@@ -985,7 +985,9 @@ async def seed_demo_workspace(
 
     # A real budget: monthly/daily caps from the deployment settings
     # (AGENTOS_DEMO_BUDGET_MONTHLY_USD / DAILY, config file or Admin UI;
-    # $25 a month, $5 a day by default), alert at 80 percent, no hard block.
+    # $25 a month, $5 a day by default), alert at 80 percent, hard block
+    # at the cap: the public demo runs on the instance provider key, so
+    # it must never spend past its budget.
     from app.core import deployment
 
     _budget_values = deployment.effective_values(db)
@@ -996,7 +998,7 @@ async def seed_demo_workspace(
             "monthly_limit_usd": float(_budget_values.get("demo_budget_monthly_usd") or 25.0),
             "daily_limit_usd": float(_budget_values.get("demo_budget_daily_usd") or 5.0),
             "alert_threshold_pct": 80,
-            "hard_limit": False,
+            "hard_limit": True,
         },
     )
 
