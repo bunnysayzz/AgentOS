@@ -547,11 +547,49 @@ async def setup_gate(request: Request, call_next):
 # configured MCP_ACCESS_TOKEN shared secret.
 
 
+_MCP_HTML_PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>AgentOS MCP Server</title>
+<style>body{font-family:system-ui,sans-serif;max-width:640px;margin:64px auto;padding:0 24px;color:#111}h1{font-size:28px}code{background:#f5f5f7;padding:2px 6px;border-radius:6px}pre{background:#f5f5f7;padding:16px;border-radius:12px;overflow:auto}a{color:#111}</style>
+</head><body>
+<h1>AgentOS MCP Server</h1>
+<p>This URL is not a web page. It is a Model Context Protocol server, and it only speaks MCP over <code>POST</code>. Opening it in a browser is not a protocol call, so there is nothing to show here except this page.</p>
+<h2>Connect a client</h2>
+<p>Point an MCP client (Claude Desktop, Cursor, MCP Inspector) at this URL with the Streamable HTTP transport and a Bearer token. Claude Desktop config:</p>
+<pre>{
+  "mcpServers": {
+    "agentos": {
+      "url": "https://agentos-3e03748b3b01.herokuapp.com/mcp",
+      "transport": "http",
+      "headers": {
+        "Authorization": "Bearer YOUR_API_KEY"
+      }
+    }
+  }
+}</pre>
+<h2>Auth</h2>
+<p>Use an AgentOS API key (<code>agos_...</code>). Sign in to AgentOS, go to Settings &gt; API Keys, and create one. Operators can also set the <code>MCP_ACCESS_TOKEN</code> shared secret in the server env instead.</p>
+<p>Full docs: <a href="https://github.com/bunnysayzz/AgentOS/blob/main/docs/MCP.md">docs/MCP.md</a></p>
+</body></html>"""
+
+_MCP_401_DETAIL = (
+    "Unauthorized - provide a valid API key as a Bearer token "
+    "(sign in to AgentOS, create one under Settings > API Keys), "
+    "or set the MCP_ACCESS_TOKEN shared secret on the server"
+)
+
+
 def _mcp_auth_middleware(mcp_app):
-    """ASGI middleware: require a valid Bearer API key (or MCP_ACCESS_TOKEN)."""
+    """ASGI middleware: require a valid Bearer API key (or MCP_ACCESS_TOKEN).
+
+    A browser GET is not a protocol call: HTML browsers get a 200 landing
+    page explaining the endpoint, other GETs get a 405 per the MCP spec
+    (a server MUST answer 405 when it offers no GET SSE stream), and
+    protocol calls without auth get a 401 that says how to get a key.
+    """
     import hmac
 
-    from starlette.responses import JSONResponse
+    from starlette.responses import HTMLResponse, JSONResponse
 
     async def mcp_auth(scope, receive, send):
         if scope["type"] != "http":
@@ -562,6 +600,32 @@ def _mcp_auth_middleware(mcp_app):
             k.decode("latin1").lower(): v.decode("latin1")
             for k, v in scope.get("headers", [])
         }
+        method = scope.get("method", "")
+        accept = headers.get("accept", "")
+
+        if method == "GET":
+            if "text/html" in accept:
+                response = HTMLResponse(_MCP_HTML_PAGE, status_code=200)
+            else:
+                response = JSONResponse(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": None,
+                        "error": {
+                            "code": -32600,
+                            "message": (
+                                "Invalid Request: this MCP server does not "
+                                "offer a GET stream. Use POST with a JSON-RPC "
+                                "request and a Bearer API key."
+                            ),
+                        },
+                    },
+                    status_code=405,
+                    headers={"Allow": "POST, OPTIONS"},
+                )
+            await response(scope, receive, send)
+            return
+
         auth = headers.get("authorization", "")
         token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
 
@@ -579,13 +643,9 @@ def _mcp_auth_middleware(mcp_app):
 
         if not valid:
             response = JSONResponse(
-                {
-                    "detail": (
-                        "Unauthorized - provide a valid API key "
-                        "or configure MCP_ACCESS_TOKEN"
-                    )
-                },
+                {"detail": _MCP_401_DETAIL},
                 status_code=401,
+                headers={"WWW-Authenticate": "Bearer"},
             )
             await response(scope, receive, send)
             return
