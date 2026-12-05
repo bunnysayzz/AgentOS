@@ -557,19 +557,41 @@ async def _call_model(
 # ─── Session history + memory ───────────────────────────────────────
 
 
-async def _load_history(db: FirestoreDB, agent: dict, session_id: str) -> list[ChatMessage]:
+def _memory_mode(agent: dict) -> str:
+    """The agent's memory mode from its config (the UI writes it there).
+
+    Modes are the ones the agent form offers: ``off`` (each chat starts
+    fresh), ``session`` (remembered within one chat session), ``workspace``
+    (shared across sessions in this workspace). Anything unrecognised, or
+    no config at all (agents created before the setting existed), behaves
+    like ``session`` so existing agents keep the memory they already had.
+    """
+    config = agent.get("config") or {}
+    mode = str(config.get("memory_mode") or "session").strip().lower()
+    return mode if mode in ("off", "session", "workspace") else "session"
+
+
+async def _load_history(db: FirestoreDB, agent: dict, session_id: str, mode: str = "session") -> list[ChatMessage]:
     """Session history + memory summaries for the run start.
 
     Conversation entries become history messages (last 10, oldest
     first); non-conversation entries (summaries) become one system
     context block so the model sees what was remembered without the
-    full transcript. A missing memory store never fails the run.
+    full transcript. In ``workspace`` mode the entries come from every
+    session of this agent in the workspace instead of just this session.
+    A missing memory store never fails the run.
     """
     history: list[ChatMessage] = []
     try:
         from app.services import memory_service
 
-        entries = await memory_service.list_session_memory(db, session_id, agent_id=str(agent["id"]), limit=50)
+        if mode == "workspace":
+            entries, _total = await memory_service.list_agent_memory(
+                db, str(agent["id"]), page=1, page_size=50
+            )
+            entries = sorted(entries, key=lambda r: r.get("created_at") or "")
+        else:
+            entries = await memory_service.list_session_memory(db, session_id, agent_id=str(agent["id"]), limit=50)
     except Exception as exc:  # noqa: BLE001 - memory is best-effort at run start
         logger.warning("session history unavailable for run: %s", exc)
         return history
@@ -762,7 +784,12 @@ async def run_agent_stream(
                     db, agent.get("workspace_id"), agent["system_prompt"]
                 )
                 messages.append(ChatMessage(role="system", content=system))
-            messages.extend(await _load_history(db, agent, str(run["session_id"])))
+            # Memory mode is the agent's own setting: off means this run
+            # starts fresh and stores nothing, workspace mode reads
+            # every session of this agent in the workspace.
+            memory_mode = _memory_mode(agent)
+            if memory_mode != "off":
+                messages.extend(await _load_history(db, agent, str(run["session_id"]), mode=memory_mode))
             # Caller-supplied history (e.g. the guest chat turns in one
             # demo request) goes after stored history, before the input.
             for item in history or []:
@@ -1172,7 +1199,7 @@ async def run_agent_stream(
 
         run_store.finish_run(db, run, "completed", output=final_content)
         await _record_run_telemetry(db, run, agent, "completed", None)
-        if store_memory and user_id:
+        if store_memory and user_id and _memory_mode(agent) != "off":
             await _store_turn(db, agent, str(run["session_id"]), input_text, final_content)
         yield {
             "type": "run_completed",

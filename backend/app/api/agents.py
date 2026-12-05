@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from app.api.deps import get_current_user
 from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.api.workspaces import get_workspace_for_guest_read, get_workspace_or_404, require_workspace_role
@@ -189,6 +190,7 @@ async def execute_agent(
     exec_in: AgentExecutionCreate | None = None,
     agent: Agent = Depends(get_agent_or_404),
     workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    current_user: dict = Depends(get_current_user),
     db: FirestoreDB = Depends(get_db),
     auto_start: bool = Query(True, description="Start the run right away (default). Pass false for the two-step create-then-start path."),
 ):
@@ -206,7 +208,9 @@ async def execute_agent(
             detail=f"Cannot execute agent in '{agent.status}' status. Set to 'active' first.",
         )
 
-    execution = await agent_service.create_execution(db, agent.id, exec_in)
+    execution = await agent_service.create_execution(
+        db, agent.id, exec_in, user_id=str(current_user.get("id") or "") or None
+    )
     if auto_start:
         try:
             execution = await agent_service.start_execution(db, execution)
