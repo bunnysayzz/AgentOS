@@ -10,9 +10,10 @@ import { submitTwoFactorChallenge } from '@/services/twoFactor'
 import TwoFactorSetup from '@/components/TwoFactorSetup'
 import { instanceEyebrow } from '@/utils/setupFlags'
 import { loginWithGoogle, checkGoogleRedirect, loginWithFirebaseEmail, firebaseUserToStoreUser, type FirebaseUser } from '@/services/firebase'
+import { getApiBaseUrl } from '@/utils/runtimeEnv'
 import axios from 'axios'
 
-const API_BASE = import.meta.env.VITE_API_URL
+const API_BASE = getApiBaseUrl()
 
 /** First-run hint: when setup is still available, the operator (not a
     regular user) needs /setup first. Shown only then. Plain fetch, no

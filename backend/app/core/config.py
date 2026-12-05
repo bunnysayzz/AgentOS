@@ -67,6 +67,23 @@ class Settings(BaseSettings):
     AGENTOS_HOST: str = ""
     AGENTOS_PUBLIC_UNAUTHENTICATED_I_UNDERSTAND_THE_RISK: bool = False
 
+    # Canonical public origin of this deployment, e.g.
+    # "https://agentos.example.com". Empty means derive it from the
+    # incoming request (request.base_url) or window.location.origin in
+    # the browser. Anything that must build an absolute URL (sitemap,
+    # robots.txt) reads this one value; never hardcode a production
+    # domain in code, HTML or static files.
+    AGENTOS_PUBLIC_URL: str = ""
+
+    # Subpath hosting: serve the app under a prefix, e.g. "/agentos".
+    # Passed to uvicorn as --root-path by backend/entrypoint.sh (and
+    # render.yaml); FastAPI reads it from the server. Do not hardcode
+    # root_path in FastAPI() - that is deprecated as of FastAPI 0.146.
+    # The SPA itself uses absolute asset paths, so a subpath deploy
+    # serves the API and docs correctly but the SPA needs a matching
+    # frontend base to load under the prefix (see docs/DEPLOYMENT.md).
+    ROOT_PATH: str = ""
+
     # First-run setup gate (Dify INIT_PASSWORD / Grist boot-key pattern):
     # the token that unlocks /setup. AGENTOS_SETUP_TOKEN wins, else
     # AGENTOS_INIT_PASSWORD, else a generated token printed in the logs.
@@ -180,9 +197,14 @@ class Settings(BaseSettings):
     DEFAULT_LLM_PROVIDER: str = "openai"
     DEFAULT_LLM_MODEL: str = "gpt-4o"
 
-    # AgentRouter (DeepSeek V4 proxy)
+    # AgentRouter (DeepSeek V4 proxy). No hardcoded default: the proxy
+    # is the operator's own infrastructure, so a self-hoster must set
+    # AGENTROUTER_BASE_URL to their proxy URL (and AGENTROUTER_API_KEY
+    # to its key). When the base URL is empty the AgentRouter provider
+    # is simply not seeded from env - nothing silently depends on a
+    # proxy the operator does not control.
     AGENTROUTER_API_KEY: str = ""
-    AGENTROUTER_BASE_URL: str = "https://agentrouter-5c61ba90b667.herokuapp.com/v1"
+    AGENTROUTER_BASE_URL: str = ""
 
     # Major LLM provider API keys (auto-seed on startup when set)
     OPENAI_API_KEY: str = ""
@@ -390,6 +412,30 @@ class Settings(BaseSettings):
         if configured:
             return configured
         return "127.0.0.1" if self.is_local_mode else "0.0.0.0"
+
+    @property
+    def public_url(self) -> str:
+        """Canonical public origin, no trailing slash, or "" when unset.
+
+        Set AGENTOS_PUBLIC_URL to your deployment's public origin when
+        it differs from what a request sees (or to pin it); otherwise
+        callers derive the origin from the incoming request.
+        """
+        return (self.AGENTOS_PUBLIC_URL or "").strip().rstrip("/")
+
+    @property
+    def root_path(self) -> str:
+        """Subpath prefix, e.g. "/agentos", or "" for root hosting.
+
+        Normalized to a leading slash and no trailing slash; passed to
+        uvicorn as --root-path by backend/entrypoint.sh.
+        """
+        path = (self.ROOT_PATH or "").strip()
+        if not path:
+            return ""
+        if not path.startswith("/"):
+            path = "/" + path
+        return path.rstrip("/") or ""
 
     def validate_local_mode_bind(self) -> None:
         """Refuse an unauthenticated public bind in local mode.

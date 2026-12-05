@@ -276,8 +276,7 @@ def _seed_agentrouter_sync() -> None:
         (
             settings.AGENTROUTER_API_KEY,
             LLMProvider.AGENTROUTER,
-            settings.AGENTROUTER_BASE_URL
-            or "https://agentrouter-5c61ba90b667.herokuapp.com/v1",
+            settings.AGENTROUTER_BASE_URL,
             "deepseek/deepseek-v4-flash",
         ),
         (settings.OPENAI_API_KEY, LLMProvider.OPENAI, None, None),
@@ -383,6 +382,17 @@ def _seed_agentrouter_sync() -> None:
         meta = get_provider_metadata(provider_enum)
         base_url = base_url_override or meta.get("base_url") or None
         default_model = default_model or meta.get("default_model") or None
+
+        # AgentRouter has no default proxy any more: without a base URL
+        # the seeded config would point nowhere, so skip it and say so
+        # instead of writing a broken provider row.
+        if provider_enum == LLMProvider.AGENTROUTER and not base_url:
+            print(
+                "⚠️  AGENTROUTER_API_KEY is set but AGENTROUTER_BASE_URL "
+                "is not - skipping the AgentRouter seed. Set "
+                "AGENTROUTER_BASE_URL to your proxy URL to enable it."
+            )
+            continue
 
         _asyncio.run(
             provider_service.upsert_provider_config(
@@ -858,6 +868,74 @@ async def runtime_config():
     }
     body = "window.__AGENTOS_ENV__ = " + json.dumps(public_config) + ";\n"
     return PlainTextResponse(body, media_type="application/javascript")
+
+
+def _public_origin(request: Request) -> str:
+    """Canonical public origin for absolute URLs in responses.
+
+    AGENTOS_PUBLIC_URL wins when set; otherwise derive it from the
+    incoming request. Behind a proxy (Heroku, Render) the Host header
+    is the public host, so the derived origin is the deployment's own
+    URL. Never a hardcoded domain: a self-hoster's sitemap must point
+    at their own deployment, not ours.
+    """
+    if settings.public_url:
+        return settings.public_url
+    return str(request.base_url).rstrip("/")
+
+
+# Paths the SPA serves, for the generated sitemap (same six pages the
+# old static sitemap.xml listed, minus the dead Render domain).
+_SITEMAP_PATHS: list[tuple[str, str, str]] = [
+    ("/", "weekly", "1.0"),
+    ("/login", "monthly", "0.8"),
+    ("/gallery", "daily", "0.9"),
+    ("/register", "monthly", "0.8"),
+    ("/terms", "yearly", "0.3"),
+    ("/privacy", "yearly", "0.3"),
+]
+
+
+@app.api_route("/sitemap.xml", methods=["GET", "HEAD"], include_in_schema=False)
+async def sitemap(request: Request):
+    """Sitemap generated from the canonical origin at request time.
+
+    Static sitemap.xml files with a committed production domain point
+    crawlers at the wrong host on every other deployment, so this is a
+    route, not a file. Split-origin deploys (frontend on a static host)
+    serve no sitemap from the backend; that is still better than
+    advertising a domain the operator does not own.
+    """
+    origin = _public_origin(request)
+    entries = "".join(
+        "  <url>\n"
+        f"    <loc>{origin}{path}</loc>\n"
+        f"    <changefreq>{changefreq}</changefreq>\n"
+        f"    <priority>{priority}</priority>\n"
+        "  </url>\n"
+        for path, changefreq, priority in _SITEMAP_PATHS
+    )
+    body = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"{entries}</urlset>\n"
+    )
+    return PlainTextResponse(body, media_type="application/xml")
+
+
+@app.api_route("/robots.txt", methods=["GET", "HEAD"], include_in_schema=False)
+async def robots(request: Request):
+    """Robots file, with the sitemap URL from the canonical origin."""
+    origin = _public_origin(request)
+    body = (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Disallow: /api/\n"
+        "Disallow: /admin\n"
+        "\n"
+        f"Sitemap: {origin}/sitemap.xml\n"
+    )
+    return PlainTextResponse(body, media_type="text/plain")
 
 
 # ─── Single-service frontend hosting ───────────────────────────────
