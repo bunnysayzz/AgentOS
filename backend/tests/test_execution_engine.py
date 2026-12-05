@@ -228,6 +228,11 @@ class TestToolExecution:
                 return {"echo": "ok"}
 
         monkeypatch.setattr("httpx.AsyncClient", FakeClient)
+        # example.test is a fake host for the stubbed HTTP client:
+        # let it past the SSRF guard (covered by test_guardrails.py).
+        monkeypatch.setattr(
+            "app.services.execution_engine.check_url_allowed", lambda url: url
+        )
 
         output = await run_tool(db_session, tool, params={"msg": "hello"}, execution_id="exec-1")
 
@@ -259,6 +264,11 @@ class TestToolExecution:
                 return _FakeHTTPResponse()
 
         monkeypatch.setattr("httpx.AsyncClient", FakeClient)
+        # example.test is a fake host for the stubbed HTTP client:
+        # let it past the SSRF guard (covered by test_guardrails.py).
+        monkeypatch.setattr(
+            "app.services.execution_engine.check_url_allowed", lambda url: url
+        )
 
         output = await run_tool(db_session, tool, params={"msg": "x"}, execution_id="exec-2")
         assert output["ok"] is False
@@ -296,6 +306,11 @@ class TestWorkflowExecution:
                 return FakeResp()
 
         monkeypatch.setattr("httpx.AsyncClient", FakeClient)
+        # example.test is a fake host for the stubbed HTTP client:
+        # let it past the SSRF guard (covered by test_guardrails.py).
+        monkeypatch.setattr(
+            "app.services.execution_engine.check_url_allowed", lambda url: url
+        )
 
         execution = await workflow_service.create_execution(
             db_session, workflow, input_data={"input": "go"}, triggered_by="tester"

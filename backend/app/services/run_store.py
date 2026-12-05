@@ -25,7 +25,7 @@ from app.core.db import FirestoreDB, now_iso, stamp
 RUNS = "agent_runs"
 RUN_STEPS = "agent_run_steps"
 
-RUN_STATUSES = ("pending", "running", "completed", "failed", "cancelled", "paused")
+RUN_STATUSES = ("pending", "running", "completed", "failed", "cancelled", "paused", "awaiting_approval")
 
 # Result summaries are capped so one huge tool result cannot bloat the trace.
 STEP_OUTPUT_MAX_CHARS = 2000
@@ -92,6 +92,12 @@ async def create_run(
         "duration_ms": None,
         "cancel_requested": False,
         "pause_requested": False,
+        # Approval pause (Phase 3 guardrails): the tool call waiting
+        # for a decision, and the decision once it lands. Both are
+        # part of the checkpointed state, so a resume after a deploy
+        # still knows what was asked and what was decided.
+        "pending_approval": None,
+        "approval_decision": None,
         "checkpoint": None,
     })
     db.add(RUNS, run)
@@ -210,6 +216,7 @@ async def add_step(db: FirestoreDB, run: dict, step: dict) -> dict:
         "run_id": str(run["id"]),
         "agent_id": str(run.get("agent_id") or ""),
         "workspace_id": str(run.get("workspace_id") or ""),
+        "user_id": str(run.get("user_id") or "") if run.get("user_id") else None,
         "execution_id": str(run.get("execution_id") or "") if run.get("execution_id") else None,
         "seq": seq,
         "kind": step.get("kind") or "model",
@@ -306,6 +313,8 @@ def public_run(run: dict, steps: list[dict] | None = None) -> dict:
         "started_at": run.get("started_at"),
         "completed_at": run.get("completed_at"),
         "duration_ms": run.get("duration_ms"),
+        "pending_approval": run.get("pending_approval"),
+        "approval_decision": run.get("approval_decision"),
         "created_at": run.get("created_at"),
         "steps": [
             {
@@ -313,6 +322,7 @@ def public_run(run: dict, steps: list[dict] | None = None) -> dict:
                 "kind": s.get("kind"),
                 "name": s.get("name"),
                 "status": s.get("status"),
+                "user_id": s.get("user_id"),
                 "model": s.get("model"),
                 "provider": s.get("provider"),
                 "input": s.get("input"),
