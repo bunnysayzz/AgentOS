@@ -185,6 +185,7 @@ async def reset_demo_workspace(db: FirestoreDB) -> dict:
             "tools",
             "tool_executions",
             "memory_entries",
+            "orders",
             "artifacts",
             "eval_suites",
             "eval_runs",
@@ -200,6 +201,35 @@ async def reset_demo_workspace(db: FirestoreDB) -> dict:
         db.delete("workspaces", ws_id)
         logger.info("Reset public demo workspace %s", ws_id)
     return await seed_public_demo_workspace(db)
+
+
+# ─── Demo orders ────────────────────────────────────────────────────
+# Real rows the Get Order Status tool looks up, so the support agent
+# answers order questions from data instead of inventing a status.
+# ORD-1234 is the order the seeded eval suite asks about.
+DEMO_ORDERS: list[dict] = [
+    {
+        "order_id": "ORD-1234",
+        "status": "shipped",
+        "items": "Wireless Mouse x1, USB-C Hub x1",
+        "total_usd": 84.98,
+        "tracking": "1Z999AA10123456784",
+    },
+    {
+        "order_id": "ORD-5678",
+        "status": "processing",
+        "items": "Mechanical Keyboard x1",
+        "total_usd": 129.00,
+        "tracking": "",
+    },
+    {
+        "order_id": "ORD-9012",
+        "status": "delivered",
+        "items": "Laptop Stand x1, Webcam x1",
+        "total_usd": 149.50,
+        "tracking": "1Z999AA10901234567",
+    },
+]
 
 # ─── Public content (guests, no sign-in) ─────────────────────────────
 # Real public tools and prompts, created through the normal services so
@@ -524,6 +554,12 @@ async def seed_demo_workspace(db: FirestoreDB, user: dict) -> dict:
         tools.append(await tool_service.create_tool(db, t, workspace_id=ws_id))
 
     tool_ids = [str(t["id"]) for t in tools]
+
+    # Demo orders the Get Order Status tool looks up. Seeded here, next
+    # to the tools that read them, so a fresh demo workspace can answer
+    # "Where is my order ORD-1234?" from real rows.
+    for order in DEMO_ORDERS:
+        db.add("orders", {"workspace_id": ws_id, **order})
 
     # ─── 3. Agents ───────────────────────────────────────────────────
     support_agent = await agent_service.create_agent(

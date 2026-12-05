@@ -32,6 +32,7 @@ WORKSPACE_SCOPED = {
     "secrets": "workspace_id",
     "artifacts": "workspace_id",
     "memory_entries": "workspace_id",
+    "orders": "workspace_id",
     "telemetry_events": "workspace_id",
     "audit_logs": "workspace_id",
     "llm_calls": "workspace_id",

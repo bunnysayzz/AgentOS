@@ -215,10 +215,11 @@ async def demo_chat(
             )
 
     # Demo chat runs through the same runtime as every other agent run,
-    # so the agent keeps its tools (the demo Research Analyst has
-    # web-search bound, and the old tools=None call answered from model
-    # knowledge alone) and the run lands in the trace store with its
-    # tokens and cost, visible on Dashboard and Telemetry like any run.
+    # so the agent keeps its tools (the demo Research Analyst has the
+    # knowledge-base search tool bound, and the old tools=None call
+    # answered from model knowledge alone) and the run lands in the trace
+    # store with its tokens and cost, visible on Dashboard and Telemetry
+    # like any run.
     # Guest turns are not stored as session memory: one shared session
     # would leak one visitor's chat into another's.
     from datetime import datetime, timezone
