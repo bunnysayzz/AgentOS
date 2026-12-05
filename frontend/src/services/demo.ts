@@ -40,8 +40,10 @@ export interface DemoChatMessage {
 export async function demoChat(
   agentId: string,
   messages: DemoChatMessage[],
+  apiKey?: string,
 ): Promise<{ choices: { message: { content: string } }[]; usage?: Record<string, number> }> {
-  const { data } = await api.post('/demo/chat', { agent_id: agentId, messages })
+  const headers = apiKey ? { 'X-Demo-Api-Key': apiKey } : undefined
+  const { data } = await api.post('/demo/chat', { agent_id: agentId, messages }, { headers })
   return data
 }
 

@@ -99,9 +99,9 @@ async def test_demo_tool_count_skips_invalid_row(
     before = await client.get(f"/api/v1/workspaces/{demo_id}/tools", headers=auth_headers)
     assert before.status_code == 200, before.text
     valid_count = len(before.json())
-    # The seed writes 3 public tools + 3 demo-workspace tools; the exact
+    # The seed writes 6 public tools + 3 demo-workspace tools; the exact
     # number is the seed's business, the invariant is count == listed.
-    assert valid_count == 6
+    assert valid_count == 9
 
     summary_before = await client.get("/api/v1/demo/workspace")
     assert summary_before.json()["counts"]["tools"] == valid_count

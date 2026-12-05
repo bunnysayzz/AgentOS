@@ -25,6 +25,12 @@ class ChatCompletionRequest(BaseModel):
     stream: bool = False
     tools: list[dict] | None = None
     tool_choice: str | None = None  # "auto", "required", "none", or specific tool
+    # A/B routing: when set (and the workspace has a running test for
+    # the prompt, or the named test is running), the gateway picks a
+    # variant per the test's traffic_split, uses its content as the
+    # system prompt, and records which variant served the request.
+    prompt_id: str | None = None
+    ab_test_id: str | None = None
 
 
 class ChatCompletionResponse(BaseModel):
@@ -35,6 +41,9 @@ class ChatCompletionResponse(BaseModel):
     usage: dict  # {prompt_tokens, completion_tokens, total_tokens}
     cost_usd: float
     created: datetime
+    # A/B routing: the variant that served this request, when the request
+    # ran through a running test. None when no test was in play.
+    ab_variant_id: str | None = None
 
 
 # ─── Models ─────────────────────────────────────────
