@@ -37,12 +37,14 @@ from app.services import (
     builtin_tools,
     custom_mcp_service,
     execution_graph_service,
+    guardrails,
     mcp_service,  # kept: tests patch ee.mcp_service for the gateway
     run_store,
     telemetry_service,
     tool_service,
     workflow_service,
 )
+from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed
 
 # Tool resolution lives in agent_runtime now (single copy). These names
 # stay available here so existing imports keep working.
@@ -347,6 +349,38 @@ async def run_tool(
     tool: dict,
     params: dict | None = None,
     execution_id: str | None = None,
+    user_id: str | None = None,
+    run_id: str | None = None,
+) -> dict:
+    """Invoke a tool and record the tool execution.
+
+    Thin wrapper around :func:`_run_tool_once`: the call itself is
+    unchanged, this only adds the audit-log entry (who called what,
+    when, with what args) so every tool call, from any caller, lands
+    in the audit trail. ``user_id``/``run_id`` come from the agent
+    runtime; other callers leave them blank.
+    """
+    started = time.monotonic()
+    output = await _run_tool_once(db, tool, params=params, execution_id=execution_id)
+    await guardrails.record_tool_audit(
+        db,
+        {
+            "id": run_id,
+            "user_id": user_id,
+            "execution_id": execution_id,
+            "workspace_id": tool.get("workspace_id"),
+        },
+        tool, params or {}, output,
+        int((time.monotonic() - started) * 1000),
+    )
+    return output
+
+
+async def _run_tool_once(
+    db: FirestoreDB,
+    tool: dict,
+    params: dict | None = None,
+    execution_id: str | None = None,
 ) -> dict:
     """Invoke a tool's HTTP endpoint and record the tool execution."""
     params = params or {}
@@ -393,6 +427,14 @@ async def run_tool(
         url = _build_tool_url(tool, params)
         if not url:
             raise ValueError(f"Tool '{tool.get('name')}' has no resolvable source URL")
+
+        # SSRF guard: the resolved URL is user-supplied, so it is
+        # checked like provider and MCP URLs before any request goes
+        # out. Builtin and MCP tools never reach this line.
+        try:
+            check_url_allowed(url)
+        except SSRFBlockedError as exc:
+            raise ValueError(f"Blocked by the SSRF guard: {exc}")
 
         method = ((tool.get("parameters") or {}).get("method") or "GET").upper()
         headers = _build_tool_headers(tool)
