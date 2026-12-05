@@ -15,8 +15,6 @@ local JWT first and as a Firebase token second, so both login paths work
 on installs that have both.
 """
 
-import hashlib
-import hmac
 import logging
 
 from fastapi import Depends, HTTPException, status
@@ -27,13 +25,11 @@ from app.core.database import get_db
 from app.core.db import AnyDB, AttrDict, now_iso
 from app.core.firebase import verify_firebase_token
 from app.core.security import decode_token
-from app.services import auth_service
+from app.services import api_key_service, auth_service
 
 # Security schemes
 bearer_scheme = HTTPBearer(auto_error=False)
 api_key_scheme = APIKeyHeader(name="X-API-Key", auto_error=False)
-
-API_KEYS = "api_keys"
 
 logger = logging.getLogger(__name__)
 
@@ -227,41 +223,21 @@ def _get_user_from_token(token: str, db: AnyDB) -> dict:
     return user
 
 
-def _extract_api_key_prefix(api_key: str) -> str:
-    """Extract the prefix from an API key (format: ag_{prefix}_{random})."""
-    parts = api_key.split("_")
-    if len(parts) >= 2:
-        return f"{parts[0]}_{parts[1]}"
-    return api_key
-
-
 def _get_user_from_api_key(api_key: str, db: AnyDB) -> dict:
-    """Authenticate using an API key with prefix-filtered lookup."""
-    prefix = _extract_api_key_prefix(api_key)
+    """Authenticate using an API key.
 
-    key = None
-    for row in db.query(API_KEYS, "key_prefix", prefix):
-        if row.get("is_active") and not row.get("deleted_at"):
-            key = row
-            break
-
+    One verifier for both entry points: ``api_key_service.verify_api_key``
+    is the same check the MCP Bearer middleware uses, so an expired,
+    revoked, or deleted key is rejected identically over ``X-API-Key``
+    and over MCP. The key row carries the owner; this function only
+    resolves that owner to a user.
+    """
+    key = api_key_service.verify_api_key(db, api_key)
     if key is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid API key",
         )
-
-    # Verify the full key against the stored hash (SHA-256, constant-time)
-    expected = hashlib.sha256(api_key.encode()).hexdigest()
-    if not hmac.compare_digest(expected, key.get("key_hash", "")):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid API key",
-        )
-
-    # Update last used timestamp
-    key["last_used_at"] = now_iso()
-    db.set(API_KEYS, key["id"], key)
 
     user = auth_service.get_user_by_id(db, key["user_id"])
     if user is None or not user.get("is_active"):

@@ -94,6 +94,8 @@ def verify_api_key(db: FirestoreDB, full_key: str) -> dict | None:
     for row in db.query(API_KEYS, "key_hash", key_hash):
         if not row.get("is_active"):
             continue
+        if row.get("deleted_at"):
+            continue
         expires = row.get("expires_at")
         if expires:
             try:
