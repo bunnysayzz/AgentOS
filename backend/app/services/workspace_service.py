@@ -91,7 +91,16 @@ async def get_workspace_membership(
 async def create_workspace(
     db: FirestoreDB, workspace_in: WorkspaceCreate, owner: dict
 ) -> dict:
-    """Create a new workspace and add the owner as an OWNER member."""
+    """Create a new workspace and add the owner as an OWNER member.
+
+    The workspace is stamped with the capped default budget ($10/month,
+    hard limit) so a new workspace can never spend without limit on the
+    instance-wide provider key. The owner can change it from the Budget
+    page. Workspaces created before the cap keep the legacy unlimited
+    default (see budget_service.get_budget_settings).
+    """
+    from app.services.budget_service import DEFAULT_BUDGET
+
     slug = ensure_unique_slug(db, workspace_in.slug or generate_slug(workspace_in.name))
 
     workspace = stamp({
@@ -99,7 +108,7 @@ async def create_workspace(
         "slug": slug,
         "description": workspace_in.description,
         "owner_id": owner["id"],
-        "settings": None,
+        "settings": {"budget": DEFAULT_BUDGET.copy()},
         "member_count": 1,
     })
     db.add(WORKSPACES, workspace)

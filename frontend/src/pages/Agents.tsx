@@ -39,7 +39,7 @@ const KNOWN_PROVIDERS: { provider: string; label: string; default_model: string 
   { provider: 'openai', label: 'OpenAI', default_model: 'gpt-4o' },
   { provider: 'anthropic', label: 'Anthropic', default_model: 'claude-3-5-sonnet-20241022' },
   { provider: 'google', label: 'Google Gemini', default_model: 'gemini-2.0-flash' },
-  { provider: 'groq', label: 'Groq', default_model: 'llama-3.3-70b-versatile' },
+  { provider: 'groq', label: 'Groq', default_model: 'openai/gpt-oss-120b' },
   { provider: 'deepseek', label: 'DeepSeek', default_model: 'deepseek-chat' },
   { provider: 'openrouter', label: 'OpenRouter', default_model: 'meta-llama/llama-3.3-70b-instruct:free' },
   { provider: 'mistral', label: 'Mistral AI', default_model: 'mistral-large-latest' },

@@ -17,23 +17,50 @@ LAST_NOTIFIED_KEY = "_last_notified_state"
 
 # ─── Budget Config ────────────────────────────────────
 
+# Default monthly cap for a newly created workspace. New workspaces start
+# capped and hard-limited so a registered user can never spend without
+# limit on the instance-wide provider key; the workspace owner can raise
+# it (or set it back to unlimited) from the Budget page.
+DEFAULT_MONTHLY_LIMIT_USD = 10.0
+
 DEFAULT_BUDGET = {
-    "monthly_limit_usd": None,       # None = unlimited
+    "monthly_limit_usd": DEFAULT_MONTHLY_LIMIT_USD,
     "daily_limit_usd": None,
     "alert_threshold_pct": 80,       # alert when this % of budget is reached
-    "hard_limit": False,             # if True, block calls when over budget
+    "hard_limit": True,              # if True, block calls when over budget
     "alert_emails": [],              # email addresses to notify
     "alert_webhook": None,           # optional webhook URL for alerts
 }
 
+# What workspaces created before the cap existed keep: no limit, no hard
+# block. A workspace only counts as capped when it has a stored budget
+# (stamped at creation, or saved from the Budget page), so existing
+# workspaces keep working exactly as before.
+LEGACY_DEFAULT_BUDGET = {
+    "monthly_limit_usd": None,       # None = unlimited
+    "daily_limit_usd": None,
+    "alert_threshold_pct": 80,
+    "hard_limit": False,
+    "alert_emails": [],
+    "alert_webhook": None,
+}
+
 
 def get_budget_settings(db: FirestoreDB, workspace_id: str) -> dict:
-    """Get budget settings for a workspace."""
+    """Get budget settings for a workspace.
+
+    Unknown workspace id: the capped default (fail closed). Existing
+    workspace with no stored budget: the legacy unlimited default, so
+    workspaces created before the cap keep working. Workspace with a
+    stored budget: the stored values over the capped default.
+    """
     ws = db.get(WORKSPACES, workspace_id)
     if not ws:
         return DEFAULT_BUDGET.copy()
     settings = ws.get("settings") or {}
-    budget = settings.get("budget") or {}
+    budget = settings.get("budget")
+    if budget is None:
+        return LEGACY_DEFAULT_BUDGET.copy()
     merged = DEFAULT_BUDGET.copy()
     merged.update(budget)
     return merged
