@@ -41,6 +41,17 @@ class TestApiKeyAuth:
         resp = await client.get("/api/v1/auth/me", headers={"X-API-Key": "agos_xxxx_invalid"})
         assert resp.status_code == 401
 
+    async def test_expired_api_key_rejected(self, client, auth_headers):
+        created = (
+            await client.post(
+                "/api/v1/api-keys/",
+                json={"name": "Expired Key", "expires_at": "2020-01-01T00:00:00Z"},
+                headers=auth_headers,
+            )
+        ).json()
+        resp = await client.get("/api/v1/auth/me", headers={"X-API-Key": created["full_key"]})
+        assert resp.status_code == 401
+
     async def test_missing_credentials_rejected(self, client):
         resp = await client.get("/api/v1/auth/me")
         assert resp.status_code == 401
