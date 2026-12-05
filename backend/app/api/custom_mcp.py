@@ -138,6 +138,24 @@ async def test_workspace_mcp_server(
     return await custom_mcp_service.test_custom_mcp_server(db, server)
 
 
+@workspace_router.post("/{server_id}/refresh")
+async def refresh_workspace_mcp_server(
+    server_id: str,
+    workspace: Workspace = Depends(require_workspace_role(MembershipRole.ADMIN)),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Re-list a server's tools now and store the diff.
+
+    Returns {server_id, added, removed, changed, tools, error,
+    refreshed}. A failed probe keeps the old snapshot and reports the
+    error instead of wiping the tool list. True push notifications
+    (tools/list_changed) need the MCP SDK client, so this endpoint
+    plus the 15-minute run-start re-list is the refresh path today.
+    """
+    server = await _get_owned_server(db, str(workspace.id), server_id)
+    return await custom_mcp_service.refresh_server_tools(db, server, force=True)
+
+
 @workspace_router.post("/{server_id}/enable", response_model=CustomMCPServerResponse)
 async def enable_workspace_mcp_server(
     server_id: str,
@@ -259,6 +277,19 @@ async def test_instance_mcp_server(
     if server is None or server.get("workspace_id") is not None:
         raise _not_found()
     return await custom_mcp_service.test_custom_mcp_server(db, server)
+
+
+@instance_router.post("/{server_id}/refresh")
+async def refresh_instance_mcp_server(
+    server_id: str,
+    db: FirestoreDB = Depends(get_db),
+    _admin: dict = Depends(require_superuser),
+):
+    """Re-list an instance MCP server's tools now and store the diff."""
+    server = await custom_mcp_service.get_custom_mcp_server(db, server_id)
+    if server is None or server.get("workspace_id") is not None:
+        raise _not_found()
+    return await custom_mcp_service.refresh_server_tools(db, server, force=True)
 
 
 # The aggregate router includes both; api/__init__ includes this one.

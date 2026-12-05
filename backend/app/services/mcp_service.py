@@ -1,5 +1,6 @@
 """MCP Gateway service - LLM provider abstraction, model routing, cost governance (Firestore)."""
 
+import json
 import time
 import httpx
 from datetime import datetime, timezone, timedelta
@@ -126,9 +127,65 @@ MCP_MARKETPLACE: list[dict] = [
 ]
 
 
-def list_marketplace() -> list[dict]:
-    """Return the curated MCP server catalog."""
-    return MCP_MARKETPLACE
+MCP_MARKETPLACE_COLLECTION = "mcp_marketplace"
+
+
+def list_marketplace(db: FirestoreDB | None = None) -> list[dict]:
+    """Return the curated MCP server catalog.
+
+    Data-driven now (T-29): the collection ``mcp_marketplace`` is the
+    source, seeded with the curated 10 on first read when empty. The
+    hardcoded list below is only the seed source, never the runtime
+    source. Without a db (older callers, scripts) the seed list is
+    returned as-is.
+    """
+    if db is None:
+        return [dict(entry) for entry in MCP_MARKETPLACE]
+    rows = db.query(MCP_MARKETPLACE_COLLECTION)
+    if not rows:
+        seed_marketplace(db)
+        rows = db.query(MCP_MARKETPLACE_COLLECTION)
+    out = [dict(r) for r in rows]
+    out.sort(key=lambda r: (r.get("category") or "", r.get("name") or ""))
+    return out
+
+
+def seed_marketplace(db: FirestoreDB) -> int:
+    """Seed the marketplace collection from the curated list.
+
+    Idempotent by id: entries that already exist are left alone, so
+    re-seeding never wipes an admin's edits or additions.
+    """
+    existing = {str(r.get("id")) for r in db.query(MCP_MARKETPLACE_COLLECTION)}
+    added = 0
+    for entry in MCP_MARKETPLACE:
+        if str(entry["id"]) in existing:
+            continue
+        db.set(MCP_MARKETPLACE_COLLECTION, str(entry["id"]), dict(entry))
+        added += 1
+    return added
+
+
+def add_marketplace_entry(db: FirestoreDB, entry: dict) -> dict:
+    """Add one marketplace entry (admin only, via the API)."""
+    from app.core.db import new_id
+
+    item = dict(entry)
+    item.setdefault("id", new_id())
+    item.setdefault("args", [])
+    item.setdefault("env_vars", [])
+    item.setdefault("category", "Community")
+    db.set(MCP_MARKETPLACE_COLLECTION, str(item["id"]), item)
+    return item
+
+
+def delete_marketplace_entry(db: FirestoreDB, entry_id: str) -> bool:
+    """Delete one marketplace entry. Returns False when it did not exist."""
+    row = db.get(MCP_MARKETPLACE_COLLECTION, str(entry_id))
+    if row is None:
+        return False
+    db.delete(MCP_MARKETPLACE_COLLECTION, str(entry_id))
+    return True
 
 
 # ─── Default model pricing (per 1K tokens in USD) ──
@@ -430,6 +487,170 @@ def _clean_messages(messages: list[dict]) -> list[dict]:
     return cleaned
 
 
+# ─── Native tool formats (T-22) ────────────────────────────────
+# OpenAI function schemas are the registry's native shape; Anthropic
+# and Google need their own. The translators return (translated,
+# warnings): a tool whose schema cannot be mapped is skipped with a
+# warning naming it, and the warning rides the run trace, so the run
+# shows why a tool never fired instead of silently dropping it.
+
+
+def openai_tools_to_anthropic(tools: list[dict] | None) -> tuple[list[dict], list[str]]:
+    """OpenAI function schemas -> Anthropic tools ({name, description, input_schema})."""
+    out: list[dict] = []
+    warnings: list[str] = []
+    for tool in tools or []:
+        fn = tool.get("function") or {}
+        name = fn.get("name")
+        params = fn.get("parameters") or {}
+        if not name or not isinstance(params, dict) or params.get("type") != "object":
+            warnings.append(
+                f"tool '{name or tool}' skipped for Anthropic: needs an object parameter schema"
+            )
+            continue
+        out.append({
+            "name": name,
+            "description": (fn.get("description") or "")[:1024],
+            "input_schema": params,
+        })
+    return out, warnings
+
+
+def openai_tools_to_gemini(tools: list[dict] | None) -> tuple[list[dict], list[str]]:
+    """OpenAI function schemas -> Gemini functionDeclarations."""
+    out: list[dict] = []
+    warnings: list[str] = []
+    for tool in tools or []:
+        fn = tool.get("function") or {}
+        name = fn.get("name")
+        params = fn.get("parameters") or {}
+        if not name or not isinstance(params, dict) or params.get("type") != "object":
+            warnings.append(
+                f"tool '{name or tool}' skipped for Gemini: needs an object parameter schema"
+            )
+            continue
+        out.append({
+            "name": name,
+            "description": (fn.get("description") or "")[:1024],
+            "parameters": params,
+        })
+    return out, warnings
+
+
+def _anthropic_messages(messages: list[dict]) -> tuple[str | None, list[dict]]:
+    """OpenAI-style messages -> Anthropic messages + system prompt.
+
+    Assistant tool calls become ``tool_use`` blocks, tool results
+    become ``tool_result`` blocks on a user turn. The old code passed
+    tool messages through as-is, which Anthropic rejects.
+    """
+    system = None
+    out: list[dict] = []
+    for m in messages:
+        role = m.get("role")
+        if role == "system":
+            system = m.get("content") or system
+            continue
+        if role == "assistant":
+            content: list[dict] = []
+            if m.get("content"):
+                content.append({"type": "text", "text": m["content"]})
+            for tc in m.get("tool_calls") or []:
+                fn = tc.get("function") or {}
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except Exception:
+                    args = {}
+                if not isinstance(args, dict):
+                    args = {"input": args}
+                content.append({
+                    "type": "tool_use",
+                    "id": tc.get("id") or "",
+                    "name": fn.get("name") or "",
+                    "input": args,
+                })
+            if not content:
+                content.append({"type": "text", "text": ""})
+            out.append({"role": "assistant", "content": content})
+            continue
+        if role == "tool":
+            out.append({
+                "role": "user",
+                "content": [{
+                    "type": "tool_result",
+                    "tool_use_id": m.get("tool_call_id") or "",
+                    "content": m.get("content") or "",
+                }],
+            })
+            continue
+        out.append({"role": "user", "content": m.get("content") or ""})
+    return system, out
+
+
+def _gemini_contents(messages: list[dict]) -> tuple[str | None, list[dict]]:
+    """OpenAI-style messages -> Gemini contents + system instruction.
+
+    Assistant is the ``model`` role here; assistant tool calls become
+    ``functionCall`` parts and tool results become ``functionResponse``
+    parts on the ``function`` role. The old code sent the literal
+    "assistant" role, which Gemini rejects.
+    """
+    system = None
+    contents: list[dict] = []
+    call_names: dict[str, str] = {}
+    for m in messages:
+        role = m.get("role")
+        if role == "system":
+            system = m.get("content") or system
+            continue
+        if role == "assistant":
+            parts: list[dict] = []
+            if m.get("content"):
+                parts.append({"text": m["content"]})
+            for tc in m.get("tool_calls") or []:
+                fn = tc.get("function") or {}
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except Exception:
+                    args = {}
+                if not isinstance(args, dict):
+                    args = {"input": args}
+                call_names[tc.get("id") or ""] = fn.get("name") or ""
+                parts.append({"functionCall": {"name": fn.get("name") or "", "args": args}})
+            if parts:
+                contents.append({"role": "model", "parts": parts})
+            continue
+        if role == "tool":
+            try:
+                data = json.loads(m.get("content") or "{}")
+            except Exception:
+                data = {"result": m.get("content") or ""}
+            if not isinstance(data, dict):
+                data = {"result": data}
+            name = call_names.get(m.get("tool_call_id") or "", "unknown")
+            contents.append({
+                "role": "function",
+                "parts": [{"functionResponse": {"name": name, "response": data}}],
+            })
+            continue
+        contents.append({"role": "user", "parts": [{"text": m.get("content") or ""}]})
+    return system, contents
+
+
+def _anthropic_url(base_url: str | None) -> str:
+    base = (base_url or "https://api.anthropic.com").rstrip("/")
+    if base.endswith("/v1"):
+        return base + "/messages"
+    return base + "/v1/messages"
+
+
+def _google_url(base_url: str | None, model: str) -> str:
+    base = (base_url or "https://generativelanguage.googleapis.com").rstrip("/")
+    if base.endswith("/v1beta"):
+        return f"{base}/models/{model}:generateContent"
+    return f"{base}/v1beta/models/{model}:generateContent"
+
+
 # ─── Real LLM API Calls ────────────────────────────
 
 
@@ -470,16 +691,24 @@ async def _call_openai_compatible(
 
 
 async def _call_anthropic(
-    api_key: str, messages: list[dict], model: str, temperature: float, max_tokens: int | None
+    api_key: str,
+    messages: list[dict],
+    model: str,
+    temperature: float,
+    max_tokens: int | None,
+    tools: list[dict] | None = None,
+    base_url: str | None = None,
 ) -> dict:
-    """Call Anthropic messages API."""
-    system = None
-    chat_messages = []
-    for m in messages:
-        if m["role"] == "system":
-            system = m["content"]
-        else:
-            chat_messages.append(m)
+    """Call Anthropic messages API, with native tool calling.
+
+    ``tools`` are already in Anthropic shape ({name, description,
+    input_schema}); ``tool_use`` blocks come back translated into
+    OpenAI-style ``tool_calls`` so the run loop sees one shape.
+    ``base_url`` honors a custom provider endpoint (default
+    api.anthropic.com). Empty content and tool_use-only responses are
+    handled: the old code assumed ``content[0]["text"]`` and crashed.
+    """
+    system, chat_messages = _anthropic_messages(messages)
 
     body = {
         "model": model,
@@ -489,11 +718,13 @@ async def _call_anthropic(
     }
     if system:
         body["system"] = system
+    if tools:
+        body["tools"] = tools
 
     try:
         async with httpx.AsyncClient(timeout=60) as client:
             r = await client.post(
-                "https://api.anthropic.com/v1/messages",
+                _anthropic_url(base_url),
                 headers={
                     "x-api-key": api_key,
                     "anthropic-version": "2023-06-01",
@@ -505,17 +736,41 @@ async def _call_anthropic(
         _raise_connect_error("anthropic", exc)
     _check_provider_response(r, "anthropic", model)
     data = r.json()
+    text_parts: list[str] = []
+    tool_calls: list[dict] = []
+    for block in data.get("content") or []:
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "text" and block.get("text"):
+            text_parts.append(block["text"])
+        elif block.get("type") == "tool_use":
+            tool_calls.append({
+                "id": block.get("id") or "",
+                "type": "function",
+                "function": {
+                    "name": block.get("name") or "",
+                    "arguments": json.dumps(block.get("input") or {}),
+                },
+            })
+    finish = data.get("stop_reason") or "stop"
+    if tool_calls and finish == "tool_use":
+        finish = "tool_calls"
+    usage = data.get("usage") or {}
     return {
-        "id": data["id"],
+        "id": data.get("id"),
         "choices": [{
             "index": 0,
-            "message": {"role": "assistant", "content": data["content"][0]["text"]},
-            "finish_reason": data["stop_reason"],
+            "message": {
+                "role": "assistant",
+                "content": "".join(text_parts),
+                "tool_calls": tool_calls,
+            },
+            "finish_reason": finish,
         }],
         "usage": {
-            "prompt_tokens": data["usage"]["input_tokens"],
-            "completion_tokens": data["usage"]["output_tokens"],
-            "total_tokens": data["usage"]["input_tokens"] + data["usage"]["output_tokens"],
+            "prompt_tokens": usage.get("input_tokens", 0),
+            "completion_tokens": usage.get("output_tokens", 0),
+            "total_tokens": usage.get("input_tokens", 0) + usage.get("output_tokens", 0),
         },
     }
 
@@ -528,21 +783,34 @@ def _mask_key(key: str) -> str:
 
 
 async def _call_google(
-    api_key: str, messages: list[dict], model: str, temperature: float, max_tokens: int | None
+    api_key: str,
+    messages: list[dict],
+    model: str,
+    temperature: float,
+    max_tokens: int | None,
+    tools: list[dict] | None = None,
+    base_url: str | None = None,
 ) -> dict:
-    """Call Google Gemini API."""
-    contents = []
-    for m in messages:
-        if m["role"] in ("user", "assistant"):
-            contents.append({"role": m["role"], "parts": [{"text": m["content"]}]})
+    """Call Google Gemini API, with native function calling.
+
+    ``tools`` are already Gemini functionDeclarations. ``functionCall``
+    parts come back translated into OpenAI-style ``tool_calls``.
+    ``base_url`` honors a custom provider endpoint (default
+    generativelanguage.googleapis.com). The key travels in the
+    ``x-goog-api-key`` header, never in the URL, so transport errors
+    and logs can't leak it.
+    """
+    system, contents = _gemini_contents(messages)
 
     body = {"contents": contents, "generationConfig": {"temperature": temperature}}
     if max_tokens:
         body["generationConfig"]["maxOutputTokens"] = max_tokens
+    if system:
+        body["systemInstruction"] = {"parts": [{"text": system}]}
+    if tools:
+        body["tools"] = [{"functionDeclarations": tools}]
 
-    # The key travels in the ``x-goog-api-key`` header, never in the URL, so
-    # transport errors and logs can't leak it.
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    url = _google_url(base_url, model)
     try:
         async with httpx.AsyncClient(timeout=60) as client:
             r = await client.post(url, json=body, headers={"x-goog-api-key": api_key})
@@ -552,15 +820,40 @@ async def _call_google(
     data = r.json()
     candidate = data.get("candidates", [{}])[0]
     content = candidate.get("content", {})
-    parts = content.get("parts", [{}])
-    text = parts[0].get("text", "") if parts else ""
+    parts = content.get("parts", [])
+    text_parts: list[str] = []
+    tool_calls: list[dict] = []
+    for part in parts or []:
+        if not isinstance(part, dict):
+            continue
+        if part.get("text"):
+            text_parts.append(part["text"])
+        fc = part.get("functionCall")
+        if isinstance(fc, dict):
+            tool_calls.append({
+                "id": f"call-{len(tool_calls) + 1}",
+                "type": "function",
+                "function": {
+                    "name": fc.get("name") or "",
+                    "arguments": json.dumps(fc.get("args") or {}),
+                },
+            })
+    finish = (candidate.get("finishReason") or "STOP").lower()
+    if tool_calls and finish in ("tool_calls", "toolcalls"):
+        finish = "tool_calls"
+    elif finish not in ("stop", "tool_calls", "length"):
+        finish = "stop"
     usage = data.get("usageMetadata", {})
     return {
         "id": f"gemini-{datetime.now(timezone.utc).timestamp()}",
         "choices": [{
             "index": 0,
-            "message": {"role": "assistant", "content": text},
-            "finish_reason": candidate.get("finishReason", "stop"),
+            "message": {
+                "role": "assistant",
+                "content": "".join(text_parts),
+                "tool_calls": tool_calls,
+            },
+            "finish_reason": finish,
         }],
         "usage": {
             "prompt_tokens": usage.get("promptTokenCount", 0),
@@ -1099,9 +1392,12 @@ async def route_chat_completion_raw(
     """Like ``route_chat_completion`` but returns the raw first-choice message
     (content **and** ``tool_calls``) so callers can run a tool-calling loop.
 
-    Only OpenAI-compatible providers receive the ``tools`` array (Anthropic and
-    Google use different tool formats); those providers just answer without
-    tools. The call is recorded in the ledger, and a ``MCPError`` is raised if
+    Tools go to every provider now: OpenAI-compatible providers get the
+    OpenAI schemas as-is, Anthropic gets them translated to its native
+    tool format and Google to functionDeclarations. Tools that cannot
+    be translated are skipped and reported in ``tool_warnings`` on the
+    returned dict, so the run trace records why a tool never fired.
+    The call is recorded in the ledger, and a ``MCPError`` is raised if
     every configured provider fails.
     """
     await _enforce_hard_limit(db, workspace_id)
@@ -1130,6 +1426,7 @@ async def route_chat_completion_raw(
         if is_fallback:
             actual_model = (provider_config or {}).get("default_model") or _get_model_for_provider(provider) or model_name
 
+        tool_warnings: list[str] = []
         try:
             messages_dict = _clean_messages([m.model_dump() for m in request.messages])
 
@@ -1143,9 +1440,19 @@ async def route_chat_completion_raw(
                     provider=provider.value,
                 )
             elif provider == LLMProvider.ANTHROPIC:
-                result = await _call_anthropic(api_key, messages_dict, actual_model, temperature, request.max_tokens)
+                anthropic_tools, tool_warnings = openai_tools_to_anthropic(tools)
+                result = await _call_anthropic(
+                    api_key, messages_dict, actual_model, temperature, request.max_tokens,
+                    tools=anthropic_tools or None,
+                    base_url=(provider_config or {}).get("base_url"),
+                )
             elif provider == LLMProvider.GOOGLE:
-                result = await _call_google(api_key, messages_dict, actual_model, temperature, request.max_tokens)
+                gemini_tools, tool_warnings = openai_tools_to_gemini(tools)
+                result = await _call_google(
+                    api_key, messages_dict, actual_model, temperature, request.max_tokens,
+                    tools=gemini_tools or None,
+                    base_url=(provider_config or {}).get("base_url"),
+                )
             else:
                 base_url = (provider_config.get("base_url") if provider_config else None) or ""
                 if not base_url:
@@ -1189,6 +1496,7 @@ async def route_chat_completion_raw(
                     "total_tokens": prompt_tokens + completion_tokens,
                 },
                 "cost_usd": cost_usd,
+                "tool_warnings": tool_warnings,
             }
         except Exception as e:
             last_error = str(e)

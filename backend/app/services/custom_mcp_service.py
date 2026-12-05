@@ -378,7 +378,12 @@ async def _post_jsonrpc(
 
 
 async def _list_tools_via_http(client: httpx.AsyncClient, url: str, headers: dict) -> list[dict]:
-    """initialize, then tools/list, over one Streamable HTTP endpoint."""
+    """initialize, then tools/list, over one Streamable HTTP endpoint.
+
+    tools/list is paginated by cursor: keep asking until the server
+    stops returning nextCursor, so a server with more than one page of
+    tools does not silently lose the rest.
+    """
     result, error, session_id = await _post_jsonrpc(
         client, url, headers, "initialize",
         {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": _MCP_CLIENT_INFO},
@@ -397,12 +402,21 @@ async def _list_tools_via_http(client: httpx.AsyncClient, url: str, headers: dic
         )
     except Exception:
         pass
-    result, error, _ = await _post_jsonrpc(
-        client, url, headers, "tools/list", {}, req_id=2
-    )
-    if error:
-        raise CustomMCPError(f"tools/list failed: {error}")
-    tools = (result or {}).get("tools") or []
+    tools: list[dict] = []
+    cursor: str | None = None
+    req_id = 2
+    while True:
+        params: dict = {"cursor": cursor} if cursor else {}
+        result, error, _ = await _post_jsonrpc(
+            client, url, headers, "tools/list", params, req_id=req_id
+        )
+        req_id += 1
+        if error:
+            raise CustomMCPError(f"tools/list failed: {error}")
+        tools.extend((result or {}).get("tools") or [])
+        cursor = (result or {}).get("nextCursor")
+        if not cursor:
+            break
     return [
         {
             "name": t.get("name"),
@@ -617,6 +631,144 @@ async def test_custom_mcp_server(db: FirestoreDB, server: dict) -> dict:
     return {"server_id": server_id, "success": success, "message": message, "tools": tools}
 
 
+# ─── Refresh (T-24: MCP tool lists go stale) ─────────────────────
+
+
+def _schema_hash(schema: dict | None) -> str:
+    """Stable hash of a tool input schema, so a renamed parameter (or any
+    schema change) counts as a changed tool and the run trace records
+    the new schema instead of calling the old one."""
+    import hashlib
+
+    return hashlib.sha256(
+        json.dumps(schema or {}, sort_keys=True, default=str).encode()
+    ).hexdigest()
+
+
+def _snapshot_age_minutes(server: dict) -> float | None:
+    """Minutes since the stored tools/list snapshot, None when never tested."""
+    tested_at = server.get("last_tested_at")
+    if not tested_at:
+        return None
+    try:
+        tested = datetime.fromisoformat(str(tested_at).replace("Z", "+00:00"))
+    except Exception:
+        return None
+    if tested.tzinfo is None:
+        tested = tested.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - tested).total_seconds() / 60.0
+
+
+async def refresh_server_tools(
+    db: FirestoreDB, server: dict, force: bool = False
+) -> dict:
+    """Re-list one server's tools and store the diff.
+
+    Returns {server_id, added, removed, changed, tools, error}. A failed
+    probe keeps the old snapshot and reports the error on the row; it
+    never deletes tools the server used to have, because a blip should
+    not wipe an agent's tool list. ``force`` re-lists even a fresh
+    snapshot (the manual refresh button); otherwise a snapshot younger
+    than 15 minutes is returned as-is.
+    """
+    server_id = str(server["id"])
+    age = _snapshot_age_minutes(server)
+    if not force and age is not None and age < 15:
+        return {
+            "server_id": server_id,
+            "added": [],
+            "removed": [],
+            "changed": [],
+            "tools": server.get("tools") or [],
+            "error": None,
+            "refreshed": False,
+        }
+    old_tools = server.get("tools") or []
+    old_by_name = {t.get("name"): t for t in old_tools if isinstance(t, dict) and t.get("name")}
+    try:
+        tools = await _probe_tools(db, server)
+        error = None
+    except CustomMCPError as e:
+        tools, error = None, e.message
+    except Exception as e:
+        tools, error = None, str(e)
+    fresh = db.get(CUSTOM_MCP_SERVERS, server_id)
+    if fresh is None:
+        return {
+            "server_id": server_id,
+            "added": [],
+            "removed": [],
+            "changed": [],
+            "tools": old_tools,
+            "error": error or "server row not found",
+            "refreshed": False,
+        }
+    if tools is None:
+        fresh["last_tested_at"] = datetime.now(timezone.utc).isoformat()
+        fresh["last_error"] = error
+        fresh["updated_at"] = now_iso()
+        db.set(CUSTOM_MCP_SERVERS, server_id, fresh)
+        return {
+            "server_id": server_id,
+            "added": [],
+            "removed": [],
+            "changed": [],
+            "tools": old_tools,
+            "error": error,
+            "refreshed": False,
+        }
+    new_by_name = {t.get("name"): t for t in tools if isinstance(t, dict) and t.get("name")}
+    added = sorted(set(new_by_name) - set(old_by_name))
+    removed = sorted(set(old_by_name) - set(new_by_name))
+    changed = sorted(
+        name
+        for name in set(new_by_name) & set(old_by_name)
+        if _schema_hash(new_by_name[name].get("inputSchema"))
+        != _schema_hash(old_by_name[name].get("inputSchema"))
+        or (new_by_name[name].get("description") or "")
+        != (old_by_name[name].get("description") or "")
+    )
+    fresh["tools"] = tools
+    fresh["tool_count"] = len(tools)
+    fresh["last_tested_at"] = datetime.now(timezone.utc).isoformat()
+    fresh["last_error"] = None
+    fresh["updated_at"] = now_iso()
+    db.set(CUSTOM_MCP_SERVERS, server_id, fresh)
+    return {
+        "server_id": server_id,
+        "added": added,
+        "removed": removed,
+        "changed": changed,
+        "tools": tools,
+        "error": None,
+        "refreshed": True,
+    }
+
+
+async def refresh_all_stale_servers(db: FirestoreDB, max_age_minutes: int = 60) -> dict:
+    """Hourly refresh hook: re-list every enabled server whose snapshot
+    is older than ``max_age_minutes`` (or never tested). Best-effort
+    per server; one dead server never stops the rest. Returns
+    {refreshed: [server ids], failed: [{server_id, error}]}. Callers
+    (a cron, the reaper, an operator) run this on a schedule; the
+    run-start re-list in :func:`list_enabled_mcp_tools` covers
+    freshness between runs."""
+    refreshed: list[str] = []
+    failed: list[dict] = []
+    for row in db.query(CUSTOM_MCP_SERVERS):
+        if not row.get("enabled", True):
+            continue
+        age = _snapshot_age_minutes(row)
+        if age is not None and age < max_age_minutes:
+            continue
+        result = await refresh_server_tools(db, row, force=False)
+        if result.get("error"):
+            failed.append({"server_id": str(row["id"]), "error": result["error"]})
+        elif result.get("refreshed"):
+            refreshed.append(str(row["id"]))
+    return {"refreshed": refreshed, "failed": failed}
+
+
 async def call_custom_mcp_tool(
     db: FirestoreDB, workspace_id: str | None, server_id: str, tool_name: str, args: dict
 ) -> dict:
@@ -756,33 +908,61 @@ async def _call_stdio_tool(db: FirestoreDB, server: dict, tool_name: str, args: 
 # ─── Agent tool bridge ───────────────────────────────────
 
 
-async def list_enabled_mcp_tools(db: FirestoreDB, workspace_id: str | None) -> list[dict]:
+async def list_enabled_mcp_tools(
+    db: FirestoreDB, workspace_id: str | None
+) -> tuple[list[dict], list[dict]]:
     """Synthetic tool rows for every enabled server in a workspace.
 
     The execution engine treats these like registered tools: the schema
     comes from the stored tools/list result, and calls route back through
     :func:`call_custom_mcp_tool`. Instance-level servers (admins) are
     included for every workspace.
+
+    Returns (tools, unavailable). A dead or empty server never raises
+    here: its tools are skipped and it lands in ``unavailable`` with
+    the reason, so one dead server cannot fail every agent in the
+    workspace (T-10). The loud failure stays at server add/test time.
+
+    Staleness: a snapshot older than 15 minutes is re-listed
+    best-effort at run start; a failed refresh keeps the old snapshot
+    and is logged, it never fails the run by itself.
     """
+    import logging
+
+    logger = logging.getLogger(__name__)
     rows = db.query(CUSTOM_MCP_SERVERS)
     tools: list[dict] = []
+    unavailable: list[dict] = []
     for row in rows:
         ws = _row_workspace(row)
         if ws is not None and workspace_id is not None and str(ws) != str(workspace_id):
             continue
         if not row.get("enabled", True):
             continue
+        age = _snapshot_age_minutes(row)
+        if age is None or age >= 15:
+            try:
+                result = await refresh_server_tools(db, row, force=False)
+                if result.get("error"):
+                    logger.warning(
+                        "MCP server '%s' refresh failed, keeping old snapshot: %s",
+                        row.get("name"), result["error"],
+                    )
+                    row = db.get(CUSTOM_MCP_SERVERS, row["id"]) or row
+                else:
+                    row = db.get(CUSTOM_MCP_SERVERS, row["id"]) or row
+            except Exception as exc:  # noqa: BLE001 - refresh must not fail the run
+                logger.warning(
+                    "MCP server '%s' refresh failed, keeping old snapshot: %s",
+                    row.get("name"), exc,
+                )
         if not (row.get("tools") or []):
-            # Fail loud, never silently run with zero tools (LibreChat
-            # rule): an enabled server that never listed tools is down
-            # or misconfigured, and the agent must say so instead of
-            # answering as if the tools did not exist.
-            reason = row.get("last_error") or "never tested successfully"
-            raise CustomMCPError(
-                f"MCP server '{row.get('name')}' is enabled but has no "
-                f"tools available ({reason}). Disable it or fix the "
-                "connection on the MCP Gateway page."
-            )
+            unavailable.append({
+                "server_id": str(row["id"]),
+                "server_name": row.get("name"),
+                "error": row.get("last_error") or "never tested successfully",
+            })
+            continue
         for tool in row.get("tools") or []:
             name = tool.get("name")
             if not name:
@@ -804,4 +984,4 @@ async def list_enabled_mcp_tools(db: FirestoreDB, workspace_id: str | None) -> l
                     "mcp_tool_name": name,
                 },
             })
-    return tools
+    return tools, unavailable

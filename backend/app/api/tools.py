@@ -1,12 +1,13 @@
 """Tool Registry API routes."""
 
 import logging
+import time
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import ValidationError
 
-from app.core.db import FirestoreDB
+from app.core.db import FirestoreDB, new_id
 from app.core.database import get_db
 from app.api.deps import get_current_active_user, get_current_user_or_guest, require_superuser
 from app.api.workspaces import get_workspace_for_guest_read, get_workspace_or_404, require_workspace_role
@@ -15,11 +16,13 @@ from app.schemas.tool import (
     ToolUpdate,
     ToolResponse,
     ToolExecutionResponse,
+    ToolExecuteRequest,
+    ToolExecuteResponse,
 )
 from app.models.user import User
 from app.models.workspace import Workspace, MembershipRole
 from app.models.tool import Tool
-from app.services import tool_service
+from app.services import agent_runtime, circuit_breaker, custom_mcp_service, tool_service
 
 router = APIRouter(tags=["Tools"], redirect_slashes=False)
 
@@ -112,7 +115,67 @@ async def list_tools(
     tools, total = await tool_service.list_workspace_tools(
         db, workspace.id, page=page, page_size=page_size
     )
-    return _safe_tool_responses(tools)
+    responses = _safe_tool_responses(tools)
+    for response in responses:
+        response.circuit_breaker = circuit_breaker.breaker_state(str(response.id))
+    return responses
+
+
+@router.post(
+    "/workspaces/{workspace_id}/tools/{tool_id}/execute",
+    response_model=ToolExecuteResponse,
+)
+async def execute_tool_endpoint(
+    tool_id: str,
+    body: ToolExecuteRequest,
+    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    db: FirestoreDB = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Execute one tool directly (Member+), without an agent run.
+
+    Resolves a registered tool by id, or an MCP synthetic id
+    (``mcp:{server}:{name}``). Arguments are validated against the
+    tool schema first (400 lists the problems). The call goes through
+    the run loop's retry + circuit breaker, so the response carries
+    the attempts it took. cost_usd is 0: tools carry no price, only
+    model calls do.
+    """
+    tool = await tool_service.get_tool_by_id(db, tool_id)
+    if tool is not None and not tool.get("deleted_at"):
+        if not (
+            str(tool.get("workspace_id") or "") == str(workspace.id)
+            or tool.get("is_public")
+        ):
+            tool = None
+    if tool is None and tool_id.startswith("mcp:"):
+        mcp_tools, _unavailable = await custom_mcp_service.list_enabled_mcp_tools(
+            db, str(workspace.id)
+        )
+        tool = next((t for t in mcp_tools if str(t.get("id")) == tool_id), None)
+    if tool is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tool not found")
+    problems = agent_runtime.validate_tool_args(tool, body.args or {})
+    if problems:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid tool arguments: " + "; ".join(problems),
+        )
+    execution_id = new_id()
+    started = time.monotonic()
+    result, attempts = await agent_runtime.execute_tool(
+        db, tool, body.args or {}, execution_id=execution_id,
+        user_id=str(current_user.id),
+    )
+    return ToolExecuteResponse(
+        tool_id=str(tool.get("id")),
+        ok=bool(result.get("ok")),
+        result=result,
+        duration_ms=int((time.monotonic() - started) * 1000),
+        attempts=attempts,
+        cost_usd=0.0,
+        execution_id=execution_id,
+    )
 
 
 @router.post(

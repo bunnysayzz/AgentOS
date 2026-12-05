@@ -65,6 +65,9 @@ class AgentResponse(AgentBase):
     # Gallery visibility (agent published to the public community gallery).
     published: bool = False
     published_at: datetime | None = None
+    # Warnings about the agent's setup, e.g. its provider has no API
+    # key configured yet. Populated on create/update, empty elsewhere.
+    warnings: list[str] = []
 
     model_config = {"from_attributes": True}
 

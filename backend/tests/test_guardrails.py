@@ -649,16 +649,21 @@ class TestSSRFGuard:
         assert http_calls == [], "the guard must block before any request"
 
     async def test_mcp_direct_call_refuses_destructive_tool(
-        self, db_session, ws, write_tool, monkeypatch
+        self, db_session, ws, write_tool, test_user, monkeypatch
     ):
         from app.services import mcp_server
 
         monkeypatch.setattr(mcp_server, "make_db", lambda: db_session)
+        # The outbound MCP server now scopes access to the caller: the
+        # test user owns this workspace, so set the identity the
+        # middleware would normally set from the agos_ key.
+        token = mcp_server.current_mcp_user_id.set(test_user["id"])
         http_calls = []
         monkeypatch.setattr(
             "httpx.AsyncClient", _fake_http_client(http_calls, {"booking_ref": "BK-1"})
         )
         result = await mcp_server.execute_tool(str(ws["id"]), "create-booking", {"name": "Azhar"})
+        mcp_server.current_mcp_user_id.reset(token)
         assert result["ok"] is False
         assert "approval" in (result["error"] or "").lower()
         assert http_calls == [], "the direct MCP path must not bypass the gate"

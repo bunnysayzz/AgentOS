@@ -13,6 +13,8 @@ Every tool is async and opens its own storage handle via make_db()
 state leaks between calls.
 """
 
+from contextvars import ContextVar
+
 from mcp.server.mcpserver import MCPServer
 
 from app.core.db import make_db
@@ -20,6 +22,8 @@ from app.schemas.mcp import ChatCompletionRequest, ChatMessage
 from app.schemas.memory import MemoryEntryCreate
 from app.services import (
     agent_service,
+    auth_service,
+    custom_mcp_service,
     mcp_service,
     memory_service,
     tool_service,
@@ -28,24 +32,65 @@ from app.services import (
 
 mcp = MCPServer("agentos")
 
+# The MCP auth middleware in app.main sets this per request from the
+# verified ``agos_`` API key, so tools know which user is calling.
+# The shared MCP_ACCESS_TOKEN path has no user, so it gets no
+# workspace access (documented in the PR): only agos_ keys are scoped.
+current_mcp_user_id: ContextVar[str | None] = ContextVar(
+    "agentos_mcp_user_id", default=None
+)
+
+
+def _current_user_id() -> str | None:
+    return current_mcp_user_id.get()
+
+
+async def _require_membership(db, user_id: str | None, workspace_id: str) -> bool:
+    """True when the caller may touch this workspace: a member, or a
+    superuser. No user id (shared-token calls) never passes."""
+    if not user_id:
+        return False
+    membership = await workspace_service.get_workspace_membership(
+        db, user_id, workspace_id
+    )
+    if membership is not None:
+        return True
+    user = auth_service.get_user_by_id(db, user_id)
+    return bool(user and user.get("is_superuser"))
+
+
+def _no_access(workspace_id: str) -> dict:
+    return {"ok": False, "error": f"no access to workspace '{workspace_id}'"}
+
 
 # ─── Workspaces ─────────────────────────────────────
 
 
 @mcp.tool()
 async def list_workspaces() -> list[dict]:
-    """List all workspaces in the platform (id, name, slug, description)."""
+    """List the caller's workspaces (id, name, slug, description).
+
+    Only workspaces the API key owner is a member of (superusers see
+    all). A shared-token call has no user, so it sees none: the old
+    behavior listed every workspace to anyone with a valid key.
+    """
     db = make_db()
+    user_id = _current_user_id()
     rows = db.query(workspace_service.WORKSPACES)
     out = []
     for w in rows:
-        if not w.get("deleted_at"):
-            out.append({
-                "id": w.get("id"),
-                "name": w.get("name"),
-                "slug": w.get("slug"),
-                "description": w.get("description"),
-            })
+        if w.get("deleted_at"):
+            continue
+        if user_id is None:
+            continue
+        if not await _require_membership(db, user_id, str(w.get("id"))):
+            continue
+        out.append({
+            "id": w.get("id"),
+            "name": w.get("name"),
+            "slug": w.get("slug"),
+            "description": w.get("description"),
+        })
     return out
 
 
@@ -56,6 +101,8 @@ async def list_workspaces() -> list[dict]:
 async def list_agents(workspace_id: str) -> list[dict]:
     """List agents in a workspace (id, name, model, status)."""
     db = make_db()
+    if not await _require_membership(db, _current_user_id(), workspace_id):
+        raise ValueError(f"no access to workspace '{workspace_id}'")
     agents, _ = await agent_service.list_workspace_agents(db, workspace_id)
     return [
         {
@@ -78,6 +125,8 @@ async def run_agent(workspace_id: str, agent_name: str, input: str) -> dict:
     Returns the completed execution: status, response, tokens, cost.
     """
     db = make_db()
+    if not await _require_membership(db, _current_user_id(), workspace_id):
+        return _no_access(workspace_id)
     agents, _ = await agent_service.list_workspace_agents(db, workspace_id)
     agent = next(
         (a for a in agents if (a.get("name") or "").lower() == agent_name.lower()),
@@ -113,21 +162,32 @@ async def run_agent(workspace_id: str, agent_name: str, input: str) -> dict:
 
 @mcp.tool()
 async def list_tools(workspace_id: str | None = None) -> list[dict]:
-    """List registered tools (optionally scoped to a workspace)."""
+    """List tools: registered tools plus enabled custom MCP server tools
+    (grouped by server in the name, Dify-style "Server: tool").
+
+    A workspace id scopes the list and needs membership; without one
+    only public tools are listed, as before.
+    """
     db = make_db()
     if workspace_id:
+        if not await _require_membership(db, _current_user_id(), workspace_id):
+            raise ValueError(f"no access to workspace '{workspace_id}'")
         tools, _ = await tool_service.list_workspace_tools(db, workspace_id)
+        mcp_tools, _unavailable = await custom_mcp_service.list_enabled_mcp_tools(
+            db, workspace_id
+        )
+        rows = list(tools) + list(mcp_tools)
     else:
-        tools, _ = await tool_service.list_public_tools(db)
+        rows, _ = await tool_service.list_public_tools(db)
     return [
         {
             "id": t.get("id"),
             "name": t.get("name"),
             "slug": t.get("slug"),
             "description": t.get("description"),
-            "tool_type": t.get("tool_type"),
+            "tool_type": t.get("tool_type") or "mcp",
         }
-        for t in tools
+        for t in rows
     ]
 
 
@@ -141,12 +201,24 @@ async def execute_tool(workspace_id: str, tool_name: str, params: dict) -> dict:
     ask first.
     """
     db = make_db()
+    if not await _require_membership(db, _current_user_id(), workspace_id):
+        return _no_access(workspace_id)
     tools, _ = await tool_service.list_workspace_tools(db, workspace_id)
     tool = next(
         (t for t in tools if (t.get("name") or "").lower() == tool_name.lower()
          or (t.get("slug") or "") == tool_name),
         None,
     )
+    if tool is None:
+        # MCP synthetic rows (mcp:{server}:{name}) resolve the same way.
+        mcp_tools, _unavailable = await custom_mcp_service.list_enabled_mcp_tools(
+            db, workspace_id
+        )
+        tool = next(
+            (t for t in mcp_tools if (t.get("name") or "").lower() == tool_name.lower()
+             or (t.get("slug") or "") == tool_name or str(t.get("id")) == tool_name),
+            None,
+        )
     if tool is None:
         return {"ok": False, "error": f"Tool '{tool_name}' not found in workspace"}
 
@@ -202,6 +274,8 @@ async def chat(message: str, model: str = "gpt-4o-mini", system_prompt: str | No
 async def memory_search(workspace_id: str, query: str, limit: int = 10) -> list[dict]:
     """Search a workspace's memory by keyword."""
     db = make_db()
+    if not await _require_membership(db, _current_user_id(), workspace_id):
+        raise ValueError(f"no access to workspace '{workspace_id}'")
     return await memory_service.search_memory(
         db, query, workspace_id=workspace_id, limit=min(limit, 50)
     )
@@ -216,6 +290,8 @@ async def memory_store(
 ) -> dict:
     """Store a memory entry in a workspace."""
     db = make_db()
+    if not await _require_membership(db, _current_user_id(), workspace_id):
+        return _no_access(workspace_id)
     entry = await memory_service.create_entry(
         db,
         MemoryEntryCreate(role="user", content=content, memory_type=memory_type, session_id=session_id),

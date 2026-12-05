@@ -630,6 +630,7 @@ def _mcp_auth_middleware(mcp_app):
         token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
 
         shared = (settings.MCP_ACCESS_TOKEN or "").strip()
+        key_user_id = None
         if shared:
             # Constant-time compare - never leak the shared secret via timing.
             valid = bool(token) and hmac.compare_digest(token, shared)
@@ -637,7 +638,14 @@ def _mcp_auth_middleware(mcp_app):
             from app.services import api_key_service
 
             db = make_db()
-            valid = api_key_service.verify_api_key(db, token) is not None
+            record = api_key_service.verify_api_key(db, token)
+            valid = record is not None
+            if valid:
+                # Stash the key owner in a contextvar so the MCP tools
+                # can scope every workspace call to this user (T-4/T-6).
+                # The shared-token path has no user and gets no
+                # workspace access by default.
+                key_user_id = record.get("user_id")
         else:
             valid = False
 
@@ -648,6 +656,15 @@ def _mcp_auth_middleware(mcp_app):
                 headers={"WWW-Authenticate": "Bearer"},
             )
             await response(scope, receive, send)
+            return
+        if key_user_id:
+            from app.services.mcp_server import current_mcp_user_id
+
+            reset = current_mcp_user_id.set(str(key_user_id))
+            try:
+                await mcp_app(scope, receive, send)
+            finally:
+                current_mcp_user_id.reset(reset)
             return
         await mcp_app(scope, receive, send)
 
