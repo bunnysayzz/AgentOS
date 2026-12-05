@@ -12,6 +12,7 @@ from app.core.database import get_db
 from app.api.deps import get_current_active_user, get_current_user_or_guest, require_superuser
 from app.api.workspaces import get_workspace_for_guest_read, get_workspace_or_404, require_workspace_role
 from app.schemas.tool import (
+    MCPToolSummary,
     ToolCreate,
     ToolUpdate,
     ToolResponse,
@@ -121,6 +122,45 @@ async def list_tools(
     for response in responses:
         response.circuit_breaker = circuit_breaker.breaker_state(str(response.id))
     return responses
+
+
+@router.get(
+    "/workspaces/{workspace_id}/mcp-tools",
+    response_model=list[MCPToolSummary],
+)
+async def list_mcp_tools(
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Tools from the workspace's enabled custom MCP servers.
+
+    The agent tool picker and the Tools page merge these with the
+    registered tools. Only servers that listed tools successfully
+    appear here: a dead server's tools are skipped (they land in the
+    run log as unavailable), so nothing listed here is a dead button.
+    """
+    servers = await custom_mcp_service.list_custom_mcp_servers(
+        db, str(workspace.id), include_instance=True
+    )
+    server_names = {str(s.get("id")): s.get("name") or "MCP server" for s in servers}
+    mcp_tools, _unavailable = await custom_mcp_service.list_enabled_mcp_tools(
+        db, str(workspace.id)
+    )
+    return [
+        MCPToolSummary(
+            id=str(t.get("id")),
+            slug=str(t.get("slug") or ""),
+            name=str(t.get("name") or ""),
+            description=str(t.get("description") or ""),
+            server_id=str((t.get("parameters") or {}).get("mcp_server_id") or ""),
+            server_name=server_names.get(
+                str((t.get("parameters") or {}).get("mcp_server_id") or ""), "MCP server"
+            ),
+            schema_definition=(t.get("schema_definition") or {}).get("parameters")
+            or (t.get("schema_definition") or {}),
+        )
+        for t in mcp_tools
+    ]
 
 
 @router.post(

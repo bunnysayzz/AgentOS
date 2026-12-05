@@ -56,6 +56,26 @@ class ToolResponse(ToolBase):
     model_config = {"from_attributes": True}
 
 
+class MCPToolSummary(BaseModel):
+    """One tool from an enabled custom MCP server, as the agent tool
+    picker and the Tools page see it.
+
+    These rows are synthetic: the id is ``mcp:{server}:{name}``, not a
+    UUID, so they cannot ride in ToolResponse. The picker and the Tools
+    page merge them with the registered tools; the execute endpoint and
+    the run loop resolve the id back to the server.
+    """
+
+    id: str
+    slug: str
+    name: str
+    description: str = ""
+    tool_type: str = "mcp"
+    server_id: str
+    server_name: str
+    schema_definition: dict = Field(default_factory=dict)
+
+
 class ToolExecuteRequest(BaseModel):
     """Body for the direct tool execute endpoint: just the arguments."""
     args: dict = Field(default_factory=dict)

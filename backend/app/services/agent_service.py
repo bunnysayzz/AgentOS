@@ -259,14 +259,41 @@ async def clone_agent(db: FirestoreDB, source: dict, target_workspace_id: str) -
     # silently. Secret refs in the prompt are checked against the
     # target workspace the same way; the clone stays a DRAFT so the
     # user reviews it before it can run.
-    from app.services import secret_service, tool_service
+    from app.services import custom_mcp_service, secret_service, tool_service
 
     clone_warnings: list[str] = []
     copied_tool_ids: list[str] = []
     target_tools, _total = await tool_service.list_workspace_tools(
         db, str(target_workspace_id)
     )
+    target_mcp_ids: set[str] | None = None
     for tool_id in source.get("tool_ids") or []:
+        # MCP tools are synthetic rows (``mcp:{server}:{name}``), not
+        # registered tools: get_tool_by_id returns None for them, so
+        # they used to be dropped with "no longer exists". Keep the
+        # binding when the target workspace has the same server
+        # enabled (same-workspace clones and instance-level servers),
+        # warn and drop it otherwise. The check reads the stored tool
+        # snapshot only, it never calls the server.
+        if str(tool_id).startswith("mcp:"):
+            if target_mcp_ids is None:
+                target_mcp_ids = set()
+                for server in await custom_mcp_service.list_custom_mcp_servers(
+                    db, str(target_workspace_id), include_instance=True
+                ):
+                    for snap in server.get("tools") or []:
+                        if snap.get("name"):
+                            target_mcp_ids.add(
+                                f"mcp:{server['id']}:{snap['name']}"
+                            )
+            if str(tool_id) in target_mcp_ids:
+                copied_tool_ids.append(str(tool_id))
+            else:
+                clone_warnings.append(
+                    f"tool '{tool_id}' was not copied: its MCP server "
+                    "is not enabled in the target workspace"
+                )
+            continue
         tool = await tool_service.get_tool_by_id(db, str(tool_id))
         if tool is None:
             clone_warnings.append(
