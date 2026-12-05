@@ -29,12 +29,27 @@ interface CostData {
   by_model: Record<string, { calls: number; tokens: number; cost_usd: number }>
 }
 
+interface BreakdownRow {
+  calls: number
+  tokens: number
+  cost_usd: number
+}
+
+interface CostBreakdown {
+  total_cost_usd: number
+  total_calls: number
+  by_agent: Array<BreakdownRow & { agent_id: string }>
+  by_user: Array<BreakdownRow & { user_id: string }>
+}
+
 interface BudgetCheck {
   budget: BudgetSettings
   monthly: CostData
   daily: CostData
   alerts: Array<{ type: string; limit: number; current: number; pct: number }>
   blocked: boolean
+  per_agent?: Array<{ agent_id: string; limit: number; spent: number; blocked: boolean }>
+  per_user?: Array<{ user_id: string; limit: number; spent: number; blocked: boolean }>
 }
 
 export default function Budget() {
@@ -75,6 +90,12 @@ function BudgetContent({ wsId }: { wsId: string }) {
     enabled: !!wsId,
   })
 
+  const { data: breakdown } = useQuery({
+    queryKey: ['budget-breakdown', wsId, 'monthly'],
+    queryFn: () => api.get(`/workspaces/${wsId}/budget/costs/breakdown?period=monthly`).then((r) => r.data),
+    enabled: !!wsId,
+  })
+
   const { mutate: updateBudget, isPending } = useMutation({
     mutationFn: (data: Partial<BudgetSettings>) =>
       api.patch(`/workspaces/${wsId}/budget`, data).then((r) => r.data),
@@ -89,6 +110,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
   const budget: BudgetCheck | null = budgetData
   const monthly: CostData | null = monthlyCosts
   const daily: CostData | null = dailyCosts
+  const costBreakdown: CostBreakdown | null = breakdown
 
 
   const monthlyLimit = budget?.budget?.monthly_limit_usd
@@ -234,6 +256,52 @@ function BudgetContent({ wsId }: { wsId: string }) {
                   </div>
                 </div>
               ))}
+          </div>
+        </div>
+      )}
+
+      {/* Cost by Agent and User */}
+      {costBreakdown && (costBreakdown.by_agent.length > 0 || costBreakdown.by_user.length > 0) && (
+        <div className="grid md:grid-cols-2 gap-6">
+          <div className="glass-panel p-5">
+            <h3 className="font-medium mb-3 flex items-center gap-2">
+              <DollarSignIcon size={16} className="text-emerald-400" />
+              Cost by Agent (This Month)
+            </h3>
+            <div className="space-y-2">
+              {costBreakdown.by_agent.map((row) => (
+                <div key={row.agent_id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50">
+                  <div className="flex items-center gap-3">
+                    <span className="text-sm font-medium">{row.agent_id}</span>
+                    <span className="chip text-[10px]">{row.calls} calls</span>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-sm font-medium">${row.cost_usd.toFixed(6)}</p>
+                    <p className="text-xs text-surface-500">{row.tokens.toLocaleString()} tokens</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="glass-panel p-5">
+            <h3 className="font-medium mb-3 flex items-center gap-2">
+              <DollarSignIcon size={16} className="text-emerald-400" />
+              Cost by User (This Month)
+            </h3>
+            <div className="space-y-2">
+              {costBreakdown.by_user.map((row) => (
+                <div key={row.user_id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50">
+                  <div className="flex items-center gap-3">
+                    <span className="text-sm font-medium">{row.user_id}</span>
+                    <span className="chip text-[10px]">{row.calls} calls</span>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-sm font-medium">${row.cost_usd.toFixed(6)}</p>
+                    <p className="text-xs text-surface-500">{row.tokens.toLocaleString()} tokens</p>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}

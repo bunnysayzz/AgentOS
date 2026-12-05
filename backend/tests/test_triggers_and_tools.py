@@ -236,7 +236,7 @@ class TestAutonomousToolUse:
         calls = {"n": 0}
 
         async def fake_raw(db, request, workspace_id=None, agent_id=None,
-                           execution_id=None, preferred_provider=None, tools=None):
+                           execution_id=None, preferred_provider=None, tools=None, user_id=None):
             calls["n"] += 1
             if calls["n"] == 1:
                 return {
@@ -405,7 +405,7 @@ class TestMcpTools:
         token = mcp_server.current_mcp_user_id.set(test_user["id"])
 
         async def fake_raw(db, request, workspace_id=None, agent_id=None,
-                           execution_id=None, preferred_provider=None, tools=None):
+                           execution_id=None, preferred_provider=None, tools=None, user_id=None):
             return {
                 "provider": "groq", "model": "llama-3.3-70b-versatile",
                 "message": {"content": "MCP answer", "role": "assistant"},
@@ -419,7 +419,7 @@ class TestMcpTools:
         from app.services.mcp_service import route_chat_completion  # noqa: F401
 
         async def fake_completion(db, request, workspace_id=None, agent_id=None,
-                                  execution_id=None, use_fallback=True, preferred_provider=None):
+                                  execution_id=None, use_fallback=True, preferred_provider=None, user_id=None):
             from app.schemas.mcp import ChatCompletionResponse
             from app.models.mcp import LLMProvider
             return ChatCompletionResponse(

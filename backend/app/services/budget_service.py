@@ -2,8 +2,6 @@
 
 from datetime import datetime, timedelta, timezone
 
-import httpx
-
 from app.core.db import FirestoreDB
 from app.services.mcp_service import LLM_CALLS
 
@@ -32,6 +30,10 @@ DEFAULT_BUDGET = {
     # (the app has no SMTP transport), so the field was dropped instead
     # of kept as a dead input. Webhook alerts are the supported path.
     "alert_webhook": None,           # optional webhook URL for alerts
+    # Per-agent and per-user monthly caps (USD). An entry only binds
+    # its own agent or user; everyone else keeps running.
+    "per_agent_limits": {},
+    "per_user_limits": {},
 }
 
 # What workspaces created before the cap existed keep: no limit, no hard
@@ -44,6 +46,8 @@ LEGACY_DEFAULT_BUDGET = {
     "alert_threshold_pct": 80,
     "hard_limit": False,
     "alert_webhook": None,
+    "per_agent_limits": {},
+    "per_user_limits": {},
 }
 
 
@@ -140,6 +144,86 @@ def get_period_costs(db: FirestoreDB, workspace_id: str, period: str = "monthly"
     }
 
 
+def _period_start(period: str) -> tuple[datetime, str]:
+    """Start of a cost period and its label."""
+    now = datetime.now(timezone.utc)
+    if period == "monthly":
+        return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0), now.strftime("%Y-%m")
+    if period == "daily":
+        return now.replace(hour=0, minute=0, second=0, microsecond=0), now.strftime("%Y-%m-%d")
+    return now - timedelta(days=30), "30d"
+
+
+def _rows_in_period(db: FirestoreDB, workspace_id: str, period: str = "monthly") -> list[dict]:
+    """Ledger rows for a workspace inside the period. One ledger: llm_calls."""
+    start_of_period, _ = _period_start(period)
+    start_iso = start_of_period.isoformat()
+    return [
+        call for call in db.query(LLM_CALLS, "workspace_id", workspace_id)
+        if not call.get("created_at") or call["created_at"] >= start_iso
+    ]
+
+
+def get_cost_breakdown(db: FirestoreDB, workspace_id: str, period: str = "monthly") -> dict:
+    """Cost breakdown by agent and by user, from the same llm_calls ledger.
+
+    Rows recorded before user ids were stamped carry no ``user_id`` and
+    land under ``"unknown"`` instead of being dropped.
+    """
+    start_of_period, period_label = _period_start(period)
+    by_agent: dict[str, dict] = {}
+    by_user: dict[str, dict] = {}
+    total_cost = 0.0
+    total_calls = 0
+    for call in _rows_in_period(db, workspace_id, period):
+        cost = call.get("cost_usd") or 0
+        tokens = (call.get("prompt_tokens") or 0) + (call.get("completion_tokens") or 0)
+        total_cost += cost
+        total_calls += 1
+        for bucket, key in (
+            (by_agent, call.get("agent_id") or "unknown"),
+            (by_user, call.get("user_id") or "unknown"),
+        ):
+            entry = bucket.setdefault(key, {"calls": 0, "tokens": 0, "cost_usd": 0.0})
+            entry["calls"] += 1
+            entry["tokens"] += tokens
+            entry["cost_usd"] += cost
+    def _sorted(bucket: dict, id_key: str) -> list[dict]:
+        rows = [
+            {id_key: key, "calls": v["calls"], "tokens": v["tokens"], "cost_usd": round(v["cost_usd"], 6)}
+            for key, v in bucket.items()
+        ]
+        rows.sort(key=lambda r: r["cost_usd"], reverse=True)
+        return rows
+    return {
+        "period": period,
+        "period_label": period_label,
+        "start_date": start_of_period.isoformat(),
+        "total_cost_usd": round(total_cost, 6),
+        "total_calls": total_calls,
+        "by_agent": _sorted(by_agent, "agent_id"),
+        "by_user": _sorted(by_user, "user_id"),
+    }
+
+
+def get_agent_spend(db: FirestoreDB, workspace_id: str, agent_id: str, period: str = "monthly") -> float:
+    """What one agent spent in the period, from the llm_calls ledger."""
+    return round(sum(
+        (call.get("cost_usd") or 0)
+        for call in _rows_in_period(db, workspace_id, period)
+        if str(call.get("agent_id") or "") == str(agent_id)
+    ), 6)
+
+
+def get_user_spend(db: FirestoreDB, workspace_id: str, user_id: str, period: str = "monthly") -> float:
+    """What one user spent in the period, from the llm_calls ledger."""
+    return round(sum(
+        (call.get("cost_usd") or 0)
+        for call in _rows_in_period(db, workspace_id, period)
+        if str(call.get("user_id") or "") == str(user_id)
+    ), 6)
+
+
 def check_budget(db: FirestoreDB, workspace_id: str) -> dict:
     """Check if workspace is over/at budget. Returns status + details."""
     budget = get_budget_settings(db, workspace_id)
@@ -172,13 +256,33 @@ def check_budget(db: FirestoreDB, workspace_id: str) -> dict:
                 blocked = True
         elif pct >= budget.get("alert_threshold_pct", 80):
             alerts.append({"type": "daily_warning", "limit": limit, "current": daily["total_cost_usd"], "pct": round(pct, 1)})
-    
+
+    # Per-agent and per-user caps: each binds only its own agent/user.
+    # They never block the whole workspace; enforcement lives in the
+    # guardrail reservation, this is the read side for the Budget page.
+    per_agent = []
+    for agent_id, limit in (budget.get("per_agent_limits") or {}).items():
+        spent = get_agent_spend(db, workspace_id, agent_id, "monthly")
+        entry = {"agent_id": agent_id, "limit": limit, "spent": spent, "blocked": spent >= float(limit)}
+        per_agent.append(entry)
+        if entry["blocked"]:
+            alerts.append({"type": "agent_budget_exceeded", "agent_id": agent_id, "limit": limit, "current": spent})
+    per_user = []
+    for user_id, limit in (budget.get("per_user_limits") or {}).items():
+        spent = get_user_spend(db, workspace_id, user_id, "monthly")
+        entry = {"user_id": user_id, "limit": limit, "spent": spent, "blocked": spent >= float(limit)}
+        per_user.append(entry)
+        if entry["blocked"]:
+            alerts.append({"type": "user_budget_exceeded", "user_id": user_id, "limit": limit, "current": spent})
+
     return {
         "budget": budget,
         "monthly": monthly,
         "daily": daily,
         "alerts": alerts,
         "blocked": blocked,
+        "per_agent": per_agent,
+        "per_user": per_user,
     }
 
 
@@ -186,10 +290,15 @@ async def check_budget_and_notify(db: FirestoreDB, workspace_id: str) -> dict:
     """Check budget and deliver webhook alerts on newly crossed thresholds.
 
     Fires at most once per alert state (e.g. monthly_exceeded) until the
-    state clears, so a dashboard page view or repeated checks don't spam the
-    webhook. There is no email delivery: the app has no SMTP transport and
-    the Budget page no longer collects alert emails; webhook delivery is
-    the only alert path.
+    state clears, so a dashboard page view or repeated checks don't spam
+    the webhook. There is no email delivery: the app has no SMTP transport
+    and the Budget page no longer collects alert emails; webhook delivery
+    is the only alert path.
+
+    A failed delivery is recorded as failed and the alert state is NOT
+    marked notified, so the next check tries again instead of silently
+    dropping the alert. Deliveries go to budget_alert subscriptions
+    (signed) and to the legacy ``alert_webhook`` URL when one is set.
     """
     result = check_budget(db, workspace_id)
 
@@ -197,8 +306,14 @@ async def check_budget_and_notify(db: FirestoreDB, workspace_id: str) -> dict:
     if ws is None:
         return result
 
+    from app.services import outbound_webhooks
+
     webhook = (result.get("budget") or {}).get("alert_webhook")
-    if not webhook:
+    subscriptions = [
+        sub for sub in db.query(outbound_webhooks.SUBSCRIPTIONS, "workspace_id", workspace_id)
+        if sub.get("active", True) and "budget_alert" in (sub.get("events") or [])
+    ]
+    if not webhook and not subscriptions:
         return result
 
     state = ",".join(sorted(a["type"] for a in result.get("alerts", []))) or "ok"
@@ -225,14 +340,23 @@ async def check_budget_and_notify(db: FirestoreDB, workspace_id: str) -> dict:
         "daily": result.get("daily", {}),
         "sent_at": datetime.now(timezone.utc).isoformat(),
     }
-    try:
-        async with httpx.AsyncClient(timeout=5) as client:
-            await client.post(webhook, json=payload)
-    except Exception:
-        pass  # Alert delivery is best-effort; never break the budget page.
+    all_delivered = True
+    for delivery in await outbound_webhooks.dispatch_event(db, workspace_id, "budget_alert", payload):
+        if delivery.get("status") != "delivered":
+            all_delivered = False
+    if webhook:
+        legacy = await outbound_webhooks.deliver_to_url(
+            db, workspace_id, webhook, "budget_alert", payload
+        )
+        if legacy.get("status") != "delivered":
+            all_delivered = False
 
-    budget[LAST_NOTIFIED_KEY] = state
-    settings["budget"] = budget
-    ws["settings"] = settings
-    db.set(WORKSPACES, workspace_id, ws)
+    # Only mark the state notified when every alert actually landed.
+    # A failed delivery stays failed in the log (and is retried with
+    # backoff), and the next check re-attempts the alert.
+    if all_delivered:
+        budget[LAST_NOTIFIED_KEY] = state
+        settings["budget"] = budget
+        ws["settings"] = settings
+        db.set(WORKSPACES, workspace_id, ws)
     return result
