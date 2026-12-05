@@ -59,4 +59,32 @@ describe('Sidebar brand link', () => {
       expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/)
     })
   })
+
+  it('switcher dropdown has New workspace and View all, and switching lands on the dashboard', async () => {
+    ;(api.get as any).mockResolvedValue({
+      data: [
+        { id: 'ws-1', name: 'Alpha' },
+        { id: 'ws-2', name: 'Beta' },
+      ],
+    })
+    const user = userEvent.setup()
+    renderSidebar()
+
+    await user.click(await screen.findByRole('button', { name: /select workspace/i }))
+    expect(await screen.findByText('New workspace')).toBeInTheDocument()
+    expect(screen.getByText('View all workspaces')).toBeInTheDocument()
+
+    await user.click(await screen.findByText('Beta'))
+    await waitFor(() => {
+      expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/)
+    })
+
+    // Gear appears once a workspace is selected and opens its
+    // management page.
+    const gear = await screen.findByRole('button', { name: /workspace settings/i })
+    await user.click(gear)
+    await waitFor(() => {
+      expect(screen.getByTestId('location')).toHaveTextContent('/workspaces/ws-2')
+    })
+  })
 })
