@@ -1,8 +1,11 @@
 """Workflow Engine service - DAG validation, execution lifecycle (Firestore-backed)."""
 
+import copy
+
 from app.core.db import FirestoreDB, now_iso, stamp
 from app.models.workflow import WorkflowStatus, WorkflowExecutionStatus
 from app.schemas.workflow import WorkflowCreate, WorkflowUpdate
+from app.services import agent_service, prompt_service
 
 WORKFLOWS = "workflows"
 WORKFLOW_EXECUTIONS = "workflow_executions"
@@ -383,9 +386,75 @@ async def create_execution(
         "duration_ms": None,
         "checkpoint_path": None,
         "snapshot": None,
+        "workflow_version": workflow.get("version") or 1,
+        "run_definition": await _build_run_definition(db, workflow),
     })
     db.add(WORKFLOW_EXECUTIONS, execution)
     return execution
+
+
+async def _resolve_agent_by_name(db: FirestoreDB, workspace_id: str, name: str) -> dict | None:
+    for row in db.query(agent_service.AGENTS, "workspace_id", str(workspace_id)):
+        if row.get("deleted_at"):
+            continue
+        if (row.get("name") or "").strip().lower() == name.strip().lower():
+            return row
+    return None
+
+
+async def _build_run_definition(db: FirestoreDB, workflow: dict) -> dict:
+    """Freeze what this run will use, at run start.
+
+    The DAG, the workflow version, and every agent node and prompt node
+    the run touches are copied onto the execution row before it runs.
+    A mid-run edit to the workflow, an agent, or a prompt then changes
+    the next run, never the one already going. The engine reads the
+    snapshot first and falls back to the live workflow only for rows
+    created before snapshots existed.
+    """
+    dag = copy.deepcopy(workflow.get("dag_definition") or {})
+    definition = {
+        "dag_definition": dag,
+        "workflow_version": workflow.get("version") or 1,
+        "workflow_name": workflow.get("name"),
+        "workspace_id": workflow.get("workspace_id"),
+        "agents": {},
+        "prompts": {},
+    }
+    workspace_id = str(workflow.get("workspace_id") or "")
+    for node in dag.get("nodes") or []:
+        node_id = node.get("id")
+        if not node_id:
+            continue
+        config = node.get("config") or {}
+        ntype = (node.get("type") or "").lower()
+        if ntype in ("agent", "agent_call"):
+            agent = None
+            if config.get("agent_id"):
+                agent = await agent_service.get_agent_by_id(db, str(config["agent_id"]))
+            if agent is None and node.get("name"):
+                agent = await _resolve_agent_by_name(db, workspace_id, str(node["name"]))
+            if agent is not None:
+                definition["agents"][node_id] = {
+                    key: agent.get(key)
+                    for key in (
+                        "id", "workspace_id", "name", "system_prompt",
+                        "model_provider", "model_name", "temperature",
+                        "max_tokens", "config", "tool_ids", "version",
+                        "status",
+                    )
+                }
+        elif ntype == "prompt" and config.get("prompt_id"):
+            prompt = await prompt_service.get_prompt_by_id(db, str(config["prompt_id"]))
+            if prompt is not None:
+                version = await prompt_service.get_current_version(db, prompt)
+                definition["prompts"][node_id] = {
+                    "prompt_id": str(prompt["id"]),
+                    "version": prompt.get("current_version"),
+                    "content": version.get("content") if version else None,
+                    "name": prompt.get("name"),
+                }
+    return definition
 
 
 async def get_execution(db: FirestoreDB, execution_id: str) -> dict | None:
