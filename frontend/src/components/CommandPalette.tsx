@@ -194,7 +194,7 @@ export default function CommandPalette() {
       icon: UsersIcon,
       group: 'Workspaces',
       keywords: `workspace ${ws.name}${demoWorkspace?.id === ws.id ? ' demo read-only' : ''}`,
-      action: () => { setSelectedWorkspace(ws.id, ws.name); navigate(`/workspaces/${ws.id}`); close() },
+      action: () => { setSelectedWorkspace(ws.id, ws.name, isGuest ? 'guest' : 'signed-in'); navigate(`/workspaces/${ws.id}`); close() },
     }))
 
     const quick: CmdItem[] = [

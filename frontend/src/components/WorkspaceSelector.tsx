@@ -25,9 +25,12 @@ export default function WorkspaceSelector() {
 
   // The public demo workspace is not a membership, so GET /workspaces
   // never lists it - merge it in here so signed-in users can switch to
-  // it from the top bar, read-only as designed.
+  // it from the top bar, read-only as designed. Copy first: the query
+  // data array is shared cache, and pushing into it would make the demo
+  // look like a membership to every reader (Layout's heal check uses
+  // membership to tell a stale selection apart from a real one).
   const { data: demoWorkspace } = useDemoWorkspace()
-  const list: { id: string; name: string; is_demo?: boolean }[] = Array.isArray(workspaces) ? workspaces : []
+  const list: { id: string; name: string; is_demo?: boolean }[] = [...(Array.isArray(workspaces) ? workspaces : [])]
   if (demoWorkspace?.id && !list.some((ws) => ws.id === demoWorkspace.id)) {
     list.push({ id: demoWorkspace.id, name: demoWorkspace.name, is_demo: true })
   }
@@ -49,7 +52,7 @@ export default function WorkspaceSelector() {
   // even from another page - never leave the old page behind with the
   // workspace silently changed underneath it.
   const handleSelect = (ws: { id: string; name: string }) => {
-    setSelectedWorkspace(ws.id, ws.name)
+    setSelectedWorkspace(ws.id, ws.name, isGuest ? 'guest' : 'signed-in')
     setOpen(false)
     navigate('/')
   }
