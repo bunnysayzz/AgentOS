@@ -82,6 +82,12 @@ export interface SetupStatus {
   session_timeout_hours?: number
   instance_name?: string
   instance_tagline?: string
+  /** Single sign-on is enabled in settings (button shows when also configured). */
+  sso_enabled?: boolean
+  /** Single sign-on is fully configured and can log someone in. */
+  sso_configured?: boolean
+  /** The instance requires two-factor auth at next sign-in. */
+  require_2fa?: boolean
 }
 
 /** Public: first-run setup state + public deployment flags. */

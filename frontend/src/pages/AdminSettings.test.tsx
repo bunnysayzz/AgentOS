@@ -33,6 +33,12 @@ const SETTINGS: Record<string, { value: string | number | boolean; source: strin
   instance_name: { value: 'AgentOS Studio', source: 'default', locked: false },
   instance_tagline: { value: '', source: 'default', locked: false },
   demo_reset_enabled: { value: true, source: 'default', locked: false },
+  sso_enabled: { value: false, source: 'default', locked: false },
+  sso_issuer_url: { value: '', source: 'default', locked: false },
+  sso_client_id: { value: '', source: 'default', locked: false },
+  sso_scopes: { value: 'openid email profile', source: 'default', locked: false },
+  sso_display_name: { value: 'SSO', source: 'default', locked: false },
+  require_2fa: { value: false, source: 'default', locked: false },
 }
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -63,15 +69,17 @@ describe('AdminSettings flagship page', () => {
     })
   })
 
-  it('renders all 19 settings with a Live badge each', async () => {
+  it('renders all 25 settings with a Live badge each', async () => {
     renderSettings()
     await waitFor(() => expect(screen.getByText('Minimum password length')).toBeVisible())
-    expect(screen.getByText('Showing 19 of 19 settings.')).toBeVisible()
-    expect(screen.getAllByText('Live')).toHaveLength(19)
-    expect(screen.getByText('Not available in this build')).toBeVisible()
+    expect(screen.getByText('Showing 25 of 25 settings.')).toBeVisible()
+    // 25 settings plus the SSO & 2FA section badge below them.
+    expect(screen.getAllByText('Live')).toHaveLength(26)
     expect(screen.getByRole('heading', { name: 'General' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Auth & access' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: /Danger Zone/ })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Single sign-on' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: /Single sign-on & two-factor auth/ })).toBeVisible()
+    expect(screen.getByText('Require two-factor auth')).toBeVisible()
   })
 
   it('search filters settings and hides empty sections', async () => {
@@ -81,7 +89,7 @@ describe('AdminSettings flagship page', () => {
     expect(screen.getByText('Minimum password length')).toBeVisible()
     expect(screen.queryByText('Demo mode')).toBeNull()
     expect(screen.queryByText('Default provider')).toBeNull()
-    expect(screen.getByText('Showing 1 of 19 settings for "password".')).toBeVisible()
+    expect(screen.getByText('Showing 1 of 25 settings for "password".')).toBeVisible()
   })
 
   it('section chips filter to one section, and a miss shows the empty state', async () => {
@@ -90,13 +98,13 @@ describe('AdminSettings flagship page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retention' }))
     expect(screen.getByText('Telemetry retention (days)')).toBeVisible()
     expect(screen.queryByText('Minimum password length')).toBeNull()
-    expect(screen.getByText('Showing 2 of 19 settings in Retention.')).toBeVisible()
+    expect(screen.getByText('Showing 2 of 25 settings in Retention.')).toBeVisible()
 
     fireEvent.click(screen.getByRole('button', { name: 'All' }))
     fireEvent.change(screen.getByLabelText('Search settings'), { target: { value: 'zzz-no-match' } })
     expect(screen.getByText('No settings match')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Clear search and filters' }))
-    expect(screen.getByText('Showing 19 of 19 settings.')).toBeVisible()
+    expect(screen.getByText('Showing 25 of 25 settings.')).toBeVisible()
   })
 
   it('toggles a bool setting and marks the form dirty', async () => {

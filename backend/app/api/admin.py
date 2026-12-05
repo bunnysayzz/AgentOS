@@ -50,11 +50,16 @@ def _audit(db, action: str, actor: str, detail: dict) -> None:
     try:
         from app.core.db import stamp
 
-        db.add(ADMIN_AUDIT, stamp({
-            "action": action,
-            "actor": actor,
-            "detail": detail,
-        }))
+        db.add(
+            ADMIN_AUDIT,
+            stamp(
+                {
+                    "action": action,
+                    "actor": actor,
+                    "detail": detail,
+                }
+            ),
+        )
     except Exception:
         pass
 
@@ -79,6 +84,12 @@ class SetupSettings(BaseModel):
     instance_name: str | None = None
     instance_tagline: str | None = None
     demo_reset_enabled: bool | None = None
+    sso_enabled: bool | None = None
+    sso_issuer_url: str | None = None
+    sso_client_id: str | None = None
+    sso_scopes: str | None = None
+    sso_display_name: str | None = None
+    require_2fa: bool | None = None
 
 
 class SetupRequest(BaseModel):
@@ -136,6 +147,12 @@ class DeploymentPatch(BaseModel):
     instance_name: str | None = None
     instance_tagline: str | None = None
     demo_reset_enabled: bool | None = None
+    sso_enabled: bool | None = None
+    sso_issuer_url: str | None = None
+    sso_client_id: str | None = None
+    sso_scopes: str | None = None
+    sso_display_name: str | None = None
+    require_2fa: bool | None = None
 
 
 def _public_flags(db) -> dict:
@@ -156,14 +173,36 @@ def _public_flags(db) -> dict:
         "session_timeout_hours": values["session_timeout_hours"],
         "instance_name": values["instance_name"],
         "instance_tagline": values["instance_tagline"],
+        "sso_enabled": values["sso_enabled"],
+        "sso_configured": _sso_configured(db, values),
+        "require_2fa": values["require_2fa"],
     }
+
+
+def _sso_configured(db, values: dict) -> bool:
+    """True when SSO could actually log someone in right now.
+
+    Same rule as the auth layer: enabled, with an issuer, a client id
+    and a client secret (env-only). The login page uses this flag.
+    """
+    from app.services import sso as sso_service
+
+    try:
+        return bool(sso_service.get_sso_config(db)["configured"])
+    except Exception:
+        return False
 
 
 @router.get("/setup/status")
 async def setup_status(db=Depends(get_db)):
     """Public: is first-run setup required, and what is the posture?"""
     if settings.is_local_mode:
-        return {**_public_flags(db), "setup_required": False, "setup_available": False, "setup_completed": True}
+        return {
+            **_public_flags(db),
+            "setup_required": False,
+            "setup_available": False,
+            "setup_completed": True,
+        }
     completed = deployment.is_setup_completed(db)
     required = settings.effective_auth_mode == "first-admin" and not completed
     return {
@@ -260,7 +299,8 @@ async def run_setup(
     # fatal: the operator chose those in env/file already).
     chosen = {k: v for k, v in body.settings.model_dump().items() if v is not None}
     locked = [
-        k for k in chosen
+        k
+        for k in chosen
         if deployment._env_value(k) is not None or k in deployment.load_config_file()
     ]
     for key in locked:
@@ -274,7 +314,12 @@ async def run_setup(
         stored["mode"] = mode
     db.set(deployment.DEPLOYMENT_SETTINGS, deployment.DEPLOYMENT_DOC_ID, stored)
     deployment.mark_setup_completed(db)
-    _audit(db, "setup.completed", admin_email, {"mode": mode or deployment.effective_mode(db)})
+    _audit(
+        db,
+        "setup.completed",
+        admin_email,
+        {"mode": mode or deployment.effective_mode(db)},
+    )
 
     claimed = False
     if claims is not None:
@@ -294,7 +339,9 @@ async def run_setup(
             # Firebase signup with the same email): the password must match,
             # then the account is promoted and claimed.
             try:
-                user = auth_service.authenticate_local_user(db, admin_email, body.admin_password)
+                user = auth_service.authenticate_local_user(
+                    db, admin_email, body.admin_password
+                )
             except auth_service.InvalidCredentialsError:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
@@ -339,7 +386,12 @@ async def get_settings(
         audit_rows = db.query(ADMIN_AUDIT)
         audit_rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
         audit = [
-            {"action": r.get("action"), "actor": r.get("actor"), "at": r.get("created_at"), "detail": r.get("detail") or {}}
+            {
+                "action": r.get("action"),
+                "actor": r.get("actor"),
+                "at": r.get("created_at"),
+                "detail": r.get("detail") or {},
+            }
             for r in audit_rows[:20]
         ]
     except Exception:
@@ -347,7 +399,9 @@ async def get_settings(
     stored_mode = deployment.get_stored_mode(db)
     return {
         "mode": deployment.effective_mode(db),
-        "mode_source": "env" if (settings.AGENTOS_MODE or settings.LOCAL_MODE) else ("saved" if stored_mode else "default"),
+        "mode_source": "env"
+        if (settings.AGENTOS_MODE or settings.LOCAL_MODE)
+        else ("saved" if stored_mode else "default"),
         "mode_change_note": (
             "Changing mode after setup is a confirmed one-way migration and does not "
             "migrate data: switching storage never moves stored data. Demo mode is "
@@ -380,8 +434,47 @@ async def patch_settings(
         stored = deployment.save_stored_settings(db, updates)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    _audit(db, "settings.updated", str(current_user.get("email") or current_user.get("id")), {"keys": sorted(updates)})
+    _audit(
+        db,
+        "settings.updated",
+        str(current_user.get("email") or current_user.get("id")),
+        {"keys": sorted(updates)},
+    )
     return {"settings": stored, "message": "Deployment settings saved."}
+
+
+@router.post("/users/{user_id}/2fa/reset")
+async def reset_user_twofa(
+    user_id: str,
+    db=Depends(get_db),
+    current_user: dict = Depends(require_superuser),
+):
+    """Superuser: clear 2FA for a user who lost their authenticator.
+
+    The recovery path that does not lock anyone out: backup codes
+    first, this reset second. The user signs in with just their
+    password afterwards and can re-enroll. An admin cannot reset
+    their own 2FA this way (they would lock themselves out of the
+    admin account with no second admin to fix it): use backup codes.
+    """
+    from app.services import two_factor
+
+    if str(user_id) == str(current_user.get("id")):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Use your own backup codes to recover your account. An admin cannot reset their own two-factor authentication.",
+        )
+    try:
+        two_factor.reset_for_user(db, user_id)
+    except two_factor.TwoFactorError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    _audit(
+        db,
+        "2fa.reset",
+        str(current_user.get("email") or current_user.get("id")),
+        {"user_id": str(user_id)},
+    )
+    return {"message": "Two-factor authentication has been cleared for this user."}
 
 
 # ─── Object storage (any S3-compatible bucket) ────────────────────────
@@ -433,7 +526,12 @@ async def patch_storage_settings(
         saved = object_storage.save_storage_settings(db, updates)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    _audit(db, "settings.storage_updated", str(current_user.get("email") or current_user.get("id")), {"keys": sorted(updates)})
+    _audit(
+        db,
+        "settings.storage_updated",
+        str(current_user.get("email") or current_user.get("id")),
+        {"keys": sorted(updates)},
+    )
     return {"settings": saved, "message": "Storage settings saved."}
 
 
@@ -445,7 +543,12 @@ async def test_storage_settings(
     """Superuser: check the configured object backend end to end (write a
     probe object, read it back, delete it). No data is changed."""
     result = object_storage.test_storage_connection(db)
-    _audit(db, "settings.storage_tested", str(current_user.get("email") or current_user.get("id")), {"ok": result["ok"], "backend": result["backend"]})
+    _audit(
+        db,
+        "settings.storage_tested",
+        str(current_user.get("email") or current_user.get("id")),
+        {"ok": result["ok"], "backend": result["backend"]},
+    )
     return result
 
 
@@ -467,6 +570,8 @@ async def export_settings(
         "storage_backend": settings.effective_storage_backend,
         "persistent_config": settings.AGENTOS_ENABLE_PERSISTENT_CONFIG,
         "setup_completed": deployment.is_setup_completed(db),
-        "settings": {k: {"value": v["value"], "source": v["source"]} for k, v in resolved.items()},
+        "settings": {
+            k: {"value": v["value"], "source": v["source"]} for k, v in resolved.items()
+        },
         "secrets": "redacted (deployment settings never hold secrets; keys live in env only)",
     }

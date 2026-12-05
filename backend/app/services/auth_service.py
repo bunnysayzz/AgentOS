@@ -84,9 +84,14 @@ def normalize_user(user: dict) -> dict:
     user["is_active"] = _as_bool(user.get("is_active"), True)
     user["is_superuser"] = _as_bool(user.get("is_superuser"), False)
     user["is_verified"] = _as_bool(user.get("is_verified"), False)
-    # A password hash must never leave the server: strip it from every
-    # user dict handed to an API schema, including local-auth users.
+    # Secrets must never leave the server: strip the password hash and
+    # the TOTP secret / backup-code hashes from every user dict handed
+    # to an API schema, including local-auth users.
     user.pop("password_hash", None)
+    user.pop("totp_secret", None)
+    user.pop("totp_pending_secret", None)
+    user.pop("totp_backup_codes", None)
+    user.setdefault("totp_enabled", False)
     user["full_name"] = _clean_str(user.get("full_name"))
     user["avatar_url"] = _clean_str(user.get("avatar_url"))
     user["username"] = (
@@ -162,11 +167,64 @@ def get_or_create_user_from_firebase(db: AnyDB, fb: dict) -> dict:
     superuser on first sign-in - Firebase owns the account, so the setup
     can only nominate, and the promotion lands when that email signs in.
     """
-    from app.core import deployment
-
     email = fb.get("email") or f"{fb.get('uid', 'user')}@agentos.studio"
     full_name = fb.get("name") or fb.get("email", "").split("@")[0]
-    avatar_url = fb.get("picture")
+    return _get_or_create_external_user(
+        db,
+        email=email,
+        full_name=full_name,
+        avatar_url=fb.get("picture"),
+        is_verified=bool(fb.get("email_verified")),
+        provider_field="firebase_uid",
+        provider_value=fb.get("uid"),
+    )
+
+
+def get_or_create_user_from_sso(db: AnyDB, sso: dict) -> dict:
+    """Find a user by SSO email (or create them) and refresh login info.
+
+    ``sso`` is the verified OIDC claim set: ``email``, ``name``,
+    ``picture``, ``email_verified``, ``sub`` (the IdP subject) and
+    ``issuer``. The OIDC subject and issuer are stored on the user doc,
+    so a later login with the same IdP links the same account, and an
+    existing local/Firebase account with the same email is reused, not
+    duplicated. Same registration rule as Firebase: registration must
+    be open, or the email is the nominated admin.
+    """
+    email = sso.get("email") or ""
+    full_name = sso.get("name") or email.split("@")[0]
+    return _get_or_create_external_user(
+        db,
+        email=email,
+        full_name=full_name,
+        avatar_url=sso.get("picture"),
+        is_verified=bool(sso.get("email_verified", True)),
+        provider_field="oidc_sub",
+        provider_value=sso.get("sub"),
+        extra_fields={"oidc_issuer": sso.get("issuer")},
+    )
+
+
+def _get_or_create_external_user(
+    db: AnyDB,
+    *,
+    email: str,
+    full_name: str,
+    avatar_url: str | None,
+    is_verified: bool,
+    provider_field: str,
+    provider_value: Any,
+    extra_fields: dict | None = None,
+) -> dict:
+    """Shared Firebase/SSO login: find by email or create, refresh profile.
+
+    First-admin promotion: besides ``FIRST_SUPERUSER_EMAIL``, the email
+    nominated as admin by first-run setup (/setup) is promoted to
+    superuser on first sign-in - the external provider owns the
+    account, so the setup can only nominate, and the promotion lands
+    when that email signs in.
+    """
+    from app.core import deployment
 
     admin_email = deployment.get_admin_email(db)
     is_superuser = bool(
@@ -187,11 +245,13 @@ def get_or_create_user_from_firebase(db: AnyDB, fb: dict) -> dict:
             updates["full_name"] = full_name
         # Reflect the token's real verification state: Google accounts are
         # always verified; email signups aren't until they click the link.
-        updates["is_verified"] = bool(fb.get("email_verified"))
+        updates["is_verified"] = bool(is_verified)
         # FIRST_SUPERUSER_EMAIL promotion is idempotent - re-apply on every
         # login so legacy accounts created before this rule get promoted.
         updates["is_superuser"] = is_superuser or bool(user.get("is_superuser"))
-        updates["firebase_uid"] = fb.get("uid")
+        updates[provider_field] = provider_value
+        if extra_fields:
+            updates.update(extra_fields)
         user.update(updates)
         _preserve_password_hash(db, user)
         db.set(USERS, user["id"], user)
@@ -203,26 +263,31 @@ def get_or_create_user_from_firebase(db: AnyDB, fb: dict) -> dict:
     # never locks out an existing user. The email nominated as admin by
     # first-run setup is always allowed in: closing registration must
     # never lock out the admin themselves.
-    admin_email = deployment.get_admin_email(db)
-    if not deployment.is_registration_open(db) and email.lower() != (admin_email or "").lower():
+    if (
+        not deployment.is_registration_open(db)
+        and email.lower() != (admin_email or "").lower()
+    ):
         raise RegistrationClosedError(
             "Registration is closed on this deployment. Ask the operator for an invite."
         )
 
-    username = _unique_username(db, (fb.get("email") or "").split("@")[0] or "user")
-    user = AttrDict({
-        "id": _new_user_id(db),
-        "email": email,
-        "username": username,
-        "full_name": _clean_str(full_name),
-        "avatar_url": _clean_str(avatar_url),
-        "is_active": True,
-        "is_superuser": is_superuser,
-        "is_verified": bool(fb.get("email_verified")),
-        "last_login_at": now_iso(),
-        "failed_login_attempts": 0,
-        "firebase_uid": fb.get("uid"),
-    })
+    username = _unique_username(db, (email or "").split("@")[0] or "user")
+    user = AttrDict(
+        {
+            "id": _new_user_id(db),
+            "email": email,
+            "username": username,
+            "full_name": _clean_str(full_name),
+            "avatar_url": _clean_str(avatar_url),
+            "is_active": True,
+            "is_superuser": is_superuser,
+            "is_verified": bool(is_verified),
+            "last_login_at": now_iso(),
+            "failed_login_attempts": 0,
+            provider_field: provider_value,
+            **(extra_fields or {}),
+        }
+    )
     db.add(USERS, user)
     return normalize_user(user)
 
@@ -248,7 +313,9 @@ def validate_local_password(db: AnyDB, password: str) -> None:
         )
 
 
-def create_local_user(db: AnyDB, email: str, password: str, full_name: str | None = None) -> dict:
+def create_local_user(
+    db: AnyDB, email: str, password: str, full_name: str | None = None
+) -> dict:
     """Create a user with a local (bcrypt) password - Firebase-less auth.
 
     The first account on an empty install becomes superuser (the
@@ -271,31 +338,39 @@ def create_local_user(db: AnyDB, email: str, password: str, full_name: str | Non
     is_first_user = db.count(USERS) == 0
     admin_email = deployment.get_admin_email(db)
     if not is_first_user:
-        if not deployment.is_registration_open(db) and email != (admin_email or "").lower():
+        if (
+            not deployment.is_registration_open(db)
+            and email != (admin_email or "").lower()
+        ):
             raise RegistrationClosedError(
                 "Registration is closed on this deployment. Ask the operator for an invite."
             )
 
     is_superuser = bool(
         is_first_user
-        or (settings.FIRST_SUPERUSER_EMAIL and email == settings.FIRST_SUPERUSER_EMAIL.lower())
+        or (
+            settings.FIRST_SUPERUSER_EMAIL
+            and email == settings.FIRST_SUPERUSER_EMAIL.lower()
+        )
         or (admin_email and email == admin_email.lower())
     )
     username = _unique_username(db, email.split("@")[0] or "user")
-    user = AttrDict({
-        "id": _new_user_id(db),
-        "email": email,
-        "username": username,
-        "full_name": _clean_str(full_name) or email.split("@")[0],
-        "avatar_url": None,
-        "is_active": True,
-        "is_superuser": is_superuser,
-        "is_verified": True,
-        "last_login_at": now_iso(),
-        "failed_login_attempts": 0,
-        "firebase_uid": None,
-        "password_hash": hash_password(password),
-    })
+    user = AttrDict(
+        {
+            "id": _new_user_id(db),
+            "email": email,
+            "username": username,
+            "full_name": _clean_str(full_name) or email.split("@")[0],
+            "avatar_url": None,
+            "is_active": True,
+            "is_superuser": is_superuser,
+            "is_verified": True,
+            "last_login_at": now_iso(),
+            "failed_login_attempts": 0,
+            "firebase_uid": None,
+            "password_hash": hash_password(password),
+        }
+    )
     db.add(USERS, user)
     if is_first_user:
         # Bootstrap complete: a Firebase-less install now has its admin,
@@ -328,15 +403,23 @@ def authenticate_local_user(db: AnyDB, email: str, password: str) -> dict:
 
 
 def _preserve_password_hash(db: AnyDB, user: dict) -> None:
-    """Re-attach the stored bcrypt hash before a normalized user is saved.
+    """Re-attach stored secrets before a normalized user is saved.
 
-    normalize_user strips password_hash so it never leaves the server;
-    any code path that reads a user and writes it back must restore the
-    hash first, or the account loses its password.
+    normalize_user strips password_hash, the TOTP secret and the
+    backup-code hashes so they never leave the server; any code path
+    that reads a user and writes it back must restore them first, or
+    the account loses its password / second factor.
     """
     raw = db.get(USERS, user["id"])
-    if raw and raw.get("password_hash"):
-        user["password_hash"] = raw["password_hash"]
+    if raw:
+        if raw.get("password_hash"):
+            user["password_hash"] = raw["password_hash"]
+        if raw.get("totp_secret"):
+            user["totp_secret"] = raw["totp_secret"]
+        if raw.get("totp_pending_secret"):
+            user["totp_pending_secret"] = raw["totp_pending_secret"]
+        if raw.get("totp_backup_codes") is not None:
+            user["totp_backup_codes"] = raw["totp_backup_codes"]
 
 
 def _new_user_id(db: AnyDB) -> str:

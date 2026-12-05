@@ -36,9 +36,29 @@ class Settings(BaseSettings):
     # "first-admin" (first user via setup becomes admin, registration
     # closes after setup unless AGENTOS_REGISTRATION_OPEN=1) or "shared"
     # (Firebase multi-user, FIRST_SUPERUSER_EMAIL names the admin).
-    # SSO is not implemented yet: setting "sso" fails fast at startup
-    # rather than silently behaving like something else.
+    # SSO is an additional login method, not an auth mode: a generic
+    # OpenID Connect provider (Keycloak, Authentik, Okta, Google, any
+    # OIDC IdP) configured below. When enabled and configured, the login
+    # page offers "Sign in with SSO" next to Firebase/local sign-in, and
+    # first SSO login creates (or links) the account by email. Setting
+    # AGENTOS_AUTH_MODE="sso" is still invalid: SSO adds a login path,
+    # it does not replace the auth mode.
     AGENTOS_AUTH_MODE: str = ""
+
+    # Generic OIDC SSO (env wins, else the Admin UI / config file /
+    # mode default for the non-secret fields - see deployment.py).
+    # The client secret is env-only: it is never stored in the DB and
+    # never returned by any API, like DATABASE_URL and the S3 secret.
+    AGENTOS_SSO_ENABLED: bool | None = None
+    AGENTOS_SSO_ISSUER_URL: str = ""
+    AGENTOS_SSO_CLIENT_ID: str = ""
+    AGENTOS_SSO_CLIENT_SECRET: str = ""
+    AGENTOS_SSO_SCOPES: str = ""
+    AGENTOS_SSO_DISPLAY_NAME: str = ""
+
+    # Require two-factor auth for every account at next sign-in.
+    # Env wins, else the Admin UI / config file / mode default.
+    AGENTOS_REQUIRE_2FA: bool | None = None
 
     # Bind host. "" means auto: 127.0.0.1 in local mode, 0.0.0.0
     # otherwise. Local mode refuses 0.0.0.0 without auth unless
@@ -341,13 +361,19 @@ class Settings(BaseSettings):
 
     @property
     def effective_auth_mode(self) -> str:
-        """'local' | 'first-admin' | 'shared' (SSO fails fast, not faked)."""
+        """'local' | 'first-admin' | 'shared'.
+
+        SSO is not an auth mode: it is an extra login path on top of the
+        mode, configured with AGENTOS_SSO_* (see app/services/sso.py).
+        """
         override = (self.AGENTOS_AUTH_MODE or "").strip().lower()
         if override:
             if override not in ("local", "first-admin", "shared"):
                 raise ValueError(
                     f"Invalid AGENTOS_AUTH_MODE {override!r}: use 'local', "
-                    "'first-admin' or 'shared'. SSO is not implemented yet."
+                    "'first-admin' or 'shared'. SSO is configured with "
+                    "AGENTOS_SSO_ENABLED / AGENTOS_SSO_ISSUER_URL, not as "
+                    "an auth mode."
                 )
             return override
         if self.is_local_mode:
@@ -399,7 +425,9 @@ class Settings(BaseSettings):
         Firebase sign-in. Shared mode with Firebase configured stays
         Firebase-only, so there is never a second login system by accident.
         """
-        return (not self.firebase_configured) or self.effective_auth_mode == "first-admin"
+        return (
+            not self.firebase_configured
+        ) or self.effective_auth_mode == "first-admin"
 
     @property
     def effective_storage_backend(self) -> str:
@@ -416,7 +444,11 @@ class Settings(BaseSettings):
             try:
                 from app.core import deployment
 
-                explicit = str(deployment.load_config_file().get("storage_backend") or "").strip().lower()
+                explicit = (
+                    str(deployment.load_config_file().get("storage_backend") or "")
+                    .strip()
+                    .lower()
+                )
             except Exception:
                 explicit = ""
         if explicit:
