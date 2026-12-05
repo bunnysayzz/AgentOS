@@ -246,6 +246,44 @@ class TestWebhookAlerts:
         assert len(calls) == 2
 
 
+class TestDemoBudgetHardLimit:
+    """The seeded demo workspace is hard-capped, not just alerted.
+
+    The public demo runs on the instance provider key, so a soft demo
+    budget would let guests spend past the cap. A fresh seed must store
+    hard_limit True, and a chat past the cap must be refused.
+    """
+
+    async def test_seeded_demo_budget_is_hard_limited(
+        self, client, auth_headers, firestore_client
+    ):
+        seed = await client.post("/api/v1/demo/seed", headers=auth_headers)
+        assert seed.status_code == 201, seed.text
+        ws_id = seed.json()["id"]
+
+        resp = await client.get(
+            f"/api/v1/workspaces/{ws_id}/budget", headers=auth_headers
+        )
+        assert resp.status_code == 200
+        budget = resp.json()["budget"]
+        assert budget["monthly_limit_usd"] == 25.0
+        assert budget["daily_limit_usd"] == 5.0
+        assert budget["hard_limit"] is True
+
+        # Spend past both caps, then a chat must be refused, not served.
+        db = FirestoreDB(client=firestore_client)
+        _record_call(db, ws_id, cost=30.0)
+
+        chat = await client.post(
+            "/api/v1/mcp/chat/completions",
+            params={"workspace_id": ws_id},
+            json={"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}]},
+            headers=auth_headers,
+        )
+        assert chat.status_code == 402
+        assert "budget" in chat.json()["detail"].lower()
+
+
 class TestDefaultBudgetCap:
     """New workspaces start capped; pre-cap workspaces keep working."""
 
