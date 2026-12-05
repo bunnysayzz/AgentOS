@@ -1,5 +1,7 @@
 """Tests for budget tracking (LLM-call ledger) and hard-limit enforcement."""
 
+import json
+
 from httpx import AsyncClient
 
 from app.core.db import FirestoreDB, stamp
@@ -171,8 +173,12 @@ class TestWebhookAlerts:
             async def __aexit__(self, *a):
                 return False
 
-            async def post(self, url, json=None):
-                calls.append((url, json))
+            async def post(self, url, json=None, content=None, headers=None):
+                # Alert delivery posts a signed JSON body; parse it back
+                # so the assertions below read the payload either way.
+                import json as _json  # the json= parameter shadows the module
+                body = json if json is not None else _json.loads(content or b"null")
+                calls.append((url, body))
 
         monkeypatch.setattr("httpx.AsyncClient", FakeClient)
 
@@ -213,8 +219,12 @@ class TestWebhookAlerts:
             async def __aexit__(self, *a):
                 return False
 
-            async def post(self, url, json=None):
-                calls.append((url, json))
+            async def post(self, url, json=None, content=None, headers=None):
+                # Alert delivery posts a signed JSON body; parse it back
+                # so the assertions below read the payload either way.
+                import json as _json  # the json= parameter shadows the module
+                body = json if json is not None else _json.loads(content or b"null")
+                calls.append((url, body))
 
         monkeypatch.setattr("httpx.AsyncClient", FakeClient)
 

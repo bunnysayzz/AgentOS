@@ -223,15 +223,20 @@ async def create_run(
 
     if body.mode == "stream":
         async def _event_source():
+            last_terminal = None
             async for event in agent_runtime.run_agent_stream(
                 db, agent, body.input,
                 session_id=body.session_id, user_id=user_id,
                 budget_overrides=_budget_overrides(body),
                 trigger_source=body.trigger_source,
             ):
+                if event.get("type") in ("run_completed", "run_failed"):
+                    last_terminal = event
                 name = _SSE_EVENT_NAMES.get(event.get("type") or "", "RunFailed")
                 payload = json.dumps(event, default=str)
                 yield f"event: {name}\ndata: {payload}\n\n"
+            if last_terminal is not None:
+                await _notify_run_finished(db, agent, last_terminal)
 
         return StreamingResponse(_event_source(), media_type="text/event-stream")
 
