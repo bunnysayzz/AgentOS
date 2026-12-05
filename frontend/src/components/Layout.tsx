@@ -117,7 +117,7 @@ export default function Layout() {
       gallery: 'Gallery', workflows: 'Workflows', tools: 'Tools',
       prompts: 'Prompts', secrets: 'Secrets', artifacts: 'Artifacts',
       memory: 'Memory', telemetry: 'Telemetry', graphs: 'Execution Graphs',
-      mcp: 'MCP Gateway', providers: 'Providers', 'api-keys': 'API Keys',
+      mcp: 'MCP', providers: 'Providers', 'api-keys': 'API Keys',
       budget: 'Budget', 'webhook-debugger': 'Webhook Debugger',
       evaluations: 'Evaluations', 'ab-testing': 'A/B Testing', iac: 'Infrastructure',
       profile: 'Profile', login: 'Sign in', register: 'Create account',

@@ -126,7 +126,7 @@ async def load_agent_tools(db: FirestoreDB, agent: dict) -> list[dict]:
             raise ToolUnavailableError(
                 f"tool from MCP server {names} is unavailable: the server "
                 "is down or never listed tools. Fix the connection on the "
-                "MCP Gateway page, or remove the tool from the agent."
+                "MCP page, or remove the tool from the agent."
             )
         for server in unavailable:
             logger.warning(
