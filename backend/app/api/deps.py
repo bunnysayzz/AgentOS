@@ -157,6 +157,12 @@ def _get_user_from_local_token(token: str, db: AnyDB) -> dict | None:
     SECRET_KEY. A Firebase ID token fails this decode (wrong key) and
     falls through to Firebase verification in the caller. Never raises:
     an invalid local token just means "try Firebase next".
+
+    Tokens issued since sessions landed also carry a ``sid`` claim.
+    The session row behind it must still be live: a revoked session
+    (logout), or one past session_timeout_hours, does not authenticate
+    even though the JWT itself has not expired yet. Tokens without a
+    ``sid`` predate sessions and keep the old behaviour.
     """
     if not settings.local_auth_enabled:
         return None
@@ -166,6 +172,12 @@ def _get_user_from_local_token(token: str, db: AnyDB) -> dict | None:
         return None
     if not payload or payload.get("type") != "access":
         return None
+    session_id = payload.get("sid")
+    if session_id:
+        from app.services import session_service
+
+        if not session_service.session_is_usable(db, str(session_id)):
+            return None
     user = auth_service.get_user_by_id(db, str(payload.get("sub") or ""))
     if user is None or not user.get("is_active"):
         return None

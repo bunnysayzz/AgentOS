@@ -77,6 +77,7 @@ class SetupSettings(BaseModel):
     guest_chat_per_hour: int | None = None
     password_min_length: int | None = None
     session_timeout_hours: int | None = None
+    max_sessions_per_user: int | None = None
     allow_user_provider_keys: bool | None = None
     artifact_max_size_mb: int | None = None
     telemetry_retention_days: int | None = None
@@ -140,6 +141,7 @@ class DeploymentPatch(BaseModel):
     guest_chat_per_hour: int | None = None
     password_min_length: int | None = None
     session_timeout_hours: int | None = None
+    max_sessions_per_user: int | None = None
     allow_user_provider_keys: bool | None = None
     artifact_max_size_mb: int | None = None
     telemetry_retention_days: int | None = None
@@ -171,6 +173,7 @@ def _public_flags(db) -> dict:
         "default_model": values["default_model"],
         "password_min_length": values["password_min_length"],
         "session_timeout_hours": values["session_timeout_hours"],
+        "max_sessions_per_user": values["max_sessions_per_user"],
         "instance_name": values["instance_name"],
         "instance_tagline": values["instance_tagline"],
         "sso_enabled": values["sso_enabled"],

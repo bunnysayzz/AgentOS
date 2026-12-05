@@ -48,6 +48,7 @@ const SETTINGS: Record<string, { value: string | number | boolean; source: strin
   guest_chat_per_hour: { value: 20, source: 'default', locked: false },
   password_min_length: { value: 8, source: 'default', locked: false },
   session_timeout_hours: { value: 24, source: 'default', locked: false },
+  max_sessions_per_user: { value: 5, source: 'default', locked: false },
   allow_user_provider_keys: { value: false, source: 'default', locked: false },
   artifact_max_size_mb: { value: 10, source: 'default', locked: false },
   telemetry_retention_days: { value: 90, source: 'default', locked: false },
@@ -160,13 +161,13 @@ describe('Settings - one surface, tabbed', () => {
     expect(screen.queryByRole('tab', { name: 'Admin' })).not.toBeInTheDocument()
   })
 
-  it('shows the Admin tab for superusers with all 25 settings', async () => {
+  it('shows the Admin tab for superusers with all 26 settings', async () => {
     useAuthStore.setState({
       user: { id: 'u1', email: 'a@b.com', username: 'ab', fullName: 'Ada B', avatarUrl: undefined, isSuperuser: true },
     })
     renderSettings('/settings?tab=admin')
     expect(await screen.findByRole('heading', { level: 2, name: 'Admin Settings' })).toBeInTheDocument()
-    expect(screen.getByText('Showing 25 of 25 settings.')).toBeInTheDocument()
+    expect(screen.getByText('Showing 26 of 26 settings.')).toBeInTheDocument()
   })
 
   it('falls back to Profile for an unknown tab', async () => {
