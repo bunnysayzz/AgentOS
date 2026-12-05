@@ -29,18 +29,27 @@ from app.models.agent import ExecutionStatus
 from app.models.execution_graph import NodeStatus, NodeType
 from app.models.telemetry import EventSeverity
 from app.models.workflow import WorkflowExecutionStatus
-from app.schemas.mcp import ChatCompletionRequest, ChatMessage
+from app.schemas.mcp import ChatMessage
 from app.schemas.telemetry import TelemetryEventCreate
 from app.services import (
+    agent_runtime,
     agent_service,
+    builtin_tools,
     custom_mcp_service,
     execution_graph_service,
-    mcp_service,
-    secret_service,
+    mcp_service,  # kept: tests patch ee.mcp_service for the gateway
+    run_store,
     telemetry_service,
     tool_service,
     workflow_service,
 )
+
+# Tool resolution lives in agent_runtime now (single copy). These names
+# stay available here so existing imports keep working.
+_load_agent_tools = agent_runtime.load_agent_tools
+_resolve_tool_secret_refs = agent_runtime.resolve_tool_secret_refs
+_find_tool_by_name = agent_runtime.find_tool_by_name
+_tool_to_openai_schema = agent_runtime.tool_to_openai_schema
 
 logger = logging.getLogger(__name__)
 
@@ -119,112 +128,7 @@ def _user_text_from_input(input_data: dict | None) -> str:
     return "Run the agent."
 
 
-def _is_all_providers_error(content: str) -> bool:
-    """Detect the MCP gateway's 'all providers unavailable' sentinel."""
-    return bool(content) and content.startswith("⚠️ All providers unavailable")
-
-
-# ─── Autonomous tool use (function calling) ───────────
-
-
-async def _load_agent_tools(db: FirestoreDB, agent: dict) -> list[dict]:
-    """Resolve an agent's configured tools (active, not deleted).
-
-    Enabled custom MCP servers in the workspace add their tools too:
-    a server an admin enabled is available to every agent in that
-    workspace, with schemas from the stored tools/list result.
-    """
-    tools: list[dict] = []
-    for tool_id in agent.get("tool_ids") or []:
-        tool = await tool_service.get_tool_by_id(db, tool_id)
-        if tool and tool.get("is_active") and not tool.get("deleted_at"):
-            tools.append(tool)
-    try:
-        tools.extend(
-            await custom_mcp_service.list_enabled_mcp_tools(db, agent.get("workspace_id"))
-        )
-    except custom_mcp_service.CustomMCPError:
-        # Fail loud, never silently run with zero tools: an enabled MCP
-        # server that never listed tools is down or misconfigured, and
-        # the run must say so instead of answering without the tools.
-        raise
-    except Exception as exc:  # noqa: BLE001 - MCP servers must not break agents
-        logger.warning("custom MCP tools unavailable for agent %s: %s", agent.get("id"), exc)
-    return tools
-
-
-async def _resolve_tool_secret_refs(db: FirestoreDB, tool: dict) -> dict:
-    """Return a copy of a tool with {{secrets.NAME}} refs resolved.
-
-    The stored tool keeps the placeholders, so the plaintext never leaves
-    the backend in a stored or exported form; resolution happens here, at
-    execution time only. A missing secret fails the call, not the run.
-    """
-    import copy
-
-    workspace_id = tool.get("workspace_id")
-    resolved = copy.deepcopy(tool)
-    source = resolved.get("source")
-    if isinstance(source, str) and "{{secrets." in source:
-        resolved["source"] = await secret_service.resolve_secret_refs(db, workspace_id, source)
-    parameters = resolved.get("parameters") or {}
-    url_template = parameters.get("url_template")
-    if isinstance(url_template, str) and "{{secrets." in url_template:
-        parameters["url_template"] = await secret_service.resolve_secret_refs(
-            db, workspace_id, url_template
-        )
-    auth_config = resolved.get("auth_config") or {}
-    if auth_config:
-        resolved["auth_config"] = await secret_service.resolve_secret_refs_in_dict(
-            db, workspace_id, auth_config
-        )
-    return resolved
-
-
-def _find_tool_by_name(tools: list[dict], name: str) -> dict | None:
-    """Match a tool by slug, name, or id."""
-    return next(
-        (
-            t for t in tools
-            if (t.get("slug") or "") == name or (t.get("name") or "") == name or (t.get("id") or "") == name
-        ),
-        None,
-    )
-
-
-def _tool_to_openai_schema(tool: dict) -> dict:
-    """Convert a registered tool into an OpenAI function-calling schema.
-
-    Uses the tool's ``schema_definition.parameters`` when present; otherwise
-    derives the real arguments from the ``{placeholder}`` fields in the URL
-    template (never the implementation fields like ``method``/``url_template``).
-    """
-    import re
-
-    schema = tool.get("schema_definition") or {}
-    parameters = schema.get("parameters") or {}
-    if not isinstance(parameters, dict) or parameters.get("type") != "object":
-        properties: dict = {}
-        url_template = str((tool.get("parameters") or {}).get("url_template") or "")
-        for placeholder in re.findall(r"\{(\w+)\}", url_template):
-            properties.setdefault(
-                placeholder,
-                {"type": "string", "description": f"Parameter '{placeholder}'"},
-            )
-        if not properties:
-            properties = {
-                "input": {"type": "string", "description": "Input for the tool"}
-            }
-        parameters = {"type": "object", "properties": properties}
-
-    return {
-        "type": "function",
-        "function": {
-            "name": tool.get("slug") or tool["id"],
-            "description": (tool.get("description") or f"Call the '{tool.get('name')}' tool")[:1024],
-            "parameters": parameters,
-        },
-    }
+# ─── Agent execution (driven by the shared runtime) ────────────
 
 
 async def _run_agent_with_tools(
@@ -236,70 +140,63 @@ async def _run_agent_with_tools(
     tools: list[dict],
     preferred,
 ) -> tuple[str, str, str, int, int, float, list[dict]]:
-    """Run the LLM in a function-calling loop until it answers or runs out of
-    iterations. Returns (content, provider, model, prompt, completion, cost, steps)."""
-    max_iter = int((agent.get("config") or {}).get("max_tool_iterations") or 5)
-    total_prompt = 0
-    total_completion = 0
-    total_cost = 0.0
-    tool_steps: list[dict] = []
-    final_content = ""
-    provider_used = ""
-    model_used = ""
+    """Back-compat wrapper around the runtime loop.
 
-    for _ in range(max_iter):
-        raw = await mcp_service.route_chat_completion_raw(
-            db,
-            ChatCompletionRequest(
-                model=agent.get("model_name") or "gpt-4o",
-                messages=messages,
-                temperature=agent.get("temperature"),
-                max_tokens=agent.get("max_tokens"),
-            ),
-            workspace_id=agent.get("workspace_id"),
-            agent_id=agent["id"],
-            execution_id=execution_id,
-            preferred_provider=preferred,
-            tools=tool_schemas,
-        )
-        provider_used = raw.get("provider") or provider_used
-        model_used = raw.get("model") or model_used
-        total_prompt += raw["usage"].get("prompt_tokens", 0)
-        total_completion += raw["usage"].get("completion_tokens", 0)
-        total_cost += raw.get("cost_usd") or 0
+    Kept so older callers keep the old tuple shape; new code calls
+    ``agent_runtime.run_agent`` directly. Returns (content, provider,
+    model, prompt_tokens, completion_tokens, cost, tool_steps).
+    """
+    user_text = next(
+        (m.content for m in messages if m.role == "user"), "Run the agent."
+    )
+    result = await agent_runtime.run_agent(
+        db, agent, user_text,
+        session_id=None, execution_id=execution_id,
+    )
+    usage = result.get("usage") or {}
+    if result.get("status") != "completed":
+        raise RuntimeError(result.get("error") or "agent run failed")
+    return (
+        result.get("output") or "",
+        result.get("provider") or "",
+        result.get("model") or "",
+        usage.get("prompt_tokens") or 0,
+        usage.get("completion_tokens") or 0,
+        usage.get("cost_usd") or 0.0,
+        result.get("tool_calls") or [],
+    )
 
-        message = raw.get("message") or {}
-        tool_calls = message.get("tool_calls") or []
-        if not tool_calls:
-            final_content = message.get("content") or ""
-            break
 
-        messages.append(ChatMessage(role="assistant", content=message.get("content") or "", tool_calls=tool_calls))
-        for tc in tool_calls:
-            fn = tc.get("function") or {}
-            fn_name = fn.get("name") or ""
-            tool = _find_tool_by_name(tools, fn_name)
-            try:
-                args = json.loads(fn.get("arguments") or "{}") or {}
-            except Exception:
-                args = {}
+async def _transition_execution_best_effort(db: FirestoreDB, execution: dict, target: str) -> dict | None:
+    """Reload an execution and move it to ``target`` when the move is legal.
 
-            if tool is None:
-                result: dict = {"ok": False, "error": f"Unknown tool '{fn_name}'"}
-            else:
-                result = await run_tool(db, tool, params=args, execution_id=execution_id)
-
-            tool_steps.append({"tool": fn_name, "args": args, "ok": result.get("ok"), "output": result})
-            messages.append(ChatMessage(role="tool", content=json.dumps(result, default=str), tool_call_id=tc.get("id")))
-    else:
-        final_content = final_content or "(Agent reached the maximum tool iterations without a final answer)"
-
-    return final_content, provider_used, model_used, total_prompt, total_completion, total_cost, tool_steps
+    Pause/cancel can land while the background task is still running, so
+    the row the task holds may be stale. Reload first, and skip the move
+    when the state machine no longer allows it instead of raising.
+    """
+    fresh = await agent_service.get_execution_by_id(db, execution["id"])
+    if fresh is None:
+        return None
+    try:
+        if target == "completed":
+            return fresh
+        if target == "failed":
+            return await agent_service.fail_execution(db, fresh, execution.get("_error") or "run failed")
+        if target == "paused":
+            return await agent_service.pause_execution(db, fresh)
+        if target == "cancelled":
+            return await agent_service.cancel_execution(db, fresh)
+    except Exception as exc:  # noqa: BLE001 - stale transitions are skipped, not fatal
+        logger.warning("execution transition to %s skipped: %s", target, exc)
+    return fresh
 
 
 async def run_agent_execution(db: FirestoreDB, execution_id: str) -> None:
-    """Execute a single agent: call the LLM (with autonomous tool use when the
-    agent has tools), record graph node, finish."""
+    """Execute a single agent through the shared runtime, record graph node, finish.
+
+    The runtime records the run + trace + telemetry; this function only
+    maps the run result onto the execution row and its graph node.
+    """
     execution = await agent_service.get_execution_by_id(db, execution_id)
     if execution is None or execution.get("status") != ExecutionStatus.RUNNING.value:
         return
@@ -320,144 +217,91 @@ async def run_agent_execution(db: FirestoreDB, execution_id: str) -> None:
     await execution_graph_service.update_node_status(db, node, NodeStatus.RUNNING)
     started = time.monotonic()
 
-    messages: list[ChatMessage] = []
-    if agent.get("system_prompt"):
-        messages.append(ChatMessage(role="system", content=agent["system_prompt"]))
-    messages.append(ChatMessage(role="user", content=_user_text_from_input(execution.get("input_data"))))
-
     try:
-        from app.models.mcp import LLMProvider
+        existing_run = await run_store.get_run_by_execution(db, execution_id)
+        result = await agent_runtime.run_agent(
+            db,
+            agent,
+            _user_text_from_input(execution.get("input_data")),
+            session_id=execution.get("session_id"),
+            execution_id=execution_id,
+            existing_run=existing_run,
+        )
+        usage = result.get("usage") or {}
+        prompt_tokens = usage.get("prompt_tokens") or 0
+        completion_tokens = usage.get("completion_tokens") or 0
+        cost_usd = usage.get("cost_usd") or 0.0
+        status = result.get("status")
 
-        # Secrets by reference, resolved server-side at execution time
-        # only: the stored instructions keep the {{secrets.NAME}}
-        # placeholder, so the plaintext never reaches the frontend and
-        # never travels in an exported or cloned agent. A missing secret
-        # fails this run with a clear error (see the except below).
-        for i, m in enumerate(messages):
-            if m.role == "system":
-                messages[i] = ChatMessage(
-                    role="system",
-                    content=await secret_service.resolve_secret_refs(
-                        db, agent.get("workspace_id"), m.content
-                    ),
-                )
-
-        preferred = None
-        try:
-            preferred = LLMProvider(agent.get("model_provider") or "openai")
-        except ValueError:
-            preferred = None
-
-        tools = await _load_agent_tools(db, agent)
-        tool_schemas = [_tool_to_openai_schema(t) for t in tools] if tools else None
-
-        if tool_schemas:
-            (
-                content,
-                provider_used,
-                model_used,
-                prompt_tokens,
-                completion_tokens,
-                cost_usd,
-                tool_steps,
-            ) = await _run_agent_with_tools(
-                db, agent, messages, execution_id, tool_schemas, tools, preferred
-            )
-            if _is_all_providers_error(content):
-                raise RuntimeError(content[:200])
-        else:
-            response = await mcp_service.route_chat_completion(
+        if status == "completed":
+            output_data: dict = {
+                "response": result.get("output") or "",
+                "provider": result.get("provider") or "",
+                "model": result.get("model") or "",
+                "run_id": result.get("run_id"),
+            }
+            if result.get("tool_calls"):
+                output_data["tool_steps"] = result["tool_calls"]
+            await agent_service.complete_execution(
                 db,
-                ChatCompletionRequest(
-                    model=agent.get("model_name") or "gpt-4o",
-                    messages=messages,
-                    temperature=agent.get("temperature"),
-                    max_tokens=agent.get("max_tokens"),
-                ),
-                workspace_id=agent.get("workspace_id"),
-                agent_id=agent["id"],
-                execution_id=execution_id,
-                preferred_provider=preferred,
+                execution,
+                output_data=output_data,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                cost_usd=cost_usd,
             )
-
-            content = response.choices[0]["message"]["content"] if response.choices else ""
-            prompt_tokens = response.usage.get("prompt_tokens", 0)
-            completion_tokens = response.usage.get("completion_tokens", 0)
-            cost_usd = response.cost_usd
-            provider_used = response.provider.value
-            model_used = response.model
-            tool_steps = []
-
-            # The gateway returns a simulated error payload (not an exception) when
-            # no provider has a usable key. Treat that as a failure, not success.
-            if _is_all_providers_error(content):
-                raise RuntimeError(content[:200])
-
-        output_data: dict = {
-            "response": content,
-            "provider": provider_used,
-            "model": model_used,
-        }
-        if tool_steps:
-            output_data["tool_steps"] = tool_steps
-
-        await agent_service.complete_execution(
-            db,
-            execution,
-            output_data=output_data,
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            cost_usd=cost_usd,
-        )
-        await execution_graph_service.update_node_status(
-            db,
-            node,
-            NodeStatus.COMPLETED,
-            output_data=output_data,
-            duration_ms=int((time.monotonic() - started) * 1000),
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            cost_usd=cost_usd,
-        )
-        await _record_telemetry(
-            db,
-            agent.get("workspace_id"),
-            str(execution["id"]),
-            "agent_execution_completed",
-            EventSeverity.INFO,
-            attributes={
-                "agent_id": str(agent["id"]),
-                "agent_name": agent.get("name"),
-                "provider": provider_used,
-                "model": model_used,
-                "prompt_tokens": prompt_tokens,
-                "completion_tokens": completion_tokens,
-            },
-            duration_ms=int((time.monotonic() - started) * 1000),
-            cost_usd=cost_usd,
-        )
+            await execution_graph_service.update_node_status(
+                db,
+                node,
+                NodeStatus.COMPLETED,
+                output_data=output_data,
+                duration_ms=int((time.monotonic() - started) * 1000),
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                cost_usd=cost_usd,
+            )
+        elif status == "paused":
+            await _transition_execution_best_effort(db, execution, "paused")
+            await execution_graph_service.update_node_status(
+                db,
+                node,
+                NodeStatus.AWAITING_INPUT,
+                output_data={"run_id": result.get("run_id"), "status": "paused"},
+                duration_ms=int((time.monotonic() - started) * 1000),
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                cost_usd=cost_usd,
+            )
+        elif status == "cancelled":
+            await _transition_execution_best_effort(db, execution, "cancelled")
+            await execution_graph_service.update_node_status(
+                db,
+                node,
+                NodeStatus.CANCELLED,
+                output_data={"run_id": result.get("run_id"), "status": "cancelled"},
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+        else:
+            error = result.get("error") or "agent run failed"
+            execution["_error"] = error
+            await _transition_execution_best_effort(db, execution, "failed")
+            await execution_graph_service.update_node_status(
+                db,
+                node,
+                NodeStatus.FAILED,
+                error_message=error,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
     except Exception as exc:
         error = str(exc)
-        await agent_service.fail_execution(db, execution, error)
+        execution["_error"] = error
+        await _transition_execution_best_effort(db, execution, "failed")
         await execution_graph_service.update_node_status(
             db,
             node,
             NodeStatus.FAILED,
             error_message=error,
             duration_ms=int((time.monotonic() - started) * 1000),
-        )
-        await _record_telemetry(
-            db,
-            agent.get("workspace_id") if agent else None,
-            str(execution["id"]),
-            "agent_execution_failed",
-            EventSeverity.ERROR,
-            attributes={
-                "agent_id": str(agent["id"]) if agent else None,
-                "agent_name": agent.get("name") if agent else None,
-            },
-            duration_ms=int((time.monotonic() - started) * 1000),
-            error_message=error[:500],
         )
 
 
@@ -513,6 +357,19 @@ async def run_tool(
     started = time.monotonic()
 
     try:
+        # Seeded builtin tools run locally in-process. They used to fall
+        # through to the HTTP path and fail with "no resolvable source
+        # URL" because source is the literal string "builtin".
+        if builtin_tools.is_builtin_tool(tool):
+            output = await builtin_tools.execute_builtin(tool, params)
+            if output.get("ok"):
+                tool_exec = await tool_service.complete_tool_execution(db, tool_exec, output_data=output)
+            else:
+                tool_exec = await tool_service.fail_tool_execution(
+                    db, tool_exec, output.get("error") or "Builtin tool call failed"
+                )
+            return output
+
         tool = await _resolve_tool_secret_refs(db, tool)
         mcp_params = tool.get("parameters") or {}
         if mcp_params.get("mcp_server_id"):
@@ -709,46 +566,22 @@ async def _run_workflow_agent(
     await execution_graph_service.update_node_status(db, gnode, NodeStatus.RUNNING)
     started = time.monotonic()
 
-    messages: list[ChatMessage] = []
-    if agent.get("system_prompt"):
-        messages.append(ChatMessage(role="system", content=agent["system_prompt"]))
-    messages.append(ChatMessage(role="user", content=_user_text_from_input(node_input)))
-
-    from app.models.mcp import LLMProvider
-
-    preferred = None
     try:
-        preferred = LLMProvider(agent.get("model_provider") or "openai")
-    except ValueError:
-        preferred = None
-
-    try:
-        # Same server-side secret resolution as run_agent_execution: the
-        # stored instructions keep the {{secrets.NAME}} placeholder.
-        for i, m in enumerate(messages):
-            if m.role == "system":
-                messages[i] = ChatMessage(
-                    role="system",
-                    content=await secret_service.resolve_secret_refs(
-                        db, workflow.get("workspace_id"), m.content
-                    ),
-                )
-        response = await mcp_service.route_chat_completion(
+        # Workflow agent nodes run through the same runtime loop as
+        # standalone runs, so the agent keeps its tools inside a workflow.
+        # The run is standalone (no agent execution id) so its telemetry
+        # is recorded as agent_run_* and the workflow's own completion
+        # event stays the single workflow-level record.
+        result = await agent_runtime.run_agent(
             db,
-            ChatCompletionRequest(
-                model=agent.get("model_name") or "gpt-4o",
-                messages=messages,
-                temperature=agent.get("temperature"),
-                max_tokens=agent.get("max_tokens"),
-            ),
-            workspace_id=workflow.get("workspace_id"),
-            agent_id=agent["id"],
-            execution_id=execution["id"],
-            preferred_provider=preferred,
+            agent,
+            _user_text_from_input(node_input),
+            session_id=f"workflow-{execution['id']}",
         )
-        content = response.choices[0]["message"]["content"] if response.choices else ""
-        if _is_all_providers_error(content):
-            raise RuntimeError(content[:200])
+        if result.get("status") != "completed":
+            raise RuntimeError(result.get("error") or "agent run failed")
+        content = result.get("output") or ""
+        usage = result.get("usage") or {}
     except Exception as exc:
         # Mirror _run_workflow_tool: a failed LLM call must surface as a
         # FAILED graph node, never a node left stuck in RUNNING.
@@ -765,13 +598,23 @@ async def _run_workflow_agent(
         db,
         gnode,
         NodeStatus.COMPLETED,
-        output_data={"response": content, "provider": response.provider.value, "model": response.model},
+        output_data={
+            "response": content,
+            "provider": result.get("provider") or "",
+            "model": result.get("model") or "",
+            "run_id": result.get("run_id"),
+        },
         duration_ms=int((time.monotonic() - started) * 1000),
-        prompt_tokens=response.usage.get("prompt_tokens", 0),
-        completion_tokens=response.usage.get("completion_tokens", 0),
-        cost_usd=response.cost_usd,
+        prompt_tokens=usage.get("prompt_tokens", 0),
+        completion_tokens=usage.get("completion_tokens", 0),
+        cost_usd=usage.get("cost_usd") or 0.0,
     )
-    return {"response": content, "provider": response.provider.value, "model": response.model}
+    return {
+        "response": content,
+        "provider": result.get("provider") or "",
+        "model": result.get("model") or "",
+        "run_id": result.get("run_id"),
+    }
 
 
 async def _run_workflow_tool(

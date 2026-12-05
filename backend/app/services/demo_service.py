@@ -176,6 +176,8 @@ async def reset_demo_workspace(db: FirestoreDB) -> dict:
         for coll in (
             "agents",
             "agent_executions",
+            "agent_runs",
+            "agent_run_steps",
             "workflows",
             "workflow_executions",
             "prompts",

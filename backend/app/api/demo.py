@@ -3,7 +3,9 @@
 Signed-in users get their own demo workspace via POST /demo/seed (as
 before). Guests get the one public demo workspace via GET /demo/workspace
 (auto-seeded on first visit, read-only) and can chat with its published
-agents via POST /demo/chat (capped, no tools, demo provider key only).
+agents via POST /demo/chat (capped, demo provider key only). Demo chat
+runs through the shared agent runtime, so the agent keeps its tools
+and the run is traced like any other run.
 """
 
 import threading
@@ -16,7 +18,7 @@ from pydantic import BaseModel, Field
 from app.core.database import get_db
 from app.api.deps import get_current_active_user, require_superuser
 from app.models.mcp import LLMProvider
-from app.schemas.mcp import ChatCompletionRequest, ChatCompletionResponse, ChatMessage
+from app.schemas.mcp import ChatCompletionResponse, ChatMessage
 from app.services import agent_service, demo_service, mcp_service
 from app.services.provider_service import get_api_key_for_provider, get_provider_config
 
@@ -138,15 +140,16 @@ async def demo_chat(
 ):
     """Public: chat with one published demo agent (guest, capped).
 
-    Read-only and tool-free: the agent runs with no tools, a capped token
-    budget, and the operator's env-configured demo provider key. The
-    guest's messages are not stored as an execution or in memory; the
-    provider call is recorded in the operator's own LLM-call telemetry
-    (cost tracking) like any other completion. When no demo provider key
-    is configured this answers 503 with a clear message instead of
-    faking a reply, unless the guest sends their own key for the session
-    (``X-Demo-Api-Key`` header): that key is used for this request only
-    and is never stored anywhere.
+    Read-only: the agent runs with a capped token budget and the
+    operator's env-configured demo provider key, through the shared
+    runtime, so its tools apply and the run is recorded in the trace
+    store with tokens and cost. The guest's messages are not stored in
+    memory; the provider call is recorded in the operator's own LLM-call
+    telemetry (cost tracking) like any other completion. When no demo
+    provider key is configured this answers 503 with a clear message
+    instead of faking a reply, unless the guest sends their own key for
+    the session (``X-Demo-Api-Key`` header): that key is used for this
+    request only and is never stored anywhere.
     """
     from app.core import deployment
 
@@ -211,27 +214,59 @@ async def demo_chat(
                 detail=f"One message is over {GUEST_CHAT_MAX_CHARS} characters.",
             )
 
-    messages = [ChatMessage(role="system", content=agent.get("system_prompt") or "You are a helpful assistant.")]
-    messages.extend(body.messages[-GUEST_CHAT_MAX_MESSAGES:])
-    completion_request = ChatCompletionRequest(
-        model=str(agent.get("model_name") or "gpt-4o-mini"),
-        messages=messages,
-        temperature=agent.get("temperature", 0.7),
-        max_tokens=min(int(agent.get("max_tokens") or GUEST_CHAT_MAX_TOKENS), GUEST_CHAT_MAX_TOKENS),
-        tools=None,
-    )
+    # Demo chat runs through the same runtime as every other agent run,
+    # so the agent keeps its tools (the demo Research Analyst has
+    # web-search bound, and the old tools=None call answered from model
+    # knowledge alone) and the run lands in the trace store with its
+    # tokens and cost, visible on Dashboard and Telemetry like any run.
+    # Guest turns are not stored as session memory: one shared session
+    # would leak one visitor's chat into another's.
+    from datetime import datetime, timezone
+
+    from app.services import agent_runtime
+
+    last_message = body.messages[-1]
+    history = body.messages[-GUEST_CHAT_MAX_MESSAGES:-1]
     try:
-        return await mcp_service.route_chat_completion(
-            db=db,
-            request=completion_request,
-            workspace_id=str(demo["id"]),
-            agent_id=str(agent["id"]),
-            use_fallback=False,
-            preferred_provider=provider,
+        result = await agent_runtime.run_agent(
+            db,
+            agent,
+            last_message.content or "",
+            user_id=None,
+            store_memory=False,
+            history=history,
+            max_tokens_per_call=min(
+                int(agent.get("max_tokens") or GUEST_CHAT_MAX_TOKENS),
+                GUEST_CHAT_MAX_TOKENS,
+            ),
             api_key_override=byok_key,
+            budget_overrides={"max_turns": 5},
         )
     except mcp_service.MCPError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
+    if result.get("status") != "completed":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=result.get("error") or "Demo chat failed.",
+        )
+    usage = result.get("usage") or {}
+    return ChatCompletionResponse(
+        id=f"chatcmpl-{result.get('run_id')}",
+        model=result.get("model") or str(agent.get("model_name") or "gpt-4o-mini"),
+        provider=LLMProvider(result.get("provider") or agent.get("model_provider") or "openai"),
+        choices=[{
+            "index": 0,
+            "message": {"role": "assistant", "content": result.get("output") or ""},
+            "finish_reason": "stop",
+        }],
+        usage={
+            "prompt_tokens": usage.get("prompt_tokens") or 0,
+            "completion_tokens": usage.get("completion_tokens") or 0,
+            "total_tokens": usage.get("total_tokens") or 0,
+        },
+        cost_usd=usage.get("cost_usd") or 0.0,
+        created=datetime.now(timezone.utc),
+    )
 
 
 @router.post("/reset", status_code=200)

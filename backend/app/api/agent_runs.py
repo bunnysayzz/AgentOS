@@ -1,0 +1,364 @@
+"""External agent run API.
+
+The endpoint an outside caller (curl, another service, a webhook, a cron
+job) uses to run an agent and trace what happened, without a browser.
+Copied from Agno ``agno/os/router.py`` and the Agent Protocol shape:
+
+- POST .../runs starts a run: sync (block, one JSON), stream (SSE) or
+  background (202 + run_id, poll or webhook for machines).
+- GET .../runs/{run_id} returns the full trace: every step in order,
+  tokens, cost, final output or error.
+- GET .../runs/{run_id}/stream re-attaches to a run's event stream.
+- POST .../runs/{run_id}/cancel and .../continue control a run.
+- GET .../runs lists runs with session/status/date filters.
+
+Auth is the same as the rest of the API: a user JWT (Bearer) or a
+workspace API key (X-API-Key). Every call is scoped to the workspace
+and the agent. This router and the old execute/start routes are driven
+by the same runner and the same run store, never a second code path.
+"""
+
+import asyncio
+import json
+import logging
+from datetime import datetime
+from uuid import UUID
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from app.core.db import FirestoreDB
+from app.core.database import get_db
+from app.api.deps import get_current_user
+from app.api.workspaces import get_workspace_for_guest_read, require_workspace_role
+from app.models.workspace import MembershipRole, Workspace
+from app.services import agent_runtime, agent_service, run_store
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(
+    prefix="/workspaces/{workspace_id}/agents/{agent_id}/runs",
+    tags=["Agent Runs"],
+)
+
+# sse-starlette is not a dependency; stream with plain StreamingResponse.
+_SSE_EVENT_NAMES = {
+    "run_started": "RunStarted",
+    "model_delta": "ModelDelta",
+    "tool_call_started": "ToolCallStarted",
+    "tool_call_completed": "ToolCallCompleted",
+    "run_completed": "RunCompleted",
+    "run_failed": "RunFailed",
+    "run_paused": "RunPaused",
+}
+
+
+class RunCreate(BaseModel):
+    """Start a run. One shape for every mode."""
+
+    input: str = Field(..., min_length=1, max_length=20000)
+    session_id: str | None = Field(None, max_length=128)
+    user_id: str | None = Field(None, max_length=128)
+    mode: str = Field("sync", pattern="^(sync|stream|background)$")
+    webhook_url: str | None = Field(None, max_length=2048)
+    max_turns: int | None = Field(None, ge=1, le=25)
+    max_tokens_total: int | None = Field(None, ge=1)
+    max_cost_usd: float | None = Field(None, ge=0)
+
+
+async def _get_agent_or_404(db: FirestoreDB, workspace: Workspace, agent_id: UUID) -> dict:
+    agent = await agent_service.get_agent_by_id(db, str(agent_id))
+    if agent is None or str(agent.get("workspace_id") or "") != str(workspace.id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+    return agent
+
+
+async def _get_run_or_404(db: FirestoreDB, agent: dict, run_id: UUID) -> dict:
+    run = await run_store.get_run(db, str(run_id))
+    if run is None or str(run.get("agent_id") or "") != str(agent["id"]):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
+    return run
+
+
+def _budget_overrides(body: RunCreate) -> dict:
+    overrides: dict = {}
+    if body.max_turns is not None:
+        overrides["max_turns"] = body.max_turns
+    if body.max_tokens_total is not None:
+        overrides["max_tokens_total"] = body.max_tokens_total
+    if body.max_cost_usd is not None:
+        overrides["max_cost_usd"] = body.max_cost_usd
+    return overrides
+
+
+def _envelope(result: dict) -> dict:
+    return {
+        "run_id": result.get("run_id"),
+        "session_id": result.get("session_id"),
+        "status": result.get("status"),
+        "output": result.get("output"),
+        "error": result.get("error"),
+        "tool_calls": result.get("tool_calls") or [],
+        "usage": result.get("usage") or {},
+        "provider": result.get("provider") or "",
+        "model": result.get("model") or "",
+    }
+
+
+async def _post_webhook(url: str, payload: dict) -> None:
+    """POST the run result to the caller's webhook URL. Best-effort."""
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            await client.post(url, json=payload)
+    except Exception as exc:  # noqa: BLE001 - a dead webhook never fails the run
+        logger.warning("run webhook POST to %s failed: %s", url, exc)
+
+
+async def _run_background(
+    db: FirestoreDB, agent: dict, run: dict, body: RunCreate, user_id: str | None
+) -> None:
+    """Background-mode worker: run to completion, then notify the webhook."""
+    try:
+        result = await agent_runtime.run_agent(
+            db, agent, body.input,
+            session_id=run.get("session_id"),
+            user_id=user_id,
+            existing_run=run,
+            budget_overrides=_budget_overrides(body),
+        )
+    except Exception as exc:  # noqa: BLE001 - background failures are recorded, not raised
+        logger.exception("background run %s failed: %s", run.get("id"), exc)
+        result = {"run_id": str(run["id"]), "status": "failed", "error": str(exc)}
+    if body.webhook_url:
+        await _post_webhook(body.webhook_url, _envelope(result))
+
+
+# ─── Create a run ───────────────────────────────────────────────
+
+
+@router.post("", status_code=status.HTTP_200_OK)
+async def create_run(
+    body: RunCreate,
+    agent_id: UUID,
+    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    current_user: dict = Depends(get_current_user),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Start an agent run: sync, stream, or background."""
+    agent = await _get_agent_or_404(db, workspace, agent_id)
+    user_id = body.user_id or str(current_user.get("id") or "")
+
+    if body.mode == "background":
+        run = await run_store.create_run(
+            db, agent, body.input,
+            session_id=body.session_id, user_id=user_id,
+            mode="background", webhook_url=body.webhook_url,
+        )
+        from app.services.execution_engine import schedule
+
+        schedule(db, lambda: _run_background(db, agent, run, body, user_id))
+        return {
+            "run_id": str(run["id"]),
+            "session_id": run.get("session_id"),
+            "status": "pending",
+        }
+
+    if body.mode == "stream":
+        async def _event_source():
+            async for event in agent_runtime.run_agent_stream(
+                db, agent, body.input,
+                session_id=body.session_id, user_id=user_id,
+                budget_overrides=_budget_overrides(body),
+            ):
+                name = _SSE_EVENT_NAMES.get(event.get("type") or "", "RunFailed")
+                payload = json.dumps(event, default=str)
+                yield f"event: {name}\ndata: {payload}\n\n"
+
+        return StreamingResponse(_event_source(), media_type="text/event-stream")
+
+    result = await agent_runtime.run_agent(
+        db, agent, body.input,
+        session_id=body.session_id, user_id=user_id,
+        budget_overrides=_budget_overrides(body),
+    )
+    return _envelope(result)
+
+
+# ─── List runs ──────────────────────────────────────────────────
+
+
+@router.get("")
+async def list_runs(
+    agent_id: UUID,
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    session_id: str | None = Query(None),
+    status_filter: str | None = Query(None, alias="status"),
+    since: str | None = Query(None, description="ISO date, e.g. 2026-12-01"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=100),
+    db: FirestoreDB = Depends(get_db),
+):
+    """List runs for an agent, newest first, with filters."""
+    agent = await _get_agent_or_404(db, workspace, agent_id)
+    since_iso = None
+    if since:
+        try:
+            since_iso = datetime.fromisoformat(since.replace("Z", "+00:00")).isoformat()
+        except ValueError:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="since must be an ISO date")
+    runs, total = await run_store.list_runs(
+        db, agent_id=str(agent["id"]),
+        session_id=session_id, status=status_filter,
+        since_iso=since_iso, page=page, page_size=page_size,
+    )
+    return {
+        "runs": [run_store.public_run(r) for r in runs],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
+# ─── Get one run (full trace) ───────────────────────────────────
+
+
+@router.get("/{run_id}")
+async def get_run(
+    run_id: UUID,
+    agent_id: UUID,
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    db: FirestoreDB = Depends(get_db),
+):
+    """The full trace for a run: every step in order, tokens, cost, output."""
+    agent = await _get_agent_or_404(db, workspace, agent_id)
+    run = await _get_run_or_404(db, agent, run_id)
+    steps = await run_store.list_steps(db, str(run["id"]))
+    return run_store.public_run(run, steps)
+
+
+# ─── Re-attach to a run's stream ────────────────────────────────
+
+
+@router.get("/{run_id}/stream")
+async def stream_run(
+    run_id: UUID,
+    agent_id: UUID,
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Replay a run's stored steps as SSE, then wait for it to finish.
+
+    A finished run replays its trace and ends with RunCompleted or
+    RunFailed. A live run replays what happened so far and then waits
+    up to 60 seconds for new steps before the stream ends; the client
+    can re-attach to catch the rest.
+    """
+    agent = await _get_agent_or_404(db, workspace, agent_id)
+    run = await _get_run_or_404(db, agent, run_id)
+
+    async def _event_source():
+        seen = 0
+        deadline = asyncio.get_event_loop().time() + 60
+        while True:
+            fresh = await run_store.get_run(db, str(run["id"]))
+            steps = await run_store.list_steps(db, str(run["id"]))
+            if not seen:
+                yield "event: RunStarted\ndata: " + json.dumps({
+                    "type": "run_started", "run_id": str(run["id"]),
+                    "session_id": fresh.get("session_id"),
+                    "agent_id": str(agent["id"]), "status": fresh.get("status"),
+                }, default=str) + "\n\n"
+            for step in steps[seen:]:
+                if step.get("kind") == "model":
+                    name, payload = "ModelDelta", {
+                        "type": "model_delta", "run_id": str(run["id"]),
+                        "content": step.get("output") or "",
+                        "model": step.get("model"),
+                        "usage": {
+                            "prompt_tokens": step.get("prompt_tokens") or 0,
+                            "completion_tokens": step.get("completion_tokens") or 0,
+                            "cost_usd": step.get("cost_usd") or 0.0,
+                        },
+                    }
+                else:
+                    ok = step.get("status") == "completed"
+                    name, payload = ("ToolCallCompleted", {
+                        "type": "tool_call_completed", "run_id": str(run["id"]),
+                        "tool": step.get("tool_name"), "ok": ok,
+                        "attempts": step.get("attempts") or 1,
+                        "output": step.get("output"),
+                    })
+                yield f"event: {name}\ndata: {json.dumps(payload, default=str)}\n\n"
+            seen = len(steps)
+            status = (fresh or {}).get("status")
+            if status in ("completed", "failed", "cancelled", "paused"):
+                name = "RunCompleted" if status == "completed" else "RunFailed"
+                yield f"event: {name}\ndata: " + json.dumps({
+                    "type": "run_completed" if status == "completed" else "run_failed",
+                    "run_id": str(run["id"]), "session_id": fresh.get("session_id"),
+                    "status": status, "output": fresh.get("output"),
+                    "error": fresh.get("error_message"),
+                    "usage": {
+                        "prompt_tokens": fresh.get("prompt_tokens") or 0,
+                        "completion_tokens": fresh.get("completion_tokens") or 0,
+                        "total_tokens": fresh.get("total_tokens") or 0,
+                        "cost_usd": fresh.get("cost_usd") or 0.0,
+                    },
+                }, default=str) + "\n\n"
+                return
+            if asyncio.get_event_loop().time() >= deadline:
+                return
+            await asyncio.sleep(1)
+
+    return StreamingResponse(_event_source(), media_type="text/event-stream")
+
+
+# ─── Cancel / continue ──────────────────────────────────────────
+
+
+@router.post("/{run_id}/cancel")
+async def cancel_run(
+    run_id: UUID,
+    agent_id: UUID,
+    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Cancel a run. A pending run is cancelled at once; a running run is
+    flagged and stops before its next LLM call."""
+    agent = await _get_agent_or_404(db, workspace, agent_id)
+    run = await _get_run_or_404(db, agent, run_id)
+    if run.get("status") in ("completed", "failed", "cancelled"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Run is already {run.get('status')}",
+        )
+    run["cancel_requested"] = True
+    if run.get("status") == "pending":
+        run_store.finish_run(db, run, "cancelled", error_message="Run cancelled.")
+    else:
+        run_store.save_run(db, run)
+    return run_store.public_run(run)
+
+
+@router.post("/{run_id}/continue")
+async def continue_run_endpoint(
+    run_id: UUID,
+    agent_id: UUID,
+    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    current_user: dict = Depends(get_current_user),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Resume a paused run (or an approval-parked run) from its checkpoint.
+
+    This is the hook Phase 3 approval pauses will resume through: the
+    run picks up from the checkpointed message list instead of starting
+    over. No gate pauses a run yet, so today this resumes paused runs.
+    """
+    agent = await _get_agent_or_404(db, workspace, agent_id)
+    run = await _get_run_or_404(db, agent, run_id)
+    result = await agent_runtime.continue_run(
+        db, run, agent, user_id=str(current_user.get("id") or ""),
+    )
+    return _envelope(result)
