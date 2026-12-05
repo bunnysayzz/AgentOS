@@ -8,6 +8,8 @@ import {
 } from '@/components/Icons'
 import api from '@/services/api'
 import ChatInterface from '@/components/ChatInterface'
+import CustomMcpServers from '@/components/mcp/CustomMcpServers'
+import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import TabBar, { type TabItem } from '@/components/TabBar'
@@ -128,6 +130,7 @@ function StatusBadge({ status }: { status: string }) {
 export default function MCPGateway() {
   const qc = useQueryClient()
   const [tab, setTab] = useState<TabId>('chat')
+  const wsId = useWorkspaceId()
 
   const marketplaceQuery = useQuery({
     queryKey: ['mcp-marketplace'],
@@ -389,6 +392,7 @@ export default function MCPGateway() {
       {/* ── SERVERS ── */}
       {tab === 'servers' && (
         <div className="space-y-4">
+          <CustomMcpServers wsId={wsId} />
           <div className="flex items-center gap-2">
             <h2 className="microlabel">Popular MCP servers</h2>
             <span className="h-px flex-1 bg-white/[0.06]" />
