@@ -66,35 +66,87 @@ async function assertNoSidebarOverlap(page: import('@playwright/test').Page) {
 }
 
 test.describe('responsive layout @mobile', () => {
+  // A workspace of our own, created via the API and selected through the
+  // persisted workspace store before pages load (same pattern as
+  // responsive-byok.spec.ts). Relying on Layout's auto-select of the
+  // first workspace races: a fresh context with no selection can sit on
+  // the "Select a workspace" gate while the list query resolves, and
+  // under a loaded shared backend that gate can win the 10s expect.
+  let wsId = ''
+  let wsName = ''
+
+  test.beforeAll(async ({ request }) => {
+    test.skip(!isLocalMode, 'local mode only: pages need the local superuser')
+    const resp = await request.post('http://127.0.0.1:8000/api/v1/workspaces/', {
+      data: { name: 'Responsive Layout', description: 'e2e layout checks' },
+    })
+    expect(resp.ok()).toBeTruthy()
+    const ws = await resp.json()
+    wsId = ws.id
+    wsName = ws.name
+  })
+
   test.beforeEach(() => {
     test.skip(!isLocalMode, 'local mode only: pages need the local superuser')
   })
 
-  // One test per width: each gets a fresh page, so a slow VM never
-  // exhausts browser resources halfway through the list.
+  async function seedWorkspace(page: import('@playwright/test').Page) {
+    // Context-level init script: one call per test, applies to every page
+    // the context creates (the sweep opens a fresh page per route).
+    // Per-page addInitScript timed out under a loaded shared backend,
+    // and a fresh context with no selection can sit on the "Select a
+    // workspace" gate while the list query resolves.
+    await page.context().addInitScript(
+      ({ id, name }: { id: string; name: string }) => {
+        localStorage.setItem(
+          'agentos-workspace',
+          JSON.stringify({ state: { selectedWorkspaceId: id, selectedWorkspaceName: name }, version: 0 }),
+        )
+      },
+      { id: wsId, name: wsName },
+    )
+  }
+
+  // One test per width: navigate through the sidebar like a real user.
+  // Full page loads per route are out: reusing one page across many
+  // navigations in an emulated mobile context exhausts the renderer
+  // after ~6 loads on small VMs, and ten cold loads per test blows the
+  // test timeout when the dev server is under load. SPA navigation
+  // renders the same page components and is what a user actually does.
   for (const width of WIDTHS) {
-    test(`no page scrolls sideways or overlaps the sidebar at ${width}px`, async ({ page, context }) => {
-      // A fresh page per route: reusing one page across many navigations
-      // in an emulated mobile context exhausts the renderer after ~6
-      // navigations (net::ERR_INSUFFICIENT_RESOURCES) on small VMs.
-      // The first route reuses the fixture page; the rest get new ones.
-      let current = page
+    test(`no page scrolls sideways or overlaps the sidebar at ${width}px`, async ({ page }) => {
+      test.setTimeout(120_000)
+      await seedWorkspace(page)
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
+      // Cold load: the bundle + workspace query can be slow when the dev
+      // server is under load, so the first heading gets 30s.
+      await expect(page.locator('main h1').first()).toBeVisible({ timeout: 30_000 })
       for (const route of PAGES) {
-        await current.setViewportSize({ width, height: 900 })
-        await current.goto(route, { waitUntil: 'domcontentloaded' })
-        await current.waitForTimeout(600)
-        await assertNoHorizontalOverflow(current)
-        await assertNoSidebarOverlap(current)
-        if (route !== PAGES[PAGES.length - 1]) {
-          await current.close()
-          current = await context.newPage()
+        if (route !== '/dashboard') {
+          if (width < 768) {
+            // Below md the sidebar is a drawer that closes on navigate.
+            await page.getByRole('button', { name: 'Open sidebar' }).click()
+            await page.waitForTimeout(300)
+          }
+          if (route === '/settings') {
+            await page.locator('aside button', { hasText: 'Settings' }).click()
+          } else {
+            await page.locator(`aside a[href="${route}"]`).first().click()
+          }
+          await expect(page).toHaveURL(new RegExp(route.replace('/', '\\/') + '(\\?|$)'))
+          await expect(page.locator('main h1').first()).toBeVisible({ timeout: 15_000 })
+          await page.waitForTimeout(300)
         }
+        await assertNoHorizontalOverflow(page)
+        await assertNoSidebarOverlap(page)
       }
     })
   }
 
   for (const width of WIDTHS) {
     test(`navigating to /prompts never puts content under the sidebar at ${width}px`, async ({ page }) => {
+      await seedWorkspace(page)
       await page.setViewportSize({ width, height: 900 })
       await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
       await page.waitForTimeout(800)
@@ -115,9 +167,12 @@ test.describe('responsive layout @mobile', () => {
   }
 
   test('opening and closing the New Prompt modal leaves the page intact', async ({ page }) => {
+    await seedWorkspace(page)
     await page.setViewportSize({ width: 1280, height: 900 })
     await page.goto('/prompts', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('heading', { level: 1, name: 'Prompt Registry' })).toBeVisible()
+    // Cold load: the app bundle + workspace query can take a while when
+    // the dev server is under load, so the first heading gets 30s.
+    await expect(page.getByRole('heading', { level: 1, name: 'Prompt Registry' })).toBeVisible({ timeout: 30_000 })
     await page.getByRole('button', { name: 'New Prompt' }).first().click()
     await expect(page.getByRole('dialog', { name: 'Create Prompt' })).toBeVisible()
     await page.keyboard.press('Escape')
@@ -131,9 +186,10 @@ test.describe('responsive layout @mobile', () => {
   })
 
   test('collapsing the sidebar keeps the content column aligned', async ({ page }) => {
+    await seedWorkspace(page)
     await page.setViewportSize({ width: 1280, height: 900 })
     await page.goto('/prompts', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('heading', { level: 1, name: 'Prompt Registry' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: 'Prompt Registry' })).toBeVisible({ timeout: 30_000 })
     const before = await page.evaluate(() => {
       const h1 = document.querySelector('main h1')!
       const main = document.querySelector('main')!
@@ -147,7 +203,9 @@ test.describe('responsive layout @mobile', () => {
       return { h1x: h1.getBoundingClientRect().x, ml: getComputedStyle(main).marginLeft }
     })
     // Collapsed sidebar is 64px: margin and heading move together.
-    expect(after.ml).toBe('64px')
+    // Numeric compare with a 1px tolerance: sub-pixel rendering can
+    // report 64.05px on some emulated viewports.
+    expect(Math.abs(parseFloat(after.ml) - 64)).toBeLessThan(1)
     expect(after.h1x).toBeLessThan(before.h1x)
     await assertNoHorizontalOverflow(page)
     await assertNoSidebarOverlap(page)
@@ -155,6 +213,6 @@ test.describe('responsive layout @mobile', () => {
     await page.getByRole('button', { name: 'Expand sidebar' }).click()
     await page.waitForTimeout(500)
     const expanded = await page.evaluate(() => getComputedStyle(document.querySelector('main')!).marginLeft)
-    expect(expanded).toBe('240px')
+    expect(Math.abs(parseFloat(expanded) - 240)).toBeLessThan(1)
   })
 })
