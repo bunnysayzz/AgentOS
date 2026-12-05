@@ -31,6 +31,7 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     label: 'Build',
     items: [
       { label: 'Agents', path: '/agents', icon: BotIcon },
+      { label: 'Teams', path: '/teams', icon: UsersIcon },
       { label: 'Workflows', path: '/workflows', icon: WorkflowIcon },
       { label: 'Prompts', path: '/prompts', icon: FileTextIcon },
       { label: 'Tools', path: '/tools', icon: WrenchIcon },
