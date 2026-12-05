@@ -38,11 +38,9 @@ Tool loading lives here now (lifted out of ``execution_engine`` so there
 is exactly one copy). ``execution_engine`` imports these helpers back.
 """
 
-import asyncio
 import copy
 import json
 import logging
-import random
 import re
 import time
 from datetime import datetime, timezone
@@ -51,7 +49,6 @@ from app.core.db import FirestoreDB, now_iso
 from app.models.mcp import LLMProvider
 from app.schemas.mcp import ChatCompletionRequest, ChatMessage
 from app.services import (
-    circuit_breaker,
     custom_mcp_service,
     guardrails,
     mcp_service,
@@ -320,109 +317,6 @@ def validate_tool_args(tool: dict, args: dict) -> list[str]:
             if enum and value not in enum:
                 problems.append(f"argument '{name}' must be one of {enum}")
     return problems
-
-
-# ─── Tool execution with retry ──────────────────────────────────────
-
-_TRANSIENT_HTTP = {429, 500, 502, 503, 504}
-_HTTP_CODE_RE = re.compile(r"HTTP (\d{3})")
-
-
-def _is_transient_tool_error(result: dict) -> bool:
-    """True when a failed tool call is worth one retry.
-
-    Transient is 429/5xx and transport errors (timeouts, connect
-    failures). 4xx auth errors (400/401/403/404) are never retried:
-    retrying a bad credential or a bad request just burns the budget.
-    """
-    if result.get("ok"):
-        return False
-    if result.get("retryable"):
-        return True
-    error = str(result.get("error") or "")
-    match = _HTTP_CODE_RE.search(error)
-    if match:
-        return int(match.group(1)) in _TRANSIENT_HTTP
-    lowered = error.lower()
-    return any(
-        token in lowered
-        for token in ("timed out", "timeout", "connecterror", "connection", "temporarily")
-    )
-
-
-def _retry_config(tool: dict) -> tuple[int, float, float]:
-    """Per-tool retry config: (max_retries, backoff_seconds, max_backoff).
-
-    Read from ``parameters.retry_config`` (or a top-level
-    ``retry_config`` field). Defaults keep the old behavior: 1 retry
-    (2 attempts total) with 1s base backoff, capped at 30s. The plan
-    draft said default 2 retries, but the Phase 1 test pins "retried
-    exactly once", so the default stays 1; set max_retries on the tool
-    to raise it.
-    """
-    cfg = (tool.get("parameters") or {}).get("retry_config") or tool.get("retry_config") or {}
-    if not isinstance(cfg, dict):
-        cfg = {}
-    try:
-        max_retries = int(cfg.get("max_retries", 1))
-    except (TypeError, ValueError):
-        max_retries = 1
-    max_retries = max(0, min(max_retries, 5))
-    try:
-        backoff = float(cfg.get("backoff_seconds", 1.0))
-    except (TypeError, ValueError):
-        backoff = 1.0
-    backoff = max(0.0, backoff)
-    try:
-        max_backoff = float(cfg.get("max_backoff_seconds", 30.0))
-    except (TypeError, ValueError):
-        max_backoff = 30.0
-    max_backoff = max(backoff, max_backoff)
-    return max_retries, backoff, max_backoff
-
-
-async def execute_tool(
-    db: FirestoreDB,
-    tool: dict,
-    args: dict,
-    execution_id: str | None = None,
-    user_id: str | None = None,
-    run_id: str | None = None,
-) -> tuple[dict, int]:
-    """Execute one tool call with per-tool retry and a circuit breaker.
-
-    Returns (result, attempts). The builtin branch and the HTTP path both
-    live in ``execution_engine.run_tool``; this wrapper only adds the
-    retry policy and the breaker, so there is one execution path for
-    every caller. ``user_id``/``run_id`` are only for the tool-call
-    audit trail. A tool whose breaker is open fails fast with 0
-    attempts and no outbound call.
-    """
-    from app.services.execution_engine import run_tool
-
-    tool_id = str(tool.get("id") or tool.get("slug") or "unknown")
-    blocked = circuit_breaker.check_breaker(tool_id)
-    if blocked:
-        return {"ok": False, "error": blocked}, 0
-    max_retries, backoff, max_backoff = _retry_config(tool)
-    attempts = 0
-    result: dict = {"ok": False, "error": "tool was not attempted"}
-    while attempts <= max_retries:
-        attempts += 1
-        result = await run_tool(
-            db, tool, params=args, execution_id=execution_id,
-            user_id=user_id, run_id=run_id,
-        )
-        if result.get("ok") or not _is_transient_tool_error(result):
-            break
-        if attempts <= max_retries:
-            delay = min(max_backoff, backoff * (2 ** (attempts - 1))) + random.uniform(0, 0.5)
-            await asyncio.sleep(delay)
-    if result.get("ok"):
-        circuit_breaker.record_success(tool_id)
-    else:
-        circuit_breaker.record_failure(tool_id)
-    return result, attempts
 
 
 # ─── Run budgets ────────────────────────────────────────────────────
@@ -859,8 +753,10 @@ async def run_agent_stream(
                                 "pending_approval": run["pending_approval"],
                             })
                             return "paused", events
-                        result, attempts = await execute_tool(
-                            db, tool, args, execution_id=execution_id,
+                        from app.services.execution_engine import run_tool
+
+                        result, attempts = await run_tool(
+                            db, tool, params=args, execution_id=execution_id,
                             user_id=run.get("user_id"), run_id=str(run["id"]),
                         )
                         result_for_model = result
@@ -904,8 +800,10 @@ async def run_agent_stream(
                                 "input": f"approved by {decision.get('decided_by') or 'approver'}",
                                 "output": f"{decision.get('decision')} by {decision.get('decided_by') or 'approver'}",
                             })
-                            result, attempts = await execute_tool(
-                                db, tool, call_args, execution_id=execution_id,
+                            from app.services.execution_engine import run_tool
+
+                            result, attempts = await run_tool(
+                                db, tool, params=call_args, execution_id=execution_id,
                                 user_id=run.get("user_id"), run_id=str(run["id"]),
                             )
                             result_for_model = result

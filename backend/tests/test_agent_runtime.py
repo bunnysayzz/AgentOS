@@ -342,7 +342,7 @@ class TestBuiltinTools:
     async def test_builtin_tool_via_run_tool(self, db_session, calculator):
         from app.services.execution_engine import run_tool
 
-        output = await run_tool(db_session, calculator, params={"expression": "6*7"})
+        output, _attempts = await run_tool(db_session, calculator, params={"expression": "6*7"})
         assert output["ok"] is True
         assert output["data"]["result"] == 42
 

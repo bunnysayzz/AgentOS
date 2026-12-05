@@ -447,7 +447,7 @@ class TestRetryAndBreaker:
         monkeypatch.setattr(
             "app.services.execution_engine.check_url_allowed", lambda url: url
         )
-        result, attempts = await agent_runtime.execute_tool(
+        result, attempts = await execution_engine.run_tool(
             db_session, tool, {"msg": "hi"}
         )
         assert result["ok"] is True
@@ -476,12 +476,12 @@ class TestRetryAndBreaker:
             "app.services.execution_engine.check_url_allowed", lambda url: url
         )
         for _ in range(3):
-            result, attempts = await agent_runtime.execute_tool(
+            result, attempts = await execution_engine.run_tool(
                 db_session, tool, {"msg": "hi"}
             )
             assert result["ok"] is False
             assert attempts == 2
-        result, attempts = await agent_runtime.execute_tool(
+        result, attempts = await execution_engine.run_tool(
             db_session, tool, {"msg": "hi"}
         )
         assert result["ok"] is False
@@ -498,6 +498,85 @@ class TestRetryAndBreaker:
         circuit_breaker._breakers["t1"]["opened_at"] = _time.monotonic() - 61
         assert circuit_breaker.check_breaker("t1") is None
         assert circuit_breaker._breakers["t1"]["state"] == "half-open"
+
+
+# ─── T-11b: the workflow path gets the same retry ─────────────
+#
+# Before B2 the workflow tool node called run_tool directly and
+# skipped the retry policy and the breaker, so the same flaky tool
+# succeeded from chat and failed from a workflow. This test pins
+# the workflow path to the same behaviour: a transient 500 is
+# retried and the workflow completes.
+
+
+class TestWorkflowToolRetries:
+    async def test_workflow_tool_node_retries_transient_failure(
+        self, db_session: FirestoreDB, ws: dict, monkeypatch
+    ):
+        from app.models.workflow import WorkflowStatus
+        from app.schemas.workflow import WorkflowCreate
+        from app.services import workflow_service
+
+        tool = await tool_service.create_tool(
+            db_session, ToolCreate(**_http_tool_kwargs()), workspace_id=ws["id"]
+        )
+
+        class FlakyClient:
+            calls = 0
+
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def request(self, *a, **kw):
+                FlakyClient.calls += 1
+                if FlakyClient.calls == 1:
+                    return _FakeResp(500, {"error": "boom"})
+                return _FakeResp(200, {"echo": "ok"})
+
+        monkeypatch.setattr(httpx, "AsyncClient", FlakyClient)
+        monkeypatch.setattr(
+            "app.services.execution_engine.check_url_allowed", lambda url: url
+        )
+        workflow = await workflow_service.create_workflow(
+            db_session,
+            ws["id"],
+            WorkflowCreate(
+                name="Flaky Pipeline",
+                description="tool node bound to a flaky HTTP tool",
+                trigger_type="manual",
+                dag_definition={
+                    "nodes": [
+                        {
+                            "id": "t1",
+                            "type": "tool",
+                            "name": "echo",
+                            "config": {
+                                "tool_id": str(tool["id"]),
+                                "input": {"msg": "hi"},
+                            },
+                        },
+                    ],
+                    "edges": [],
+                },
+            ),
+        )
+        workflow["status"] = WorkflowStatus.ACTIVE.value
+        db_session.set(workflow_service.WORKFLOWS, workflow["id"], workflow)
+        execution = await workflow_service.create_execution(
+            db_session, workflow, input_data={}, triggered_by="tester"
+        )
+        execution = await workflow_service.start_execution(db_session, execution)
+        await execution_engine.run_workflow_execution(db_session, execution["id"])
+        done = await workflow_service.get_execution(db_session, execution["id"])
+        assert done["status"] == "completed"
+        assert FlakyClient.calls == 2
+        assert "t1" in (done.get("output_data") or {}).get("results", {})
         circuit_breaker.record_success("t1")
         assert circuit_breaker.check_breaker("t1") is None
         assert circuit_breaker._breakers["t1"]["state"] == "closed"
