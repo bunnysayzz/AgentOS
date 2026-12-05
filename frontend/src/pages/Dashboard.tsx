@@ -21,7 +21,7 @@ import { apiErrorDetail, apiErrorStatus, errorMessage } from '../utils/apiError'
 const QUICK_ACTIONS = [
   { label: 'New Workspace', icon: UsersIcon, color: 'text-primary-400', path: '/workspaces?new=1' },
   { label: 'New Agent', icon: BotIcon, color: 'text-emerald-400', path: '/agents?new=1' },
-  { label: 'New Workflow', icon: WorkflowIcon, color: 'text-violet-400', path: '/workflows?new=1' },
+  { label: 'New Workflow', icon: WorkflowIcon, color: 'text-primary-400', path: '/workflows?new=1' },
   { label: 'New Prompt', icon: FileTextIcon, color: 'text-amber-400', path: '/prompts?new=1' },
   { label: 'Add Provider', icon: GlobeIcon, color: 'text-sky-400', path: '/providers?new=1' },
   { label: 'New Tool', icon: WrenchIcon, color: 'text-rose-400', path: '/tools?new=1' },
@@ -31,7 +31,7 @@ const DOMAIN_LINKS = [
   { label: 'MCP Gateway', icon: CpuIcon, path: '/mcp', desc: 'LLM model routing & chat', color: 'text-sky-400' },
   { label: 'Prompt Registry', icon: FileTextIcon, path: '/prompts', desc: 'Versioned prompt templates', color: 'text-amber-400' },
   { label: 'Secrets Manager', icon: KeyIcon, path: '/secrets', desc: 'Encrypted credential storage', color: 'text-rose-400' },
-  { label: 'Artifact Store', icon: ArchiveIcon, path: '/artifacts', desc: 'Versioned asset tracking', color: 'text-indigo-400' },
+  { label: 'Artifact Store', icon: ArchiveIcon, path: '/artifacts', desc: 'Versioned asset tracking', color: 'text-primary-400' },
   { label: 'Telemetry', icon: ActivityIcon, path: '/telemetry', desc: 'Events, audit logs & stats', color: 'text-emerald-400' },
   { label: 'API Keys', icon: KeyIcon, path: '/api-keys', desc: 'Programmatic access management', color: 'text-amber-400' },
   { label: 'Providers', icon: GlobeIcon, path: '/providers', desc: 'AI provider configuration', color: 'text-sky-400' },
@@ -252,7 +252,7 @@ export default function Dashboard() {
     {
       key: 'workflow', label: 'Run your first workflow',
       desc: 'Chain steps & approvals into automations',
-      icon: WorkflowIcon, color: 'text-violet-400', path: '/workflows?new=1',
+      icon: WorkflowIcon, color: 'text-primary-400', path: '/workflows?new=1',
       done: (wsStats?.workflowCount ?? 0) > 0,
     },
   ]
@@ -272,7 +272,7 @@ export default function Dashboard() {
     },
     {
       label: 'Workflows', desc: 'Automations & approvals', icon: WorkflowIcon,
-      color: 'from-violet-500 to-violet-600', value: wsStats?.workflowCount ?? 0,
+      color: 'from-primary-500 to-primary-600', value: wsStats?.workflowCount ?? 0,
       path: '/workflows', show: !!wsId,
     },
     {
@@ -292,7 +292,7 @@ export default function Dashboard() {
     },
     {
       label: 'Artifacts', desc: 'Versioned files & assets', icon: ArchiveIcon,
-      color: 'from-indigo-500 to-indigo-600', value: wsStats?.artifactCount ?? 0,
+      color: 'from-primary-500 to-primary-600', value: wsStats?.artifactCount ?? 0,
       path: '/artifacts', show: !!wsId,
     },
   ].filter((c) => c.show)
@@ -538,10 +538,10 @@ export default function Dashboard() {
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
             {[
               { label: 'Agents', value: wsStats?.agentCount ?? 0, icon: BotIcon, color: 'from-emerald-500 to-emerald-600', path: '/agents' },
-              { label: 'Workflows', value: wsStats?.workflowCount ?? 0, icon: WorkflowIcon, color: 'from-violet-500 to-violet-600', path: '/workflows' },
+              { label: 'Workflows', value: wsStats?.workflowCount ?? 0, icon: WorkflowIcon, color: 'from-primary-500 to-primary-600', path: '/workflows' },
               { label: 'Prompts', value: wsStats?.promptCount ?? 0, icon: FileTextIcon, color: 'from-amber-500 to-amber-600', path: '/prompts' },
               { label: 'Tools', value: wsStats?.toolCount ?? 0, icon: WrenchIcon, color: 'from-rose-500 to-rose-600', path: '/tools' },
-              { label: 'Artifacts', value: wsStats?.artifactCount ?? 0, icon: ArchiveIcon, color: 'from-indigo-500 to-indigo-600', path: '/artifacts' },
+              { label: 'Artifacts', value: wsStats?.artifactCount ?? 0, icon: ArchiveIcon, color: 'from-primary-500 to-primary-600', path: '/artifacts' },
             ].map((card) => (
               <Link
                 key={card.label}

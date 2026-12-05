@@ -58,3 +58,10 @@ class WorkflowExecutionResponse(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class WorkspaceExecutionResponse(WorkflowExecutionResponse):
+    """One workflow execution with its workflow name attached, for the
+    workspace-wide recent-executions picker (Execution Graphs page)."""
+
+    workflow_name: str | None = None

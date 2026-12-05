@@ -120,9 +120,8 @@ export default function Layout() {
         collapsed && 'md:ml-16',
         'pt-14 md:pt-0',
       )}>
-        {/* Ultra-wide friendly: content caps at 1600px and stays centered,
-            so large monitors get a calm reading column instead of stretched UI. */}
-        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8">
+        {/* Content caps at 1280px and stays centered. */}
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8">
           {/* One persistent banner on every guest-readable page. */}
           {isGuest && <GuestBanner />}
           {/* Page transitions - true cross-fade on every route change.

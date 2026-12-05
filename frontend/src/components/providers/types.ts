@@ -43,7 +43,7 @@ export const PROVIDER_COLORS: Record<string, string> = {
   openai: 'from-emerald-500 to-emerald-600',
   anthropic: 'from-amber-500 to-amber-600',
   google: 'from-blue-500 to-blue-600',
-  groq: 'from-purple-500 to-purple-600',
+  groq: 'from-primary-500 to-primary-600',
   cerebras: 'from-orange-500 to-orange-600',
   openrouter: 'from-rose-500 to-rose-600',
   mistral: 'from-sky-500 to-sky-600',
@@ -51,7 +51,7 @@ export const PROVIDER_COLORS: Record<string, string> = {
   nvidia_nim: 'from-green-500 to-green-600',
   github_models: 'from-gray-500 to-gray-600',
   sambanova: 'from-teal-500 to-teal-600',
-  deepseek: 'from-blue-700 to-indigo-700',
+  deepseek: 'from-blue-700 to-blue-800',
   custom: 'from-surface-500 to-surface-600',
 }
 

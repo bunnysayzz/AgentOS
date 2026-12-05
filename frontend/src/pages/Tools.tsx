@@ -25,7 +25,7 @@ const TOOL_TABS: TabItem<'workspace' | 'public'>[] = [
 function toolTypeIcon(type: string, size = 18) {
   switch (type) {
     case 'webhook': return <GlobeIcon size={size} className="text-sky-400" />
-    case 'mcp': return <CpuIcon size={size} className="text-violet-400" />
+    case 'mcp': return <CpuIcon size={size} className="text-primary-400" />
     case 'builtin': return <CodeIcon size={size} className="text-emerald-400" />
     default: return <WrenchIcon size={size} className="text-amber-400" />
   }

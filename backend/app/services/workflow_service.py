@@ -270,6 +270,26 @@ async def list_executions(
     return rows[start : start + page_size], total
 
 
+async def list_workspace_executions(
+    db: FirestoreDB, workspace_id: str, page: int = 1, page_size: int = 20
+) -> tuple[list[dict], int]:
+    """Recent executions across every workflow in a workspace, newest first.
+
+    Each row carries its workflow name so the Execution Graphs picker can
+    show what ran without a second lookup per row.
+    """
+    workflows, _ = await list_workspace_workflows(db, workspace_id, page=1, page_size=100)
+    rows: list[dict] = []
+    for wf in workflows:
+        wf_rows, _ = await list_executions(db, str(wf["id"]), page=1, page_size=page_size)
+        for row in wf_rows:
+            rows.append({**row, "workflow_name": wf.get("name")})
+    rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+    total = len(rows)
+    start = (page - 1) * page_size
+    return rows[start : start + page_size], total
+
+
 async def start_execution(db: FirestoreDB, execution: dict) -> dict:
     if execution.get("status") != WorkflowExecutionStatus.PENDING.value:
         raise WorkflowError(f"Cannot start execution in '{execution.get('status')}' status")

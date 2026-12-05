@@ -19,7 +19,7 @@ export default {
           900: 'hsl(var(--surface-900) / <alpha-value>)',
           950: 'hsl(var(--surface-950) / <alpha-value>)',
         },
-        // Violet accent - the signature hue (was gold)
+        // Warm-yellow accent (#F5C84C) - the one accent color
         primary: {
           50: 'hsl(var(--primary-50) / <alpha-value>)',
           100: 'hsl(var(--primary-100) / <alpha-value>)',
@@ -37,7 +37,7 @@ export default {
         gold: {
           DEFAULT: 'hsl(var(--gold) / <alpha-value>)',
           bright: 'hsl(var(--gold-bright) / <alpha-value>)',
-          soft: 'rgba(139, 92, 246, 0.14)',
+          soft: 'rgba(245, 200, 76, 0.14)',
         },
         bull: {
           DEFAULT: 'hsl(var(--bull) / <alpha-value>)',
@@ -50,7 +50,7 @@ export default {
         info: 'hsl(var(--info) / <alpha-value>)',
       },
       fontFamily: {
-        sans: ['Geist', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', 'sans-serif'],
+        sans: ['Geist', 'Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', 'sans-serif'],
         mono: ['Geist Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
         display: ['"Instrument Serif"', 'Georgia', 'serif'],
       },
@@ -58,8 +58,8 @@ export default {
         '4xl': '2rem',
       },
       boxShadow: {
-        'gold-glow': '0 0 34px rgba(139, 92, 246, 0.35)',
-        'gold-btn': '0 8px 40px -8px rgba(139, 92, 246, 0.3)',
+        'gold-glow': '0 0 34px rgba(245, 200, 76, 0.25)',
+        'gold-btn': '0 8px 24px -8px rgba(245, 200, 76, 0.35)',
         'glass': '0 8px 40px -12px rgba(0, 0, 0, 0.5)',
       },
       keyframes: {

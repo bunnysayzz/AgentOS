@@ -10,7 +10,7 @@ import threading
 import time
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from app.core.database import get_db
@@ -46,8 +46,12 @@ def _guest_ip(request: Request) -> str:
     return (request.client.host if request.client else None) or "unknown"
 
 
-def _check_guest_chat_cap(ip: str, per_minute: int, per_hour: int) -> None:
-    """Sliding-window cap for guest chat; raises 429 when exceeded."""
+def _check_guest_chat_cap(ip: str, per_minute: int, per_hour: int) -> tuple[int, int]:
+    """Sliding-window cap for guest chat; raises 429 when exceeded.
+
+    Returns (remaining_this_minute, remaining_this_hour) after recording
+    this hit, so the endpoint can surface them to the UI in headers.
+    """
     now = time.monotonic()
     with _chat_hits_lock:
         if len(_chat_hits) > 5000:  # bound memory on a public endpoint
@@ -65,6 +69,7 @@ def _check_guest_chat_cap(ip: str, per_minute: int, per_hour: int) -> None:
             )
         hits.append(now)
         _chat_hits[ip] = hits
+        return per_minute - len([t for t in hits if now - t < 60]), per_hour - len(hits)
 
 
 class DemoChatRequest(BaseModel):
@@ -128,6 +133,7 @@ async def get_public_demo_workspace(db=Depends(get_db)):
 async def demo_chat(
     body: DemoChatRequest,
     request: Request,
+    response: Response,
     db=Depends(get_db),
 ):
     """Public: chat with one published demo agent (guest, capped).
@@ -150,11 +156,14 @@ async def demo_chat(
             detail="Demo mode is disabled on this deployment. Sign in to use your own agents.",
         )
     values = deployment.effective_values(db)
-    _check_guest_chat_cap(
-        _guest_ip(request),
-        int(values.get("guest_chat_per_minute") or GUEST_CHAT_PER_MINUTE),
-        int(values.get("guest_chat_per_hour") or GUEST_CHAT_PER_HOUR),
+    per_minute = int(values.get("guest_chat_per_minute") or GUEST_CHAT_PER_MINUTE)
+    per_hour = int(values.get("guest_chat_per_hour") or GUEST_CHAT_PER_HOUR)
+    remaining_minute, remaining_hour = _check_guest_chat_cap(
+        _guest_ip(request), per_minute, per_hour
     )
+    # Surface the caps to the demo chat UI (remaining counts per visitor).
+    response.headers["X-Demo-Chat-Remaining-Minute"] = str(remaining_minute)
+    response.headers["X-Demo-Chat-Remaining-Hour"] = str(remaining_hour)
 
     demo = await demo_service.get_demo_workspace(db)
     if demo is None:
