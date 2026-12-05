@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArchiveIcon, ArrowLeftIcon, ChevronRightIcon, CodeIcon, FileIcon, ImageIcon, PlusIcon } from '@/components/Icons'
+import { ArchiveIcon, ArrowLeftIcon, ChevronRightIcon, CodeIcon, DownloadIcon, FileIcon, ImageIcon, PlusIcon } from '@/components/Icons'
+import Markdown from 'react-markdown'
 import api from '@/services/api'
 import { useIsGuest } from '@/utils/guest'
 import PageHeader from '@/components/PageHeader'
@@ -10,9 +11,33 @@ import CreateModal from '@/components/CreateModal'
 import { SkeletonCard } from '@/components/Skeleton'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 import { cn } from '@/utils/cn'
 
-interface Artifact { id: string; name: string; content_type: string; size_bytes: number; version: number; checksum?: string; created_at: string }
+interface Artifact { id: string; name: string; content_type: string; size_bytes: number; version: number; checksum?: string; created_at: string; artifact_metadata?: Record<string, unknown> | null }
+
+/** Artifacts store no file bytes on the server, only metadata, so the
+ * preview/download surface is the text content saved in metadata at
+ * create time (metadata.content), falling back to the metadata JSON
+ * itself. Binary artifacts with no stored content have nothing to show. */
+export function artifactContent(a: Artifact): string | null {
+  const meta = a.artifact_metadata
+  if (meta && typeof meta.content === 'string' && meta.content) return meta.content
+  if (meta && Object.keys(meta).length > 0) return JSON.stringify(meta, null, 2)
+  return null
+}
+
+export function downloadArtifact(a: Artifact) {
+  const content = artifactContent(a)
+  if (content === null) return
+  const blob = new Blob([content], { type: a.content_type || 'text/plain' })
+  const url = URL.createObjectURL(blob)
+  const el = document.createElement('a')
+  el.href = url
+  el.download = a.name
+  el.click()
+  URL.revokeObjectURL(url)
+}
 
 function contentTypeIcon(ct: string) {
   if (ct.startsWith('image')) return <ImageIcon size={18} />
@@ -33,8 +58,9 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const [showCreate, setShowCreate] = useState(false)
   const isGuest = useIsGuest()
+  const { canWrite } = useWorkspaceRole(wsId)
   const [detailId, setDetailId] = useState<string | null>(null)
-  const [form, setForm] = useState({ name: '', content_type: 'application/octet-stream', metadata: '' })
+  const [form, setForm] = useState({ name: '', content_type: 'application/octet-stream', metadata: '', content: '' })
   const [filterType, setFilterType] = useState('')
 
   const { data: artifacts, isLoading } = useQuery({
@@ -44,8 +70,19 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
   })
 
   const { mutate: create, isPending: creating } = useMutation({
-    mutationFn: (d: typeof form) => api.post(`/workspaces/${wsId}/artifacts/`, { name: d.name, content_type: d.content_type, metadata: d.metadata ? JSON.parse(d.metadata) : undefined }).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['artifacts', wsId] }); qc.invalidateQueries({ queryKey: ['dashboard-stats'] }); setShowCreate(false); setForm({ name: '', content_type: 'application/octet-stream', metadata: '' }) },
+    mutationFn: (d: typeof form) => {
+      let metadata: Record<string, unknown> | undefined
+      if (d.metadata) {
+        try {
+          metadata = JSON.parse(d.metadata)
+        } catch {
+          throw new Error('Metadata is not valid JSON.')
+        }
+      }
+      if (d.content) metadata = { ...(metadata || {}), content: d.content }
+      return api.post(`/workspaces/${wsId}/artifacts/`, { name: d.name, content_type: d.content_type, metadata }).then((r) => r.data)
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['artifacts', wsId] }); qc.invalidateQueries({ queryKey: ['dashboard-stats'] }); setShowCreate(false); setForm({ name: '', content_type: 'application/octet-stream', metadata: '', content: '' }) },
   })
 
   const list: Artifact[] = Array.isArray(artifacts) ? artifacts : []
@@ -54,17 +91,37 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
   if (detailId) {
     const a = list.find((x) => x.id === detailId)
     if (!a) return <div className="space-y-4"><button onClick={() => setDetailId(null)} className="text-primary-400">&larr; Back</button><p>Not found</p></div>
+    const content = artifactContent(a)
+    const isJson = a.content_type.includes('json') || (content !== null && (() => { try { JSON.parse(content); return true } catch { return false } })())
+    const isMarkdown = a.content_type.includes('markdown')
     return (
       <div className="space-y-6">
         <button onClick={() => setDetailId(null)} className="inline-flex items-center gap-1.5 text-sm text-surface-400 hover:text-surface-200"><ArrowLeftIcon size={14} />Back</button>
-        <div className="flex items-start justify-between">
+        <div className="flex items-start justify-between gap-3 flex-wrap">
           <div><h1 className="text-2xl font-bold">{a.name}</h1><p className="text-surface-400 text-sm mt-1">{a.content_type}</p></div>
-          <span className="chip">v{a.version}</span>
+          <div className="flex items-center gap-2">
+            <span className="chip">v{a.version}</span>
+            <button onClick={() => downloadArtifact(a)} disabled={content === null} className="btn-secondary flex items-center gap-2 text-sm py-1.5 px-3 disabled:opacity-40" title={content === null ? 'No stored content to download' : 'Download content as a file'}>
+              <DownloadIcon size={14} />Download
+            </button>
+          </div>
         </div>
         <div className="grid grid-cols-3 gap-4">
           <div className="card"><p className="text-xs text-surface-500 mb-1">Size</p><p className="font-medium">{a.size_bytes > 1024 ? `${(a.size_bytes / 1024).toFixed(1)} KB` : `${a.size_bytes} B`}</p></div>
           <div className="card"><p className="text-xs text-surface-500 mb-1">Version</p><p className="font-medium">{a.version}</p></div>
           <div className="card"><p className="text-xs text-surface-500 mb-1">Checksum</p><p className="font-mono text-xs truncate">{a.checksum || '-'}</p></div>
+        </div>
+        <div className="glass-panel p-5">
+          <h3 className="font-medium mb-3">Preview</h3>
+          {content === null ? (
+            <p className="text-sm text-surface-500">No stored content to preview. This artifact was registered without content, only metadata.</p>
+          ) : isMarkdown ? (
+            <div className="prose prose-invert prose-sm max-w-none"><Markdown>{content}</Markdown></div>
+          ) : isJson ? (
+            <pre className="text-sm font-mono text-surface-300 whitespace-pre-wrap break-words overflow-auto max-h-[480px]">{JSON.stringify(JSON.parse(content), null, 2)}</pre>
+          ) : (
+            <pre className="text-sm text-surface-300 whitespace-pre-wrap break-words overflow-auto max-h-[480px]">{content}</pre>
+          )}
         </div>
       </div>
     )
@@ -76,7 +133,7 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
         title="Artifacts"
         subtitle={`${list.length} artifact${list.length !== 1 ? 's' : ''}`}
         workspacePicker
-        actions={isGuest ? (<Link to="/login?next=/artifacts&reason=Creating+artifacts+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating artifacts needs an account"><PlusIcon size={16} />New Artifact</Link>) : (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Artifact</button>)}
+        actions={isGuest ? (<Link to="/login?next=/artifacts&reason=Creating+artifacts+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating artifacts needs an account"><PlusIcon size={16} />New Artifact</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Artifact</button>) : undefined}
       />
 
       <div className="flex gap-2 items-center">
@@ -94,7 +151,7 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
           icon={<ArchiveIcon size={24} />}
           title="No artifacts yet"
           description="Register your first artifact to track files produced by agents"
-          action={<button onClick={() => setShowCreate(true)} className="btn-primary">New Artifact</button>}
+          action={canWrite ? <button onClick={() => setShowCreate(true)} className="btn-primary">New Artifact</button> : undefined}
         />
       ) : (
         <div className="grid gap-3">{list.map((a) => (
@@ -103,11 +160,21 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
               <div className="w-10 h-10 rounded-xl bg-surface-800 border border-surface-700/50 flex items-center justify-center">{contentTypeIcon(a.content_type)}</div>
               <div><p className="font-medium group-hover:text-primary-400 transition-colors">{a.name}</p><p className="text-xs text-surface-500">{a.content_type} · v{a.version} · {a.size_bytes > 1024 ? `${(a.size_bytes / 1024).toFixed(1)} KB` : `${a.size_bytes} B`}</p></div>
             </div>
-            <ChevronRightIcon size={16} className="text-surface-500 opacity-0 group-hover:opacity-100 transition-opacity" />
+            <div className="flex items-center gap-1 flex-shrink-0">
+              <button
+                onClick={(e) => { e.stopPropagation(); downloadArtifact(a) }}
+                disabled={artifactContent(a) === null}
+                className="p-1.5 rounded-lg text-surface-500 hover:text-primary-400 hover:bg-primary-500/10 transition-all disabled:opacity-30"
+                title={artifactContent(a) === null ? 'No stored content to download' : 'Download content'}
+              >
+                <DownloadIcon size={14} />
+              </button>
+              <ChevronRightIcon size={16} className="text-surface-500 opacity-0 group-hover:opacity-100 transition-opacity" />
+            </div>
           </div>
         ))}</div>
       )}
-      {showCreate && !isGuest && (
+      {showCreate && !isGuest && canWrite && (
         <CreateModal
           title="Register Artifact"
           onClose={() => setShowCreate(false)}
@@ -121,7 +188,8 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
           }
         >
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label><input type="text" placeholder="my-file.json" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input-field" /></div>
-              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Content Type</label><select value={form.content_type} onChange={(e) => setForm({ ...form, content_type: e.target.value })} className="input-field"><option value="application/octet-stream">Binary</option><option value="application/json">JSON</option><option value="text/plain">Text</option><option value="image/png">PNG Image</option><option value="text/yaml">YAML</option></select></div>
+              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Content Type</label><select value={form.content_type} onChange={(e) => setForm({ ...form, content_type: e.target.value })} className="input-field"><option value="application/octet-stream">Binary</option><option value="application/json">JSON</option><option value="text/plain">Text</option><option value="text/markdown">Markdown</option><option value="image/png">PNG Image</option><option value="text/yaml">YAML</option></select></div>
+              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Content (optional)</label><textarea placeholder="Paste the artifact content here to preview and download it later" value={form.content} onChange={(e) => setForm({ ...form, content: e.target.value })} className="input-field min-h-[80px] resize-none font-mono text-sm" rows={3} /><p className="text-xs text-surface-500 mt-1.5">Stored with the artifact metadata. Binary files have no preview or download.</p></div>
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Metadata (JSON)</label><textarea placeholder='{"key": "value"}' value={form.metadata} onChange={(e) => setForm({ ...form, metadata: e.target.value })} className="input-field min-h-[60px] resize-none font-mono text-sm" rows={2} /></div>
         </CreateModal>
       )}

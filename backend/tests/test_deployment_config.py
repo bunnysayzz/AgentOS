@@ -159,3 +159,38 @@ def test_bad_yaml_is_ignored_not_fatal(tmp_path, monkeypatch):
     assert isinstance(values, dict)
     # Unknown keys are dropped; the app still boots with defaults.
     assert "unknown_key" not in values
+
+
+def test_new_admin_sections_keys_have_defaults_and_save(db_session):
+    # Every new Admin Settings section key resolves to a sane default in
+    # every mode, and saves round-trip through the Admin UI layer.
+    for mode in ("shared", "local", "demo", "server"):
+        defaults = deployment.MODE_DEFAULTS[mode]
+        for key in (
+            "password_min_length",
+            "session_timeout_hours",
+            "allow_user_provider_keys",
+            "artifact_max_size_mb",
+            "telemetry_retention_days",
+            "audit_retention_days",
+            "instance_name",
+            "instance_tagline",
+            "demo_reset_enabled",
+        ):
+            assert key in defaults, f"{key} missing from {mode} defaults"
+            assert key in deployment.SETTING_KEYS
+    values = deployment.effective_values(db_session)
+    assert values["password_min_length"] == 12
+    assert values["session_timeout_hours"] == 24
+    assert values["allow_user_provider_keys"] is True
+    assert values["artifact_max_size_mb"] == 100
+    assert values["telemetry_retention_days"] == 90
+    assert values["audit_retention_days"] == 180
+    assert values["instance_name"] == "AgentOS Studio"
+    assert values["demo_reset_enabled"] is True
+
+    deployment.save_stored_settings(db_session, {"password_min_length": 16, "instance_name": "My Studio"})
+    values = deployment.effective_values(db_session)
+    assert values["password_min_length"] == 16
+    assert deployment.get_effective_settings(db_session)["password_min_length"]["source"] == "saved"
+    assert values["instance_name"] == "My Studio"

@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeftIcon, ChevronRightIcon, CodeIcon, EyeIcon, FileTextIcon, HistoryIcon, PlusIcon, RotateCcwIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { useIsGuest } from '@/utils/guest'
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
@@ -29,6 +30,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const [showCreate, setShowCreate] = useState(false)
   const isGuest = useIsGuest()
+  const { canWrite } = useWorkspaceRole(wsId)
   const [searchParams, setSearchParams] = useSearchParams()
   // ?new=1 (dashboard CTA) opens the create form directly.
   useEffect(() => {
@@ -170,7 +172,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
         title="Prompt Registry"
         subtitle={`${list.length} prompt${list.length !== 1 ? 's' : ''}`}
         workspacePicker
-        actions={isGuest ? (<Link to="/login?next=/prompts&reason=Creating+prompts+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating prompts needs an account"><PlusIcon size={16} />New Prompt</Link>) : (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Prompt</button>)}
+        actions={isGuest ? (<Link to="/login?next=/prompts&reason=Creating+prompts+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating prompts needs an account"><PlusIcon size={16} />New Prompt</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Prompt</button>) : undefined}
       />
       {isLoading ? (
         <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
@@ -179,7 +181,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
           icon={<FileTextIcon size={24} />}
           title="No prompts yet"
           description="Create your first prompt template"
-          action={isGuest ? (<Link to="/login?next=/prompts&reason=Creating+prompts+needs+an+account" className="btn-primary">Create Prompt</Link>) : (<button onClick={() => setShowCreate(true)} className="btn-primary">Create Prompt</button>)}
+          action={isGuest ? (<Link to="/login?next=/prompts&reason=Creating+prompts+needs+an+account" className="btn-primary">Create Prompt</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary">Create Prompt</button>) : undefined}
         />
       ) : (
         <div className="grid gap-3">{list.map((p) => (
@@ -192,7 +194,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
           </div>
         ))}</div>
       )}
-      {showCreate && !isGuest && (
+      {showCreate && !isGuest && canWrite && (
         <CreateModal
           title="Create Prompt"
           onClose={() => setShowCreate(false)}
