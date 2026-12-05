@@ -240,6 +240,19 @@ class Settings(BaseSettings):
     ARTIFACT_STORAGE_PATH: str = "./data/artifacts"
     WORKSPACE_STORAGE_PATH: str = "./data/workspaces"
 
+    # Object storage: local disk (default) or any S3-compatible bucket.
+    # Env names follow Open WebUI (STORAGE_PROVIDER, S3_ENDPOINT_URL, ...),
+    # the set operators already know. S3_SECRET_ACCESS_KEY is a secret: it
+    # is never returned by any API; the Admin UI value is stored encrypted.
+    STORAGE_PROVIDER: str = "local"
+    S3_ENDPOINT_URL: str = ""
+    S3_BUCKET_NAME: str = ""
+    S3_REGION_NAME: str = "us-east-1"
+    S3_ACCESS_KEY_ID: str = ""
+    S3_SECRET_ACCESS_KEY: str = ""
+    S3_ADDRESSING_STYLE: str = "auto"
+    S3_KEY_PREFIX: str = "agentos/"
+
     # Frontend static build (served at / when present - single-service deploy)
     FRONTEND_DIST: str = ""
 
