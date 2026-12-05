@@ -126,6 +126,70 @@ describe('ChatInterface', () => {
     expect(screen.queryByText(/no provider configured yet/i)).not.toBeInTheDocument()
   })
 
+  it('does not yank the message list to the bottom on mount', async () => {
+    // Regression: the list used to force-scroll to the bottom on every
+    // render including mount, so opening a chat with a long reply landed
+    // mid-message with its start sliced off behind the header.
+    ;(api.get as any).mockResolvedValue({
+      data: [{ provider: 'openai', default_model: 'gpt-4o-mini', is_configured: true }],
+    })
+    renderChat()
+    const list = screen.getByTestId('chat-messages')
+    const scrollTo = vi.fn()
+    list.scrollTo = scrollTo as any
+    expect(await screen.findByRole('combobox')).toBeInTheDocument()
+    expect(scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('scrolls to the newest message after sending', async () => {
+    ;(api.get as any).mockResolvedValue({
+      data: [{ provider: 'openai', default_model: 'gpt-4o-mini', is_configured: true }],
+    })
+    ;(api.post as any).mockResolvedValue({
+      data: {
+        choices: [{ message: { content: 'Hello back!' } }],
+        model: 'gpt-4o-mini',
+        provider: 'openai',
+        usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+      },
+    })
+    const user = userEvent.setup()
+    renderChat()
+    const list = screen.getByTestId('chat-messages')
+    const scrollTo = vi.fn()
+    list.scrollTo = scrollTo as any
+    const input = await screen.findByPlaceholderText('Type a message...')
+    await user.type(input, 'hello{enter}')
+    expect(await screen.findByText('Hello back!')).toBeInTheDocument()
+    expect(scrollTo).toHaveBeenCalled()
+  })
+
+  it('shows the full model name as a tooltip when the select truncates it', async () => {
+    // Long model names (deepseek/deepseek-v4-flash) are truncated in the
+    // narrow select; the full name must be reachable on hover.
+    ;(api.get as any).mockResolvedValue({
+      data: [{ provider: 'agentrouter', default_model: 'deepseek/deepseek-v4-flash', is_configured: true }],
+    })
+    renderChat()
+    // Wait for the provider load to pick the agentrouter default model.
+    // The model field first renders as a text input (no provider picked
+    // yet) and is replaced by the select once the provider loads, so
+    // re-query the label after the value settles.
+    await screen.findByDisplayValue('deepseek/deepseek-v4-flash')
+    const modelSelect = screen.getByLabelText('Model')
+    expect(modelSelect).toHaveAttribute('title', 'deepseek/deepseek-v4-flash')
+    expect(modelSelect).toHaveDisplayValue('deepseek/deepseek-v4-flash')
+  })
+
+  it('lets the message input shrink inside its flex row', async () => {
+    ;(api.get as any).mockResolvedValue({
+      data: [{ provider: 'openai', default_model: 'gpt-4o-mini', is_configured: true }],
+    })
+    renderChat()
+    const input = await screen.findByPlaceholderText('Type a message...')
+    expect(input.className).toContain('min-w-0')
+  })
+
   it('clears the chat history', async () => {
     ;(api.get as any).mockResolvedValue({
       data: [{ provider: 'openai', default_model: 'gpt-4o-mini', is_configured: true }],
