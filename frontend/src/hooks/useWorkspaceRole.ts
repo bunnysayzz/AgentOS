@@ -20,5 +20,8 @@ export function useWorkspaceRole(wsId: string | null) {
   })
   const role = data?.role ?? null
   const canWrite = Boolean(isSuperuser) || WRITER_ROLES.includes(role || '')
-  return { role, canWrite, isGuest }
+  // Tool create/edit/delete need Admin (the tool API enforces it); a
+  // member who sees those buttons would only get a 403.
+  const canAdmin = Boolean(isSuperuser) || ['owner', 'admin'].includes(role || '')
+  return { role, canWrite, canAdmin, isGuest }
 }
