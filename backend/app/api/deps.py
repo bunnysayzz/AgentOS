@@ -180,6 +180,10 @@ def _get_user_from_token(token: str, db: AnyDB) -> dict:
     """Validate a Bearer token and resolve/create the user.
 
     Local JWT first (Firebase-less installs), Firebase ID token second.
+    A Firebase token alone is not a finished login for a TOTP-enabled
+    user: the login page trades the challenge token + code for a local
+    JWT, and only that JWT opens the API. Without this check the
+    Firebase token would bypass two-factor auth entirely.
     """
     local_user = _get_user_from_local_token(token, db)
     if local_user is not None:
@@ -206,6 +210,18 @@ def _get_user_from_token(token: str, db: AnyDB) -> dict:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User account is deactivated",
+        )
+
+    from app.services import two_factor
+
+    if two_factor.is_enabled(db, str(user.get("id") or "")):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=(
+                "Two-factor authentication required. "
+                "Complete the second-factor challenge to continue."
+            ),
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
     return user
@@ -270,7 +286,9 @@ async def require_superuser(current_user: dict = Depends(get_current_user)) -> d
     return current_user
 
 
-async def get_current_active_user(current_user: dict = Depends(get_current_user)) -> dict:
+async def get_current_active_user(
+    current_user: dict = Depends(get_current_user),
+) -> dict:
     """Require the current user to be active.
 
     Passes for the local user (``is_active=True``) with no extra work.

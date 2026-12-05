@@ -27,6 +27,7 @@ from app.core.config import settings
 _SCOPE_SALTS: dict[str, bytes] = {
     "provider-config": b"agentos-provider-config",
     "secret": b"agentos_studio_salt",
+    "totp": b"agentos-totp",
 }
 
 

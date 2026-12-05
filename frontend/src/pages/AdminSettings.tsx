@@ -16,8 +16,9 @@ import { apiErrorDetail } from '../utils/apiError'
  * does not exist yet in this build. No setting here is a fake control.
  * Changes apply immediately, no restart, no file edit (LibreChat /
  * Open WebUI pattern). Secrets never appear here - keys live in env only.
- * SSO and 2FA are not implemented in this build: the Danger Zone says
- * so plainly instead of showing fake controls.
+ * SSO and 2FA are live: the Single sign-on section configures OIDC
+ * (client secret stays env-only), the Auth & access section can require
+ * 2FA for everyone, and enrolment lives on each user's Profile page.
  *
  * Layout is mobile-first: stacked rows, full-width inputs and buttons on
  * a phone, side-by-side controls from sm: up, 44px touch targets on the
@@ -43,11 +44,18 @@ const FIELD_LABELS: Record<string, { label: string; desc: string; live: string; 
   instance_name: { label: 'Instance name', desc: 'Name shown in the sidebar, browser tab and on the login and register pages. Affects everyone who sees the app.', live: 'Shown in sidebar, tab and auth pages', kind: 'text' },
   instance_tagline: { label: 'Instance tagline', desc: 'Short line under the instance name in the sidebar and on the auth pages. Leave it empty to show the default.', live: 'Shown in sidebar and auth pages', kind: 'text' },
   demo_reset_enabled: { label: 'Demo workspace resets', desc: 'Reset the demo workspace on schedule, wiping guest data. Affects the demo workspace only. Manual reset by an admin still works when this is off.', live: 'Enforced in the reset loop', kind: 'bool' },
+  sso_enabled: { label: 'Single sign-on (OIDC)', desc: 'Offer "Sign in with SSO" on the login page, using any OpenID Connect provider (Keycloak, Authentik, Okta, Google). The issuer URL and client id below must be set, and the client secret must be set as the AGENTOS_SSO_CLIENT_SECRET env var - it is never stored here and never shown.', live: 'Enforced on the login page and the SSO callback', kind: 'bool' },
+  sso_issuer_url: { label: 'SSO issuer URL', desc: 'The identity provider that publishes the OIDC discovery document, e.g. https://login.example.com/realms/agentos. Affects SSO sign-in only.', live: 'Read at SSO login', kind: 'text' },
+  sso_client_id: { label: 'SSO client id', desc: 'The client id this instance registered at the identity provider. Affects SSO sign-in only.', live: 'Read at SSO login', kind: 'text' },
+  sso_scopes: { label: 'SSO scopes', desc: 'Scopes asked for at the identity provider, space separated. Defaults to "openid email profile". Affects SSO sign-in only.', live: 'Read at SSO login', kind: 'text' },
+  sso_display_name: { label: 'SSO button label', desc: 'Name shown on the login button, e.g. "Company SSO". Defaults to "SSO". Affects the login page only.', live: 'Shown on the login page', kind: 'text' },
+  require_2fa: { label: 'Require two-factor auth', desc: 'Every account must enrol in two-factor auth: at next sign-in, accounts without it are walked through setup instead of being signed in. Applies at next sign-in, not to current sessions. Recovery is backup codes or an admin reset.', live: 'Enforced at sign-in', kind: 'bool' },
 }
 
 const SECTIONS: { title: string; desc: string; keys: string[] }[] = [
   { title: 'General', desc: 'Defaults new agents start with.', keys: ['default_provider', 'default_model'] },
-  { title: 'Auth & access', desc: 'Who can sign up, visit, and stay signed in.', keys: ['registration_open', 'guest_enabled', 'gallery_public', 'password_min_length', 'session_timeout_hours'] },
+  { title: 'Auth & access', desc: 'Who can sign up, visit, and stay signed in.', keys: ['registration_open', 'guest_enabled', 'gallery_public', 'password_min_length', 'session_timeout_hours', 'require_2fa'] },
+  { title: 'Single sign-on', desc: 'Sign in with an external identity provider (OIDC). The client secret lives in the AGENTOS_SSO_CLIENT_SECRET env var only.', keys: ['sso_enabled', 'sso_issuer_url', 'sso_client_id', 'sso_scopes', 'sso_display_name'] },
   { title: 'Providers & BYOK', desc: 'Who may bring their own provider key.', keys: ['allow_user_provider_keys'] },
   { title: 'Storage', desc: 'Limits on what the instance stores.', keys: ['artifact_max_size_mb'] },
   { title: 'Retention', desc: 'How long operational data is kept before it is pruned.', keys: ['telemetry_retention_days', 'audit_retention_days'] },
@@ -422,17 +430,22 @@ export default function AdminSettings() {
           search, or when the Storage section is picked. */}
       {(!query.trim() && (activeSection === 'All' || activeSection === 'Storage')) && <ObjectStorageSection />}
 
-      {/* SSO / 2FA are not implemented in this build. This is a plain
-          notice, not a control: there is nothing to toggle yet. */}
+      {/* Single sign-on and two-factor auth are live: SSO is configured
+          in the section above (client secret stays env-only), and 2FA
+          enrolment lives on each user's Profile page. Admins can require
+          2FA for everyone with the toggle in Auth & access, and reset
+          2FA for a locked-out user from the users list. */}
       <section className="glass-panel p-6 min-w-0">
         <h2 className="font-medium flex items-center gap-2 flex-wrap">
-          Danger Zone
-          <span className="text-[10px] px-2 py-0.5 rounded-full border bg-amber-500/10 text-amber-400 border-amber-500/30 whitespace-nowrap">Not available in this build</span>
+          Single sign-on &amp; two-factor auth
+          <span className="text-[10px] px-2 py-0.5 rounded-full border bg-emerald-500/10 text-emerald-400 border-emerald-500/30 whitespace-nowrap">Live</span>
         </h2>
         <p className="text-sm text-surface-400 mt-2 break-words">
-          Single sign-on (OIDC/SAML) and two-factor authentication are not implemented yet. The server refuses to
-          start with SSO enabled, and there is no 2FA enrolment anywhere in the app. Sign-in today is email/password
-          and Google only. This section will gain real controls when SSO/2FA land.
+          Single sign-on (generic OIDC) is configured in the section above. The client secret is set with the
+          AGENTOS_SSO_CLIENT_SECRET env var only: it is never stored in the database and never shown here.
+          Two-factor auth (TOTP) is enrolled per user on their Profile page, with backup codes as the recovery
+          path. Turn on &quot;Require two-factor auth&quot; in Auth &amp; access to make every account enrol at
+          next sign-in.
         </p>
       </section>
 

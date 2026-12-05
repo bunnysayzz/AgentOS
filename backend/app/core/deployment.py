@@ -37,8 +37,9 @@ n8n, Langflow and Agno converge on):
   unless the operator opens it; guest/demo off unless enabled.
 
 Auth modes: ``local`` (no login), ``first-admin`` (setup nominates the
-admin), ``shared`` (Firebase). SSO is not implemented: asking for it
-fails fast at startup instead of silently behaving like shared auth.
+admin), ``shared`` (Firebase). SSO is an extra login path on top of the
+mode (generic OIDC, see app/services/sso.py), configured with
+AGENTOS_SSO_* env vars or the Admin UI - not an auth mode.
 """
 
 import logging
@@ -82,6 +83,12 @@ SETTING_KEYS = (
     "instance_name",
     "instance_tagline",
     "demo_reset_enabled",
+    "sso_enabled",
+    "sso_issuer_url",
+    "sso_client_id",
+    "sso_scopes",
+    "sso_display_name",
+    "require_2fa",
 )
 
 # Env var (on Settings) for each key. None means "no env var for this key".
@@ -106,6 +113,14 @@ ENV_FOR_KEY = {
     "instance_name": None,
     "instance_tagline": None,
     "demo_reset_enabled": None,
+    "sso_enabled": "AGENTOS_SSO_ENABLED",
+    "sso_issuer_url": "AGENTOS_SSO_ISSUER_URL",
+    "sso_client_id": "AGENTOS_SSO_CLIENT_ID",
+    # The OIDC client secret has no settings key at all: it is env-only
+    # (AGENTOS_SSO_CLIENT_SECRET), never stored in the DB, never returned.
+    "sso_scopes": "AGENTOS_SSO_SCOPES",
+    "sso_display_name": "AGENTOS_SSO_DISPLAY_NAME",
+    "require_2fa": "AGENTOS_REQUIRE_2FA",
 }
 
 # Sane per-mode defaults. The public demo (shared/demo) keeps guest
@@ -136,6 +151,12 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "instance_name": "AgentOS Studio",
         "instance_tagline": "",
         "demo_reset_enabled": True,
+        "sso_enabled": False,
+        "sso_issuer_url": "",
+        "sso_client_id": "",
+        "sso_scopes": "openid email profile",
+        "sso_display_name": "SSO",
+        "require_2fa": False,
     },
     "local": {
         "guest_enabled": False,
@@ -157,6 +178,12 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "instance_name": "AgentOS Studio",
         "instance_tagline": "",
         "demo_reset_enabled": True,
+        "sso_enabled": False,
+        "sso_issuer_url": "",
+        "sso_client_id": "",
+        "sso_scopes": "openid email profile",
+        "sso_display_name": "SSO",
+        "require_2fa": False,
     },
     "demo": {
         "guest_enabled": True,
@@ -178,6 +205,12 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "instance_name": "AgentOS Studio",
         "instance_tagline": "",
         "demo_reset_enabled": True,
+        "sso_enabled": False,
+        "sso_issuer_url": "",
+        "sso_client_id": "",
+        "sso_scopes": "openid email profile",
+        "sso_display_name": "SSO",
+        "require_2fa": False,
     },
     "server": {
         "guest_enabled": False,
@@ -199,6 +232,12 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "instance_name": "AgentOS Studio",
         "instance_tagline": "",
         "demo_reset_enabled": True,
+        "sso_enabled": False,
+        "sso_issuer_url": "",
+        "sso_client_id": "",
+        "sso_scopes": "openid email profile",
+        "sso_display_name": "SSO",
+        "require_2fa": False,
     },
 }
 
@@ -237,7 +276,11 @@ def load_config_file(force: bool = False) -> dict[str, Any]:
             raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
             if not isinstance(raw, dict):
                 raise ValueError("top level must be a mapping")
-            data = {k: v for k, v in raw.items() if k in SETTING_KEYS or k in ("mode", "auth_mode")}
+            data = {
+                k: v
+                for k, v in raw.items()
+                if k in SETTING_KEYS or k in ("mode", "auth_mode")
+            }
         except Exception as e:
             logger.warning(f"Ignoring config file {path}: {e}")
             data = {}
@@ -304,7 +347,19 @@ def get_stored_settings(db) -> dict[str, Any]:
         return {}
     if not doc:
         return {}
-    return {k: v for k, v in dict(doc).items() if k in SETTING_KEYS or k in ("admin_email", "admin_name", "setup_completed_at", "setup_completed", MODE_KEY)}
+    return {
+        k: v
+        for k, v in dict(doc).items()
+        if k in SETTING_KEYS
+        or k
+        in (
+            "admin_email",
+            "admin_name",
+            "setup_completed_at",
+            "setup_completed",
+            MODE_KEY,
+        )
+    }
 
 
 def get_stored_mode(db) -> str | None:
@@ -377,7 +432,9 @@ def get_effective_settings(db=None) -> dict[str, Any]:
         local = False
     defaults = MODE_DEFAULTS.get(mode, MODE_DEFAULTS["shared"])
     file_values = load_config_file()
-    stored = get_stored_settings(db) if settings.AGENTOS_ENABLE_PERSISTENT_CONFIG else {}
+    stored = (
+        get_stored_settings(db) if settings.AGENTOS_ENABLE_PERSISTENT_CONFIG else {}
+    )
     resolved: dict[str, Any] = {}
     for key in SETTING_KEYS:
         env_value = _env_value(key)
@@ -428,7 +485,9 @@ def is_demo_reset_enabled(db=None) -> bool:
     unaffected by this flag.
     """
     values = effective_values(db)
-    return bool(values.get("demo_enabled", False)) and bool(values.get("demo_reset_enabled", True))
+    return bool(values.get("demo_enabled", False)) and bool(
+        values.get("demo_reset_enabled", True)
+    )
 
 
 def user_may_write_provider_keys(db, user) -> bool:
@@ -438,7 +497,11 @@ def user_may_write_provider_keys(db, user) -> bool:
     allow_user_provider_keys (default False). Workspace provider
     overrides are a separate path and are not gated here.
     """
-    is_super = user.get("is_superuser") if isinstance(user, dict) else bool(getattr(user, "is_superuser", False))
+    is_super = (
+        user.get("is_superuser")
+        if isinstance(user, dict)
+        else bool(getattr(user, "is_superuser", False))
+    )
     if is_super:
         return True
     return bool(effective_values(db).get("allow_user_provider_keys", False))

@@ -45,13 +45,27 @@ test.describe('responsive admin settings @mobile', () => {
     await search.fill('password')
     await expect(page.getByText('Minimum password length')).toBeVisible()
     await expect(page.getByRole('switch', { name: 'Demo mode' })).toHaveCount(0)
-    await expect(page.getByText('Showing 1 of 19 settings for "password".')).toBeVisible()
+    await expect(page.getByText('Showing 1 of 25 settings for "password".')).toBeVisible()
     await assertNoHorizontalOverflow(page)
 
     await page.getByLabel('Search settings').fill('')
     await page.getByRole('button', { name: 'Retention' }).tap()
     await expect(page.getByText('Telemetry retention (days)')).toBeVisible()
     await expect(page.getByText('Minimum password length')).toHaveCount(0)
+    await assertNoHorizontalOverflow(page)
+  })
+
+  test('SSO section and profile 2FA section have no overflow at phone width', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 })
+    await page.goto('/admin/settings')
+    await expect(page.getByRole('heading', { level: 1, name: 'Admin Settings' })).toBeVisible()
+    await page.getByLabel('Search settings').fill('sso')
+    await expect(page.getByText('Single sign-on (OIDC)')).toBeVisible()
+    await expect(page.getByText('SSO issuer URL')).toBeVisible()
+    await assertNoHorizontalOverflow(page)
+
+    await page.goto('/profile')
+    await expect(page.getByText('Two-factor authentication')).toBeVisible()
     await assertNoHorizontalOverflow(page)
   })
 

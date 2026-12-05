@@ -13,6 +13,7 @@ import { apiErrorMessage, errorCode } from '@/types/api'
 import ProfileForm from '@/components/profile/ProfileForm'
 import PasswordForm from '@/components/profile/PasswordForm'
 import DangerZone from '@/components/profile/DangerZone'
+import TwoFactorSection from '@/components/TwoFactorSection'
 import type { UserProfile } from '@/components/profile/types'
 
 export default function Profile() {
@@ -305,6 +306,8 @@ export default function Profile() {
         onSubmit={handlePasswordSubmit}
         minPasswordLength={minPasswordLength}
       />
+
+      <TwoFactorSection />
 
       <DangerZone
         accountId={display?.id}
