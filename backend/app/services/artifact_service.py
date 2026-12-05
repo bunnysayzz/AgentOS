@@ -1,11 +1,37 @@
 """Artifact Store service - versioned asset tracking (Firestore-backed)."""
 
 import hashlib
+import json
 
+from app.core import deployment
 from app.core.db import FirestoreDB, now_iso, stamp
 from app.schemas.artifact import ArtifactCreate, ArtifactUpdate
 
 ARTIFACTS = "artifacts"
+
+
+def artifact_max_size_bytes(db) -> int:
+    """The artifact size cap in bytes, from the deployment setting
+    (default 10 MB). A bad value falls back to the default, never to
+    unlimited: a cap of 0 or less means the default, not no cap."""
+    try:
+        mb = float(deployment.effective_values(db).get("artifact_max_size_mb", 10))
+    except (TypeError, ValueError):
+        mb = 10.0
+    if mb <= 0:
+        mb = 10.0
+    return int(mb * 1024 * 1024)
+
+
+def _content_size_bytes(artifact_in, data: bytes | None) -> int:
+    """Bytes this artifact would store: the raw data when given, else the
+    metadata payload (the only content the register-only API path carries)."""
+    if data is not None:
+        return len(data)
+    metadata = getattr(artifact_in, "metadata", None)
+    if metadata:
+        return len(json.dumps(metadata, default=str).encode("utf-8"))
+    return 0
 
 
 # ─── Errors ──────────────────────────────────────────
@@ -45,7 +71,17 @@ async def create_artifact(
     artifact_in: ArtifactCreate,
     data: bytes | None = None,
 ) -> dict:
-    """Register a new artifact (version 1). Optionally compute checksum from data."""
+    """Register a new artifact (version 1). Optionally compute checksum from data.
+
+    Content over the artifact_max_size_mb deployment setting is rejected
+    with a 400 before anything is stored.
+    """
+    limit = artifact_max_size_bytes(db)
+    if _content_size_bytes(artifact_in, data) > limit:
+        raise ArtifactError(
+            f"Artifact exceeds the {limit // (1024 * 1024)} MB size limit set in Admin Settings.",
+            status_code=400,
+        )
     checksum = _compute_checksum(data) if data else None
     artifact = stamp({
         "workspace_id": str(workspace_id),
@@ -100,6 +136,12 @@ async def update_artifact(
         artifact["artifact_metadata"] = artifact_in.metadata
 
     if data:
+        limit = artifact_max_size_bytes(db)
+        if len(data) > limit:
+            raise ArtifactError(
+                f"Artifact exceeds the {limit // (1024 * 1024)} MB size limit set in Admin Settings.",
+                status_code=400,
+            )
         artifact["version"] = (artifact.get("version") or 1) + 1
         artifact["size_bytes"] = len(data)
         artifact["checksum"] = _compute_checksum(data)

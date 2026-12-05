@@ -7,6 +7,45 @@ from app.schemas.telemetry import TelemetryEventCreate
 
 EVENTS = "telemetry_events"
 AUDIT = "audit_logs"
+ADMIN_AUDIT = "admin_audit"
+
+
+# ─── Retention pruning ────────────────────────────────────────
+
+def prune_retention(db, telemetry_days: int | None = None, audit_days: int | None = None, now: datetime | None = None) -> dict:
+    """Delete rows older than the retention settings.
+
+    Telemetry events older than ``telemetry_retention_days`` go, and both
+    audit collections (``audit_logs`` and the admin ``admin_audit`` log)
+    older than ``audit_retention_days`` go. Rows are stamped with ISO
+    ``created_at``, so the cutoff comparison is lexicographic. Returns
+    how many rows were deleted per collection. Never raises: a failed
+    prune is logged by the caller, never fatal to the tick that ran it.
+    """
+    from app.core import deployment
+
+    now = now or datetime.now(timezone.utc)
+    values = deployment.effective_values(db)
+    if telemetry_days is None:
+        telemetry_days = int(values.get("telemetry_retention_days", 90))
+    if audit_days is None:
+        audit_days = int(values.get("audit_retention_days", 90))
+    telemetry_cutoff = (now - timedelta(days=max(telemetry_days, 0))).isoformat()
+    audit_cutoff = (now - timedelta(days=max(audit_days, 0))).isoformat()
+
+    def _prune(coll: str, cutoff: str) -> int:
+        deleted = 0
+        for row in db.query(coll):
+            if (row.get("created_at") or "") < cutoff:
+                db.delete(coll, row["id"])
+                deleted += 1
+        return deleted
+
+    return {
+        "telemetry_events": _prune(EVENTS, telemetry_cutoff),
+        "audit_logs": _prune(AUDIT, audit_cutoff),
+        "admin_audit": _prune(ADMIN_AUDIT, audit_cutoff),
+    }
 
 
 # ─── Errors ──────────────────────────────────────────

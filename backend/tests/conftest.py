@@ -155,12 +155,16 @@ def fake_firebase_token_auth(monkeypatch, firestore_client):
     # tests for the closed posture store registration_open False
     # themselves. Seeding here never leaks into those: a stored value is
     # per-test fake Firestore, wiped with the next test.
+    # allow_user_provider_keys is likewise on here only so the existing
+    # provider tests (ordinary users managing provider keys) keep their
+    # posture: the prod default is False, and the gate itself is tested
+    # in test_settings_enforcement with the setting explicitly off/on.
     from app.core import deployment as deployment_module
 
     FirestoreDB(client=firestore_client).set(
         deployment_module.DEPLOYMENT_SETTINGS,
         deployment_module.DEPLOYMENT_DOC_ID,
-        {"registration_open": True},
+        {"registration_open": True, "allow_user_provider_keys": True},
     )
 
     def _override_get_db():
