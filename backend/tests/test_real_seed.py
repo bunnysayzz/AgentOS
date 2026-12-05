@@ -160,8 +160,8 @@ async def test_repair_public_tool_rows(db_session: FirestoreDB):
 async def test_seed_public_content_is_idempotent(db_session: FirestoreDB):
     """Seeding public content twice creates nothing the second time."""
     first = await demo_service.seed_public_content(db_session)
-    assert len(first["tools_created"]) == 3
-    assert len(first["prompts_created"]) == 3
+    assert len(first["tools_created"]) == 6
+    assert len(first["prompts_created"]) == 6
     second = await demo_service.seed_public_content(db_session)
     assert second["tools_created"] == []
     assert second["prompts_created"] == []

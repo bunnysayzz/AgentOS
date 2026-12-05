@@ -7,8 +7,13 @@ from urllib.parse import urlparse
 
 from app.core.db import FirestoreDB, stamp
 from app.models.mcp import LLMProvider
-from app.schemas.mcp import ChatCompletionRequest, ChatCompletionResponse
-from app.services.provider_service import get_api_key_for_provider, get_provider_config, list_provider_configs
+from app.schemas.mcp import ChatCompletionRequest, ChatCompletionResponse, ChatMessage
+from app.services.provider_service import (
+    get_api_key_for_provider,
+    get_provider_config,
+    get_workspace_provider_config,
+    list_provider_configs,
+)
 from app.services.provider_metadata import get_fallback_chain, is_rate_limit_error, get_provider_metadata
 
 LLM_CALLS = "llm_calls"
@@ -688,16 +693,54 @@ async def route_chat_completion(
     execution_id: str | None = None,
     use_fallback: bool = True,
     preferred_provider: LLMProvider | None = None,
+    api_key_override: str | None = None,
 ) -> ChatCompletionResponse:
     """Route a chat completion request to the appropriate LLM provider.
 
     ``preferred_provider`` pins the first provider to try (used by agent and
     workflow execution so an agent's declared provider is honored); the
     normal model-prefix detection + fallback chain still applies afterwards.
+
+    A/B routing: when the request names a ``prompt_id`` or ``ab_test_id``
+    and a running test matches, one variant is picked per the test's
+    traffic_split, its content replaces the system prompt, and the result
+    is recorded against that variant. ``api_key_override`` (guest
+    session-only BYOK) replaces the stored key for the primary provider
+    on this request only; it is never stored.
     """
     await _enforce_hard_limit(db, workspace_id)
     model_name = request.model
-    system_prompt = _build_system_message(request.messages)
+    messages = list(request.messages)
+
+    # ─── A/B test routing ────────────────────────────────────────────
+    ab_test = None
+    ab_variant = None
+    if workspace_id and (request.prompt_id or request.ab_test_id):
+        from app.services import ab_testing as ab_service
+
+        if request.ab_test_id:
+            ab_test = ab_service.get_running_test(db, request.ab_test_id)
+        else:
+            ab_test = ab_service.get_running_test_for_prompt(
+                db, str(workspace_id), request.prompt_id
+            )
+        if ab_test is not None:
+            ab_variant = ab_service.pick_variant(db, ab_test)
+            content = (ab_variant or {}).get("content")
+            if ab_variant is not None and content:
+                replaced = False
+                routed: list[ChatMessage] = []
+                for m in messages:
+                    if m.role == "system" and not replaced:
+                        routed.append(ChatMessage(role="system", content=content))
+                        replaced = True
+                    else:
+                        routed.append(m)
+                if not replaced:
+                    routed.insert(0, ChatMessage(role="system", content=content))
+                messages = routed
+
+    system_prompt = _build_system_message(messages)
     temperature = request.temperature if request.temperature is not None else 0.7
 
     # One provider-resolution path for every chat entry point: the inline
@@ -706,17 +749,20 @@ async def route_chat_completion(
     # was posted to api.openai.com and 404d there. _resolve_provider_chain
     # carries the full prefix map plus default-model matching.
     providers_to_try, primary_provider = await _resolve_provider_chain(
-        db, model_name, preferred_provider
+        db, model_name, preferred_provider,
+        workspace_id=str(workspace_id) if workspace_id else None,
     )
     if not use_fallback:
         providers_to_try = [primary_provider]
 
     last_error = None
-    messages_dict: list[dict] = _clean_messages([m.model_dump() for m in request.messages])
+    messages_dict: list[dict] = _clean_messages([m.model_dump() for m in messages])
 
     for attempt_idx, provider in enumerate(providers_to_try):
-        provider_config = await get_provider_config(db, provider)
+        provider_config = await _get_provider_config_for_workspace(db, provider, workspace_id)
         api_key = get_api_key_for_provider(provider_config)
+        if api_key_override and provider == primary_provider:
+            api_key = api_key_override
         is_fallback = provider != primary_provider
         if not api_key:
             continue  # Skip if no key configured for this provider
@@ -724,11 +770,11 @@ async def route_chat_completion(
         start_time = time.monotonic()
 
         try:
-            messages_dict = _clean_messages([m.model_dump() for m in request.messages])
+            messages_dict = _clean_messages([m.model_dump() for m in messages])
 
             actual_model = model_name
             if is_fallback:
-                default_model = _get_model_for_provider(provider)
+                default_model = (provider_config or {}).get("default_model") or _get_model_for_provider(provider)
                 actual_model = default_model or model_name
 
             if not _is_native_provider(provider):
@@ -810,6 +856,23 @@ async def route_chat_completion(
                 duration_ms, False, None, request.stream,
             )
 
+            # A/B routing: record which variant served this request, so
+            # the results ledger is fed by real traffic, not by hand.
+            if ab_variant is not None and ab_test is not None:
+                from app.services import ab_testing as ab_service
+
+                last_user = next(
+                    (m.content for m in reversed(messages) if m.role == "user"), ""
+                )
+                ab_service.record_ab_result(
+                    db, ab_test["id"],
+                    variant_id=ab_variant["id"],
+                    input_text=last_user or "",
+                    output_text=response_content,
+                    latency_ms=duration_ms,
+                    tokens_used=total_tokens,
+                )
+
             return ChatCompletionResponse(
                 id=f"chatcmpl-{llm_call['id']}",
                 model=actual_model,
@@ -826,6 +889,7 @@ async def route_chat_completion(
                 },
                 cost_usd=cost_usd,
                 created=datetime.now(timezone.utc),
+                ab_variant_id=str(ab_variant["id"]) if ab_variant is not None else None,
             )
 
         except Exception as e:
@@ -855,7 +919,7 @@ async def route_chat_completion(
 
     # All providers failed - return simulated response with error info
     last_user_msg = ""
-    for msg in reversed(request.messages):
+    for msg in reversed(messages):
         if msg.role == "user":
             last_user_msg = msg.content[:100]
             break
@@ -865,7 +929,7 @@ async def route_chat_completion(
         f"Last error: {last_error or 'No configured providers'}. "
         f"Your message: '{last_user_msg}...'"
     )
-    prompt_tokens = max(len(str([m.model_dump() for m in request.messages])) // 4, 10)
+    prompt_tokens = max(len(str([m.model_dump() for m in messages])) // 4, 10)
     completion_tokens = max(len(response_content) // 4, 10)
     total_tokens = prompt_tokens + completion_tokens
     cost_usd = calculate_cost(model_name, prompt_tokens, completion_tokens)
@@ -873,7 +937,7 @@ async def route_chat_completion(
     llm_call = _record_call(
         db, workspace_id, agent_id, execution_id,
         primary_provider, model_name, system_prompt,
-        [m.model_dump() for m in request.messages],
+        [m.model_dump() for m in messages],
         temperature, request.max_tokens,
         response_content, "stop", prompt_tokens, completion_tokens, cost_usd,
         0, True, f"All providers failed. Last: {last_error}", request.stream,
@@ -929,10 +993,24 @@ def _detect_primary_provider(model_name: str) -> LLMProvider:
     return LLMProvider.OPENAI
 
 
+async def _get_provider_config_for_workspace(
+    db: FirestoreDB, provider: LLMProvider, workspace_id: str | None
+) -> dict | None:
+    """Provider config for one call: a workspace override wins over the
+    instance default for that workspace only, everything else falls
+    through to the instance config unchanged."""
+    if workspace_id:
+        override = await get_workspace_provider_config(db, str(workspace_id), provider)
+        if override is not None and override.get("is_active", True):
+            return override
+    return await get_provider_config(db, provider)
+
+
 async def _resolve_provider_chain(
     db: FirestoreDB,
     model_name: str,
     preferred_provider: LLMProvider | None = None,
+    workspace_id: str | None = None,
 ) -> tuple[list[LLMProvider], LLMProvider]:
     """Ordered providers to try (preferred → detected primary → priority chain)
     plus the detected primary provider.
@@ -948,6 +1026,20 @@ async def _resolve_provider_chain(
     primary_provider = _detect_primary_provider(model_name)
     all_configs = await list_provider_configs(db)
     configured_slugs = [c.get("provider") for c in all_configs if c.get("is_active")]
+
+    # A workspace override counts as a configured provider for that
+    # workspace: without it, a workspace whose only key is an override
+    # would never appear in the fallback chain and its calls would fall
+    # through to the instance key (or fail as unconfigured).
+    if workspace_id:
+        from app.services.provider_service import list_workspace_provider_configs
+
+        for cfg in await list_workspace_provider_configs(db, str(workspace_id)):
+            slug = cfg.get("provider")
+            if not slug or slug in configured_slugs:
+                continue
+            configured_slugs.append(slug)
+            all_configs.append({**cfg, "is_active": True})
 
     for cfg in all_configs:
         slug = cfg.get("provider")
@@ -1000,11 +1092,14 @@ async def route_chat_completion_raw(
     temperature = request.temperature if request.temperature is not None else 0.7
     messages_dict = _clean_messages([m.model_dump() for m in request.messages])
 
-    providers_to_try, primary_provider = await _resolve_provider_chain(db, model_name, preferred_provider)
+    providers_to_try, primary_provider = await _resolve_provider_chain(
+        db, model_name, preferred_provider,
+        workspace_id=str(workspace_id) if workspace_id else None,
+    )
     last_error = None
 
     for attempt_idx, provider in enumerate(providers_to_try):
-        provider_config = await get_provider_config(db, provider)
+        provider_config = await _get_provider_config_for_workspace(db, provider, workspace_id)
         api_key = get_api_key_for_provider(provider_config)
         is_fallback = provider != primary_provider
         if not api_key:
@@ -1013,7 +1108,7 @@ async def route_chat_completion_raw(
         start_time = time.monotonic()
         actual_model = model_name
         if is_fallback:
-            actual_model = _get_model_for_provider(provider) or model_name
+            actual_model = (provider_config or {}).get("default_model") or _get_model_for_provider(provider) or model_name
 
         try:
             messages_dict = _clean_messages([m.model_dump() for m in request.messages])
@@ -1200,12 +1295,13 @@ async def stream_chat_completion(
     # Provider resolution mirrors route_chat_completion: preferred provider →
     # model-prefix detection → configured fallback priority chain.
     providers_to_try, primary_provider = await _resolve_provider_chain(
-        db, model_name, preferred_provider
+        db, model_name, preferred_provider,
+        workspace_id=str(workspace_id) if workspace_id else None,
     )
     last_error = None
 
     for attempt_idx, provider in enumerate(providers_to_try):
-        provider_config = await get_provider_config(db, provider)
+        provider_config = await _get_provider_config_for_workspace(db, provider, workspace_id)
         api_key = get_api_key_for_provider(provider_config)
         is_fallback = provider != primary_provider
         if not api_key:
@@ -1214,7 +1310,7 @@ async def stream_chat_completion(
 
         actual_model = model_name
         if is_fallback:
-            actual_model = _get_model_for_provider(provider) or model_name
+            actual_model = (provider_config or {}).get("default_model") or _get_model_for_provider(provider) or model_name
 
         prompt_tokens = 0
         completion_tokens = 0

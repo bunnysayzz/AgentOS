@@ -90,7 +90,17 @@ function MemoryContent({ wsId }: { wsId: string }) {
 
   const { mutate: consolidate, isPending: consolidating } = useMutation({
     mutationFn: () => api.post(`/workspaces/${wsId}/memory/consolidate`, { session_id: sessionId, max_entries: 50 }).then((r) => r.data),
-    onSuccess: (_data: unknown) => { qc.invalidateQueries({ queryKey: ['session-memory', wsId, sessionId] }); toast.success('Memory consolidated', 'Old entries have been compressed.') },
+    onSuccess: (data: { consolidated?: number; summarized?: boolean }) => {
+      qc.invalidateQueries({ queryKey: ['session-memory', wsId, sessionId] })
+      const n = data?.consolidated ?? 0
+      if (n === 0) {
+        toast.success('Memory consolidated', 'Nothing past the limit, no entries removed.')
+      } else if (data?.summarized) {
+        toast.success('Memory consolidated', `${n} old entries summarised into one summary entry, then removed.`)
+      } else {
+        toast.success('Memory consolidated', `${n} old entries removed. No provider was available to summarise them, so they were pruned only.`)
+      }
+    },
   })
 
   const entryList: Entry[] = Array.isArray(entries) ? entries : []

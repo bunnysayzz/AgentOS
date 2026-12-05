@@ -306,55 +306,55 @@ async def main() -> None:
     workflows_plan = [
         WorkflowCreate(
             name="Research-to-Publish Pipeline",
-            description="Research a topic, draft content, review it, then notify the channel.",
+            description="Research a topic, draft content, review it, then summarize the outcome.",
             trigger_type="manual",
             dag_definition={
                 "nodes": [
                     {"id": "research", "type": "agent", "name": "Research Analyst"},
                     {"id": "draft", "type": "agent", "name": "Content Writer"},
                     {"id": "review", "type": "agent", "name": "Code Reviewer"},
-                    {"id": "notify", "type": "tool", "name": "Slack Notifier"},
+                    {"id": "summarize", "type": "agent", "name": "Orchestrator"},
                 ],
                 "edges": [
                     {"source": "research", "target": "draft"},
                     {"source": "draft", "target": "review"},
-                    {"source": "review", "target": "notify"},
+                    {"source": "review", "target": "summarize"},
                 ],
             },
             timeout_seconds=900,
         ),
         WorkflowCreate(
             name="Automated PR Review",
-            description="On pull_request.opened: fetch the diff, review it, post a summary.",
+            description="On pull_request.opened: fetch the diff, review it, then summarize the findings.",
             trigger_type="webhook",
             trigger_config={"event": "pull_request.opened"},
             dag_definition={
                 "nodes": [
                     {"id": "fetch", "type": "tool", "name": "GitHub PR Fetcher"},
                     {"id": "review", "type": "agent", "name": "Code Reviewer"},
-                    {"id": "post", "type": "tool", "name": "Slack Notifier"},
+                    {"id": "summarize", "type": "agent", "name": "Orchestrator"},
                 ],
                 "edges": [
                     {"source": "fetch", "target": "review"},
-                    {"source": "review", "target": "post"},
+                    {"source": "review", "target": "summarize"},
                 ],
             },
             timeout_seconds=600,
         ),
         WorkflowCreate(
             name="Daily Intelligence Brief",
-            description="Scheduled every morning: research trending topics and post a brief.",
+            description="Scheduled every morning: research trending topics and write the brief.",
             trigger_type="schedule",
             schedule_cron="0 8 * * *",
             dag_definition={
                 "nodes": [
                     {"id": "research", "type": "agent", "name": "Research Analyst"},
                     {"id": "summarize", "type": "agent", "name": "Orchestrator"},
-                    {"id": "notify", "type": "tool", "name": "Slack Notifier"},
+                    {"id": "brief", "type": "agent", "name": "Content Writer"},
                 ],
                 "edges": [
                     {"source": "research", "target": "summarize"},
-                    {"source": "summarize", "target": "notify"},
+                    {"source": "summarize", "target": "brief"},
                 ],
             },
             timeout_seconds=600,

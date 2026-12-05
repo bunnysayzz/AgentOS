@@ -185,7 +185,7 @@ class TestWorkspaceConsolidation:
         count = await memory_service.consolidate_workspace_memory(
             db_session, ws["id"], max_entries=5
         )
-        assert count == 7
+        assert count["deleted"] == 7
 
         remaining = await memory_service.list_workspace_memory(
             db_session, ws["id"], limit=100

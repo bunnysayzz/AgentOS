@@ -24,9 +24,10 @@ router = APIRouter(prefix="/demo", tags=["Demo"])
 
 # ─── Guest chat caps ────────────────────────────────────────────────
 # The demo runs on the operator's env-configured provider key, so guest
-# chat is hard-capped per IP: 5 messages a minute, 20 an hour. No key is
-# ever accepted from or stored for a guest; when no demo key is
-# configured the endpoint answers 503 instead of faking a reply.
+# chat is hard-capped per IP: 5 messages a minute, 20 an hour. A guest
+# key sent as X-Demo-Api-Key is used for that one request only and never
+# stored; when no demo key is configured the endpoint answers 503
+# instead of faking a reply.
 GUEST_CHAT_PER_MINUTE = 5
 GUEST_CHAT_PER_HOUR = 20
 GUEST_CHAT_MAX_MESSAGES = 10
@@ -137,8 +138,9 @@ async def demo_chat(
     provider call is recorded in the operator's own LLM-call telemetry
     (cost tracking) like any other completion. When no demo provider key
     is configured this answers 503 with a clear message instead of
-    faking a reply - guests are told to sign in or add their own key
-    for the session (session-only BYOK is a follow-up, not built here).
+    faking a reply, unless the guest sends their own key for the session
+    (``X-Demo-Api-Key`` header): that key is used for this request only
+    and is never stored anywhere.
     """
     from app.core import deployment
 
@@ -169,20 +171,22 @@ async def demo_chat(
         )
 
     # The demo key is the operator's env-configured provider key, read from
-    # the stored provider config (seeded from env at startup). No key is
-    # ever taken from the guest or stored for them.
+    # the stored provider config (seeded from env at startup). A guest may
+    # instead send their own key for this request only (X-Demo-Api-Key):
+    # it is used for this one call and never stored.
+    byok_key = (request.headers.get("x-demo-api-key") or "").strip() or None
     try:
         provider = LLMProvider(str(agent.get("model_provider") or "openai"))
     except ValueError:
         provider = LLMProvider.OPENAI
     config = await get_provider_config(db, provider)
-    if not config or not config.get("is_active") or not get_api_key_for_provider(config):
+    if not byok_key and (not config or not config.get("is_active") or not get_api_key_for_provider(config)):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
                 "Demo chat is not configured: no demo provider key is set on "
                 "this deployment. Sign in and add your own provider key, or "
-                "ask the operator to set one."
+                "paste your own key in the chat box to use it for this session only."
             ),
         )
 
@@ -215,6 +219,7 @@ async def demo_chat(
             agent_id=str(agent["id"]),
             use_fallback=False,
             preferred_provider=provider,
+            api_key_override=byok_key,
         )
     except mcp_service.MCPError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)

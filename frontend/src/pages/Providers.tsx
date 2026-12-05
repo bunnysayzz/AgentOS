@@ -10,6 +10,7 @@ import { toast } from '@/components/Toast'
 import { apiErrorMessage } from '@/types/api'
 import ProviderCard from '@/components/providers/ProviderCard'
 import AddProviderForm from '@/components/providers/AddProviderForm'
+import WorkspaceOverrides from '@/components/providers/WorkspaceOverrides'
 import {
   getProviderColor, getProviderLabel,
   type AddStatus, type DetectResult, type ProviderConfig,
@@ -226,6 +227,8 @@ export default function Providers() {
           ))}
         </div>
       )}
+      {/* ── Workspace overrides ── */}
+      <WorkspaceOverrides />
     </div>
   )
 }

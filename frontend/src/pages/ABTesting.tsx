@@ -168,6 +168,12 @@ function ABTestingContent({ wsId }: { wsId: string }) {
         }
       />
 
+      <p className="text-xs text-surface-500 -mt-3">
+        A running test routes real traffic: chat completions sent with the test prompt
+        get one variant per the traffic split, and each served request is recorded
+        against the variant that answered it. Draft tests route nothing.
+      </p>
+
       {/* Create test */}
       {showCreate && (
         <div className="glass-panel p-5 space-y-4">

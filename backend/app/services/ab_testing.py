@@ -16,6 +16,7 @@ def create_ab_test(
     description: str | None = None,
     prompt_id: str | None = None,
     variants: list[dict] | None = None,
+    traffic_split: int = 50,
 ) -> dict:
     """Create an A/B test with variants."""
     test = {
@@ -25,7 +26,7 @@ def create_ab_test(
         "description": description,
         "prompt_id": prompt_id,
         "status": "draft",
-        "traffic_split": 50,  # % to variant A
+        "traffic_split": max(0, min(100, int(traffic_split))),  # % to variant A
         "created_at": now_iso(),
         "updated_at": now_iso(),
         "started_at": None,
@@ -59,6 +60,66 @@ def list_ab_tests(db: FirestoreDB, workspace_id: str) -> list[dict]:
 def get_ab_test(db: FirestoreDB, test_id: str) -> dict | None:
     """Get an A/B test by ID."""
     return db.get(AB_TESTS, test_id)
+
+
+def get_running_test_for_prompt(
+    db: FirestoreDB, workspace_id: str, prompt_id: str
+) -> dict | None:
+    """The running A/B test for a prompt in a workspace, if one exists.
+
+    At most one running test per prompt is routed: if two were started
+    (e.g. by hand), the most recently started wins and the other keeps
+    recording manual results only.
+    """
+    running = [
+        t for t in db.query(AB_TESTS, "workspace_id", workspace_id)
+        if t.get("status") == "running" and str(t.get("prompt_id") or "") == str(prompt_id)
+    ]
+    if not running:
+        return None
+    running.sort(key=lambda t: t.get("started_at") or "", reverse=True)
+    return running[0]
+
+
+def get_running_test(db: FirestoreDB, test_id: str) -> dict | None:
+    """A test by id, only when it is actually running (else None)."""
+    test = db.get(AB_TESTS, test_id)
+    if test is None or test.get("status") != "running":
+        return None
+    return test
+
+
+def pick_variant(db: FirestoreDB, test: dict, rng: object = None) -> dict | None:
+    """Pick one variant of a running test, weighted by ``traffic_split``.
+
+    ``traffic_split`` is the percent of traffic for the first variant
+    (the control); with two variants the rest goes to the second. With
+    more than two, the remainder is split evenly across the rest. A
+    split of 100 always picks the control, 0 never does. ``rng`` is an
+    injectable ``random`` module (tests pass a seeded one).
+    """
+    import random as _random
+
+    variants = list_variants(db, test["id"])
+    if not variants:
+        return None
+    if len(variants) == 1:
+        return variants[0]
+    rng = rng or _random
+    split = test.get("traffic_split", 50)
+    try:
+        split = int(split)
+    except (TypeError, ValueError):
+        split = 50
+    split = max(0, min(100, split))
+    roll = rng.random() * 100
+    if roll < split:
+        return variants[0]
+    rest = variants[1:]
+    if len(rest) == 1:
+        return rest[0]
+    idx = min(len(rest) - 1, int((roll - split) / (100 - split) * len(rest))) if split < 100 else 0
+    return rest[idx]
 
 
 def start_ab_test(db: FirestoreDB, test_id: str) -> dict:
