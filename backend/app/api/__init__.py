@@ -32,6 +32,7 @@ from app.api.ab_testing import router as ab_testing_router
 from app.api.team import router as team_router
 from app.api.team import invites_router
 from app.api.teams import router as agent_teams_router
+from app.api.orchestrators import router as orchestrators_router
 from app.api.run_schedules import router as run_schedules_router
 from app.api.workspace_providers import router as workspace_providers_router
 from app.api.custom_mcp import router as custom_mcp_router
@@ -70,6 +71,7 @@ router.include_router(ab_testing_router)
 router.include_router(team_router)
 router.include_router(invites_router)
 router.include_router(agent_teams_router)
+router.include_router(orchestrators_router)
 router.include_router(run_schedules_router)
 router.include_router(workspace_providers_router)
 router.include_router(custom_mcp_router)

@@ -1,0 +1,463 @@
+import { useState } from 'react'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { BotIcon, PlusIcon } from '@/components/Icons'
+import api from '@/services/api'
+import { useWorkspaceId } from '@/hooks/useWorkspaceId'
+import RequireWorkspace from '@/components/RequireWorkspace'
+import PageHeader from '@/components/PageHeader'
+import EmptyState from '@/components/EmptyState'
+import CreateModal from '@/components/CreateModal'
+import RunList, { type PublicRun } from '@/components/RunList'
+import { SkeletonCard } from '@/components/Skeleton'
+import { toast } from '@/components/Toast'
+import { apiErrorMessage } from '@/types/api'
+
+interface OrchestratorMember {
+  agent_id: string
+  agent_name?: string
+  role: string
+  description?: string
+  tool_name?: string
+  order?: number
+}
+
+interface Orchestrator {
+  id: string
+  name: string
+  description?: string
+  supervisor_agent_id?: string | null
+  members: OrchestratorMember[]
+  strategy: string
+  max_handoffs: number
+  max_retries_per_member: number
+  created_at: string
+}
+
+interface Agent {
+  id: string
+  name: string
+  description?: string
+}
+
+interface ChildRun {
+  run_id: string
+  agent_id: string
+  agent_name: string
+  role?: string
+  status: string
+  output?: string
+  error?: string
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number; cost_usd: number }
+}
+
+interface OrchestratorRunResult {
+  run_id: string
+  orchestrator_id: string
+  strategy: string
+  status: string
+  output?: string
+  error?: string
+  handoffs: number
+  max_handoffs: number
+  child_runs: ChildRun[]
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number; cost_usd: number }
+  total_usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number; cost_usd: number }
+}
+
+const STRATEGIES = [
+  {
+    id: 'supervisor',
+    label: 'Supervisor',
+    hint: 'One agent delegates to members and synthesizes their results.',
+  },
+  {
+    id: 'sequential',
+    label: 'Sequential',
+    hint: 'Members run in order, each on the last one\u2019s output.',
+  },
+  {
+    id: 'parallel',
+    label: 'Parallel',
+    hint: 'All members run at once, then their results are combined.',
+  },
+]
+
+const DEFAULT_FORM = {
+  name: '',
+  description: '',
+  strategy: 'supervisor',
+  supervisor_agent_id: '',
+  member_ids: [] as string[],
+  member_roles: {} as Record<string, string>,
+}
+
+export default function Orchestrators() {
+  const wsId = useWorkspaceId()
+  return (
+    <RequireWorkspace title="Orchestrators" description="Select a workspace to view orchestrators" wsId={wsId}>
+      {(wsId) => <OrchestratorsContent wsId={wsId} />}
+    </RequireWorkspace>
+  )
+}
+
+function OrchestratorsContent({ wsId }: { wsId: string }) {
+  const qc = useQueryClient()
+  const [showCreate, setShowCreate] = useState(false)
+  const [form, setForm] = useState(DEFAULT_FORM)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [runInput, setRunInput] = useState('')
+  const [runResult, setRunResult] = useState<OrchestratorRunResult | null>(null)
+
+  const { data: orchestratorsData, isLoading } = useQuery({
+    queryKey: ['orchestrators', wsId],
+    queryFn: () => api.get(`/workspaces/${wsId}/orchestrators`).then((r) => r.data),
+    enabled: !!wsId,
+  })
+  const { data: agentsData } = useQuery({
+    queryKey: ['agents', wsId],
+    queryFn: () => api.get(`/workspaces/${wsId}/agents/`).then((r) => r.data),
+    enabled: !!wsId,
+  })
+
+  const orchestrators: Orchestrator[] = Array.isArray(orchestratorsData)
+    ? orchestratorsData
+    : (orchestratorsData?.orchestrators ?? [])
+  const agents: Agent[] = Array.isArray(agentsData) ? agentsData : (agentsData?.agents ?? [])
+  const selected = orchestrators.find((o) => o.id === selectedId) ?? null
+  const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? id
+
+  const { mutate: create, isPending: creating } = useMutation({
+    mutationFn: () =>
+      api.post(`/workspaces/${wsId}/orchestrators`, {
+        name: form.name,
+        description: form.description || undefined,
+        strategy: form.strategy,
+        supervisor_agent_id: form.supervisor_agent_id || undefined,
+        members: form.member_ids.map((id) => ({
+          agent_id: id,
+          role: form.member_roles[id]?.trim() || 'member',
+        })),
+      }).then((r) => r.data),
+    onSuccess: (data: Orchestrator) => {
+      qc.invalidateQueries({ queryKey: ['orchestrators', wsId] })
+      setShowCreate(false)
+      setForm(DEFAULT_FORM)
+      setSelectedId(data.id)
+      toast.success('Orchestrator created', `"${data.name}" is ready.`)
+    },
+    onError: (err: unknown) => toast.error('Could not create orchestrator', apiErrorMessage(err)),
+  })
+
+  const { mutate: runOrchestrator, isPending: running } = useMutation({
+    mutationFn: (input: string) =>
+      api.post<OrchestratorRunResult>(`/workspaces/${wsId}/orchestrators/${selectedId}/runs`, { input }).then((r) => r.data),
+    onSuccess: (data) => {
+      setRunResult(data)
+      qc.invalidateQueries({ queryKey: ['orchestrator-runs', wsId, selectedId] })
+      if (data.status !== 'completed') {
+        toast.error('Orchestrator run failed', data.error || 'The orchestrator run failed.')
+      }
+    },
+    onError: (err: unknown) => toast.error('Could not run orchestrator', apiErrorMessage(err)),
+  })
+
+  // Runs for the selected orchestrator, newest first, with trigger source.
+  const { data: orchestratorRunsData } = useQuery({
+    queryKey: ['orchestrator-runs', wsId, selectedId],
+    queryFn: () =>
+      api.get(`/workspaces/${wsId}/orchestrators/${selectedId}/runs`).then((r) => r.data),
+    enabled: !!wsId && !!selectedId,
+  })
+  const orchestratorRuns: PublicRun[] = Array.isArray(orchestratorRunsData?.runs) ? orchestratorRunsData.runs : []
+
+  const toggleMember = (id: string) => {
+    setForm((f) => ({
+      ...f,
+      member_ids: f.member_ids.includes(id)
+        ? f.member_ids.filter((m) => m !== id)
+        : [...f.member_ids, id],
+    }))
+  }
+
+  const moveMember = (id: string, direction: -1 | 1) => {
+    setForm((f) => {
+      const index = f.member_ids.indexOf(id)
+      const target = index + direction
+      if (index < 0 || target < 0 || target >= f.member_ids.length) return f
+      const next = [...f.member_ids]
+      next[index] = f.member_ids[target]
+      next[target] = id
+      return { ...f, member_ids: next }
+    })
+  }
+
+  const supervisorRequired = form.strategy === 'supervisor'
+  const canCreate =
+    form.name.trim() !== '' &&
+    (!supervisorRequired || form.supervisor_agent_id !== '') &&
+    form.member_ids.length > 0
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Orchestrators"
+        subtitle="Run agents together: a supervisor that delegates, a pipeline in order, or everyone at once. A team only supervises; an orchestrator runs all three."
+        actions={
+          <button
+            type="button"
+            className="btn-primary flex items-center gap-2"
+            onClick={() => setShowCreate(true)}
+          >
+            <PlusIcon size={16} /> New orchestrator
+          </button>
+        }
+      />
+
+      {isLoading ? (
+        <div className="grid gap-4 md:grid-cols-2"><SkeletonCard /><SkeletonCard /></div>
+      ) : orchestrators.length === 0 ? (
+        <EmptyState
+          icon={<BotIcon size={24} />}
+          title="No orchestrators yet"
+          description="Create an orchestrator: pick a strategy, then the member agents it runs. Runs live on each orchestrator, and appear here once one exists."
+          action={<button onClick={() => setShowCreate(true)} className="btn-primary">New orchestrator</button>}
+        />
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div className="space-y-3">
+            {orchestrators.map((orchestrator) => (
+              <button
+                key={orchestrator.id}
+                type="button"
+                onClick={() => { setSelectedId(orchestrator.id); setRunResult(null) }}
+                className={`card w-full text-left ${selectedId === orchestrator.id ? 'ring-2 ring-[var(--hatch-widget-accent)]' : ''}`}
+              >
+                <div className="font-medium">{orchestrator.name}</div>
+                {orchestrator.description && (
+                  <p className="text-sm text-[var(--hatch-widget-muted)]">{orchestrator.description}</p>
+                )}
+                {orchestrator.supervisor_agent_id && (
+                  <p className="mt-1 text-sm">
+                    Supervisor: {agentName(orchestrator.supervisor_agent_id)}
+                  </p>
+                )}
+                <p className="text-sm text-[var(--hatch-widget-muted)]">
+                  Members: {orchestrator.members.map((m) => `${m.agent_name ?? agentName(m.agent_id)} (${m.role})`).join(', ')}
+                </p>
+                <p className="text-xs text-[var(--hatch-widget-muted)]">
+                  {orchestrator.strategy} strategy, max {orchestrator.max_handoffs} handoffs per run
+                </p>
+              </button>
+            ))}
+          </div>
+
+          {selected && (
+            <div className="space-y-4">
+            <div className="card space-y-4">
+              <h2 className="font-medium">Run {selected.name}</h2>
+              <textarea
+                value={runInput}
+                onChange={(e) => setRunInput(e.target.value)}
+                placeholder="What should the orchestrator do? e.g. Research fusion energy, then write a short brief."
+                rows={3}
+                className="input-field w-full"
+              />
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={running || runInput.trim() === ''}
+                onClick={() => runOrchestrator(runInput.trim())}
+              >
+                {running ? 'Running...' : 'Run orchestrator'}
+              </button>
+              {runResult && (
+                <div className="space-y-3">
+                  <p className="text-sm">
+                    Status: <strong>{runResult.status}</strong>
+                    {' · '}Strategy: {runResult.strategy}
+                    {' · '}Total: {runResult.total_usage.total_tokens} tokens, ${runResult.total_usage.cost_usd.toFixed(5)}
+                  </p>
+                  {runResult.output && (
+                    <div>
+                      <p className="microlabel">Final answer</p>
+                      <p className="whitespace-pre-wrap text-sm">{runResult.output}</p>
+                    </div>
+                  )}
+                  {runResult.error && (
+                    <p className="text-sm text-red-600">{runResult.error}</p>
+                  )}
+                  <div>
+                    <p className="microlabel">Sub-runs</p>
+                    <ul className="space-y-2">
+                      {runResult.child_runs.map((child) => (
+                        <li key={child.run_id} className="rounded border border-[var(--hatch-widget-border)] p-2 text-sm">
+                          <p>
+                            <strong>{child.agent_name}</strong> ({child.role}) - {child.status}
+                            {' · '}{child.usage.total_tokens} tokens, ${child.usage.cost_usd.toFixed(5)}
+                          </p>
+                          {child.output && <p className="whitespace-pre-wrap text-[var(--hatch-widget-muted)]">{child.output}</p>}
+                          {child.error && <p className="text-red-600">{child.error}</p>}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="card space-y-3">
+              <h3 className="font-medium">Runs</h3>
+              <RunList
+                runs={orchestratorRuns}
+                onExpand={async (runId) =>
+                  api
+                    .get(`/workspaces/${wsId}/orchestrators/${selected.id}/runs/${runId}`)
+                    .then((r) => r.data as PublicRun)
+                    .catch(() => null)
+                }
+              />
+            </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {showCreate && (
+        <CreateModal
+          title="New orchestrator"
+          onClose={() => setShowCreate(false)}
+          footer={
+            <>
+              <button onClick={() => setShowCreate(false)} className="btn-secondary flex-1">Cancel</button>
+              <button onClick={() => create()} disabled={!canCreate || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
+                {creating ? 'Creating...' : <><PlusIcon size={16} />Create orchestrator</>}
+              </button>
+            </>
+          }
+        >
+          <div>
+            <label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label>
+            <input
+              type="text"
+              className="input-field w-full"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              placeholder="Fusion Pipeline"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-surface-300 mb-1.5">Description</label>
+            <input
+              type="text"
+              className="input-field w-full"
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              placeholder="Research then write"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-surface-300 mb-1.5">Strategy</label>
+            <div className="space-y-2">
+              {STRATEGIES.map((s) => (
+                <label key={s.id} className="flex items-start gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name="strategy"
+                    value={s.id}
+                    checked={form.strategy === s.id}
+                    onChange={() => setForm({ ...form, strategy: s.id })}
+                    className="mt-1"
+                  />
+                  <span>
+                    <span className="font-medium">{s.label}</span>
+                    <span className="block text-xs text-surface-500">{s.hint}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-surface-300 mb-1.5">
+              Supervisor agent {supervisorRequired ? '' : '(optional, used for synthesis)'}
+            </label>
+            <select
+              className="input-field w-full"
+              value={form.supervisor_agent_id}
+              onChange={(e) => setForm({ ...form, supervisor_agent_id: e.target.value })}
+            >
+              <option value="">Pick a supervisor agent</option>
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>{a.name}</option>
+              ))}
+            </select>
+            {!supervisorRequired && (
+              <p className="mt-1 text-xs text-surface-500">
+                Without a supervisor, sequential runs end with the last member, and parallel runs join the member outputs.
+              </p>
+            )}
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-surface-300 mb-1.5">Members (role each)</label>
+            <div className="space-y-2">
+              {agents
+                .filter((a) => a.id !== form.supervisor_agent_id)
+                .map((a) => (
+                  <label key={a.id} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={form.member_ids.includes(a.id)}
+                      onChange={() => toggleMember(a.id)}
+                    />
+                    <span className="w-32 truncate">{a.name}</span>
+                    <input
+                      type="text"
+                      className="input-field flex-1"
+                      placeholder="role, e.g. researcher"
+                      value={form.member_roles[a.id] ?? ''}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          member_roles: { ...f.member_roles, [a.id]: e.target.value },
+                        }))
+                      }
+                    />
+                  </label>
+                ))}
+            </div>
+            {form.member_ids.length > 1 && (
+              <div className="mt-3">
+                <p className="text-xs text-surface-500 mb-1.5">Member order (the sequential run order)</p>
+                <ul className="space-y-1">
+                  {form.member_ids.map((id, index) => (
+                    <li key={id} className="flex items-center gap-2 text-sm">
+                      <span className="w-6 text-xs text-surface-500">{index + 1}.</span>
+                      <span className="flex-1 truncate">{agentName(id)}</span>
+                      <button
+                        type="button"
+                        aria-label={`Move ${agentName(id)} up`}
+                        disabled={index === 0}
+                        onClick={() => moveMember(id, -1)}
+                        className="btn-secondary px-2 py-1 text-xs disabled:opacity-40"
+                      >
+                        Up
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Move ${agentName(id)} down`}
+                        disabled={index === form.member_ids.length - 1}
+                        onClick={() => moveMember(id, 1)}
+                        className="btn-secondary px-2 py-1 text-xs disabled:opacity-40"
+                      >
+                        Down
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        </CreateModal>
+      )}
+    </div>
+  )
+}

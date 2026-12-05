@@ -1,0 +1,424 @@
+"""Orchestrator API.
+
+An Orchestrator is a strategy (supervisor, sequential, or parallel)
+plus member agents with roles and an explicit order. Endpoints:
+
+- POST/GET /workspaces/{wid}/orchestrators, GET/PATCH/DELETE .../orchestrators/{orchestrator_id}
+- POST .../orchestrators/{orchestrator_id}/runs: run the orchestrator
+  in sync, stream, or background mode, same contract as the team runs
+  API: sync blocks with the envelope, stream replays the stored steps
+  as SSE, background returns 202 + run_id and posts the result to
+  webhook_url when it finishes.
+- GET .../orchestrators/{orchestrator_id}/runs: list parent runs
+- GET .../orchestrators/{orchestrator_id}/runs/{run_id}: parent trace
+  with child runs
+- GET .../orchestrators/{orchestrator_id}/runs/{run_id}/stream:
+  re-attach to a run's event stream
+"""
+
+import asyncio
+import json
+import logging
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from app.core.db import FirestoreDB
+from app.core.database import get_db
+from app.api.agent_runs import _post_webhook
+from app.api.deps import get_current_user
+from app.api.workspaces import get_workspace_for_guest_read, require_workspace_role
+from app.models.workspace import MembershipRole, Workspace
+from app.services import agent_service, orchestrator_runner, orchestrator_service, run_store, supervisor_service
+from app.services.orchestrator_service import OrchestratorValidationError
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(
+    prefix="/workspaces/{workspace_id}/orchestrators",
+    tags=["Orchestrators"],
+)
+
+
+class OrchestratorMemberIn(BaseModel):
+    agent_id: str = Field(..., min_length=1, max_length=128)
+    role: str = Field(..., min_length=1, max_length=128)
+    description: str | None = Field(None, max_length=1000)
+
+
+class OrchestratorCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=256)
+    description: str | None = Field(None, max_length=2000)
+    supervisor_agent_id: str | None = Field(None, min_length=1, max_length=128)
+    members: list[OrchestratorMemberIn] = Field(..., min_length=1, max_length=10)
+    strategy: str = Field("supervisor", max_length=32)
+    max_handoffs: int | None = Field(None, ge=1, le=25)
+    max_retries_per_member: int | None = Field(None, ge=0, le=3)
+
+
+class OrchestratorUpdate(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=256)
+    description: str | None = Field(None, max_length=2000)
+    supervisor_agent_id: str | None = Field(None, min_length=1, max_length=128)
+    members: list[OrchestratorMemberIn] | None = Field(None, min_length=1, max_length=10)
+    strategy: str | None = Field(None, max_length=32)
+    max_handoffs: int | None = Field(None, ge=1, le=25)
+    max_retries_per_member: int | None = Field(None, ge=0, le=3)
+
+
+class OrchestratorRunCreate(BaseModel):
+    input: str = Field(..., min_length=1, max_length=20000)
+    session_id: str | None = Field(None, max_length=128)
+    user_id: str | None = Field(None, max_length=128)
+    # Same modes as the team runs API: sync blocks with the envelope,
+    # stream replays the stored steps as SSE, background returns 202 +
+    # run_id and posts the result to webhook_url.
+    mode: str = Field("sync", pattern="^(sync|stream|background)$")
+    webhook_url: str | None = Field(None, max_length=2048)
+    # How this run was started. An external caller passes "api" so its
+    # runs show up as API runs in the trace list. Defaults to manual.
+    trigger_source: str | None = Field(None, max_length=32)
+    max_handoffs: int | None = Field(None, ge=1, le=25)
+    max_turns: int | None = Field(None, ge=1, le=25)
+    max_tokens_total: int | None = Field(None, ge=1)
+    max_cost_usd: float | None = Field(None, ge=0)
+
+
+async def _get_orchestrator_or_404(db: FirestoreDB, workspace: Workspace, orchestrator_id: UUID) -> dict:
+    orchestrator = await orchestrator_service.get_orchestrator_by_id(db, str(orchestrator_id))
+    if orchestrator is None or str(orchestrator.get("workspace_id") or "") != str(workspace.id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Orchestrator not found")
+    return orchestrator
+
+
+def _budget_overrides(body: OrchestratorRunCreate) -> dict:
+    overrides: dict = {}
+    if body.max_turns is not None:
+        overrides["max_turns"] = body.max_turns
+    if body.max_tokens_total is not None:
+        overrides["max_tokens_total"] = body.max_tokens_total
+    if body.max_cost_usd is not None:
+        overrides["max_cost_usd"] = body.max_cost_usd
+    return overrides
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_orchestrator(
+    body: OrchestratorCreate,
+    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    current_user: dict = Depends(get_current_user),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Create an orchestrator. Members, supervisor and strategy are validated now."""
+    try:
+        orchestrator = await orchestrator_service.create_orchestrator(
+            db, str(workspace.id), body.name,
+            [m.model_dump() for m in body.members],
+            supervisor_agent_id=body.supervisor_agent_id,
+            description=body.description,
+            strategy=body.strategy,
+            max_handoffs=body.max_handoffs,
+            max_retries_per_member=body.max_retries_per_member,
+            created_by=str(current_user.get("id") or ""),
+        )
+    except OrchestratorValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return orchestrator_service.public_orchestrator(orchestrator)
+
+
+@router.get("")
+async def list_orchestrators(
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=100),
+    db: FirestoreDB = Depends(get_db),
+):
+    """List orchestrators in the workspace, newest first."""
+    orchestrators, total = await orchestrator_service.list_workspace_orchestrators(
+        db, str(workspace.id), page=page, page_size=page_size,
+    )
+    return {
+        "orchestrators": [orchestrator_service.public_orchestrator(o) for o in orchestrators],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
+@router.get("/{orchestrator_id}")
+async def get_orchestrator(
+    orchestrator_id: UUID,
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    db: FirestoreDB = Depends(get_db),
+):
+    orchestrator = await _get_orchestrator_or_404(db, workspace, orchestrator_id)
+    return orchestrator_service.public_orchestrator(orchestrator)
+
+
+@router.patch("/{orchestrator_id}")
+async def update_orchestrator(
+    orchestrator_id: UUID,
+    body: OrchestratorUpdate,
+    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    db: FirestoreDB = Depends(get_db),
+):
+    orchestrator = await _get_orchestrator_or_404(db, workspace, orchestrator_id)
+    try:
+        updated = await orchestrator_service.update_orchestrator(
+            db, orchestrator, body.model_dump(exclude_unset=True),
+        )
+    except OrchestratorValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return orchestrator_service.public_orchestrator(updated)
+
+
+@router.delete("/{orchestrator_id}")
+async def delete_orchestrator(
+    orchestrator_id: UUID,
+    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    db: FirestoreDB = Depends(get_db),
+):
+    orchestrator = await _get_orchestrator_or_404(db, workspace, orchestrator_id)
+    await orchestrator_service.delete_orchestrator(db, orchestrator)
+    return {"deleted": True, "orchestrator_id": str(orchestrator["id"])}
+
+
+async def _run_orchestrator_background(
+    db: FirestoreDB, orchestrator: dict, run: dict, body: OrchestratorRunCreate, user_id: str | None
+) -> None:
+    """Background-mode worker: run the orchestrator, then notify the webhook."""
+    try:
+        result = await orchestrator_runner.run_orchestrator(
+            db, orchestrator, body.input,
+            session_id=run.get("session_id"),
+            user_id=user_id,
+            budget_overrides=_budget_overrides(body),
+            max_handoffs=body.max_handoffs,
+            existing_run=run,
+            trigger_source=body.trigger_source,
+        )
+    except Exception as exc:  # noqa: BLE001 - background failures are recorded, not raised
+        logger.exception("background orchestrator run %s failed: %s", run.get("id"), exc)
+        # run_orchestrator finishes the row itself once the run starts,
+        # but a failure before that (e.g. a member was deleted) would
+        # leave it "running" forever. Finish it here so the trace
+        # always ends in a terminal state.
+        try:
+            fresh = await run_store.get_run(db, str(run["id"]))
+            if fresh is not None and fresh.get("status") not in ("completed", "failed", "cancelled"):
+                run_store.finish_run(db, fresh, "failed", error_message=str(exc))
+        except Exception:
+            pass
+        result = {"run_id": str(run["id"]), "status": "failed", "error": str(exc)}
+    if body.webhook_url:
+        await _post_webhook(body.webhook_url, result)
+
+
+async def _orchestrator_run_events(db: FirestoreDB, run: dict):
+    """Replay an orchestrator run's stored steps as SSE events, then wait for it.
+
+    Same shape as the team stream: model steps become ModelDelta,
+    handoff steps become ToolCallCompleted, and the run ends with
+    RunCompleted / RunFailed / RunPaused. A finished run replays and
+    ends at once; a live run waits up to 60 seconds for new steps.
+    """
+    seen = 0
+    deadline = asyncio.get_event_loop().time() + 60
+    while True:
+        fresh = await run_store.get_run(db, str(run["id"]))
+        steps = await run_store.list_steps(db, str(run["id"]))
+        if not seen:
+            yield "event: RunStarted\ndata: " + json.dumps({
+                "type": "run_started", "run_id": str(run["id"]),
+                "session_id": fresh.get("session_id"),
+                "orchestrator_id": fresh.get("orchestrator_id"), "status": fresh.get("status"),
+            }, default=str) + "\n\n"
+        for step in steps[seen:]:
+            kind = step.get("kind")
+            if kind == "model":
+                name, payload = "ModelDelta", {
+                    "type": "model_delta", "run_id": str(run["id"]),
+                    "content": step.get("output") or "",
+                    "model": step.get("model"),
+                    "usage": {
+                        "prompt_tokens": step.get("prompt_tokens") or 0,
+                        "completion_tokens": step.get("completion_tokens") or 0,
+                        "cost_usd": step.get("cost_usd") or 0.0,
+                    },
+                }
+            elif kind == "handoff":
+                name, payload = "ToolCallCompleted", {
+                    "type": "tool_call_completed", "run_id": str(run["id"]),
+                    "tool": step.get("tool_name"),
+                    "ok": step.get("status") == "completed",
+                    "attempts": step.get("attempts") or 1,
+                    "output": step.get("output"),
+                }
+            else:
+                continue
+            yield f"event: {name}\ndata: {json.dumps(payload, default=str)}\n\n"
+        seen = len(steps)
+        status = (fresh or {}).get("status")
+        if status in ("completed", "failed", "cancelled", "paused", "awaiting_approval"):
+            if status in ("paused", "awaiting_approval"):
+                name, event_type = "RunPaused", "run_paused"
+            else:
+                name = "RunCompleted" if status == "completed" else "RunFailed"
+                event_type = "run_completed" if status == "completed" else "run_failed"
+            yield "event: " + name + "\ndata: " + json.dumps({
+                "type": event_type,
+                "run_id": str(run["id"]), "session_id": fresh.get("session_id"),
+                "status": status, "output": fresh.get("output"),
+                "error": fresh.get("error_message"),
+                "usage": {
+                    "prompt_tokens": fresh.get("prompt_tokens") or 0,
+                    "completion_tokens": fresh.get("completion_tokens") or 0,
+                    "total_tokens": fresh.get("total_tokens") or 0,
+                    "cost_usd": fresh.get("cost_usd") or 0.0,
+                },
+            }, default=str) + "\n\n"
+            return
+        if asyncio.get_event_loop().time() >= deadline:
+            return
+        await asyncio.sleep(1)
+
+
+@router.post("/{orchestrator_id}/runs", status_code=status.HTTP_200_OK)
+async def run_orchestrator_endpoint(
+    orchestrator_id: UUID,
+    body: OrchestratorRunCreate,
+    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    current_user: dict = Depends(get_current_user),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Run the orchestrator: members run per the strategy, then the result.
+
+    Sync blocks until the run finishes or fails. Stream replays the
+    stored steps as SSE while the run goes. Background returns 202 +
+    run_id at once and posts the result to webhook_url when done.
+    Each member run is a first-class sub-run; the response links every
+    child run id with its own tokens and cost.
+    """
+    orchestrator = await _get_orchestrator_or_404(db, workspace, orchestrator_id)
+    user_id = body.user_id or str(current_user.get("id") or "")
+    if body.mode == "background":
+        from app.services.execution_engine import schedule as _schedule
+
+        run_agent = await _get_run_agent(db, orchestrator)
+        run = await run_store.create_run(
+            db, run_agent, body.input,
+            session_id=body.session_id, user_id=user_id,
+            orchestrator_id=str(orchestrator["id"]), trigger_source=body.trigger_source,
+        )
+        _schedule(db, lambda: _run_orchestrator_background(db, orchestrator, run, body, user_id))
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content={
+                "run_id": str(run["id"]),
+                "orchestrator_run_id": str(run["id"]),
+                "session_id": run.get("session_id"),
+                "status": "pending",
+            },
+        )
+    if body.mode == "stream":
+        from app.services.execution_engine import schedule as _schedule
+
+        run_agent = await _get_run_agent(db, orchestrator)
+        run = await run_store.create_run(
+            db, run_agent, body.input,
+            session_id=body.session_id, user_id=user_id,
+            orchestrator_id=str(orchestrator["id"]), trigger_source=body.trigger_source,
+        )
+        _schedule(db, lambda: _run_orchestrator_background(db, orchestrator, run, body, user_id))
+        return StreamingResponse(_orchestrator_run_events(db, run), media_type="text/event-stream")
+    try:
+        return await orchestrator_runner.run_orchestrator(
+            db, orchestrator, body.input,
+            session_id=body.session_id,
+            user_id=user_id,
+            budget_overrides=_budget_overrides(body),
+            max_handoffs=body.max_handoffs,
+            trigger_source=body.trigger_source,
+        )
+    except orchestrator_runner.OrchestratorRunError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+async def _get_run_agent(db: FirestoreDB, orchestrator: dict) -> dict:
+    """Load the agent the parent run row belongs to: supervisor, else first member."""
+    supervisor_id = orchestrator.get("supervisor_agent_id")
+    if supervisor_id:
+        agent = await agent_service.get_agent_by_id(db, str(supervisor_id))
+        if agent is not None and not agent.get("deleted_at"):
+            return agent
+    members = orchestrator.get("members") or []
+    if members:
+        agent = await agent_service.get_agent_by_id(db, str(members[0].get("agent_id")))
+        if agent is not None and not agent.get("deleted_at"):
+            return agent
+    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="orchestrator has no usable agent for the run")
+
+
+@router.get("/{orchestrator_id}/runs")
+async def list_orchestrator_runs(
+    orchestrator_id: UUID,
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    status_filter: str | None = Query(None, alias="status"),
+    trigger_source: str | None = Query(None, description="manual, api, schedule, webhook"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=100),
+    db: FirestoreDB = Depends(get_db),
+):
+    """List parent runs for the orchestrator, newest first."""
+    orchestrator = await _get_orchestrator_or_404(db, workspace, orchestrator_id)
+    runs, total = await run_store.list_runs(
+        db, workspace_id=str(workspace.id), orchestrator_id=str(orchestrator["id"]),
+        status=status_filter, page=page, page_size=page_size,
+        parent_only=True, trigger_source=trigger_source,
+    )
+    return {
+        "runs": [run_store.public_run(r) for r in runs],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
+@router.get("/{orchestrator_id}/runs/{run_id}/stream")
+async def stream_orchestrator_run(
+    orchestrator_id: UUID,
+    run_id: UUID,
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Re-attach to an orchestrator run's event stream (same events as POST stream)."""
+    orchestrator = await _get_orchestrator_or_404(db, workspace, orchestrator_id)
+    run = await run_store.get_run(db, str(run_id))
+    if (
+        run is None
+        or str(run.get("orchestrator_id") or "") != str(orchestrator["id"])
+        or run.get("parent_run_id")
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Orchestrator run not found")
+    return StreamingResponse(_orchestrator_run_events(db, run), media_type="text/event-stream")
+
+
+@router.get("/{orchestrator_id}/runs/{run_id}")
+async def get_orchestrator_run(
+    orchestrator_id: UUID,
+    run_id: UUID,
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Parent trace for an orchestrator run, with each child run expanded."""
+    orchestrator = await _get_orchestrator_or_404(db, workspace, orchestrator_id)
+    run = await run_store.get_run(db, str(run_id))
+    if (
+        run is None
+        or str(run.get("orchestrator_id") or "") != str(orchestrator["id"])
+        or run.get("parent_run_id")
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Orchestrator run not found")
+    return await supervisor_service.orchestrator_run_trace(db, run)

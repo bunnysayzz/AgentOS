@@ -163,6 +163,16 @@ def _child_summary(result: dict) -> dict:
 
 async def team_run_trace(db: FirestoreDB, run: dict) -> dict:
     """Parent trace with each child run expanded, steps included."""
+    return await _parent_run_trace(db, run)
+
+
+async def orchestrator_run_trace(db: FirestoreDB, run: dict) -> dict:
+    """Parent trace for an orchestrator run, child runs expanded."""
+    return await _parent_run_trace(db, run)
+
+
+async def _parent_run_trace(db: FirestoreDB, run: dict) -> dict:
+    """Parent trace with each child run expanded, steps included."""
     steps = await run_store.list_steps(db, str(run["id"]))
     child_runs = []
     for child_id in run.get("child_run_ids") or []:
@@ -184,6 +194,7 @@ async def run_team(
     max_handoffs: int | None = None,
     existing_run: dict | None = None,
     trigger_source: str | None = None,
+    orchestrator_id: str | None = None,
 ) -> dict:
     """Run a team to completion and return the team envelope.
 
@@ -194,6 +205,13 @@ async def run_team(
     ``existing_run`` lets a caller (background mode, the scheduler)
     create the parent run row first so the run_id is known before the
     loop starts; the loop then reuses that row instead of creating one.
+
+    ``orchestrator_id`` is set by the orchestrator runner when a
+    supervisor-strategy orchestrator runs through this loop: the
+    parent and child rows are tagged with the orchestrator id instead
+    of a team id, and the envelope carries ``orchestrator_run_id`` /
+    ``orchestrator_id`` alongside the team keys. Team behaviour is
+    unchanged when it is absent.
     """
     started_mono = time.monotonic()
     supervisor, members = await _load_team_agents(db, team)
@@ -210,7 +228,9 @@ async def run_team(
     else:
         run = await run_store.create_run(
             db, supervisor, input_text,
-            session_id=session_id, user_id=user_id, team_id=str(team["id"]),
+            session_id=session_id, user_id=user_id,
+            team_id=None if orchestrator_id else str(team["id"]),
+            orchestrator_id=orchestrator_id,
             trigger_source=trigger_source,
         )
     run["status"] = "running"
@@ -362,7 +382,11 @@ async def run_team(
                     child_row = await run_store.get_run(db, str(child_id)) if child_id else None
                     if child_row is not None:
                         child_row["parent_run_id"] = str(run["id"])
-                        child_row["team_id"] = str(team["id"])
+                        if orchestrator_id:
+                            child_row["orchestrator_id"] = orchestrator_id
+                            child_row["team_id"] = None
+                        else:
+                            child_row["team_id"] = str(team["id"])
                         run_store.save_run(db, child_row)
                         run["child_run_ids"] = list(run.get("child_run_ids") or []) + [str(child_id)]
                         run["child_tokens"] = (run.get("child_tokens") or 0) + (child_row.get("total_tokens") or 0)
@@ -484,7 +508,9 @@ async def run_team(
     return {
         "team_run_id": str(run["id"]),
         "run_id": str(run["id"]),
-        "team_id": str(team["id"]),
+        "team_id": None if orchestrator_id else str(team["id"]),
+        "orchestrator_run_id": str(run["id"]) if orchestrator_id else None,
+        "orchestrator_id": orchestrator_id,
         "status": status,
         "output": final_content or None,
         "error": error,
