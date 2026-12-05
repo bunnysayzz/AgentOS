@@ -19,7 +19,12 @@ client-side via Firebase Auth. This router exposes:
   enrolment for the signed-in user. ``POST /auth/2fa/challenge``
   trades a challenge token + code for a session token.
 - ``GET /auth/me`` - current user profile.
-- ``POST /auth/logout`` - no-op (client clears its own session).
+- ``POST /auth/refresh`` - trade a refresh token for a fresh access
+  token (rotates the refresh token). Local JWT sessions only.
+- ``POST /auth/logout`` - revoke the current session server-side, so
+  its refresh token stops working. ``POST /auth/logout-all`` revokes
+  every session for the account (the way out when the session cap
+  blocks a new sign-in).
 
 Two-factor enforcement: every login path (local signin, Firebase
 exchange, SSO callback) returns a 401 with
@@ -40,9 +45,8 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.db import AnyDB
 from app.core.firebase import verify_firebase_token
-from app.core.security import create_access_token
 from app.schemas.user import UserResponse
-from app.services import auth_service, two_factor
+from app.services import auth_service, session_service, two_factor
 from app.services import sso as sso_service
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -60,8 +64,13 @@ class LocalAuthRequest(BaseModel):
 
 class LocalAuthResponse(BaseModel):
     access_token: str
+    refresh_token: str
     token_type: str = "bearer"
     user: UserResponse
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str = Field(..., min_length=1)
 
 
 class TwoFactorSetupRequest(BaseModel):
@@ -96,9 +105,30 @@ def _require_local_auth() -> None:
         )
 
 
-def _local_token_response(user: dict) -> LocalAuthResponse:
+def _local_token_response(
+    db: AnyDB, user: dict, request: Request | None = None
+) -> LocalAuthResponse:
+    """Issue a session for a local login: access + refresh token.
+
+    The session is a server-side row (see session_service), so logout
+    can revoke it and the session cap / timeout are enforced by the
+    backend. Raises 429 when the account already holds the maximum
+    number of live sessions.
+    """
+    try:
+        tokens = session_service.issue_session(
+            db,
+            str(user["id"]),
+            user_agent=request.headers.get("user-agent") if request else None,
+            ip=request.client.host if request and request.client else None,
+        )
+    except session_service.SessionCapError as e:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(e)
+        )
     return LocalAuthResponse(
-        access_token=create_access_token(subject=user["id"]),
+        access_token=tokens["access_token"],
+        refresh_token=tokens["refresh_token"],
         user=user,
     )
 
@@ -147,7 +177,11 @@ def _challenge_user_id(
 
 
 @router.post("/local/signup", response_model=LocalAuthResponse)
-async def local_signup(body: LocalAuthRequest, db: AnyDB = Depends(get_db)):
+async def local_signup(
+    body: LocalAuthRequest,
+    request: Request,
+    db: AnyDB = Depends(get_db),
+):
     """Create a local account (first account on an empty install is admin)."""
     _require_local_auth()
     try:
@@ -160,11 +194,15 @@ async def local_signup(body: LocalAuthRequest, db: AnyDB = Depends(get_db)):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e))
     except auth_service.AuthError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
-    return _local_token_response(user)
+    return _local_token_response(db, user, request)
 
 
 @router.post("/local/signin", response_model=LocalAuthResponse)
-async def local_signin(body: LocalAuthRequest, db: AnyDB = Depends(get_db)):
+async def local_signin(
+    body: LocalAuthRequest,
+    request: Request,
+    db: AnyDB = Depends(get_db),
+):
     """Sign in with a local email/password, returns a local JWT.
 
     When the account has TOTP on (or the instance requires 2FA and the
@@ -179,7 +217,7 @@ async def local_signin(body: LocalAuthRequest, db: AnyDB = Depends(get_db)):
     except auth_service.AuthError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
     _two_factor_challenge(db, user)
-    return _local_token_response(user)
+    return _local_token_response(db, user, request)
 
 
 @router.post("/firebase", response_model=UserResponse)
@@ -336,10 +374,13 @@ async def sso_callback(
             url=f"{login_url}?{urlencode(params)}",
             status_code=status.HTTP_302_FOUND,
         )
-    token = create_access_token(subject=user["id"])
+    try:
+        tokens = session_service.issue_session(db, str(user["id"]))
+    except session_service.SessionCapError as e:
+        return _fail(str(e))
     next_path = result.get("next_path") or "/dashboard"
     return RedirectResponse(
-        url=f"{login_url}?{urlencode({'sso_token': token, 'next': next_path})}",
+        url=f"{login_url}?{urlencode({'sso_token': tokens['access_token'], 'sso_refresh': tokens['refresh_token'], 'next': next_path})}",
         status_code=status.HTTP_302_FOUND,
     )
 
@@ -384,6 +425,7 @@ async def twofa_setup(
 @router.post("/2fa/verify-setup")
 async def twofa_verify_setup(
     body: TwoFactorVerifySetupRequest,
+    request: Request,
     current_user: dict | None = Depends(get_optional_user),
     db: AnyDB = Depends(get_db),
 ):
@@ -405,7 +447,19 @@ async def twofa_verify_setup(
         if payload and str(payload.get("sub") or "") == user_id:
             user = auth_service.get_user_by_id(db, user_id)
             if user is not None:
-                response["access_token"] = create_access_token(subject=user["id"])
+                try:
+                    tokens = session_service.issue_session(
+                        db,
+                        str(user["id"]),
+                        user_agent=request.headers.get("user-agent"),
+                        ip=request.client.host if request.client else None,
+                    )
+                except session_service.SessionCapError as e:
+                    raise HTTPException(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(e)
+                    )
+                response["access_token"] = tokens["access_token"]
+                response["refresh_token"] = tokens["refresh_token"]
                 response["user"] = user
     return response
 
@@ -438,7 +492,11 @@ async def twofa_regenerate_backup_codes(
 
 
 @router.post("/2fa/challenge", response_model=LocalAuthResponse)
-async def twofa_challenge(body: TwoFactorChallengeRequest, db: AnyDB = Depends(get_db)):
+async def twofa_challenge(
+    body: TwoFactorChallengeRequest,
+    request: Request,
+    db: AnyDB = Depends(get_db),
+):
     """Second step of login: trade a challenge token + code for a session."""
     payload = two_factor.verify_challenge_token(body.challenge_token)
     if payload is None:
@@ -463,7 +521,7 @@ async def twofa_challenge(body: TwoFactorChallengeRequest, db: AnyDB = Depends(g
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="That code is not right. Check the authenticator and try again.",
         )
-    return _local_token_response(user)
+    return _local_token_response(db, user, request)
 
 
 @router.get("/me", response_model=UserResponse)
@@ -472,7 +530,64 @@ async def get_me(current_user: dict = Depends(get_current_user)):
     return current_user
 
 
+@router.post("/refresh", response_model=LocalAuthResponse)
+async def refresh(body: RefreshRequest, db: AnyDB = Depends(get_db)):
+    """Trade a refresh token for a fresh access token.
+
+    Rotates the refresh token: the one presented here is revoked as
+    part of the trade, so replaying it afterwards fails. A revoked
+    refresh token, or one past the session timeout, answers 401 and
+    the user has to sign in again. Local JWT sessions only: Firebase
+    ID tokens refresh through the Firebase SDK, not here.
+    """
+    try:
+        tokens = session_service.refresh_session(db, body.refresh_token)
+    except session_service.SessionError as e:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e)
+        )
+    user = auth_service.get_user_by_id(db, str(tokens["user_id"] or ""))
+    if user is None or not user.get("is_active"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="That session has ended. Sign in again.",
+        )
+    return LocalAuthResponse(
+        access_token=tokens["access_token"],
+        refresh_token=tokens["refresh_token"],
+        user=user,
+    )
+
+
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-async def logout(current_user: dict = Depends(get_current_user)):
-    """Logout (client-side token invalidation)."""
+async def logout(
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Log out: revoke the current session server-side.
+
+    The access token's session is revoked, so its refresh token stops
+    working immediately, and the access token itself stops
+    authenticating too (the request path checks the session row).
+    Firebase ID tokens have no server-side session here, so for
+    Firebase sign-ins this only clears the client session, as before.
+    """
+    auth_header = request.headers.get("authorization") or ""
+    token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
+    if token:
+        session_service.revoke_session_for_access_token(db, token)
     return None
+
+
+@router.post("/logout-all")
+async def logout_all(
+    current_user: dict = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Log out everywhere: revoke every session for this account.
+
+    The way back in when the session cap blocks a new sign-in.
+    """
+    revoked = session_service.revoke_all_sessions(db, str(current_user["id"]))
+    return {"revoked": revoked}
