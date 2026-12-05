@@ -104,6 +104,36 @@ _CONDITION_OPERATORS = (
 )
 
 
+def _validate_node_retry_policy(nid: str, config: dict, errors: list[str]) -> None:
+    """Validate one node's retry and on-error policy, if it sets one."""
+    retry = config.get("retry")
+    if retry is not None:
+        if not isinstance(retry, dict):
+            errors.append(f"Node '{nid}': retry must be an object")
+        else:
+            attempts = retry.get("max_attempts", 1)
+            if not isinstance(attempts, int) or isinstance(attempts, bool) or not 1 <= attempts <= 5:
+                errors.append(f"Node '{nid}': retry max_attempts must be between 1 and 5")
+            backoff = retry.get("backoff_ms", 500)
+            if not isinstance(backoff, int) or isinstance(backoff, bool) or not 0 <= backoff <= 60000:
+                errors.append(f"Node '{nid}': retry backoff_ms must be between 0 and 60000")
+            factor = retry.get("backoff_factor", 2.0)
+            if not isinstance(factor, (int, float)) or isinstance(factor, bool) or not 1 <= factor <= 10:
+                errors.append(f"Node '{nid}': retry backoff_factor must be between 1 and 10")
+    on_error = config.get("on_error")
+    if on_error is not None:
+        if str(on_error).lower() not in ("stop", "continue", "continue_with_default"):
+            errors.append(
+                f"Node '{nid}': on_error must be stop, continue or continue_with_default"
+            )
+        elif str(on_error).lower() == "continue_with_default":
+            default_output = config.get("default_output")
+            if default_output is None or not isinstance(default_output, dict):
+                errors.append(
+                    f"Node '{nid}': continue_with_default needs a default_output object"
+                )
+
+
 def _validate_workflow_node_configs(nodes: list[dict], errors: list[str]) -> None:
     """Shape-check per-node config for the node types that need it.
 
@@ -115,6 +145,7 @@ def _validate_workflow_node_configs(nodes: list[dict], errors: list[str]) -> Non
         nid = node.get("id") or "?"
         ntype = (node.get("type") or "").lower()
         config = node.get("config") or {}
+        _validate_node_retry_policy(nid, config, errors)
         if ntype == "condition":
             expr = config.get("expression", config.get("condition"))
             if expr is None or expr == "":
@@ -141,6 +172,9 @@ def _validate_workflow_node_configs(nodes: list[dict], errors: list[str]) -> Non
                             f"Node '{nid}': loop body edge references a node "
                             f"outside the body"
                         )
+                # Body nodes carry the same retry/error policy as top-level
+                # nodes, so validate them too.
+                _validate_workflow_node_configs(body, errors)
             max_items = config.get("max_items", 10)
             if not isinstance(max_items, int) or isinstance(max_items, bool) or not 1 <= max_items <= 100:
                 errors.append(f"Node '{nid}': loop max_items must be between 1 and 100")
