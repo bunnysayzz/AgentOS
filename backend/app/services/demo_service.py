@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 import yaml
 
-from app.core.db import FirestoreDB
+from app.core.db import FirestoreDB, now_iso
 from app.models.agent import AgentStatus
 from app.schemas.artifact import ArtifactCreate
 from app.schemas.workspace import WorkspaceCreate
@@ -526,12 +526,60 @@ async def seed_public_content(db: FirestoreDB) -> dict:
     return created
 
 
+async def _find_demo_copies(db: FirestoreDB, user: dict) -> list[dict]:
+    """All of the user's demo workspaces, oldest first.
+
+    Matches by owner plus the ``demo_seed`` marker or the seeded name,
+    regardless of slug suffix: the public demo already holds slug
+    "demo-workspace", so a signed-in user's copy is created as
+    "demo-workspace-1" and the old exact-slug match never found it. Every
+    "Load demo workspace" click then created another full copy.
+    """
+    user_id = str(user.get("id") or "")
+    matches: list[dict] = []
+    for row in db.query("workspaces", "owner_id", user_id):
+        if row.get("deleted_at"):
+            continue
+        slug = str(row.get("slug") or "")
+        if row.get("demo_seed"):
+            matches.append(row)
+        elif row.get("name") == "Demo Workspace" and (
+            slug == DEMO_SLUG or slug.startswith(DEMO_SLUG + "-")
+        ):
+            matches.append(row)
+    matches.sort(key=lambda r: str(r.get("created_at") or ""))
+    return matches
+
+
 async def _find_existing(db: FirestoreDB, user: dict) -> dict | None:
-    """Return the user's existing demo workspace (slug-scoped), if any."""
-    for row in db.query("workspaces", "slug", DEMO_SLUG):
-        if str(row.get("owner_id") or "") == str(user.get("id") or "") and not row.get("deleted_at"):
-            return row
-    return None
+    """Return the user's existing demo workspace (oldest copy), if any."""
+    copies = await _find_demo_copies(db, user)
+    return copies[0] if copies else None
+
+
+async def _rename_duplicate_demo_copies(
+    db: FirestoreDB, user: dict, keep_id: str
+) -> None:
+    """Rename a user's extra demo copies so only one keeps the name.
+
+    Never deletes anything: the copies keep their agents, tools and data,
+    they just stop looking identical in the workspace list. A renamed copy
+    no longer matches the seed lookup, so the next "Load demo workspace"
+    click finds the one canonical copy instead of making another.
+    """
+    copies = await _find_demo_copies(db, user)
+    n = 0
+    for row in copies:
+        if str(row["id"]) == str(keep_id):
+            continue
+        name = str(row.get("name") or "Demo Workspace")
+        if " (duplicate" in name:
+            continue
+        n += 1
+        suffix = " (duplicate)" if n == 1 else f" (duplicate {n})"
+        row["name"] = f"{name}{suffix}"
+        row["updated_at"] = now_iso()
+        db.set("workspaces", row["id"], dict(row))
 
 
 async def seed_demo_workspace(
@@ -545,6 +593,10 @@ async def seed_demo_workspace(
     """
     existing = None if force_new else await _find_existing(db, user)
     if existing is not None:
+        # Repair past duplication: earlier clicks each made a copy because
+        # the suffixed slug never matched the lookup. Rename the extras
+        # (never delete them) and return the oldest copy.
+        await _rename_duplicate_demo_copies(db, user, str(existing["id"]))
         return existing
 
     # ─── 1. Workspace ────────────────────────────────────────────────
@@ -562,6 +614,12 @@ async def seed_demo_workspace(
         owner=user,
     )
     ws_id = str(ws["id"])
+    # Marker so the next seed finds this copy even though its slug was
+    # suffixed (the public demo holds "demo-workspace"). Not ``is_demo``:
+    # that flag means the public guest demo and must never point at a
+    # signed-in user's private copy.
+    ws["demo_seed"] = True
+    db.set("workspaces", ws_id, dict(ws))
 
     # ─── 2. Tools ────────────────────────────────────────────────────
     # Tool slugs are GLOBAL (tool_service enforces uniqueness across all
