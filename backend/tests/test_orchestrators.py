@@ -1,0 +1,649 @@
+"""Tests for orchestrators (supervisor / sequential / parallel).
+
+Uses the FastAPI test client with the fake Firestore + scripted MCP
+gateway, so no real LLM call is made. The gateway script is consumed
+in call order: supervisor raw calls (tools bound) interleave with
+member plain calls (no tools), exactly as the runs go.
+
+An Orchestrator is NOT a renamed Team: a Team refuses sequential and
+parallel, an Orchestrator runs all three for real. These tests prove
+each strategy end to end, including the cross-feature links: the
+second sequential member's input contains the first member's output,
+Telemetry totals equal the trace total_usage, and the Dashboard run
+count includes the orchestrator run.
+"""
+
+import json
+from datetime import datetime, timezone
+
+import pytest
+from httpx import AsyncClient
+
+from app.core.db import FirestoreDB
+from app.models.agent import AgentStatus
+from app.models.mcp import LLMProvider
+from app.schemas.agent import AgentCreate
+from app.schemas.mcp import ChatCompletionResponse
+from app.services import agent_runtime, agent_service
+
+
+def _raw_response(content="", tool_calls=None, prompt=10, completion=5, cost=0.0001):
+    return {
+        "provider": "groq",
+        "model": "llama-3.3-70b-versatile",
+        "message": {"role": "assistant", "content": content, "tool_calls": tool_calls or []},
+        "usage": {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion},
+        "cost_usd": cost,
+    }
+
+
+def _plain_response(content, prompt=10, completion=5, cost=0.0001, model="llama-3.3-70b-versatile"):
+    return ChatCompletionResponse(
+        id="chatcmpl-fake",
+        model=model,
+        provider=LLMProvider.GROQ,
+        choices=[{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
+        usage={"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion},
+        cost_usd=cost,
+        created=datetime.now(timezone.utc),
+    )
+
+
+def _delegate(tool_name, task):
+    return {
+        "id": f"call-{tool_name}", "type": "function",
+        "function": {"name": tool_name, "arguments": json.dumps({"task": task})},
+    }
+
+
+@pytest.fixture
+async def setup(client: AsyncClient, auth_headers: dict, db_session: FirestoreDB, test_user: dict):
+    from app.schemas.workspace import WorkspaceCreate
+    from app.services import workspace_service
+
+    ws = await workspace_service.create_workspace(
+        db_session,
+        WorkspaceCreate(name="Orchestrator WS", description="orchestrator tests"),
+        owner=test_user,
+    )
+
+    async def make_agent(name, prompt):
+        agent = await agent_service.create_agent(
+            db_session,
+            ws["id"],
+            AgentCreate(
+                name=name,
+                description=f"test agent {name}",
+                system_prompt=prompt,
+                model_provider="groq",
+                model_name="llama-3.3-70b-versatile",
+                temperature=0.2,
+                max_tokens=256,
+            ),
+        )
+        agent["status"] = AgentStatus.ACTIVE.value
+        db_session.set(agent_service.AGENTS, agent["id"], agent)
+        return agent
+
+    supervisor = await make_agent("Coordinator", "You coordinate the team.")
+    researcher = await make_agent("Researcher", "You research topics.")
+    writer = await make_agent("Writer", "You write short briefs.")
+    return {"ws": ws, "supervisor": supervisor, "researcher": researcher, "writer": writer}
+
+
+def _orchestrators_url(setup):
+    return f"/api/v1/workspaces/{setup['ws']['id']}/orchestrators"
+
+
+async def _create_orchestrator(client, auth_headers, setup, strategy="supervisor", with_supervisor=True, members=None):
+    body = {
+        "name": "Fusion Flow",
+        "description": "research then write",
+        "strategy": strategy,
+        "members": members if members is not None else [
+            {"agent_id": setup["researcher"]["id"], "role": "researcher"},
+            {"agent_id": setup["writer"]["id"], "role": "writer"},
+        ],
+    }
+    if with_supervisor:
+        body["supervisor_agent_id"] = setup["supervisor"]["id"]
+    resp = await client.post(_orchestrators_url(setup), json=body, headers=auth_headers)
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+def _install_gateway(monkeypatch, raw_script, plain_script, recorded=None):
+    """Scripted gateway: raw calls pop from raw_script, plain from plain_script.
+
+    When ``recorded`` is given, every plain request is appended to it
+    first, so a test can assert what a member was actually asked.
+    """
+    raw_calls = {"n": 0}
+    plain_calls = {"n": 0}
+
+    async def fake_raw(db, request, **kwargs):
+        raw_calls["n"] += 1
+        assert raw_calls["n"] <= len(raw_script), f"unexpected raw call {raw_calls['n']}"
+        return raw_script[raw_calls["n"] - 1]
+
+    async def fake_plain(db, request, **kwargs):
+        if recorded is not None:
+            recorded.append(request)
+        plain_calls["n"] += 1
+        assert plain_calls["n"] <= len(plain_script), f"unexpected plain call {plain_calls['n']}"
+        return plain_script[plain_calls["n"] - 1]
+
+    monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion_raw", fake_raw)
+    monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion", fake_plain)
+
+
+def _install_role_gateway(monkeypatch, responses_by_role, recorded=None, synthesis_response=None):
+    """Order-proof gateway: replies by the role in the member task.
+
+    ``responses_by_role`` maps a role substring (e.g. "researcher") to
+    a list of plain responses, consumed in order per role. Use it for
+    parallel runs, where the gateway call order between members is not
+    something a test should depend on. ``synthesis_response`` answers
+    the supervisor synthesis call, which carries no role.
+    """
+    counts: dict[str, int] = {}
+
+    async def fake_raw(db, request, **kwargs):
+        raise AssertionError("unexpected raw call: this run needs no tool-bound call")
+
+    async def fake_plain(db, request, **kwargs):
+        if recorded is not None:
+            recorded.append(request)
+        text = " ".join((m.content or "") for m in request.messages)
+        if synthesis_response is not None and "Synthesize these member results" in text:
+            return synthesis_response
+        for role, script in responses_by_role.items():
+            if f"role: {role}" in text:
+                n = counts.get(role, 0)
+                assert n < len(script), f"unexpected plain call for role {role}"
+                counts[role] = n + 1
+                return script[n]
+        raise AssertionError(f"no scripted response for request: {text[:200]}")
+
+    monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion_raw", fake_raw)
+    monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion", fake_plain)
+
+
+def _request_text(request) -> str:
+    return " ".join((m.content or "") for m in request.messages)
+
+
+class TestOrchestratorValidation:
+    async def test_create_happy_path_per_strategy(self, client, auth_headers, setup):
+        for strategy, with_supervisor in (
+            ("supervisor", True),
+            ("sequential", False),
+            ("parallel", False),
+        ):
+            orch = await _create_orchestrator(
+                client, auth_headers, setup, strategy=strategy, with_supervisor=with_supervisor
+            )
+            assert orch["name"] == "Fusion Flow"
+            assert orch["strategy"] == strategy
+            assert orch["max_handoffs"] == 10
+            assert orch["members"][0]["tool_name"] == "delegate_to_researcher"
+            assert orch["members"][1]["tool_name"] == "delegate_to_writer"
+            if with_supervisor:
+                assert orch["supervisor_agent_id"] == setup["supervisor"]["id"]
+            else:
+                assert orch["supervisor_agent_id"] is None
+
+    async def test_bad_strategy_refused(self, client, auth_headers, setup):
+        resp = await client.post(
+            _orchestrators_url(setup),
+            json={
+                "name": "Swarm Flow",
+                "strategy": "swarm",
+                "supervisor_agent_id": setup["supervisor"]["id"],
+                "members": [{"agent_id": setup["researcher"]["id"], "role": "researcher"}],
+            },
+            headers=auth_headers,
+        )
+        assert resp.status_code == 400, resp.text
+        assert "not supported" in resp.text
+
+    async def test_supervisor_strategy_without_supervisor_refused(self, client, auth_headers, setup):
+        resp = await client.post(
+            _orchestrators_url(setup),
+            json={
+                "name": "Headless Flow",
+                "strategy": "supervisor",
+                "members": [{"agent_id": setup["researcher"]["id"], "role": "researcher"}],
+            },
+            headers=auth_headers,
+        )
+        assert resp.status_code == 400, resp.text
+        assert "needs a supervisor agent" in resp.text
+
+    async def test_supervisor_cannot_be_its_own_member(self, client, auth_headers, setup):
+        resp = await client.post(
+            _orchestrators_url(setup),
+            json={
+                "name": "Loop Flow",
+                "strategy": "supervisor",
+                "supervisor_agent_id": setup["supervisor"]["id"],
+                "members": [{"agent_id": setup["supervisor"]["id"], "role": "researcher"}],
+            },
+            headers=auth_headers,
+        )
+        assert resp.status_code == 400, resp.text
+        assert "cannot also be a member" in resp.text
+
+    async def test_unknown_member_agent_refused(self, client, auth_headers, setup):
+        resp = await client.post(
+            _orchestrators_url(setup),
+            json={
+                "name": "Ghost Flow",
+                "strategy": "sequential",
+                "members": [{"agent_id": "00000000-0000-0000-0000-000000000000", "role": "researcher"}],
+            },
+            headers=auth_headers,
+        )
+        assert resp.status_code == 400, resp.text
+        assert "not found in this workspace" in resp.text
+
+    async def test_duplicate_member_refused(self, client, auth_headers, setup):
+        resp = await client.post(
+            _orchestrators_url(setup),
+            json={
+                "name": "Twice Flow",
+                "strategy": "parallel",
+                "members": [
+                    {"agent_id": setup["researcher"]["id"], "role": "researcher"},
+                    {"agent_id": setup["researcher"]["id"], "role": "writer"},
+                ],
+            },
+            headers=auth_headers,
+        )
+        assert resp.status_code == 400, resp.text
+        assert "listed twice" in resp.text
+
+    async def test_member_order_stored(self, client, auth_headers, setup):
+        orch = await _create_orchestrator(
+            client, auth_headers, setup, strategy="sequential", with_supervisor=False,
+            members=[
+                {"agent_id": setup["writer"]["id"], "role": "writer"},
+                {"agent_id": setup["researcher"]["id"], "role": "researcher"},
+            ],
+        )
+        assert orch["members"][0]["agent_id"] == setup["writer"]["id"]
+        assert orch["members"][0]["order"] == 0
+        assert orch["members"][1]["agent_id"] == setup["researcher"]["id"]
+        assert orch["members"][1]["order"] == 1
+
+    async def test_list_get_update_delete(self, client, auth_headers, setup):
+        orch = await _create_orchestrator(client, auth_headers, setup, strategy="parallel", with_supervisor=False)
+        listed = await client.get(_orchestrators_url(setup), headers=auth_headers)
+        assert listed.status_code == 200, listed.text
+        assert listed.json()["total"] == 1
+        got = await client.get(f"{_orchestrators_url(setup)}/{orch['id']}", headers=auth_headers)
+        assert got.status_code == 200, got.text
+        assert got.json()["id"] == orch["id"]
+        updated = await client.patch(
+            f"{_orchestrators_url(setup)}/{orch['id']}",
+            json={"strategy": "sequential", "name": "Renamed Flow"},
+            headers=auth_headers,
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["strategy"] == "sequential"
+        assert updated.json()["name"] == "Renamed Flow"
+        bad = await client.patch(
+            f"{_orchestrators_url(setup)}/{orch['id']}",
+            json={"strategy": "swarm"},
+            headers=auth_headers,
+        )
+        assert bad.status_code == 400, bad.text
+        deleted = await client.delete(f"{_orchestrators_url(setup)}/{orch['id']}", headers=auth_headers)
+        assert deleted.status_code == 200, deleted.text
+        gone = await client.get(f"{_orchestrators_url(setup)}/{orch['id']}", headers=auth_headers)
+        assert gone.status_code == 404, gone.text
+
+    async def test_orchestrator_in_other_workspace_is_404(self, client, auth_headers, setup, db_session, test_user):
+        from app.schemas.workspace import WorkspaceCreate
+        from app.services import workspace_service
+
+        other = await workspace_service.create_workspace(
+            db_session,
+            WorkspaceCreate(name="Other WS", description="other"),
+            owner=test_user,
+        )
+        orch = await _create_orchestrator(client, auth_headers, setup, strategy="sequential", with_supervisor=False)
+        resp = await client.get(
+            f"/api/v1/workspaces/{other['id']}/orchestrators/{orch['id']}", headers=auth_headers
+        )
+        assert resp.status_code == 404, resp.text
+
+
+class TestSupervisorStrategy:
+    async def test_supervisor_delegates_to_both_members_and_synthesizes(
+        self, client, auth_headers, setup, monkeypatch
+    ):
+        orch = await _create_orchestrator(client, auth_headers, setup, strategy="supervisor")
+        _install_gateway(
+            monkeypatch,
+            raw_script=[
+                _raw_response(tool_calls=[_delegate("delegate_to_researcher", "Research fusion energy milestones")]),
+                _raw_response(tool_calls=[_delegate("delegate_to_writer", "Write a short brief from the research")]),
+                _raw_response(content="Fusion brief: ITER first plasma is planned for the 2030s. Draft done."),
+            ],
+            plain_script=[
+                _plain_response("Fusion facts: ITER first plasma planned for the 2030s."),
+                _plain_response("Draft: fusion energy is making steady progress."),
+            ],
+        )
+        resp = await client.post(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs",
+            json={"input": "Write a short brief on fusion energy milestones."},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "completed", body
+        assert body["strategy"] == "supervisor"
+        assert "ITER" in (body["output"] or "")
+        assert body["orchestrator_id"] == orch["id"]
+        assert body["handoffs"] == 2
+        assert len(body["child_runs"]) == 2
+        researcher_run, writer_run = body["child_runs"]
+        assert researcher_run["agent_name"] == "Researcher"
+        assert researcher_run["usage"]["total_tokens"] == 15
+        assert writer_run["agent_name"] == "Writer"
+        assert body["usage"]["total_tokens"] == 45
+        assert body["total_usage"]["total_tokens"] == 75
+        assert body["total_usage"]["cost_usd"] == pytest.approx(0.0005)
+
+        trace = await client.get(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs/{body['run_id']}", headers=auth_headers
+        )
+        assert trace.status_code == 200, trace.text
+        trace_body = trace.json()
+        assert trace_body["status"] == "completed"
+        assert trace_body["orchestrator_id"] == orch["id"]
+        assert trace_body["child_run_ids"] == [researcher_run["run_id"], writer_run["run_id"]]
+        assert trace_body["child_tokens"] == 30
+        assert trace_body["child_cost_usd"] == pytest.approx(0.0002)
+        assert [c["run_id"] for c in trace_body["child_runs"]] == trace_body["child_run_ids"]
+        assert [s["kind"] for s in trace_body["steps"]] == [
+            "model", "handoff", "model", "handoff", "model",
+        ]
+        assert trace_body["child_runs"][0]["parent_run_id"] == body["run_id"]
+
+    async def test_supervisor_failing_member_fails_its_task_not_the_run(
+        self, client, auth_headers, setup, monkeypatch
+    ):
+        orch = await _create_orchestrator(client, auth_headers, setup, strategy="supervisor")
+        _install_gateway(
+            monkeypatch,
+            raw_script=[
+                _raw_response(tool_calls=[_delegate("delegate_to_researcher", "Research fusion energy")]),
+                _raw_response(content="Research failed, so here is a brief from general knowledge only."),
+            ],
+            plain_script=[
+                _plain_response("\u26a0\ufe0f All providers unavailable for this request."),
+            ],
+        )
+        resp = await client.post(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs",
+            json={"input": "Write a short brief on fusion energy."},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "completed", body
+        assert "Research failed" in (body["output"] or "")
+        assert len(body["child_runs"]) == 1
+        assert body["child_runs"][0]["status"] == "failed"
+        assert body["child_runs"][0]["agent_name"] == "Researcher"
+
+
+class TestSequentialStrategy:
+    async def test_sequential_runs_in_order_second_member_sees_first_output(
+        self, client, auth_headers, setup, monkeypatch
+    ):
+        orch = await _create_orchestrator(client, auth_headers, setup, strategy="sequential", with_supervisor=False)
+        recorded: list = []
+        _install_gateway(
+            monkeypatch,
+            raw_script=[],
+            plain_script=[
+                _plain_response("Fusion facts: ITER first plasma planned for the 2030s."),
+                _plain_response("Draft: fusion energy is making steady progress."),
+            ],
+            recorded=recorded,
+        )
+        resp = await client.post(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs",
+            json={"input": "Research fusion energy, then write a short brief."},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "completed", body
+        assert body["strategy"] == "sequential"
+        assert body["output"] == "Draft: fusion energy is making steady progress."
+        assert [c["agent_name"] for c in body["child_runs"]] == ["Researcher", "Writer"]
+        assert body["total_usage"]["total_tokens"] == 30
+
+        # The link, proven on what the gateway actually received: the
+        # writer's input contains the researcher's output, and the
+        # researcher's input contains only the original request.
+        assert len(recorded) == 2
+        assert "ITER first plasma" not in _request_text(recorded[0])
+        assert "ITER first plasma" in _request_text(recorded[1])
+        assert "Research fusion energy" in _request_text(recorded[1])
+
+    async def test_sequential_with_supervisor_synthesizes(
+        self, client, auth_headers, setup, monkeypatch
+    ):
+        orch = await _create_orchestrator(client, auth_headers, setup, strategy="sequential", with_supervisor=True)
+        _install_gateway(
+            monkeypatch,
+            raw_script=[],
+            plain_script=[
+                _plain_response("Fusion facts: ITER first plasma planned for the 2030s."),
+                _plain_response("Draft: fusion energy is making steady progress."),
+                _plain_response("Synthesized brief: ITER first plasma is planned for the 2030s."),
+            ],
+        )
+        resp = await client.post(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs",
+            json={"input": "Research fusion energy, then write a short brief."},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "completed", body
+        assert body["output"] == "Synthesized brief: ITER first plasma is planned for the 2030s."
+        assert [c["agent_name"] for c in body["child_runs"]] == ["Researcher", "Writer", "Coordinator"]
+        assert body["child_runs"][2]["role"] == "supervisor"
+        assert body["total_usage"]["total_tokens"] == 45
+
+    async def test_sequential_failed_member_retried_then_succeeds(
+        self, client, auth_headers, setup, monkeypatch
+    ):
+        orch = await _create_orchestrator(client, auth_headers, setup, strategy="sequential", with_supervisor=False)
+        _install_gateway(
+            monkeypatch,
+            raw_script=[],
+            plain_script=[
+                _plain_response("\u26a0\ufe0f All providers unavailable for this request."),
+                _plain_response("Fusion facts: ITER first plasma planned for the 2030s."),
+                _plain_response("Draft: fusion energy is making steady progress."),
+            ],
+        )
+        resp = await client.post(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs",
+            json={"input": "Research fusion energy, then write a short brief."},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "completed", body
+        # The retry is a second child run for the same member.
+        assert [c["status"] for c in body["child_runs"]] == ["failed", "completed", "completed"]
+        assert [c["agent_name"] for c in body["child_runs"]] == ["Researcher", "Researcher", "Writer"]
+
+    async def test_sequential_failed_member_note_passed_downstream(
+        self, client, auth_headers, setup, monkeypatch
+    ):
+        orch = await _create_orchestrator(client, auth_headers, setup, strategy="sequential", with_supervisor=False)
+        recorded: list = []
+        _install_gateway(
+            monkeypatch,
+            raw_script=[],
+            plain_script=[
+                _plain_response("\u26a0\ufe0f All providers unavailable for this request."),
+                _plain_response("\u26a0\ufe0f All providers unavailable for this request."),
+                _plain_response("Draft from general knowledge only."),
+            ],
+            recorded=recorded,
+        )
+        resp = await client.post(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs",
+            json={"input": "Research fusion energy, then write a short brief."},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "completed", body
+        assert body["output"] == "Draft from general knowledge only."
+        assert [c["status"] for c in body["child_runs"]] == ["failed", "failed", "completed"]
+        # The writer was told the research failed, and still ran.
+        assert "failed" in _request_text(recorded[2]).lower()
+        assert "Research fusion energy" in _request_text(recorded[2])
+
+
+class TestParallelStrategy:
+    async def test_parallel_runs_all_members_and_joins(
+        self, client, auth_headers, setup, monkeypatch
+    ):
+        orch = await _create_orchestrator(client, auth_headers, setup, strategy="parallel", with_supervisor=False)
+        _install_role_gateway(monkeypatch, {
+            "researcher": [_plain_response("Fusion facts: ITER first plasma planned for the 2030s.")],
+            "writer": [_plain_response("Draft: fusion energy is making steady progress.")],
+        })
+        resp = await client.post(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs",
+            json={"input": "Give me fusion energy facts and a short draft."},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "completed", body
+        assert body["strategy"] == "parallel"
+        assert "## Researcher" in (body["output"] or "")
+        assert "## Writer" in (body["output"] or "")
+        assert "ITER first plasma" in (body["output"] or "")
+        assert "making steady progress" in (body["output"] or "")
+        assert len(body["child_runs"]) == 2
+        assert body["total_usage"]["total_tokens"] == 30
+        assert body["total_usage"]["cost_usd"] == pytest.approx(0.0002)
+
+    async def test_parallel_with_supervisor_synthesizes(
+        self, client, auth_headers, setup, monkeypatch
+    ):
+        orch = await _create_orchestrator(client, auth_headers, setup, strategy="parallel", with_supervisor=True)
+        _install_role_gateway(monkeypatch, {
+            "researcher": [_plain_response("Fusion facts: ITER first plasma planned for the 2030s.")],
+            "writer": [_plain_response("Draft: fusion energy is making steady progress.")],
+        }, synthesis_response=_plain_response(
+            "Synthesized brief: ITER first plasma is planned for the 2030s."
+        ))
+        resp = await client.post(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs",
+            json={"input": "Give me fusion energy facts and a short draft."},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "completed", body
+        assert body["output"] == "Synthesized brief: ITER first plasma is planned for the 2030s."
+        assert [c["agent_name"] for c in body["child_runs"]] == ["Researcher", "Writer", "Coordinator"]
+        assert body["child_runs"][2]["role"] == "supervisor"
+        assert body["total_usage"]["total_tokens"] == 45
+
+    async def test_parallel_failed_member_synthesizes_from_the_rest(
+        self, client, auth_headers, setup, monkeypatch
+    ):
+        orch = await _create_orchestrator(client, auth_headers, setup, strategy="parallel", with_supervisor=True)
+        _install_role_gateway(monkeypatch, {
+            # The researcher fails both attempts (one retry), the
+            # writer succeeds, and the synthesis runs on what is left.
+            "researcher": [
+                _plain_response("\u26a0\ufe0f All providers unavailable for this request."),
+                _plain_response("\u26a0\ufe0f All providers unavailable for this request."),
+            ],
+            "writer": [_plain_response("Draft: fusion energy is making steady progress.")],
+        }, synthesis_response=_plain_response(
+            "Brief from the writer only: fusion energy is making steady progress."
+        ))
+        resp = await client.post(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs",
+            json={"input": "Give me fusion energy facts and a short draft."},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "completed", body
+        assert "writer only" in (body["output"] or "")
+        # First pass in member order, then the retry appended after it.
+        assert [c["status"] for c in body["child_runs"]] == [
+            "failed", "completed", "failed", "completed",
+        ]
+        assert [c["agent_name"] for c in body["child_runs"]] == [
+            "Researcher", "Writer", "Researcher", "Coordinator",
+        ]
+
+
+class TestNumbersAgree:
+    async def test_telemetry_and_dashboard_agree_with_trace(
+        self, client, auth_headers, setup, monkeypatch, db_session
+    ):
+        from app.services import telemetry_service
+
+        orch = await _create_orchestrator(client, auth_headers, setup, strategy="parallel", with_supervisor=False)
+        _install_role_gateway(monkeypatch, {
+            "researcher": [_plain_response("Fusion facts: ITER first plasma planned for the 2030s.")],
+            "writer": [_plain_response("Draft: fusion energy is making steady progress.")],
+        })
+        resp = await client.post(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs",
+            json={"input": "Give me fusion energy facts and a short draft."},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "completed", body
+        run_id = body["run_id"]
+        child_ids = [c["run_id"] for c in body["child_runs"]]
+
+        trace = await client.get(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs/{run_id}", headers=auth_headers
+        )
+        assert trace.status_code == 200, trace.text
+        trace_body = trace.json()
+        trace_total = trace_body["usage"]["total_tokens"] + trace_body["child_tokens"]
+        trace_cost = round(trace_body["usage"]["cost_usd"] + trace_body["child_cost_usd"], 6)
+        assert trace_total == body["total_usage"]["total_tokens"]
+        assert trace_cost == pytest.approx(body["total_usage"]["cost_usd"])
+
+        # One telemetry event per run in the trace (1 parent + N child),
+        # and their costs sum to the trace total.
+        events, _ = await telemetry_service.list_events(
+            db_session, str(setup["ws"]["id"]), event_type="execution"
+        )
+        ours = [e for e in events if str(e.get("execution_id") or "") in {run_id, *child_ids}]
+        assert len(ours) == 1 + len(child_ids), ours
+        assert round(sum(e.get("cost_usd") or 0.0 for e in ours), 6) == pytest.approx(trace_cost)
+
+        # The Dashboard run count includes the orchestrator run rows.
+        stats = await client.get(
+            f"/api/v1/dashboard/stats?workspace_id={setup['ws']['id']}", headers=auth_headers
+        )
+        assert stats.status_code == 200, stats.text
+        assert stats.json()["workspace"]["run_count"] == 1 + len(child_ids)
