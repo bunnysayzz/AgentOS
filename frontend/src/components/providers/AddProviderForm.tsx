@@ -2,6 +2,7 @@ import { AlertTriangleIcon, CheckIcon, KeyIcon, PlusIcon } from '@/components/Ic
 import { ProviderIcon } from '@/components/ProviderIcon'
 import { cn } from '@/utils/cn'
 import { PROVIDER_PRESETS, type AddStatus, type ProviderPreset } from '@/components/providers/types'
+import CustomProviderForm from '@/components/providers/CustomProviderForm'
 
 interface AddProviderFormProps {
   apiKeyInput: string
@@ -9,16 +10,24 @@ interface AddProviderFormProps {
   keyInputRef: { current: HTMLInputElement | null }
   preset: ProviderPreset | null
   onPresetToggle: (preset: ProviderPreset) => void
+  customMode: boolean
+  onCustomToggle: () => void
   addStatus: AddStatus
   addResult: { label: string; provider: string; color: string } | null
   addError: string
   onAdd: () => void
 }
 
-/** The add-provider panel: presets, key input, and detect/save status. */
+/** The one add-provider panel: pick a preset or Custom, then add the key.
+ *
+ * One entry point, following the pattern Open WebUI, Dify and AnythingLLM
+ * use: Custom is an option in the same picker, not a second form. Picking
+ * a preset keeps the quick-add (paste key, auto-detect); picking Custom
+ * reveals the name / base URL / key / default model fields in this card.
+ */
 export default function AddProviderForm({
   apiKeyInput, onApiKeyChange, keyInputRef, preset, onPresetToggle,
-  addStatus, addResult, addError, onAdd,
+  customMode, onCustomToggle, addStatus, addResult, addError, onAdd,
 }: AddProviderFormProps) {
   return (
     <div className={cn(
@@ -36,11 +45,15 @@ export default function AddProviderForm({
         </div>
         <div>
           <h2 className="font-semibold text-sm">Add Provider</h2>
-          <p className="text-xs text-surface-500">Paste your API key and click the button</p>
+          <p className="text-xs text-surface-500">
+            {customMode
+              ? 'Any OpenAI-compatible endpoint: your own gateway, Ollama, vLLM, OpenRouter, anything with a /v1 API.'
+              : 'Paste your API key and click the button'}
+          </p>
         </div>
       </div>
 
-      {/* One-click provider presets */}
+      {/* One-click provider presets, plus Custom in the same picker */}
       <div className="flex flex-wrap items-center gap-1.5 mb-3">
         <span className="text-[11px] text-surface-500 mr-1">Quick add:</span>
         {PROVIDER_PRESETS.map((p) => (
@@ -59,42 +72,59 @@ export default function AddProviderForm({
             {p.label}
           </button>
         ))}
-      </div>
-
-      <div className="flex flex-col sm:flex-row gap-3">
-        <input
-          ref={keyInputRef}
-          type="text"
-          value={apiKeyInput}
-          onChange={(e) => onApiKeyChange(e.target.value)}
-          placeholder="Paste your API key here..."
-          className={cn(
-            'input-field flex-1 font-mono text-sm transition-all min-w-0',
-            addStatus === 'done' && 'border-emerald-500/50 bg-emerald-500/5',
-            addStatus === 'error' && 'border-red-500/50',
-          )}
-          autoComplete="off"
-          spellCheck={false}
-          disabled={addStatus === 'detecting' || addStatus === 'saving'}
-        />
         <button
-          onClick={onAdd}
-          disabled={!apiKeyInput.trim() || addStatus === 'detecting' || addStatus === 'saving'}
-          className="btn-primary flex items-center gap-2 whitespace-nowrap w-full sm:w-auto sm:min-w-[120px] justify-center"
-        >
-          {addStatus === 'detecting' || addStatus === 'saving' ? (
-            <>
-              <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-              {addStatus === 'detecting' ? 'Detecting...' : 'Saving...'}
-            </>
-          ) : (
-            <>
-              <PlusIcon size={16} />
-              {preset ? `Add ${preset.label}` : 'Add Provider'}
-            </>
+          onClick={onCustomToggle}
+          className={cn(
+            'px-2.5 py-1 rounded-full text-[11px] font-medium border transition-all duration-150',
+            customMode
+              ? 'bg-primary-500/15 text-primary-300 border-primary-500/40'
+              : 'bg-surface-800/60 text-surface-400 border-surface-700/40 hover:text-surface-200 hover:border-surface-600/60',
           )}
+          title="Any OpenAI-compatible endpoint: your own gateway, Ollama, vLLM, OpenRouter, anything with a /v1 API"
+        >
+          {customMode && <CheckIcon size={10} className="inline mr-1" />}
+          Custom
         </button>
       </div>
+
+      {customMode ? (
+        <CustomProviderForm embedded />
+      ) : (
+        <div className="flex flex-col sm:flex-row gap-3">
+          <input
+            ref={keyInputRef}
+            type="text"
+            value={apiKeyInput}
+            onChange={(e) => onApiKeyChange(e.target.value)}
+            placeholder="Paste your API key here..."
+            className={cn(
+              'input-field flex-1 font-mono text-sm transition-all min-w-0',
+              addStatus === 'done' && 'border-emerald-500/50 bg-emerald-500/5',
+              addStatus === 'error' && 'border-red-500/50',
+            )}
+            autoComplete="off"
+            spellCheck={false}
+            disabled={addStatus === 'detecting' || addStatus === 'saving'}
+          />
+          <button
+            onClick={onAdd}
+            disabled={!apiKeyInput.trim() || addStatus === 'detecting' || addStatus === 'saving'}
+            className="btn-primary flex items-center gap-2 whitespace-nowrap w-full sm:w-auto sm:min-w-[120px] justify-center"
+          >
+            {addStatus === 'detecting' || addStatus === 'saving' ? (
+              <>
+                <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                {addStatus === 'detecting' ? 'Detecting...' : 'Saving...'}
+              </>
+            ) : (
+              <>
+                <PlusIcon size={16} />
+                {preset ? `Add ${preset.label}` : 'Add Provider'}
+              </>
+            )}
+          </button>
+        </div>
+      )}
 
       {/* Status messages */}
       {addStatus === 'done' && addResult && (

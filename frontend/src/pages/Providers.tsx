@@ -10,7 +10,6 @@ import { toast } from '@/components/Toast'
 import { apiErrorMessage } from '@/types/api'
 import ProviderCard from '@/components/providers/ProviderCard'
 import AddProviderForm from '@/components/providers/AddProviderForm'
-import CustomProviderForm from '@/components/providers/CustomProviderForm'
 import WorkspaceOverrides from '@/components/providers/WorkspaceOverrides'
 import {
   getProviderColor, getProviderLabel,
@@ -35,6 +34,7 @@ export default function Providers() {
     // Entry point only - run once on mount.
   }, [])
   const [preset, setPreset] = useState<ProviderPreset | null>(null)
+  const [customMode, setCustomMode] = useState(false)
   const [addStatus, setAddStatus] = useState<AddStatus>('idle')
   const [addResult, setAddResult] = useState<{ label: string; provider: string; color: string } | null>(null)
   const [addError, setAddError] = useState('')
@@ -180,6 +180,15 @@ export default function Providers() {
         preset={preset}
         onPresetToggle={(p) => {
           setPreset(preset?.provider === p.provider ? null : p)
+          setCustomMode(false)
+          setAddStatus('idle')
+          setAddResult(null)
+          setAddError('')
+        }}
+        customMode={customMode}
+        onCustomToggle={() => {
+          setCustomMode(!customMode)
+          setPreset(null)
           setAddStatus('idle')
           setAddResult(null)
           setAddError('')
@@ -189,9 +198,6 @@ export default function Providers() {
         addError={addError}
         onAdd={() => { void handleAdd() }}
       />
-
-      {/* ── Custom provider (any OpenAI-compatible endpoint) ── */}
-      <CustomProviderForm />
 
       {/* ── Configured Providers ── */}
       {isLoading ? (
