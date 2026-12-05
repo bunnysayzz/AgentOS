@@ -26,17 +26,21 @@ export default function Layout() {
   const theme = useUIStore((s) => s.theme)
   const toggleTheme = useUIStore((s) => s.toggleTheme)
   const location = useLocation()
-  const { selectedWorkspaceId, setSelectedWorkspace } = useWorkspaceStore()
+  const { selectedWorkspaceId, selectedWorkspaceMode, setSelectedWorkspace } = useWorkspaceStore()
   const isGuest = useIsGuest()
 
   // Signed-in default: the user's own workspace, never the demo. A
   // persisted selection can point at a workspace that no longer exists
   // (deleted, or the public demo workspace after its hourly reset rotated
   // its id) - heal it to the default instead of showing that phantom's
-  // zeros. An explicit demo selection (the current demo id) stays: the
-  // user switched there on purpose, and the switcher offers it badged.
-  // Guests have no workspace list (GET /workspaces is signed-in only), so
-  // the query below is skipped for them.
+  // zeros. A demo selection is only kept when it was picked while
+  // signed in (mode 'signed-in'): a demo id stored while a guest, or
+  // stored before the mode tag existed, is stale for a signed-in user,
+  // not an explicit choice. That distinction is what the re-test caught:
+  // a returning signed-in session never flips auth, so AuthModeReset
+  // never clears, and the old keep-rule held the carried-over demo
+  // selection forever. Guests have no workspace list (GET /workspaces
+  // is signed-in only), so the query below is skipped for them.
   const { data: workspaces } = useQuery({
     queryKey: ['workspaces'],
     queryFn: () => api.get('/workspaces/').then((r) => r.data),
@@ -63,15 +67,16 @@ export default function Layout() {
     const target = pickDefaultWorkspace(list)
     if (!target) return
     if (!selectedWorkspaceId) {
-      setSelectedWorkspace(target.id, target.name)
+      setSelectedWorkspace(target.id, target.name, 'signed-in')
       return
     }
     const own = list.some((ws) => ws.id === selectedWorkspaceId)
-    const onDemo = demoWorkspace?.id === selectedWorkspaceId
+    const onDemo =
+      selectedWorkspaceMode === 'signed-in' && demoWorkspace?.id === selectedWorkspaceId
     if (!own && !onDemo) {
-      setSelectedWorkspace(target.id, target.name)
+      setSelectedWorkspace(target.id, target.name, 'signed-in')
     }
-  }, [isGuest, workspaces, demoWorkspace, selectedWorkspaceId, setSelectedWorkspace])
+  }, [isGuest, workspaces, demoWorkspace, selectedWorkspaceId, selectedWorkspaceMode, setSelectedWorkspace])
 
   // Guests read the public demo workspace: fetch it (first visit seeds it
   // server-side) and select it, so workspace-scoped pages render demo
@@ -85,7 +90,7 @@ export default function Layout() {
   // content, or the login wall.
   useEffect(() => {
     if (isGuest && demoWorkspace && selectedWorkspaceId !== demoWorkspace.id) {
-      setSelectedWorkspace(demoWorkspace.id, demoWorkspace.name)
+      setSelectedWorkspace(demoWorkspace.id, demoWorkspace.name, 'guest')
     }
   }, [isGuest, demoWorkspace, selectedWorkspaceId, setSelectedWorkspace])
 

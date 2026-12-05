@@ -269,4 +269,39 @@ describe('Dashboard - authenticated', () => {
     })
     expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Prod')
   })
+
+  it('heals a demo selection carried over from guest mode to the first real workspace', async () => {
+    // Same regression as the Layout heal: a signed-in user holding a
+    // demo selection stored while a guest must land on their own
+    // workspace, not stay on demo. The demo carve-out only applies to
+    // a demo selection the user picked while signed in.
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/dashboard/stats') {
+        return Promise.resolve({
+          data: {
+            workspaces: [{ id: 'ws-1', name: 'Prod' }], workspace_count: 1,
+            model_count: 1, call_count: 0, total_tokens: 0, total_cost_usd: 0,
+            key_count: 1, configured_providers: 1, first_ws: 'ws-1',
+            workspace: {
+              agent_count: 1, workflow_count: 0, prompt_count: 0, tool_count: 2,
+              secret_count: 0, artifact_count: 0, telemetry_events: 0, telemetry_errors: 0,
+            },
+          },
+        })
+      }
+      return Promise.resolve({ data: [] })
+    })
+    // The current demo id, seeded into the shared query cache so the
+    // heal can tell this selection is the demo workspace.
+    queryClient.setQueryData(['demo-workspace'], { id: 'demo-new', name: 'Demo Workspace' })
+    mockAuth({ justSignedIn: false })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'demo-new', selectedWorkspaceName: 'Demo Workspace', selectedWorkspaceMode: 'guest' })
+
+    renderDashboard()
+
+    await waitFor(() => {
+      expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('ws-1')
+    })
+    expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Prod')
+  })
 })

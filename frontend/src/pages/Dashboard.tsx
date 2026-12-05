@@ -81,6 +81,7 @@ export default function Dashboard() {
   // Single source of truth for the active workspace is the persisted store
   // shared with the Sidebar - never a second local copy.
   const selectedWorkspaceId = useWorkspaceStore((s) => s.selectedWorkspaceId)
+  const selectedWorkspaceMode = useWorkspaceStore((s) => s.selectedWorkspaceMode)
   const setSelectedWorkspace = useWorkspaceStore((s) => s.setSelectedWorkspace)
 
   // One-time welcome: snapshot the flag at mount (fresh login), then clear it
@@ -229,25 +230,27 @@ export default function Dashboard() {
   // longer exists (deleted, or the public demo workspace after its hourly
   // reset rotated its id): the dashboard then shows that phantom's zeros
   // until the user re-selects a real workspace. Heal the store to the
-  // default own workspace - unless the user is viewing the demo workspace,
-  // which is never in the membership list by design, and not until the
-  // demo id is known, so a demo viewer is never yanked out of it. The
-  // demo selection can only reach a signed-in user by an explicit switch:
-  // sign-in clears the persisted selection (see AuthModeReset), so a
-  // carried-over demo selection never lands here.
+  // default own workspace - unless the user is viewing the demo workspace
+  // they picked while signed in, which is never in the membership list by
+  // design, and not until the demo id is known, so a demo viewer is never
+  // yanked out of it. The mode tag is what tells an explicit demo choice
+  // apart from a carried-over one: a demo selection stored while a guest,
+  // or stored before the mode tag existed, is stale for a signed-in user
+  // and heals, because a returning session never flips auth and
+  // AuthModeReset never clears it.
   useEffect(() => {
     if (!isAuthenticated || !stats?.workspaceCount || !stats.workspaces?.length) return
     const first = pickDefaultWorkspace(stats.workspaces)
     if (!first) return
     if (!selectedWorkspaceId) {
-      setSelectedWorkspace(first.id, first.name)
+      setSelectedWorkspace(first.id, first.name, 'signed-in')
       return
     }
     if (stats.workspaces.some((w) => w.id === selectedWorkspaceId)) return
-    if (demoWorkspace?.id && selectedWorkspaceId === demoWorkspace.id) return
+    if (selectedWorkspaceMode === 'signed-in' && demoWorkspace?.id && selectedWorkspaceId === demoWorkspace.id) return
     if (!demoFetched) return
-    setSelectedWorkspace(first.id, first.name)
-  }, [stats, isAuthenticated, selectedWorkspaceId, setSelectedWorkspace, demoWorkspace, demoFetched])
+    setSelectedWorkspace(first.id, first.name, 'signed-in')
+  }, [stats, isAuthenticated, selectedWorkspaceId, selectedWorkspaceMode, setSelectedWorkspace, demoWorkspace, demoFetched])
 
   // One layout while loading - no swap, no flash.
   if (!stats) {
