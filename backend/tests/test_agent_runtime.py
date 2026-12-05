@@ -204,6 +204,11 @@ class TestToolFailures:
                 return FakeResp()
 
         monkeypatch.setattr("httpx.AsyncClient", FakeClient)
+        # example.test is a fake host for the stubbed HTTP client:
+        # let it past the SSRF guard (covered by test_guardrails.py).
+        monkeypatch.setattr(
+            "app.services.execution_engine.check_url_allowed", lambda url: url
+        )
 
         # Point the agent at an HTTP tool instead of the calculator.
         http_tool = await tool_service.create_tool(

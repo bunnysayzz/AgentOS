@@ -68,6 +68,22 @@ class RunCreate(BaseModel):
     max_cost_usd: float | None = Field(None, ge=0)
 
 
+class ContinueRun(BaseModel):
+    """Resume a paused run, or decide on a pending tool approval.
+
+    ``decision`` is only needed when the run is parked at an approval
+    gate (status awaiting_approval): approve runs the tool as asked,
+    edit runs it with ``edited_args``, reject sends the rejection back
+    to the model as a tool result instead of running it. A plain paused
+    run resumes with no decision. Awaiting-approval with no decision
+    is a 400: a bare continue must never silently approve a write.
+    """
+
+    decision: str | None = Field(None, pattern="^(approve|reject|edit)$")
+    edited_args: dict | None = None
+    note: str | None = Field(None, max_length=1000)
+
+
 async def _get_agent_or_404(db: FirestoreDB, workspace: Workspace, agent_id: UUID) -> dict:
     agent = await agent_service.get_agent_by_id(db, str(agent_id))
     if agent is None or str(agent.get("workspace_id") or "") != str(workspace.id):
@@ -104,6 +120,7 @@ def _envelope(result: dict) -> dict:
         "usage": result.get("usage") or {},
         "provider": result.get("provider") or "",
         "model": result.get("model") or "",
+        "pending_approval": result.get("pending_approval"),
     }
 
 
@@ -293,13 +310,18 @@ async def stream_run(
                 yield f"event: {name}\ndata: {json.dumps(payload, default=str)}\n\n"
             seen = len(steps)
             status = (fresh or {}).get("status")
-            if status in ("completed", "failed", "cancelled", "paused"):
-                name = "RunCompleted" if status == "completed" else "RunFailed"
+            if status in ("completed", "failed", "cancelled", "paused", "awaiting_approval"):
+                if status in ("paused", "awaiting_approval"):
+                    name, event_type = "RunPaused", "run_paused"
+                else:
+                    name = "RunCompleted" if status == "completed" else "RunFailed"
+                    event_type = "run_completed" if status == "completed" else "run_failed"
                 yield f"event: {name}\ndata: " + json.dumps({
-                    "type": "run_completed" if status == "completed" else "run_failed",
+                    "type": event_type,
                     "run_id": str(run["id"]), "session_id": fresh.get("session_id"),
                     "status": status, "output": fresh.get("output"),
                     "error": fresh.get("error_message"),
+                    "pending_approval": fresh.get("pending_approval"),
                     "usage": {
                         "prompt_tokens": fresh.get("prompt_tokens") or 0,
                         "completion_tokens": fresh.get("completion_tokens") or 0,
@@ -346,19 +368,38 @@ async def cancel_run(
 async def continue_run_endpoint(
     run_id: UUID,
     agent_id: UUID,
+    body: ContinueRun | None = None,
     workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
     current_user: dict = Depends(get_current_user),
     db: FirestoreDB = Depends(get_db),
 ):
     """Resume a paused run (or an approval-parked run) from its checkpoint.
 
-    This is the hook Phase 3 approval pauses will resume through: the
-    run picks up from the checkpointed message list instead of starting
-    over. No gate pauses a run yet, so today this resumes paused runs.
+    This is the hook approval pauses resume through: the run picks up
+    from the checkpointed message list instead of starting over. An
+    approval-parked run needs an explicit decision in the body; a
+    plain paused run resumes with an empty body.
     """
+    from app.core.db import now_iso
+
     agent = await _get_agent_or_404(db, workspace, agent_id)
     run = await _get_run_or_404(db, agent, run_id)
+    if run.get("status") == "awaiting_approval" and (body is None or body.decision is None):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Run is waiting for an approval decision: send {decision: approve|reject|edit}.",
+        )
+    decision = None
+    if body is not None and body.decision is not None:
+        decision = {
+            "decision": body.decision,
+            "edited_args": body.edited_args,
+            "note": body.note,
+            "decided_by": str(current_user.get("id") or ""),
+            "decided_at": now_iso(),
+        }
     result = await agent_runtime.continue_run(
         db, run, agent, user_id=str(current_user.get("id") or ""),
+        decision=decision,
     )
     return _envelope(result)

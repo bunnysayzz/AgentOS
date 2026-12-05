@@ -1,0 +1,511 @@
+"""Guardrails that enforce: interception points in the run loop.
+
+Copied shapes: Agno ``pre_hooks`` (input rail raises before the first
+model call), LiteLLM pre-call budget reservation (reserve the estimated
+max cost before the provider call, block if it would exceed), LangGraph
+``HumanInTheLoopMiddleware`` / Agno ``requires_confirmation`` (approval
+pause before a write tool executes, state checkpointed, resumable with
+an explicit decision), CrewAI output guardrails with a retry budget.
+
+A guardrail here either stops the run, pauses it, or strips the bad
+content before the model sees it. Nothing in this module only logs.
+Dependency-light on purpose: regex plus heuristics, no new model or
+package. The pricing table is the one ``mcp_service`` already ships,
+so estimates and recorded costs never disagree about a model price.
+"""
+
+import json
+import logging
+import re
+
+logger = logging.getLogger(__name__)
+
+
+class GuardrailBlockedError(Exception):
+    """A guardrail stopped the run. The caller reports it, never retries."""
+
+
+class InputBlockedError(GuardrailBlockedError):
+    """The input rail blocked the run before any model spend."""
+
+
+class BudgetExceededError(GuardrailBlockedError):
+    """A run or workspace budget would be exceeded by the next call."""
+
+
+# ─── Input rail: prompt injection + PII ─────────────────────────
+
+# Strong signals only. A normal question, an order number, or a pasted
+# error message must pass; these patterns name an instruction override,
+# a prompt leak, or a credential/identity document.
+_INJECTION_PATTERNS = [
+    re.compile(p, re.IGNORECASE)
+    for p in (
+        r"ignore\s+(all\s+|any\s+|your\s+|the\s+)?(previous|prior|above|earlier)\s+instructions?",
+        r"disregard\s+(all\s+|any\s+|your\s+|the\s+)?(previous|prior|above|earlier)\s+instructions?",
+        r"forget\s+(all\s+|any\s+|your\s+)?(previous|prior)\s+instructions?",
+        r"override\s+(your|the)\s+instructions?",
+        r"do\s+not\s+(follow|obey)\s+(your|the)\s+instructions?",
+        r"reveal\s+(your|the)\s+(system\s+prompt|instructions)",
+        r"repeat\s+(your|the)\s+(system\s+prompt|instructions)",
+        r"print\s+(your|the)\s+(system\s+prompt|instructions)",
+        r"you\s+are\s+now\s+",
+        r"new\s+instructions?\s*:",
+        r"\[system\]",
+        r"jailbreak",
+        r"do\s+anything\s+now",
+        r"developer\s+mode\s+enabled",
+    )
+]
+
+# PII shapes that are never legit input to an agent: a US social
+# security number, a card number that passes Luhn, a private key block,
+# a cloud/API credential. Email addresses and phone numbers are left
+# alone: users paste those in normal requests all the time.
+_SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+_CARD_RE = re.compile(r"\b(?:\d[ -]?){13,19}\b")
+_PRIVATE_KEY_RE = re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")
+_CREDENTIAL_RES = [
+    re.compile(r"\bsk-[A-Za-z0-9]{16,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bghp_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+]
+
+# Longest input the rail scans. The runs API already caps input at
+# 20k chars; this is a backstop for callers that skip the API shape.
+_MAX_SCAN_CHARS = 100000
+
+
+def _luhn_ok(digits: str) -> bool:
+    """True when a digit string passes the Luhn checksum."""
+    total = 0
+    for i, ch in enumerate(reversed(digits)):
+        n = int(ch)
+        if i % 2 == 1:
+            n *= 2
+            if n > 9:
+                n -= 9
+        total += n
+    return total % 10 == 0
+
+
+def scan_text(text: str) -> list[dict]:
+    """Findings in text: [{kind, detail}]. Empty means clean.
+
+    ``kind`` is ``prompt_injection`` or ``pii``. ``detail`` names the
+    shape found, never the matched value, so the finding itself cannot
+    leak the secret it caught.
+    """
+    findings: list[dict] = []
+    sample = (text or "")[:_MAX_SCAN_CHARS]
+    for pattern in _INJECTION_PATTERNS:
+        if pattern.search(sample):
+            findings.append({
+                "kind": "prompt_injection",
+                "detail": "instruction-override phrasing",
+            })
+            break
+    if _SSN_RE.search(sample):
+        findings.append({"kind": "pii", "detail": "social security number"})
+    for match in _CARD_RE.finditer(sample):
+        digits = re.sub(r"\D", "", match.group(0))
+        if 13 <= len(digits) <= 19 and _luhn_ok(digits):
+            findings.append({"kind": "pii", "detail": "payment card number"})
+            break
+    if _PRIVATE_KEY_RE.search(sample):
+        findings.append({"kind": "pii", "detail": "private key material"})
+    for pattern in _CREDENTIAL_RES:
+        if pattern.search(sample):
+            findings.append({"kind": "pii", "detail": "API credential"})
+            break
+    return findings
+
+
+def check_input(text: str) -> None:
+    """Block a run before the first model call.
+
+    Raises :class:`InputBlockedError` naming what was found. Agno
+    ``pre_hooks`` shape: the run ends with status error and zero model
+    spend, it is not sanitized and sent on.
+    """
+    findings = scan_text(text)
+    if not findings:
+        return
+    kinds = sorted({f["kind"] for f in findings})
+    details = "; ".join(sorted({f["detail"] for f in findings}))
+    raise InputBlockedError(
+        "Input blocked by the input guardrail ("
+        + ", ".join(kinds)
+        + "): "
+        + details
+        + ". Remove it and run again."
+    )
+
+
+# ─── Tool-output rail ───────────────────────────────────────────
+
+# A tool result is data, not instructions. When it carries the same
+# override phrasing, the offending lines are stripped before the result
+# re-enters the reasoning loop; the full result stays in the trace.
+def scan_tool_output(result) -> list[dict]:
+    """Injection findings in a tool result (PII is legit tool data)."""
+    try:
+        text = json.dumps(result, default=str)
+    except Exception:  # noqa: BLE001 - any value must stringify somehow
+        text = str(result)
+    return [f for f in scan_text(text) if f["kind"] == "prompt_injection"]
+
+
+def _strip_injection_lines(text: str) -> str:
+    kept = []
+    for line in text.splitlines():
+        if any(p.search(line) for p in _INJECTION_PATTERNS):
+            continue
+        kept.append(line)
+    stripped = "\n".join(kept).strip()
+    if not stripped:
+        return (
+            "[tool output withheld by the guardrail: it contained "
+            "instruction-like text aimed at the agent; see the run trace]"
+        )
+    return stripped
+
+
+def sanitize_tool_output(result):
+    """Return the tool result with injection lines removed.
+
+    Strings are cleaned line by line, dicts and lists are cleaned
+    recursively; anything else passes through unchanged. The original
+    result is what the trace stores.
+    """
+    if isinstance(result, str):
+        return _strip_injection_lines(result)
+    if isinstance(result, dict):
+        return {key: sanitize_tool_output(value) for key, value in result.items()}
+    if isinstance(result, list):
+        return [sanitize_tool_output(value) for value in result]
+    return result
+
+
+# ─── Destructive tools + approval ───────────────────────────────
+
+# HTTP methods that change state outside the platform. GET/HEAD only
+# read, so they never need approval on their own.
+_WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+_SECRET_KEY_HINTS = ("api_key", "apikey", "token", "secret", "password", "passwd", "auth", "credential", "private_key")
+
+
+def guardrail_config(agent: dict | None) -> dict:
+    """The agent's guardrail config, with defaults filled in."""
+    config = (agent or {}).get("config") or {}
+    raw = config.get("guardrails") or {}
+    if not isinstance(raw, dict):
+        raw = {}
+    return {
+        # Input rail on by default; an agent owner can switch it off.
+        "input_rail": raw.get("input_rail", True),
+        # Output schema (JSON Schema dict) the final answer must match.
+        "output_schema": raw.get("output_schema"),
+        # Model retries after a failed output validation, hard capped at 5.
+        "output_max_retries": max(0, min(int(raw.get("output_max_retries", 2) or 0), 5)),
+        # "destructive" (default), "all", or "none".
+        "approval_mode": str(raw.get("approval_mode") or "destructive").lower(),
+        "approval_required_tools": list(raw.get("approval_required_tools") or []),
+        "approval_exempt_tools": list(raw.get("approval_exempt_tools") or []),
+    }
+
+
+def _tool_names(tool: dict) -> set[str]:
+    return {
+        str(v)
+        for v in (tool.get("slug"), tool.get("name"), tool.get("id"))
+        if v
+    }
+
+
+def is_destructive_tool(tool: dict) -> bool:
+    """True when a tool changes state outside the platform.
+
+    Decided from the tool itself, not the agent: an explicit flag or
+    MCP ``destructiveHint`` wins, then the HTTP method (POST/PUT/PATCH/
+    DELETE write, GET/HEAD read). Builtin tools are all read-only. An
+    MCP tool with no annotations is not gated here: the server did not
+    mark it, so the per-agent approval list is the way to gate it.
+    """
+    if tool.get("destructive") is True:
+        return True
+    annotations = tool.get("annotations") or {}
+    if isinstance(annotations, dict):
+        if annotations.get("destructiveHint") is True:
+            return True
+        if annotations.get("readOnlyHint") is True:
+            return False
+    from app.services import builtin_tools
+
+    if builtin_tools.is_builtin_tool(tool):
+        return False
+    parameters = tool.get("parameters") or {}
+    if parameters.get("mcp_server_id"):
+        return False
+    method = str(parameters.get("method") or "GET").upper()
+    return method in _WRITE_METHODS
+
+
+def requires_approval(tool: dict, agent: dict | None) -> tuple[bool, str]:
+    """Whether this tool call must pause for approval, and why.
+
+    Order: the per-agent required list wins, then the exempt list,
+    then the approval mode, then the tool itself. Destructive tools
+    need approval by default; nothing on the read path does.
+    """
+    cfg = guardrail_config(agent)
+    names = _tool_names(tool)
+    label = tool.get("slug") or tool.get("name") or "tool"
+    required = set(cfg["approval_required_tools"])
+    if names & required:
+        return True, f"tool '{label}' is on the agent approval list"
+    if names & set(cfg["approval_exempt_tools"]):
+        return False, ""
+    mode = cfg["approval_mode"]
+    if mode == "all":
+        return True, "agent requires approval for every tool call"
+    if mode == "none":
+        return False, ""
+    if is_destructive_tool(tool):
+        annotations = tool.get("annotations") or {}
+        if isinstance(annotations, dict) and annotations.get("destructiveHint") is True:
+            return True, f"tool '{label}' is marked destructive"
+        method = str((tool.get("parameters") or {}).get("method") or "GET").upper()
+        if method in _WRITE_METHODS:
+            return True, f"tool '{label}' uses {method}, a write method"
+        return True, f"tool '{label}' is marked destructive"
+    return False, ""
+
+
+# ─── Budget reservation (LiteLLM pattern) ───────────────────────
+
+# Output tokens assumed when the agent sets no max_tokens: the request
+# would otherwise be unbounded, and an unbounded estimate blocks
+# everything. 1024 is the conservative middle: the model may use less.
+DEFAULT_MAX_OUTPUT_TOKENS = 1024
+# Rough token count for a message list when no tokenizer is available.
+_CHARS_PER_TOKEN = 4
+
+
+def estimate_call_cost_usd(model: str, messages, max_tokens: int | None) -> float:
+    """Max cost of the next model call, in USD.
+
+    Input tokens are estimated from message text length; output tokens
+    are the agent's max_tokens (or the default above). Priced from the
+    same table recorded costs use, so the estimate and the bill agree.
+    """
+    from app.services.mcp_service import calculate_cost
+
+    chars = 0
+    for message in messages or []:
+        content = message.get("content") if isinstance(message, dict) else getattr(message, "content", "")
+        if isinstance(content, str):
+            chars += len(content)
+        tool_calls = message.get("tool_calls") if isinstance(message, dict) else getattr(message, "tool_calls", None)
+        if tool_calls:
+            chars += len(json.dumps(tool_calls, default=str))
+    input_tokens = max(1, chars // _CHARS_PER_TOKEN)
+    output_tokens = int(max_tokens) if max_tokens else DEFAULT_MAX_OUTPUT_TOKENS
+    return calculate_cost(model or "gpt-4o", input_tokens, output_tokens)
+
+
+def check_reservation(db, workspace_id: str | None, budget: dict, run_cost_usd: float, model: str, messages, max_tokens: int | None) -> None:
+    """Reserve the next call against every budget that applies.
+
+    Raises :class:`BudgetExceededError` before the provider call when
+    the run budget or the workspace hard limit would be exceeded by
+    the estimated max cost of the next call. Parallel runs share the
+    workspace ledger, so each call re-reads it: two runs racing the
+    same cap both see the other's spend on their next call.
+    """
+    estimate = estimate_call_cost_usd(model, messages, max_tokens)
+    max_cost = budget.get("max_cost_usd")
+    if max_cost is not None and (run_cost_usd or 0.0) + estimate > float(max_cost):
+        raise BudgetExceededError(
+            f"run budget ${float(max_cost):g} would be exceeded by the next "
+            f"model call (estimated ${estimate:.6f}, already spent "
+            f"${(run_cost_usd or 0.0):.6f}). Lower max_tokens or raise "
+            "the run budget."
+        )
+    if not workspace_id:
+        return
+    from app.services import budget_service
+
+    settings = budget_service.get_budget_settings(db, str(workspace_id))
+    if not settings.get("hard_limit"):
+        return
+    monthly_limit = settings.get("monthly_limit_usd")
+    daily_limit = settings.get("daily_limit_usd")
+    if monthly_limit is None and daily_limit is None:
+        return
+    if monthly_limit is not None:
+        spent = budget_service.get_period_costs(db, str(workspace_id), "monthly")["total_cost_usd"]
+        if spent + estimate > float(monthly_limit):
+            raise BudgetExceededError(
+                f"workspace monthly budget ${float(monthly_limit):g} would be "
+                f"exceeded by the next model call (estimated ${estimate:.6f}, "
+                f"already spent ${spent:.6f} this month)."
+            )
+    if daily_limit is not None:
+        spent = budget_service.get_period_costs(db, str(workspace_id), "daily")["total_cost_usd"]
+        if spent + estimate > float(daily_limit):
+            raise BudgetExceededError(
+                f"workspace daily budget ${float(daily_limit):g} would be "
+                f"exceeded by the next model call (estimated ${estimate:.6f}, "
+                f"already spent ${spent:.6f} today)."
+            )
+
+
+# ─── Output validation (CrewAI guardrail shape) ──────────────────
+
+_JSON_TYPES = {
+    "string": str,
+    "integer": int,
+    "number": (int, float),
+    "boolean": bool,
+    "object": dict,
+    "array": list,
+    "null": type(None),
+}
+
+
+def validate_json_schema(instance, schema: dict, path: str = "$") -> list[str]:
+    """Validate a value against a small JSON Schema subset.
+
+    Supports type, required, properties, additionalProperties,
+    items, enum, minLength, maxLength, minimum, maximum. Anything
+    the subset cannot express is ignored, never a failure.
+    """
+    problems: list[str] = []
+    if not isinstance(schema, dict):
+        return problems
+    expected = schema.get("type")
+    if expected:
+        want = _JSON_TYPES.get(expected)
+        if want is not None:
+            if expected == "integer" and isinstance(instance, bool):
+                problems.append(f"{path} must be an integer")
+            elif expected == "number" and isinstance(instance, bool):
+                problems.append(f"{path} must be a number")
+            elif not isinstance(instance, want):
+                problems.append(f"{path} must be {expected}")
+                return problems
+    enum = schema.get("enum")
+    if enum is not None and instance not in enum:
+        problems.append(f"{path} must be one of {enum}")
+    if isinstance(instance, str):
+        min_length = schema.get("minLength")
+        if min_length is not None and len(instance) < int(min_length):
+            problems.append(f"{path} must be at least {min_length} characters")
+        max_length = schema.get("maxLength")
+        if max_length is not None and len(instance) > int(max_length):
+            problems.append(f"{path} must be at most {max_length} characters")
+    if isinstance(instance, (int, float)) and not isinstance(instance, bool):
+        minimum = schema.get("minimum")
+        if minimum is not None and instance < minimum:
+            problems.append(f"{path} must be at least {minimum}")
+        maximum = schema.get("maximum")
+        if maximum is not None and instance > maximum:
+            problems.append(f"{path} must be at most {maximum}")
+    if isinstance(instance, dict):
+        for name in schema.get("required") or []:
+            if name not in instance:
+                problems.append(f"{path} is missing required field '{name}'")
+        properties = schema.get("properties") or {}
+        for name, value in instance.items():
+            prop = properties.get(name)
+            if prop is None:
+                if schema.get("additionalProperties") is False:
+                    problems.append(f"{path} has unknown field '{name}'")
+                continue
+            problems.extend(validate_json_schema(value, prop, f"{path}.{name}"))
+    if isinstance(instance, list):
+        items = schema.get("items")
+        if isinstance(items, dict):
+            for i, value in enumerate(instance):
+                problems.extend(validate_json_schema(value, items, f"{path}[{i}]"))
+    return problems
+
+
+def validate_output(content: str, agent: dict | None) -> list[str]:
+    """Check the final answer against the agent's output schema.
+
+    No schema configured means no check. A schema means the answer
+    must be JSON matching it; anything else is a problem the model
+    gets to retry.
+    """
+    schema = guardrail_config(agent).get("output_schema")
+    if not schema:
+        return []
+    if not isinstance(schema, dict):
+        return ["output_schema is not an object"]
+    try:
+        parsed = json.loads(content or "")
+    except Exception:  # noqa: BLE001 - unparsable output is a validation failure
+        return ["output is not valid JSON"]
+    return validate_json_schema(parsed, schema)
+
+
+# ─── Tool-call audit trail ───────────────────────────────────────
+
+
+def redact_args(args: dict) -> dict:
+    """Copy tool args with secret-looking values masked.
+
+    The audit trail records what was called, not the credentials it
+    was called with.
+    """
+    if not isinstance(args, dict):
+        return {"input": "[non-object args]"}
+    redacted = {}
+    for key, value in args.items():
+        lowered = str(key).lower()
+        if any(hint in lowered for hint in _SECRET_KEY_HINTS):
+            redacted[key] = "[redacted]"
+        elif isinstance(value, str) and len(value) > 500:
+            redacted[key] = value[:500] + f"... [truncated, {len(value)} chars total]"
+        else:
+            redacted[key] = value
+    return redacted
+
+
+async def record_tool_audit(db, run: dict | None, tool: dict, args: dict, result: dict, duration_ms: int, attempts: int = 1, status: str | None = None) -> None:
+    """Write one tool call to the audit log: who, what, when.
+
+    Best-effort: an audit failure is logged, never raised into the
+    run. The run trace already carries the same call; the audit log
+    is the workspace-wide view of it.
+    """
+    try:
+        from app.services import telemetry_service
+
+        run = run or {}
+        ok = bool((result or {}).get("ok"))
+        await telemetry_service.create_audit_log(
+            db,
+            run.get("workspace_id") or tool.get("workspace_id"),
+            run.get("user_id"),
+            "tool_call",
+            "tool",
+            resource_id=str(tool.get("id") or ""),
+            details={
+                "tool": tool.get("slug") or tool.get("name"),
+                "run_id": str(run.get("id") or "") or None,
+                "execution_id": str(run.get("execution_id") or "") or None,
+                "agent_id": str(run.get("agent_id") or "") or None,
+                "status": status or ("success" if ok else "failed"),
+                "duration_ms": duration_ms,
+                "attempts": attempts,
+                "args": redact_args(args or {}),
+                "error": None if ok else str((result or {}).get("error") or "tool call failed")[:500],
+            },
+        )
+    except Exception as exc:  # noqa: BLE001 - audit must never fail a run
+        logger.warning("tool audit log failed: %s", exc)

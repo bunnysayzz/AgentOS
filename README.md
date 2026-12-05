@@ -38,6 +38,7 @@ AgentOS Studio turns that pile into one self-hosted control plane: **workspaces 
 | 💬 **Chat** | LLM chat completions through your own providers (OpenAI-compatible) |
 | 🧠 **Memory** | Session-based persistent memory with search, consolidation & importance scoring |
 | 🔧 **Tools** | Versioned tool definitions with per-agent binding |
+| 🛡️ **Guardrails** | Input rail (injection + PII), budget reservation, approval pause on write tools, SSRF guard, output validation |
 | 📝 **Prompts** | Version-controlled prompt templates with variables & rollback |
 | 🔐 **Secrets** | Encrypted credential storage, workspace & environment-scoped |
 | 🔌 **MCP Gateway** | Model routing, usage analytics, and live completions |
@@ -225,6 +226,21 @@ AgentOS/
 - [x] Budget enforcement: hard limits block chat, threshold webhooks fire (proven by `backend/tests/test_budget_limits.py`)
 - [x] Shared agent templates (one-click creation) & provider presets
 - [x] MCP server marketplace (curated catalog + copy-paste configs)
+- [x] Guardrails that enforce: input rail, pre-call budget reservation, approval pause on write tools, SSRF guard on tool calls, output validation with retries, tool-call audit trail (proven by `backend/tests/test_guardrails.py`)
+
+## Guardrails
+
+Guardrails are interception points in the run loop (`backend/app/services/guardrails.py`), not labels. They run on every agent run, including demo chat and workflow agent nodes, because all of them go through the same runtime.
+
+- **Input rail.** Before the first model call, the input is scanned for prompt-injection phrasing and PII (SSN, card numbers that pass Luhn, private keys, API credentials). A hit ends the run with status `failed` and zero model spend.
+- **Budget reservation.** Before every model call, the estimated max cost of the call is reserved against the run budget (`max_cost_usd`) and the workspace hard limit. A call that would exceed either is blocked before the provider is called.
+- **Approval pause.** A tool that writes (POST/PUT/PATCH/DELETE, an explicit destructive flag, or an MCP `destructiveHint`) pauses the run before executing. State is checkpointed and the run status becomes `awaiting_approval`. Resume with `POST .../runs/{run_id}/continue` and `{"decision": "approve"}` to run it, `{"decision": "edit", "edited_args": {...}}` to run it with different args, or `{"decision": "reject"}` to send the rejection back to the model as a tool result. A bare continue on an approval-parked run is a 400: nothing silently approves a write. Calling a destructive tool directly through the MCP server is refused with the same message.
+- **SSRF guard.** Every outbound tool URL is checked with the same guard provider and MCP URLs use. Private, loopback, and link-local targets are blocked in hosted mode.
+- **Output validation.** An agent can set `config.guardrails.output_schema` (JSON Schema). A final answer that does not match is sent back to the model with the problems spelled out, up to `output_max_retries` (default 2), then the run fails with a clear error.
+- **Tool-output rail.** A tool result carrying instruction-like text has those lines stripped before it re-enters the reasoning loop. The full result stays in the trace.
+- **Audit trail.** Every tool call is written to the audit log (caller, tool, redacted args, status, duration, run id) and every run step carries the caller's user id, so the run trace answers who called what, when.
+
+Per-agent config lives in `config.guardrails`: `input_rail` (default true), `output_schema`, `output_max_retries`, `approval_mode` (`destructive` default, `all`, or `none`), `approval_required_tools`, `approval_exempt_tools`.
 
 ## Contributing
 
