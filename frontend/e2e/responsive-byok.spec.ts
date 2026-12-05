@@ -68,7 +68,10 @@ test.describe('BYOK screens are responsive', () => {
       await page.setViewportSize({ width: vp.width, height: vp.height })
       await page.goto('/providers')
       await expect(page.getByRole('heading', { name: 'LLM Providers' })).toBeVisible()
-      await expect(page.getByText('Add a custom provider')).toBeVisible()
+      // One add-provider card: Custom is a pill in the same picker.
+      await expect(page.getByRole('button', { name: 'Custom', exact: true })).toBeVisible()
+      await page.getByRole('button', { name: 'Custom', exact: true }).click()
+      await expect(page.getByLabel(/Base URL/)).toBeVisible()
       await assertNoHorizontalOverflow(page, `providers ${vp.name}`)
       await page.screenshot({ path: `test-results/responsive-providers-${vp.name}.png`, fullPage: true })
     })
