@@ -62,6 +62,29 @@ function ToolsContent({ wsId }: { wsId: string }) {
   const [search, setSearch] = useState('')
   const [form, setForm] = useState({ name: '', slug: '', description: '', tool_type: 'custom', source: '' })
 
+  // ── Test run: execute a tool right where it is defined ──
+  const [testArgs, setTestArgs] = useState('{}')
+  const [testResult, setTestResult] = useState<{ ok: boolean; data?: unknown; error?: string } | null>(null)
+  useEffect(() => { setTestResult(null); setTestArgs('{}') }, [detailId])
+  const { mutate: runTest, isPending: testing } = useMutation({
+    mutationFn: (args: Record<string, unknown>) =>
+      api.post(`/workspaces/${wsId}/tools/${detailId}/execute`, { args }).then((r) => r.data),
+    onSuccess: (data) => setTestResult({ ok: true, data }),
+    onError: (e: unknown) => setTestResult({ ok: false, error: e instanceof Error ? e.message : 'Test run failed' }),
+  })
+  const runTestClick = () => {
+    let args: Record<string, unknown>
+    try {
+      const parsed: unknown = JSON.parse(testArgs || '{}')
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object')
+      args = parsed as Record<string, unknown>
+    } catch {
+      setTestResult({ ok: false, error: 'Args must be a JSON object, e.g. {"expression": "2+2"}' })
+      return
+    }
+    runTest(args)
+  }
+
   const { data: workspaceTools, isLoading: wsLoading } = useQuery({
     queryKey: ['tools', wsId],
     queryFn: () => api.get(`/workspaces/${wsId}/tools`).then((r) => r.data),
@@ -132,6 +155,27 @@ function ToolsContent({ wsId }: { wsId: string }) {
           <div className="glass-panel p-5">
             <h3 className="font-medium mb-2">Configuration</h3>
             <pre className="text-xs text-surface-400 font-mono bg-surface-800/50 p-3 rounded-lg overflow-auto max-h-60">{JSON.stringify(tool.config, null, 2)}</pre>
+          </div>
+        )}
+        {tab === 'workspace' && canWrite && (
+          <div className="glass-panel p-5">
+            <h3 className="font-medium mb-1">Test run</h3>
+            <p className="text-xs text-surface-500 mb-3">Runs the tool right here, through the same retry and circuit breaker the agent run uses. No need to wire it into an agent first.</p>
+            <textarea
+              value={testArgs}
+              onChange={(e) => setTestArgs(e.target.value)}
+              rows={3}
+              className="input-field font-mono text-sm"
+              placeholder='{"expression": "2+2"}'
+              aria-label="Test run arguments (JSON)"
+            />
+            <div className="flex items-center gap-2 mt-3">
+              <button onClick={runTestClick} disabled={testing} className="btn-primary">Run test</button>
+              {testing && <span className="text-xs text-surface-500">Running…</span>}
+            </div>
+            {testResult && (
+              <pre className="text-xs font-mono bg-surface-800/50 p-3 rounded-lg overflow-auto max-h-60 mt-3">{JSON.stringify(testResult, null, 2)}</pre>
+            )}
           </div>
         )}
       </div>

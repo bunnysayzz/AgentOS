@@ -14,8 +14,10 @@ Agents SDK ``Runner``:
 - loop at most ``max_turns`` (default 10, agent config overridable, hard
   cap 25) calling the LLM with bound tools
 - validate tool-call args against the tool JSON Schema before executing
-- execute tools with a timeout, retrying transient errors (429/5xx) once
-  with backoff, never retrying 4xx auth errors
+- execute tools with a timeout, retrying transient errors (429/5xx)
+  with per-tool retry config and exponential backoff, never retrying
+  4xx auth errors, and a circuit breaker that fails fast after 3
+  consecutive failures per tool
 - stop with an error after 3 identical tool calls, never loop silently
 - check the run budget (max steps, max tokens, max cost, max wall time)
   before every LLM call, and reserve the estimated max cost of the next
@@ -40,6 +42,7 @@ import asyncio
 import copy
 import json
 import logging
+import random
 import re
 import time
 from datetime import datetime, timezone
@@ -48,6 +51,7 @@ from app.core.db import FirestoreDB, now_iso
 from app.models.mcp import LLMProvider
 from app.schemas.mcp import ChatCompletionRequest, ChatMessage
 from app.services import (
+    circuit_breaker,
     custom_mcp_service,
     guardrails,
     mcp_service,
@@ -70,7 +74,6 @@ DEFAULT_MAX_TOKENS_TOTAL = 50000
 DEFAULT_MAX_WALL_SECONDS = 300
 HARD_MAX_WALL_SECONDS = 900
 MAX_REPEATED_TOOL_CALLS = 3
-TOOL_RETRY_BACKOFF_SECONDS = 0.5
 
 # How much session history the model sees at run start.
 SESSION_HISTORY_MESSAGES = 10
@@ -93,23 +96,43 @@ async def load_agent_tools(db: FirestoreDB, agent: dict) -> list[dict]:
     Enabled custom MCP servers in the workspace add their tools too:
     a server an admin enabled is available to every agent in that
     workspace, with schemas from the stored tools/list result.
+
+    One dead MCP server never fails the run: its tools are skipped
+    with a warning, and the rest still resolve (T-10). The only
+    fail-fast case is an agent whose ``tool_ids`` explicitly bind a
+    tool from the dead server: that agent asked for a tool that does
+    not exist right now, and the run says so by name instead of
+    answering without it.
     """
     tools: list[dict] = []
     for tool_id in agent.get("tool_ids") or []:
         tool = await tool_service.get_tool_by_id(db, tool_id)
         if tool and tool.get("is_active") and not tool.get("deleted_at"):
             tools.append(tool)
-    try:
-        tools.extend(
-            await custom_mcp_service.list_enabled_mcp_tools(db, agent.get("workspace_id"))
-        )
-    except custom_mcp_service.CustomMCPError:
-        # Fail loud, never silently run with zero tools: an enabled MCP
-        # server that never listed tools is down or misconfigured, and
-        # the run must say so instead of answering without the tools.
-        raise
-    except Exception as exc:  # noqa: BLE001 - MCP servers must not break agents
-        logger.warning("custom MCP tools unavailable for agent %s: %s", agent.get("id"), exc)
+    mcp_tools, unavailable = await custom_mcp_service.list_enabled_mcp_tools(
+        db, agent.get("workspace_id")
+    )
+    tools.extend(mcp_tools)
+    if unavailable:
+        bound_dead = []
+        for tool_id in agent.get("tool_ids") or []:
+            for server in unavailable:
+                if str(tool_id).startswith(f"mcp:{server['server_id']}:"):
+                    bound_dead.append(server)
+        if bound_dead:
+            names = ", ".join(
+                f"'{s['server_name']}' ({s['error']})" for s in bound_dead
+            )
+            raise ToolUnavailableError(
+                f"tool from MCP server {names} is unavailable: the server "
+                "is down or never listed tools. Fix the connection on the "
+                "MCP Gateway page, or remove the tool from the agent."
+            )
+        for server in unavailable:
+            logger.warning(
+                "MCP server '%s' unavailable (%s); its tools are skipped for this run",
+                server.get("server_name"), server.get("error"),
+            )
     return tools
 
 
@@ -327,6 +350,37 @@ def _is_transient_tool_error(result: dict) -> bool:
     )
 
 
+def _retry_config(tool: dict) -> tuple[int, float, float]:
+    """Per-tool retry config: (max_retries, backoff_seconds, max_backoff).
+
+    Read from ``parameters.retry_config`` (or a top-level
+    ``retry_config`` field). Defaults keep the old behavior: 1 retry
+    (2 attempts total) with 1s base backoff, capped at 30s. The plan
+    draft said default 2 retries, but the Phase 1 test pins "retried
+    exactly once", so the default stays 1; set max_retries on the tool
+    to raise it.
+    """
+    cfg = (tool.get("parameters") or {}).get("retry_config") or tool.get("retry_config") or {}
+    if not isinstance(cfg, dict):
+        cfg = {}
+    try:
+        max_retries = int(cfg.get("max_retries", 1))
+    except (TypeError, ValueError):
+        max_retries = 1
+    max_retries = max(0, min(max_retries, 5))
+    try:
+        backoff = float(cfg.get("backoff_seconds", 1.0))
+    except (TypeError, ValueError):
+        backoff = 1.0
+    backoff = max(0.0, backoff)
+    try:
+        max_backoff = float(cfg.get("max_backoff_seconds", 30.0))
+    except (TypeError, ValueError):
+        max_backoff = 30.0
+    max_backoff = max(backoff, max_backoff)
+    return max_retries, backoff, max_backoff
+
+
 async def execute_tool(
     db: FirestoreDB,
     tool: dict,
@@ -335,27 +389,39 @@ async def execute_tool(
     user_id: str | None = None,
     run_id: str | None = None,
 ) -> tuple[dict, int]:
-    """Execute one tool call with one retry for transient errors.
+    """Execute one tool call with per-tool retry and a circuit breaker.
 
     Returns (result, attempts). The builtin branch and the HTTP path both
     live in ``execution_engine.run_tool``; this wrapper only adds the
-    retry policy, so there is one execution path for every caller.
-    ``user_id``/``run_id`` are only for the tool-call audit trail.
+    retry policy and the breaker, so there is one execution path for
+    every caller. ``user_id``/``run_id`` are only for the tool-call
+    audit trail. A tool whose breaker is open fails fast with 0
+    attempts and no outbound call.
     """
     from app.services.execution_engine import run_tool
 
+    tool_id = str(tool.get("id") or tool.get("slug") or "unknown")
+    blocked = circuit_breaker.check_breaker(tool_id)
+    if blocked:
+        return {"ok": False, "error": blocked}, 0
+    max_retries, backoff, max_backoff = _retry_config(tool)
     attempts = 0
     result: dict = {"ok": False, "error": "tool was not attempted"}
-    while attempts < 2:
+    while attempts <= max_retries:
         attempts += 1
         result = await run_tool(
             db, tool, params=args, execution_id=execution_id,
             user_id=user_id, run_id=run_id,
         )
         if result.get("ok") or not _is_transient_tool_error(result):
-            return result, attempts
-        if attempts < 2:
-            await asyncio.sleep(TOOL_RETRY_BACKOFF_SECONDS)
+            break
+        if attempts <= max_retries:
+            delay = min(max_backoff, backoff * (2 ** (attempts - 1))) + random.uniform(0, 0.5)
+            await asyncio.sleep(delay)
+    if result.get("ok"):
+        circuit_breaker.record_success(tool_id)
+    else:
+        circuit_breaker.record_failure(tool_id)
     return result, attempts
 
 
@@ -1030,6 +1096,18 @@ async def run_agent_stream(
                 "completion_tokens": completion_tokens,
                 "cost_usd": cost,
             })
+            tool_warnings = raw.get("tool_warnings") or []
+            if tool_warnings:
+                # Tools the provider could not use (unmappable schema
+                # for Anthropic/Gemini) are recorded in the trace so
+                # the run shows why a tool never fired.
+                await run_store.add_step(db, run, {
+                    "kind": "guardrail",
+                    "name": "tool translation warnings",
+                    "status": "completed",
+                    "input": f"{len(tool_warnings)} tool(s) skipped for this provider",
+                    "output": "; ".join(tool_warnings),
+                })
             run_store.checkpoint_run(db, run, [m.model_dump() for m in messages])
             yield {
                 "type": "model_delta",

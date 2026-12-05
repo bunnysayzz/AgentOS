@@ -372,12 +372,17 @@ class TestMcpTools:
             db_session, WorkspaceCreate(name="MCP WS"), owner=test_user
         )
         monkeypatch.setattr(mcp_server, "make_db", lambda: db_session)
+        # Outbound MCP calls are scoped to the caller's identity (the
+        # middleware sets this from the agos_ key); without it the
+        # membership check denies access.
+        token = mcp_server.current_mcp_user_id.set(test_user["id"])
 
         workspaces = await mcp_server.list_workspaces()
         assert any(w["id"] == ws["id"] and w["name"] == "MCP WS" for w in workspaces)
 
         tools = await mcp_server.list_tools(ws["id"])
         assert isinstance(tools, list)
+        mcp_server.current_mcp_user_id.reset(token)
 
     async def test_run_agent_tool(
         self, db_session: FirestoreDB, test_user: dict, monkeypatch
@@ -397,6 +402,7 @@ class TestMcpTools:
         db_session.set(agent_service.AGENTS, agent["id"], agent)
 
         monkeypatch.setattr(mcp_server, "make_db", lambda: db_session)
+        token = mcp_server.current_mcp_user_id.set(test_user["id"])
 
         async def fake_raw(db, request, workspace_id=None, agent_id=None,
                            execution_id=None, preferred_provider=None, tools=None):
@@ -426,6 +432,7 @@ class TestMcpTools:
         monkeypatch.setattr(ee.mcp_service, "route_chat_completion", fake_completion)
 
         result = await mcp_server.run_agent(ws["id"], "MCP Agent", "hello")
+        mcp_server.current_mcp_user_id.reset(token)
         assert result["ok"] is True
         assert result["response"] == "MCP answer"
         assert result["status"] == "completed"

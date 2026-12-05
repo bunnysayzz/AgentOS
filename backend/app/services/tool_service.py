@@ -83,7 +83,15 @@ async def create_tool(
             slug = "tool"
 
     for row in db.query(TOOLS, "slug", slug):
-        if not row.get("deleted_at"):
+        if row.get("deleted_at"):
+            continue
+        # Slug uniqueness is scoped per workspace, not global: the same
+        # slug may exist in two workspaces, but it stays unique within
+        # one workspace and against public slugs (a public tool is
+        # visible everywhere, so its slug is reserved globally, and a
+        # new public tool may not shadow any existing slug).
+        same_workspace = str(row.get("workspace_id") or "") == str(workspace_id or "")
+        if same_workspace or row.get("is_public") or tool_in.is_public:
             raise ToolSlugTakenError()
 
     tool = stamp({
@@ -95,6 +103,7 @@ async def create_tool(
         "source": tool_in.source,
         "schema_definition": tool_in.schema_definition,
         "parameters": tool_in.parameters,
+        "retry_config": tool_in.retry_config,
         "auth_type": tool_in.auth_type.value,
         "auth_config": tool_in.auth_config,
         "is_public": tool_in.is_public,
@@ -188,7 +197,7 @@ async def update_tool(db: FirestoreDB, tool: dict, tool_in: ToolUpdate) -> dict:
         if schema_problems:
             raise ToolError("Invalid tool schema: " + "; ".join(schema_problems))
 
-    config_fields = {"schema_definition", "parameters", "auth_config"}
+    config_fields = {"schema_definition", "parameters", "auth_config", "retry_config"}
     if config_fields & set(update_data.keys()):
         tool["version"] = (tool.get("version") or 1) + 1
 

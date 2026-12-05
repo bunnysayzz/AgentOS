@@ -14,6 +14,10 @@ class ToolBase(BaseModel):
     tool_type: ToolType = ToolType.CUSTOM
     schema_definition: dict | None = None
     parameters: dict | None = None
+    # Per-tool retry policy for the run loop: {max_retries (0-5),
+    # backoff_seconds, max_backoff_seconds}. Absent means the
+    # defaults (1 retry, 1s backoff, 30s cap).
+    retry_config: dict | None = None
     auth_type: ToolAuthType = ToolAuthType.NONE
     auth_config: dict | None = None
     is_public: bool = False
@@ -29,6 +33,7 @@ class ToolUpdate(BaseModel):
     description: str | None = Field(None, max_length=4096)
     schema_definition: dict | None = None
     parameters: dict | None = None
+    retry_config: dict | None = None
     auth_type: ToolAuthType | None = None
     auth_config: dict | None = None
     is_active: bool | None = None
@@ -41,10 +46,32 @@ class ToolResponse(ToolBase):
     source: str | None
     is_active: bool
     version: int
+    # Circuit breaker state for this tool (closed/open/half-open),
+    # populated by the workspace tools list; None elsewhere.
+    circuit_breaker: dict | None = None
     created_at: datetime
     updated_at: datetime | None
 
     model_config = {"from_attributes": True}
+
+
+class ToolExecuteRequest(BaseModel):
+    """Body for the direct tool execute endpoint: just the arguments."""
+    args: dict = Field(default_factory=dict)
+
+
+class ToolExecuteResponse(BaseModel):
+    """One direct tool execution: the result plus how it ran.
+
+    cost_usd is always 0: tools carry no price, only model calls do.
+    """
+    tool_id: str
+    ok: bool
+    result: dict | None = None
+    duration_ms: int
+    attempts: int
+    cost_usd: float = 0.0
+    execution_id: str | None = None
 
 
 class ToolExecutionResponse(BaseModel):

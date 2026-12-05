@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 
 from app.core.db import FirestoreDB
 from app.core.database import get_db
-from app.api.deps import get_current_active_user, get_optional_user
+from app.api.deps import get_current_active_user, get_optional_user, require_superuser
 from app.schemas.mcp import (
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -30,9 +30,39 @@ router = APIRouter(tags=["MCP Gateway"])
 
 
 @router.get("/mcp/marketplace", response_model=list[MCPMarketplaceItem])
-async def mcp_marketplace() -> list[dict]:
-    """List curated MCP servers for one-click discovery."""
-    return mcp_service.list_marketplace()
+async def mcp_marketplace(db: FirestoreDB = Depends(get_db)) -> list[dict]:
+    """List curated MCP servers for one-click discovery.
+
+    Data-driven: the ``mcp_marketplace`` collection is the source,
+    seeded with the curated 10 on first read when empty.
+    """
+    return mcp_service.list_marketplace(db)
+
+
+@router.post(
+    "/mcp/marketplace",
+    response_model=MCPMarketplaceItem,
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_mcp_marketplace_entry(
+    item: MCPMarketplaceItem,
+    db: FirestoreDB = Depends(get_db),
+    _admin: dict = Depends(require_superuser),
+):
+    """Add a marketplace entry (superuser only)."""
+    return mcp_service.add_marketplace_entry(db, item.model_dump())
+
+
+@router.delete("/mcp/marketplace/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_mcp_marketplace_entry(
+    entry_id: str,
+    db: FirestoreDB = Depends(get_db),
+    _admin: dict = Depends(require_superuser),
+):
+    """Delete a marketplace entry (superuser only)."""
+    if not mcp_service.delete_marketplace_entry(db, entry_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Marketplace entry not found")
+    return None
 
 
 # ─── Chat/Completion ────────────────────────────────
