@@ -298,7 +298,7 @@ export default function WorkspaceDetail() {
           <p className="text-xs text-surface-500">Agents</p>
         </div>
         <div className="card">
-          <WorkflowIcon className="w-5 h-5 text-violet-400 mb-2" />
+          <WorkflowIcon className="w-5 h-5 text-primary-400 mb-2" />
           <p data-testid="stat-workflows" className="text-lg font-semibold">{typeof stats?.workflow_count === 'number' ? stats.workflow_count : '…'}</p>
           <p className="text-xs text-surface-500">Workflows</p>
         </div>

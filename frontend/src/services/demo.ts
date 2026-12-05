@@ -36,13 +36,26 @@ export interface DemoChatMessage {
   content: string
 }
 
-/** Public, capped guest chat with one published demo agent. */
+/** Public, capped guest chat with one published demo agent.
+ * Remaining counts come back in response headers when the server sends
+ * them (5/min, 20/hr per visitor by default). */
 export async function demoChat(
   agentId: string,
   messages: DemoChatMessage[],
-): Promise<{ choices: { message: { content: string } }[]; usage?: Record<string, number> }> {
-  const { data } = await api.post('/demo/chat', { agent_id: agentId, messages })
-  return data
+): Promise<{
+  choices: { message: { content: string } }[]
+  usage?: Record<string, number>
+  remainingMinute?: number
+  remainingHour?: number
+}> {
+  const resp = await api.post('/demo/chat', { agent_id: agentId, messages })
+  const remainingMinute = Number(resp.headers?.['x-demo-chat-remaining-minute'])
+  const remainingHour = Number(resp.headers?.['x-demo-chat-remaining-hour'])
+  return {
+    ...resp.data,
+    ...(Number.isFinite(remainingMinute) ? { remainingMinute } : {}),
+    ...(Number.isFinite(remainingHour) ? { remainingHour } : {}),
+  }
 }
 
 export interface SetupStatus {

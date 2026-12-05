@@ -130,7 +130,7 @@ function CodeBlock({ children }: { children?: React.ReactNode }) {
 
 function MarkdownView({ content }: { content: string }) {
   return (
-    <div className="chat-md prose prose-invert prose-sm max-w-none prose-headings:text-surface-100 prose-p:text-surface-200 prose-li:text-surface-200 prose-strong:text-surface-100 prose-em:text-surface-200 prose-code:text-violet-300 prose-code:bg-surface-700/50 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-[0.85em] prose-a:text-violet-400 prose-a:no-underline hover:prose-a:underline prose-li:marker:text-violet-400 prose-th:border-surface-700/60 prose-td:border-surface-700/40 prose-th:text-surface-200 prose-th:bg-surface-800/60 prose-td:text-surface-300 prose-table:text-sm prose-hr:border-surface-700/50 prose-blockquote:border-violet-500/40 prose-blockquote:text-surface-400">
+    <div className="chat-md prose prose-invert prose-sm max-w-none prose-headings:text-surface-100 prose-p:text-surface-200 prose-li:text-surface-200 prose-strong:text-surface-100 prose-em:text-surface-200 prose-code:text-primary-300 prose-code:bg-surface-700/50 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-[0.85em] prose-a:text-primary-400 prose-a:no-underline hover:prose-a:underline prose-li:marker:text-primary-400 prose-th:border-surface-700/60 prose-td:border-surface-700/40 prose-th:text-surface-200 prose-th:bg-surface-800/60 prose-td:text-surface-300 prose-table:text-sm prose-hr:border-surface-700/50 prose-blockquote:border-primary-500/40 prose-blockquote:text-surface-400">
       <Markdown
         components={{
           pre: ({ children }: { children?: React.ReactNode }) => <CodeBlock>{children}</CodeBlock>,
@@ -415,7 +415,7 @@ export default function ChatInterface({
       {/* Header - compact: identity left, routing controls + clear right */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 sm:px-5 py-2.5 border-b border-surface-700/20 bg-surface-800/20">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-violet-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-violet-500/25 flex-shrink-0">
+          <div className="w-8 h-8 rounded-xl bg-primary-500 text-[#111111] flex items-center justify-center flex-shrink-0">
             <BotIcon size={15} className="text-white" />
           </div>
           <div className="flex items-center gap-2 min-w-0">
@@ -435,7 +435,7 @@ export default function ChatInterface({
                 value={selectedProvider}
                 onChange={(e) => handleProviderChange(e.target.value)}
                 aria-label="Provider"
-                className="appearance-none h-7 max-w-[130px] bg-surface-900/70 border border-surface-700/30 hover:border-surface-600/50 rounded-lg pl-2.5 pr-6 text-xs font-medium text-surface-200 cursor-pointer transition-all focus:outline-none focus:border-violet-500/50 truncate"
+                className="appearance-none h-7 max-w-[130px] bg-surface-900/70 border border-surface-700/30 hover:border-surface-600/50 rounded-lg pl-2.5 pr-6 text-xs font-medium text-surface-200 cursor-pointer transition-all focus:outline-none focus:border-primary-500/50 truncate"
               >
                 {providerList.map((p) => (
                   <option key={p.provider} value={p.provider}>{getProviderLabel(p.provider)}</option>
@@ -451,7 +451,7 @@ export default function ChatInterface({
                   value={selectedModel}
                   onChange={(e) => setSelectedModel(e.target.value)}
                   aria-label="Model"
-                  className="appearance-none h-7 w-full bg-surface-900/70 border border-surface-700/30 hover:border-surface-600/50 rounded-lg pl-2.5 pr-6 text-xs font-mono text-violet-300/90 cursor-pointer transition-all focus:outline-none focus:border-violet-500/50 truncate"
+                  className="appearance-none h-7 w-full bg-surface-900/70 border border-surface-700/30 hover:border-surface-600/50 rounded-lg pl-2.5 pr-6 text-xs font-mono text-primary-300/90 cursor-pointer transition-all focus:outline-none focus:border-primary-500/50 truncate"
                 >
                   {availableModels.map((m) => (
                     <option key={m} value={m}>{m}</option>
@@ -466,7 +466,7 @@ export default function ChatInterface({
                 onChange={(e) => setSelectedModel(e.target.value)}
                 placeholder={currentConfig?.default_model || 'model name'}
                 aria-label="Model"
-                className="w-[140px] h-7 bg-surface-900/70 border border-surface-700/30 hover:border-surface-600/50 rounded-lg px-2.5 text-xs font-mono text-violet-300/90 placeholder:text-surface-600 focus:outline-none focus:border-violet-500/50 transition-all truncate"
+                className="w-[140px] h-7 bg-surface-900/70 border border-surface-700/30 hover:border-surface-600/50 rounded-lg px-2.5 text-xs font-mono text-primary-300/90 placeholder:text-surface-600 focus:outline-none focus:border-primary-500/50 transition-all truncate"
               />
             )}
           </div>
@@ -483,15 +483,15 @@ export default function ChatInterface({
             {msg.role !== 'user' && (
               <div className={cn(
                 'w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 mt-0.5',
-                msg.is_error ? 'bg-red-500/10 border border-red-500/20' : 'bg-gradient-to-br from-violet-500/15 to-indigo-500/15 border border-violet-500/10'
+                msg.is_error ? 'bg-red-500/10 border border-red-500/20' : 'bg-primary-500/10 border border-primary-500/10'
               )}>
-                {msg.is_error ? <span className="text-red-400 text-xs font-bold">!</span> : <BotIcon size={14} className="text-violet-400" />}
+                {msg.is_error ? <span className="text-red-400 text-xs font-bold">!</span> : <BotIcon size={14} className="text-primary-400" />}
               </div>
             )}
             <div className={cn(
               'max-w-[85%] sm:max-w-[80%] px-4 py-3 rounded-2xl text-sm leading-relaxed group/msg relative',
               msg.role === 'user'
-                ? 'bg-gradient-to-br from-violet-600/25 to-indigo-600/20 border border-violet-500/15 text-surface-100 rounded-br-md whitespace-pre-wrap'
+                ? 'bg-primary-600/20 border border-primary-500/15 text-surface-100 rounded-br-md whitespace-pre-wrap'
                 : msg.is_error
                 ? 'bg-red-500/5 border border-red-500/10 text-red-300 rounded-bl-md whitespace-pre-wrap'
                 : 'bg-surface-800/50 border border-surface-700/20 text-surface-200 rounded-bl-md'
@@ -505,7 +505,7 @@ export default function ChatInterface({
                     {[0, 1, 2].map((i) => (
                       <span
                         key={i}
-                        className="w-1.5 h-1.5 rounded-full bg-violet-400/70 animate-bounce"
+                        className="w-1.5 h-1.5 rounded-full bg-primary-400/70 animate-bounce"
                         style={{ animationDelay: `${i * 150}ms` }}
                       />
                     ))}
@@ -513,7 +513,7 @@ export default function ChatInterface({
                 ) : (
                   <div className="whitespace-pre-wrap break-words">
                     {msg.content}
-                    <span className="inline-block w-[2px] h-[1em] ml-0.5 align-[-0.15em] bg-violet-400/80 animate-pulse" />
+                    <span className="inline-block w-[2px] h-[1em] ml-0.5 align-[-0.15em] bg-primary-400/80 animate-pulse" />
                   </div>
                 )
               ) : (
@@ -570,7 +570,7 @@ export default function ChatInterface({
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={hasProviders ? placeholder : 'Configure a provider first...'}
-            className="flex-1 bg-surface-800/50 border border-surface-700/30 rounded-xl text-sm px-4 py-3 pr-12 resize-none min-h-[44px] max-h-[120px] text-surface-100 placeholder:text-surface-600 focus:outline-none focus:border-violet-500/50 focus:ring-1 focus:ring-violet-500/20 transition-all hover:border-surface-600/50"
+            className="flex-1 bg-surface-800/50 border border-surface-700/30 rounded-xl text-sm px-4 py-3 pr-12 resize-none min-h-[44px] max-h-[120px] text-surface-100 placeholder:text-surface-600 focus:outline-none focus:border-primary-500/50 focus:ring-1 focus:ring-primary-500/20 transition-all hover:border-surface-600/50"
             rows={1}
             disabled={!hasProviders || isGuest}
           />
@@ -584,7 +584,7 @@ export default function ChatInterface({
               isResponding
                 ? 'bg-gradient-to-br from-red-500 to-rose-600 text-white shadow-lg shadow-red-500/25 hover:shadow-red-500/40 hover:scale-105 active:scale-95'
                 : input.trim() && !sendMutation.isPending && hasProviders && !isGuest
-                  ? 'bg-gradient-to-br from-violet-500 to-indigo-600 text-white shadow-lg shadow-violet-500/20 hover:shadow-violet-500/35 hover:scale-105 active:scale-95'
+                  ? 'btn-primary hover:scale-105 active:scale-95'
                   : 'bg-surface-700/40 text-surface-500 cursor-not-allowed'
             )}
           >

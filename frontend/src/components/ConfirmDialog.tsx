@@ -52,7 +52,7 @@ const variantStyles = {
   info: {
     icon: 'text-blue-400',
     border: 'border-blue-500/30',
-    button: 'bg-primary-600 hover:bg-primary-500 text-white',
+    button: 'btn-primary',
   },
 }
 

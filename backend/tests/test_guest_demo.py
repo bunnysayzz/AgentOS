@@ -186,11 +186,18 @@ async def test_demo_chat_rate_limit_429(client: AsyncClient, auth_headers: dict,
 
     body = {"agent_id": agent["id"], "messages": [{"role": "user", "content": "Hi"}]}
     statuses = []
+    headers = None
     for _ in range(6):
         resp = await client.post("/api/v1/demo/chat", json=body)
         statuses.append(resp.status_code)
+        if resp.status_code == 200 and headers is None:
+            headers = resp.headers
     assert statuses[:5] == [200] * 5, statuses
     assert statuses[5] == 429, statuses
+    # Remaining counts are surfaced so the UI can show them.
+    assert headers is not None
+    assert headers["x-demo-chat-remaining-minute"] == "4"
+    assert headers["x-demo-chat-remaining-hour"] == "19"
 
 
 async def test_guest_mode_off_blocks_guest_reads(client: AsyncClient, monkeypatch):

@@ -33,7 +33,7 @@ export const WORKFLOW_STATUS_COLORS: Record<string, string> = {
   running: 'text-blue-400 bg-blue-500/10 border-blue-500/20',
   pending: 'text-amber-400 bg-amber-500/10 border-amber-500/20',
   paused: 'text-surface-400 bg-surface-800 border-surface-700/30',
-  awaiting_approval: 'text-purple-400 bg-purple-500/10 border-purple-500/20',
+  awaiting_approval: 'text-primary-400 bg-primary-500/10 border-primary-500/20',
 }
 
 function WebhookPanel({ wsId, workflowId }: { wsId: string; workflowId: string }) {
