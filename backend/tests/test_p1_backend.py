@@ -30,6 +30,22 @@ async def _demo_workspace(client: AsyncClient) -> dict:
     return resp.json()
 
 
+@pytest.fixture
+async def agentrouter_provider(client: AsyncClient, auth_headers: dict) -> dict:
+    """Configure the AgentRouter provider through the API (the demo provider)."""
+    response = await client.put(
+        "/api/v1/mcp/providers/agentrouter",
+        json={
+            "provider": "agentrouter",
+            "api_key": "<redacted>",
+            "default_model": "deepseek/deepseek-v4-flash",
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    return response.json()
+
+
 async def _create_prompt(client, headers, ws_id, name="Tone prompt"):
     resp = await client.post(
         f"/api/v1/workspaces/{ws_id}/prompts",
@@ -62,11 +78,11 @@ async def _create_ab_test(client, headers, ws_id, prompt_id, traffic_split=100):
 
 
 async def test_guest_dashboard_stats_show_real_demo_usage(
-    client, auth_headers, openai_provider, monkeypatch
+    client, auth_headers, agentrouter_provider, monkeypatch
 ):
     """Guest stats count the demo workspace's own calls and providers."""
     demo = await _demo_workspace(client)
-    agent = next(a for a in demo["published_agents"] if a["model_provider"] == "openai")
+    agent = next(a for a in demo["published_agents"] if a["model_provider"] == "agentrouter")
     monkeypatch.setattr(mcp_service, "_call_openai_compatible", _fake_llm)
 
     chat = await client.post(
@@ -373,7 +389,7 @@ async def test_demo_chat_byok_uses_guest_key_for_one_request(
     client, auth_headers, monkeypatch
 ):
     demo = await _demo_workspace(client)
-    agent = next(a for a in demo["published_agents"] if a["model_provider"] == "openai")
+    agent = next(a for a in demo["published_agents"] if a["model_provider"] == "agentrouter")
     seen: dict = {}
 
     async def _capture(api_key, messages, model, temperature, max_tokens, base_url=None, **kwargs):
