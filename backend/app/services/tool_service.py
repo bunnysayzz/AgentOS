@@ -132,17 +132,21 @@ async def get_tool_by_slug(db: FirestoreDB, slug: str) -> dict | None:
 
 
 async def list_workspace_tools(
-    db: FirestoreDB, workspace_id: str, page: int = 1, page_size: int = 50
+    db: FirestoreDB, workspace_id: str, page: int = 1, page_size: int = 50,
+    include_inactive: bool = False,
 ) -> tuple[list[dict], int]:
     """List tools available to a workspace (workspace tools + public tools).
 
     Rows that fail ToolResponse validation are dropped here, not just in
     the API layer: the returned total is the count of rows the caller
     actually gets, and the MCP server never sees a row it cannot use.
+    ``include_inactive`` is for the Tools page "Show disabled" toggle:
+    a disabled tool is hidden from agents and from the default list,
+    but the operator still needs a way back to re-enable it.
     """
     rows = [
         r for r in db.query(TOOLS)
-        if r.get("is_active") and not r.get("deleted_at")
+        if (include_inactive or r.get("is_active")) and not r.get("deleted_at")
         and (str(r.get("workspace_id") or "") == str(workspace_id) or r.get("is_public"))
         and is_valid_tool_row(r)
     ]
@@ -270,7 +274,7 @@ def repair_tool_row(row: dict) -> tuple[dict | None, list[str]]:
     if not fixed.get("updated_at"):
         fixed["updated_at"] = fixed["created_at"]
         fixes.append("updated_at missing, set to created_at")
-    if fixed.get("tool_type") not in ("builtin", "custom", "mcp", "webhook"):
+    if fixed.get("tool_type") not in ("builtin", "custom", "mcp", "webhook", "http"):
         fixed["tool_type"] = "custom"
         fixes.append("tool_type invalid, set to custom")
     if fixed.get("auth_type") not in ("none", "api_key", "oauth2", "bearer"):

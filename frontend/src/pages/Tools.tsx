@@ -7,15 +7,23 @@ import { useIsGuest } from '@/utils/guest'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
-import CreateModal from '@/components/CreateModal'
 import { SkeletonCard } from '@/components/Skeleton'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import TabBar, { type TabItem } from '@/components/TabBar'
 import { confirm } from '@/components/ConfirmDialog'
 import { toast } from '@/components/Toast'
+import ToolForm, { type ToolFormPayload, type ToolRow } from '@/components/ToolForm'
 
-interface Tool { id: string; name: string; slug: string; description?: string; tool_type: string; source?: string; config?: Record<string, unknown>; created_at: string }
+interface Tool {
+  id: string; name: string; slug: string; description?: string; tool_type: string; source?: string | null
+  schema_definition?: Record<string, unknown> | null
+  parameters?: Record<string, unknown> | null
+  auth_type?: string
+  auth_config?: Record<string, unknown> | null
+  is_active?: boolean
+  config?: Record<string, unknown>; created_at: string
+}
 
 const TOOL_TABS: TabItem<'workspace' | 'public'>[] = [
   { id: 'workspace', label: 'Workspace' },
@@ -25,6 +33,7 @@ const TOOL_TABS: TabItem<'workspace' | 'public'>[] = [
 function toolTypeIcon(type: string, size = 18) {
   switch (type) {
     case 'webhook': return <GlobeIcon size={size} className="text-sky-400" />
+    case 'http': return <GlobeIcon size={size} className="text-sky-400" />
     case 'mcp': return <CpuIcon size={size} className="text-primary-400" />
     case 'builtin': return <CodeIcon size={size} className="text-emerald-400" />
     default: return <WrenchIcon size={size} className="text-amber-400" />
@@ -44,7 +53,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const [showCreate, setShowCreate] = useState(false)
   const isGuest = useIsGuest()
-  const { canWrite } = useWorkspaceRole(wsId)
+  const { canWrite, canAdmin } = useWorkspaceRole(wsId)
   const [searchParams, setSearchParams] = useSearchParams()
   // ?new=1 (dashboard CTA) opens the create form directly.
   useEffect(() => {
@@ -60,7 +69,8 @@ function ToolsContent({ wsId }: { wsId: string }) {
   const [tab, setTab] = useState<'workspace' | 'public'>('workspace')
   const [detailId, setDetailId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
-  const [form, setForm] = useState({ name: '', slug: '', description: '', tool_type: 'custom', source: '' })
+  const [showDisabled, setShowDisabled] = useState(false)
+  const [editing, setEditing] = useState<ToolRow | null>(null)
 
   // ── Test run: execute a tool right where it is defined ──
   const [testArgs, setTestArgs] = useState('{}')
@@ -86,8 +96,8 @@ function ToolsContent({ wsId }: { wsId: string }) {
   }
 
   const { data: workspaceTools, isLoading: wsLoading } = useQuery({
-    queryKey: ['tools', wsId],
-    queryFn: () => api.get(`/workspaces/${wsId}/tools`).then((r) => r.data),
+    queryKey: ['tools', wsId, showDisabled],
+    queryFn: () => api.get(`/workspaces/${wsId}/tools`, { params: showDisabled ? { include_inactive: true } : {} }).then((r) => r.data),
     enabled: !!wsId && tab === 'workspace',
   })
 
@@ -98,8 +108,33 @@ function ToolsContent({ wsId }: { wsId: string }) {
   })
 
   const { mutate: create, isPending: creating } = useMutation({
-    mutationFn: (d: typeof form) => api.post(`/workspaces/${wsId}/tools`, d).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['tools', wsId] }); qc.invalidateQueries({ queryKey: ['dashboard-stats'] }); setShowCreate(false); setForm({ name: '', slug: '', description: '', tool_type: 'custom', source: '' }) },
+    mutationFn: (d: ToolFormPayload) => api.post(`/workspaces/${wsId}/tools`, d).then((r) => r.data),
+    onSuccess: (created) => {
+      qc.invalidateQueries({ queryKey: ['tools', wsId] }); qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      setShowCreate(false)
+      if (created?.id) setDetailId(created.id)
+      toast.success('Tool created', 'It is ready to test below, then bind it to an agent.')
+    },
+    onError: (e: unknown) => toast.error('Could not create tool', e instanceof Error ? e.message : 'Unknown error'),
+  })
+
+  const { mutate: update, isPending: updating } = useMutation({
+    mutationFn: ({ id, d }: { id: string; d: ToolFormPayload }) => api.patch(`/tools/${id}`, d).then((r) => r.data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['tools', wsId] }); qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      setEditing(null)
+      toast.success('Tool updated', 'Agents bound to it pick up the new version on their next run.')
+    },
+    onError: (e: unknown) => toast.error('Could not update tool', e instanceof Error ? e.message : 'Unknown error'),
+  })
+
+  const { mutate: toggleActive } = useMutation({
+    mutationFn: ({ id, active }: { id: string; active: boolean }) => api.patch(`/tools/${id}`, { is_active: active }).then((r) => r.data),
+    onSuccess: (_data, vars) => {
+      qc.invalidateQueries({ queryKey: ['tools', wsId] }); qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      toast.success(vars.active ? 'Tool enabled' : 'Tool disabled', vars.active ? 'Agents can use it again.' : 'Agents can no longer use it. Turn on "Show disabled" to bring it back.')
+    },
+    onError: (e: unknown) => toast.error('Could not change tool', e instanceof Error ? e.message : 'Unknown error'),
   })
 
   const { mutate: removeTool } = useMutation({
@@ -136,9 +171,23 @@ function ToolsContent({ wsId }: { wsId: string }) {
             <div>
               <h1 className="text-2xl font-bold">{tool.name}</h1>
               <p className="text-surface-400 text-sm mt-1">/{tool.slug}</p>
+              {tool.is_active === false && <p className="text-xs text-amber-400 mt-1">Disabled. Agents cannot use this tool.</p>}
             </div>
           </div>
-          <span className="chip">{tool.tool_type}</span>
+          <div className="flex items-center gap-2">
+            <span className="chip">{tool.tool_type}</span>
+            {tab === 'workspace' && canAdmin && (
+              <>
+                <button onClick={() => setEditing(tool)} className="btn-secondary text-sm">Edit</button>
+                <button
+                  onClick={() => toggleActive({ id: tool.id, active: tool.is_active === false })}
+                  className="btn-secondary text-sm"
+                >
+                  {tool.is_active === false ? 'Enable' : 'Disable'}
+                </button>
+              </>
+            )}
+          </div>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="card md:col-span-2">
@@ -178,6 +227,9 @@ function ToolsContent({ wsId }: { wsId: string }) {
             )}
           </div>
         )}
+        {editing && canAdmin && (
+          <ToolForm wsId={wsId} initial={editing} submitting={updating} onSubmit={(d) => update({ id: editing.id, d })} onClose={() => setEditing(null)} />
+        )}
       </div>
     )
   }
@@ -189,7 +241,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
         title="Tools"
         subtitle={`${filtered.length} tool${filtered.length !== 1 ? 's' : ''}`}
         workspacePicker
-        actions={isGuest ? (<Link to="/login?next=/tools&reason=Creating+tools+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating tools needs an account"><PlusIcon size={16} />New Tool</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Tool</button>) : undefined}
+        actions={isGuest ? (<Link to="/login?next=/tools&reason=Creating+tools+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating tools needs an account"><PlusIcon size={16} />New Tool</Link>) : canAdmin ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Tool</button>) : undefined}
       />
 
       {/* Tabs + Search */}
@@ -209,6 +261,12 @@ function ToolsContent({ wsId }: { wsId: string }) {
             className="input-field pl-9 py-2 text-sm"
           />
         </div>
+        {tab === 'workspace' && (
+          <label className="flex items-center gap-1.5 text-xs text-surface-400 cursor-pointer">
+            <input type="checkbox" checked={showDisabled} onChange={(e) => setShowDisabled(e.target.checked)} />
+            Show disabled
+          </label>
+        )}
       </div>
 
       {isLoading ? (
@@ -218,23 +276,41 @@ function ToolsContent({ wsId }: { wsId: string }) {
           icon={<WrenchIcon size={24} />}
           title={search ? 'No matching tools' : 'No tools found'}
           description={search ? `No tools match "${search}". Try a different search.` : 'Create your first tool to extend agent capabilities.'}
-          action={!search && canWrite ? <button onClick={() => setShowCreate(true)} className="btn-primary">Create Tool</button> : undefined}
+          action={!search && canAdmin ? <button onClick={() => setShowCreate(true)} className="btn-primary">Create Tool</button> : undefined}
         />
       ) : (
         <div className="grid gap-3">
           {filtered.map((tool) => (
-            <div key={tool.id} className="card flex items-center justify-between group cursor-pointer hover:border-surface-600/50 transition-all" onClick={() => setDetailId(tool.id)}>
+            <div key={tool.id} className={`card flex items-center justify-between group cursor-pointer hover:border-surface-600/50 transition-all ${tool.is_active === false ? 'opacity-60' : ''}`} onClick={() => setDetailId(tool.id)}>
               <div className="flex items-center gap-4 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-surface-800 border border-surface-700/50 flex items-center justify-center flex-shrink-0">
                   {toolTypeIcon(tool.tool_type)}
                 </div>
                 <div className="min-w-0">
-                  <p className="font-medium truncate group-hover:text-primary-400 transition-colors">{tool.name}</p>
+                  <p className="font-medium truncate group-hover:text-primary-400 transition-colors">{tool.name}{tool.is_active === false && <span className="text-xs text-amber-400 ml-2">disabled</span>}</p>
                   <p className="text-xs text-surface-500 truncate">{tool.slug} · {tool.tool_type}{tool.description ? ` · ${tool.description.slice(0, 60)}` : ''}</p>
                 </div>
               </div>
               <div className="flex items-center gap-1 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
-                {canWrite && (
+                {canAdmin && tab === 'workspace' && (
+                <>
+                <button
+                  onClick={(e) => { e.stopPropagation(); setEditing(tool) }}
+                  className="p-1.5 rounded-lg text-surface-500 hover:text-surface-200 hover:bg-surface-700/50 transition-all"
+                  title="Edit tool"
+                >
+                  Edit
+                </button>
+                <button
+                  onClick={(e) => { e.stopPropagation(); toggleActive({ id: tool.id, active: tool.is_active === false }) }}
+                  className="p-1.5 rounded-lg text-surface-500 hover:text-surface-200 hover:bg-surface-700/50 transition-all"
+                  title={tool.is_active === false ? 'Enable tool' : 'Disable tool'}
+                >
+                  {tool.is_active === false ? 'Enable' : 'Disable'}
+                </button>
+                </>
+                )}
+                {canAdmin && (
                 <button
                   onClick={(e) => { e.stopPropagation(); confirm.danger('Delete Tool?', `Delete "${tool.name}"? This cannot be undone.`, async () => removeTool(tool.id)) }}
                   className="p-1.5 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
@@ -249,24 +325,11 @@ function ToolsContent({ wsId }: { wsId: string }) {
           ))}
         </div>
       )}
-      {showCreate && !isGuest && canWrite && (
-        <CreateModal
-          title="Create Tool"
-          onClose={() => setShowCreate(false)}
-          footer={
-            <>
-              <button onClick={() => setShowCreate(false)} className="btn-secondary flex-1">Cancel</button>
-              <button onClick={() => create(form)} disabled={!form.name.trim() || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
-                {creating ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><PlusIcon size={16} />Create</>}
-              </button>
-            </>
-          }
-        >
-              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label><input type="text" placeholder="My Tool" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input-field" /></div>
-              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Slug</label><input type="text" placeholder="my-tool" value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} className="input-field" /></div>
-              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Description</label><textarea placeholder="What does this tool do?" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="input-field min-h-[60px] resize-none" rows={2} /></div>
-              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Type</label><select value={form.tool_type} onChange={(e) => setForm({ ...form, tool_type: e.target.value })} className="input-field"><option value="custom">Custom</option><option value="builtin">Built-in</option><option value="mcp">MCP</option><option value="webhook">Webhook</option></select></div>
-        </CreateModal>
+      {showCreate && !isGuest && canAdmin && (
+        <ToolForm wsId={wsId} submitting={creating} onSubmit={(d) => create(d)} onClose={() => setShowCreate(false)} />
+      )}
+      {editing && canAdmin && (
+        <ToolForm wsId={wsId} initial={editing} submitting={updating} onSubmit={(d) => update({ id: editing.id, d })} onClose={() => setEditing(null)} />
       )}
     </div>
   )

@@ -109,11 +109,13 @@ async def list_tools(
     workspace: Workspace = Depends(get_workspace_for_guest_read),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
+    include_inactive: bool = Query(False),
     db: FirestoreDB = Depends(get_db),
 ):
     """List tools available in a workspace (own + public)."""
     tools, total = await tool_service.list_workspace_tools(
-        db, workspace.id, page=page, page_size=page_size
+        db, workspace.id, page=page, page_size=page_size,
+        include_inactive=include_inactive,
     )
     responses = _safe_tool_responses(tools)
     for response in responses:
@@ -167,7 +169,7 @@ async def execute_tool_endpoint(
 
     result, attempts = await run_tool(
         db, tool, params=body.args or {}, execution_id=execution_id,
-        user_id=str(current_user.id),
+        user_id=str(current_user.id), workspace_id=str(workspace.id),
     )
     return ToolExecuteResponse(
         tool_id=str(tool.get("id")),
@@ -199,8 +201,10 @@ async def create_tool(
     try:
         tool = await tool_service.create_tool(db, tool_in, workspace_id=workspace.id)
         return ToolResponse.model_validate(tool)
-    except tool_service.ToolSlugTakenError as e:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=e.message)
+    except tool_service.ToolError as e:
+        # Invalid schema is a 400, a taken slug a 409; both used to
+        # escape as a 500 because only the slug case was caught.
+        raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
 # ─── Global Tools (Public + Admin) ──────────────────
@@ -227,8 +231,8 @@ async def create_global_tool(
     try:
         tool = await tool_service.create_tool(db, tool_in, workspace_id=None)
         return ToolResponse.model_validate(tool)
-    except tool_service.ToolSlugTakenError as e:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=e.message)
+    except tool_service.ToolError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
 async def require_tool_edit_permission(
@@ -271,8 +275,11 @@ async def update_tool(
     db: FirestoreDB = Depends(get_db),
 ):
     """Update a tool."""
-
-    tool = await tool_service.update_tool(db, tool, tool_in)
+    try:
+        tool = await tool_service.update_tool(db, tool, tool_in)
+    except tool_service.ToolError as e:
+        # An invalid schema on update is a 400, not a 500.
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     return ToolResponse.model_validate(tool)
 
 
