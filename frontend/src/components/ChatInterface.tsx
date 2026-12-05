@@ -130,7 +130,7 @@ function CodeBlock({ children }: { children?: React.ReactNode }) {
 
 function MarkdownView({ content }: { content: string }) {
   return (
-    <div className="chat-md prose prose-invert prose-sm max-w-none prose-headings:text-surface-100 prose-p:text-surface-200 prose-li:text-surface-200 prose-strong:text-surface-100 prose-em:text-surface-200 prose-code:text-primary-300 prose-code:bg-surface-700/50 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-[0.85em] prose-a:text-primary-400 prose-a:no-underline hover:prose-a:underline prose-li:marker:text-primary-400 prose-th:border-surface-700/60 prose-td:border-surface-700/40 prose-th:text-surface-200 prose-th:bg-surface-800/60 prose-td:text-surface-300 prose-table:text-sm prose-hr:border-surface-700/50 prose-blockquote:border-primary-500/40 prose-blockquote:text-surface-400">
+    <div className="chat-md prose prose-invert prose-sm max-w-none break-words prose-headings:text-surface-100 prose-p:text-surface-200 prose-li:text-surface-200 prose-strong:text-surface-100 prose-em:text-surface-200 prose-code:text-primary-300 prose-code:bg-surface-700/50 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-[0.85em] prose-a:text-primary-400 prose-a:no-underline hover:prose-a:underline prose-li:marker:text-primary-400 prose-th:border-surface-700/60 prose-td:border-surface-700/40 prose-th:text-surface-200 prose-th:bg-surface-800/60 prose-td:text-surface-300 prose-table:text-sm prose-hr:border-surface-700/50 prose-blockquote:border-primary-500/40 prose-blockquote:text-surface-400">
       <Markdown
         components={{
           pre: ({ children }: { children?: React.ReactNode }) => <CodeBlock>{children}</CodeBlock>,
@@ -168,8 +168,16 @@ export default function ChatInterface({
   const [input, setInput] = useState('')
   const [selectedProvider, setSelectedProvider] = useState<string>('')
   const [selectedModel, setSelectedModel] = useState(defaultModel)
-  const messagesEndRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  // Stick-to-bottom: true only when the reader is already at the latest
+  // message (they just sent one, or they scrolled down themselves). The
+  // list used to force-scroll to the bottom on every render including
+  // mount, so opening a chat with a long reply landed mid-message with
+  // its start sliced off behind the header. Now the list never yanks on
+  // mount, and stops following the stream the moment the reader scrolls
+  // up to read.
+  const stickRef = useRef(false)
   // assistant bubble currently being generated: pendingId drives the typing
   // dots (no tokens yet) and then the live caret-while-streaming render. A ref
   // mirrors it so async stream handlers never read a stale closure.
@@ -261,10 +269,27 @@ export default function ChatInterface({
     }
   }
 
+  const handleListScroll = () => {
+    const el = listRef.current
+    if (!el) return
+    // Within 80px of the bottom counts as "reading the latest".
+    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+  }
+
   useEffect(() => {
-    // During a stream, scroll instantly so the caret never lags behind;
-    // use the smooth glide only when a new message lands.
-    messagesEndRef.current?.scrollIntoView({ behavior: pendingId ? 'auto' : 'smooth', block: 'end' })
+    // Follow new messages and the live stream only while pinned to the
+    // bottom. Never scroll on mount: the first paint shows the top of
+    // the conversation, not the middle of a long reply.
+    if (!stickRef.current) return
+    const el = listRef.current
+    if (!el) return
+    // scrollTo with options is missing in some test envs (jsdom) and
+    // very old browsers; fall back to a plain scrollTop assignment.
+    if (typeof el.scrollTo === 'function') {
+      el.scrollTo({ top: el.scrollHeight, behavior: pendingId ? 'auto' : 'smooth' })
+    } else {
+      el.scrollTop = el.scrollHeight
+    }
   }, [messages, pendingId])
 
   const sendMutation = useMutation({
@@ -423,8 +448,13 @@ export default function ChatInterface({
   const handleSend = () => {
     const content = input.trim()
     if (!content || sendMutation.isPending) return
+    stickRef.current = true
     setMessages((prev) => [...prev, { id: `user-${Date.now()}`, role: 'user', content }])
     setInput('')
+    // A cleared input keeps a stale horizontal scroll offset in some
+    // browsers, which shifts the placeholder left. Reset it so typed
+    // text and the placeholder always start at the left padding.
+    if (inputRef.current) { inputRef.current.scrollLeft = 0; inputRef.current.scrollTop = 0 }
     sendMutation.mutate(content)
   }
 
@@ -475,13 +505,14 @@ export default function ChatInterface({
         </div>
 
         {hasProviders && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
             {/* Provider */}
-            <div className="relative">
+            <div className="relative flex-shrink-0">
               <select
                 value={selectedProvider}
                 onChange={(e) => handleProviderChange(e.target.value)}
                 aria-label="Provider"
+                title={getProviderLabel(selectedProvider)}
                 className="appearance-none h-7 max-w-[130px] bg-surface-900/70 border border-surface-700/30 hover:border-surface-600/50 rounded-lg pl-2.5 pr-6 text-xs font-medium text-surface-200 cursor-pointer transition-all focus:outline-none focus:border-primary-500/50 truncate"
               >
                 {providerList.map((p) => (
@@ -490,14 +521,17 @@ export default function ChatInterface({
               </select>
               <ChevronDownIcon size={11} className="absolute right-1.5 top-1/2 -translate-y-1/2 text-surface-500 pointer-events-none" />
             </div>
-            <span className="text-surface-700 text-xs select-none">/</span>
-            {/* Model */}
+            <span className="text-surface-700 text-xs select-none flex-shrink-0">/</span>
+            {/* Model: truncated names (deepseek/deepseek-v4-flash) show the
+                full name on hover via title, and the field shrinks on
+                phones instead of pushing the clear button onto its own row. */}
             {availableModels.length > 0 ? (
-              <div className="relative max-w-[210px]">
+              <div className="relative min-w-0 max-w-[150px] sm:max-w-[240px]">
                 <select
                   value={selectedModel}
                   onChange={(e) => setSelectedModel(e.target.value)}
                   aria-label="Model"
+                  title={selectedModel}
                   className="appearance-none h-7 w-full bg-surface-900/70 border border-surface-700/30 hover:border-surface-600/50 rounded-lg pl-2.5 pr-6 text-xs font-mono text-primary-300/90 cursor-pointer transition-all focus:outline-none focus:border-primary-500/50 truncate"
                 >
                   {availableModels.map((m) => (
@@ -513,18 +547,29 @@ export default function ChatInterface({
                 onChange={(e) => setSelectedModel(e.target.value)}
                 placeholder={currentConfig?.default_model || 'model name'}
                 aria-label="Model"
+                title={selectedModel}
                 className="w-[140px] h-7 bg-surface-900/70 border border-surface-700/30 hover:border-surface-600/50 rounded-lg px-2.5 text-xs font-mono text-primary-300/90 placeholder:text-surface-600 focus:outline-none focus:border-primary-500/50 transition-all truncate"
               />
             )}
+            <button onClick={clearChat} className="icon-btn flex-shrink-0" title="Clear chat">
+              <Trash2Icon size={14} />
+            </button>
           </div>
         )}
-        <button onClick={clearChat} className="icon-btn" title="Clear chat">
-          <Trash2Icon size={14} />
-        </button>
+        {!hasProviders && (
+          <button onClick={clearChat} className="icon-btn flex-shrink-0" title="Clear chat">
+            <Trash2Icon size={14} />
+          </button>
+        )}
       </div>
 
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4">
+      <div
+        ref={listRef}
+        onScroll={handleListScroll}
+        data-testid="chat-messages"
+        className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4"
+      >
         {messages.map((msg) => (
           <div key={msg.id} className={cn('flex gap-3', msg.role === 'user' ? 'justify-end' : 'justify-start')}>
             {msg.role !== 'user' && (
@@ -536,7 +581,7 @@ export default function ChatInterface({
               </div>
             )}
             <div className={cn(
-              'max-w-[85%] sm:max-w-[80%] px-4 py-3 rounded-2xl text-sm leading-relaxed group/msg relative',
+              'max-w-[85%] sm:max-w-[80%] px-4 py-3 rounded-2xl text-sm leading-relaxed break-words group/msg relative',
               msg.role === 'user'
                 ? 'bg-primary-600/20 border border-primary-500/15 text-surface-100 rounded-br-md whitespace-pre-wrap'
                 : msg.is_error
@@ -570,7 +615,7 @@ export default function ChatInterface({
               {msg.role === 'assistant' && !msg.is_error && msg.content && msg.id !== 'welcome' && pendingId !== msg.id && (
                 <button
                   onClick={() => handleCopy(msg.id, msg.content)}
-                  className="absolute top-2 right-2 opacity-0 group-hover/msg:opacity-100 icon-btn !w-7 !h-7"
+                  className="absolute top-2 right-2 opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 icon-btn !w-7 !h-7"
                   title="Copy message"
                 >
                   {copiedId === msg.id ? <CheckIcon size={13} className="text-emerald-400" /> : <CopyIcon size={13} />}
@@ -584,7 +629,6 @@ export default function ChatInterface({
             )}
           </div>
         ))}
-        <div ref={messagesEndRef} />
       </div>
 
       {/* Input Area */}
@@ -621,7 +665,11 @@ export default function ChatInterface({
             to start chatting.
           </p>
         )}
-        {/* Message input */}
+        {/* Message input: min-w-0 lets the field shrink inside the flex
+            row instead of overflowing it on narrow screens, and the dead
+            pr-12 (the send button sits beside the field, not on top of
+            it) is gone. The placeholder is one shade brighter so the
+            first glyph stays readable next to the text caret. */}
         <div className="flex gap-2.5 items-end">
           <textarea
             ref={inputRef}
@@ -629,7 +677,7 @@ export default function ChatInterface({
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={hasProviders ? placeholder : 'Configure a provider first...'}
-            className="flex-1 bg-surface-800/50 border border-surface-700/30 rounded-xl text-sm px-4 py-3 pr-12 resize-none min-h-[44px] max-h-[120px] text-surface-100 placeholder:text-surface-600 focus:outline-none focus:border-primary-500/50 focus:ring-1 focus:ring-primary-500/20 transition-all hover:border-surface-600/50"
+            className="flex-1 min-w-0 bg-surface-800/50 border border-surface-700/30 rounded-xl text-sm px-4 py-3 resize-none min-h-[44px] max-h-[120px] text-surface-100 placeholder:text-surface-500 focus:outline-none focus:border-primary-500/50 focus:ring-1 focus:ring-primary-500/20 transition-all hover:border-surface-600/50"
             rows={1}
             disabled={!hasProviders || isGuest}
           />

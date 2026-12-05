@@ -7,7 +7,6 @@ import { confirm } from '@/components/ConfirmDialog'
 import { SkeletonTable } from '@/components/Skeleton'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
-import ApiKeyGuide from '@/components/ApiKeyGuide'
 import { KeyIcon, PlusIcon, CopyIcon, EyeIcon, EyeOffIcon, Trash2Icon, CheckCircleIcon } from '@/components/Icons'
 import { cn } from '@/utils/cn'
 
@@ -168,9 +167,6 @@ export default function ApiKeys() {
           </p>
         </div>
       )}
-
-      {/* Connect an AI agent - copy-paste setup guide */}
-      <ApiKeyGuide createdKey={createdKey?.full_key ?? null} />
 
       {/* Keys List */}
       <div className="glass-panel overflow-hidden">
