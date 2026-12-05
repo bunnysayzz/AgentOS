@@ -257,6 +257,51 @@ A Team is a supervisor agent plus member agents with roles (`backend/app/service
 - Each delegation is a first-class run in the trace store with its own run id, tokens and cost, linked by `parent_run_id` on the child and `child_run_ids` on the parent. `GET .../teams/{team_id}/runs/{run_id}` returns the parent trace with every child run expanded.
 - A workflow node of type `team` runs a team as one node (by `team_id` or by team name).
 
+## Workflows
+
+A workflow is a DAG of nodes (`backend/app/services/execution_engine.py`).
+Agent nodes run through the same ReAct runtime as standalone runs, so an
+agent keeps its tools inside a workflow, and its sub-run links to the
+workflow execution id, so the workflow trace and the agent trace are one
+story. Agent and tool nodes resolve by id first (`config.agent_id`,
+`config.tool_id`), so renaming an agent or a tool never breaks a workflow.
+
+Node types that run:
+
+- `agent` - runs an agent through the shared runtime. `config.prompt` is
+  a template rendered against upstream outputs (`{{node.field}}`) and the
+  workflow input (`{{input}}`); without one, the node input decides the
+  message.
+- `tool` - calls a tool by id, with node inputs resolved from upstream
+  outputs the same way.
+- `team` - runs a supervisor team as one node.
+- `prompt` - renders a stored prompt (`config.prompt_id`, optional
+  `config.version` to pin one) or an inline template (`config.prompt`).
+  The version used is recorded on the node output, so the run shows
+  exactly which prompt version produced its text.
+- `condition` - evaluates `config.expression` (`{left, operator, right}`
+  with operators equals, not_equals, contains, not_contains, starts_with,
+  ends_with, greater_than, less_than, greater_or_equal, less_or_equal,
+  is_empty, is_not_empty, or a bare template string). Outgoing edges
+  labelled `condition: "true"` / `"false"` follow the matching branch;
+  the untaken branch is marked SKIPPED, never run. A node fed by two
+  branches runs when any branch reaches it.
+- `loop` - runs its body DAG (`config.nodes` / `config.edges`) once per
+  item in `config.items` (a `{{node.field}}` ref or a list), with
+  `config.item_var` (default `item`) and `config.max_items` (default 10,
+  hard cap 100). Body nodes attach to the trace under the loop node.
+- `sub_workflow` - runs another workflow as one node
+  (`config.workflow_id`). The child is a real execution with its own
+  trace and cost, linked by `child_execution_id`. Nesting is capped at
+  3 deep and cycles (including a workflow calling itself) fail fast.
+- `approval_gate` - parks the run until an admin approves it.
+
+Two honest limits: approval gates are not supported inside loop or
+sub-workflow bodies (the run fails with a clear error instead of parking
+somewhere nobody can resume it), and condition, loop and sub-workflow
+nodes are built through the DAG JSON for now, the linear step editor
+only builds agent, tool and prompt steps until the canvas editor lands.
+
 ## Contributing
 
 AgentOS Studio is open source under the MIT license and welcomes contributors.
