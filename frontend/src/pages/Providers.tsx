@@ -11,6 +11,7 @@ import { apiErrorMessage } from '@/types/api'
 import ProviderCard from '@/components/providers/ProviderCard'
 import AddProviderForm from '@/components/providers/AddProviderForm'
 import WorkspaceOverrides from '@/components/providers/WorkspaceOverrides'
+import ModelCatalog from '@/components/mcp/ModelCatalog'
 import { confirm } from '@/components/ConfirmDialog'
 import {
   getProviderColor, getProviderLabel,
@@ -22,7 +23,16 @@ export default function Providers() {
   const qc = useQueryClient()
   const [apiKeyInput, setApiKeyInput] = useState('')
   const keyInputRef = useRef<HTMLInputElement>(null)
+  const modelsRef = useRef<HTMLDivElement>(null)
   const [searchParams, setSearchParams] = useSearchParams()
+
+  // ?section=models (old /mcp?tab=models deep link) scrolls to the
+  // model catalog: models belong with providers.
+  useEffect(() => {
+    if (searchParams.get('section') === 'models') {
+      modelsRef.current?.scrollIntoView({ behavior: 'smooth' })
+    }
+  }, [searchParams])
 
   // ?new=1 (dashboard CTA) lands on the add-provider form: focus the key input.
   useEffect(() => {
@@ -240,6 +250,18 @@ export default function Providers() {
       )}
       {/* ── Workspace overrides ── */}
       <WorkspaceOverrides />
+
+      {/* ── Models ── */}
+      <div ref={modelsRef} className="space-y-3">
+        <div className="flex items-center gap-2">
+          <h2 className="microlabel">Models</h2>
+          <span className="h-px flex-1 bg-white/[0.06]" />
+        </div>
+        <p className="text-xs text-surface-500">
+          The model catalog the gateway routes to, priced per model. Models live here with providers, not on the MCP page.
+        </p>
+        <ModelCatalog />
+      </div>
     </div>
   )
 }

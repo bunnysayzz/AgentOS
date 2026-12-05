@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ActivityIcon, AlertTriangleIcon, BarChart3Icon, ClockIcon, DollarSignIcon, ListOrderedIcon, PlusIcon, SendIcon } from '@/components/Icons'
+import { ActivityIcon, AlertTriangleIcon, BarChart3Icon, ClockIcon, DollarSignIcon, ListOrderedIcon, PhoneIcon, PlusIcon, SendIcon } from '@/components/Icons'
 import api from '@/services/api'
 import PageHeader from '@/components/PageHeader'
 import CreateModal from '@/components/CreateModal'
@@ -9,6 +9,8 @@ import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import EmptyState from '@/components/EmptyState'
 import TabBar, { type TabItem } from '@/components/TabBar'
+import McpCalls from '@/components/mcp/McpCalls'
+import McpCosts from '@/components/mcp/McpCosts'
 import { cn } from '@/utils/cn'
 
 // ─── Shared table primitives ─────────────────────────────────────────
@@ -42,10 +44,15 @@ const actionBadge = (a: string) => cn(
 interface Event { id: string; event_name: string; event_type: string; severity: string; duration_ms?: number; cost_usd?: number; created_at: string }
 interface AuditLog { id: string; action: string; resource_type: string; resource_id?: string; created_at: string }
 
-const TELEMETRY_TABS: TabItem<'stats' | 'events' | 'audit'>[] = [
+type TelemetryTab = 'stats' | 'events' | 'audit' | 'calls' | 'costs'
+
+const TELEMETRY_TABS: TabItem<TelemetryTab>[] = [
   { id: 'stats', label: 'Stats', icon: BarChart3Icon },
   { id: 'events', label: 'Events', icon: ActivityIcon },
   { id: 'audit', label: 'Audit Log', icon: ListOrderedIcon },
+  // Moved from the MCP page: calls are events, costs are spend.
+  { id: 'calls', label: 'Calls', icon: PhoneIcon },
+  { id: 'costs', label: 'Costs', icon: DollarSignIcon },
 ]
 
 export default function Telemetry() {
@@ -59,7 +66,11 @@ export default function Telemetry() {
 
 function TelemetryContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
-  const [tab, setTab] = useState<'stats' | 'events' | 'audit'>('stats')
+  // Tab lives in the URL so old /mcp?tab=calls and ?tab=costs links
+  // land here instead of a blank page.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const requested = searchParams.get('tab')
+  const tab: TelemetryTab = TELEMETRY_TABS.some((t) => t.id === requested) ? (requested as TelemetryTab) : 'stats'
   const [sevFilter, setSevFilter] = useState('')
   const [showCreateEvent, setShowCreateEvent] = useState(false)
   const [eventForm, setEventForm] = useState({ event_name: '', event_type: 'custom', severity: 'info', body: '' })
@@ -107,8 +118,12 @@ function TelemetryContent({ wsId }: { wsId: string }) {
       <TabBar
         tabs={TELEMETRY_TABS}
         active={tab}
-        onChange={setTab}
+        onChange={(t) => setSearchParams({ tab: t })}
       />
+
+      {tab === 'calls' && <McpCalls />}
+
+      {tab === 'costs' && <McpCosts />}
 
       {tab === 'stats' && (
         <div>
@@ -242,7 +257,7 @@ function TelemetryContent({ wsId }: { wsId: string }) {
             title="No audit logs yet"
             description="Every create, update and delete in your workspace is recorded here for a full audit trail."
             action={
-              <button onClick={() => setTab('events')} className="btn-primary flex items-center gap-1.5">
+              <button onClick={() => setSearchParams({ tab: 'events' })} className="btn-primary flex items-center gap-1.5">
                 <PlusIcon size={14} />Log your first event
               </button>
             }

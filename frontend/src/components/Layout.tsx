@@ -123,7 +123,7 @@ export default function Layout() {
       prompts: 'Prompts', secrets: 'Secrets', artifacts: 'Artifacts',
       memory: 'Memory', telemetry: 'Telemetry', graphs: 'Execution Graphs',
       mcp: 'MCP', providers: 'Providers', 'api-keys': 'API Keys',
-      budget: 'Budget', 'webhook-debugger': 'Webhook Debugger',
+      playground: 'Playground', budget: 'Budget', 'webhook-debugger': 'Webhook Debugger',
       evaluations: 'Evaluations', 'ab-testing': 'A/B Testing', iac: 'Infrastructure',
       profile: 'Profile', login: 'Sign in', register: 'Create account',
     }

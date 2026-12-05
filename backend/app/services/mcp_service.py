@@ -21,8 +21,17 @@ LLM_CALLS = "llm_calls"
 MODEL_REGISTRY = "model_registry"
 
 # ─── Curated MCP server catalog (marketplace) ────────
-# Popular, well-maintained reference servers users can wire into their own
-# MCP gateways. Config snippets are copy-paste ready for Claude Code / Cursor.
+# Best open-source MCP servers, verified live 2026-12-06: every entry
+# exists, is open source, and its command/URL/tools were checked against
+# the upstream README. Reference servers come from
+# modelcontextprotocol/servers (92.5k stars, pushed 2026-12-05).
+# Deliberately NOT listed: the reference postgres, sqlite, brave-search
+# and slack servers (their npm packages are archived; the postgres one
+# has a read-only bypass finding), the Supabase hosted server (URL
+# unverified), and Slack's hosted server (exact path unverified).
+# DBHub replaces the archived postgres server; korotovsky's Slack server
+# replaces the archived slack one; GitHub's official remote server
+# replaces the archived github one.
 MCP_MARKETPLACE: list[dict] = [
     {
         "id": "filesystem",
@@ -32,77 +41,11 @@ MCP_MARKETPLACE: list[dict] = [
         "args": ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/allowed/dir"],
         "env_vars": [],
         "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem",
-        "category": "Files & Storage",
-    },
-    {
-        "id": "github",
-        "name": "GitHub",
-        "description": "Search repos, read issues and PRs, and manage the GitHub workflow from your agent.",
-        "command": "npx",
-        "args": ["-y", "@modelcontextprotocol/server-github"],
-        "env_vars": ["GITHUB_PERSONAL_ACCESS_TOKEN"],
-        "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/github",
-        "category": "Developer Tools",
-    },
-    {
-        "id": "postgres",
-        "name": "PostgreSQL",
-        "description": "Query schemas, run read-only SQL, and inspect tables in a Postgres database.",
-        "command": "npx",
-        "args": ["-y", "@modelcontextprotocol/server-postgres", "postgresql://user:pass@host:5432/db"],
-        "env_vars": [],
-        "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/postgres",
-        "category": "Databases",
-    },
-    {
-        "id": "brave-search",
-        "name": "Brave Search",
-        "description": "Web search with the Brave Search API - fresh, ranked results for research agents.",
-        "command": "npx",
-        "args": ["-y", "@modelcontextprotocol/server-brave-search"],
-        "env_vars": ["BRAVE_API_KEY"],
-        "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/brave-search",
-        "category": "Search & Web",
-    },
-    {
-        "id": "firecrawl",
-        "name": "Firecrawl",
-        "description": "Crawl and scrape websites into clean markdown for grounding and research.",
-        "command": "npx",
-        "args": ["-y", "firecrawl-mcp"],
-        "env_vars": ["FIRECRAWL_API_KEY"],
-        "homepage": "https://github.com/mendableai/firecrawl-mcp-server",
-        "category": "Search & Web",
-    },
-    {
-        "id": "playwright",
-        "name": "Playwright",
-        "description": "Drive a real browser: navigate pages, click, fill forms, and take screenshots.",
-        "command": "npx",
-        "args": ["-y", "@playwright/mcp@latest"],
-        "env_vars": [],
-        "homepage": "https://github.com/microsoft/playwright-mcp",
-        "category": "Browser & Testing",
-    },
-    {
-        "id": "slack",
-        "name": "Slack",
-        "description": "Read channels, search messages, and send posts to a Slack workspace.",
-        "command": "npx",
-        "args": ["-y", "@modelcontextprotocol/server-slack"],
-        "env_vars": ["SLACK_BOT_TOKEN", "SLACK_TEAM_ID"],
-        "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/slack",
-        "category": "Communication",
-    },
-    {
-        "id": "memory",
-        "name": "Memory (Knowledge Graph)",
-        "description": "Persistent knowledge-graph memory so agents remember facts across sessions.",
-        "command": "npx",
-        "args": ["-y", "@modelcontextprotocol/server-memory"],
-        "env_vars": [],
-        "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/memory",
-        "category": "Memory & Context",
+        "category": "storage",
+        "url": None,
+        "transport": "stdio",
+        "auth_type": "none",
+        "tools": ["read_file", "write_file", "edit_file", "list_directory", "search_files", "move_file", "create_directory", "get_file_info"],
     },
     {
         "id": "fetch",
@@ -112,7 +55,39 @@ MCP_MARKETPLACE: list[dict] = [
         "args": ["-y", "@modelcontextprotocol/server-fetch"],
         "env_vars": [],
         "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/fetch",
-        "category": "Search & Web",
+        "category": "data",
+        "url": None,
+        "transport": "stdio",
+        "auth_type": "none",
+        "tools": ["fetch"],
+    },
+    {
+        "id": "git",
+        "name": "Git",
+        "description": "Read, search, and manipulate Git repos: status, diffs, log, commits, branches.",
+        "command": "uvx",
+        "args": ["mcp-server-git", "--repository", "/path/to/repo"],
+        "env_vars": [],
+        "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/git",
+        "category": "dev",
+        "url": None,
+        "transport": "stdio",
+        "auth_type": "none",
+        "tools": ["git_status", "git_diff_unstaged", "git_diff_staged", "git_log", "git_commit", "git_add"],
+    },
+    {
+        "id": "memory",
+        "name": "Memory (Knowledge Graph)",
+        "description": "Persistent knowledge-graph memory so agents remember facts across sessions.",
+        "command": "npx",
+        "args": ["-y", "@modelcontextprotocol/server-memory"],
+        "env_vars": [],
+        "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/memory",
+        "category": "data",
+        "url": None,
+        "transport": "stdio",
+        "auth_type": "none",
+        "tools": ["create_entities", "create_relations", "add_observations", "read_graph", "search_nodes", "open_nodes"],
     },
     {
         "id": "sequential-thinking",
@@ -122,7 +97,95 @@ MCP_MARKETPLACE: list[dict] = [
         "args": ["-y", "@modelcontextprotocol/server-sequential-thinking"],
         "env_vars": [],
         "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking",
-        "category": "Reasoning",
+        "category": "dev",
+        "url": None,
+        "transport": "stdio",
+        "auth_type": "none",
+        "tools": ["sequentialthinking"],
+    },
+    {
+        "id": "time",
+        "name": "Time",
+        "description": "Current time and timezone conversion, so agents stop guessing the date.",
+        "command": "uvx",
+        "args": ["mcp-server-time", "--local-timezone", "UTC"],
+        "env_vars": [],
+        "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/time",
+        "category": "dev",
+        "url": None,
+        "transport": "stdio",
+        "auth_type": "none",
+        "tools": ["get_current_time", "convert_time"],
+    },
+    {
+        "id": "github",
+        "name": "GitHub",
+        "description": "GitHub's official MCP server: search repos and code, read issues and PRs, open and merge PRs. Needs a GitHub token.",
+        "command": "",
+        "args": [],
+        "env_vars": ["GITHUB_PERSONAL_ACCESS_TOKEN"],
+        "homepage": "https://github.com/github/github-mcp-server",
+        "category": "dev",
+        "url": "https://api.githubcopilot.com/mcp/",
+        "transport": "streamable-http",
+        "auth_type": "bearer",
+        "tools": ["search_repositories", "search_code", "search_issues", "list_issues", "list_pull_requests", "create_pull_request", "merge_pull_request", "get_file_contents", "create_or_update_file", "add_issue_comment"],
+    },
+    {
+        "id": "slack",
+        "name": "Slack",
+        "description": "Read channels, search messages, and post to a Slack workspace. Needs a Slack token.",
+        "command": "npx",
+        "args": ["-y", "slack-mcp-server@latest", "--transport", "stdio"],
+        "env_vars": ["SLACK_MCP_XOXB_TOKEN"],
+        "homepage": "https://github.com/korotovsky/slack-mcp-server",
+        "category": "automation",
+        "url": None,
+        "transport": "stdio",
+        "auth_type": "none",
+        "tools": ["channels_list", "conversations_history", "conversations_replies", "conversations_add_message", "conversations_search_messages"],
+    },
+    {
+        "id": "playwright",
+        "name": "Playwright",
+        "description": "Drive a real browser: navigate pages, click, fill forms, and take screenshots.",
+        "command": "npx",
+        "args": ["@playwright/mcp@latest"],
+        "env_vars": [],
+        "homepage": "https://github.com/microsoft/playwright-mcp",
+        "category": "browser",
+        "url": None,
+        "transport": "stdio",
+        "auth_type": "none",
+        "tools": ["browser_navigate", "browser_snapshot", "browser_click", "browser_evaluate", "browser_fill_form", "browser_take_screenshot"],
+    },
+    {
+        "id": "firecrawl",
+        "name": "Firecrawl",
+        "description": "Crawl and scrape websites into clean markdown for grounding and research. Needs a Firecrawl API key.",
+        "command": "npx",
+        "args": ["-y", "firecrawl-mcp"],
+        "env_vars": ["FIRECRAWL_API_KEY"],
+        "homepage": "https://github.com/firecrawl/firecrawl-mcp-server",
+        "category": "data",
+        "url": None,
+        "transport": "stdio",
+        "auth_type": "none",
+        "tools": ["firecrawl_search", "firecrawl_scrape", "firecrawl_crawl", "firecrawl_map"],
+    },
+    {
+        "id": "dbhub",
+        "name": "DBHub",
+        "description": "Query Postgres, MySQL, SQLite and more over one MCP server. Replace the DSN with your own database URL.",
+        "command": "npx",
+        "args": ["-y", "@bytebase/dbhub@latest", "--dsn", "postgresql://localhost/mydb"],
+        "env_vars": [],
+        "homepage": "https://github.com/bytebase/dbhub",
+        "category": "data",
+        "url": None,
+        "transport": "stdio",
+        "auth_type": "none",
+        "tools": ["execute_sql", "explain_sql"],
     },
 ]
 
@@ -134,17 +197,16 @@ def list_marketplace(db: FirestoreDB | None = None) -> list[dict]:
     """Return the curated MCP server catalog.
 
     Data-driven now (T-29): the collection ``mcp_marketplace`` is the
-    source, seeded with the curated 10 on first read when empty. The
-    hardcoded list below is only the seed source, never the runtime
-    source. Without a db (older callers, scripts) the seed list is
-    returned as-is.
+    source, seeded with the curated 11 on first read. The hardcoded
+    list below is only the seed source, never the runtime source.
+    Without a db (older callers, scripts) the seed list is returned
+    as-is. The seed runs on every read so a stale catalog refreshes;
+    seed_marketplace only writes rows that actually changed.
     """
     if db is None:
         return [dict(entry) for entry in MCP_MARKETPLACE]
+    seed_marketplace(db)
     rows = db.query(MCP_MARKETPLACE_COLLECTION)
-    if not rows:
-        seed_marketplace(db)
-        rows = db.query(MCP_MARKETPLACE_COLLECTION)
     out = [dict(r) for r in rows]
     out.sort(key=lambda r: (r.get("category") or "", r.get("name") or ""))
     return out
@@ -153,17 +215,23 @@ def list_marketplace(db: FirestoreDB | None = None) -> list[dict]:
 def seed_marketplace(db: FirestoreDB) -> int:
     """Seed the marketplace collection from the curated list.
 
-    Idempotent by id: entries that already exist are left alone, so
-    re-seeding never wipes an admin's edits or additions.
+    Curated rows are refreshed when the seed changes (a stale catalog
+    updates on the next read instead of sitting there forever), so a
+    curated row's fields are owned by the seed. Admin-added rows (ids
+    outside the curated list) are never touched. Returns the number of
+    rows written.
     """
-    existing = {str(r.get("id")) for r in db.query(MCP_MARKETPLACE_COLLECTION)}
-    added = 0
+    existing = {str(r.get("id")): r for r in db.query(MCP_MARKETPLACE_COLLECTION)}
+    written = 0
     for entry in MCP_MARKETPLACE:
-        if str(entry["id"]) in existing:
-            continue
-        db.set(MCP_MARKETPLACE_COLLECTION, str(entry["id"]), dict(entry))
-        added += 1
-    return added
+        row = existing.get(str(entry["id"]))
+        if row is None:
+            db.set(MCP_MARKETPLACE_COLLECTION, str(entry["id"]), dict(entry))
+            written += 1
+        elif any(row.get(k) != v for k, v in entry.items()):
+            db.set(MCP_MARKETPLACE_COLLECTION, str(entry["id"]), dict(entry))
+            written += 1
+    return written
 
 
 def add_marketplace_entry(db: FirestoreDB, entry: dict) -> dict:
@@ -175,6 +243,10 @@ def add_marketplace_entry(db: FirestoreDB, entry: dict) -> dict:
     item.setdefault("args", [])
     item.setdefault("env_vars", [])
     item.setdefault("category", "Community")
+    item.setdefault("url", None)
+    item.setdefault("transport", "stdio")
+    item.setdefault("auth_type", "none")
+    item.setdefault("tools", [])
     db.set(MCP_MARKETPLACE_COLLECTION, str(item["id"]), item)
     return item
 

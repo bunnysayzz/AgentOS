@@ -1,0 +1,109 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import ModelCatalog from './ModelCatalog'
+import McpCalls from './McpCalls'
+import McpCosts from './McpCosts'
+
+vi.mock('@/services/api', () => ({
+  default: { get: vi.fn(), post: vi.fn() },
+}))
+
+import api from '@/services/api'
+
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: false } },
+})
+
+function renderWithClient(ui: React.ReactNode) {
+  return render(
+    <MemoryRouter>
+      <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>
+    </MemoryRouter>,
+  )
+}
+
+describe('ModelCatalog', () => {
+  beforeEach(() => {
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.endsWith('/mcp/models'))
+        return Promise.resolve({
+          data: { models: [{ id: 'm1', provider: 'openai', model_name: 'gpt-4o-mini', input_price_per_1k: 0.15, output_price_per_1k: 0.6, is_active: true }] },
+        })
+      return Promise.resolve({ data: [] })
+    })
+  })
+
+  it('lists models from the catalog with prices', async () => {
+    renderWithClient(<ModelCatalog />)
+    expect(await screen.findByText('gpt-4o-mini', {}, { timeout: 10_000 })).toBeInTheDocument()
+    expect(screen.getByText('OpenAI')).toBeInTheDocument()
+    expect(screen.getByText(/\$0.15\/1K/)).toBeInTheDocument()
+  }, 15_000)
+
+  it('offers to seed when the catalog is empty', async () => {
+    ;(api.get as any).mockResolvedValue({ data: [] })
+    renderWithClient(<ModelCatalog />)
+    expect(await screen.findByText('No models loaded', {}, { timeout: 10_000 })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Seed Models/ })).toBeInTheDocument()
+  }, 15_000)
+})
+
+describe('McpCalls', () => {
+  beforeEach(() => {
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.endsWith('/mcp/calls'))
+        return Promise.resolve({
+          data: [
+            { id: 'c1', model_name: 'gpt-4o-mini', provider: 'openai', prompt_tokens: 100, completion_tokens: 50, cost_usd: 0.0001, created_at: '2026-12-06T00:00:00Z', status: 'success' },
+          ],
+        })
+      return Promise.resolve({ data: [] })
+    })
+  })
+
+  it('lists tracked calls with model, tokens and cost', async () => {
+    renderWithClient(<McpCalls />)
+    await screen.findByText(/150 tokens/, {}, { timeout: 10_000 })
+    // Model name shows twice: the call row and the Latest Call stat.
+    expect(screen.getAllByText('gpt-4o-mini')).toHaveLength(2)
+    expect(screen.getByText('Success')).toBeInTheDocument()
+  }, 15_000)
+
+  it('points at the Playground when there are no calls', async () => {
+    ;(api.get as any).mockResolvedValue({ data: [] })
+    queryClient.clear()
+    renderWithClient(<McpCalls />)
+    expect(await screen.findByText('No calls yet', {}, { timeout: 10_000 })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Open Playground/ })).toHaveAttribute('href', '/playground')
+  }, 15_000)
+})
+
+describe('McpCosts', () => {
+  beforeEach(() => {
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.endsWith('/mcp/calls'))
+        return Promise.resolve({
+          data: [
+            { id: 'c1', model_name: 'gpt-4o-mini', provider: 'openai', prompt_tokens: 100, completion_tokens: 50, cost_usd: 0.0001, created_at: '2026-12-06T00:00:00Z', status: 'success' },
+            { id: 'c2', model_name: 'gpt-4o-mini', provider: 'openai', prompt_tokens: 200, completion_tokens: 100, cost_usd: 0.0002, created_at: '2026-12-06T01:00:00Z', status: 'success' },
+          ],
+        })
+      return Promise.resolve({ data: [] })
+    })
+  })
+
+  it('shows lifetime spend and spend by model', async () => {
+    renderWithClient(<McpCosts />)
+    expect(await screen.findByText('Spend by model', {}, { timeout: 10_000 })).toBeInTheDocument()
+    expect(screen.getByText('gpt-4o-mini')).toBeInTheDocument()
+    expect(screen.getByText(/2 calls · 450 tok/)).toBeInTheDocument()
+  }, 15_000)
+})

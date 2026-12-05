@@ -898,7 +898,7 @@ class TestProviderValidationAndSlugScope:
 class TestMarketplaceDbBacked:
     def test_seed_add_delete(self, db_session: FirestoreDB):
         items = mcp_service.list_marketplace(db_session)
-        assert len(items) == 10
+        assert len(items) == 11
         added = mcp_service.add_marketplace_entry(
             db_session,
             {
@@ -912,12 +912,12 @@ class TestMarketplaceDbBacked:
             },
         )
         assert added["id"] == "test-entry"
-        assert len(mcp_service.list_marketplace(db_session)) == 11
+        assert len(mcp_service.list_marketplace(db_session)) == 12
         assert mcp_service.delete_marketplace_entry(db_session, "test-entry") is True
-        assert len(mcp_service.list_marketplace(db_session)) == 10
+        assert len(mcp_service.list_marketplace(db_session)) == 11
         assert mcp_service.delete_marketplace_entry(db_session, "test-entry") is False
 
     async def test_marketplace_api_lists_seeded(self, client):
         resp = await client.get("/api/v1/mcp/marketplace")
         assert resp.status_code == 200
-        assert len(resp.json()) == 10
+        assert len(resp.json()) == 11
