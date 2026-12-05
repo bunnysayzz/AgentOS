@@ -231,8 +231,13 @@ export default function Sidebar() {
           collapsed ? 'w-60 md:w-16' : 'w-60',
         )}
       >
-        {/* Logo */}
-        <div className={cn('flex items-center h-16 border-b border-white/[0.05] flex-shrink-0', collapsed ? 'justify-center' : 'px-5')}>
+        {/* Logo - links home (dashboard for signed-in users, guest
+            dashboard for guests; both render on "/"). */}
+        <Link
+          to="/"
+          aria-label="AgentOS Studio - home"
+          className={cn('flex items-center h-16 border-b border-white/[0.05] flex-shrink-0', collapsed ? 'justify-center' : 'px-5')}
+        >
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-[#111111] border border-surface-700/50 flex items-center justify-center flex-shrink-0">
               <LogoIcon size={17} />
@@ -261,7 +266,7 @@ export default function Sidebar() {
               </div>
             )}
           </div>
-        </div>
+        </Link>
 
         {/* Search / Cmd+K */}
         <div className={cn('pt-3 flex-shrink-0', collapsed ? 'px-2' : 'px-3')}>
