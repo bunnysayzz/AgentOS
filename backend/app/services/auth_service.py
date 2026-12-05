@@ -101,8 +101,11 @@ def normalize_user(user: dict) -> dict:
     )
     # Legacy docs may be missing these keys entirely - the schema needs them
     # present (even as null) or validation fails with "field required".
+    # A stored None or empty string is the same as missing: setdefault
+    # would leave it, and the profile would show "Joined -" forever.
     user.setdefault("last_login_at", None)
-    user.setdefault("created_at", now_iso())
+    if not user.get("created_at"):
+        user["created_at"] = now_iso()
     user.setdefault("updated_at", None)
     return user
 
@@ -239,6 +242,11 @@ def _get_or_create_external_user(
         # the stored value is missing/placeholder ("None"), and keep a
         # user-set custom avatar/full name otherwise.
         updates: dict[str, Any] = {"last_login_at": now_iso()}
+        # Backfill a missing join date once so it sticks: normalize_user
+        # fills it in memory on every login, but the stored doc never got
+        # one, so the profile kept showing "Joined -" for older accounts.
+        if not user.get("created_at"):
+            updates["created_at"] = now_iso()
         if avatar_url and not user.get("avatar_url"):
             updates["avatar_url"] = avatar_url
         if full_name and not user.get("full_name"):
