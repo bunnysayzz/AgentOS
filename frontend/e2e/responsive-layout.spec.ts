@@ -77,13 +77,34 @@ test.describe('responsive layout @mobile', () => {
 
   test.beforeAll(async ({ request }) => {
     test.skip(!isLocalMode, 'local mode only: pages need the local superuser')
-    const resp = await request.post('http://127.0.0.1:8000/api/v1/workspaces/', {
-      data: { name: 'Responsive Layout', description: 'e2e layout checks' },
-    })
-    expect(resp.ok()).toBeTruthy()
-    const ws = await resp.json()
-    wsId = ws.id
-    wsName = ws.name
+    // Prefer the local mode default workspace ("Local Workspace", created
+    // on first use): a GET never writes, so it cannot collide with
+    // another spec's workspace-creating beforeAll on the shared SQLite
+    // backend. A concurrent POST there 500s with a locked DB, which is
+    // what killed this spec's first CI run with the fix. Only create a
+    // workspace if the list comes back empty, with retries.
+    const list = await request.get('http://127.0.0.1:8000/api/v1/workspaces/')
+    if (list.ok()) {
+      const workspaces = await list.json()
+      if (Array.isArray(workspaces) && workspaces.length > 0) {
+        wsId = workspaces[0].id
+        wsName = workspaces[0].name
+        return
+      }
+    }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const resp = await request.post('http://127.0.0.1:8000/api/v1/workspaces/', {
+        data: { name: 'Responsive Layout', description: 'e2e layout checks' },
+      })
+      if (resp.ok()) {
+        const ws = await resp.json()
+        wsId = ws.id
+        wsName = ws.name
+        return
+      }
+      await new Promise((r) => setTimeout(r, 500))
+    }
+    throw new Error('could not get or create a workspace for the layout spec')
   })
 
   test.beforeEach(() => {
