@@ -6,7 +6,12 @@ from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.core import deployment
 from app.api.deps import get_current_active_user
-from app.schemas.mcp import ProviderConfigCreate, ProviderConfigResponse
+from app.schemas.mcp import (
+    FetchModelsRequest,
+    ProviderConfigCreate,
+    ProviderConfigResponse,
+    ProviderModelsResponse,
+)
 from app.models.user import User
 from app.models.mcp import LLMProvider
 from app.services import provider_service
@@ -104,12 +109,39 @@ async def list_providers(
         ProviderConfigResponse(
             provider=c["provider"],
             default_model=c.get("default_model"),
+            display_name=c.get("display_name"),
+            key_hint=provider_service.masked_key_hint(c.get("encrypted_api_key")),
             is_configured=c.get("is_active", False),
             base_url=c.get("base_url"),
             created_at=c.get("created_at"),
         )
         for c in configs
     ]
+
+
+@router.post("/{provider}/fetch-models", response_model=ProviderModelsResponse)
+async def fetch_provider_models(
+    provider: LLMProvider,
+    body: FetchModelsRequest | None = None,
+    db: FirestoreDB = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Fetch the live model list from a provider's /models endpoint.
+
+    With a body (base URL + key) nothing is stored: the custom-provider
+    form uses this to fill the model picker before saving. Without a
+    body the stored config is used.
+    """
+    try:
+        models = await provider_service.fetch_provider_models(
+            db,
+            provider,
+            api_key=(body.api_key if body else None),
+            base_url=(body.base_url if body else None),
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    return ProviderModelsResponse(provider=provider, models=models)
 
 
 @router.get("/{provider}", response_model=ProviderConfigResponse | None)
@@ -128,6 +160,8 @@ async def get_provider(
     return ProviderConfigResponse(
         provider=config.provider,
         default_model=config.default_model,
+        display_name=config.get("display_name"),
+        key_hint=provider_service.masked_key_hint(config.get("encrypted_api_key")),
         is_configured=config.is_active,
         base_url=config.base_url,
         created_at=config.created_at,
@@ -147,10 +181,15 @@ async def upsert_provider(
     if config_in.provider != provider:
         config_in.provider = provider
 
-    config = await provider_service.upsert_provider_config(db, config_in)
+    try:
+        config = await provider_service.upsert_provider_config(db, config_in)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     return ProviderConfigResponse(
         provider=config.provider,
         default_model=config.default_model,
+        display_name=config.get("display_name"),
+        key_hint=provider_service.masked_key_hint(config.get("encrypted_api_key")),
         is_configured=config.is_active,
         base_url=config.base_url,
         created_at=config.created_at,

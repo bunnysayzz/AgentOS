@@ -106,15 +106,35 @@ class ProviderConfigCreate(BaseModel):
     api_key: str = Field(..., min_length=1)
     base_url: str | None = None
     default_model: str | None = None
+    # Human name for a custom provider ("My vLLM box"). Ignored for the
+    # hardcoded providers, which already have their own labels.
+    display_name: str | None = Field(None, max_length=80)
     config: dict | None = None
 
 
 class ProviderConfigResponse(BaseModel):
     provider: LLMProvider
     default_model: str | None
+    display_name: str | None = None
+    # Dify-style masked hint (first 2 + *** + last 2). The full key is
+    # never returned; this only lets the user tell keys apart.
+    key_hint: str | None = None
     is_configured: bool
     base_url: str | None
     created_at: datetime
+
+
+class ProviderModelsResponse(BaseModel):
+    provider: LLMProvider
+    models: list[str]
+
+
+class FetchModelsRequest(BaseModel):
+    """Fetch a live model list without saving: key + URL ride in the body
+    (never in a query string) and are not stored."""
+
+    base_url: str | None = None
+    api_key: str | None = None
 
 
 # ─── MCP Server Marketplace ─────────────────────────
@@ -130,3 +150,70 @@ class MCPMarketplaceItem(BaseModel):
     env_vars: list[str]
     homepage: str
     category: str
+
+
+# ─── Custom MCP Servers (user-added) ──────────────────
+# Any MCP server by URL. Remote transports are Streamable HTTP first,
+# SSE second; stdio is admin-only, disabled by default, and gated by an
+# explicit command allowlist (see custom_mcp_service). Header values may
+# reference {{secrets.NAME}}; they are resolved server-side at call time
+# and stored with the placeholder intact.
+
+class CustomMCPServerCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    url: str | None = None
+    transport: str = Field("streamable-http", pattern=r"^(streamable-http|sse|stdio)$")
+    auth_type: str = Field("none", pattern=r"^(none|bearer|headers)$")
+    auth_token: str | None = None
+    headers: dict[str, str] | None = None
+    command: str | None = None
+    args: list[str] | None = None
+    env: dict[str, str] | None = None
+    # Per-server timeout (LibreChat timeout/initTimeout pattern): test,
+    # handshake and tool calls all give up after this many seconds.
+    timeout_seconds: int = Field(15, ge=5, le=120)
+
+
+class CustomMCPServerUpdate(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=80)
+    url: str | None = None
+    transport: str | None = Field(None, pattern=r"^(streamable-http|sse|stdio)$")
+    auth_type: str | None = Field(None, pattern=r"^(none|bearer|headers)$")
+    auth_token: str | None = None
+    headers: dict[str, str] | None = None
+    command: str | None = None
+    args: list[str] | None = None
+    env: dict[str, str] | None = None
+    timeout_seconds: int | None = Field(None, ge=5, le=120)
+    enabled: bool | None = None
+
+
+class CustomMCPServerResponse(BaseModel):
+    id: str
+    workspace_id: str | None = None
+    name: str
+    url: str | None = None
+    transport: str
+    auth_type: str
+    has_auth_token: bool = False
+    # Names only: header/env values may hold keys, so they are never
+    # returned. The edit form shows "saved, leave blank to keep".
+    header_names: list[str] = []
+    env_names: list[str] = []
+    command: str | None = None
+    args: list[str] | None = None
+    timeout_seconds: int = 15
+    enabled: bool = True
+    tool_count: int | None = None
+    tools: list[dict] | None = None
+    last_tested_at: str | None = None
+    last_error: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class CustomMCPServerTestResult(BaseModel):
+    server_id: str
+    success: bool
+    message: str
+    tools: list[dict] = []

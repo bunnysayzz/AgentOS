@@ -17,7 +17,7 @@ from app.core.database import get_db
 from app.core.db import FirestoreDB
 from app.models.mcp import LLMProvider
 from app.models.workspace import MembershipRole, Workspace
-from app.schemas.mcp import ProviderConfigCreate
+from app.schemas.mcp import FetchModelsRequest, ProviderConfigCreate, ProviderModelsResponse
 from app.services import provider_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/providers", tags=["workspace-providers"])
@@ -28,6 +28,8 @@ class WorkspaceProviderOverrideResponse(BaseModel):
     provider: str
     base_url: str | None = None
     default_model: str | None = None
+    display_name: str | None = None
+    key_hint: str | None = None
     is_active: bool = True
     last_tested_at: str | None = None
     last_error: str | None = None
@@ -68,9 +70,34 @@ async def upsert_workspace_provider(
             status_code=400,
             detail="Provider in the URL and in the body do not match",
         )
-    return await provider_service.upsert_workspace_provider_config(
-        db, str(workspace.id), config_in
-    )
+    try:
+        return await provider_service.upsert_workspace_provider_config(
+            db, str(workspace.id), config_in
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{provider}/fetch-models", response_model=ProviderModelsResponse)
+async def fetch_workspace_provider_models(
+    provider: LLMProvider,
+    body: FetchModelsRequest | None = None,
+    workspace: Workspace = Depends(require_workspace_role(MembershipRole.ADMIN)),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Fetch the live model list for a workspace override (or a
+    not-yet-saved base URL + key from the body)."""
+    try:
+        models = await provider_service.fetch_provider_models(
+            db,
+            provider,
+            api_key=(body.api_key if body else None),
+            base_url=(body.base_url if body else None),
+            workspace_id=str(workspace.id),
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return ProviderModelsResponse(provider=provider, models=models)
 
 
 @router.delete("/{provider}", status_code=status.HTTP_204_NO_CONTENT)
