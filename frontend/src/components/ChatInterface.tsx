@@ -29,11 +29,41 @@ interface ProviderConfig {
   created_at: string
 }
 
+export interface RunEvent {
+  type: string
+  run_id?: string
+  session_id?: string
+  tool?: string
+  args?: Record<string, unknown>
+  ok?: boolean
+  attempts?: number
+  output?: string | null
+  content?: string
+  model?: string
+  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; cost_usd?: number }
+  error?: string
+  status?: string
+}
+
 interface ChatInterfaceProps {
   systemPrompt?: string
   defaultModel?: string
   workspaceId?: string
   agentId?: string
+  /** Team chat: streams POST /workspaces/{ws}/teams/{teamId}/runs instead
+      of the single-agent runs API. A team only supervises: it delegates
+      to member agents through one supervisor. */
+  teamId?: string
+  /** Orchestrator chat: streams POST /workspaces/{ws}/orchestrators/{id}/runs.
+      Same event names as the agent and team runs APIs, so the inspector
+      reads all three the same way. An orchestrator runs supervisor,
+      sequential, or parallel strategies across its members. */
+  orchestratorId?: string
+  /** Called with every runs-API SSE payload (agent, team, or orchestrator
+      chat), plus a synthetic run_completed when the sync fallback answers
+      instead of the stream. The Playground feeds its live run inspector
+      from this; absent, the chat behaves exactly as before. */
+  onRunEvent?: (event: RunEvent) => void
   showProviderSelector?: boolean
   height?: string
   title?: string
@@ -154,6 +184,9 @@ export default function ChatInterface({
   defaultModel = 'gpt-4o-mini',
   workspaceId,
   agentId,
+  teamId,
+  orchestratorId,
+  onRunEvent,
   showProviderSelector = true,
   height = '500px',
   title = 'Chat',
@@ -191,7 +224,13 @@ export default function ChatInterface({
   // Agent chat goes through the runs API (same runner + trace store as the
   // execute endpoint), not the MCP gateway: one code path for every run.
   // The session id carries over between turns so history stays continuous.
+  // Team and orchestrator chat are the same shape on their runs APIs,
+  // which also accept a session id and return it on run_started, so
+  // multi-turn team and orchestrator chat keep their session too.
   const isAgentChat = !!agentId && !!workspaceId
+  const isTeamChat = !!teamId && !!workspaceId
+  const isOrchestratorChat = !!orchestratorId && !!workspaceId
+  const isRunChat = isAgentChat || isTeamChat || isOrchestratorChat
   const sessionIdRef = useRef<string | null>(null)
 
   // If the chat unmounts mid-stream (tab switch), stop the request instead of
@@ -334,13 +373,17 @@ export default function ChatInterface({
       const controller = new AbortController()
       controllerRef.current = controller
 
-      // Agent chat streams from the runs API; the plain chat keeps the MCP
-      // gateway stream. Same URL/body shape on both, so the read loop below
-      // only branches on the event names.
+      // Agent, team, and orchestrator chat stream from the runs APIs; the
+      // plain chat keeps the MCP gateway stream. Same URL/body shape on
+      // all of them, so the read loop below only branches on the event names.
       const streamUrl = isAgentChat
         ? `${API_BASE}/api/v1/workspaces/${workspaceId}/agents/${agentId}/runs`
+        : isTeamChat
+        ? `${API_BASE}/api/v1/workspaces/${workspaceId}/teams/${teamId}/runs`
+        : isOrchestratorChat
+        ? `${API_BASE}/api/v1/workspaces/${workspaceId}/orchestrators/${orchestratorId}/runs`
         : `${API_BASE}/mcp/chat/stream`
-      const streamBody = isAgentChat
+      const streamBody = isRunChat
         ? { input: content, mode: 'stream', ...(sessionIdRef.current ? { session_id: sessionIdRef.current } : {}) }
         : body
 
@@ -352,12 +395,29 @@ export default function ChatInterface({
       if (!response?.ok || !response.body) {
         if (!controller.signal.aborted) {
           // Non-stream fallback only when the server path failed for real -
-          // never when the user pressed Stop while connecting. Agent chat
-          // falls back to a sync run on the same API, never the gateway.
-          if (isAgentChat) {
-            const fallback = await api.post(`/workspaces/${workspaceId}/agents/${agentId}/runs`, { input: content, mode: 'sync', ...(sessionIdRef.current ? { session_id: sessionIdRef.current } : {}) })
+          // never when the user pressed Stop while connecting. Agent, team,
+          // and orchestrator chat fall back to a sync run on the same API,
+          // never the gateway. The fallback still reports the run to the inspector
+          // as synthetic started/completed events, so a run that answered
+          // without streaming still shows up with its id and usage.
+          if (isRunChat) {
+            const runPath = isAgentChat
+              ? `/workspaces/${workspaceId}/agents/${agentId}/runs`
+              : isTeamChat
+              ? `/workspaces/${workspaceId}/teams/${teamId}/runs`
+              : `/workspaces/${workspaceId}/orchestrators/${orchestratorId}/runs`
+            const fallback = await api.post(runPath, { input: content, mode: 'sync', ...(sessionIdRef.current ? { session_id: sessionIdRef.current } : {}) })
             const data = fallback.data
             if (data.session_id) sessionIdRef.current = data.session_id
+            if (onRunEvent && data.run_id) {
+              onRunEvent({ type: 'run_started', run_id: data.run_id, session_id: data.session_id })
+              onRunEvent({
+                type: data.error ? 'run_failed' : 'run_completed',
+                run_id: data.run_id, session_id: data.session_id,
+                status: data.status || (data.error ? 'failed' : 'completed'),
+                output: data.output, error: data.error, usage: data.usage,
+              })
+            }
             const responseContent = data.output || (data.error ? `Error: ${data.error}` : '(empty response)')
             setMessages((prev) => [...prev, { id: `resp-${Date.now()}`, role: 'assistant', content: responseContent, created_at: new Date().toISOString() }])
           } else {
@@ -422,9 +482,14 @@ export default function ChatInterface({
             if (!payloadStr) continue
             try {
               const payload = JSON.parse(payloadStr)
-              if (isAgentChat) {
+              if (isRunChat) {
                 // Runs API events: RunStarted / ModelDelta / ToolCallStarted
                 // / ToolCallCompleted / RunCompleted | RunFailed | RunPaused.
+                // Every payload also goes to the inspector, which is what
+                // turns the stream into a visible run: tool calls, tokens,
+                // cost, and the run id. Team and orchestrator streams carry
+                // the same event names (handoffs arrive as tool_call_completed).
+                onRunEvent?.(payload as RunEvent)
                 if (payload.type === 'run_started' || payload.type === 'run_completed') {
                   if (payload.session_id) sessionIdRef.current = payload.session_id
                 } else if (payload.type === 'model_delta') {
@@ -478,6 +543,9 @@ export default function ChatInterface({
       pendingRef.current = null
       setPendingId(null)
       const errorMsg = apiErrorMessage(err, 'Request failed')
+      // A request that never reached the runs API still failed a run as
+      // far as the inspector is concerned: report it, without a run id.
+      if (isRunChat) onRunEvent?.({ type: 'run_failed', error: errorMsg })
       if (pid) {
         setMessages((prev) => prev.map((m) => m.id === pid ? { ...m, content: m.content || `Error: ${errorMsg}`, is_error: !m.content } : m))
       } else {
@@ -519,9 +587,10 @@ export default function ChatInterface({
   }
 
   const hasProviders = providerList.length > 0
-  // Agent chat runs on the agent's own provider/model, so the picker is
-  // hidden and the input never waits on the provider list.
-  const chatReady = isAgentChat || hasProviders
+  // Agent, team, and orchestrator chat run on the agent's (or the
+  // supervisor's) own provider/model, so the picker is hidden and the
+  // input never waits on the provider list.
+  const chatReady = isRunChat || hasProviders
   const currentConfig = providerList.find((p) => p.provider === selectedProvider)
   const availableModels = getModelsForProvider(selectedProvider)
   const isResponding = pendingId !== null
@@ -549,7 +618,7 @@ export default function ChatInterface({
           </div>
         </div>
 
-        {hasProviders && !isAgentChat && (
+        {hasProviders && !isRunChat && (
           <div className="flex items-center gap-1.5 min-w-0">
             {/* Provider */}
             <div className="relative flex-shrink-0">
