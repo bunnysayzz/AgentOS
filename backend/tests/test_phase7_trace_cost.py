@@ -790,6 +790,422 @@ class TestTeamTrace:
         assert trace_body["totals"]["run_cost_usd"] == pytest.approx(0.0005)
 
 
+# ─── 7. The missing interconnection links ───────────────────────
+#
+# What section 1-6 left unproven:
+# - telemetry totals follow the llm_calls ledger even when a telemetry
+#   event carries a different cost (the event sum is kept separately);
+# - a workflow run shows in the dashboard AND telemetry with the same
+#   tokens/cost, and its trace shows the tool call with the pinned
+#   tool version;
+# - the same tool, run through chat, through a workflow node, and
+#   through the MCP gateway, lands in the same telemetry with matching
+#   run id, tokens and cost.
+
+
+def _transport_scripted(responses):
+    """Fake provider transport returning one scripted OpenAI-style reply
+    per call, in order. Each entry is (message, prompt_tokens,
+    completion_tokens)."""
+    calls = {"n": 0}
+
+    async def fake_call(api_key, messages, model, temperature, max_tokens, base_url="https://api.openai.com/v1", **kwargs):
+        calls["n"] += 1
+        message, prompt, completion = responses[calls["n"] - 1]
+        usage = {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion}
+        return {
+            "choices": [{
+                "message": message,
+                "finish_reason": "tool_calls" if message.get("tool_calls") else "stop",
+            }],
+            "usage": usage,
+        }
+
+    return fake_call
+
+
+def _tool_call_message(tool_name="calculator", args=None, call_id="call-1"):
+    return {
+        "role": "assistant", "content": "",
+        "tool_calls": [{
+            "id": call_id, "type": "function",
+            "function": {"name": tool_name, "arguments": json.dumps(args or {"expression": "2+3"})},
+        }],
+    }
+
+
+def _text_message(content="done"):
+    return {"role": "assistant", "content": content}
+
+
+class TestTelemetryFollowsLedger:
+    async def test_telemetry_total_cost_comes_from_ledger_not_events(
+        self, client, auth_headers, test_workspace, db_session
+    ):
+        """Telemetry totals follow the llm_calls ledger, not the events:
+        one event carries a deliberately wrong cost, and the stats still
+        report the ledger sum while keeping the event sum visible
+        separately. The dashboard agrees with telemetry on the same run."""
+        from app.schemas.telemetry import TelemetryEventCreate
+
+        ws_id = test_workspace["id"]
+        call1 = mcp_service._record_call(
+            db_session, ws_id, None, None, LLMProvider.DEEPSEEK,
+            "deepseek-chat", None, [{"role": "user", "content": "hi"}],
+            0.7, None, "hello", "stop", 1000, 500,
+            calculate_cost("deepseek-chat", 1000, 500), 120, False, None, False,
+            cost_known=True, cost_source="table",
+        )
+        call2 = mcp_service._record_call(
+            db_session, ws_id, None, None, LLMProvider.OPENAI,
+            "gpt-4o-mini", None, [{"role": "user", "content": "hi"}],
+            0.7, None, "hello", "stop", 100, 50,
+            calculate_cost("gpt-4o-mini", 100, 50), 90, False, None, False,
+            cost_known=True, cost_source="table",
+        )
+        expected_tokens = 1650
+        expected_cost = round(call1["cost_usd"] + call2["cost_usd"], 6)
+
+        await telemetry_service.create_event(
+            db_session, ws_id,
+            TelemetryEventCreate(
+                event_name="agent_execution_completed", event_type="execution",
+                severity="info", cost_usd=9.99, duration_ms=100,
+            ),
+            execution_id="exec-wrong-cost",
+        )
+
+        stats = await client.get(
+            f"/api/v1/workspaces/{ws_id}/events/stats?days=30", headers=auth_headers
+        )
+        assert stats.status_code == 200, stats.text
+        tel = stats.json()
+        assert tel["llm_calls"] == 2
+        assert tel["total_tokens"] == expected_tokens
+        assert tel["total_cost_usd"] == pytest.approx(expected_cost)
+        assert tel["llm_cost_usd"] == pytest.approx(expected_cost)
+        assert tel["telemetry_event_cost_usd"] == pytest.approx(9.99)
+
+        dashboard = await client.get(
+            f"/api/v1/dashboard/stats?workspace_id={ws_id}&days=30", headers=auth_headers
+        )
+        assert dashboard.status_code == 200, dashboard.text
+        dash = dashboard.json()
+        assert dash["call_count"] == 2
+        assert dash["total_tokens"] == expected_tokens
+        assert dash["total_cost_usd"] == pytest.approx(expected_cost)
+        assert dash["workspace"]["call_count"] == 2
+        assert dash["workspace"]["total_tokens"] == expected_tokens
+        assert dash["workspace"]["total_cost_usd"] == pytest.approx(expected_cost)
+        assert dash["total_cost_usd"] == pytest.approx(tel["total_cost_usd"])
+        assert dash["total_tokens"] == tel["total_tokens"]
+
+
+async def _make_echo_workflow(db_session, ws, agent_name="Phase7 Agent"):
+    """Workflow with one agent node feeding one HTTP echo tool node."""
+    await tool_service.create_tool(
+        db_session,
+        ToolCreate(
+            name="Echo Tool", slug="echo-tool", description="echoes params",
+            tool_type=ToolType.CUSTOM, source="https://example.test/api",
+            parameters={"method": "GET", "url_template": "/echo/{msg}"},
+            auth_type=ToolAuthType.NONE,
+        ),
+        workspace_id=ws["id"],
+    )
+    workflow = await workflow_service.create_workflow(
+        db_session, ws["id"],
+        WorkflowCreate(
+            name="Trace Pipeline", description="agent -> tool", trigger_type="manual",
+            dag_definition={
+                "nodes": [
+                    {"id": "a1", "type": "agent", "name": agent_name},
+                    {"id": "t1", "type": "tool", "name": "Echo Tool"},
+                ],
+                "edges": [{"source": "a1", "target": "t1"}],
+            },
+        ),
+    )
+    workflow["status"] = WorkflowStatus.ACTIVE.value
+    db_session.set(workflow_service.WORKFLOWS, workflow["id"], workflow)
+    return workflow
+
+
+class _FakeEchoClient:
+    """httpx stand-in: the echo tool endpoint always answers ok."""
+
+    class Resp:
+        status_code = 200
+
+        def json(self):
+            return {"echo": "ok"}
+
+    def __init__(self, timeout=60):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def request(self, *a, **kw):
+        return self.Resp()
+
+
+class TestWorkflowDashboardTelemetry:
+    async def test_workflow_run_in_dashboard_telemetry_and_trace(
+        self, client, auth_headers, db_session, test_user, monkeypatch
+    ):
+        """A workflow run whose agent node calls a tool: the dashboard
+        and telemetry report the same tokens and cost for the run, and
+        its trace shows the tool step with the pinned tool version."""
+        ws = await _make_ws(db_session, test_user, "Workflow Dash WS")
+        calculator = await _make_calculator(db_session, ws)
+        agent = await _make_agent(
+            db_session, ws, model_name="gpt-4o-mini", tool_ids=[calculator["id"]]
+        )
+        agent["model_provider"] = "openai"
+        db_session.set(agent_service.AGENTS, agent["id"], agent)
+        workflow = await _make_echo_workflow(db_session, ws)
+
+        await provider_service.upsert_provider_config(
+            db_session,
+            ProviderConfigCreate(provider=LLMProvider.OPENAI, api_key="<redacted>"),
+        )
+        monkeypatch.setattr(
+            mcp_service, "_call_openai_compatible",
+            _transport_scripted([
+                (_tool_call_message(), 10, 5),
+                (_text_message("2+3 is 5"), 10, 5),
+            ]),
+        )
+        monkeypatch.setattr("httpx.AsyncClient", _FakeEchoClient)
+        monkeypatch.setattr(
+            "app.services.execution_engine.check_url_allowed", lambda url: url
+        )
+
+        from app.services.execution_engine import run_workflow_execution
+
+        execution = await workflow_service.create_execution(
+            db_session, workflow, input_data={"input": "go"}, triggered_by="tester"
+        )
+        execution = await workflow_service.start_execution(db_session, execution)
+        await run_workflow_execution(db_session, execution["id"])
+
+        done = await workflow_service.get_execution(db_session, execution["id"])
+        assert done["status"] == WorkflowExecutionStatus.COMPLETED.value
+        unit_cost = calculate_cost("gpt-4o-mini", 10, 5)
+        assert done["total_tokens"] == 30
+        assert done["total_cost_usd"] == pytest.approx(2 * unit_cost)
+
+        dashboard = await client.get(
+            f"/api/v1/dashboard/stats?workspace_id={ws['id']}&days=30", headers=auth_headers
+        )
+        assert dashboard.status_code == 200, dashboard.text
+        dash = dashboard.json()
+        assert dash["call_count"] == 2
+        assert dash["total_tokens"] == 30
+        assert dash["total_cost_usd"] == pytest.approx(2 * unit_cost)
+
+        stats = await client.get(
+            f"/api/v1/workspaces/{ws['id']}/events/stats?days=30", headers=auth_headers
+        )
+        assert stats.status_code == 200, stats.text
+        tel = stats.json()
+        assert tel["llm_calls"] == 2
+        assert tel["total_tokens"] == 30
+        assert tel["total_cost_usd"] == pytest.approx(2 * unit_cost)
+        assert tel["total_cost_usd"] == pytest.approx(dash["total_cost_usd"])
+        assert tel["total_tokens"] == dash["total_tokens"]
+
+        events, _ = await telemetry_service.list_events(
+            db_session, workspace_id=ws["id"], execution_id=execution["id"]
+        )
+        completed = [e for e in events if e["event_name"] == "workflow_execution_completed"]
+        assert len(completed) == 1
+        assert completed[0]["cost_usd"] == pytest.approx(2 * unit_cost)
+
+        trace = await client.get(
+            f"/api/v1/workspaces/{ws['id']}/executions/{execution['id']}/trace",
+            headers=auth_headers,
+        )
+        assert trace.status_code == 200, trace.text
+        body = trace.json()
+        assert body["totals"]["tokens"] == 30
+        assert body["totals"]["cost_usd"] == pytest.approx(2 * unit_cost)
+        assert body["totals"]["totals_agree"] is True
+        tool_steps = [s for s in body["steps"] if s.get("kind") == "tool"]
+        assert len(tool_steps) == 1
+        assert tool_steps[0]["tool_name"] == "calculator"
+        assert tool_steps[0]["tool_version"] == (calculator.get("version") or 1)
+        assert tool_steps[0]["run_id"] is not None
+        node_types = {n["node_type"] for n in body["graph"]["nodes"]}
+        assert "agent_call" in node_types and "tool_call" in node_types
+
+
+class TestThreePathsOneTelemetry:
+    async def test_tool_via_chat_workflow_and_gateway_share_telemetry(
+        self, client, auth_headers, db_session, test_user, monkeypatch
+    ):
+        """The same calculator tool, run three ways, lands in the same
+        telemetry: chat (agent run), workflow node, and the MCP gateway.
+        Each path keys its ledger row and its tool execution by the same
+        run id, and dashboard and telemetry sum the same tokens and
+        cost across all three."""
+        ws = await _make_ws(db_session, test_user, "Three Paths WS")
+        calculator = await _make_calculator(db_session, ws)
+        agent = await _make_agent(
+            db_session, ws, model_name="gpt-4o-mini", tool_ids=[calculator["id"]]
+        )
+        agent["model_provider"] = "openai"
+        db_session.set(agent_service.AGENTS, agent["id"], agent)
+        workflow = await _make_echo_workflow(db_session, ws)
+
+        await provider_service.upsert_provider_config(
+            db_session,
+            ProviderConfigCreate(provider=LLMProvider.OPENAI, api_key="<redacted>"),
+        )
+        # Five model calls in order: chat tool call + answer, workflow
+        # tool call + answer, gateway tool call.
+        monkeypatch.setattr(
+            mcp_service, "_call_openai_compatible",
+            _transport_scripted([
+                (_tool_call_message(), 10, 5),
+                (_text_message("2+3 is 5"), 10, 5),
+                (_tool_call_message(), 10, 5),
+                (_text_message("2+3 is 5"), 10, 5),
+                (_tool_call_message(), 10, 5),
+            ]),
+        )
+        monkeypatch.setattr("httpx.AsyncClient", _FakeEchoClient)
+        monkeypatch.setattr(
+            "app.services.execution_engine.check_url_allowed", lambda url: url
+        )
+
+        unit_cost = calculate_cost("gpt-4o-mini", 10, 5)
+
+        # Path 1: chat. The agent run calls the tool, then answers.
+        chat = await agent_runtime.run_agent(db_session, agent, "What is 2+3?")
+        assert chat["status"] == "completed", chat
+        chat_run_id = chat["run_id"]
+        assert chat["usage"]["total_tokens"] == 30
+        assert chat["usage"]["cost_usd"] == pytest.approx(2 * unit_cost)
+
+        # Path 2: workflow node. Agent node calls the tool, then the
+        # echo tool node runs.
+        from app.services.execution_engine import run_workflow_execution
+
+        execution = await workflow_service.create_execution(
+            db_session, workflow, input_data={"input": "go"}, triggered_by="tester"
+        )
+        execution = await workflow_service.start_execution(db_session, execution)
+        await run_workflow_execution(db_session, execution["id"])
+        done = await workflow_service.get_execution(db_session, execution["id"])
+        assert done["status"] == WorkflowExecutionStatus.COMPLETED.value
+        assert done["total_tokens"] == 30
+        assert done["total_cost_usd"] == pytest.approx(2 * unit_cost)
+        wf_id = execution["id"]
+
+        # Path 3: MCP gateway. The gateway returns the tool call; the
+        # caller (here, the test acting as the external client) runs
+        # the tool through the same execute_tool path, keyed by the
+        # same execution id the gateway recorded the call under.
+        gateway = await mcp_service.route_chat_completion_raw(
+            db_session,
+            ChatCompletionRequest(
+                model="gpt-4o-mini",
+                messages=[ChatMessage(role="user", content="What is 2+3?")],
+            ),
+            workspace_id=ws["id"],
+            execution_id="exec-gateway",
+            tools=[{
+                "type": "function",
+                "function": {
+                    "name": "calculator",
+                    "description": "Evaluate an arithmetic expression.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"expression": {"type": "string"}},
+                        "required": ["expression"],
+                    },
+                },
+            }],
+        )
+        assert gateway["message"].get("tool_calls"), gateway
+        assert gateway["usage"]["total_tokens"] == 15
+        assert gateway["cost_usd"] == pytest.approx(unit_cost)
+        from app.services.execution_engine import run_tool
+
+        result, _attempts = await run_tool(
+            db_session, calculator, params={"expression": "2+3"},
+            execution_id="exec-gateway", run_id="exec-gateway",
+        )
+        assert result.get("ok") is True, result
+
+        # Every path keys its ledger rows by its own run id.
+        for run_id, expected_rows in ((chat_run_id, 2), (wf_id, 2), ("exec-gateway", 1)):
+            rows = await mcp_service.get_recent_calls(db_session, execution_id=run_id)
+            assert len(rows) == expected_rows, (run_id, rows)
+            assert sum(r["total_tokens"] for r in rows) == 15 * expected_rows
+            assert sum(r["cost_usd"] for r in rows) == pytest.approx(unit_cost * expected_rows)
+
+        # Every path records its tool execution under the same id. The
+        # workflow run has two: the calculator from its agent node and
+        # the echo tool from its tool node.
+        for run_id, expected_total in ((chat_run_id, 1), (wf_id, 2), ("exec-gateway", 1)):
+            execs = db_session.query(tool_service.TOOL_EXECUTIONS, "execution_id", run_id)
+            assert len(execs) == expected_total, (run_id, execs)
+            calc = [e for e in execs if e["tool_id"] == calculator["id"]]
+            assert len(calc) == 1, (run_id, execs)
+            assert calc[0]["status"] == "success"
+
+        # Telemetry events carry the same cost for the chat and workflow runs.
+        chat_events, _ = await telemetry_service.list_events(
+            db_session, workspace_id=ws["id"], execution_id=chat_run_id
+        )
+        assert [e for e in chat_events if e["event_name"] == "agent_run_completed"][0]["cost_usd"] == pytest.approx(2 * unit_cost)
+        wf_events, _ = await telemetry_service.list_events(
+            db_session, workspace_id=ws["id"], execution_id=wf_id
+        )
+        assert [e for e in wf_events if e["event_name"] == "workflow_execution_completed"][0]["cost_usd"] == pytest.approx(2 * unit_cost)
+
+        # One workspace, three paths: dashboard and telemetry sum the
+        # same five ledger rows.
+        stats = await client.get(
+            f"/api/v1/workspaces/{ws['id']}/events/stats?days=30", headers=auth_headers
+        )
+        assert stats.status_code == 200, stats.text
+        tel = stats.json()
+        assert tel["llm_calls"] == 5
+        assert tel["total_tokens"] == 75
+        assert tel["total_cost_usd"] == pytest.approx(5 * unit_cost)
+        assert tel["llm_cost_usd"] == pytest.approx(5 * unit_cost)
+
+        dashboard = await client.get(
+            f"/api/v1/dashboard/stats?workspace_id={ws['id']}&days=30", headers=auth_headers
+        )
+        assert dashboard.status_code == 200, dashboard.text
+        dash = dashboard.json()
+        assert dash["call_count"] == 5
+        assert dash["total_tokens"] == 75
+        assert dash["total_cost_usd"] == pytest.approx(5 * unit_cost)
+        assert dash["total_cost_usd"] == pytest.approx(tel["total_cost_usd"])
+        assert dash["total_tokens"] == tel["total_tokens"]
+
+        # Each trace shows its own tool call with the pinned version.
+        for trace_id in (chat_run_id, wf_id):
+            trace = await client.get(
+                f"/api/v1/workspaces/{ws['id']}/executions/{trace_id}/trace",
+                headers=auth_headers,
+            )
+            assert trace.status_code == 200, trace.text
+            tool_steps = [s for s in trace.json()["steps"] if s.get("kind") == "tool"]
+            assert len(tool_steps) == 1, trace_id
+            assert tool_steps[0]["tool_name"] == "calculator"
+            assert tool_steps[0]["tool_version"] == (calculator.get("version") or 1)
+
+
 # ─── 8. Standalone runs: no execution id, the run id is the ledger key ───
 
 
