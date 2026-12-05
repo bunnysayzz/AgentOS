@@ -15,6 +15,15 @@
 # Guest access: visitors browse the demo workspace without an account.
 # guest_enabled: true
 
+# Storage backend: firestore | sqlite | sql | postgres | mysql | mongo.
+# Env STORAGE_BACKEND wins over this key; unset means auto (sqlite in
+# local mode, firestore otherwise). The backend is chosen at boot and
+# never migrates data on its own: switching backends needs
+# backend/scripts/migrate_storage.py (see docs/STORAGE_BACKENDS.md).
+# Connection strings (DATABASE_URL, MONGODB_URI) are env-only: they hold
+# passwords, so they never go in this file.
+# storage_backend: postgres
+
 # Demo mode: seed the demo workspace; guests can chat with demo agents.
 # demo_enabled: true
 

@@ -1,0 +1,38 @@
+version: "3.9"
+
+# ─── AgentOS Studio - Postgres profile ──────────────────────────
+# Optional second compose file: adds a Postgres container and points the
+# backend at it. Use with the base docker-compose.yml:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.postgres.yml up --build
+#
+# Change the password before any real use (POSTGRES_PASSWORD in the
+# environment, or edit the default below). Switching STORAGE_BACKEND never
+# moves data: copy it first with backend/scripts/migrate_storage.py
+# (see docs/STORAGE_BACKENDS.md).
+
+services:
+  backend:
+    environment:
+      - STORAGE_BACKEND=postgres
+      - DATABASE_URL=${DATABASE_URL:-postgresql://agentos:${POSTGRES_PASSWORD:-agentos}@postgres:5432/agentos}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_USER=agentos
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-agentos}
+      - POSTGRES_DB=agentos
+    volumes:
+      - agentos_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentos -d agentos"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  agentos_pg_data:

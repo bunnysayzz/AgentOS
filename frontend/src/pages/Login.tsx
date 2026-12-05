@@ -72,6 +72,26 @@ export default function Login() {
   const [error, setError] = useState('')
   const [searchParams] = useSearchParams()
 
+  // Deployment posture: local email/password auth is available on
+  // Firebase-less installs (or first-admin mode); Google sign-in only
+  // when a Firebase project is configured. Until the status loads, keep
+  // the Firebase behaviour (the previous default).
+  const [setupStatus, setSetupStatus] = useState<import('@/services/demo').SetupStatus | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    fetchSetupStatus()
+      .then((s) => {
+        if (!cancelled) setSetupStatus(s)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+  const localAuth = setupStatus?.local_auth_available === true
+  const firebaseOn = setupStatus ? setupStatus.firebase_configured : true
+  const useLocalAuth = localAuth && !firebaseOn
+
   // Where a guest was headed when the login-only guard redirected them here
   // (e.g. /login?next=%2Fsecrets&reason=Secrets+need+an+account). Only
   // internal paths are accepted. `redirect` is the older param name, kept
@@ -202,10 +222,26 @@ export default function Login() {
     setError('')
     setLoading(true)
     try {
+      if (useLocalAuth) {
+        // Firebase-less install: email/password against this server.
+        // Local accounts are verified at creation, so straight to the
+        // destination (no /verify-email step).
+        const { data } = await axios.post(`${API_BASE}/auth/local/signin`, {
+          email: form.email,
+          password: form.password,
+        })
+        const u = data.user
+        setAuth(data.access_token, '', {
+          id: u.id, email: u.email, username: u.username,
+          fullName: u.full_name, avatarUrl: u.avatar_url, isSuperuser: u.is_superuser,
+        })
+        navigate(safeRedirect ?? '/dashboard', { replace: true })
+        return
+      }
       const { user, idToken } = await loginWithFirebaseEmail(form.email, form.password)
       await finishAuth(idToken, user)
     } catch (err: unknown) {
-      setError(firebaseAuthErrorMessage(err))
+      setError(useLocalAuth ? apiErrorMessage(err, 'Invalid email or password.') : firebaseAuthErrorMessage(err))
     } finally {
       setLoading(false)
     }
@@ -231,7 +267,9 @@ export default function Login() {
             </div>
           )}
 
-          {/* Google Sign-In - popup-first */}
+          {/* Google Sign-In - popup-first. Hidden on Firebase-less installs:
+              there is no Google sign-in without a Firebase project. */}
+          {firebaseOn && (
           <button
             type="button"
             onClick={handleGoogleLogin}
@@ -241,12 +279,15 @@ export default function Login() {
             <GoogleIcon size={18} />
             <span>Sign in with Google</span>
           </button>
+          )}
 
+          {firebaseOn && (
           <div className="flex items-center my-4">
             <div className="flex-grow border-t border-surface-800"></div>
             <span className="px-3 text-xs text-surface-500 uppercase tracking-wider">or continue with email</span>
             <div className="flex-grow border-t border-surface-800"></div>
           </div>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
@@ -288,6 +329,8 @@ export default function Login() {
               </div>
             </div>
 
+            {/* Password reset is a Firebase flow - hidden on Firebase-less installs. */}
+            {!useLocalAuth && (
             <div className="flex justify-end -mt-1">
               <Link
                 to="/forgot-password"
@@ -296,6 +339,7 @@ export default function Login() {
                 Forgot password?
               </Link>
             </div>
+            )}
 
             <button
               type="submit"
