@@ -140,12 +140,18 @@ export default function Workspaces() {
   const ownList = demoWorkspace?.id
     ? list.filter((ws) => ws.id !== demoWorkspace.id)
     : list
+  // The heading counts every card actually listed. The demo card sits
+  // above the membership list, so it counts too: the heading used to
+  // say "1 workspace" while two cards were on screen. The demo card
+  // only renders once the user has at least one own workspace (the
+  // empty state shows instead), so it only counts then.
+  const shownCount = ownList.length + (ownList.length > 0 && demoWorkspace?.id ? 1 : 0)
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Workspaces"
-        subtitle={isGuest ? 'One public demo workspace - read-only, resets hourly' : `${ownList.length} workspace${ownList.length !== 1 ? 's' : ''}`}
+        subtitle={isGuest ? 'One public demo workspace - read-only, resets hourly' : `${shownCount} workspace${shownCount !== 1 ? 's' : ''}`}
         actions={isGuest ? (
           <Link to="/login?next=/workspaces&reason=Workspace+creation+needs+an+account" className="btn-primary flex items-center gap-2" title="Workspace creation needs an account">
             <PlusIcon size={16} />

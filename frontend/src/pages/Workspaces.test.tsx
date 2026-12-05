@@ -86,6 +86,9 @@ describe('Workspaces - role chip', () => {
     })
     expect(screen.getByText('Demo Workspace')).toBeInTheDocument()
     expect(screen.getByText('Read-only demo')).toBeInTheDocument()
+    // The heading counts every card listed, demo card included: two
+    // cards on screen means "2 workspaces", not "1 workspace".
+    expect(screen.getByText('2 workspaces')).toBeInTheDocument()
   })
 
   it('shows no chip when the role is missing (guest/edge responses)', async () => {
@@ -154,6 +157,8 @@ describe('Workspaces - role chip', () => {
     })
     expect(screen.queryByText(/couldn.t load/i)).not.toBeInTheDocument()
     expect(screen.queryByText('Demo Workspace')).not.toBeInTheDocument()
+    // No demo card on screen, so the heading counts only the own list.
+    expect(screen.getByText('1 workspace')).toBeInTheDocument()
   })
 
   it('never lists the demo workspace twice when a stale membership row leaks it in', async () => {
