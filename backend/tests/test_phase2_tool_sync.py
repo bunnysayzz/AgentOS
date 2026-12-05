@@ -559,6 +559,11 @@ class TestWorkflowToolRetries:
                             "config": {
                                 "tool_id": str(tool["id"]),
                                 "input": {"msg": "hi"},
+                                # Retry lives in the node policy, not in a
+                                # hidden default inside run_tool: the node
+                                # asks for 2 attempts, the flaky tool uses
+                                # both, and the run completes.
+                                "retry": {"max_attempts": 2, "backoff_ms": 0},
                             },
                         },
                     ],
