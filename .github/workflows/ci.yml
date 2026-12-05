@@ -31,11 +31,11 @@ jobs:
       matrix:
         include:
           - backend: postgres
-            database_url: postgresql+psycopg://agentos:agentos-test@postgres:5432/agentos
+            database_url: postgresql+psycopg://agentos:agentos-test@localhost:5432/agentos
           - backend: mysql
-            database_url: mysql+pymysql://agentos:agentos-test@mysql:3306/agentos
+            database_url: mysql+pymysql://agentos:agentos-test@localhost:3306/agentos
           - backend: mongo
-            mongodb_uri: mongodb://mongo:27017/agentos
+            mongodb_uri: mongodb://localhost:27017/agentos
     services:
       postgres:
         image: postgres:16-alpine
@@ -43,6 +43,11 @@ jobs:
           POSTGRES_USER: agentos
           POSTGRES_PASSWORD: agentos-test
           POSTGRES_DB: agentos
+        # The job runs on the runner, not in a container, so services are
+        # reached on localhost via mapped ports, not by service hostname
+        # (hostnames only resolve when the job itself runs in a container).
+        ports:
+          - 5432:5432
         options: >-
           --health-cmd pg_isready
           --health-interval 5s
@@ -55,6 +60,8 @@ jobs:
           MYSQL_DATABASE: agentos
           MYSQL_USER: agentos
           MYSQL_PASSWORD: agentos-test
+        ports:
+          - 3306:3306
         options: >-
           --health-cmd "mysqladmin ping -h localhost -u root -p$MYSQL_ROOT_PASSWORD"
           --health-interval 5s
@@ -62,6 +69,8 @@ jobs:
           --health-retries 20
       mongo:
         image: mongo:7
+        ports:
+          - 27017:27017
         options: >-
           --health-cmd "mongosh --quiet --eval 'db.runCommand({ping: 1})'"
           --health-interval 5s
