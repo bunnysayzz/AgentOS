@@ -1,0 +1,288 @@
+import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import type { RunEvent } from '@/components/ChatInterface'
+import type { PublicRun, PublicRunStep } from '@/components/RunList'
+import { cn } from '@/utils/cn'
+import { CopyIcon, CheckIcon } from '@/components/Icons'
+
+export interface RunUsage {
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
+  cost_usd: number
+}
+
+/** A stored trace step carries more than RunList's display type (model,
+    duration, args). The trace payload has them; read them when present. */
+export type TraceStep = PublicRunStep & {
+  model?: string | null
+  duration_ms?: number | null
+  tool_args?: Record<string, unknown> | null
+  input?: string | null
+}
+
+interface LiveToolCall {
+  key: string
+  tool: string
+  args?: Record<string, unknown>
+  status: 'running' | 'completed' | 'failed'
+  attempts?: number
+  output?: string | null
+}
+
+function summarizeOutput(output: string | null | undefined, limit = 220): string {
+  if (!output) return ''
+  const text = String(output)
+  return text.length > limit ? text.slice(0, limit) + '…' : text
+}
+
+function formatArgs(args: Record<string, unknown> | undefined): string {
+  if (!args || Object.keys(args).length === 0) return ''
+  try {
+    const text = JSON.stringify(args)
+    return text.length > 160 ? text.slice(0, 160) + '…' : text
+  } catch {
+    return ''
+  }
+}
+
+function formatDuration(ms: number | null | undefined): string {
+  if (ms == null) return ''
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  return `${(ms / 1000).toFixed(1)}s`
+}
+
+/** Live view of one run: what it is doing right now, then its stored trace.
+    It reads the same run store the Dashboard and Telemetry read (the trace
+    fetch below hits the same GET .../runs/{runId} payload RunList uses),
+    so the tokens and cost here agree with both by construction. */
+export default function RunInspector({
+  runId,
+  status,
+  usage,
+  liveEvents,
+  trace,
+  traceLoading,
+  targetLabel,
+}: {
+  runId: string | null
+  status: string | null
+  usage: RunUsage | null
+  liveEvents: RunEvent[]
+  trace: PublicRun | null
+  traceLoading: boolean
+  targetLabel: string
+}) {
+  const [copied, setCopied] = useState(false)
+
+  // Live tool calls, built from the stream: a started call shows as
+  // running until its completed event lands. Team streams never emit a
+  // started event (handoffs arrive as completed), so a completed event
+  // with no matching started call creates its own row.
+  const liveCalls = useMemo<LiveToolCall[]>(() => {
+    const calls: LiveToolCall[] = []
+    for (const ev of liveEvents) {
+      if (ev.type === 'tool_call_started' && ev.tool) {
+        calls.push({ key: `${ev.tool}-${calls.length}`, tool: ev.tool, args: ev.args, status: 'running' })
+      } else if (ev.type === 'tool_call_completed' && ev.tool) {
+        const pending = [...calls].reverse().find((c) => c.tool === ev.tool && c.status === 'running')
+        if (pending) {
+          pending.status = ev.ok === false ? 'failed' : 'completed'
+          pending.attempts = ev.attempts
+          pending.output = ev.output ?? null
+        } else {
+          calls.push({
+            key: `${ev.tool}-${calls.length}`, tool: ev.tool, args: ev.args,
+            status: ev.ok === false ? 'failed' : 'completed',
+            attempts: ev.attempts, output: ev.output ?? null,
+          })
+        }
+      }
+    }
+    return calls
+  }, [liveEvents])
+
+  const currentStep = useMemo(() => {
+    for (let i = liveEvents.length - 1; i >= 0; i--) {
+      const ev = liveEvents[i]
+      if (ev.type === 'tool_call_started') return `Calling ${ev.tool}…`
+      if (ev.type === 'tool_call_completed') return ev.ok === false ? `${ev.tool || 'Tool'} failed` : `${ev.tool || 'Tool'} finished`
+      if (ev.type === 'model_delta') return 'Thinking…'
+      if (ev.type === 'run_completed') return 'Done'
+      if (ev.type === 'run_failed') return ev.error ? `Failed: ${ev.error}` : 'Failed'
+      if (ev.type === 'run_paused') return 'Paused, waiting for approval'
+    }
+    return null
+  }, [liveEvents])
+
+  const modelName = useMemo(() => {
+    for (let i = liveEvents.length - 1; i >= 0; i--) {
+      if (liveEvents[i].type === 'model_delta' && liveEvents[i].model) return liveEvents[i].model
+    }
+    return null
+  }, [liveEvents])
+
+  const traceSteps = (trace?.steps ?? []) as TraceStep[]
+  const isRunning = status === 'running' || status === 'pending'
+  const shortId = runId ? runId.slice(0, 8) : null
+
+  const copyRunId = async () => {
+    if (!runId) return
+    try { await navigator.clipboard.writeText(runId) } catch { return }
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
+  }
+
+  return (
+    <div className="glass-panel p-4 sm:p-5 space-y-4" data-testid="run-inspector">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="font-medium text-surface-100">Run inspector</h3>
+        {status && (
+          <span className={cn(
+            'chip capitalize',
+            status === 'completed' && 'text-emerald-400',
+            status === 'failed' && 'text-red-400',
+            isRunning && 'text-amber-400',
+          )}>
+            {status}
+          </span>
+        )}
+      </div>
+
+      {!runId && liveEvents.length === 0 && (
+        <p className="text-sm text-surface-400">
+          Send a message to {targetLabel ? `test ${targetLabel}` : 'test'} and watch the run live here:
+          every tool call, the tokens it uses, and what it costs.
+        </p>
+      )}
+
+      {runId && (
+        <div className="flex items-center gap-2 text-xs text-surface-400 flex-wrap">
+          <span>
+            Run <span className="font-mono text-surface-200">{shortId}</span>
+          </span>
+          <button
+            onClick={copyRunId}
+            title="Copy full run id"
+            className="icon-btn !w-6 !h-6"
+          >
+            {copied ? <CheckIcon size={12} className="text-emerald-400" /> : <CopyIcon size={12} />}
+          </button>
+          {/* Telemetry has no per-run deep link (events carry no run id),
+              so this lands on the events tab, where the run's events land. */}
+          <Link to="/telemetry?tab=events" className="text-primary-400 hover:text-primary-300 underline underline-offset-2">
+            View in Telemetry
+          </Link>
+        </div>
+      )}
+
+      {currentStep && (
+        <p className="text-sm text-surface-300" data-testid="run-current-step">{currentStep}</p>
+      )}
+
+      {usage && (
+        <div className="flex items-center gap-4 text-sm flex-wrap" data-testid="run-usage">
+          <span>{usage.total_tokens} tokens</span>
+          <span className="text-surface-500">
+            {usage.prompt_tokens} in · {usage.completion_tokens} out
+          </span>
+          <span>
+            <strong className="text-surface-100">${Number(usage.cost_usd || 0).toFixed(5)}</strong>
+          </span>
+        </div>
+      )}
+
+      {modelName && (
+        <p className="text-xs text-surface-500">Model <span className="font-mono text-surface-300">{modelName}</span></p>
+      )}
+
+      {liveCalls.length > 0 && (
+        <div>
+          <p className="microlabel mb-2">Tool calls</p>
+          <ol className="space-y-2">
+            {liveCalls.map((call) => (
+              <li key={call.key} className="rounded-xl border border-surface-700/30 bg-surface-900/40 p-3 text-sm">
+                <span className="flex items-center gap-2 flex-wrap">
+                  <strong className="font-mono text-[13px] text-surface-100">{call.tool}</strong>
+                  <span className={cn(
+                    'chip text-[10px] capitalize',
+                    call.status === 'completed' && 'text-emerald-400',
+                    call.status === 'failed' && 'text-red-400',
+                    call.status === 'running' && 'text-amber-400',
+                  )}>
+                    {call.status === 'running' ? 'running…' : call.status}
+                  </span>
+                  {call.attempts != null && call.attempts > 1 && (
+                    <span className="text-xs text-surface-500">{call.attempts} attempts</span>
+                  )}
+                </span>
+                {call.args && Object.keys(call.args).length > 0 && (
+                  <code className="mt-1 block text-xs text-surface-400 font-mono break-all">
+                    {formatArgs(call.args)}
+                  </code>
+                )}
+                {call.output != null && call.output !== '' && (
+                  <p className="mt-1 text-xs text-surface-400 whitespace-pre-wrap break-words">
+                    {summarizeOutput(call.output)}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+
+      {traceLoading && (
+        <p className="text-sm text-surface-500">Loading trace…</p>
+      )}
+
+      {trace && traceSteps.length > 0 && (
+        <div>
+          <p className="microlabel mb-2">Stored trace</p>
+          <ol className="space-y-1">
+            {traceSteps.map((step, i) => (
+              <li key={step.seq ?? i} className="text-xs text-surface-300 flex items-start gap-2 flex-wrap">
+                <span className="font-medium text-surface-200">{step.kind}</span>
+                {step.name ? <span>{step.name}</span> : null}
+                {step.tool_name ? <span className="font-mono">({step.tool_name})</span> : null}
+                <span className="capitalize text-surface-500">{step.status}</span>
+                {(step.prompt_tokens != null || step.completion_tokens != null) && (
+                  <span className="text-surface-500">
+                    {(step.prompt_tokens ?? 0) + (step.completion_tokens ?? 0)} tokens
+                  </span>
+                )}
+                {step.cost_usd != null && (
+                  <span className="text-surface-500">${Number(step.cost_usd).toFixed(5)}</span>
+                )}
+                {formatDuration(step.duration_ms) && (
+                  <span className="text-surface-500">{formatDuration(step.duration_ms)}</span>
+                )}
+                {step.error_message ? <span className="text-red-400">{step.error_message}</span> : null}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+
+      {trace && (trace.child_runs || []).length > 0 && (
+        <div>
+          <p className="microlabel mb-2">Sub-runs</p>
+          <ul className="space-y-1">
+            {trace.child_runs!.map((child) => (
+              <li key={child.run_id} className="text-xs text-surface-300">
+                <strong className="text-surface-200">{child.agent_name || child.run_id.slice(0, 8)}</strong>
+                {' - '}<span className="capitalize">{child.status}</span>
+                {' · '}{child.usage?.total_tokens ?? 0} tokens
+                {child.usage?.cost_usd != null && <> · ${Number(child.usage.cost_usd).toFixed(5)}</>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {trace && traceSteps.length === 0 && !(trace.child_runs || []).length && (
+        <p className="text-xs text-surface-500">No trace steps stored for this run.</p>
+      )}
+    </div>
+  )
+}

@@ -1,6 +1,7 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { BotIcon, PlusIcon } from '@/components/Icons'
+import { BotIcon, PlayIcon, PlusIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import RequireWorkspace from '@/components/RequireWorkspace'
@@ -262,14 +263,22 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                 rows={3}
                 className="input-field w-full"
               />
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={running || runInput.trim() === ''}
-                onClick={() => runOrchestrator(runInput.trim())}
-              >
-                {running ? 'Running...' : 'Run orchestrator'}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={running || runInput.trim() === ''}
+                  onClick={() => runOrchestrator(runInput.trim())}
+                >
+                  {running ? 'Running...' : 'Run orchestrator'}
+                </button>
+                <Link
+                  to={`/playground?type=orchestrator&orchestratorId=${encodeURIComponent(selected.id)}`}
+                  className="btn-secondary flex items-center gap-2 text-sm"
+                >
+                  <PlayIcon size={14} /> Open in Playground
+                </Link>
+              </div>
               {runResult && (
                 <div className="space-y-3">
                   <p className="text-sm">
