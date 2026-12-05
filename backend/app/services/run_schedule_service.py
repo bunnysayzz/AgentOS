@@ -1,0 +1,407 @@
+"""Scheduled agent and team runs.
+
+A schedule is a user saying "run this agent or team at this time, or on
+this cron, without me being here". The pattern is copied from the
+workflow scheduler that already lives in ``app/core/scheduler.py``:
+the same in-process tick, the same once-per-minute dedupe, the same
+mark-before-run rule so a failure cannot double-fire a run, and the
+same never-break-the-tick guard.
+
+- ``schedule_type="once"`` runs at ``run_at`` (ISO timestamp) and then
+  disables itself.
+- ``schedule_type="cron"`` runs on a 5-field cron expression in the
+  schedule's own timezone (default UTC). Cron expressions are validated
+  at save time, never stored broken: a bad expression would silently
+  never fire.
+
+A fired schedule starts a real run through the same runner and the
+same run store as a manual run, with ``trigger_source="schedule"``, so
+a scheduled run shows up in the trace list exactly like any other run,
+with its tokens and cost. The schedule row records the last run id so
+the UI can link straight to the trace.
+"""
+
+import logging
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from app.core.db import FirestoreDB, now_iso, stamp
+from app.core.scheduler import cron_matches, parse_cron_field, validate_cron
+from app.services import agent_runtime, agent_service, agent_team_service, run_store, supervisor_service
+
+logger = logging.getLogger(__name__)
+
+RUN_SCHEDULES = "run_schedules"
+
+TARGET_TYPES = ("agent", "team")
+SCHEDULE_TYPES = ("once", "cron")
+
+MAX_INPUT_CHARS = 20000
+# Worst case scan for the next cron hit: a year of minutes.
+_NEXT_RUN_SCAN_LIMIT = 366 * 24 * 60
+
+
+class ScheduleValidationError(ValueError):
+    """A schedule definition is invalid. The API maps this to a 400."""
+
+
+def _parse_run_at(value: str) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        raise ScheduleValidationError("run_at must be an ISO timestamp, e.g. 2026-12-06T09:00:00Z")
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _timezone_or_error(name: str | None) -> str:
+    tz_name = (name or "UTC").strip() or "UTC"
+    try:
+        ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ScheduleValidationError(f"unknown timezone: '{tz_name}'")
+    return tz_name
+
+
+def _next_cron_run(cron: str, tz_name: str, after: datetime) -> str | None:
+    """Next cron hit after ``after``, as a UTC ISO string (or None)."""
+    tz = ZoneInfo(tz_name)
+    minute, hour, dom, month, dow = cron.strip().split()
+    minutes = parse_cron_field(minute, 0, 59)
+    hours = parse_cron_field(hour, 0, 23)
+    days = parse_cron_field(dom, 1, 31)
+    months = parse_cron_field(month, 1, 12)
+    weekdays = parse_cron_field(dow, 0, 7, sunday_seven=True)
+    cursor = after.astimezone(tz).replace(second=0, microsecond=0) + timedelta(minutes=1)
+    for _ in range(_NEXT_RUN_SCAN_LIMIT):
+        cron_dow = (cursor.weekday() + 1) % 7
+        if (
+            cursor.minute in minutes
+            and cursor.hour in hours
+            and cursor.day in days
+            and cursor.month in months
+            and cron_dow in weekdays
+        ):
+            return cursor.astimezone(timezone.utc).isoformat()
+        cursor += timedelta(minutes=1)
+    return None
+
+
+def _compute_next_run(schedule: dict, after: datetime | None = None) -> str | None:
+    after = after or datetime.now(timezone.utc)
+    if schedule.get("schedule_type") == "once":
+        run_at = schedule.get("run_at")
+        if not run_at:
+            return None
+        parsed = _parse_run_at(run_at)
+        return parsed.isoformat() if parsed > after else None
+    cron = schedule.get("cron") or ""
+    if not cron:
+        return None
+    return _next_cron_run(cron, schedule.get("timezone") or "UTC", after)
+
+
+async def _load_target(db: FirestoreDB, workspace_id: str, target_type: str, target_id: str) -> dict:
+    """Load the agent or team a schedule points at. Fail fast when gone."""
+    if target_type == "agent":
+        target = await agent_service.get_agent_by_id(db, str(target_id))
+        if target is None or str(target.get("workspace_id") or "") != str(workspace_id):
+            raise ScheduleValidationError("scheduled agent not found in this workspace")
+        if target.get("deleted_at"):
+            raise ScheduleValidationError(f"scheduled agent '{target.get('name')}' is deleted")
+        return target
+    team = await agent_team_service.get_team_by_id(db, str(target_id))
+    if team is None or str(team.get("workspace_id") or "") != str(workspace_id):
+        raise ScheduleValidationError("scheduled team not found in this workspace")
+    return team
+
+
+def public_schedule(schedule: dict) -> dict:
+    """The schedule shape the API returns."""
+    return {
+        "id": str(schedule["id"]),
+        "workspace_id": str(schedule.get("workspace_id") or ""),
+        "target_type": schedule.get("target_type"),
+        "target_id": str(schedule.get("target_id") or ""),
+        "target_name": schedule.get("target_name"),
+        "input": schedule.get("input"),
+        "schedule_type": schedule.get("schedule_type"),
+        "run_at": schedule.get("run_at"),
+        "cron": schedule.get("cron"),
+        "timezone": schedule.get("timezone") or "UTC",
+        "next_run_at": schedule.get("next_run_at"),
+        "enabled": bool(schedule.get("enabled", True)),
+        "last_run_at": schedule.get("last_run_at"),
+        "last_run_id": schedule.get("last_run_id"),
+        "run_count": schedule.get("run_count") or 0,
+        "last_error": schedule.get("last_error"),
+        "created_by": schedule.get("created_by"),
+        "created_at": schedule.get("created_at"),
+        "updated_at": schedule.get("updated_at"),
+    }
+
+
+async def create_schedule(
+    db: FirestoreDB,
+    workspace_id: str,
+    target_type: str,
+    target_id: str,
+    input_text: str,
+    schedule_type: str,
+    run_at: str | None = None,
+    cron: str | None = None,
+    timezone_name: str | None = None,
+    created_by: str | None = None,
+) -> dict:
+    """Create a schedule after validating the target and the timing."""
+    if target_type not in TARGET_TYPES:
+        raise ScheduleValidationError("target_type must be 'agent' or 'team'")
+    if schedule_type not in SCHEDULE_TYPES:
+        raise ScheduleValidationError("schedule_type must be 'once' or 'cron'")
+    if not (input_text or "").strip():
+        raise ScheduleValidationError("a schedule needs the input the run should start with")
+    if len(input_text) > MAX_INPUT_CHARS:
+        raise ScheduleValidationError(f"input is too long (max {MAX_INPUT_CHARS} chars)")
+    target = await _load_target(db, str(workspace_id), target_type, target_id)
+    tz_name = _timezone_or_error(timezone_name)
+    now = datetime.now(timezone.utc)
+    row: dict = {
+        "workspace_id": str(workspace_id),
+        "target_type": target_type,
+        "target_id": str(target_id),
+        "target_name": target.get("name"),
+        "input": input_text.strip(),
+        "schedule_type": schedule_type,
+        "run_at": None,
+        "cron": None,
+        "timezone": tz_name,
+        "next_run_at": None,
+        "enabled": True,
+        "last_run_at": None,
+        "last_run_id": None,
+        "run_count": 0,
+        "last_error": None,
+        "created_by": str(created_by) if created_by else None,
+    }
+    if schedule_type == "once":
+        if not run_at:
+            raise ScheduleValidationError("a one-time schedule needs run_at")
+        parsed = _parse_run_at(run_at)
+        if parsed <= now:
+            raise ScheduleValidationError("run_at must be in the future")
+        row["run_at"] = parsed.isoformat()
+        row["next_run_at"] = parsed.isoformat()
+    else:
+        if not cron:
+            raise ScheduleValidationError("a recurring schedule needs a cron expression")
+        try:
+            row["cron"] = validate_cron(cron)
+        except ValueError as exc:
+            raise ScheduleValidationError(str(exc))
+        row["next_run_at"] = _compute_next_run(row, now)
+        if row["next_run_at"] is None:
+            raise ScheduleValidationError("cron expression never matches in the next year")
+    schedule = stamp(row)
+    db.add(RUN_SCHEDULES, schedule)
+    return schedule
+
+
+async def get_schedule_by_id(db: FirestoreDB, schedule_id: str) -> dict | None:
+    schedule = db.get(RUN_SCHEDULES, str(schedule_id))
+    if schedule is None or schedule.get("deleted_at"):
+        return None
+    return schedule
+
+
+async def list_workspace_schedules(
+    db: FirestoreDB,
+    workspace_id: str,
+    target_type: str | None = None,
+    target_id: str | None = None,
+    page: int = 1,
+    page_size: int = 50,
+) -> tuple[list[dict], int]:
+    rows = [
+        r for r in db.query(RUN_SCHEDULES, "workspace_id", str(workspace_id))
+        if not r.get("deleted_at")
+    ]
+    if target_type:
+        rows = [r for r in rows if r.get("target_type") == target_type]
+    if target_id:
+        rows = [r for r in rows if str(r.get("target_id") or "") == str(target_id)]
+    rows.sort(key=lambda r: (r.get("next_run_at") or "9999", r.get("created_at") or ""))
+    total = len(rows)
+    start = (page - 1) * page_size
+    return rows[start : start + page_size], total
+
+
+async def update_schedule(db: FirestoreDB, schedule: dict, patch: dict) -> dict:
+    """Update a schedule. Timing fields are re-validated when given."""
+    now = datetime.now(timezone.utc)
+    if "input" in patch:
+        if not (patch.get("input") or "").strip():
+            raise ScheduleValidationError("a schedule needs the input the run should start with")
+        if len(patch["input"]) > MAX_INPUT_CHARS:
+            raise ScheduleValidationError(f"input is too long (max {MAX_INPUT_CHARS} chars)")
+        schedule["input"] = patch["input"].strip()
+    if "timezone" in patch:
+        schedule["timezone"] = _timezone_or_error(patch.get("timezone"))
+    if "schedule_type" in patch:
+        if patch["schedule_type"] not in SCHEDULE_TYPES:
+            raise ScheduleValidationError("schedule_type must be 'once' or 'cron'")
+        schedule["schedule_type"] = patch["schedule_type"]
+    if schedule.get("schedule_type") == "once":
+        if "run_at" in patch:
+            parsed = _parse_run_at(patch["run_at"])
+            if parsed <= now:
+                raise ScheduleValidationError("run_at must be in the future")
+            schedule["run_at"] = parsed.isoformat()
+        schedule["cron"] = None
+    else:
+        if "cron" in patch:
+            try:
+                schedule["cron"] = validate_cron(patch["cron"])
+            except ValueError as exc:
+                raise ScheduleValidationError(str(exc))
+        schedule["run_at"] = None
+    if "enabled" in patch:
+        schedule["enabled"] = bool(patch["enabled"])
+    schedule["next_run_at"] = _compute_next_run(schedule, now)
+    schedule["last_error"] = None
+    schedule["updated_at"] = now_iso()
+    db.set(RUN_SCHEDULES, schedule["id"], schedule)
+    return schedule
+
+
+async def delete_schedule(db: FirestoreDB, schedule: dict) -> None:
+    schedule["deleted_at"] = now_iso()
+    db.set(RUN_SCHEDULES, schedule["id"], schedule)
+
+
+async def _start_run(db: FirestoreDB, schedule: dict, trigger_source: str) -> dict:
+    """Create the run row for a firing schedule and start it in the background.
+
+    The run row is created first so the schedule can record last_run_id
+    before the loop starts, and so a run that fails fast still leaves a
+    trace. Returns the run row.
+    """
+    from app.services.execution_engine import schedule as _schedule
+
+    workspace_id = str(schedule["workspace_id"])
+    target_type = schedule.get("target_type")
+    user_id = schedule.get("created_by")
+    input_text = schedule.get("input") or ""
+    if target_type == "agent":
+        agent = await _load_target(db, workspace_id, target_type, str(schedule["target_id"]))
+        run = await run_store.create_run(
+            db, agent, input_text, user_id=user_id, trigger_source=trigger_source,
+        )
+        _schedule(db, lambda: agent_runtime.run_agent(
+            db, agent, input_text,
+            user_id=user_id, existing_run=run, trigger_source=trigger_source,
+        ))
+        return run
+    team = await _load_target(db, workspace_id, target_type, str(schedule["target_id"]))
+    supervisor = await agent_service.get_agent_by_id(db, str(team["supervisor_agent_id"]))
+    if supervisor is None or supervisor.get("deleted_at"):
+        raise ScheduleValidationError("supervisor agent not found or deleted")
+    run = await run_store.create_run(
+        db, supervisor, input_text,
+        user_id=user_id, team_id=str(team["id"]), trigger_source=trigger_source,
+    )
+    _schedule(db, lambda: supervisor_service.run_team(
+        db, team, input_text,
+        user_id=user_id, existing_run=run, trigger_source=trigger_source,
+    ))
+    return run
+
+
+async def fire_schedule_now(db: FirestoreDB, schedule: dict, user_id: str | None) -> dict:
+    """Run a schedule once right now, from the Run now button.
+
+    The schedule's timing is untouched; only the last-run bookkeeping
+    moves. The run is a manual one: the user asked for it, the clock
+    did not.
+    """
+    run = await _start_run(db, schedule, "manual")
+    schedule["last_run_at"] = now_iso()
+    schedule["last_run_id"] = str(run["id"])
+    schedule["run_count"] = (schedule.get("run_count") or 0) + 1
+    schedule["updated_at"] = now_iso()
+    db.set(RUN_SCHEDULES, schedule["id"], schedule)
+    return run
+
+
+async def fire_due_schedules(db: FirestoreDB, now: datetime | None = None) -> int:
+    """Fire every due run schedule. Returns how many runs started.
+
+    Due means: enabled, and (once and run_at reached and not fired yet)
+    or (cron and this minute matches in the schedule's timezone and it
+    has not fired in this minute yet). Each schedule is marked fired
+    BEFORE its run starts, so a failure cannot double-fire it on the
+    next tick. A missing target disables the schedule with last_error
+    recorded; anything else is skipped and retried next tick.
+    """
+    now = now or datetime.now(timezone.utc)
+    fired = 0
+    for schedule in db.query(RUN_SCHEDULES):
+        if schedule.get("deleted_at") or not schedule.get("enabled", True):
+            continue
+        try:
+            due = False
+            if schedule.get("schedule_type") == "once":
+                if schedule.get("fired_at"):
+                    continue
+                run_at = schedule.get("run_at")
+                if not run_at:
+                    continue
+                due = _parse_run_at(run_at) <= now
+            else:
+                cron = schedule.get("cron") or ""
+                if not cron:
+                    continue
+                tz = ZoneInfo(schedule.get("timezone") or "UTC")
+                local_now = now.astimezone(tz)
+                if not cron_matches(cron, local_now):
+                    continue
+                stamp_minute = local_now.strftime("%Y-%m-%dT%H:%M")
+                if (schedule.get("last_run_minute") or "") == stamp_minute:
+                    continue
+                schedule["last_run_minute"] = stamp_minute
+                due = True
+            if not due:
+                continue
+        except Exception as exc:  # noqa: BLE001 - a bad row never breaks the tick
+            logger.warning("schedule %s skipped: %s", schedule.get("id"), exc)
+            continue
+
+        # Mark fired first: one-time schedules disable themselves, cron
+        # schedules get their next run recomputed from now.
+        schedule["last_run_at"] = now.isoformat()
+        schedule["run_count"] = (schedule.get("run_count") or 0) + 1
+        if schedule.get("schedule_type") == "once":
+            schedule["fired_at"] = now.isoformat()
+            schedule["enabled"] = False
+            schedule["next_run_at"] = None
+        else:
+            schedule["next_run_at"] = _compute_next_run(schedule, now)
+        schedule["last_error"] = None
+        db.set(RUN_SCHEDULES, schedule["id"], schedule)
+        try:
+            run = await _start_run(db, schedule, "schedule")
+            schedule["last_run_id"] = str(run["id"])
+            schedule["updated_at"] = now_iso()
+            db.set(RUN_SCHEDULES, schedule["id"], schedule)
+            fired += 1
+        except ScheduleValidationError as exc:
+            # Target is gone: disable with the reason on the row so the
+            # user sees why it stopped, instead of failing every minute.
+            schedule["enabled"] = False
+            schedule["last_error"] = str(exc)
+            schedule["updated_at"] = now_iso()
+            db.set(RUN_SCHEDULES, schedule["id"], schedule)
+            logger.warning("schedule %s disabled: %s", schedule.get("id"), exc)
+        except Exception as exc:  # noqa: BLE001 - a failed start never breaks the tick
+            logger.warning("schedule %s failed to start: %s", schedule.get("id"), exc)
+    return fired

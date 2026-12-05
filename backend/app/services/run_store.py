@@ -27,6 +27,20 @@ RUN_STEPS = "agent_run_steps"
 
 RUN_STATUSES = ("pending", "running", "completed", "failed", "cancelled", "paused", "awaiting_approval")
 
+# How a run was started. Shown in the UI next to every run so a user can
+# tell a manual run from a scheduled one or an external API call.
+# "manual" is the default: the browser UI and curl without a value.
+# "schedule" is set by the scheduler, "api" by an external caller that
+# says so in the request body, "webhook" by a webhook trigger.
+TRIGGER_SOURCES = ("manual", "api", "schedule", "webhook")
+
+
+def normalize_trigger_source(value: str | None) -> str:
+    """Validate a trigger source, defaulting to manual."""
+    if value in TRIGGER_SOURCES:
+        return value
+    return "manual"
+
 # Result summaries are capped so one huge tool result cannot bloat the trace.
 STEP_OUTPUT_MAX_CHARS = 2000
 
@@ -64,6 +78,7 @@ async def create_run(
     tool_versions: list[dict] | None = None,
     parent_run_id: str | None = None,
     team_id: str | None = None,
+    trigger_source: str | None = None,
 ) -> dict:
     """Create a run row in pending status. The caller flips it to running."""
     import uuid
@@ -79,6 +94,7 @@ async def create_run(
         "execution_id": str(execution_id) if execution_id else None,
         "status": "pending",
         "mode": mode,
+        "trigger_source": normalize_trigger_source(trigger_source),
         "webhook_url": webhook_url,
         "input": input_text,
         "output": None,
@@ -281,6 +297,7 @@ async def list_runs(
     team_id: str | None = None,
     parent_run_id: str | None = None,
     parent_only: bool = False,
+    trigger_source: str | None = None,
 ) -> tuple[list[dict], int]:
     """List runs with optional filters, newest first."""
     if agent_id:
@@ -295,6 +312,8 @@ async def list_runs(
         rows = [r for r in rows if str(r.get("parent_run_id") or "") == str(parent_run_id)]
     if parent_only:
         rows = [r for r in rows if not r.get("parent_run_id")]
+    if trigger_source:
+        rows = [r for r in rows if (r.get("trigger_source") or "manual") == trigger_source]
     if session_id:
         rows = [r for r in rows if str(r.get("session_id") or "") == str(session_id)]
     if status:
@@ -331,6 +350,7 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
         "child_cost_usd": run.get("child_cost_usd") or 0.0,
         "status": run.get("status"),
         "mode": run.get("mode"),
+        "trigger_source": run.get("trigger_source") or "manual",
         "input": run.get("input"),
         "output": run.get("output"),
         "error_message": run.get("error_message"),
