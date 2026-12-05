@@ -981,7 +981,13 @@ async def _execute_workflow_node(
     config = node.get("config") or {}
 
     if ntype in ("agent", "agent_call"):
-        agent = await _resolve_agent(db, ws_id, name=nname, agent_id=config.get("agent_id"))
+        snap = ((execution.get("run_definition") or {}).get("agents") or {}).get(node.get("id"))
+        if snap:
+            # Frozen at run start: the agent as it was when the run began,
+            # even if it was renamed or edited since.
+            agent = dict(snap)
+        else:
+            agent = await _resolve_agent(db, ws_id, name=nname, agent_id=config.get("agent_id"))
         if agent is None:
             raise ValueError(f"Agent '{nname}' not found in workspace")
         return await _run_workflow_agent(
@@ -1124,22 +1130,36 @@ async def _run_workflow_prompt(
     try:
         prompt_id = config.get("prompt_id")
         if prompt_id:
-            prompt = await prompt_service.get_prompt_by_id(db, str(prompt_id))
-            if prompt is None:
-                raise ValueError(f"Prompt '{prompt_id}' not found")
-            version = config.get("version")
-            variables = {
-                key: value
-                for key, value in _flatten_template_vars(context, execution.get("input_data")).items()
-            }
-            text = await prompt_service.render_prompt(db, prompt, variables, version=version)
-            used_version = version or prompt.get("current_version") or 0
-            output = {
-                "text": text,
-                "prompt_id": str(prompt["id"]),
-                "prompt_name": prompt.get("name"),
-                "version": used_version,
-            }
+            snap = ((execution.get("run_definition") or {}).get("prompts") or {}).get(node.get("id"))
+            if snap and snap.get("content") is not None and not config.get("version"):
+                # Frozen at run start: the current version then, not now.
+                text = _render_template(
+                    snap["content"], context, execution.get("input_data")
+                )
+                used_version = snap.get("version") or 0
+                output = {
+                    "text": text,
+                    "prompt_id": str(snap.get("prompt_id") or prompt_id),
+                    "prompt_name": snap.get("name"),
+                    "version": used_version,
+                }
+            else:
+                prompt = await prompt_service.get_prompt_by_id(db, str(prompt_id))
+                if prompt is None:
+                    raise ValueError(f"Prompt '{prompt_id}' not found")
+                version = config.get("version")
+                variables = {
+                    key: value
+                    for key, value in _flatten_template_vars(context, execution.get("input_data")).items()
+                }
+                text = await prompt_service.render_prompt(db, prompt, variables, version=version)
+                used_version = version or prompt.get("current_version") or 0
+                output = {
+                    "text": text,
+                    "prompt_id": str(prompt["id"]),
+                    "prompt_name": prompt.get("name"),
+                    "version": used_version,
+                }
         elif config.get("prompt"):
             text = _render_template(str(config["prompt"]), context, execution.get("input_data"))
             output = {"text": text, "prompt_id": None, "version": None}
@@ -1735,11 +1755,24 @@ async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
         return
 
     workflow = await workflow_service.get_workflow_by_id(db, execution["workflow_id"])
+    run_definition = execution.get("run_definition") or {}
     if workflow is None:
-        await workflow_service.fail_execution(db, execution, "Workflow not found")
-        return
+        if not run_definition.get("dag_definition"):
+            await workflow_service.fail_execution(db, execution, "Workflow not found")
+            return
+        # The workflow row is gone (deleted mid-run). The snapshot still
+        # has everything the run needs, so the run finishes from it.
+        workflow = {
+            "id": execution["workflow_id"],
+            "workspace_id": run_definition.get("workspace_id"),
+            "name": run_definition.get("workflow_name"),
+        }
 
-    dag = workflow.get("dag_definition") or {}
+    # Run from the snapshot taken at run start. A mid-run edit to the
+    # workflow, an agent, or a prompt changes the next run, never this
+    # one. Rows created before snapshots existed fall back to the live
+    # workflow. Resume after approval reads the same snapshot.
+    dag = run_definition.get("dag_definition") or workflow.get("dag_definition") or {}
     nodes = dag.get("nodes") or []
     edges = dag.get("edges") or []
     node_count = len(nodes)
