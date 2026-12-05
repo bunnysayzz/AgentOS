@@ -15,7 +15,7 @@ import pytest
 
 from app.services import api_key_service, agent_service, workflow_service
 from app.services.provider_metadata import get_fallback_chain, is_rate_limit_error
-from app.services.mcp_service import calculate_cost
+from app.services.mcp_service import calculate_cost, calculate_cost_detailed
 from app.services.prompt_service import _extract_variables
 from app.services.secret_service import encrypt_value, decrypt_value
 from app.services.provider_service import _encrypt_key, _decrypt_key
@@ -194,9 +194,28 @@ class TestCostCalculation:
     def test_zero_tokens_is_free(self):
         assert calculate_cost("gpt-4o", 0, 0) == pytest.approx(0.0)
 
-    def test_unknown_model_uses_default_pricing(self):
-        # Default fallback: input 0.01/1k, output 0.03/1k
-        assert calculate_cost("mystery-model", 1000, 1000) == pytest.approx(0.04, abs=1e-9)
+    def test_unknown_model_cost_is_zero_and_flagged(self):
+        # A model with no price is recorded at 0.0 and flagged unknown,
+        # never invented at the old $0.01/$0.03 fallback: the old code
+        # billed DeepSeek chat about 70x its real price this way.
+        assert calculate_cost("mystery-model", 1000, 1000) == pytest.approx(0.0)
+        detailed = calculate_cost_detailed("mystery-model", 1000, 1000)
+        assert detailed["pricing_known"] is False
+        assert detailed["cost_source"] == "unknown"
+
+    def test_deepseek_chat_priced_from_table(self):
+        # DeepSeek chat: $0.00014/$0.00028 per 1k tokens.
+        assert calculate_cost("deepseek-chat", 1000, 1000) == pytest.approx(0.00042, abs=1e-9)
+        assert calculate_cost("deepseek/deepseek-chat", 1000, 1000) == pytest.approx(0.00042, abs=1e-9)
+
+    def test_provider_reported_cost_wins(self):
+        from app.services.model_pricing import price_call
+
+        priced = price_call(
+            "deepseek-chat", 1000, 1000, usage={"prompt_tokens": 1000, "completion_tokens": 1000, "cost": 0.001}
+        )
+        assert priced["cost_usd"] == pytest.approx(0.001)
+        assert priced["cost_source"] == "provider"
 
 
 # ─── Provider Fallback Chain ─────────────────────────

@@ -116,10 +116,11 @@ async def list_events(
     if event_type is None and severity is None and execution_id is None:
         if workspace_id is None:
             rows = db.query_top(EVENTS, None, None, limit + offset + 1)
+            total = db.count(EVENTS)
         else:
             rows = db.query_top(EVENTS, "workspace_id", str(workspace_id), limit + offset + 1)
-        has_more = len(rows) > limit + offset
-        return rows[offset : offset + limit], (offset + limit) + (1 if has_more else 0)
+            total = db.count(EVENTS, "workspace_id", str(workspace_id))
+        return rows[offset : offset + limit], total
 
     rows = db.query(EVENTS) if workspace_id is None else db.query(EVENTS, "workspace_id", str(workspace_id))
 
@@ -177,10 +178,11 @@ async def list_audit_logs(
     if user_id is None and action is None and resource_type is None:
         if workspace_id is None:
             rows = db.query_top(AUDIT, None, None, limit + offset + 1)
+            total = db.count(AUDIT)
         else:
             rows = db.query_top(AUDIT, "workspace_id", str(workspace_id), limit + offset + 1)
-        has_more = len(rows) > limit + offset
-        return rows[offset : offset + limit], (offset + limit) + (1 if has_more else 0)
+            total = db.count(AUDIT, "workspace_id", str(workspace_id))
+        return rows[offset : offset + limit], total
 
     rows = db.query(AUDIT) if workspace_id is None else db.query(AUDIT, "workspace_id", str(workspace_id))
 
@@ -220,14 +222,14 @@ async def get_workspace_stats(db: FirestoreDB, workspace_id: str, days: int = 7)
 
     event_counts: dict[str, int] = {}
     error_count = 0
-    total_cost = 0.0
+    event_cost = 0.0
     durations = []
     for r in rows:
         etype = r.get("event_type") or "unknown"
         event_counts[etype] = event_counts.get(etype, 0) + 1
         if r.get("severity") in ("error", "critical"):
             error_count += 1
-        total_cost += r.get("cost_usd") or 0
+        event_cost += r.get("cost_usd") or 0
         if r.get("duration_ms") is not None:
             durations.append(r["duration_ms"])
 
@@ -237,16 +239,25 @@ async def get_workspace_stats(db: FirestoreDB, workspace_id: str, days: int = 7)
         act = r.get("action") or "unknown"
         audit_counts[act] = audit_counts.get(act, 0) + 1
 
+    # One ledger for cost: the llm_calls ledger. Telemetry events only
+    # exist for agent and workflow executions, so summing event cost
+    # undercounted direct chat, streaming and eval judge calls, and the
+    # Telemetry page disagreed with the Budget page and the dashboard
+    # for the same workspace and window. total_cost_usd is now the
+    # ledger sum; the event-only sum is kept separately so a reader can
+    # still see what the events themselves carried.
+    llm_cost = round(float(sum(r.get("cost_usd") or 0 for r in llm_rows)), 6)
     return {
         "period_days": days,
         "total_events": sum(event_counts.values()),
         "errors": error_count,
-        "total_cost_usd": round(total_cost, 6),
+        "total_cost_usd": llm_cost,
+        "telemetry_event_cost_usd": round(event_cost, 6),
         "avg_duration_ms": round(sum(durations) / len(durations), 2) if durations else 0.0,
         "events_by_type": event_counts,
         "audit_by_action": audit_counts,
         "llm_calls": len(llm_rows),
         "total_tokens": sum(r.get("total_tokens") or 0 for r in llm_rows),
-        "llm_cost_usd": round(float(sum(r.get("cost_usd") or 0 for r in llm_rows)), 6),
+        "llm_cost_usd": llm_cost,
         "agent_runs": run_total,
     }
