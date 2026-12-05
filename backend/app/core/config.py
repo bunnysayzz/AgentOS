@@ -570,9 +570,12 @@ class Settings(BaseSettings):
 
 
 # First-run secret generation: replace the shipped placeholder SECRET_KEY /
-# ENCRYPTION_KEY with strong random values persisted to backend/.env (never
-# overwriting a real value). Skipped under pytest so the test suite never
-# writes to the checkout; the helper stays directly callable/testable.
+# ENCRYPTION_KEY with strong random values persisted to backend/.env on a
+# durable filesystem (never overwriting a real value). On an ephemeral host
+# it raises a clear error instead of generating throwaway values, so a
+# restart can never silently make stored provider keys undecryptable.
+# Skipped under pytest so the test suite never writes to the checkout; the
+# helper stays directly callable/testable.
 if "pytest" not in sys.modules:
     ensure_generated_secrets()
 
