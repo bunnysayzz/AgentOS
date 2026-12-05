@@ -6,6 +6,7 @@ import AuthLayout, { AuthLoading } from '@/components/AuthLayout'
 import axios from 'axios'
 import { useAuthStore } from '@/stores/authStore'
 import { fetchSetupStatus } from '@/services/demo'
+import { passwordMinLength, instanceEyebrow, instanceName } from '@/utils/setupFlags'
 import { loginWithGoogle, signupWithFirebaseEmail, checkGoogleRedirect, firebaseUserToStoreUser, type FirebaseUser } from '@/services/firebase'
 
 const API_BASE = import.meta.env.VITE_API_URL
@@ -54,6 +55,10 @@ export default function Register() {
   const localAuth = setupStatus?.local_auth_available === true
   const firebaseOn = setupStatus ? setupStatus.firebase_configured : true
   const useLocalAuth = localAuth && !firebaseOn
+
+  // Minimum password length from Admin Settings (default 8, never below
+  // Firebase's 6-char floor). Shown on the field and enforced below.
+  const minPasswordLength = passwordMinLength(setupStatus)
 
   /**
    * Exchange a Firebase ID token for the profile. The backend auto-creates
@@ -204,7 +209,7 @@ export default function Register() {
       if (code.includes('email-already-in-use')) {
         setError('An account with this email already exists. Try signing in instead.')
       } else if (code.includes('weak-password')) {
-        setError('Password is too weak. Use at least 6 characters.')
+        setError(`Password is too weak. Use at least ${minPasswordLength} characters.`)
       } else {
         setError(apiErrorMessage(err, 'Registration failed. Please try again.'))
       }
@@ -218,7 +223,7 @@ export default function Register() {
   }
 
   return (
-    <AuthLayout eyebrow="AgentOS Studio | agent orchestration" title={'Create Account'} subtitle={'Join AgentOS Studio'}>
+    <AuthLayout eyebrow={instanceEyebrow(setupStatus)} title={'Create Account'} subtitle={`Join ${instanceName(setupStatus)}`}>
           {registrationClosed && (
             <div className="px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-sm">
               Registration is closed on this instance. Ask the operator for an invite, or{' '}
@@ -279,7 +284,8 @@ export default function Register() {
                 <LockIcon className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-surface-500" />
                 <input type={showPassword ? 'text' : 'password'} placeholder="••••••••" value={form.password}
                   onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  className="input-field pl-10 pr-10" required minLength={6} />
+                  className="input-field pl-10 pr-10" required minLength={minPasswordLength} />
+                <p className="text-xs text-surface-500 mt-1.5">At least {minPasswordLength} characters{minPasswordLength > 6 ? ' (set by your admin)' : ''}. Firebase needs at least 6.</p>
                 <button type="button" onClick={() => setShowPassword(!showPassword)}
                   className="absolute right-3.5 top-1/2 -translate-y-1/2 text-surface-500 hover:text-surface-300">
                   {showPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
