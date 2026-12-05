@@ -94,6 +94,7 @@ const Setup = lazy(() => import('@/pages/Setup'))
 const AdminSettings = lazy(() => import('@/pages/AdminSettings'))
 const InviteAccept = lazy(() => import('@/pages/InviteAccept'))
 const Invites = lazy(() => import('@/pages/Invites'))
+const Teams = lazy(() => import('@/pages/Teams'))
 
 // Preload all route chunks eagerly so navigation is instant
 // (lazy() deduplicates, so calling import() multiple times is safe)
@@ -124,6 +125,7 @@ const PRELOAD = [
   import('@/pages/Gallery'),
   import('@/pages/InviteAccept'),
   import('@/pages/Invites'),
+  import('@/pages/Teams'),
 ]
 Promise.all(PRELOAD).catch(() => {})
 
@@ -229,6 +231,8 @@ function App() {
             <Route path="/workspaces/:workspaceId/graphs" element={<ExecutionGraphs />} />
             <Route path="/agents" element={<Agents />} />
             <Route path="/agents/:id" element={<AgentDetail />} />
+            <Route path="/teams" element={<Teams />} />
+            <Route path="/workspaces/:workspaceId/teams" element={<Teams />} />
             <Route path="/workspaces/:workspaceId/agents/:id" element={<AgentDetail />} />
             <Route path="/workflows" element={<Workflows />} />
             <Route path="/workflows/:id" element={<WorkflowDetail />} />
