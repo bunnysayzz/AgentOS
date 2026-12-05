@@ -547,7 +547,32 @@ async def setup_gate(request: Request, call_next):
 # configured MCP_ACCESS_TOKEN shared secret.
 
 
-_MCP_HTML_PAGE = """<!DOCTYPE html>
+def _request_origin(scope, headers) -> str:
+    """Public origin of this deployment, derived from the request, never hardcoded.
+
+    Behind a proxy (Heroku, Render) the app sees plain http, so the scheme
+    comes from X-Forwarded-Proto when the proxy sets it, the same way
+    demo.py reads X-Forwarded-For. Only used to render a URL in the
+    landing page, never for auth.
+    """
+    host = headers.get("host", "")
+    if not host:
+        return ""
+    scheme = (
+        headers.get("x-forwarded-proto", scope.get("scheme", "http") or "http")
+        .split(",")[0]
+        .strip()
+        or "http"
+    )
+    return f"{scheme}://{host}"
+
+
+def _mcp_html_page(origin: str) -> str:
+    """Landing page for a browser GET on /mcp, with the config snippet
+    pointing at this deployment's own URL. A hardcoded URL here would
+    send every self-hoster's users to the wrong server."""
+    mcp_url = f"{origin}/mcp" if origin else "/mcp"
+    return """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>AgentOS MCP Server</title>
 <style>body{font-family:system-ui,sans-serif;max-width:640px;margin:64px auto;padding:0 24px;color:#111}h1{font-size:28px}code{background:#f5f5f7;padding:2px 6px;border-radius:6px}pre{background:#f5f5f7;padding:16px;border-radius:12px;overflow:auto}a{color:#111}</style>
@@ -559,7 +584,7 @@ _MCP_HTML_PAGE = """<!DOCTYPE html>
 <pre>{
   "mcpServers": {
     "agentos": {
-      "url": "https://agentos-3e03748b3b01.herokuapp.com/mcp",
+      "url": "__MCP_URL__",
       "transport": "http",
       "headers": {
         "Authorization": "Bearer YOUR_API_KEY"
@@ -570,7 +595,7 @@ _MCP_HTML_PAGE = """<!DOCTYPE html>
 <h2>Auth</h2>
 <p>Use an AgentOS API key (<code>agos_...</code>). Sign in to AgentOS, go to Settings &gt; API Keys, and create one. Operators can also set the <code>MCP_ACCESS_TOKEN</code> shared secret in the server env instead.</p>
 <p>Full docs: <a href="https://github.com/bunnysayzz/AgentOS/blob/main/docs/MCP.md">docs/MCP.md</a></p>
-</body></html>"""
+</body></html>""".replace("__MCP_URL__", mcp_url)
 
 _MCP_401_DETAIL = (
     "Unauthorized - provide a valid API key as a Bearer token "
@@ -605,7 +630,10 @@ def _mcp_auth_middleware(mcp_app):
 
         if method == "GET":
             if "text/html" in accept:
-                response = HTMLResponse(_MCP_HTML_PAGE, status_code=200)
+                response = HTMLResponse(
+                    _mcp_html_page(_request_origin(scope, headers)),
+                    status_code=200,
+                )
             else:
                 response = JSONResponse(
                     {

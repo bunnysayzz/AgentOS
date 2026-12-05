@@ -30,7 +30,7 @@ const QUICK_ACTIONS = [
 ]
 
 const DOMAIN_LINKS = [
-  { label: 'MCP Gateway', icon: CpuIcon, path: '/mcp', desc: 'LLM model routing & chat', color: 'text-sky-400' },
+  { label: 'MCP', icon: CpuIcon, path: '/mcp?tab=server', desc: 'MCP server, model routing & chat', color: 'text-sky-400' },
   { label: 'Prompt Registry', icon: FileTextIcon, path: '/prompts', desc: 'Versioned prompt templates', color: 'text-amber-400' },
   { label: 'Secrets Manager', icon: KeyIcon, path: '/secrets', desc: 'Encrypted credential storage', color: 'text-rose-400' },
   { label: 'Artifact Store', icon: ArchiveIcon, path: '/artifacts', desc: 'Versioned asset tracking', color: 'text-primary-400' },

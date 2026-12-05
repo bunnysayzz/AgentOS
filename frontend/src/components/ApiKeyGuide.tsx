@@ -330,7 +330,7 @@ asyncio.run(main())`,
             <p className="text-xs text-surface-500">
               No custom MCP servers configured yet.{' '}
               <Link to="/mcp" className="text-primary-400 hover:text-primary-300">
-                Add one on the MCP Gateway page.
+                Add one on the MCP page.
               </Link>
             </p>
           ) : (
