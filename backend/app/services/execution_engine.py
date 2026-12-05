@@ -512,7 +512,7 @@ async def _run_tool_once(
         # through to the HTTP path and fail with "no resolvable source
         # URL" because source is the literal string "builtin".
         if builtin_tools.is_builtin_tool(tool):
-            output = await builtin_tools.execute_builtin(tool, params)
+            output = await builtin_tools.execute_builtin(tool, params, db)
             if output.get("ok"):
                 tool_exec = await tool_service.complete_tool_execution(db, tool_exec, output_data=output)
             else:
