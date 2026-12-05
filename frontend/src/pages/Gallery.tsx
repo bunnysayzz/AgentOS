@@ -188,14 +188,14 @@ export default function Gallery() {
                   >
                     <div className="flex items-start justify-between mb-3">
                       <div className="w-10 h-10 rounded-xl bg-surface-800/80 border border-surface-700/40 flex items-center justify-center">
-                        <BotIcon size={18} className="text-violet-400" />
+                        <BotIcon size={18} className="text-primary-400" />
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="text-[10px] bg-violet-500/10 text-violet-400 border border-violet-500/20 px-2 py-0.5 rounded-full">
+                        <span className="text-[10px] bg-primary-500/10 text-primary-400 border border-primary-500/20 px-2 py-0.5 rounded-full">
                           Featured
                         </span>
                         {agent.clone_count != null && agent.clone_count > 0 && (
-                          <span className="text-[10px] bg-violet-500/10 text-violet-400 border border-violet-500/20 px-2 py-0.5 rounded-full">
+                          <span className="text-[10px] bg-primary-500/10 text-primary-400 border border-primary-500/20 px-2 py-0.5 rounded-full">
                             {agent.clone_count} clones
                           </span>
                         )}

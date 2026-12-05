@@ -14,6 +14,7 @@ from app.api.workflows import router as workflows_router
 from app.api.memory import router as memory_router
 from app.api.secrets import router as secrets_router
 from app.api.artifacts import router as artifacts_router
+from app.api.execution_graphs import recent_router as execution_graphs_recent_router
 from app.api.execution_graphs import router as execution_graphs_router
 from app.api.telemetry import router as telemetry_router
 from app.api.provider_configs import router as provider_configs_router
@@ -49,6 +50,7 @@ router.include_router(memory_router)
 router.include_router(secrets_router)
 router.include_router(artifacts_router)
 router.include_router(execution_graphs_router)
+router.include_router(execution_graphs_recent_router)
 router.include_router(telemetry_router)
 router.include_router(webhooks_router)
 router.include_router(dashboard_router)

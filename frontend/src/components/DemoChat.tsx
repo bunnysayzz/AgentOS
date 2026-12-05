@@ -24,6 +24,7 @@ export default function DemoChat({
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [keyMissing, setKeyMissing] = useState(false)
+  const [remaining, setRemaining] = useState<{ minute?: number; hour?: number } | null>(null)
 
   const send = async () => {
     const text = input.trim()
@@ -37,11 +38,21 @@ export default function DemoChat({
       const data = await demoChat(agent.id, next.slice(-10))
       const reply = data.choices?.[0]?.message?.content || '(no reply)'
       setMessages([...next, { role: 'assistant' as const, content: reply }])
+      if (data.remainingMinute != null || data.remainingHour != null) {
+        setRemaining({ minute: data.remainingMinute, hour: data.remainingHour })
+      }
     } catch (err: unknown) {
       const status = apiErrorStatus(err)
       const detail = apiErrorDetail(err) || 'Demo chat failed. Try again.'
       if (status === 503) setKeyMissing(true)
-      setError(detail)
+      if (status === 429) {
+        // Friendly cap message, not the raw server error.
+        setError(
+          'Demo limit reached: 5 messages a minute, 20 an hour on the shared demo. Wait a bit and try again.',
+        )
+      } else {
+        setError(detail)
+      }
       setMessages(next)
     } finally {
       setSending(false)
@@ -56,13 +67,13 @@ export default function DemoChat({
       >
         <div className="flex items-start justify-between gap-3 mb-1">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-primary-500/20 to-primary-600/20 border border-primary-500/10 flex items-center justify-center flex-shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-primary-500/15 border border-primary-500/10 flex items-center justify-center flex-shrink-0">
               <BotIcon size={18} className="text-primary-400" />
             </div>
             <div className="min-w-0">
               <h2 className="font-semibold truncate">{agent.name}</h2>
               <p className="text-xs text-surface-500 truncate">
-                Demo chat · {agent.model_provider}/{agent.model_name} · capped, no tools
+                Demo chat · {agent.model_provider}/{agent.model_name} · 5/min, 20/hr, no tools
               </p>
             </div>
           </div>
@@ -128,8 +139,9 @@ export default function DemoChat({
             <SendIcon size={16} />
           </button>
         </div>
-        <p className="text-[11px] text-surface-500 mt-2 text-center">
-          Guest demo - read-only, 5 messages a minute. Nothing you type is saved.
+        <p className="text-xs text-surface-500 mt-2 text-center">
+          Guest demo · 5 messages/min, 20/hour on the shared demo. Nothing you type is saved.
+          {remaining?.minute != null && ` ${remaining.minute} left this minute.`}
         </p>
       </div>
     </div>
