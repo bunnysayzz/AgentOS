@@ -89,6 +89,11 @@
      kept bright so it reads on dark backgrounds. */
   :root.dark,
   :root {
+    /* Sidebar width fallback: one variable, read by the sidebar and
+       the main margin alike. Layout sets it per collapsed state; this
+       is the default for anything rendered outside the layout root. */
+    --sidebar-width: 15rem;
+
     --surface-50: 210 22% 96%;
     --surface-100: 212 18% 91%;
     --surface-200: 213 14% 84%;
@@ -145,7 +150,11 @@
     font-family: 'Geist', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    overflow-x: hidden;
+    /* No overflow-x: hidden here on purpose: it silently clipped pages
+       that overflowed (the 360px header overflow went unnoticed behind
+       it). Every surface now contains its own overflow (tables and code
+       blocks get their own overflow-x-auto), so a page that overflows
+       shows a scrollbar instead of hiding content. */
   }
 
   ::selection {
