@@ -64,6 +64,27 @@ def mcp_client(monkeypatch):
 
 def test_mcp_initialize_lists_tools_and_calls_one(mcp_client):
     with mcp_client as client:
+        # A browser GET gets the 200 landing page, not a bare 401.
+        resp = client.get("/mcp", headers={"Accept": "text/html"})
+        assert resp.status_code == 200
+        assert "AgentOS MCP Server" in resp.text
+        assert "Settings" in resp.text and "API Keys" in resp.text
+
+        # A machine GET gets a 405 JSON-RPC error per the MCP spec.
+        resp = client.get("/mcp", headers={"Accept": "application/json"})
+        assert resp.status_code == 405
+        assert resp.headers["allow"] == "POST, OPTIONS"
+        assert resp.json()["error"]["code"] == -32600
+
+        # POST without auth still 401s, with an actionable message.
+        resp = client.post("/mcp", json=INIT, headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        })
+        assert resp.status_code == 401
+        assert "Settings > API Keys" in resp.json()["detail"]
+        assert resp.headers.get("www-authenticate") == "Bearer"
+
         # No token -> 401, never reaches the MCP app.
         resp = client.post("/mcp", json=INIT, headers={
             "Content-Type": "application/json",
