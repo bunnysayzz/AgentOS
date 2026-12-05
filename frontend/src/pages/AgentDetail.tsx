@@ -15,6 +15,8 @@ import DemoChat from '@/components/DemoChat'
 import { type DemoAgent } from '@/services/demo'
 import ChatInterface from '@/components/ChatInterface'
 import TabBar, { type TabItem } from '@/components/TabBar'
+import RunSchedules from '@/components/RunSchedules'
+import RunList, { type PublicRun } from '@/components/RunList'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
 
@@ -83,6 +85,14 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
       return rows.some((e) => ['pending', 'running', 'paused'].includes(e.status)) ? 5000 : false
     },
   })
+
+  // ── Runs from the external runs API (manual, schedule, API) ──
+  const { data: agentRunsData } = useQuery({
+    queryKey: ['agent-runs', wsId, agentId],
+    queryFn: () => api.get(`/workspaces/${wsId}/agents/${agentId}/runs`).then((r) => r.data),
+    enabled: !!agentId && !!wsId && agentDetailTab === 'executions',
+  })
+  const agentRuns: PublicRun[] = Array.isArray(agentRunsData?.runs) ? agentRunsData.runs : []
 
   // ── Available tools for binding ──
   const { data: availableTools } = useQuery({
@@ -252,6 +262,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
 
       {/* ── Executions Tab ── */}
       {agentDetailTab === 'executions' && (
+        <div className="space-y-4">
         <div className="glass-panel p-5">
           <div className="flex items-center justify-between mb-3">
             <h3 className="font-medium">Execution History</h3>
@@ -332,6 +343,24 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
               ))}
             </div>
           )}
+        </div>
+
+        <div className="glass-panel p-5">
+          <h3 className="font-medium mb-3">Runs</h3>
+          <RunList
+            runs={agentRuns}
+            onExpand={async (runId) =>
+              api
+                .get(`/workspaces/${wsId}/agents/${agentId}/runs/${runId}`)
+                .then((r) => r.data as PublicRun)
+                .catch(() => null)
+            }
+          />
+        </div>
+
+        <div className="glass-panel p-5">
+          <RunSchedules wsId={wsId} targetType="agent" targetId={agentId || ''} targetName={agent?.name} />
+        </div>
         </div>
       )}
 

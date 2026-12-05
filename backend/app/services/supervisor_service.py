@@ -112,16 +112,32 @@ def _supervisor_instructions(team: dict, members: list[dict]) -> str:
 
 
 async def _load_team_agents(db: FirestoreDB, team: dict) -> tuple[dict, dict[str, dict]]:
-    """Load the supervisor and member agents fresh. Fail fast on a missing one."""
+    """Load the supervisor and member agents fresh. Fail fast on a missing one.
+
+    The member name and delegate tool name are re-derived from the live
+    agent at every run, not read from the stored team row: if an agent
+    is renamed, the supervisor instructions and the tool names follow
+    the new name with no team edit and no code change. The stored row
+    keeps its names as a fallback for display only.
+    """
+    from app.services.agent_team_service import delegate_tool_name
+
     supervisor = await agent_service.get_agent_by_id(db, str(team["supervisor_agent_id"]))
     if supervisor is None or supervisor.get("deleted_at"):
         raise TeamRunError("supervisor agent not found or deleted")
+    taken: set[str] = set()
     members: dict[str, dict] = {}
     for member in team.get("members") or []:
         agent = await agent_service.get_agent_by_id(db, str(member["agent_id"]))
         if agent is None or agent.get("deleted_at"):
             raise TeamRunError(f"member agent '{member.get('agent_name') or member.get('agent_id')}' not found or deleted")
-        members[member["tool_name"]] = {**member, "agent": agent}
+        fresh = {
+            **member,
+            "agent_name": agent.get("name") or member.get("agent_name"),
+            "tool_name": delegate_tool_name(agent.get("name") or "member", taken),
+            "agent": agent,
+        }
+        members[fresh["tool_name"]] = fresh
     if not members:
         raise TeamRunError("team has no members")
     return supervisor, members
@@ -166,12 +182,18 @@ async def run_team(
     user_id: str | None = None,
     budget_overrides: dict | None = None,
     max_handoffs: int | None = None,
+    existing_run: dict | None = None,
+    trigger_source: str | None = None,
 ) -> dict:
     """Run a team to completion and return the team envelope.
 
     Returns {team_run_id, run_id, team_id, status, output, error,
     handoffs, max_handoffs, child_runs, usage, total_usage}. The parent
     run row + steps and every child run row are already persisted.
+
+    ``existing_run`` lets a caller (background mode, the scheduler)
+    create the parent run row first so the run_id is known before the
+    loop starts; the loop then reuses that row instead of creating one.
     """
     started_mono = time.monotonic()
     supervisor, members = await _load_team_agents(db, team)
@@ -180,10 +202,17 @@ async def run_team(
     handoff_cap = max(1, min(handoff_cap, 25))
     max_retries = int(team.get("max_retries_per_member", 1) or 0)
 
-    run = await run_store.create_run(
-        db, supervisor, input_text,
-        session_id=session_id, user_id=user_id, team_id=str(team["id"]),
-    )
+    if existing_run is not None:
+        run = existing_run
+        run["trigger_source"] = run_store.normalize_trigger_source(
+            trigger_source or run.get("trigger_source")
+        )
+    else:
+        run = await run_store.create_run(
+            db, supervisor, input_text,
+            session_id=session_id, user_id=user_id, team_id=str(team["id"]),
+            trigger_source=trigger_source,
+        )
     run["status"] = "running"
     run["started_at"] = now_iso()
     run_store.save_run(db, run)
@@ -327,6 +356,7 @@ async def run_team(
                         db, member["agent"], worker_input,
                         session_id=str(run["session_id"]),
                         user_id=user_id, store_memory=False,
+                        trigger_source=trigger_source,
                     )
                     child_id = result.get("run_id")
                     child_row = await run_store.get_run(db, str(child_id)) if child_id else None

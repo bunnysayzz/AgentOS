@@ -680,6 +680,7 @@ async def run_agent_stream(
     api_key_override: str | None = None,
     store_memory: bool = True,
     history: list[ChatMessage] | None = None,
+    trigger_source: str | None = None,
 ):
     """Run the ReAct loop, yielding SSE-shaped events as it goes.
 
@@ -706,6 +707,7 @@ async def run_agent_stream(
                 db, agent, input_text,
                 session_id=session_id, user_id=user_id,
                 execution_id=execution_id,
+                trigger_source=trigger_source,
             )
             tools_preview = await load_agent_tools(db, agent)
             missing = [
@@ -1224,6 +1226,7 @@ async def run_agent(
     api_key_override: str | None = None,
     store_memory: bool = True,
     history: list[ChatMessage] | None = None,
+    trigger_source: str | None = None,
 ) -> dict:
     """Run an agent to completion and return the run envelope.
 
@@ -1237,6 +1240,7 @@ async def run_agent(
         existing_run=existing_run, budget_overrides=budget_overrides,
         max_tokens_per_call=max_tokens_per_call, api_key_override=api_key_override,
         store_memory=store_memory, history=history,
+        trigger_source=trigger_source,
     ):
         events.append(event)
     final = events[-1] if events else {}

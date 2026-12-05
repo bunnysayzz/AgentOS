@@ -7,6 +7,8 @@ import RequireWorkspace from '@/components/RequireWorkspace'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
+import RunSchedules from '@/components/RunSchedules'
+import RunList, { type PublicRun } from '@/components/RunList'
 import { SkeletonCard } from '@/components/Skeleton'
 import { toast } from '@/components/Toast'
 import { apiErrorMessage } from '@/types/api'
@@ -128,12 +130,22 @@ function TeamsContent({ wsId }: { wsId: string }) {
       api.post<TeamRunResult>(`/workspaces/${wsId}/teams/${selectedId}/runs`, { input }).then((r) => r.data),
     onSuccess: (data) => {
       setRunResult(data)
+      qc.invalidateQueries({ queryKey: ['team-runs', wsId, selectedId] })
       if (data.status !== 'completed') {
         toast.error('Team run failed', data.error || 'The supervisor run failed.')
       }
     },
     onError: (err: unknown) => toast.error('Could not run team', apiErrorMessage(err)),
   })
+
+  // Runs for the selected team, newest first, with trigger source.
+  const { data: teamRunsData } = useQuery({
+    queryKey: ['team-runs', wsId, selectedId],
+    queryFn: () =>
+      api.get(`/workspaces/${wsId}/teams/${selectedId}/runs`).then((r) => r.data),
+    enabled: !!wsId && !!selectedId,
+  })
+  const teamRuns: PublicRun[] = Array.isArray(teamRunsData?.runs) ? teamRunsData.runs : []
 
   const toggleMember = (id: string) => {
     setForm((f) => ({
@@ -200,6 +212,7 @@ function TeamsContent({ wsId }: { wsId: string }) {
           </div>
 
           {selected && (
+            <div className="space-y-4">
             <div className="card space-y-4">
               <h2 className="font-medium">Run {selected.name}</h2>
               <textarea
@@ -250,6 +263,29 @@ function TeamsContent({ wsId }: { wsId: string }) {
                   </div>
                 </div>
               )}
+            </div>
+
+            <div className="card space-y-3">
+              <h3 className="font-medium">Runs</h3>
+              <RunList
+                runs={teamRuns}
+                onExpand={async (runId) =>
+                  api
+                    .get(`/workspaces/${wsId}/teams/${selected.id}/runs/${runId}`)
+                    .then((r) => r.data as PublicRun)
+                    .catch(() => null)
+                }
+              />
+            </div>
+
+            <div className="card space-y-3">
+              <RunSchedules
+                wsId={wsId}
+                targetType="team"
+                targetId={selected.id}
+                targetName={selected.name}
+              />
+            </div>
             </div>
           )}
         </div>
