@@ -18,7 +18,16 @@ Agents SDK ``Runner``:
   with backoff, never retrying 4xx auth errors
 - stop with an error after 3 identical tool calls, never loop silently
 - check the run budget (max steps, max tokens, max cost, max wall time)
-  before every LLM call
+  before every LLM call, and reserve the estimated max cost of the next
+  call against the run budget and the workspace hard limit first
+  (``guardrails.check_reservation``)
+- run the input rail (prompt-injection + PII) before the first model
+  call: a hit ends the run with zero model spend
+- pause before a destructive tool executes, checkpoint the state, and
+  resume only with an explicit approve/reject/edit decision
+- scan tool results for injected instructions before they re-enter
+  the reasoning loop, and validate the final answer against the
+  agent's output schema with a retry budget
 - checkpoint state to the run store after every step so a restart or a
   pause can resume instead of failing
 - persist the run + trace + usage before returning
@@ -40,12 +49,14 @@ from app.models.mcp import LLMProvider
 from app.schemas.mcp import ChatCompletionRequest, ChatMessage
 from app.services import (
     custom_mcp_service,
+    guardrails,
     mcp_service,
     run_store,
     secret_service,
     telemetry_service,
     tool_service,
 )
+from app.services.guardrails import BudgetExceededError, InputBlockedError
 from app.models.telemetry import EventSeverity
 from app.schemas.telemetry import TelemetryEventCreate
 
@@ -67,10 +78,6 @@ SESSION_HISTORY_MESSAGES = 10
 
 class RunError(Exception):
     """A run failed for a reason the caller should report, not retry blindly."""
-
-
-class BudgetExceededError(RunError):
-    """A run budget (turns, tokens, cost, wall time) was hit."""
 
 
 class ToolUnavailableError(RunError):
@@ -325,12 +332,15 @@ async def execute_tool(
     tool: dict,
     args: dict,
     execution_id: str | None = None,
+    user_id: str | None = None,
+    run_id: str | None = None,
 ) -> tuple[dict, int]:
     """Execute one tool call with one retry for transient errors.
 
     Returns (result, attempts). The builtin branch and the HTTP path both
     live in ``execution_engine.run_tool``; this wrapper only adds the
     retry policy, so there is one execution path for every caller.
+    ``user_id``/``run_id`` are only for the tool-call audit trail.
     """
     from app.services.execution_engine import run_tool
 
@@ -338,7 +348,10 @@ async def execute_tool(
     result: dict = {"ok": False, "error": "tool was not attempted"}
     while attempts < 2:
         attempts += 1
-        result = await run_tool(db, tool, params=args, execution_id=execution_id)
+        result = await run_tool(
+            db, tool, params=args, execution_id=execution_id,
+            user_id=user_id, run_id=run_id,
+        )
         if result.get("ok") or not _is_transient_tool_error(result):
             return result, attempts
         if attempts < 2:
@@ -697,10 +710,283 @@ async def run_agent_stream(
         final_content = ""
         provider_used = ""
         model_used = ""
+        output_retries = 0
+
+        # ─── Tool calls: one function for the loop and for resume ──
+        async def process_tool_calls(tool_calls: list[dict], decisions: dict) -> tuple[str, list[dict]]:
+            """Execute the model's tool calls in order.
+
+            Returns ("done", events) or ("paused", events). A tool that
+            needs approval and has no decision yet pauses the run
+            BEFORE executing: the pending call is checkpointed on the
+            run row, the run status becomes awaiting_approval, and the
+            caller yields the events and returns. Events are returned,
+            not yielded, so both the loop and the resume path use this.
+            """
+            events: list[dict] = []
+            for idx, tc in enumerate(tool_calls):
+                fn = tc.get("function") or {}
+                fn_name = fn.get("name") or ""
+                tc_id = tc.get("id") or ""
+                try:
+                    args = json.loads(fn.get("arguments") or "{}") or {}
+                except Exception:
+                    args = {}
+                if not isinstance(args, dict):
+                    args = {"input": args}
+                call_key = fn_name + ":" + json.dumps(args, sort_keys=True, default=str)
+                repeated[call_key] = repeated.get(call_key, 0) + 1
+                if repeated[call_key] > MAX_REPEATED_TOOL_CALLS:
+                    raise RunError(
+                        f"stopped after {MAX_REPEATED_TOOL_CALLS} identical calls to "
+                        f"'{fn_name}' with the same arguments: the agent is looping, "
+                        "not making progress."
+                    )
+                tool = find_tool_by_name(tools, fn_name)
+                events.append({
+                    "type": "tool_call_started",
+                    "run_id": str(run["id"]),
+                    "tool": fn_name,
+                    "args": args,
+                })
+                tool_started = time.monotonic()
+                decision = decisions.get(tc_id)
+                status = "completed"
+                if tool is None:
+                    result: dict = {"ok": False, "error": f"Unknown tool '{fn_name}'"}
+                    attempts = 1
+                    result_for_model: dict = result
+                else:
+                    problems = validate_tool_args(tool, args)
+                    if problems:
+                        result = {"ok": False, "error": "Invalid tool arguments: " + "; ".join(problems)}
+                        attempts = 1
+                        result_for_model = result
+                    elif decision is None:
+                        needs, reason = guardrails.requires_approval(tool, agent)
+                        if needs:
+                            run["pending_approval"] = {
+                                "tool": fn_name,
+                                "tool_call_id": tc_id,
+                                "args": args,
+                                "remaining_calls": tool_calls[idx + 1:],
+                                "requested_at": now_iso(),
+                                "reason": reason,
+                            }
+                            run_store.checkpoint_run(db, run, [m.model_dump() for m in messages])
+                            await run_store.add_step(db, run, {
+                                "kind": "approval",
+                                "name": f"approval: {fn_name}",
+                                "status": "pending",
+                                "tool_name": fn_name,
+                                "tool_args": args,
+                                "input": f"approval required: {reason}",
+                                "output": reason,
+                            })
+                            run_store.finish_run(db, run, "awaiting_approval")
+                            events.append({
+                                "type": "run_paused",
+                                "run_id": str(run["id"]),
+                                "status": "awaiting_approval",
+                                "pending_approval": run["pending_approval"],
+                            })
+                            return "paused", events
+                        result, attempts = await execute_tool(
+                            db, tool, args, execution_id=execution_id,
+                            user_id=run.get("user_id"), run_id=str(run["id"]),
+                        )
+                        result_for_model = result
+                    elif decision.get("decision") == "reject":
+                        note = decision.get("note") or "no reason given"
+                        result = {"ok": False, "error": f"Tool call rejected by approver: {note}"}
+                        attempts = 1
+                        status = "rejected"
+                        result_for_model = result
+                        await run_store.add_step(db, run, {
+                            "kind": "approval",
+                            "name": f"approval: {fn_name}",
+                            "status": "rejected",
+                            "tool_name": fn_name,
+                            "tool_args": args,
+                            "input": f"rejected by {decision.get('decided_by') or 'approver'}",
+                            "error_message": f"Tool call rejected by approver: {note}",
+                        })
+                        await guardrails.record_tool_audit(
+                            db, run, tool, args, result, 0,
+                            attempts=attempts, status="rejected",
+                        )
+                    else:
+                        call_args = args
+                        execute = True
+                        if decision.get("decision") == "edit":
+                            call_args = decision.get("edited_args") or args
+                            edit_problems = validate_tool_args(tool, call_args)
+                            if edit_problems:
+                                result = {"ok": False, "error": "Edited arguments failed validation: " + "; ".join(edit_problems)}
+                                attempts = 1
+                                result_for_model = result
+                                execute = False
+                        if execute:
+                            await run_store.add_step(db, run, {
+                                "kind": "approval",
+                                "name": f"approval: {fn_name}",
+                                "status": "approved",
+                                "tool_name": fn_name,
+                                "tool_args": call_args,
+                                "input": f"approved by {decision.get('decided_by') or 'approver'}",
+                                "output": f"{decision.get('decision')} by {decision.get('decided_by') or 'approver'}",
+                            })
+                            result, attempts = await execute_tool(
+                                db, tool, call_args, execution_id=execution_id,
+                                user_id=run.get("user_id"), run_id=str(run["id"]),
+                            )
+                            result_for_model = result
+                duration_ms = int((time.monotonic() - tool_started) * 1000)
+                # Tool-output rail: a result that carries instruction-like
+                # text is stripped before it re-enters the reasoning
+                # loop. The full result stays in the trace step below.
+                if result.get("ok") and tool is not None:
+                    findings = guardrails.scan_tool_output(result)
+                    if findings:
+                        await run_store.add_step(db, run, {
+                            "kind": "guardrail",
+                            "name": "tool-output rail",
+                            "status": "blocked",
+                            "tool_name": fn_name,
+                            "input": "tool result",
+                            "error_message": (
+                                "Tool result contained instruction-like text aimed "
+                                "at the agent; the offending lines were removed "
+                                "before the model saw it."
+                            ),
+                        })
+                        result_for_model = guardrails.sanitize_tool_output(result)
+                tool_calls_out.append({
+                    "tool": fn_name,
+                    "args": args,
+                    "ok": bool(result.get("ok")),
+                    "attempts": attempts,
+                    "output": run_store.summarize(result_for_model),
+                })
+                await run_store.add_step(db, run, {
+                    "kind": "tool",
+                    "name": fn_name,
+                    "status": status if status == "rejected" else ("completed" if result.get("ok") else "failed"),
+                    "tool_name": fn_name,
+                    "tool_version": (tool or {}).get("version") or 1,
+                    "tool_args": args,
+                    "input": json.dumps(args, default=str),
+                    "output": result,
+                    "duration_ms": duration_ms,
+                    "error_message": None if result.get("ok") else str(result.get("error") or "tool call failed"),
+                    "attempts": attempts,
+                })
+                run_store.checkpoint_run(db, run, [m.model_dump() for m in messages])
+                events.append({
+                    "type": "tool_call_completed",
+                    "run_id": str(run["id"]),
+                    "tool": fn_name,
+                    "ok": bool(result.get("ok")),
+                    "attempts": attempts,
+                    "output": run_store.summarize(result_for_model),
+                })
+                messages.append(ChatMessage(
+                    role="tool",
+                    content=json.dumps(result_for_model, default=str),
+                    tool_call_id=tc_id,
+                ))
+            return "done", events
+
+        # ─── Input rail: fresh runs only, before any model spend ──
+        if not resumed and guardrails.guardrail_config(agent).get("input_rail", True):
+            try:
+                guardrails.check_input(input_text)
+            except InputBlockedError as exc:
+                await run_store.add_step(db, run, {
+                    "kind": "guardrail",
+                    "name": "input rail",
+                    "status": "blocked",
+                    "input": input_text[:500],
+                    "error_message": str(exc),
+                })
+                raise
+
+        # ─── Resume: finish a tool call parked at an approval ─────
+        if resumed and run.get("pending_approval"):
+            decision = run.get("approval_decision")
+            if not decision:
+                raise RunError(
+                    "Run is waiting for an approval decision. POST "
+                    f".../runs/{run['id']}/continue with "
+                    "{decision: approve|reject|edit}."
+                )
+            pending = run["pending_approval"]
+            pending_tc = {
+                "id": pending.get("tool_call_id"),
+                "type": "function",
+                "function": {
+                    "name": pending.get("tool"),
+                    "arguments": json.dumps(pending.get("args") or {}, default=str),
+                },
+            }
+            resume_calls = [pending_tc] + list(pending.get("remaining_calls") or [])
+            # Rebuild loop state from the checkpoint so a resumed run
+            # keeps its repeat detection and its tool list.
+            for m in messages:
+                for tc in (m.tool_calls or []):
+                    fn = tc.get("function") or {}
+                    try:
+                        rargs = json.loads(fn.get("arguments") or "{}") or {}
+                    except Exception:
+                        rargs = {}
+                    if not isinstance(rargs, dict):
+                        rargs = {"input": rargs}
+                    key = (fn.get("name") or "") + ":" + json.dumps(rargs, sort_keys=True, default=str)
+                    repeated[key] = repeated.get(key, 0) + 1
+            stored_steps = await run_store.list_steps(db, str(run["id"]))
+            for s in stored_steps:
+                if s.get("kind") == "tool":
+                    tool_calls_out.append({
+                        "tool": s.get("tool_name"),
+                        "args": s.get("tool_args") or {},
+                        "ok": s.get("status") == "completed",
+                        "attempts": s.get("attempts") or 1,
+                        "output": s.get("output"),
+                    })
+            status, resume_events = await process_tool_calls(
+                resume_calls, {pending.get("tool_call_id"): decision}
+            )
+            for event in resume_events:
+                yield event
+            if status == "paused":
+                return
+            run["pending_approval"] = None
+            run["approval_decision"] = None
+            run_store.save_run(db, run)
 
         # ─── The loop ────────────────────────────────────────────
         for turn in range(budget["max_turns"]):
-            _check_budget(budget, run, started_mono)
+            try:
+                _check_budget(budget, run, started_mono)
+                # Pre-call reservation (LiteLLM pattern): the estimated
+                # max cost of the next call is reserved against the run
+                # budget and the workspace hard limit before the provider
+                # is called, so parallel calls cannot overshoot the cap.
+                guardrails.check_reservation(
+                    db, agent.get("workspace_id"), budget,
+                    run.get("cost_usd") or 0.0,
+                    agent.get("model_name") or "gpt-4o",
+                    messages, agent.get("max_tokens"),
+                )
+            except BudgetExceededError as exc:
+                await run_store.add_step(db, run, {
+                    "kind": "guardrail",
+                    "name": "budget reservation",
+                    "status": "blocked",
+                    "input": "next model call",
+                    "error_message": str(exc),
+                })
+                raise
             fresh = await run_store.get_run(db, str(run["id"]))
             if fresh is not None:
                 if fresh.get("cancel_requested"):
@@ -761,82 +1047,46 @@ async def run_agent_stream(
             if _is_all_providers_error(content):
                 raise RunError(content[:200])
             if not tool_calls:
-                final_content = content
-                break
+                # Output rail (CrewAI guardrail shape): the final answer
+                # must match the agent's output schema. A miss retries
+                # the model with the problems spelled out, up to the
+                # retry budget, then fails the run with a clear error.
+                problems = guardrails.validate_output(content, agent)
+                if not problems:
+                    final_content = content
+                    break
+                output_retries += 1
+                max_output_retries = guardrails.guardrail_config(agent)["output_max_retries"]
+                if output_retries > max_output_retries:
+                    raise RunError(
+                        f"output failed validation after {max_output_retries} "
+                        f"retr{'y' if max_output_retries == 1 else 'ies'}: "
+                        + "; ".join(problems)
+                    )
+                await run_store.add_step(db, run, {
+                    "kind": "guardrail",
+                    "name": "output validation",
+                    "status": "failed",
+                    "input": content[:500],
+                    "error_message": "; ".join(problems),
+                })
+                messages.append(ChatMessage(role="assistant", content=content))
+                messages.append(ChatMessage(
+                    role="user",
+                    content="Your last reply did not pass output validation: "
+                    + "; ".join(problems)
+                    + ". Reply again with output that passes validation.",
+                ))
+                continue
 
             messages.append(ChatMessage(
                 role="assistant", content=content, tool_calls=tool_calls,
             ))
-            for tc in tool_calls:
-                fn = tc.get("function") or {}
-                fn_name = fn.get("name") or ""
-                try:
-                    args = json.loads(fn.get("arguments") or "{}") or {}
-                except Exception:
-                    args = {}
-                if not isinstance(args, dict):
-                    args = {"input": args}
-                call_key = fn_name + ":" + json.dumps(args, sort_keys=True, default=str)
-                repeated[call_key] = repeated.get(call_key, 0) + 1
-                if repeated[call_key] > MAX_REPEATED_TOOL_CALLS:
-                    raise RunError(
-                        f"stopped after {MAX_REPEATED_TOOL_CALLS} identical calls to "
-                        f"'{fn_name}' with the same arguments: the agent is looping, "
-                        "not making progress."
-                    )
-                tool = find_tool_by_name(tools, fn_name)
-                yield {
-                    "type": "tool_call_started",
-                    "run_id": str(run["id"]),
-                    "tool": fn_name,
-                    "args": args,
-                }
-                tool_started = time.monotonic()
-                if tool is None:
-                    result: dict = {"ok": False, "error": f"Unknown tool '{fn_name}'"}
-                    attempts = 1
-                    problems: list[str] = []
-                else:
-                    problems = validate_tool_args(tool, args)
-                    if problems:
-                        result = {"ok": False, "error": "Invalid tool arguments: " + "; ".join(problems)}
-                        attempts = 1
-                    else:
-                        result, attempts = await execute_tool(db, tool, args, execution_id=execution_id)
-                tool_calls_out.append({
-                    "tool": fn_name,
-                    "args": args,
-                    "ok": bool(result.get("ok")),
-                    "attempts": attempts,
-                    "output": run_store.summarize(result),
-                })
-                await run_store.add_step(db, run, {
-                    "kind": "tool",
-                    "name": fn_name,
-                    "status": "completed" if result.get("ok") else "failed",
-                    "tool_name": fn_name,
-                    "tool_version": (tool or {}).get("version") or 1,
-                    "tool_args": args,
-                    "input": json.dumps(args, default=str),
-                    "output": result,
-                    "duration_ms": int((time.monotonic() - tool_started) * 1000),
-                    "error_message": None if result.get("ok") else str(result.get("error") or "tool call failed"),
-                    "attempts": attempts,
-                })
-                run_store.checkpoint_run(db, run, [m.model_dump() for m in messages])
-                yield {
-                    "type": "tool_call_completed",
-                    "run_id": str(run["id"]),
-                    "tool": fn_name,
-                    "ok": bool(result.get("ok")),
-                    "attempts": attempts,
-                    "output": run_store.summarize(result),
-                }
-                messages.append(ChatMessage(
-                    role="tool",
-                    content=json.dumps(result, default=str),
-                    tool_call_id=tc.get("id"),
-                ))
+            status, events = await process_tool_calls(tool_calls, {})
+            for event in events:
+                yield event
+            if status == "paused":
+                return
         else:
             final_content = final_content or "(Agent reached the max turns without a final answer)"
 
@@ -858,7 +1108,7 @@ async def run_agent_stream(
                 "cost_usd": run.get("cost_usd") or 0.0,
             },
         }
-    except (BudgetExceededError, ToolUnavailableError, RunError) as exc:
+    except (BudgetExceededError, InputBlockedError, ToolUnavailableError, RunError) as exc:
         error = str(exc)
         if run is not None:
             run_store.finish_run(db, run, "failed", error_message=error)
@@ -932,6 +1182,7 @@ async def run_agent(
         "usage": usage,
         "provider": (run or {}).get("_provider") or "",
         "model": (run or {}).get("_model") or "",
+        "pending_approval": final.get("pending_approval") or (run or {}).get("pending_approval"),
         "events": events,
     }
 
@@ -941,12 +1192,16 @@ async def continue_run(
     run: dict,
     agent: dict,
     user_id: str | None = None,
+    decision: dict | None = None,
 ) -> dict:
     """Resume a paused (or approval-parked) run from its checkpoint.
 
     The checkpoint holds the message list, so the loop picks up where it
     stopped instead of starting over. Only paused runs resume; anything
-    else is reported, not re-run.
+    else is reported, not re-run. An approval-parked run needs a
+    decision ({decision: approve|reject|edit, ...}): it is recorded on
+    the run row first, then the loop applies it to the pending tool
+    call.
     """
     if run.get("status") not in ("paused", "awaiting_approval"):
         return {
@@ -964,6 +1219,28 @@ async def continue_run(
             },
             "events": [],
         }
+    if run.get("status") == "awaiting_approval":
+        if not decision or decision.get("decision") not in ("approve", "reject", "edit"):
+            return {
+                "run_id": str(run["id"]),
+                "session_id": run.get("session_id"),
+                "status": run.get("status"),
+                "output": run.get("output"),
+                "error": (
+                    "Run is waiting for an approval decision. Continue with "
+                    "{decision: approve|reject|edit}."
+                ),
+                "tool_calls": [],
+                "usage": {
+                    "prompt_tokens": run.get("prompt_tokens") or 0,
+                    "completion_tokens": run.get("completion_tokens") or 0,
+                    "total_tokens": run.get("total_tokens") or 0,
+                    "cost_usd": run.get("cost_usd") or 0.0,
+                },
+                "events": [],
+            }
+        run["approval_decision"] = decision
+        run_store.save_run(db, run)
     if not (run.get("checkpoint") or {}).get("messages"):
         return {
             "run_id": str(run["id"]),

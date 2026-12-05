@@ -133,7 +133,13 @@ async def list_tools(workspace_id: str | None = None) -> list[dict]:
 
 @mcp.tool()
 async def execute_tool(workspace_id: str, tool_name: str, params: dict) -> dict:
-    """Execute a registered tool (HTTP endpoint) by name with the given params."""
+    """Execute a registered tool (HTTP endpoint) by name with the given params.
+
+    Destructive tools are refused here: this path has no run and no
+    approver, so there is nothing to pause for. Call a destructive
+    tool through an agent run instead, where the approval gate can
+    ask first.
+    """
     db = make_db()
     tools, _ = await tool_service.list_workspace_tools(db, workspace_id)
     tool = next(
@@ -143,6 +149,20 @@ async def execute_tool(workspace_id: str, tool_name: str, params: dict) -> dict:
     )
     if tool is None:
         return {"ok": False, "error": f"Tool '{tool_name}' not found in workspace"}
+
+    from app.services import guardrails
+
+    needs, reason = guardrails.requires_approval(tool, None)
+    if needs:
+        return {
+            "ok": False,
+            "error": (
+                f"Tool '{tool_name}' is destructive ({reason}) and needs "
+                "approval. Run it through an agent instead: POST "
+                ".../agents/{agent_id}/runs, then approve at "
+                ".../runs/{run_id}/continue."
+            ),
+        }
 
     from app.services.execution_engine import run_tool
 

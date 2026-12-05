@@ -794,6 +794,10 @@ async def list_enabled_mcp_tools(db: FirestoreDB, workspace_id: str | None) -> l
                 "description": tool.get("description") or f"MCP tool '{name}' on '{row.get('name')}'",
                 "workspace_id": ws,
                 "is_active": True,
+                # MCP tool annotations (2025-03-26): readOnlyHint /
+                # destructiveHint is how the guardrail knows whether
+                # this tool changes state. Passed through untouched.
+                "annotations": tool.get("annotations") or {},
                 "schema_definition": {"parameters": tool.get("inputSchema") or {"type": "object", "properties": {}}},
                 "parameters": {
                     "mcp_server_id": row["id"],
