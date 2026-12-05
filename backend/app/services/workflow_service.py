@@ -194,6 +194,17 @@ async def create_workflow(db: FirestoreDB, workspace_id: str, wf_in: WorkflowCre
         errors = validate_dag(wf_in.dag_definition)
         if errors:
             raise InvalidDAGError("; ".join(errors))
+    if wf_in.schedule_cron:
+        from app.core.scheduler import validate_cron, validate_timezone
+
+        try:
+            validate_cron(wf_in.schedule_cron)
+        except ValueError as exc:
+            raise WorkflowError(str(exc))
+        try:
+            validate_timezone(wf_in.schedule_timezone)
+        except ValueError as exc:
+            raise WorkflowError(str(exc))
 
     workflow = stamp({
         "workspace_id": str(workspace_id),
@@ -203,6 +214,7 @@ async def create_workflow(db: FirestoreDB, workspace_id: str, wf_in: WorkflowCre
         "trigger_type": wf_in.trigger_type,
         "trigger_config": wf_in.trigger_config,
         "schedule_cron": wf_in.schedule_cron,
+        "schedule_timezone": (wf_in.schedule_timezone or "UTC"),
         "timeout_seconds": wf_in.timeout_seconds,
         "status": WorkflowStatus.DRAFT.value,
         "version": 1,
@@ -239,6 +251,20 @@ async def update_workflow(db: FirestoreDB, workflow: dict, wf_in: WorkflowUpdate
         if errors:
             raise InvalidDAGError("; ".join(errors))
         workflow["version"] = (workflow.get("version") or 1) + 1
+    if "schedule_cron" in update_data and update_data["schedule_cron"]:
+        from app.core.scheduler import validate_cron
+
+        try:
+            validate_cron(update_data["schedule_cron"])
+        except ValueError as exc:
+            raise WorkflowError(str(exc))
+    if "schedule_timezone" in update_data and update_data["schedule_timezone"]:
+        from app.core.scheduler import validate_timezone
+
+        try:
+            update_data["schedule_timezone"] = validate_timezone(update_data["schedule_timezone"])
+        except ValueError as exc:
+            raise WorkflowError(str(exc))
 
     for field, value in update_data.items():
         workflow[field] = value

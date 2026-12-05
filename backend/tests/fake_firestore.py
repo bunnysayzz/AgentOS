@@ -29,6 +29,11 @@ class _FakeDocumentRef:
     def set(self, payload):
         self._coll._store[self.id] = dict(payload)
 
+    def create(self, payload):
+        if self.id in self._coll._store:
+            raise ValueError(f"document {self.id} already exists")
+        self._coll._store[self.id] = dict(payload)
+
     def delete(self):
         self._coll._store.pop(self.id, None)
 

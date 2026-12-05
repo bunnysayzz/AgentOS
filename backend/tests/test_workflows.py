@@ -131,7 +131,12 @@ class TestWorkflowExecution:
         r = await client.post(f"{base}/pause", headers=auth_headers)
         assert r.status_code == 200 and r.json()["status"] == "paused"
 
-        r = await client.post(f"{base}/resume", headers=auth_headers)
+        # auto_run=false here: this test checks the state machine only.
+        # Resume with the default auto_run=true re-schedules the engine,
+        # which would complete this trivial workflow before cancel runs.
+        # The re-scheduled resume path is covered by
+        # test_phase8_workflow_pause_cron.py.
+        r = await client.post(f"{base}/resume?auto_run=false", headers=auth_headers)
         assert r.status_code == 200 and r.json()["status"] == "running"
 
         r = await client.post(f"{base}/cancel", headers=auth_headers)

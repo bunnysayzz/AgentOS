@@ -196,12 +196,17 @@ async def resume_execution(
     workflow: Workflow = Depends(get_workflow_or_404),
     workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
+    auto_run: bool = Query(True, description="Re-run the workflow DAG from its snapshot right away"),
 ):
     execution = await workflow_service.get_execution(db, execution_id)
     if execution is None or execution.workflow_id != workflow.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
     try:
         execution = await workflow_service.resume_execution(db, execution)
+        if auto_run:
+            from app.services.execution_engine import run_workflow_execution, schedule
+
+            schedule(db, lambda: run_workflow_execution(db, str(execution["id"])))
         return WorkflowExecutionResponse.model_validate(execution)
     except workflow_service.WorkflowError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
