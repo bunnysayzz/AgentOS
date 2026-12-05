@@ -7,14 +7,14 @@ import { SettingsIcon, DownloadIcon, CheckIcon } from '@/components/Icons'
 import { toast } from '@/components/Toast'
 import { apiErrorDetail } from '../utils/apiError'
 
-/** Admin Settings UI (skeleton): deployment posture, editable live.
+/** Admin Settings UI: deployment posture, editable live.
  *
  * Every setting shows its source badge (env / file / saved / default) and
  * its locked state: env- or file-locked fields are read-only and say so.
  * Changes apply immediately, no restart, no file edit (LibreChat /
  * Open WebUI pattern). Secrets never appear here - keys live in env only.
- * Full sections (Auth & SSO, Providers/BYOK, Storage, Retention, Branding,
- * per-workspace overrides) land in a follow-up PR.
+ * SSO and 2FA are not implemented in this build: the section below says
+ * so plainly instead of showing fake controls.
  */
 const FIELD_LABELS: Record<string, { label: string; desc: string; kind: 'bool' | 'text' | 'number' }> = {
   guest_enabled: { label: 'Guest access', desc: 'Visitors browse the demo workspace without an account', kind: 'bool' },
@@ -27,7 +27,33 @@ const FIELD_LABELS: Record<string, { label: string; desc: string; kind: 'bool' |
   demo_budget_daily_usd: { label: 'Demo budget / day (USD)', desc: 'Cap for the demo workspace', kind: 'number' },
   guest_chat_per_minute: { label: 'Guest chat / minute', desc: 'Per-visitor cap for demo chat', kind: 'number' },
   guest_chat_per_hour: { label: 'Guest chat / hour', desc: 'Per-visitor cap for demo chat', kind: 'number' },
+  password_min_length: { label: 'Minimum password length', desc: 'Shortest password accepted at registration', kind: 'number' },
+  session_timeout_hours: { label: 'Session timeout (hours)', desc: 'How long a sign-in stays valid before re-auth', kind: 'number' },
+  allow_user_provider_keys: { label: 'Allow users to add their own provider keys', desc: 'BYOK: signed-in users can store a key for their own calls', kind: 'bool' },
+  artifact_max_size_mb: { label: 'Artifact max size (MB)', desc: 'Largest artifact content the instance accepts', kind: 'number' },
+  telemetry_retention_days: { label: 'Telemetry retention (days)', desc: 'How long execution telemetry is kept', kind: 'number' },
+  audit_retention_days: { label: 'Audit log retention (days)', desc: 'How long admin audit entries are kept', kind: 'number' },
+  instance_name: { label: 'Instance name', desc: 'Shown in the header and on the login page', kind: 'text' },
+  instance_tagline: { label: 'Instance tagline', desc: 'Short line under the instance name, if any', kind: 'text' },
+  demo_reset_enabled: { label: 'Demo workspace resets', desc: 'Reset the demo workspace on schedule, wiping guest data', kind: 'bool' },
 }
+
+// New sections, rendered below the original settings list. The original
+// 10 fields above are untouched: same order, same controls.
+const ORIGINAL_KEYS = [
+  'guest_enabled', 'demo_enabled', 'registration_open', 'gallery_public',
+  'default_provider', 'default_model', 'demo_budget_monthly_usd', 'demo_budget_daily_usd',
+  'guest_chat_per_minute', 'guest_chat_per_hour',
+]
+
+const SECTIONS: { title: string; desc: string; keys: string[] }[] = [
+  { title: 'Auth & registration', desc: 'Sign-in rules. Registration open/closed lives in the list above.', keys: ['password_min_length', 'session_timeout_hours'] },
+  { title: 'Providers / BYOK defaults', desc: 'Who may bring their own provider key. Defaults live in the list above.', keys: ['allow_user_provider_keys'] },
+  { title: 'Storage', desc: 'Limits on what the instance stores.', keys: ['artifact_max_size_mb'] },
+  { title: 'Retention', desc: 'How long operational data is kept before it is pruned.', keys: ['telemetry_retention_days', 'audit_retention_days'] },
+  { title: 'Branding', desc: 'Name and tagline shown to users of this instance.', keys: ['instance_name', 'instance_tagline'] },
+  { title: 'Demo / guest', desc: 'Behaviour of the public demo workspace.', keys: ['demo_reset_enabled'] },
+]
 
 const SOURCE_BADGE: Record<string, string> = {
   env: 'bg-sky-500/10 text-sky-400 border-sky-500/30',
@@ -171,7 +197,30 @@ export default function AdminSettings() {
       </div>
 
       <section className="glass-panel px-6 py-2">
-        {data && Object.entries(data.settings).map(([key, info]) => renderField(key, info))}
+        {data && Object.entries(data.settings).filter(([key]) => ORIGINAL_KEYS.includes(key)).map(([key, info]) => renderField(key, info))}
+      </section>
+
+      {SECTIONS.map((section) => {
+        const rows = data ? section.keys.filter((key) => data.settings[key]) : []
+        if (rows.length === 0) return null
+        return (
+          <section key={section.title} className="glass-panel px-6 py-2">
+            <h2 className="font-medium pt-4">{section.title}</h2>
+            <p className="text-xs text-surface-500">{section.desc}</p>
+            {rows.map((key) => renderField(key, data!.settings[key]))}
+          </section>
+        )
+      })}
+
+      {/* SSO / 2FA are not implemented in this build. This is a plain
+          notice, not a control: there is nothing to toggle yet. */}
+      <section className="glass-panel p-6">
+        <h2 className="font-medium">SSO / 2FA - not available in this build</h2>
+        <p className="text-sm text-surface-400 mt-2">
+          Single sign-on (OIDC/SAML) and two-factor authentication are not implemented yet. The server refuses to
+          start with SSO enabled, and there is no 2FA enrolment anywhere in the app. Sign-in today is email/password
+          and Google only. This section will gain real controls when SSO/2FA land.
+        </p>
       </section>
 
       <div className="flex items-center gap-3">

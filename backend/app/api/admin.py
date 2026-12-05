@@ -70,6 +70,15 @@ class SetupSettings(BaseModel):
     demo_budget_daily_usd: float | None = None
     guest_chat_per_minute: int | None = None
     guest_chat_per_hour: int | None = None
+    password_min_length: int | None = None
+    session_timeout_hours: int | None = None
+    allow_user_provider_keys: bool | None = None
+    artifact_max_size_mb: int | None = None
+    telemetry_retention_days: int | None = None
+    audit_retention_days: int | None = None
+    instance_name: str | None = None
+    instance_tagline: str | None = None
+    demo_reset_enabled: bool | None = None
 
 
 class SetupRequest(BaseModel):
@@ -98,6 +107,15 @@ class DeploymentPatch(BaseModel):
     demo_budget_daily_usd: float | None = None
     guest_chat_per_minute: int | None = None
     guest_chat_per_hour: int | None = None
+    password_min_length: int | None = None
+    session_timeout_hours: int | None = None
+    allow_user_provider_keys: bool | None = None
+    artifact_max_size_mb: int | None = None
+    telemetry_retention_days: int | None = None
+    audit_retention_days: int | None = None
+    instance_name: str | None = None
+    instance_tagline: str | None = None
+    demo_reset_enabled: bool | None = None
 
 
 def _public_flags(db) -> dict:

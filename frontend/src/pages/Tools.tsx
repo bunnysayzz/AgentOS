@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { GlobeIcon, PlusIcon, SearchIcon, Trash2Icon, WrenchIcon, ChevronRightIcon, ArrowLeftIcon, CodeIcon, CpuIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { useIsGuest } from '@/utils/guest'
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
@@ -43,6 +44,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const [showCreate, setShowCreate] = useState(false)
   const isGuest = useIsGuest()
+  const { canWrite } = useWorkspaceRole(wsId)
   const [searchParams, setSearchParams] = useSearchParams()
   // ?new=1 (dashboard CTA) opens the create form directly.
   useEffect(() => {
@@ -143,7 +145,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
         title="Tools"
         subtitle={`${filtered.length} tool${filtered.length !== 1 ? 's' : ''}`}
         workspacePicker
-        actions={isGuest ? (<Link to="/login?next=/tools&reason=Creating+tools+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating tools needs an account"><PlusIcon size={16} />New Tool</Link>) : (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Tool</button>)}
+        actions={isGuest ? (<Link to="/login?next=/tools&reason=Creating+tools+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating tools needs an account"><PlusIcon size={16} />New Tool</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Tool</button>) : undefined}
       />
 
       {/* Tabs + Search */}
@@ -172,7 +174,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
           icon={<WrenchIcon size={24} />}
           title={search ? 'No matching tools' : 'No tools found'}
           description={search ? `No tools match "${search}". Try a different search.` : 'Create your first tool to extend agent capabilities.'}
-          action={!search && !isGuest ? <button onClick={() => setShowCreate(true)} className="btn-primary">Create Tool</button> : undefined}
+          action={!search && canWrite ? <button onClick={() => setShowCreate(true)} className="btn-primary">Create Tool</button> : undefined}
         />
       ) : (
         <div className="grid gap-3">
@@ -188,7 +190,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
                 </div>
               </div>
               <div className="flex items-center gap-1 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
-                {!isGuest && (
+                {canWrite && (
                 <button
                   onClick={(e) => { e.stopPropagation(); confirm.danger('Delete Tool?', `Delete "${tool.name}"? This cannot be undone.`, async () => removeTool(tool.id)) }}
                   className="p-1.5 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
@@ -203,7 +205,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
           ))}
         </div>
       )}
-      {showCreate && !isGuest && (
+      {showCreate && !isGuest && canWrite && (
         <CreateModal
           title="Create Tool"
           onClose={() => setShowCreate(false)}
