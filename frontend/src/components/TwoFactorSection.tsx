@@ -9,7 +9,7 @@ import { toast } from '@/components/Toast'
 import { apiErrorDetail } from '@/utils/apiError'
 import TwoFactorSetup from './TwoFactorSetup'
 
-/** Two-factor auth on the Profile page: status, enrolment, backup codes, off switch.
+/** Two-factor auth in Settings, Security tab: status, enrolment, backup codes, off switch.
  *
  * Enrolment is TOTP (any authenticator app). Backup codes are the recovery
  * path when the authenticator is lost; an admin can also reset 2FA for a

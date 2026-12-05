@@ -4,19 +4,17 @@ import api from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
 import { toast } from '@/components/Toast'
 import { SkeletonPage } from '@/components/Skeleton'
-import PageHeader from '@/components/PageHeader'
-import { uploadAvatar, changeFirebasePassword, firebaseAuth, resendVerificationEmail, reloadFirebaseUser, firebaseSignOut, deleteAvatar } from '@/services/firebase'
-import { fetchSetupStatus } from '@/services/demo'
-import { passwordMinLength } from '@/utils/setupFlags'
+import { uploadAvatar, firebaseAuth, resendVerificationEmail, reloadFirebaseUser, firebaseSignOut, deleteAvatar } from '@/services/firebase'
 import { confirm } from '@/components/ConfirmDialog'
-import { apiErrorMessage, errorCode } from '@/types/api'
+import { apiErrorMessage } from '@/types/api'
 import ProfileForm from '@/components/profile/ProfileForm'
-import PasswordForm from '@/components/profile/PasswordForm'
 import DangerZone from '@/components/profile/DangerZone'
-import TwoFactorSection from '@/components/TwoFactorSection'
 import type { UserProfile } from '@/components/profile/types'
 
-export default function Profile() {
+/** Settings, Profile tab: name, email, avatar, verification, plus the
+ * Danger Zone (export / delete). Moved whole from the old Profile page;
+ * the password form and 2FA live in the Security tab now. */
+export default function ProfileTab() {
   const qc = useQueryClient()
   const setUser = useAuthStore((s) => s.setUser)
   // Optimistic identity from the auth store (set at login from Firebase
@@ -24,7 +22,6 @@ export default function Profile() {
   // while /users/me loads, and when it errors.
   const storeUser = useAuthStore((s) => s.user)
 
-  // Profile form
   const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('')
   const [avatarUrl, setAvatarUrl] = useState('')
@@ -34,12 +31,6 @@ export default function Profile() {
   // Auth (single source of truth) - changing the Firestore doc without the
   // ID token would desync them and auto-create a duplicate account on login.
 
-  // Password form
-  const [currentPassword, setCurrentPassword] = useState('')
-  const [newPassword, setNewPassword] = useState('')
-  const [confirmPassword, setConfirmPassword] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
-  const [showNewPassword, setShowNewPassword] = useState(false)
   // Live email-verification state (Firebase is the source of truth; the
   // backend snapshot refreshes on next login).
   const [liveVerified, setLiveVerified] = useState<boolean | null>(null)
@@ -52,17 +43,8 @@ export default function Profile() {
     retry: 1,
   })
 
-  // Minimum password length from Admin Settings (default 8, Firebase floor 6).
-  const { data: setupStatus } = useQuery({
-    queryKey: ['setup-status'],
-    queryFn: fetchSetupStatus,
-    staleTime: 10 * 60_000,
-    retry: false,
-  })
-  const minPasswordLength = passwordMinLength(setupStatus)
-
   // Fallback profile assembled from the auth store (kept in sync on login
-  // and after profile saves), so the page is never blank even if the API
+  // and after profile saves), so the tab is never blank even if the API
   // temporarily fails.
   const fallbackProfile: UserProfile | undefined = profile ?? (storeUser
     ? {
@@ -145,28 +127,6 @@ export default function Profile() {
     },
   })
 
-  // Change password - handled by Firebase Auth, not the backend
-  const passwordMutation = useMutation({
-    mutationFn: (data: { current_password: string; new_password: string }) =>
-      changeFirebasePassword(data.current_password, data.new_password),
-    onSuccess: () => {
-      toast.success('Password changed', 'Your password has been updated. Use it next time you sign in.')
-      setCurrentPassword('')
-      setNewPassword('')
-      setConfirmPassword('')
-    },
-    onError: (err: unknown) => {
-      const code: string = errorCode(err)
-      if (code.includes('wrong-password') || code.includes('invalid-credential')) {
-        toast.error('Password change failed', 'Current password is incorrect.')
-      } else if (code.includes('weak-password')) {
-        toast.error('Password change failed', `New password is too weak. Use at least ${minPasswordLength} characters.`)
-      } else {
-        toast.error('Password change failed', apiErrorMessage(err, 'Could not change password'))
-      }
-    },
-  })
-
   const handleProfileSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     updateMutation.mutate({
@@ -174,19 +134,6 @@ export default function Profile() {
       email: email !== profile?.email ? email : undefined,
       avatar_url: avatarUrl || undefined,
     })
-  }
-
-  const handlePasswordSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
-    if (newPassword !== confirmPassword) {
-      toast.error('Passwords do not match', 'Please make sure both passwords match.')
-      return
-    }
-    if (newPassword.length < minPasswordLength) {
-      toast.error('Password too short', `Password must be at least ${minPasswordLength} characters.`)
-      return
-    }
-    passwordMutation.mutate({ current_password: currentPassword, new_password: newPassword })
   }
 
   // Email verification actions (Firebase owns verification, not the backend)
@@ -268,9 +215,7 @@ export default function Profile() {
   if (isLoading && !storeUser) return <SkeletonPage />
 
   return (
-    <div className="max-w-2xl mx-auto space-y-8">
-      <PageHeader title="Settings" subtitle="Manage your profile and account settings" />
-
+    <div className="space-y-8">
       <ProfileForm
         display={display}
         fullName={fullName}
@@ -290,24 +235,6 @@ export default function Profile() {
         savePending={updateMutation.isPending}
         onSubmit={handleProfileSubmit}
       />
-
-      <PasswordForm
-        currentPassword={currentPassword}
-        newPassword={newPassword}
-        confirmPassword={confirmPassword}
-        onCurrentPasswordChange={setCurrentPassword}
-        onNewPasswordChange={setNewPassword}
-        onConfirmPasswordChange={setConfirmPassword}
-        showPassword={showPassword}
-        showNewPassword={showNewPassword}
-        onToggleShowPassword={() => setShowPassword(!showPassword)}
-        onToggleShowNewPassword={() => setShowNewPassword(!showNewPassword)}
-        pending={passwordMutation.isPending}
-        onSubmit={handlePasswordSubmit}
-        minPasswordLength={minPasswordLength}
-      />
-
-      <TwoFactorSection />
 
       <DangerZone
         accountId={display?.id}

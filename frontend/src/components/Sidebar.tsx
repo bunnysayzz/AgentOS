@@ -1,7 +1,7 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useEffect } from 'react'
 import { cn } from '@/utils/cn'
-import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, FileTextIcon, GitBranchIcon, GlobeIcon, KeyIcon, LogInIcon, LogoIcon, LogOutIcon, PlusIcon, ServerIcon, SettingsIcon, TrendingUpIcon, UserIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
+import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, FileTextIcon, GitBranchIcon, GlobeIcon, KeyIcon, LogInIcon, LogoIcon, LogOutIcon, PlusIcon, ServerIcon, SettingsIcon, TrendingUpIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
 import type { IconProps } from '@/components/Icons'
 import { useAuthStore } from '@/stores/authStore'
 import { useUIStore } from '@/stores/uiStore'
@@ -57,11 +57,12 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     ],
   },
   {
-    label: 'Settings',
+    // Profile and API Keys moved into the one Settings page (tabs);
+    // Admin Settings is its Admin tab. Providers and Secrets stay
+    // here: they are their own surfaces, not settings sections.
+    label: 'Access',
     items: [
-      { label: 'Profile', path: '/profile', icon: UserIcon },
       { label: 'Providers', path: '/providers', icon: GlobeIcon },
-      { label: 'API Keys', path: '/api-keys', icon: KeyIcon },
       { label: 'Secrets', path: '/secrets', icon: KeyIcon },
     ],
   },
@@ -203,7 +204,6 @@ export default function Sidebar() {
   const { sidebarCollapsed: collapsed, toggleSidebar, mobileSidebarOpen, setMobileSidebarOpen } = useUIStore()
   const clearAuth = useAuthStore((s) => s.clearAuth)
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
-  const isSuperuser = useAuthStore((s) => s.user?.isSuperuser)
   const clearSelectedWorkspace = useWorkspaceStore((s) => s.clearSelectedWorkspace)
   const queryClient = useQueryClient()
   // Instance brand from setup status (name + tagline from Admin Settings).
@@ -372,7 +372,7 @@ export default function Sidebar() {
           {isAuthenticated || isLocalMode() ? (
             <>
               <button
-                onClick={() => navigate('/profile')}
+                onClick={() => navigate('/settings')}
                 className={cn(
                   'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-200 mb-1',
                   'text-surface-400 hover:text-surface-200 hover:bg-surface-800/50',
@@ -383,20 +383,6 @@ export default function Sidebar() {
                 {!collapsed && <span>Settings</span>}
               </button>
 
-              {/* Admin Settings - superusers only (deployment posture). */}
-              {isSuperuser && (
-                <button
-                  onClick={() => navigate('/admin/settings')}
-                  className={cn(
-                    'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-200 mb-1',
-                    'text-surface-400 hover:text-surface-200 hover:bg-surface-800/50',
-                    collapsed && 'justify-center px-2',
-                  )}
-                >
-                  <ServerIcon size={18} />
-                  {!collapsed && <span>Admin</span>}
-                </button>
-              )}
 
               {!isLocalMode() && (
                 <button
