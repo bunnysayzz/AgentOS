@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import WorkspaceSelector from './WorkspaceSelector'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
@@ -15,11 +16,19 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 })
 
+function LocationDisplay() {
+  const location = useLocation()
+  return <div data-testid="location">{location.pathname}</div>
+}
+
 function renderSelector() {
   return render(
-    <QueryClientProvider client={queryClient}>
-      <WorkspaceSelector />
-    </QueryClientProvider>,
+    <MemoryRouter initialEntries={['/agents']}>
+      <QueryClientProvider client={queryClient}>
+        <LocationDisplay />
+        <WorkspaceSelector />
+      </QueryClientProvider>
+    </MemoryRouter>,
   )
 }
 
@@ -109,5 +118,55 @@ describe('WorkspaceSelector', () => {
 
     expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('demo-1')
     expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Demo Workspace')
+  })
+
+  it('lands on the dashboard when switching from another page', async () => {
+    ;(api.get as any).mockResolvedValue({
+      data: [
+        { id: 'ws-1', name: 'Alpha' },
+        { id: 'ws-2', name: 'Beta' },
+      ],
+    })
+    const user = userEvent.setup()
+    renderSelector()
+
+    expect(screen.getByTestId('location')).toHaveTextContent('/agents')
+    await user.click(await screen.findByRole('button', { name: /select workspace/i }))
+    await user.click(await screen.findByText('Beta'))
+
+    expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('ws-2')
+    await waitFor(() => {
+      expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/)
+    })
+  })
+
+  it('shows New workspace and View all workspaces in the dropdown, and a settings gear once selected', async () => {
+    ;(api.get as any).mockResolvedValue({
+      data: [{ id: 'ws-1', name: 'Alpha' }],
+    })
+    const user = userEvent.setup()
+    renderSelector()
+
+    // No gear before a workspace is selected.
+    expect(screen.queryByRole('button', { name: /workspace settings/i })).not.toBeInTheDocument()
+
+    await user.click(await screen.findByRole('button', { name: /select workspace/i }))
+    expect(await screen.findByText('New workspace')).toBeInTheDocument()
+    expect(screen.getByText('View all workspaces')).toBeInTheDocument()
+
+    await user.click(screen.getByText('View all workspaces'))
+    await waitFor(() => {
+      expect(screen.getByTestId('location')).toHaveTextContent('/workspaces')
+    })
+
+    // Back on the page, pick the workspace - the gear appears and
+    // opens that workspace's management page.
+    await user.click(await screen.findByRole('button', { name: /select workspace/i }))
+    await user.click(await screen.findByText('Alpha'))
+    const gear = await screen.findByRole('button', { name: /workspace settings/i })
+    await user.click(gear)
+    await waitFor(() => {
+      expect(screen.getByTestId('location')).toHaveTextContent('/workspaces/ws-1')
+    })
   })
 })
