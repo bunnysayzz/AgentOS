@@ -375,6 +375,50 @@ PUBLIC_TOOLS: list[ToolCreate] = [
         is_public=True,
         tags=["utility", "text"],
     ),
+    ToolCreate(
+        name="GitHub Search",
+        slug="github-search",
+        description="Search public GitHub repositories, issues, or code.",
+        tool_type="builtin",
+        source="builtin",
+        schema_definition={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search phrase"},
+                "kind": {
+                    "type": "string",
+                    "description": "repositories, issues, or code",
+                    "enum": ["repositories", "issues", "code"],
+                },
+                "max_results": {"type": "integer", "description": "Max results to return"},
+            },
+            "required": ["query"],
+        },
+        parameters=None,
+        auth_type="none",
+        is_public=True,
+        tags=["search", "github"],
+    ),
+    ToolCreate(
+        name="Write Code",
+        slug="write-code",
+        description="Write a code file into the workspace as a downloadable artifact. Writes only, never runs code.",
+        tool_type="builtin",
+        source="builtin",
+        schema_definition={
+            "type": "object",
+            "properties": {
+                "filename": {"type": "string", "description": "Plain file name, e.g. hello.py"},
+                "content": {"type": "string", "description": "File contents, max 200 KB"},
+                "language": {"type": "string", "description": "Optional language hint, e.g. python"},
+            },
+            "required": ["filename", "content"],
+        },
+        parameters=None,
+        auth_type="none",
+        is_public=True,
+        tags=["code", "artifacts"],
+    ),
 ]
 
 PUBLIC_PROMPTS: list[PromptCreate] = [

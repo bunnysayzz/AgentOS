@@ -1,11 +1,14 @@
 """Builtin tool executors.
 
-The six seeded public tools (Web Search, Calculator, Current Date and
-Time, UUID Generator, JSON Formatter, Word Counter) are offered to the
-model but ``run_tool`` used to have no builtin branch, so every call
+The eight seeded public tools (Web Search, Calculator, Current Date and
+Time, UUID Generator, JSON Formatter, Word Counter, GitHub Search,
+Write Code) are offered to the model but ``run_tool`` used to have no builtin branch, so every call
 failed with "has no resolvable source URL". These executors run locally
 in-process: no external credentials, no stored secrets, no network call
-except Web Search, which uses the DuckDuckGo instant-answer API (no key).
+except Web Search (Tavily, then Brave, then DuckDuckGo; the keyed ones
+read their key from the workspace Secrets at call time) and GitHub
+Search (public repos and issues need no token; code search needs a
+GITHUB_TOKEN secret).
 
 The three workspace tools the demo seed binds to its demo agents
 (Search Knowledge Base, Get Order Status, Slack Notify) have real
@@ -44,6 +47,8 @@ _BUILTIN_SLUGS = {
     "uuid-generator",
     "json-formatter",
     "word-counter",
+    "github-search",
+    "write-code",
 }
 
 
@@ -175,6 +180,16 @@ def _word_counter(params: dict, ctx: dict | None = None) -> dict:
 
 
 async def _web_search(params: dict, ctx: dict | None = None) -> dict:
+    """Search the web: Tavily, then Brave, then DuckDuckGo.
+
+    The keyed providers run first when the workspace has their key in
+    Secrets (TAVILY_API_KEY, BRAVE_API_KEY), resolved at call time, so
+    a missing key just skips that provider instead of failing the
+    search. DuckDuckGo instant-answer needs no key and is the last
+    resort; it often returns zero real results, which is why the
+    keyed providers come first. Every provider returns the same
+    shape: {query, results: [{title, url, snippet}], provider}.
+    """
     query = str(params.get("query") or "").strip()
     if not query:
         return {"ok": False, "error": "web-search needs a 'query' argument"}
@@ -183,6 +198,105 @@ async def _web_search(params: dict, ctx: dict | None = None) -> dict:
     except (TypeError, ValueError):
         max_results = 5
     max_results = max(1, min(max_results, 10))
+    db = (ctx or {}).get("db")
+    workspace_id = (ctx or {}).get("workspace_id")
+    if db is not None and workspace_id:
+        from app.services import secret_service
+
+        tavily_key = await secret_service.get_secret_value_by_slug(
+            db, workspace_id, "TAVILY_API_KEY"
+        )
+        if tavily_key:
+            result = await _search_tavily(query, max_results, tavily_key)
+            if result is not None:
+                return result
+        brave_key = await secret_service.get_secret_value_by_slug(
+            db, workspace_id, "BRAVE_API_KEY"
+        )
+        if brave_key:
+            result = await _search_brave(query, max_results, brave_key)
+            if result is not None:
+                return result
+    return await _search_duckduckgo(query, max_results)
+
+
+async def _search_tavily(query: str, max_results: int, api_key: str) -> dict | None:
+    """One Tavily search. None when Tavily fails, so the caller falls through."""
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.post(
+                "https://api.tavily.com/search",
+                json={
+                    "api_key": api_key,
+                    "query": query,
+                    "max_results": max_results,
+                    "search_depth": "basic",
+                },
+                headers={"User-Agent": "AgentOS/1.0"},
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+    except Exception as exc:  # noqa: BLE001 - provider failure falls through
+        logger.warning("web-search Tavily failed for %r: %s", query, exc)
+        return None
+    results = [
+        {
+            "title": item.get("title") or "",
+            "url": item.get("url") or "",
+            "snippet": item.get("content") or "",
+        }
+        for item in payload.get("results") or []
+        if isinstance(item, dict)
+    ]
+    return {
+        "ok": True,
+        "data": {
+            "query": query,
+            "results": results[:max_results],
+            "provider": "tavily",
+        },
+    }
+
+
+async def _search_brave(query: str, max_results: int, api_key: str) -> dict | None:
+    """One Brave search. None when Brave fails, so the caller falls through."""
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.get(
+                "https://api.search.brave.com/res/v1/web/search",
+                params={"q": query, "count": max_results},
+                headers={
+                    "X-Subscription-Token": api_key,
+                    "Accept": "application/json",
+                    "User-Agent": "AgentOS/1.0",
+                },
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+    except Exception as exc:  # noqa: BLE001 - provider failure falls through
+        logger.warning("web-search Brave failed for %r: %s", query, exc)
+        return None
+    results = [
+        {
+            "title": item.get("title") or "",
+            "url": item.get("url") or "",
+            "snippet": item.get("description") or "",
+        }
+        for item in (payload.get("web") or {}).get("results") or []
+        if isinstance(item, dict)
+    ]
+    return {
+        "ok": True,
+        "data": {
+            "query": query,
+            "results": results[:max_results],
+            "provider": "brave",
+        },
+    }
+
+
+async def _search_duckduckgo(query: str, max_results: int) -> dict:
+    """DuckDuckGo instant-answer search, the no-key fallback."""
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             resp = await client.get(
@@ -218,10 +332,200 @@ async def _web_search(params: dict, ctx: dict | None = None) -> dict:
             "data": {
                 "query": query,
                 "results": [],
+                "provider": "duckduckgo",
                 "note": "No instant-answer results for this query.",
             },
         }
-    return {"ok": True, "data": {"query": query, "results": results[:max_results]}}
+    return {
+        "ok": True,
+        "data": {"query": query, "results": results[:max_results], "provider": "duckduckgo"},
+    }
+
+
+# ─── GitHub search ──────────────────────────────────────────────
+# Public repositories and issues search need no token (60 requests an
+# hour unauthenticated). Code search needs auth, so it reads the
+# workspace GITHUB_TOKEN secret and fails with a clear message when
+# there is none, instead of returning GitHub's 401. A token also
+# lifts the rate limit for the other kinds, so it is used whenever
+# the workspace has one.
+
+_GITHUB_SEARCH_KINDS = {"repositories", "issues", "code"}
+
+
+def _github_search_item(kind: str, item: dict) -> dict:
+    if kind == "repositories":
+        return {
+            "name": item.get("full_name") or "",
+            "url": item.get("html_url") or "",
+            "description": item.get("description") or "",
+            "stars": item.get("stargazers_count") or 0,
+        }
+    if kind == "issues":
+        repo_url = item.get("repository_url") or ""
+        parts = [p for p in repo_url.split("/") if p]
+        return {
+            "title": item.get("title") or "",
+            "url": item.get("html_url") or "",
+            "state": item.get("state") or "",
+            "repository": "/".join(parts[-2:]) if len(parts) >= 2 else "",
+        }
+    repo = item.get("repository") or {}
+    return {
+        "name": item.get("name") or "",
+        "path": item.get("path") or "",
+        "repository": repo.get("full_name") or "",
+        "url": item.get("html_url") or "",
+    }
+
+
+async def _github_search(params: dict, ctx: dict | None = None) -> dict:
+    query = str(params.get("query") or "").strip()
+    if not query:
+        return {"ok": False, "error": "github-search needs a 'query' argument"}
+    kind = str(params.get("kind") or "repositories").strip().lower()
+    if kind not in _GITHUB_SEARCH_KINDS:
+        return {
+            "ok": False,
+            "error": f"github-search kind must be one of repositories, issues, code, got '{kind}'",
+        }
+    try:
+        max_results = int(params.get("max_results") or 5)
+    except (TypeError, ValueError):
+        max_results = 5
+    max_results = max(1, min(max_results, 10))
+    db = (ctx or {}).get("db")
+    workspace_id = (ctx or {}).get("workspace_id")
+    token = None
+    if db is not None and workspace_id:
+        from app.services import secret_service
+
+        token = await secret_service.get_secret_value_by_slug(
+            db, workspace_id, "GITHUB_TOKEN"
+        )
+    if kind == "code" and not token:
+        return {
+            "ok": False,
+            "error": (
+                "github-search code search needs a GitHub token. Add one as "
+                "the GITHUB_TOKEN secret on the Secrets page."
+            ),
+        }
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "AgentOS/1.0"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.get(
+                f"https://api.github.com/search/{kind}",
+                params={"q": query, "per_page": max_results},
+                headers=headers,
+            )
+            if resp.status_code == 403:
+                return {
+                    "ok": False,
+                    "error": (
+                        "GitHub search rate limit reached. Add a GITHUB_TOKEN "
+                        "secret to raise it, or try again later."
+                    ),
+                }
+            resp.raise_for_status()
+            payload = resp.json()
+    except httpx.HTTPStatusError as exc:
+        return {"ok": False, "error": f"github search failed: HTTP {exc.response.status_code}"}
+    except Exception as exc:  # noqa: BLE001 - network failure is a retryable tool error
+        logger.warning("github-search failed for %r: %s", query, exc)
+        return {"ok": False, "error": f"github search failed: {exc}", "retryable": True}
+    items = [
+        _github_search_item(kind, item)
+        for item in payload.get("items") or []
+        if isinstance(item, dict)
+    ]
+    return {
+        "ok": True,
+        "data": {
+            "kind": kind,
+            "total_count": payload.get("total_count", len(items)),
+            "items": items[:max_results],
+        },
+    }
+
+
+# ─── Write code ─────────────────────────────────────────────────
+# Writes a file into the workspace as an artifact: downloadable,
+# versioned, and readable from the Artifacts page. It never touches
+# the host filesystem, and it never runs the code. Running code needs
+# a sandbox service with its own account (E2B, Daytona), which is
+# not wired up, so this tool only writes. A second write of the same
+# filename creates a second artifact row; the returned artifact_id
+# says which one it is.
+
+_WRITE_CODE_MAX_BYTES = 200 * 1024
+
+_CODE_CONTENT_TYPES = {
+    ".py": "text/x-python",
+    ".js": "text/javascript",
+    ".ts": "text/typescript",
+    ".json": "application/json",
+    ".md": "text/markdown",
+    ".html": "text/html",
+    ".css": "text/css",
+    ".sh": "text/x-sh",
+    ".yaml": "text/yaml",
+    ".yml": "text/yaml",
+    ".txt": "text/plain",
+}
+
+
+async def _write_code(params: dict, ctx: dict | None = None) -> dict:
+    filename = str(params.get("filename") or "").strip()
+    content = params.get("content")
+    if not filename:
+        return {"ok": False, "error": "write-code needs a 'filename' argument"}
+    if "/" in filename or "\\" in filename or ".." in filename:
+        return {
+            "ok": False,
+            "error": "write-code filename must be a plain file name, no folders or ..",
+        }
+    if len(filename) > 128:
+        return {"ok": False, "error": "write-code filename is too long (max 128 characters)"}
+    if content is None or str(content) == "":
+        return {"ok": False, "error": "write-code needs a 'content' argument"}
+    data = str(content).encode("utf-8")
+    if len(data) > _WRITE_CODE_MAX_BYTES:
+        return {"ok": False, "error": "write-code content is too large (max 200 KB)"}
+    db = (ctx or {}).get("db")
+    workspace_id = (ctx or {}).get("workspace_id")
+    if db is None or not workspace_id:
+        return {"ok": False, "error": "write-code needs a workspace to write into"}
+    language = str(params.get("language") or "").strip()
+    suffix = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    content_type = _CODE_CONTENT_TYPES.get(suffix, "text/plain")
+    from app.schemas.artifact import ArtifactCreate
+    from app.services import artifact_service
+
+    try:
+        artifact = await artifact_service.create_artifact(
+            db,
+            str(workspace_id),
+            ArtifactCreate(
+                name=filename,
+                content_type=content_type,
+                metadata={"language": language, "tool": "write-code"},
+            ),
+            data=data,
+        )
+    except Exception as exc:  # noqa: BLE001 - storage errors become tool errors
+        return {"ok": False, "error": f"write-code failed: {exc}"}
+    return {
+        "ok": True,
+        "data": {
+            "artifact_id": str(artifact.get("id")),
+            "filename": filename,
+            "size_bytes": len(data),
+            "content_type": content_type,
+        },
+    }
 
 
 # ─── Demo workspace tools ─────────────────────────────────────────
@@ -388,6 +692,8 @@ _BUILTIN_EXECUTORS = {
     "uuid-generator": _uuid_generator,
     "json-formatter": _json_formatter,
     "word-counter": _word_counter,
+    "github-search": _github_search,
+    "write-code": _write_code,
 }
 
 
