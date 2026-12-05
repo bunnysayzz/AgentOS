@@ -196,11 +196,23 @@ async def list_audit_logs(
 
 
 async def get_workspace_stats(db: FirestoreDB, workspace_id: str, days: int = 7) -> dict:
-    """Get workspace dashboard statistics."""
+    """Get workspace dashboard statistics.
+
+    Usage totals (LLM calls, tokens, runs) come from the llm_calls
+    ledger and the run store as well as from telemetry events: a run
+    that only wrote llm_calls used to leave this page at 0 events and
+    $0.0000 even though real model spend happened.
+    """
+    from app.services import mcp_service, run_store
+
     since = datetime.now(timezone.utc) - timedelta(days=days)
     since_iso = since.isoformat()
 
     rows = db.query_since(EVENTS, "workspace_id", str(workspace_id), since_iso)
+    llm_rows = db.query_since(mcp_service.LLM_CALLS, "workspace_id", str(workspace_id), since_iso)
+    _, run_total = await run_store.list_runs(
+        db, workspace_id=str(workspace_id), since_iso=since_iso, page=1, page_size=1
+    )
 
     event_counts: dict[str, int] = {}
     error_count = 0
@@ -229,4 +241,8 @@ async def get_workspace_stats(db: FirestoreDB, workspace_id: str, days: int = 7)
         "avg_duration_ms": round(sum(durations) / len(durations), 2) if durations else 0.0,
         "events_by_type": event_counts,
         "audit_by_action": audit_counts,
+        "llm_calls": len(llm_rows),
+        "total_tokens": sum(r.get("total_tokens") or 0 for r in llm_rows),
+        "llm_cost_usd": round(float(sum(r.get("cost_usd") or 0 for r in llm_rows)), 6),
+        "agent_runs": run_total,
     }

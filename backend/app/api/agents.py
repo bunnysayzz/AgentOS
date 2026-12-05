@@ -172,8 +172,16 @@ async def execute_agent(
     agent: Agent = Depends(get_agent_or_404),
     workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
+    auto_start: bool = Query(True, description="Start the run right away (default). Pass false for the two-step create-then-start path."),
 ):
-    """Execute an agent (creates a new execution)."""
+    """Execute an agent (creates a new execution, and starts it by default).
+
+    ``auto_start`` is true by default, so one call runs the agent: the
+    old two-step path (execute, then POST .../start) still works for
+    callers that want to create the execution first and start it later.
+    Either way the run goes through the shared runtime and lands in the
+    same run store as POST .../runs.
+    """
     if agent.status != AgentStatus.ACTIVE:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -181,6 +189,13 @@ async def execute_agent(
         )
 
     execution = await agent_service.create_execution(db, agent.id, exec_in)
+    if auto_start:
+        try:
+            execution = await agent_service.start_execution(db, execution)
+        except agent_service.InvalidTransitionError as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
+        from app.services.execution_engine import run_agent_execution, schedule
+        schedule(db, lambda: run_agent_execution(db, str(execution["id"])))
     return AgentExecutionResponse.model_validate(execution)
 
 
@@ -241,11 +256,24 @@ async def cancel_execution(
     workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
 ):
-    """Cancel a running/paused execution."""
+    """Cancel a running/paused execution.
+
+    Flags the linked run too, so a run in flight stops before its next
+    LLM call instead of running on after the execution row says cancelled.
+    """
     execution = await agent_service.get_execution_by_id(db, execution_id)
     if execution is None or execution.agent_id != agent.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
     try:
+        from app.services import run_store
+
+        run = await run_store.get_run_by_execution(db, str(execution_id))
+        if run is not None and run.get("status") in ("pending", "running"):
+            run["cancel_requested"] = True
+            if run.get("status") == "pending":
+                run_store.finish_run(db, run, "cancelled", error_message="Run cancelled.")
+            else:
+                run_store.save_run(db, run)
         execution = await agent_service.cancel_execution(db, execution)
         return AgentExecutionResponse.model_validate(execution)
     except agent_service.InvalidTransitionError as e:
@@ -259,11 +287,21 @@ async def pause_execution(
     workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
 ):
-    """Pause a running execution."""
+    """Pause a running execution.
+
+    Flags the linked run, so the runtime checkpoints and stops at the
+    next step boundary instead of running on while the row says paused.
+    """
     execution = await agent_service.get_execution_by_id(db, execution_id)
     if execution is None or execution.agent_id != agent.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
     try:
+        from app.services import run_store
+
+        run = await run_store.get_run_by_execution(db, str(execution_id))
+        if run is not None and run.get("status") == "running":
+            run["pause_requested"] = True
+            run_store.save_run(db, run)
         execution = await agent_service.pause_execution(db, execution)
         return AgentExecutionResponse.model_validate(execution)
     except agent_service.InvalidTransitionError as e:
@@ -276,13 +314,22 @@ async def resume_execution(
     agent: Agent = Depends(get_agent_or_404),
     workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
+    auto_run: bool = Query(True, description="Re-run the agent from its checkpoint right away"),
 ):
-    """Resume a paused execution."""
+    """Resume a paused execution from its checkpoint.
+
+    Flips the row back to RUNNING and re-schedules the engine, which
+    picks the run up from its checkpointed messages instead of starting
+    over. Pass auto_run=false to flip the state only, like start does.
+    """
     execution = await agent_service.get_execution_by_id(db, execution_id)
     if execution is None or execution.agent_id != agent.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
     try:
         execution = await agent_service.resume_execution(db, execution)
+        if auto_run:
+            from app.services.execution_engine import run_agent_execution, schedule
+            schedule(db, lambda: run_agent_execution(db, str(execution["id"])))
         return AgentExecutionResponse.model_validate(execution)
     except agent_service.InvalidTransitionError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
