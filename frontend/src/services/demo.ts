@@ -78,6 +78,10 @@ export interface SetupStatus {
   gallery_public: boolean
   default_provider: string
   default_model: string
+  password_min_length?: number
+  session_timeout_hours?: number
+  instance_name?: string
+  instance_tagline?: string
 }
 
 /** Public: first-run setup state + public deployment flags. */

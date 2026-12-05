@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { useAuthStore } from './authStore'
+import { useAuthStore, sessionExpired } from './authStore'
 
 const USER = { id: 'u1', email: 'a@b.com', username: 'ab', fullName: 'A B' }
 
@@ -43,6 +43,36 @@ describe('authStore', () => {
     expect(s.accessToken).toBeNull()
     expect(s.refreshToken).toBeNull()
     expect(s.user).toBeNull()
+  })
+
+  it('setAuth records the sign-in time', () => {
+    const before = Date.now()
+    useAuthStore.getState().setAuth('access', 'refresh', USER)
+    const s = useAuthStore.getState()
+    expect(s.signedInAt).not.toBeNull()
+    expect(s.signedInAt!).toBeGreaterThanOrEqual(before)
+    expect(s.signedInAt!).toBeLessThanOrEqual(Date.now())
+  })
+
+  it('sessionExpired is false before the cap and true after it', () => {
+    const now = Date.now()
+    expect(sessionExpired(null, 24, now)).toBe(false)
+    expect(sessionExpired(now - 23 * 3_600_000, 24, now)).toBe(false)
+    expect(sessionExpired(now - 25 * 3_600_000, 24, now)).toBe(true)
+    expect(sessionExpired(now - 25 * 3_600_000, 0, now)).toBe(false)
+  })
+
+  it('checkSessionTimeout signs out only past the cap', () => {
+    useAuthStore.getState().setAuth('a', 'r', USER)
+    useAuthStore.setState({ signedInAt: Date.now() - 23 * 3_600_000 })
+    expect(useAuthStore.getState().checkSessionTimeout(24)).toBe(false)
+    expect(useAuthStore.getState().isAuthenticated).toBe(true)
+
+    useAuthStore.setState({ signedInAt: Date.now() - 25 * 3_600_000 })
+    expect(useAuthStore.getState().checkSessionTimeout(24)).toBe(true)
+    const s = useAuthStore.getState()
+    expect(s.isAuthenticated).toBe(false)
+    expect(s.signedInAt).toBeNull()
   })
 
   it('setUser updates the user without touching tokens', () => {

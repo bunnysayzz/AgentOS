@@ -23,10 +23,24 @@ interface AuthState {
    * (acknowledgeWelcome).
    */
   justSignedIn: boolean
+  /** When the current sign-in started (ms since epoch, persisted). The
+   * session_timeout_hours deployment setting caps the sign-in at N hours
+   * from this timestamp; Firebase tokens still refresh hourly underneath,
+   * this is the app-level session cap. Null when signed out. */
+  signedInAt: number | null
   setAuth: (access: string, refresh: string, user: AuthUser | null) => void
   clearAuth: () => void
   setUser: (user: AuthUser | null) => void
   acknowledgeWelcome: () => void
+  /** Sign out when the session is older than timeoutHours. Returns true
+   * when it signed out, false otherwise. No-op in local mode. */
+  checkSessionTimeout: (timeoutHours: number) => boolean
+}
+
+/** Pure check used by checkSessionTimeout and its tests. */
+export function sessionExpired(signedInAt: number | null, timeoutHours: number, now = Date.now()): boolean {
+  if (signedInAt === null || !(timeoutHours > 0)) return false
+  return now - signedInAt > timeoutHours * 3_600_000
 }
 
 // Local mode (VITE_LOCAL_MODE=1): the backend serves a synthetic local
@@ -40,6 +54,7 @@ const LOCAL_AUTH_STATE = {
   user: { ...LOCAL_USER },
   isAuthenticated: true,
   justSignedIn: false,
+  signedInAt: null,
 }
 
 const INITIAL_STATE = isLocalMode()
@@ -50,11 +65,12 @@ const INITIAL_STATE = isLocalMode()
       user: null,
       isAuthenticated: false,
       justSignedIn: false,
+      signedInAt: null,
     }
 
 export const useAuthStore = create<AuthState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       ...INITIAL_STATE,
 
       setAuth: (access, refresh, user) => {
@@ -66,6 +82,7 @@ export const useAuthStore = create<AuthState>()(
           user,
           isAuthenticated: true,
           justSignedIn: true,
+          signedInAt: Date.now(),
         })
       },
 
@@ -78,12 +95,22 @@ export const useAuthStore = create<AuthState>()(
           user: null,
           isAuthenticated: false,
           justSignedIn: false,
+          signedInAt: null,
         })
       },
 
       setUser: (user) => set({ user }),
 
       acknowledgeWelcome: () => set({ justSignedIn: false }),
+
+      checkSessionTimeout: (timeoutHours) => {
+        if (isLocalMode()) return false
+        const state = get()
+        if (!state.isAuthenticated) return false
+        if (!sessionExpired(state.signedInAt, timeoutHours)) return false
+        get().clearAuth()
+        return true
+      },
     }),
     {
       name: 'agentos-auth',
@@ -96,6 +123,7 @@ export const useAuthStore = create<AuthState>()(
         refreshToken: state.refreshToken,
         user: state.user,
         isAuthenticated: state.isAuthenticated,
+        signedInAt: state.signedInAt,
       }),
 
       merge: (persisted, current) => {
@@ -120,6 +148,7 @@ export const useAuthStore = create<AuthState>()(
           refreshToken: persistedState.refreshToken ?? current.refreshToken,
           user: persistedState.user ?? current.user,
           isAuthenticated: persistedState.isAuthenticated ?? current.isAuthenticated,
+          signedInAt: persistedState.signedInAt ?? current.signedInAt,
         }
       },
     },

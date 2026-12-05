@@ -100,6 +100,9 @@ function AgentsContent({ wsId }: { wsId: string }) {
     if (setupStatus?.default_model) {
       setForm((f) => ({ ...f, model_name: setupStatus.default_model! }))
     }
+    if (setupStatus?.default_provider) {
+      setForm((f) => ({ ...f, model_provider: setupStatus.default_provider! }))
+    }
     setShowCreate(true)
   }
 
