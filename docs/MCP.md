@@ -54,6 +54,8 @@ workspaces first to discover IDs.
 # Point the Inspector at a running server with a token:
 npx @modelcontextprotocol/inspector
 # Transport: Streamable HTTP, URL: http://localhost:8000/mcp
+# (local dev - on your own deployment use your deployment's origin,
+# e.g. https://your-host/mcp; the API Keys page shows your own URL)
 # Header: Authorization: Bearer <your agos_ key or MCP_ACCESS_TOKEN>
 ```
 
@@ -83,6 +85,11 @@ python -m app.services.mcp_server
   }
 }
 ```
+
+The URL above is local dev. On your own deployment replace the origin
+with your deployment's origin (`https://your-host/mcp`); the API Keys
+page in the app ("Connect an AI agent") shows the config with your own
+URL filled in, so copy it from there instead of from this doc.
 
 ## The gateway: `/api/v1/mcp/*`
 

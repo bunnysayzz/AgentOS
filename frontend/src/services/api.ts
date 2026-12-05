@@ -2,9 +2,9 @@ import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios'
 import { useAuthStore } from '@/stores/authStore'
 import { firebaseAuth, firebaseSignOut, getCurrentIdToken } from '@/services/firebase'
 import { isLocalMode } from '@/utils/localMode'
+import { getApiBaseUrl } from '@/utils/runtimeEnv'
 
-const API_BASE = import.meta.env.VITE_API_URL
-if (!API_BASE) throw new Error('[api] Missing env var: VITE_API_URL')
+const API_BASE = getApiBaseUrl()
 
 
 const api = axios.create({

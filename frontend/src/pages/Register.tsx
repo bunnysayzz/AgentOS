@@ -8,8 +8,9 @@ import { useAuthStore } from '@/stores/authStore'
 import { fetchSetupStatus } from '@/services/demo'
 import { passwordMinLength, instanceEyebrow, instanceName } from '@/utils/setupFlags'
 import { loginWithGoogle, signupWithFirebaseEmail, checkGoogleRedirect, firebaseUserToStoreUser, type FirebaseUser } from '@/services/firebase'
+import { getApiBaseUrl } from '@/utils/runtimeEnv'
 
-const API_BASE = import.meta.env.VITE_API_URL
+const API_BASE = getApiBaseUrl()
 
 export default function Register() {
   const navigate = useNavigate()
