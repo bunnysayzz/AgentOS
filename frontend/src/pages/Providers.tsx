@@ -10,6 +10,7 @@ import { toast } from '@/components/Toast'
 import { apiErrorMessage } from '@/types/api'
 import ProviderCard from '@/components/providers/ProviderCard'
 import AddProviderForm from '@/components/providers/AddProviderForm'
+import CustomProviderForm from '@/components/providers/CustomProviderForm'
 import WorkspaceOverrides from '@/components/providers/WorkspaceOverrides'
 import {
   getProviderColor, getProviderLabel,
@@ -189,6 +190,9 @@ export default function Providers() {
         onAdd={() => { void handleAdd() }}
       />
 
+      {/* ── Custom provider (any OpenAI-compatible endpoint) ── */}
+      <CustomProviderForm />
+
       {/* ── Configured Providers ── */}
       {isLoading ? (
         <div className="grid gap-3">
@@ -206,7 +210,7 @@ export default function Providers() {
             <ProviderCard
               key={config.provider}
               config={config}
-              label={getProviderLabel(config.provider)}
+              label={config.display_name || getProviderLabel(config.provider)}
               color={getProviderColor(config.provider)}
               testResult={testResults[config.provider]}
               editOpen={editProvider === config.provider}
