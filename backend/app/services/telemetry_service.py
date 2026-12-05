@@ -41,10 +41,14 @@ def prune_retention(db, telemetry_days: int | None = None, audit_days: int | Non
                 deleted += 1
         return deleted
 
+    claims_cutoff = (now - timedelta(days=2)).isoformat()
     return {
         "telemetry_events": _prune(EVENTS, telemetry_cutoff),
         "audit_logs": _prune(AUDIT, audit_cutoff),
         "admin_audit": _prune(ADMIN_AUDIT, audit_cutoff),
+        # Scheduler firing claims (see app.core.scheduler): one small
+        # row per firing, only needed to dedupe the minute it covers.
+        "scheduler_claims": _prune("scheduler_claims", claims_cutoff),
     }
 
 

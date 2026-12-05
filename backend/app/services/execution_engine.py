@@ -1348,6 +1348,7 @@ async def _walk_dag(
     workflow_chain: tuple = (),
     persist_heartbeat: bool = True,
     approval_node_id: str | None = None,
+    completed_nodes: set | None = None,
 ) -> tuple[dict, bool]:
     """Walk one DAG in topological order, executing each live node.
 
@@ -1357,16 +1358,38 @@ async def _walk_dag(
     condition result; untaken branches are marked SKIPPED, never run.
     Nested walks (loop bodies, sub-workflows) share this code so a node
     behaves the same at any depth.
+
+    ``completed_nodes`` is the resume set from the run snapshot: nodes
+    already in it are skipped at the top level (their outputs are in
+    the snapshot context), so a resume never repeats a side effect.
+    A pause or cancel that lands mid-run stops the top-level walk at
+    the next node boundary; the walk returns parked so the caller does
+    not complete the run, and the snapshot already holds the progress.
     """
     order = _topological_order(nodes, edges)
     skipped: set = set()
     condition_results: dict = {}
     gate_marked = False
+    completed = completed_nodes if completed_nodes is not None else set()
 
     for node in order:
         nid = node.get("id")
         if not nid:
             continue
+
+        # Pause/cancel lands while the run is in flight (top level
+        # only: a loop body finishes its current iteration, then the
+        # top-level walk stops). The snapshot already holds the
+        # context and completed nodes, so a resume picks up here.
+        if depth == 0:
+            fresh = await workflow_service.get_execution(db, execution["id"])
+            if fresh is not None and fresh.get("status") in (
+                WorkflowExecutionStatus.PAUSED.value,
+                WorkflowExecutionStatus.CANCELLED.value,
+            ):
+                fresh["snapshot"] = {"context": context, "completed_nodes": sorted(completed)}
+                db.set(workflow_service.WORKFLOW_EXECUTIONS, fresh["id"], fresh)
+                return context, True
 
         # Mark the previously parked approval gate as passed once we resume.
         if approval_node_id and not gate_marked:
@@ -1376,6 +1399,15 @@ async def _walk_dag(
                     db, gate_node, NodeStatus.COMPLETED, output_data={"approved": True}
                 )
             gate_marked = True
+
+        ntype = (node.get("type") or "").lower()
+        # Resume: this node already ran, its output is in the snapshot
+        # context. Do not re-run it, and restore a condition result so
+        # downstream branch edges evaluate the same way as the first run.
+        if depth == 0 and nid in completed:
+            if ntype == "condition":
+                condition_results[nid] = bool((context.get(nid) or {}).get("result"))
+            continue
 
         if not _node_active(nid, edges, skipped, condition_results):
             gnode = await execution_graph_service.create_node(
@@ -1413,6 +1445,7 @@ async def _walk_dag(
             await workflow_service.request_approval(db, execution)
             execution["snapshot"] = {
                 "context": context,
+                "completed_nodes": sorted(completed),
                 "pending_node": nid,
                 "approval_node_id": gnode["id"],
             }
@@ -1429,8 +1462,16 @@ async def _walk_dag(
             condition_results[nid] = bool(output.get("result"))
 
         # Heartbeat: persist progress so resume/cancel can see where we are.
+        # Reload first: the engine holds a stale copy, and a blind
+        # rewrite would clobber a pause or cancel that landed while
+        # this node was running. The fresh row keeps its status.
         if persist_heartbeat:
-            execution["snapshot"] = {"context": context}
+            if depth == 0:
+                completed.add(nid)
+            fresh_hb = await workflow_service.get_execution(db, execution["id"])
+            if fresh_hb is not None:
+                execution = fresh_hb
+            execution["snapshot"] = {"context": context, "completed_nodes": sorted(completed)}
             db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
 
     return context, False
@@ -1456,6 +1497,7 @@ async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
     node_count = len(nodes)
     snapshot = execution.get("snapshot") or {}
     context = dict(snapshot.get("context") or {})
+    completed_nodes = set(snapshot.get("completed_nodes") or [])
     graph_nodes: dict = {}
 
     # On resume after an approval gate, skip everything up to and including
@@ -1475,6 +1517,10 @@ async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
         remaining_ids = {n.get("id") for n in remaining}
         edges = [e for e in edges if e.get("source") in remaining_ids and e.get("target") in remaining_ids]
 
+    # Resume after a pause is handled inside _walk_dag: nodes already in
+    # completed_nodes are skipped there (their outputs are in the snapshot
+    # context), so re-running them cannot repeat side effects or bill twice.
+
     # The parked approval gate's graph node should read as passed on resume.
     approval_node_id = snapshot.get("approval_node_id")
 
@@ -1483,12 +1529,21 @@ async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
             db, workflow, execution, nodes, edges, context, graph_nodes,
             depth=0, workflow_chain=(str(workflow["id"]),),
             approval_node_id=approval_node_id,
+            completed_nodes=completed_nodes,
         )
         if parked:
             return
 
+        # Reload before finishing: a pause that landed after the last
+        # node owns the row, and completing a PAUSED row would raise.
+        fresh = await workflow_service.get_execution(db, execution["id"])
+        if fresh is not None and fresh.get("status") in (
+            WorkflowExecutionStatus.PAUSED.value,
+            WorkflowExecutionStatus.CANCELLED.value,
+        ):
+            return
         await workflow_service.complete_execution(
-            db, execution, output_data={"results": {k: v for k, v in context.items()}}
+            db, fresh or execution, output_data={"results": {k: v for k, v in context.items()}}
         )
         await _record_telemetry(
             db,
@@ -1504,7 +1559,17 @@ async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
             duration_ms=None,
         )
     except Exception as exc:
-        await workflow_service.fail_execution(db, execution, str(exc))
+        # A pause or cancel that lands between the last node and the
+        # completion owns the row: completing or failing it here would
+        # raise (both refuse a PAUSED/CANCELLED row) and leave the run
+        # stuck. Leave the status alone.
+        fresh = await workflow_service.get_execution(db, execution["id"])
+        if fresh is not None and fresh.get("status") in (
+            WorkflowExecutionStatus.PAUSED.value,
+            WorkflowExecutionStatus.CANCELLED.value,
+        ):
+            return
+        await workflow_service.fail_execution(db, fresh or execution, str(exc))
         await _record_telemetry(
             db,
             workflow.get("workspace_id") if workflow else None,
