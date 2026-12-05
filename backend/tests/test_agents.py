@@ -102,6 +102,9 @@ class TestAgentExecutionLifecycle:
         assert resp.status_code == 400  # draft cannot execute
 
     async def test_activate_then_execute_creates_pending(self, client, auth_headers, test_workspace):
+        # The two-step path (auto_start=false) still creates a pending
+        # execution; the default auto-starts the run (see
+        # test_agent_runs_api.TestExecuteAutoStart).
         agent = await _create_agent(client, auth_headers, test_workspace["id"])
         await client.patch(
             f"/api/v1/workspaces/{test_workspace['id']}/agents/{agent['id']}",
@@ -109,7 +112,7 @@ class TestAgentExecutionLifecycle:
             headers=auth_headers,
         )
         resp = await client.post(
-            f"/api/v1/workspaces/{test_workspace['id']}/agents/{agent['id']}/execute",
+            f"/api/v1/workspaces/{test_workspace['id']}/agents/{agent['id']}/execute?auto_start=false",
             json={"input_data": {"question": "hi"}},
             headers=auth_headers,
         )
@@ -128,7 +131,7 @@ class TestAgentExecutionLifecycle:
         )
         exec_data = (
             await client.post(
-                f"/api/v1/workspaces/{test_workspace['id']}/agents/{agent['id']}/execute",
+                f"/api/v1/workspaces/{test_workspace['id']}/agents/{agent['id']}/execute?auto_start=false",
                 json={},
                 headers=auth_headers,
             )
@@ -144,8 +147,9 @@ class TestAgentExecutionLifecycle:
         r = await client.post(f"{base}/pause", headers=auth_headers)
         assert r.status_code == 200 and r.json()["status"] == "paused"
 
-        # paused -> running
-        r = await client.post(f"{base}/resume", headers=auth_headers)
+        # paused -> running (auto_run=false keeps the state machine manual:
+        # the default would re-run the agent and finish the execution)
+        r = await client.post(f"{base}/resume?auto_run=false", headers=auth_headers)
         assert r.status_code == 200 and r.json()["status"] == "running"
 
         # running -> cancelled
@@ -161,7 +165,7 @@ class TestAgentExecutionLifecycle:
         )
         eid = (
             await client.post(
-                f"/api/v1/workspaces/{test_workspace['id']}/agents/{agent['id']}/execute",
+                f"/api/v1/workspaces/{test_workspace['id']}/agents/{agent['id']}/execute?auto_start=false",
                 json={},
                 headers=auth_headers,
             )

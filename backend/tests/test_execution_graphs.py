@@ -22,9 +22,11 @@ async def _create_execution(client, auth_headers, ws_id):
         json={"status": "active"},
         headers=auth_headers,
     )
+    # Two-step path: these tests are about the graph API, not about
+    # running the agent, so the execution stays pending with no nodes.
     return (
         await client.post(
-            f"/api/v1/workspaces/{ws_id}/agents/{agent['id']}/execute",
+            f"/api/v1/workspaces/{ws_id}/agents/{agent['id']}/execute?auto_start=false",
             json={},
             headers=auth_headers,
         )

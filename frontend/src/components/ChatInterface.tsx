@@ -32,6 +32,7 @@ interface ChatInterfaceProps {
   systemPrompt?: string
   defaultModel?: string
   workspaceId?: string
+  agentId?: string
   showProviderSelector?: boolean
   height?: string
   title?: string
@@ -151,6 +152,7 @@ export default function ChatInterface({
   systemPrompt,
   defaultModel = 'gpt-4o-mini',
   workspaceId,
+  agentId,
   showProviderSelector = true,
   height = '500px',
   title = 'Chat',
@@ -185,6 +187,11 @@ export default function ChatInterface({
   const pendingRef = useRef<string | null>(null)
   const controllerRef = useRef<AbortController | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  // Agent chat goes through the runs API (same runner + trace store as the
+  // execute endpoint), not the MCP gateway: one code path for every run.
+  // The session id carries over between turns so history stays continuous.
+  const isAgentChat = !!agentId && !!workspaceId
+  const sessionIdRef = useRef<string | null>(null)
 
   // If the chat unmounts mid-stream (tab switch), stop the request instead of
   // letting it mutate state that is no longer on screen.
@@ -326,19 +333,38 @@ export default function ChatInterface({
       const controller = new AbortController()
       controllerRef.current = controller
 
+      // Agent chat streams from the runs API; the plain chat keeps the MCP
+      // gateway stream. Same URL/body shape on both, so the read loop below
+      // only branches on the event names.
+      const streamUrl = isAgentChat
+        ? `${API_BASE}/api/v1/workspaces/${workspaceId}/agents/${agentId}/runs`
+        : `${API_BASE}/mcp/chat/stream`
+      const streamBody = isAgentChat
+        ? { input: content, mode: 'stream', ...(sessionIdRef.current ? { session_id: sessionIdRef.current } : {}) }
+        : body
+
       // A failed fetch leaves response null, same as before.
-      const response: Response | null = await fetch(`${API_BASE}/mcp/chat/stream`, {
-        method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal,
+      const response: Response | null = await fetch(streamUrl, {
+        method: 'POST', headers, body: JSON.stringify(streamBody), signal: controller.signal,
       }).catch(() => null)
 
       if (!response?.ok || !response.body) {
         if (!controller.signal.aborted) {
           // Non-stream fallback only when the server path failed for real -
-          // never when the user pressed Stop while connecting.
-          const fallback = await api.post('/mcp/chat/completions', { ...body, stream: false })
-          const data = fallback.data
-          const responseContent = data.choices?.[0]?.message?.content || '(empty response)'
-          setMessages((prev) => [...prev, { id: `resp-${Date.now()}`, role: 'assistant', content: responseContent, created_at: new Date().toISOString() }])
+          // never when the user pressed Stop while connecting. Agent chat
+          // falls back to a sync run on the same API, never the gateway.
+          if (isAgentChat) {
+            const fallback = await api.post(`/workspaces/${workspaceId}/agents/${agentId}/runs`, { input: content, mode: 'sync', ...(sessionIdRef.current ? { session_id: sessionIdRef.current } : {}) })
+            const data = fallback.data
+            if (data.session_id) sessionIdRef.current = data.session_id
+            const responseContent = data.output || (data.error ? `Error: ${data.error}` : '(empty response)')
+            setMessages((prev) => [...prev, { id: `resp-${Date.now()}`, role: 'assistant', content: responseContent, created_at: new Date().toISOString() }])
+          } else {
+            const fallback = await api.post('/mcp/chat/completions', { ...body, stream: false })
+            const data = fallback.data
+            const responseContent = data.choices?.[0]?.message?.content || '(empty response)'
+            setMessages((prev) => [...prev, { id: `resp-${Date.now()}`, role: 'assistant', content: responseContent, created_at: new Date().toISOString() }])
+          }
         }
         setMessages((prev) => prev.filter((m) => m.id !== assistantId))
         pendingRef.current = null
@@ -395,7 +421,22 @@ export default function ChatInterface({
             if (!payloadStr) continue
             try {
               const payload = JSON.parse(payloadStr)
-              if (payload.type === 'delta') {
+              if (isAgentChat) {
+                // Runs API events: RunStarted / ModelDelta / ToolCallStarted
+                // / ToolCallCompleted / RunCompleted | RunFailed | RunPaused.
+                if (payload.type === 'run_started' || payload.type === 'run_completed') {
+                  if (payload.session_id) sessionIdRef.current = payload.session_id
+                } else if (payload.type === 'model_delta') {
+                  tokenQueue += payload.content || ''
+                  scheduleFlush()
+                } else if (payload.type === 'tool_call_completed' && payload.ok === false) {
+                  streamError = `Tool ${payload.tool || 'call'} failed`
+                } else if (payload.type === 'run_failed') {
+                  streamError = payload.error || 'Run failed'
+                } else if (payload.type === 'run_paused') {
+                  streamError = 'Run paused'
+                }
+              } else if (payload.type === 'delta') {
                 tokenQueue += payload.content
                 scheduleFlush()
               } else if (payload.type === 'error') {
@@ -477,6 +518,9 @@ export default function ChatInterface({
   }
 
   const hasProviders = providerList.length > 0
+  // Agent chat runs on the agent's own provider/model, so the picker is
+  // hidden and the input never waits on the provider list.
+  const chatReady = isAgentChat || hasProviders
   const currentConfig = providerList.find((p) => p.provider === selectedProvider)
   const availableModels = getModelsForProvider(selectedProvider)
   const isResponding = pendingId !== null
@@ -504,7 +548,7 @@ export default function ChatInterface({
           </div>
         </div>
 
-        {hasProviders && (
+        {hasProviders && !isAgentChat && (
           <div className="flex items-center gap-1.5 min-w-0">
             {/* Provider */}
             <div className="relative flex-shrink-0">
@@ -644,10 +688,10 @@ export default function ChatInterface({
             Sign in to chat with your own agents.
           </p>
         )}
-        {!isGuest && !hasProviders && providersLoading && (
+        {!isGuest && !chatReady && providersLoading && (
           <p className="text-xs text-surface-500 mb-2.5">Loading providers…</p>
         )}
-        {!isGuest && !hasProviders && !providersLoading && providersFailed && (
+        {!isGuest && !chatReady && !providersLoading && providersFailed && (
           <p className="text-xs text-surface-500 mb-2.5">
             Could not load providers. Check your connection and{' '}
             <button type="button" onClick={retryProviders} className="text-primary-400 hover:text-primary-300 font-medium underline underline-offset-2">
@@ -656,7 +700,7 @@ export default function ChatInterface({
             .
           </p>
         )}
-        {!isGuest && !hasProviders && !providersLoading && !providersFailed && (
+        {!isGuest && !chatReady && !providersLoading && !providersFailed && (
           <p className="text-xs text-surface-500 mb-2.5">
             No provider configured yet.{' '}
             <Link to="/providers" className="text-primary-400 hover:text-primary-300 font-medium underline underline-offset-2">
@@ -676,21 +720,21 @@ export default function ChatInterface({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={hasProviders ? placeholder : 'Configure a provider first...'}
+            placeholder={chatReady ? placeholder : 'Configure a provider first...'}
             className="flex-1 min-w-0 bg-surface-800/50 border border-surface-700/30 rounded-xl text-sm px-4 py-3 resize-none min-h-[44px] max-h-[120px] text-surface-100 placeholder:text-surface-500 focus:outline-none focus:border-primary-500/50 focus:ring-1 focus:ring-primary-500/20 transition-all hover:border-surface-600/50"
             rows={1}
-            disabled={!hasProviders || isGuest}
+            disabled={!chatReady || isGuest}
           />
           <button
             onClick={isResponding ? stopGenerating : handleSend}
-            disabled={!isResponding && (!input.trim() || sendMutation.isPending || !hasProviders || isGuest)}
+            disabled={!isResponding && (!input.trim() || sendMutation.isPending || !chatReady || isGuest)}
             title={isResponding ? 'Stop generating' : 'Send message'}
             aria-label={isResponding ? 'Stop generating' : 'Send message'}
             className={cn(
               'flex items-center justify-center w-11 h-11 rounded-xl transition-all duration-150 flex-shrink-0',
               isResponding
                 ? 'bg-gradient-to-br from-red-500 to-rose-600 text-white shadow-lg shadow-red-500/25 hover:shadow-red-500/40 hover:scale-105 active:scale-95'
-                : input.trim() && !sendMutation.isPending && hasProviders && !isGuest
+                : input.trim() && !sendMutation.isPending && chatReady && !isGuest
                   ? 'btn-primary hover:scale-105 active:scale-95'
                   : 'bg-surface-700/40 text-surface-500 cursor-not-allowed'
             )}

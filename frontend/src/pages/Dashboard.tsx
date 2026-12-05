@@ -168,6 +168,11 @@ export default function Dashboard() {
             artifactCount: rawWs.artifact_count ?? 0,
             telemetryEvents: rawWs.telemetry_events ?? 0,
             telemetryErrors: rawWs.telemetry_errors ?? 0,
+            callCount: rawWs.call_count ?? 0,
+            totalTokens: rawWs.total_tokens ?? 0,
+            totalCost: rawWs.total_cost_usd ?? 0,
+            runCount: rawWs.run_count ?? 0,
+            recentRuns: Array.isArray(rawWs.recent_runs) ? rawWs.recent_runs : [],
           }
         : null
       return {
@@ -765,6 +770,30 @@ export default function Dashboard() {
                   <p className="text-2xl font-bold text-emerald-400 tabular-nums">{stats.totalCost > 0 ? `$${stats.totalCost.toFixed(4)}` : '$0'}</p>
                   <p className="text-xs text-surface-500 mt-1">Spend (7d)</p>
                 </div>
+              </div>
+            </section>
+          )}
+
+          {/* Recent runs - every run is visible with model, tokens, cost, time */}
+          {wsStats && wsStats.recentRuns.length > 0 && (
+            <section className="glass-panel p-5">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="font-medium text-sm">Recent runs</h3>
+                <Link to="/telemetry" className="text-xs text-primary-400 hover:text-primary-300 transition-colors flex items-center gap-1">
+                  View telemetry <ArrowRightIcon size={11} />
+                </Link>
+              </div>
+              <div className="space-y-2">
+                {wsStats.recentRuns.map((run: { run_id: string; agent_name?: string; status?: string; model?: string; total_tokens?: number; cost_usd?: number; created_at?: string }) => (
+                  <div key={run.run_id} className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-surface-800/40 border border-surface-700/25 px-4 py-3">
+                    <span className="text-sm font-medium text-surface-100">{run.agent_name || 'Agent'}</span>
+                    <span className="text-xs text-surface-400">{run.status}</span>
+                    {run.model ? <span className="text-xs text-surface-400">{run.model}</span> : null}
+                    <span className="text-xs text-surface-400 tabular-nums">{(run.total_tokens ?? 0).toLocaleString()} tokens</span>
+                    <span className="text-xs text-emerald-400 tabular-nums">${(run.cost_usd ?? 0).toFixed(4)}</span>
+                    {run.created_at ? <span className="text-xs text-surface-500 ml-auto">{new Date(run.created_at).toLocaleString()}</span> : null}
+                  </div>
+                ))}
               </div>
             </section>
           )}

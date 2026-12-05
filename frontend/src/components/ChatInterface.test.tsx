@@ -203,4 +203,65 @@ describe('ChatInterface', () => {
 
     expect(await screen.findByText(/chat cleared!/i)).toBeInTheDocument()
   })
+
+  it('agent chat posts to the runs API, not the MCP gateway', async () => {
+    // AgentDetail passes agentId: the chat tab must use the same runs API
+    // as execute, with the sync fallback on the same endpoint.
+    ;(api.post as any).mockResolvedValue({
+      data: { run_id: 'run-1', session_id: 'sess-1', status: 'completed', output: 'Ran it!' },
+    })
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <ChatInterface title="Agent Chat" placeholder="Type a message..." workspaceId="ws-1" agentId="agent-1" showProviderSelector={false} />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    const input = await screen.findByPlaceholderText('Type a message...')
+    expect(input).not.toBeDisabled()
+    await user.type(input, 'do the thing{enter}')
+
+    expect(await screen.findByText('Ran it!')).toBeInTheDocument()
+    expect(api.post).toHaveBeenCalledWith('/workspaces/ws-1/agents/agent-1/runs', expect.objectContaining({
+      input: 'do the thing',
+      mode: 'sync',
+    }))
+    expect(api.post).not.toHaveBeenCalledWith('/mcp/chat/completions', expect.anything())
+  })
+
+  it('agent chat streams run events from the runs API', async () => {
+    const sse = [
+      'event: RunStarted\ndata: {"type":"run_started","run_id":"run-9","session_id":"sess-9"}\n\n',
+      'event: ModelDelta\ndata: {"type":"model_delta","content":"Hello "}\n\n',
+      'event: ModelDelta\ndata: {"type":"model_delta","content":"back!"}\n\n',
+      'event: RunCompleted\ndata: {"type":"run_completed","run_id":"run-9","session_id":"sess-9","status":"completed"}\n\n',
+    ].join('')
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(sse))
+        controller.close()
+      },
+    })
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, body: stream })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <ChatInterface title="Agent Chat" placeholder="Type a message..." workspaceId="ws-1" agentId="agent-1" showProviderSelector={false} />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    const input = await screen.findByPlaceholderText('Type a message...')
+    await user.type(input, 'hi{enter}')
+
+    expect(await screen.findByText('Hello back!')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/workspaces/ws-1/agents/agent-1/runs'),
+      expect.objectContaining({ method: 'POST' }),
+    )
+    vi.unstubAllGlobals()
+  })
 })
