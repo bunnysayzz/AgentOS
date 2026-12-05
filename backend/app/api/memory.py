@@ -8,7 +8,7 @@ from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.api.deps import get_current_active_user
 from app.api.workspaces import get_workspace_for_guest_read, get_workspace_or_404, require_workspace_role
-from app.schemas.memory import MemoryEntryCreate, MemoryEntryResponse
+from app.schemas.memory import MemoryEntryCreate, MemoryEntryResponse, MemorySessionSummary
 from app.models.user import User
 from app.models.workspace import Workspace, MembershipRole
 from app.services import memory_service
@@ -50,6 +50,24 @@ async def store_memory(
         db, entry_in, workspace_id=workspace.id, agent_id=agent_id
     )
     return MemoryEntryResponse.model_validate(entry)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/memory/sessions",
+    response_model=list[MemorySessionSummary],
+)
+async def list_memory_sessions(
+    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    limit: int = Query(50, ge=1, le=200),
+    db: FirestoreDB = Depends(get_db),
+):
+    """List session summaries for a workspace.
+
+    The UI shows this list so users can pick a session instead of
+    pasting an ID they were never shown.
+    """
+    summaries = await memory_service.list_workspace_sessions(db, workspace.id, limit=limit)
+    return [MemorySessionSummary.model_validate(s) for s in summaries]
 
 
 @router.get(

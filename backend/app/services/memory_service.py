@@ -94,6 +94,58 @@ async def list_workspace_memory(
     return rows[:limit]
 
 
+async def list_workspace_sessions(
+    db: FirestoreDB,
+    workspace_id: str,
+    limit: int = 50,
+) -> list[dict]:
+    """List session summaries for a workspace (Zep-style list endpoint).
+
+    Groups the workspace's entries by session_id so the UI can show a
+    clickable session list instead of asking the user to paste an ID
+    they were never shown. Each summary carries the entry count, first
+    and last activity, the agents that wrote to the session, and a
+    preview taken from the earliest user message.
+    """
+    rows = [
+        r for r in db.query(MEMORY, "workspace_id", str(workspace_id))
+        if not r.get("deleted_at") and r.get("session_id")
+    ]
+    rows.sort(key=lambda r: r.get("created_at") or "")
+    by_session: dict[str, dict] = {}
+    for r in rows:
+        sid = str(r.get("session_id"))
+        cur = by_session.get(sid)
+        if cur is None:
+            cur = {
+                "session_id": sid,
+                "entry_count": 0,
+                "first_created_at": r.get("created_at"),
+                "last_created_at": r.get("created_at"),
+                "agent_ids": set(),
+                "preview": None,
+            }
+            by_session[sid] = cur
+        cur["entry_count"] += 1
+        cur["last_created_at"] = r.get("created_at")
+        if r.get("agent_id"):
+            cur["agent_ids"].add(str(r.get("agent_id")))
+        if cur["preview"] is None and (r.get("role") or "") == "user":
+            text = (r.get("content") or "").strip()
+            if text:
+                cur["preview"] = text[:140]
+    summaries = []
+    for cur in by_session.values():
+        if cur["preview"] is None:
+            first = next((r for r in rows if str(r.get("session_id")) == cur["session_id"]), None)
+            if first and (first.get("content") or "").strip():
+                cur["preview"] = str(first.get("content")).strip()[:140]
+        cur["agent_ids"] = sorted(cur["agent_ids"])
+        summaries.append(cur)
+    summaries.sort(key=lambda s: s.get("last_created_at") or "", reverse=True)
+    return summaries[:limit]
+
+
 async def delete_entry(db: FirestoreDB, entry: dict) -> None:
     db.delete(MEMORY, entry["id"])
 
