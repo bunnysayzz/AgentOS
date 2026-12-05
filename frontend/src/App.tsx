@@ -130,6 +130,10 @@ Promise.all(PRELOAD).catch(() => {})
 // RequireAuth gate. Single list, rendered gated or ungated below.
 const ACCOUNT_ROUTES: { path: string; element: ReactNode }[] = [
   { path: '/profile', element: <Profile /> },
+  // /settings has no page of its own: the sidebar Settings entry goes to
+  // /profile, and typing /settings used to hit the 404 page. Redirect
+  // instead of adding a second settings surface.
+  { path: '/settings', element: <Navigate to="/profile" replace /> },
   { path: '/api-keys', element: <ApiKeys /> },
   { path: '/secrets', element: <Secrets /> },
   { path: '/workspaces/:workspaceId/secrets', element: <Secrets /> },
