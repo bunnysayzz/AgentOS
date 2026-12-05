@@ -414,6 +414,7 @@ async def run_tool(
     execution_id: str | None = None,
     user_id: str | None = None,
     run_id: str | None = None,
+    max_retries: int | None = None,
 ) -> tuple[dict, int]:
     """Execute one tool call with per-tool retry and a circuit breaker.
 
@@ -424,12 +425,22 @@ async def run_tool(
     policy and the breaker around it. ``user_id``/``run_id`` are only
     for the tool-call audit trail. A tool whose breaker is open fails
     fast with 0 attempts and no outbound call.
+
+    ``max_retries`` overrides the tool's own retry config when given.
+    Workflow tool nodes pass 0: the node retry policy owns retries
+    there, and letting this layer retry too would double-count attempts
+    (a node with max_attempts 3 would make up to 6 calls). Agent runs,
+    MCP, and the test-execute endpoint use the default, which retries
+    a transient failure once.
     """
     tool_id = str(tool.get("id") or tool.get("slug") or "unknown")
     blocked = circuit_breaker.check_breaker(tool_id)
     if blocked:
         return {"ok": False, "error": blocked}, 0
-    max_retries, backoff, max_backoff = _retry_config(tool)
+    config_max, backoff, max_backoff = _retry_config(tool)
+    if max_retries is not None:
+        config_max = max(0, min(int(max_retries), 5))
+    max_retries = config_max
     attempts = 0
     result: dict = {"ok": False, "error": "tool was not attempted"}
     while attempts <= max_retries:
@@ -1511,7 +1522,12 @@ async def _run_workflow_tool(
     started = time.monotonic()
 
     try:
-        output, _attempts = await run_tool(db, tool, params=node_input, execution_id=execution["id"])
+        # No retry here: the node retry policy owns retries, run_tool
+        # with its default would retry again and double-count attempts.
+        output, _attempts = await run_tool(
+            db, tool, params=node_input, execution_id=execution["id"],
+            max_retries=0,
+        )
         if not output.get("ok"):
             raise ValueError(str(output.get("error") or "Tool call failed"))
         await execution_graph_service.update_node_status(
