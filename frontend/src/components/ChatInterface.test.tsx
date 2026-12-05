@@ -35,6 +35,7 @@ describe('ChatInterface', () => {
       user: { id: 'u1', email: 'a@b.com', username: 'a', fullName: 'A' },
     })
     vi.clearAllMocks()
+    queryClient.clear()
   })
 
   it('renders the welcome message and configured provider', async () => {
@@ -84,7 +85,45 @@ describe('ChatInterface', () => {
     const input = await screen.findByPlaceholderText('Configure a provider first...')
     expect(input).toBeDisabled()
     // The no-provider state links to provider setup instead of dead-ending.
-    expect(screen.getByRole('link', { name: /configure a provider first/i })).toHaveAttribute('href', '/providers')
+    // (findByRole, not getByRole: the link only appears once the provider
+    // fetch has settled, while the input is disabled from the first render.)
+    expect(await screen.findByRole('link', { name: /configure a provider first/i })).toHaveAttribute('href', '/providers')
+  })
+
+  it('says the fetch failed (with a retry) instead of blaming the setup', async () => {
+    // Regression: a failed provider fetch used to render exactly like
+    // "no provider configured", so a blip during sign-in left the chat
+    // dead with a message blaming the user's setup.
+    ;(api.get as any).mockRejectedValue(new Error('network down'))
+    renderChat()
+    expect(await screen.findByText(/could not load providers/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument()
+    expect(screen.queryByText(/no provider configured yet/i)).not.toBeInTheDocument()
+    const input = screen.getByPlaceholderText('Configure a provider first...')
+    expect(input).toBeDisabled()
+  })
+
+  it('enables chat from a workspace provider override when the instance list is empty', async () => {
+    // A workspace with its own key routes fine on the backend, so the
+    // chat must not demand an instance-level provider first.
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws-1/providers') {
+        return Promise.resolve({
+          data: [{ provider: 'openai', is_active: true, default_model: 'gpt-4o-mini' }],
+        })
+      }
+      return Promise.resolve({ data: [] })
+    })
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <ChatInterface title="Test Chat" placeholder="Type a message..." workspaceId="ws-1" />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    const input = await screen.findByPlaceholderText('Type a message...')
+    expect(input).not.toBeDisabled()
+    expect(screen.queryByText(/no provider configured yet/i)).not.toBeInTheDocument()
   })
 
   it('clears the chat history', async () => {
