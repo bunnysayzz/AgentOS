@@ -137,7 +137,7 @@ async def execute_tool_endpoint(
     Resolves a registered tool by id, or an MCP synthetic id
     (``mcp:{server}:{name}``). Arguments are validated against the
     tool schema first (400 lists the problems). The call goes through
-    the run loop's retry + circuit breaker, so the response carries
+    the tool runner's retry + circuit breaker, so the response carries
     the attempts it took. cost_usd is 0: tools carry no price, only
     model calls do.
     """
@@ -163,8 +163,10 @@ async def execute_tool_endpoint(
         )
     execution_id = new_id()
     started = time.monotonic()
-    result, attempts = await agent_runtime.execute_tool(
-        db, tool, body.args or {}, execution_id=execution_id,
+    from app.services.execution_engine import run_tool
+
+    result, attempts = await run_tool(
+        db, tool, params=body.args or {}, execution_id=execution_id,
         user_id=str(current_user.id),
     )
     return ToolExecuteResponse(

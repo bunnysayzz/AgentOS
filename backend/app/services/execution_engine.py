@@ -6,7 +6,9 @@ This is the runtime that turns execution *records* into real work:
   gateway (honoring the agent's configured provider + model), records an
   execution-graph node with tokens/cost, records a telemetry event, and
   completes/fails the execution.
-- ``run_tool`` invokes a tool's HTTP endpoint with resolved params and auth.
+- ``run_tool`` invokes a tool's HTTP endpoint with resolved params and auth,
+  with per-tool retry and a circuit breaker, so chat, workflow nodes, MCP,
+  and test-execute all get the same behaviour.
 - ``run_workflow_execution`` walks a workflow's DAG in topological order,
   executing agent/tool nodes, recording a graph node per node, pausing at
   approval gates, and completing/failing the overall execution.
@@ -19,6 +21,8 @@ never raises out of the background task.
 import asyncio
 import json
 import logging
+import random
+import re
 import time
 from datetime import datetime, timezone
 
@@ -35,6 +39,7 @@ from app.services import (
     agent_runtime,
     agent_service,
     builtin_tools,
+    circuit_breaker,
     custom_mcp_service,
     execution_graph_service,
     guardrails,
@@ -345,6 +350,63 @@ def _build_tool_headers(tool: dict) -> dict:
     return headers
 
 
+_TRANSIENT_HTTP = {429, 500, 502, 503, 504}
+_HTTP_CODE_RE = re.compile(r"HTTP (\d{3})")
+
+
+def _is_transient_tool_error(result: dict) -> bool:
+    """True when a failed tool call is worth one retry.
+
+    Transient is 429/5xx and transport errors (timeouts, connect
+    failures). 4xx auth errors (400/401/403/404) are never retried:
+    retrying a bad credential or a bad request just burns the budget.
+    """
+    if result.get("ok"):
+        return False
+    if result.get("retryable"):
+        return True
+    error = str(result.get("error") or "")
+    match = _HTTP_CODE_RE.search(error)
+    if match:
+        return int(match.group(1)) in _TRANSIENT_HTTP
+    lowered = error.lower()
+    return any(
+        token in lowered
+        for token in ("timed out", "timeout", "connecterror", "connection", "temporarily")
+    )
+
+
+def _retry_config(tool: dict) -> tuple[int, float, float]:
+    """Per-tool retry config: (max_retries, backoff_seconds, max_backoff).
+
+    Read from ``parameters.retry_config`` (or a top-level
+    ``retry_config`` field). Defaults keep the old behavior: 1 retry
+    (2 attempts total) with 1s base backoff, capped at 30s. The plan
+    draft said default 2 retries, but the Phase 1 test pins "retried
+    exactly once", so the default stays 1; set max_retries on the tool
+    to raise it.
+    """
+    cfg = (tool.get("parameters") or {}).get("retry_config") or tool.get("retry_config") or {}
+    if not isinstance(cfg, dict):
+        cfg = {}
+    try:
+        max_retries = int(cfg.get("max_retries", 1))
+    except (TypeError, ValueError):
+        max_retries = 1
+    max_retries = max(0, min(max_retries, 5))
+    try:
+        backoff = float(cfg.get("backoff_seconds", 1.0))
+    except (TypeError, ValueError):
+        backoff = 1.0
+    backoff = max(0.0, backoff)
+    try:
+        max_backoff = float(cfg.get("max_backoff_seconds", 30.0))
+    except (TypeError, ValueError):
+        max_backoff = 30.0
+    max_backoff = max(backoff, max_backoff)
+    return max_retries, backoff, max_backoff
+
+
 async def run_tool(
     db: FirestoreDB,
     tool: dict,
@@ -352,14 +414,57 @@ async def run_tool(
     execution_id: str | None = None,
     user_id: str | None = None,
     run_id: str | None = None,
-) -> dict:
-    """Invoke a tool and record the tool execution.
+) -> tuple[dict, int]:
+    """Execute one tool call with per-tool retry and a circuit breaker.
 
-    Thin wrapper around :func:`_run_tool_once`: the call itself is
-    unchanged, this only adds the audit-log entry (who called what,
-    when, with what args) so every tool call, from any caller, lands
-    in the audit trail. ``user_id``/``run_id`` come from the agent
-    runtime; other callers leave them blank.
+    Returns (result, attempts). This is the one execution path for
+    every caller (agent runs, workflow tool nodes, MCP execute_tool,
+    the test-execute endpoint): the builtin branch and the HTTP path
+    both live in :func:`_run_tool_recorded`, this only adds the retry
+    policy and the breaker around it. ``user_id``/``run_id`` are only
+    for the tool-call audit trail. A tool whose breaker is open fails
+    fast with 0 attempts and no outbound call.
+    """
+    tool_id = str(tool.get("id") or tool.get("slug") or "unknown")
+    blocked = circuit_breaker.check_breaker(tool_id)
+    if blocked:
+        return {"ok": False, "error": blocked}, 0
+    max_retries, backoff, max_backoff = _retry_config(tool)
+    attempts = 0
+    result: dict = {"ok": False, "error": "tool was not attempted"}
+    while attempts <= max_retries:
+        attempts += 1
+        result = await _run_tool_recorded(
+            db, tool, params=params, execution_id=execution_id,
+            user_id=user_id, run_id=run_id,
+        )
+        if result.get("ok") or not _is_transient_tool_error(result):
+            break
+        if attempts <= max_retries:
+            delay = min(max_backoff, backoff * (2 ** (attempts - 1))) + random.uniform(0, 0.5)
+            await asyncio.sleep(delay)
+    if result.get("ok"):
+        circuit_breaker.record_success(tool_id)
+    else:
+        circuit_breaker.record_failure(tool_id)
+    return result, attempts
+
+
+async def _run_tool_recorded(
+    db: FirestoreDB,
+    tool: dict,
+    params: dict | None = None,
+    execution_id: str | None = None,
+    user_id: str | None = None,
+    run_id: str | None = None,
+) -> dict:
+    """Invoke a tool once and record the tool execution.
+
+    The call itself is unchanged; this only adds the audit-log entry
+    (who called what, when, with what args) so every tool call, from
+    any caller, lands in the audit trail. ``user_id``/``run_id`` come
+    from the agent runtime; other callers leave them blank. Each
+    retry attempt is a separate recorded call.
     """
     started = time.monotonic()
     output = await _run_tool_once(db, tool, params=params, execution_id=execution_id)
@@ -1406,7 +1511,7 @@ async def _run_workflow_tool(
     started = time.monotonic()
 
     try:
-        output = await run_tool(db, tool, params=node_input, execution_id=execution["id"])
+        output, _attempts = await run_tool(db, tool, params=node_input, execution_id=execution["id"])
         if not output.get("ok"):
             raise ValueError(str(output.get("error") or "Tool call failed"))
         await execution_graph_service.update_node_status(

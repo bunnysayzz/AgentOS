@@ -238,7 +238,8 @@ async def execute_tool(workspace_id: str, tool_name: str, params: dict) -> dict:
 
     from app.services.execution_engine import run_tool
 
-    return await run_tool(db, tool, params=params or {})
+    result, _attempts = await run_tool(db, tool, params=params or {})
+    return result
 
 
 # ─── Chat ───────────────────────────────────────────
