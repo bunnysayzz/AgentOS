@@ -2765,10 +2765,12 @@ class Mutation:
         workspace_id: strawberry.ID,
         id: strawberry.ID,
         auto_run: bool = True,
+        decision: str | None = None,
+        note: str | None = None,
     ) -> WorkflowExecution:
         """Approve a workflow execution waiting on a human. REST twin: POST .../executions/{id}/approve (Admin+)."""
         return await resolve_approve_workflow_execution(
-            info, str(workspace_id), str(id), auto_run
+            info, str(workspace_id), str(id), auto_run, decision, note
         )
 
     @strawberry.field

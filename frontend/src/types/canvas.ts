@@ -288,6 +288,9 @@ function triggerLabel(triggerType?: string): string {
 function edgeSourceHandle(e: DagEdge): string | null {
   if (e.sourceHandle) return e.sourceHandle
   if (e.condition != null) return String(e.condition)
+  // Switch and router-agent edges carry the case/scenario label; it is
+  // the handle id on the source node.
+  if (e.label != null) return String(e.label)
   return null
 }
 

@@ -39,9 +39,18 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
   const hasError = errors.length > 0
   const isCondition = d.nodeType === 'condition'
   const isAgent = d.nodeType === 'agent'
+  const isSwitch = d.nodeType === 'switch'
+  const cfg = (d.config || {}) as Record<string, unknown>
+  const switchHandles: string[] = isSwitch
+    ? [
+        ...((cfg.cases as { label?: string }[] | undefined) || [])
+          .map((c) => String(c?.label || ''))
+          .filter(Boolean),
+        'default',
+      ]
+    : []
   const border = GROUP_BORDER[d.group || ''] || 'border-l-surface-600'
   const status = hasError ? errors[0] : configuredSummary(d)
-  const cfg = (d.config || {}) as Record<string, unknown>
   const subSlots = isAgent ? agentSubSlots(cfg) : null
 
   return (
@@ -85,7 +94,8 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
           {d.label} · {status}
         </p>
       </div>
-      {/* Output handles. Condition nodes get one per case, labelled. */}
+      {/* Output handles. Condition nodes get one per case, labelled.
+          Switch nodes get one per case label plus default. */}
       {isCondition ? (
         <>
           <Handle
@@ -106,6 +116,27 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
           />
           <span className="absolute -right-9 top-[26%] text-[10px] font-semibold text-emerald-400 pointer-events-none">true</span>
           <span className="absolute -right-9 top-[62%] text-[10px] font-semibold text-red-400 pointer-events-none">false</span>
+        </>
+      ) : isSwitch ? (
+        <>
+          {switchHandles.map((label, i) => (
+            <span key={label}>
+              <Handle
+                type="source"
+                position={Position.Right}
+                id={label}
+                data-testid={`source-${id}-${label}`}
+                style={{ top: `${((i + 1) * 100) / (switchHandles.length + 1)}%` }}
+                className="!w-3 !h-3 !bg-amber-400 !border-surface-900"
+              />
+              <span
+                className="absolute -right-9 text-[10px] font-semibold text-amber-400 pointer-events-none"
+                style={{ top: `calc(${((i + 1) * 100) / (switchHandles.length + 1)}% - 6px)` }}
+              >
+                {label}
+              </span>
+            </span>
+          ))}
         </>
       ) : (
         <Handle
@@ -218,6 +249,32 @@ function configuredSummary(d: CanvasNodeData): string {
       return cfg.expression ? 'expression set' : 'no expression'
     case 'loop':
       return cfg.items ? 'items set' : 'no items'
+    case 'orchestrator':
+      return cfg.orchestrator_id ? 'orchestrator bound' : 'no orchestrator bound'
+    case 'switch': {
+      const cases = (cfg.cases as { label?: string }[] | undefined) || []
+      const labels = cases.map((c) => String(c?.label || '')).filter(Boolean)
+      return labels.length > 0 ? `cases: ${labels.join(', ')}` : 'no cases'
+    }
+    case 'merge':
+      return `mode: ${String(cfg.mode || 'append')}${cfg.wait_for_all === false ? ', first branch wins' : ''}`
+    case 'transform': {
+      const fields = (cfg.fields as { key?: string }[] | undefined) || []
+      return fields.length > 0
+        ? `sets ${fields.map((f) => String(f?.key || '')).filter(Boolean).join(', ')}`
+        : 'no fields'
+    }
+    case 'wait':
+      return cfg.seconds ? `wait ${String(cfg.seconds)}s` : cfg.until ? `wait until ${String(cfg.until)}` : 'no wait set'
+    case 'deliver':
+      return cfg.channel ? `channel: ${String(cfg.channel)}` : 'no channel'
+    case 'guardrail': {
+      const caps: string[] = []
+      if (cfg.max_cost_usd != null) caps.push(`$${String(cfg.max_cost_usd)} cap`)
+      if (cfg.max_tokens != null) caps.push(`${String(cfg.max_tokens)} tokens`)
+      if (cfg.block_on_pii) caps.push('blocks PII')
+      return caps.length > 0 ? caps.join(', ') : 'no caps set'
+    }
     default:
       return Object.keys(cfg).length > 0 ? 'configured' : 'unconfigured'
   }
