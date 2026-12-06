@@ -17,6 +17,10 @@ export interface PublicRun {
   run_id: string
   agent_id?: string
   agent_name?: string | null
+  agent_version?: number | null
+  prompt_id?: string | null
+  prompt_version?: number | null
+  system_prompt_version?: number | null
   team_id?: string | null
   status: string
   trigger_source?: string | null
@@ -98,6 +102,11 @@ export default function RunList({
               <span className="flex items-center gap-2 flex-wrap">
                 <strong className="capitalize">{run.status}</strong>
                 <TriggerSourceBadge source={run.trigger_source} />
+                {full.prompt_id && (
+                  <span className="chip text-[10px]" title="Prompt version that ran">
+                    Prompt v{full.prompt_version ?? 'latest'}
+                  </span>
+                )}
                 {usage && (
                   <span className="text-xs text-[var(--hatch-widget-muted)]">
                     {usage.total_tokens} tokens · ${Number(usage.cost_usd || 0).toFixed(5)}

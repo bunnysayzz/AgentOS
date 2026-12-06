@@ -40,6 +40,12 @@ class Agent(BaseModel):
 
     # Agent configuration
     system_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Optional binding to a Prompt Registry prompt (prompt id + pinned
+    # version; version None follows the prompt's current version).
+    # The runtime runs the bound version's content instead of the raw
+    # system_prompt string when this is set.
+    prompt_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    prompt_version: Mapped[int | None] = mapped_column(nullable=True)
     model_provider: Mapped[str] = mapped_column(String(64), default="openai", nullable=False)
     model_name: Mapped[str] = mapped_column(String(128), default="gpt-4o", nullable=False)
     temperature: Mapped[float] = mapped_column(Float, default=0.7, nullable=False)
