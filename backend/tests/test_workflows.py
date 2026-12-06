@@ -1,5 +1,9 @@
 """Workflow domain integration tests: CRUD, DAG validation, execution lifecycle, approval gate."""
 
+from app.models.workflow import WorkflowExecutionStatus, WorkflowStatus
+from app.schemas.workflow import WorkflowCreate
+from app.services import workflow_service
+
 
 async def _create_workflow(client, headers, ws_id, **overrides):
     payload = {"name": "Test Workflow", **overrides}
@@ -296,3 +300,108 @@ class TestCanvasDAGValidation:
         }
         wf = await _create_workflow(client, auth_headers, test_workspace["id"], dag_definition=dag)
         assert wf["dag_definition"] == dag
+
+
+class TestAgentSubSlotSnapshot:
+    """C3: the snapshot freezes the override; a mid-run edit to the
+    agent row never changes the running execution."""
+
+    async def test_snapshot_freezes_override_across_agent_row_edit(
+        self, db_session, test_user, monkeypatch
+    ):
+        from datetime import datetime, timezone
+
+        from app.models.agent import AgentStatus
+        from app.models.mcp import LLMProvider
+        from app.schemas.agent import AgentCreate
+        from app.schemas.mcp import ChatCompletionResponse
+        from app.schemas.workspace import WorkspaceCreate
+        from app.services import (
+            agent_runtime,
+            agent_service,
+            run_store,
+            workspace_service,
+        )
+        from app.services.execution_engine import run_workflow_execution
+
+        ws = await workspace_service.create_workspace(
+            db_session,
+            WorkspaceCreate(name="Snap WS", description="snapshot sub-slot test"),
+            owner=test_user,
+        )
+        created = await agent_service.create_agent(
+            db_session,
+            ws["id"],
+            AgentCreate(
+                name="Snap Agent",
+                description="snapshot test agent",
+                system_prompt="You are a test agent.",
+                model_provider="groq",
+                model_name="llama-3.3-70b-versatile",
+            ),
+        )
+        created["status"] = AgentStatus.ACTIVE.value
+        db_session.set(agent_service.AGENTS, created["id"], created)
+
+        wf = await workflow_service.create_workflow(
+            db_session,
+            ws["id"],
+            WorkflowCreate(
+                name="Snap Flow",
+                dag_definition={
+                    "nodes": [
+                        {
+                            "id": "a1",
+                            "type": "agent",
+                            "name": "Snap Agent",
+                            "config": {
+                                "agent_id": str(created["id"]),
+                                "model_override": {
+                                    "provider": "anthropic",
+                                    "model": "claude-sonnet-4-5",
+                                },
+                            },
+                        }
+                    ],
+                    "edges": [],
+                },
+            ),
+        )
+        # The snapshot is built at execution creation, before the edit.
+        wf["status"] = WorkflowStatus.ACTIVE.value
+        db_session.set(workflow_service.WORKFLOWS, wf["id"], wf)
+        execution = await workflow_service.create_execution(
+            db_session, wf, input_data={"input": "hi"}
+        )
+        assert execution["run_definition"]["agent_subslots"]["a1"]["model_override"] == {
+            "provider": "anthropic",
+            "model": "claude-sonnet-4-5",
+        }
+        # Mid-run edit to the agent row: a different model entirely.
+        created["model_name"] = "some-other-model"
+        created["model_provider"] = "openai"
+        db_session.set(agent_service.AGENTS, created["id"], created)
+
+        seen = []
+
+        async def fake_plain(db, request, **kwargs):
+            seen.append(request)
+            return ChatCompletionResponse(
+                id="chatcmpl-fake",
+                model=request.model,
+                provider=LLMProvider.ANTHROPIC,
+                choices=[{"index": 0, "message": {"role": "assistant", "content": "done"}, "finish_reason": "stop"}],
+                usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+                cost_usd=0.0001,
+                created=datetime.now(timezone.utc),
+            )
+
+        monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion", fake_plain)
+        execution = await workflow_service.start_execution(db_session, execution)
+        await run_workflow_execution(db_session, execution["id"])
+        done = await workflow_service.get_execution(db_session, execution["id"])
+        assert done["status"] == WorkflowExecutionStatus.COMPLETED.value
+        assert seen and seen[0].model == "claude-sonnet-4-5"
+        run = await run_store.get_run_by_execution(db_session, done["id"])
+        assert run is not None
+        assert run.get("_model") == "claude-sonnet-4-5"

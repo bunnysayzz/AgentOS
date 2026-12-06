@@ -503,9 +503,20 @@ async def _load_history(db: FirestoreDB, agent: dict, session_id: str, mode: str
     context block so the model sees what was remembered without the
     full transcript. In ``workspace`` mode the entries come from every
     session of this agent in the workspace instead of just this session.
-    A missing memory store never fails the run.
+    A missing memory store never fails the run. A workflow agent node
+    can narrow the window with config.memory_max_turns (1-50) and drop
+    the summaries with config.memory_use_summaries=false (C3 sub-slot).
     """
     history: list[ChatMessage] = []
+    config = agent.get("config") or {}
+    max_turns = config.get("memory_max_turns")
+    if not isinstance(max_turns, int) or isinstance(max_turns, bool):
+        max_turns = SESSION_HISTORY_MESSAGES
+    else:
+        max_turns = max(1, min(50, max_turns))
+    use_summaries = config.get("memory_use_summaries")
+    if not isinstance(use_summaries, bool):
+        use_summaries = True
     try:
         from app.services import memory_service
 
@@ -520,14 +531,14 @@ async def _load_history(db: FirestoreDB, agent: dict, session_id: str, mode: str
         logger.warning("session history unavailable for run: %s", exc)
         return history
     summaries = [e for e in entries if (e.get("memory_type") or "conversation") != "conversation"]
-    if summaries:
+    if use_summaries and summaries:
         joined = "\n".join(str(e.get("content") or "") for e in summaries[-3:])
         history.append(ChatMessage(
             role="system",
             content=f"Remembered context from earlier in this session:\n{joined}",
         ))
     convo = [e for e in entries if (e.get("memory_type") or "conversation") == "conversation"]
-    for entry in convo[-SESSION_HISTORY_MESSAGES:]:
+    for entry in convo[-max_turns:]:
         role = entry.get("role") or "user"
         if role not in ("user", "assistant"):
             continue
