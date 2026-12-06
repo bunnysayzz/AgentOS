@@ -1,8 +1,11 @@
 """GraphQL schema for AgentOS.
 
-PR 4 adds the dashboard reads on top of PR 3: ``DashboardStats`` and
-``WorkspaceStats`` types with the ``dashboardStats`` and
-``workspaceStats`` queries, and the frontend Dashboard migration.
+PR 5 adds the runs and telemetry reads on top of PR 4: ``Run``,
+``RunStep`` and ``ExecutionTrace`` types with the ``agentRuns``,
+``agentRun``, ``orchestratorRuns``, ``orchestratorRun``,
+``teamRuns``, ``teamRun`` and ``executionTrace`` queries, plus
+``TelemetryEvent``, ``AuditLog`` and ``TelemetryStats`` with the
+``telemetryEvents``, ``telemetryStats`` and ``auditLogs`` queries.
 No business logic lives in resolvers: they call the same services
 REST calls.
 """
@@ -18,8 +21,18 @@ from app.core.config import settings
 from app.graphql.context import GraphQLContext
 from app.graphql.queries import (
     resolve_agent,
+    resolve_agent_run,
+    resolve_agent_runs,
     resolve_agents,
+    resolve_audit_logs,
     resolve_dashboard_stats,
+    resolve_execution_trace,
+    resolve_orchestrator_run,
+    resolve_orchestrator_runs,
+    resolve_team_run,
+    resolve_team_runs,
+    resolve_telemetry_events,
+    resolve_telemetry_stats,
     resolve_workspace,
     resolve_workspace_stats,
     resolve_workspaces,
@@ -27,6 +40,14 @@ from app.graphql.queries import (
 from app.graphql.types.agent import Agent
 from app.graphql.types.common import parse_datetime as _as_datetime
 from app.graphql.types.dashboard import DashboardStats, WorkspaceStats
+from app.graphql.types.run import ExecutionTrace, Run, RunConnection
+from app.graphql.types.telemetry import (
+    AuditAction,
+    AuditLogConnection,
+    EventSeverity,
+    TelemetryEventConnection,
+    TelemetryStats,
+)
 from app.graphql.types.workspace import AgentConnection, Workspace, WorkspaceConnection
 
 
@@ -157,6 +178,181 @@ class Query:
     ) -> WorkspaceStats:
         """Resource counts for one workspace. REST twin: GET /workspaces/{id}/stats."""
         return await resolve_workspace_stats(info, str(workspace_id))
+
+    @strawberry.field
+    async def agent_runs(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        agent_id: strawberry.ID,
+        first: int | None = None,
+        after: str | None = None,
+        last: int | None = None,
+        before: str | None = None,
+    ) -> RunConnection:
+        """Runs for an agent. REST twin: GET /workspaces/{id}/agents/{aid}/runs."""
+        return await resolve_agent_runs(
+            info,
+            str(workspace_id),
+            str(agent_id),
+            first=first,
+            after=after,
+            last=last,
+            before=before,
+        )
+
+    @strawberry.field
+    async def agent_run(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        agent_id: strawberry.ID,
+        run_id: strawberry.ID,
+    ) -> Run:
+        """One agent run, with trace steps. REST twin: GET .../runs/{rid}."""
+        return await resolve_agent_run(
+            info, str(workspace_id), str(agent_id), str(run_id)
+        )
+
+    @strawberry.field
+    async def orchestrator_runs(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        orchestrator_id: strawberry.ID,
+        first: int | None = None,
+        after: str | None = None,
+        last: int | None = None,
+        before: str | None = None,
+    ) -> RunConnection:
+        """Parent runs for an orchestrator. REST twin: GET .../orchestrators/{oid}/runs."""
+        return await resolve_orchestrator_runs(
+            info,
+            str(workspace_id),
+            str(orchestrator_id),
+            first=first,
+            after=after,
+            last=last,
+            before=before,
+        )
+
+    @strawberry.field
+    async def orchestrator_run(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        orchestrator_id: strawberry.ID,
+        run_id: strawberry.ID,
+    ) -> Run:
+        """One orchestrator parent run. REST twin: GET .../runs/{rid}."""
+        return await resolve_orchestrator_run(
+            info, str(workspace_id), str(orchestrator_id), str(run_id)
+        )
+
+    @strawberry.field
+    async def team_runs(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        team_id: strawberry.ID,
+        first: int | None = None,
+        after: str | None = None,
+        last: int | None = None,
+        before: str | None = None,
+    ) -> RunConnection:
+        """Parent runs for a team. REST twin: GET .../teams/{tid}/runs."""
+        return await resolve_team_runs(
+            info,
+            str(workspace_id),
+            str(team_id),
+            first=first,
+            after=after,
+            last=last,
+            before=before,
+        )
+
+    @strawberry.field
+    async def team_run(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        team_id: strawberry.ID,
+        run_id: strawberry.ID,
+    ) -> Run:
+        """One team parent run. REST twin: GET .../runs/{rid}."""
+        return await resolve_team_run(
+            info, str(workspace_id), str(team_id), str(run_id)
+        )
+
+    @strawberry.field
+    async def telemetry_events(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        event_type: str | None = None,
+        severity: EventSeverity | None = None,
+        execution_id: strawberry.ID | None = None,
+        first: int | None = None,
+        after: str | None = None,
+        last: int | None = None,
+        before: str | None = None,
+    ) -> TelemetryEventConnection:
+        """Telemetry events. REST twin: GET /workspaces/{id}/events."""
+        return await resolve_telemetry_events(
+            info,
+            str(workspace_id),
+            event_type=event_type,
+            severity=severity,
+            execution_id=str(execution_id) if execution_id else None,
+            first=first,
+            after=after,
+            last=last,
+            before=before,
+        )
+
+    @strawberry.field
+    async def telemetry_stats(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        days: int = 7,
+    ) -> TelemetryStats:
+        """Workspace telemetry totals. REST twin: GET .../events/stats."""
+        return await resolve_telemetry_stats(info, str(workspace_id), days=days)
+
+    @strawberry.field
+    async def audit_logs(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        action: AuditAction | None = None,
+        resource_type: str | None = None,
+        first: int | None = None,
+        after: str | None = None,
+        last: int | None = None,
+        before: str | None = None,
+    ) -> AuditLogConnection:
+        """Audit logs. REST twin: GET /workspaces/{id}/audit-logs."""
+        return await resolve_audit_logs(
+            info,
+            str(workspace_id),
+            action=action,
+            resource_type=resource_type,
+            first=first,
+            after=after,
+            last=last,
+            before=before,
+        )
+
+    @strawberry.field
+    async def execution_trace(
+        self, info: Info[GraphQLContext, None], execution_id: strawberry.ID
+    ) -> ExecutionTrace:
+        """One trace for a run or a workflow execution.
+
+        REST twin: GET .../executions/{eid}/trace.
+        """
+        return await resolve_execution_trace(info, str(execution_id))
 
 
 def _build_schema() -> strawberry.Schema:
