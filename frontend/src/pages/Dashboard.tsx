@@ -8,6 +8,7 @@ import {
   RocketIcon, SparklesIcon, UsersIcon, WorkflowIcon, WrenchIcon, DollarSignIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
+import { fetchDashboardStats, fetchWorkspaceStats } from '@/services/graphql'
 import { toast } from '@/components/Toast'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
@@ -149,47 +150,64 @@ export default function Dashboard() {
     seedDemo()
   }
 
-  // ─── Dashboard stats - ONE aggregate endpoint ─────────────────────
+  // ─── Dashboard stats - ONE GraphQL query ────────────────────────
+  // The REST aggregate endpoint is gone from this page: dashboardStats
+  // carries the same payload (global totals plus the selected
+  // workspace block), already camelCase, so the only mapping left is
+  // recentRuns, whose render code reads snake_case keys.
   const globalStatsQuery = useQuery({
     queryKey: ['dashboard-stats', selectedWorkspaceId],
     queryFn: async () => {
-      const { data } = await api.get('/dashboard/stats', {
-        params: selectedWorkspaceId ? { workspace_id: selectedWorkspaceId, days: 7 } : { days: 7 },
+      const d = await fetchDashboardStats({
+        workspaceId: selectedWorkspaceId ?? null,
+        days: 7,
       })
-      const d = data || {}
-      const workspaces: { id: string; name: string; created_at?: string }[] = Array.isArray(d.workspaces) ? d.workspaces : []
-      // The server returns snake_case keys; normalize the workspace tallies
-      // to camelCase so the cards below can read them directly.
-      const rawWs = d.workspace || null
+      const workspaces: { id: string; name: string; created_at?: string }[] = (
+        d.workspaces ?? []
+      ).map((w) => ({
+        id: w.id,
+        name: w.name,
+        created_at: w.createdAt ?? undefined,
+      }))
+      const rawWs = d.workspace ?? null
       const ws = rawWs
         ? {
-            agentCount: rawWs.agent_count ?? 0,
-            workflowCount: rawWs.workflow_count ?? 0,
-            promptCount: rawWs.prompt_count ?? 0,
-            toolCount: rawWs.tool_count ?? 0,
-            teamCount: rawWs.team_count ?? 0,
-            secretCount: rawWs.secret_count ?? 0,
-            artifactCount: rawWs.artifact_count ?? 0,
-            telemetryEvents: rawWs.telemetry_events ?? 0,
-            telemetryErrors: rawWs.telemetry_errors ?? 0,
-            callCount: rawWs.call_count ?? 0,
-            totalTokens: rawWs.total_tokens ?? 0,
-            totalCost: rawWs.total_cost_usd ?? 0,
-            runCount: rawWs.run_count ?? 0,
-            recentRuns: Array.isArray(rawWs.recent_runs) ? rawWs.recent_runs : [],
+            agentCount: rawWs.agentCount ?? 0,
+            workflowCount: rawWs.workflowCount ?? 0,
+            promptCount: rawWs.promptCount ?? 0,
+            toolCount: rawWs.toolCount ?? 0,
+            teamCount: rawWs.teamCount ?? 0,
+            secretCount: rawWs.secretCount ?? 0,
+            artifactCount: rawWs.artifactCount ?? 0,
+            telemetryEvents: rawWs.telemetryEvents ?? 0,
+            telemetryErrors: rawWs.telemetryErrors ?? 0,
+            callCount: rawWs.callCount ?? 0,
+            totalTokens: rawWs.totalTokens ?? 0,
+            totalCost: rawWs.totalCostUsd ?? 0,
+            runCount: rawWs.runCount ?? 0,
+            recentRuns: (rawWs.recentRuns ?? []).map((r) => ({
+              run_id: r.runId,
+              agent_id: r.agentId,
+              agent_name: r.agentName ?? undefined,
+              status: r.status ?? undefined,
+              model: r.model ?? undefined,
+              total_tokens: r.totalTokens ?? 0,
+              cost_usd: r.costUsd ?? 0,
+              created_at: r.createdAt ?? undefined,
+            })),
           }
         : null
       return {
         workspaces,
-        workspaceCount: d.workspace_count ?? 0,
-        demoWorkspace: d.demo_workspace ?? null,
-        modelCount: d.model_count ?? 0,
-        callCount: d.call_count ?? 0,
-        totalTokens: d.total_tokens ?? 0,
-        totalCost: d.total_cost_usd ?? 0,
-        keyCount: d.key_count ?? 0,
-        configuredProviders: d.configured_providers ?? 0,
-        firstWs: d.first_ws ?? (workspaces.length > 0 ? workspaces[0].id : null),
+        workspaceCount: d.workspaceCount ?? 0,
+        demoWorkspace: d.demoWorkspace ?? null,
+        modelCount: d.modelCount ?? 0,
+        callCount: d.callCount ?? 0,
+        totalTokens: d.totalTokens ?? 0,
+        totalCost: d.totalCostUsd ?? 0,
+        keyCount: d.keyCount ?? 0,
+        configuredProviders: d.configuredProviders ?? 0,
+        firstWs: d.firstWs ?? (workspaces.length > 0 ? workspaces[0].id : null),
         ws,
       }
     },
@@ -200,29 +218,22 @@ export default function Dashboard() {
   const stats = globalStatsQuery.data
 
   // These queries must live above the `if (!stats)` early return below:
-  // hooks cannot run conditionally, and the checklist/my-invites state
-  // is only read once stats exist.
+  // hooks cannot run conditionally.
   const earlyWsId = selectedWorkspaceId || stats?.firstWs || ''
-  const earlyShowChecklist = isAuthenticated && !globalStatsQuery.isLoading && (stats?.workspaceCount ?? 0) === 0
-  const { data: checklistMembers } = useQuery({
-    queryKey: ['workspace-members', earlyWsId],
-    queryFn: () => api.get(`/workspaces/${earlyWsId}/members`).then((r) => r.data),
-    enabled: !!earlyWsId && earlyShowChecklist,
-    retry: false,
-  })
-  const { data: checklistInvites } = useQuery({
-    queryKey: ['workspace-invites', earlyWsId],
-    queryFn: () => api.get(`/workspaces/${earlyWsId}/team/invites`).then((r) => r.data),
-    enabled: !!earlyWsId && earlyShowChecklist,
-    retry: false,
-  })
-  // Pending invites for the signed-in user (shared cache key with the
-  // MyInvites component, so this is not an extra request).
-  const { data: myInvitesData } = useQuery({
-    queryKey: ['my-invites'],
-    queryFn: () => api.get('/invites/mine').then((r) => r.data),
-    enabled: isAuthenticated && !isGuest,
-    retry: false,
+  // Per-workspace resource counts, the second GraphQL query: the same
+  // counts the workspace block above carries, from the endpoint the
+  // WorkspaceDetail page reads. The merge below prefers these numbers
+  // for the resource cards; usage, telemetry and recent runs still
+  // come from the dashboardStats workspace block, which is the only
+  // place they exist. A stale selection 404s here while dashboardStats
+  // heals to the default workspace, so a missing answer falls back
+  // to the dashboardStats numbers instead of breaking the page.
+  const { data: workspaceStats } = useQuery({
+    queryKey: ['workspace-stats', earlyWsId],
+    queryFn: () => fetchWorkspaceStats({ workspaceId: earlyWsId }),
+    enabled: !!earlyWsId,
+    retry: 1,
+    staleTime: 30_000,
   })
 
   // If nothing is selected yet (fresh login, direct deep link) but the user
@@ -259,6 +270,20 @@ export default function Dashboard() {
   }
 
   const wsStats = stats.ws
+    ? {
+        ...stats.ws,
+        ...(workspaceStats
+          ? {
+              agentCount: workspaceStats.agentCount,
+              workflowCount: workspaceStats.workflowCount,
+              promptCount: workspaceStats.promptCount,
+              toolCount: workspaceStats.toolCount,
+              secretCount: workspaceStats.secretCount,
+              artifactCount: workspaceStats.artifactCount,
+            }
+          : {}),
+      }
+    : null
   const wsId = selectedWorkspaceId || stats.firstWs || ''
   const isLoading = globalStatsQuery.isLoading
   // The card and the greeting count every workspace the switcher
@@ -278,13 +303,12 @@ export default function Dashboard() {
   // No workspace yet (guest or brand-new user): the compact empty state
   // below is the onboarding entry point, not a marketing hero.
 
-  // Invite step: done once the selected workspace has a second member or
-  // a pending invite.
-  const inviteStepDone =
-    (Array.isArray(checklistMembers) ? checklistMembers.length : 0) > 1 ||
-    (Array.isArray(checklistInvites) ? checklistInvites.length : 0) > 0
-
-  const myInvites: unknown[] = Array.isArray(myInvitesData) ? myInvitesData : []
+  // Invite step: the members/invites reads that used to feed this
+  // went away with the REST stats calls, and the invites surface gets
+  // its GraphQL query in PR 6. The checklist only shows for new users
+  // with no workspaces, who have no members or pending invites yet,
+  // so the step reads as pending until then.
+  const inviteStepDone = false
 
   const checklistSteps = [
     {
@@ -756,16 +780,10 @@ export default function Dashboard() {
       )}
 
       {/* ── Invites for you - signed-in users only, hidden when empty ── */}
-      {isAuthenticated && !isGuest && myInvites.length > 0 && (
-        <div className="glass-panel p-6">
-          <div className="flex items-center gap-2 mb-4">
-            <UsersIcon size={16} className="text-primary-400" />
-            <h2 className="microlabel">Invites for you</h2>
-            <Link to="/invites" className="ml-auto text-xs text-primary-400 hover:text-primary-300">See all</Link>
-          </div>
-          <MyInvites />
-        </div>
-      )}
+      {/* MyInvites owns the section: it fetches ['my-invites'] itself
+          and renders nothing when the list is empty, so the Dashboard
+          needs no query of its own to gate it. */}
+      {isAuthenticated && !isGuest && <MyInvites panel />}
 
       {/* ── Established users - premium data dashboard ────────────── */}
       {established && (

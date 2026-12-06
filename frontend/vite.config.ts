@@ -17,6 +17,12 @@ export default defineConfig({
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
       },
+      // GraphQL lives at the backend root, not under /api/v1, so the
+      // dev server proxies it separately (same target as /api).
+      '/graphql': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
     },
   },
   build: {

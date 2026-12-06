@@ -1,10 +1,10 @@
 """GraphQL schema for AgentOS.
 
-PR 3 adds the core reads on top of PR 2: ``Workspace`` and ``Agent``
-types with the ``workspaces``, ``workspace``, ``agents`` and ``agent``
-queries, Relay connections with offset cursors, and the first
-DataLoader (``agent_by_id``). No business logic lives in resolvers:
-they call the same services REST calls.
+PR 4 adds the dashboard reads on top of PR 3: ``DashboardStats`` and
+``WorkspaceStats`` types with the ``dashboardStats`` and
+``workspaceStats`` queries, and the frontend Dashboard migration.
+No business logic lives in resolvers: they call the same services
+REST calls.
 """
 
 from datetime import datetime, timezone
@@ -19,11 +19,14 @@ from app.graphql.context import GraphQLContext
 from app.graphql.queries import (
     resolve_agent,
     resolve_agents,
+    resolve_dashboard_stats,
     resolve_workspace,
+    resolve_workspace_stats,
     resolve_workspaces,
 )
 from app.graphql.types.agent import Agent
 from app.graphql.types.common import parse_datetime as _as_datetime
+from app.graphql.types.dashboard import DashboardStats, WorkspaceStats
 from app.graphql.types.workspace import AgentConnection, Workspace, WorkspaceConnection
 
 
@@ -133,6 +136,27 @@ class Query:
     ) -> Agent:
         """One agent. REST twin: GET /workspaces/{id}/agents/{aid}."""
         return await resolve_agent(info, str(workspace_id), str(id))
+
+    @strawberry.field
+    async def dashboard_stats(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID | None = None,
+        days: int = 30,
+    ) -> DashboardStats:
+        """Aggregate dashboard numbers. REST twin: GET /api/v1/dashboard/stats."""
+        return await resolve_dashboard_stats(
+            info,
+            str(workspace_id) if workspace_id else None,
+            days=days,
+        )
+
+    @strawberry.field
+    async def workspace_stats(
+        self, info: Info[GraphQLContext, None], workspace_id: strawberry.ID
+    ) -> WorkspaceStats:
+        """Resource counts for one workspace. REST twin: GET /workspaces/{id}/stats."""
+        return await resolve_workspace_stats(info, str(workspace_id))
 
 
 def _build_schema() -> strawberry.Schema:

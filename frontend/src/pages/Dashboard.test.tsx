@@ -7,10 +7,19 @@ import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 
 vi.mock('@/services/api', () => ({
-  default: { get: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn() },
+}))
+
+// The Dashboard reads stats through the GraphQL client, not axios: the
+// fetchers are mocked at the module boundary and resolve GraphQL-shaped
+// (camelCase) payloads, the same shape the real client returns.
+vi.mock('@/services/graphql', () => ({
+  fetchDashboardStats: vi.fn(),
+  fetchWorkspaceStats: vi.fn(),
 }))
 
 import api from '@/services/api'
+import { fetchDashboardStats, fetchWorkspaceStats } from '@/services/graphql'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
@@ -26,19 +35,53 @@ function renderDashboard() {
   )
 }
 
-// Default guest responses: everything empty (single aggregate endpoint)
+// Default guest responses: everything empty (single aggregate query)
 function mockEmptyBackend() {
-  ;(api.get as any).mockImplementation((url: string) => {
-    if (url === '/dashboard/stats') {
-      return Promise.resolve({
-        data: {
-          workspaces: [], workspace_count: 0, model_count: 0, call_count: 0,
-          total_tokens: 0, total_cost_usd: 0, key_count: 0, configured_providers: 0,
-          first_ws: null, workspace: null,
-        },
-      })
-    }
-    return Promise.resolve({ data: [] })
+  ;(api.get as any).mockImplementation(() => Promise.resolve({ data: [] }))
+}
+
+// Empty dashboard stats, GraphQL-shaped, for the guest and new-user cases.
+const EMPTY_STATS = {
+  workspaces: [],
+  workspaceCount: 0,
+  modelCount: 0,
+  callCount: 0,
+  totalTokens: 0,
+  totalCostUsd: 0,
+  keyCount: 0,
+  configuredProviders: 0,
+  firstWs: null,
+  demoWorkspace: null,
+  workspace: null,
+  isGuest: false,
+  isDemo: false,
+  demoAvailable: false,
+}
+
+const EMPTY_WORKSPACE_STATS = {
+  agentCount: 0,
+  workflowCount: 0,
+  promptCount: 0,
+  toolCount: 0,
+  artifactCount: 0,
+  secretCount: 0,
+  memberCount: 0,
+}
+
+// Resolve both GraphQL fetchers from one fixture: the workspaceStats
+// counts are the fixture workspace block's resource counts, the way
+// the real endpoints agree (same service function on both).
+function mockGraphQLStats(stats: Record<string, any>) {
+  ;(fetchDashboardStats as any).mockResolvedValue(stats)
+  const ws = stats.workspace ?? {}
+  ;(fetchWorkspaceStats as any).mockResolvedValue({
+    agentCount: ws.agentCount ?? 0,
+    workflowCount: ws.workflowCount ?? 0,
+    promptCount: ws.promptCount ?? 0,
+    toolCount: ws.toolCount ?? 0,
+    artifactCount: ws.artifactCount ?? 0,
+    secretCount: ws.secretCount ?? 0,
+    memberCount: 1,
   })
 }
 
@@ -52,6 +95,8 @@ describe('Dashboard - guest mode', () => {
     queryClient.clear()
     vi.clearAllMocks()
     mockEmptyBackend()
+    ;(fetchDashboardStats as any).mockResolvedValue(EMPTY_STATS)
+    ;(fetchWorkspaceStats as any).mockResolvedValue(EMPTY_WORKSPACE_STATS)
   })
 
   it('shows the demo workspace to guests, not the landing hero', async () => {
@@ -108,6 +153,8 @@ describe('Dashboard - authenticated', () => {
     queryClient.clear()
     vi.clearAllMocks()
     mockEmptyBackend()
+    ;(fetchDashboardStats as any).mockResolvedValue(EMPTY_STATS)
+    ;(fetchWorkspaceStats as any).mockResolvedValue(EMPTY_WORKSPACE_STATS)
   })
 
   it('shows the getting-started checklist, not broken zero-stats, when the user has no workspace yet', async () => {
@@ -122,21 +169,14 @@ describe('Dashboard - authenticated', () => {
   })
 
   it('welcomes the user and shows real stats when a workspace exists', async () => {
-    ;(api.get as any).mockImplementation((url: string) => {
-      if (url === '/dashboard/stats') {
-        return Promise.resolve({
-          data: {
-            workspaces: [{ id: 'ws-1', name: 'Prod' }], workspace_count: 1,
-            model_count: 1, call_count: 0, total_tokens: 0, total_cost_usd: 0,
-            key_count: 1, configured_providers: 1, first_ws: 'ws-1',
-            workspace: {
-              agent_count: 1, workflow_count: 1, prompt_count: 0, tool_count: 0,
-              secret_count: 0, artifact_count: 0, telemetry_events: 0, telemetry_errors: 0,
-            },
-          },
-        })
-      }
-      return Promise.resolve({ data: [] })
+    mockGraphQLStats({
+      workspaces: [{ id: 'ws-1', name: 'Prod' }], workspaceCount: 1,
+      modelCount: 1, callCount: 0, totalTokens: 0, totalCostUsd: 0,
+      keyCount: 1, configuredProviders: 1, firstWs: 'ws-1',
+      workspace: {
+        agentCount: 1, workflowCount: 1, promptCount: 0, toolCount: 0,
+        secretCount: 0, artifactCount: 0, telemetryEvents: 0, telemetryErrors: 0,
+      },
     })
 
     renderDashboard()
@@ -164,23 +204,16 @@ describe('Dashboard - authenticated', () => {
   it('skips the welcome hero after a refresh (justSignedIn cleared) and shows data first', async () => {
     // Return visit after refresh: the ephemeral flag did not survive.
     mockAuth({ justSignedIn: false })
-    ;(api.get as any).mockImplementation((url: string) => {
-      if (url === '/dashboard/stats') {
-        return Promise.resolve({
-          data: {
-            workspaces: [{ id: 'ws-1', name: 'Prod' }], workspace_count: 1,
-            model_count: 3, call_count: 42, total_tokens: 12000, total_cost_usd: 0.0042,
-            key_count: 2, configured_providers: 2, first_ws: 'ws-1',
-            workspace: {
-              agent_count: 2, workflow_count: 1, prompt_count: 4, tool_count: 3,
-              team_count: 1, secret_count: 2, artifact_count: 5,
-              call_count: 42, total_tokens: 12000, total_cost_usd: 0.0042,
-              telemetry_events: 120, telemetry_errors: 3,
-            },
-          },
-        })
-      }
-      return Promise.resolve({ data: [] })
+    mockGraphQLStats({
+      workspaces: [{ id: 'ws-1', name: 'Prod' }], workspaceCount: 1,
+      modelCount: 3, callCount: 42, totalTokens: 12000, totalCostUsd: 0.0042,
+      keyCount: 2, configuredProviders: 2, firstWs: 'ws-1',
+      workspace: {
+        agentCount: 2, workflowCount: 1, promptCount: 4, toolCount: 3,
+        teamCount: 1, secretCount: 2, artifactCount: 5,
+        callCount: 42, totalTokens: 12000, totalCostUsd: 0.0042,
+        telemetryEvents: 120, telemetryErrors: 3,
+      },
     })
 
     renderDashboard()
@@ -206,23 +239,16 @@ describe('Dashboard - authenticated', () => {
     // next to recent runs with tokens, or a global count in a workspace
     // that had run nothing.
     mockAuth({ justSignedIn: false })
-    ;(api.get as any).mockImplementation((url: string) => {
-      if (url === '/dashboard/stats') {
-        return Promise.resolve({
-          data: {
-            workspaces: [{ id: 'ws-1', name: 'Prod', created_at: '2026-12-01T00:00:00Z' }],
-            workspace_count: 1, model_count: 3, call_count: 42, total_tokens: 12000,
-            total_cost_usd: 0.0042, key_count: 2, configured_providers: 2, first_ws: 'ws-1',
-            workspace: {
-              agent_count: 0, workflow_count: 0, prompt_count: 0, tool_count: 0,
-              team_count: 0, secret_count: 0, artifact_count: 0,
-              call_count: 0, total_tokens: 0, total_cost_usd: 0,
-              telemetry_events: 0, telemetry_errors: 0,
-            },
-          },
-        })
-      }
-      return Promise.resolve({ data: [] })
+    mockGraphQLStats({
+      workspaces: [{ id: 'ws-1', name: 'Prod', createdAt: '2026-12-01T00:00:00Z' }],
+      workspaceCount: 1, modelCount: 3, callCount: 42, totalTokens: 12000,
+      totalCostUsd: 0.0042, keyCount: 2, configuredProviders: 2, firstWs: 'ws-1',
+      workspace: {
+        agentCount: 0, workflowCount: 0, promptCount: 0, toolCount: 0,
+        teamCount: 0, secretCount: 0, artifactCount: 0,
+        callCount: 0, totalTokens: 0, totalCostUsd: 0,
+        telemetryEvents: 0, telemetryErrors: 0,
+      },
     })
 
     renderDashboard()
@@ -236,25 +262,18 @@ describe('Dashboard - authenticated', () => {
 
   it('switching the workspace chip updates the shared store and refetches stats', async () => {
     // Two workspaces -> the header workspace selector appears.
-    ;(api.get as any).mockImplementation((url: string) => {
-      if (url === '/dashboard/stats') {
-        return Promise.resolve({
-          data: {
-            workspaces: [
-              { id: 'ws-1', name: 'Prod' },
-              { id: 'ws-2', name: 'Staging' },
-            ],
-            workspace_count: 2, model_count: 1, call_count: 5, total_tokens: 100,
-            total_cost_usd: 0.001, key_count: 1, configured_providers: 1,
-            first_ws: 'ws-1',
-            workspace: {
-              agent_count: 0, workflow_count: 0, prompt_count: 0, tool_count: 0,
-              secret_count: 0, artifact_count: 0, telemetry_events: 0, telemetry_errors: 0,
-            },
-          },
-        })
-      }
-      return Promise.resolve({ data: [] })
+    mockGraphQLStats({
+      workspaces: [
+        { id: 'ws-1', name: 'Prod' },
+        { id: 'ws-2', name: 'Staging' },
+      ],
+      workspaceCount: 2, modelCount: 1, callCount: 5, totalTokens: 100,
+      totalCostUsd: 0.001, keyCount: 1, configuredProviders: 1,
+      firstWs: 'ws-1',
+      workspace: {
+        agentCount: 0, workflowCount: 0, promptCount: 0, toolCount: 0,
+        secretCount: 0, artifactCount: 0, telemetryEvents: 0, telemetryErrors: 0,
+      },
     })
     // Returning user (no welcome hero) so the Overview header with the
     // workspace selector chips is on screen.
@@ -270,8 +289,9 @@ describe('Dashboard - authenticated', () => {
     expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('ws-2')
     expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Staging')
     await waitFor(() => {
-      expect(api.get).toHaveBeenCalledWith('/dashboard/stats', {
-        params: { workspace_id: 'ws-2', days: 7 },
+      expect(fetchDashboardStats).toHaveBeenCalledWith({
+        workspaceId: 'ws-2',
+        days: 7,
       })
     })
   })
@@ -280,22 +300,15 @@ describe('Dashboard - authenticated', () => {
     // Regression: the store persists the selection, so an id that no
     // longer exists (a deleted workspace, or the demo workspace after
     // its hourly reset rotated its id) made the dashboard show that
-    // phantom's zeros until the user re-selected a real workspace.
-    ;(api.get as any).mockImplementation((url: string) => {
-      if (url === '/dashboard/stats') {
-        return Promise.resolve({
-          data: {
-            workspaces: [{ id: 'ws-1', name: 'Prod' }], workspace_count: 1,
-            model_count: 1, call_count: 0, total_tokens: 0, total_cost_usd: 0,
-            key_count: 1, configured_providers: 1, first_ws: 'ws-1',
-            workspace: {
-              agent_count: 1, workflow_count: 0, prompt_count: 0, tool_count: 2,
-              secret_count: 0, artifact_count: 0, telemetry_events: 0, telemetry_errors: 0,
-            },
-          },
-        })
-      }
-      return Promise.resolve({ data: [] })
+    // phantom's zeros until the user re-selects a real workspace.
+    mockGraphQLStats({
+      workspaces: [{ id: 'ws-1', name: 'Prod' }], workspaceCount: 1,
+      modelCount: 1, callCount: 0, totalTokens: 0, totalCostUsd: 0,
+      keyCount: 1, configuredProviders: 1, firstWs: 'ws-1',
+      workspace: {
+        agentCount: 1, workflowCount: 0, promptCount: 0, toolCount: 2,
+        secretCount: 0, artifactCount: 0, telemetryEvents: 0, telemetryErrors: 0,
+      },
     })
     mockAuth({ justSignedIn: false })
     useWorkspaceStore.setState({ selectedWorkspaceId: 'phantom-id', selectedWorkspaceName: 'Gone' })
@@ -313,21 +326,14 @@ describe('Dashboard - authenticated', () => {
     // demo selection stored while a guest must land on their own
     // workspace, not stay on demo. The demo carve-out only applies to
     // a demo selection the user picked while signed in.
-    ;(api.get as any).mockImplementation((url: string) => {
-      if (url === '/dashboard/stats') {
-        return Promise.resolve({
-          data: {
-            workspaces: [{ id: 'ws-1', name: 'Prod' }], workspace_count: 1,
-            model_count: 1, call_count: 0, total_tokens: 0, total_cost_usd: 0,
-            key_count: 1, configured_providers: 1, first_ws: 'ws-1',
-            workspace: {
-              agent_count: 1, workflow_count: 0, prompt_count: 0, tool_count: 2,
-              secret_count: 0, artifact_count: 0, telemetry_events: 0, telemetry_errors: 0,
-            },
-          },
-        })
-      }
-      return Promise.resolve({ data: [] })
+    mockGraphQLStats({
+      workspaces: [{ id: 'ws-1', name: 'Prod' }], workspaceCount: 1,
+      modelCount: 1, callCount: 0, totalTokens: 0, totalCostUsd: 0,
+      keyCount: 1, configuredProviders: 1, firstWs: 'ws-1',
+      workspace: {
+        agentCount: 1, workflowCount: 0, promptCount: 0, toolCount: 2,
+        secretCount: 0, artifactCount: 0, telemetryEvents: 0, telemetryErrors: 0,
+      },
     })
     // The current demo id, seeded into the shared query cache so the
     // heal can tell this selection is the demo workspace.
