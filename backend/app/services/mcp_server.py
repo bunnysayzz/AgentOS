@@ -272,11 +272,23 @@ async def execute_tool(workspace_id: str, tool_name: str, params: dict) -> dict:
 
 
 @mcp.tool()
-async def chat(message: str, model: str = "gpt-4o-mini", system_prompt: str | None = None) -> dict:
-    """Send a chat message through the LLM gateway (provider fallback included)."""
+async def chat(message: str, model: str = "gpt-4o-mini", system_prompt: str | None = None, workspace_id: str | None = None) -> dict:
+    """Send a chat message through the LLM gateway (provider fallback included).
+
+    Pass workspace_id to scope the call to a workspace: the caller must
+    be a member, and the call is then recorded under that workspace, so
+    it appears in the workspace's telemetry and cost. Without a
+    workspace id the call still works, but it is recorded with
+    workspace_id null and unscoped chats do not appear in workspace
+    telemetry or in any workspace's cost.
+    """
     db = make_db()
     if not _key_scope_ok("write"):
         return {"ok": False, "error": "API key lacks the 'write' scope"}
+    if workspace_id and not await _require_membership(
+        db, _current_user_id(), workspace_id, required_scope="write"
+    ):
+        return _no_access(workspace_id)
     messages = []
     if system_prompt:
         messages.append(ChatMessage(role="system", content=system_prompt))
@@ -285,6 +297,7 @@ async def chat(message: str, model: str = "gpt-4o-mini", system_prompt: str | No
     response = await mcp_service.route_chat_completion(
         db,
         ChatCompletionRequest(model=model, messages=messages, temperature=0.7, max_tokens=2048),
+        workspace_id=workspace_id,
     )
     content = response.choices[0]["message"]["content"] if response.choices else ""
     return {
@@ -293,6 +306,8 @@ async def chat(message: str, model: str = "gpt-4o-mini", system_prompt: str | No
         "provider": response.provider.value,
         "usage": response.usage,
         "cost_usd": response.cost_usd,
+        "workspace_id": workspace_id or None,
+        "scope": "scoped" if workspace_id else "unscoped",
     }
 
 
