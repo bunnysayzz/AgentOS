@@ -26,9 +26,9 @@ from app.services import (
     agent_service,
     api_key_service,
     auth_service,
-    custom_mcp_service,
     mcp_service,
     memory_service,
+    tool_registry,
     tool_service,
     workspace_service,
 )
@@ -209,7 +209,9 @@ async def list_tools(workspace_id: str | None = None) -> list[dict]:
     (grouped by server in the name, Dify-style "Server: tool").
 
     A workspace id scopes the list and needs membership; without one
-    only public tools are listed, as before.
+    only public tools are listed, as before. The list comes from the
+    one registry, so it is the same set the runtime and the engine
+    resolve from.
     """
     db = make_db()
     if workspace_id:
@@ -217,11 +219,7 @@ async def list_tools(workspace_id: str | None = None) -> list[dict]:
             db, _current_user_id(), workspace_id, allow_demo_read=True, required_scope="read"
         ):
             raise ValueError(f"no access to workspace '{workspace_id}'")
-        tools, _ = await tool_service.list_workspace_tools(db, workspace_id)
-        mcp_tools, _unavailable = await custom_mcp_service.list_enabled_mcp_tools(
-            db, workspace_id
-        )
-        rows = list(tools) + list(mcp_tools)
+        rows, _unavailable = await tool_registry.list_registry_tools(db, workspace_id)
     else:
         rows, _ = await tool_service.list_public_tools(db)
     return [
@@ -250,22 +248,7 @@ async def execute_tool(workspace_id: str, tool_name: str, params: dict) -> dict:
         db, _current_user_id(), workspace_id, required_scope="write"
     ):
         return _no_access(workspace_id)
-    tools, _ = await tool_service.list_workspace_tools(db, workspace_id)
-    tool = next(
-        (t for t in tools if (t.get("name") or "").lower() == tool_name.lower()
-         or (t.get("slug") or "") == tool_name),
-        None,
-    )
-    if tool is None:
-        # MCP synthetic rows (mcp:{server}:{name}) resolve the same way.
-        mcp_tools, _unavailable = await custom_mcp_service.list_enabled_mcp_tools(
-            db, workspace_id
-        )
-        tool = next(
-            (t for t in mcp_tools if (t.get("name") or "").lower() == tool_name.lower()
-             or (t.get("slug") or "") == tool_name or str(t.get("id")) == tool_name),
-            None,
-        )
+    tool = await tool_registry.resolve_tool(db, workspace_id, tool_name)
     if tool is None:
         return {"ok": False, "error": f"Tool '{tool_name}' not found in workspace"}
 

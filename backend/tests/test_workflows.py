@@ -16,7 +16,10 @@ class TestWorkflowCRUD:
 
     async def test_create_with_valid_dag(self, client, auth_headers, test_workspace):
         dag = {
-            "nodes": [{"id": "n1", "type": "agent"}, {"id": "n2", "type": "tool"}],
+            "nodes": [
+                {"id": "n1", "type": "agent"},
+                {"id": "n2", "type": "tool", "config": {"tool_id": "00000000-0000-0000-0000-000000000001"}},
+            ],
             "edges": [{"source": "n1", "target": "n2"}],
         }
         wf = await _create_workflow(client, auth_headers, test_workspace["id"], dag_definition=dag)
