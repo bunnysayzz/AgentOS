@@ -69,6 +69,10 @@ describe('Telemetry - stats tab loading', () => {
 
     expect(await screen.findByText('Events (7d)')).toBeInTheDocument()
     expect(screen.queryByText('No stats yet')).not.toBeInTheDocument()
+    // The hunt read this label as missing spaces; the render proves
+    // the spaces are there, and the duration unit needs none.
+    expect(screen.getByText('LLM Calls · 0 tokens (7d)')).toBeInTheDocument()
+    expect(screen.getByText('0ms')).toBeInTheDocument()
   })
 
   it('shows the empty state only once loaded with no stats', async () => {
