@@ -1570,6 +1570,8 @@ export interface ListEvalRun {
     avg_score: number
     min_score: number
     max_score: number
+    total_cost_usd?: number
+    total_tokens?: number
   } | null
   created_at: string
   completed_at?: string | null

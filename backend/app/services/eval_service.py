@@ -179,17 +179,47 @@ def complete_eval_run(db: FirestoreDB, run_id: str) -> dict:
 
     run["status"] = "completed"
     run["completed_at"] = now_iso()
-    run["summary"] = _build_summary(run.get("results") or [])
+    run["summary"] = _build_summary(run.get("results") or [], _eval_spend(db, run_id))
     db.set(EVAL_RUNS, run_id, run)
     return run
 
 
-def _build_summary(results: list[dict]) -> dict:
-    """Aggregate eval results into the run summary shape."""
+def _eval_spend(db: FirestoreDB, run_id: str) -> dict:
+    """Sum one eval run's ledger spend, written once at completion.
+
+    T14 G14: every model call an eval run makes is tagged with
+    ``eval_run_id`` in ``llm_calls``, so the run's spend is the sum
+    of that ledger slice. Computed when the run completes and stored
+    in the summary, never recomputed on read, the same write-once
+    pattern as the workflow finish totals (G7). A ledger read that
+    fails still leaves zeros instead of failing the completion.
+    """
+    from app.services import mcp_service
+
+    total_cost = 0.0
+    total_tokens = 0
+    try:
+        rows = db.query(mcp_service.LLM_CALLS, "eval_run_id", str(run_id))
+    except Exception:
+        rows = []
+    for row in rows:
+        total_cost += float(row.get("cost_usd") or 0)
+        total_tokens += int(row.get("total_tokens") or 0)
+    return {"total_cost_usd": round(total_cost, 6), "total_tokens": total_tokens}
+
+
+def _build_summary(results: list[dict], spend: dict | None = None) -> dict:
+    """Aggregate eval results into the run summary shape.
+
+    ``spend`` is the run's ledger totals at completion time
+    (``total_cost_usd``, ``total_tokens``); runs completed before T14
+    have no spend and read as zeros.
+    """
     total = len(results)
     passed = sum(1 for r in results if r.get("passed"))
     scores = [r.get("score", 0) for r in results]
     avg_score = sum(scores) / total if total > 0 else 0
+    spend = spend or {"total_cost_usd": 0.0, "total_tokens": 0}
     return {
         "total": total,
         "passed": passed,
@@ -198,6 +228,8 @@ def _build_summary(results: list[dict]) -> dict:
         "avg_score": round(avg_score, 3),
         "min_score": min(scores) if scores else 0,
         "max_score": max(scores) if scores else 0,
+        "total_cost_usd": spend.get("total_cost_usd", 0.0),
+        "total_tokens": spend.get("total_tokens", 0),
     }
 
 
@@ -263,7 +295,7 @@ async def execute_eval_run(db: FirestoreDB, run_id: str) -> dict:
     run["results"] = results
     run["status"] = "completed"
     run["completed_at"] = now_iso()
-    run["summary"] = _build_summary(results)
+    run["summary"] = _build_summary(results, _eval_spend(db, run_id))
     db.set(EVAL_RUNS, run_id, run)
     return run
 
