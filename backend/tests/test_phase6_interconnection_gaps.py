@@ -133,7 +133,7 @@ class TestBackoffBehavior:
                     _tool_node(
                         "t1",
                         "Echo Tool",
-                        {"retry": {"max_attempts": 3, "backoff_ms": 100, "backoff_factor": 2}},
+                        {"tool_id": echo_tool["id"], "retry": {"max_attempts": 3, "backoff_ms": 100, "backoff_factor": 2}},
                     )
                 ],
                 "edges": [],
@@ -155,7 +155,7 @@ class TestBackoffBehavior:
             "Default Backoff Flow",
             {
                 "nodes": [
-                    _tool_node("t1", "Echo Tool", {"retry": {"max_attempts": 2}})
+                    _tool_node("t1", "Echo Tool", {"tool_id": echo_tool["id"], "retry": {"max_attempts": 2}})
                 ],
                 "edges": [],
             },
@@ -178,7 +178,7 @@ class TestBackoffBehavior:
                     _tool_node(
                         "t1",
                         "Echo Tool",
-                        {"retry": {"max_attempts": 2, "backoff_ms": 100, "backoff_factor": 2}},
+                        {"tool_id": echo_tool["id"], "retry": {"max_attempts": 2, "backoff_ms": 100, "backoff_factor": 2}},
                     )
                 ],
                 "edges": [],
@@ -214,7 +214,7 @@ class TestOnErrorStopExplicit:
             "Explicit Stop Flow",
             {
                 "nodes": [
-                    _tool_node("t1", "Echo Tool", {"on_error": "stop"}),
+                    _tool_node("t1", "Echo Tool", {"tool_id": echo_tool["id"], "on_error": "stop"}),
                     {"id": "a1", "type": "agent", "name": "Gap Agent"},
                 ],
                 "edges": [{"source": "t1", "target": "a1"}],
@@ -247,6 +247,7 @@ class TestOnErrorStopExplicit:
                         "t1",
                         "Echo Tool",
                         {
+                            "tool_id": echo_tool["id"],
                             "retry": {"max_attempts": 2, "backoff_ms": 0},
                             "on_error": "stop",
                         },

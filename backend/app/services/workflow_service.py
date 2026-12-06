@@ -184,6 +184,13 @@ def _validate_workflow_node_configs(nodes: list[dict], errors: list[str]) -> Non
         elif ntype in ("sub_workflow", "subworkflow", "workflow"):
             if not config.get("workflow_id") and not node.get("workflow_id"):
                 errors.append(f"Node '{nid}': sub-workflow node needs config.workflow_id")
+        elif ntype in ("tool", "tool_call"):
+            # Tool nodes bind by id (T4): a rename must not silently
+            # rebind a workflow, and a deleted tool must fail at save
+            # time with its name, not mid-run. Nodes saved before this
+            # rule still run through the name fallback in the engine.
+            if not config.get("tool_id"):
+                errors.append(f"Node '{nid}': tool node needs config.tool_id")
         elif ntype == "prompt":
             if not config.get("prompt_id") and not config.get("prompt"):
                 errors.append(

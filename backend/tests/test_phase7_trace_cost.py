@@ -452,7 +452,7 @@ class TestWorkflowTrace:
     async def test_workflow_trace_agrees(self, client, auth_headers, db_session, test_user, monkeypatch):
         ws = await _make_ws(db_session, test_user, "Workflow Trace WS")
         await _make_agent(db_session, ws, model_name="llama-3.3-70b-versatile")
-        await tool_service.create_tool(
+        echo_tool = await tool_service.create_tool(
             db_session,
             ToolCreate(
                 name="Echo Tool", slug="echo-tool", description="echoes params",
@@ -469,7 +469,7 @@ class TestWorkflowTrace:
                 dag_definition={
                     "nodes": [
                         {"id": "a1", "type": "agent", "name": "Phase7 Agent"},
-                        {"id": "t1", "type": "tool", "name": "Echo Tool"},
+                        {"id": "t1", "type": "tool", "name": "Echo Tool", "config": {"tool_id": echo_tool["id"]}},
                     ],
                     "edges": [{"source": "a1", "target": "t1"}],
                 },
@@ -903,7 +903,7 @@ class TestTelemetryFollowsLedger:
 
 async def _make_echo_workflow(db_session, ws, agent_name="Phase7 Agent"):
     """Workflow with one agent node feeding one HTTP echo tool node."""
-    await tool_service.create_tool(
+    echo_tool = await tool_service.create_tool(
         db_session,
         ToolCreate(
             name="Echo Tool", slug="echo-tool", description="echoes params",
@@ -920,7 +920,7 @@ async def _make_echo_workflow(db_session, ws, agent_name="Phase7 Agent"):
             dag_definition={
                 "nodes": [
                     {"id": "a1", "type": "agent", "name": agent_name},
-                    {"id": "t1", "type": "tool", "name": "Echo Tool"},
+                    {"id": "t1", "type": "tool", "name": "Echo Tool", "config": {"tool_id": echo_tool["id"]}},
                 ],
                 "edges": [{"source": "a1", "target": "t1"}],
             },
