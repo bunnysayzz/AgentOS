@@ -1336,7 +1336,8 @@ type Mutation {
   createWorkflow(workspaceId: ID!, input: WorkflowCreateInput!): Workflow!
   updateWorkflow(workspaceId: ID!, id: ID!, input: WorkflowUpdateInput!): Workflow!
   deleteWorkflow(workspaceId: ID!, id: ID!): DeleteWorkflowPayload!
-  executeWorkflow(workspaceId: ID!, id: ID!, inputData: JSON = null): WorkflowExecution!
+  executeWorkflow(workspaceId: ID!, id: ID!, inputData: JSON = null, isTest: Boolean! = false): WorkflowExecution!
+  runSingleNode(workspaceId: ID!, workflowId: ID!, executionId: ID!, nodeId: String!, inputOverride: JSON = null): WorkflowExecution!
   startWorkflowExecution(workspaceId: ID!, id: ID!, autoRun: Boolean! = true): WorkflowExecution!
   pauseWorkflowExecution(workspaceId: ID!, id: ID!): WorkflowExecution!
   resumeWorkflowExecution(workspaceId: ID!, id: ID!, autoRun: Boolean! = true): WorkflowExecution!
@@ -1652,7 +1653,7 @@ type Query {
   memoryEntry(workspaceId: ID!, entryId: ID!): MemoryEntry!
   workflows(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): WorkflowCountedConnection!
   workflow(workspaceId: ID!, id: ID!): Workflow!
-  workflowExecutions(workspaceId: ID!, workflowId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): WorkflowExecutionCountedConnection!
+  workflowExecutions(workspaceId: ID!, workflowId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null, isTest: Boolean = null): WorkflowExecutionCountedConnection!
   workflowExecution(workspaceId: ID!, workflowId: ID!, executionId: ID!): WorkflowExecution!
   artifacts(workspaceId: ID!, contentType: String = null, first: Int = null, after: String = null, last: Int = null, before: String = null): ArtifactCountedConnection!
   artifact(workspaceId: ID!, id: ID!): Artifact!
@@ -2511,6 +2512,10 @@ type WorkflowExecution {
   totalCostUsd: Float
   workflowVersion: Int
   createdAt: DateTime!
+  isTest: Boolean!
+  rerunOf: ID
+  fromNode: String
+  nodes: [WorkflowExecutionNode!]!
 }
 
 type WorkflowExecutionCountedConnection {
@@ -2529,6 +2534,25 @@ type WorkflowExecutionEdge {
 
   """The item at the end of the edge"""
   node: WorkflowExecution!
+}
+
+type WorkflowExecutionNode {
+  id: ID!
+  nodeId: String!
+  nodeType: String!
+  nodeName: String
+  status: String!
+  inputData: JSON
+  outputData: JSON
+  errorMessage: String
+  startedAt: DateTime
+  completedAt: DateTime
+  durationMs: Int
+  modelProvider: String
+  modelName: String
+  promptTokens: Int
+  completionTokens: Int
+  costUsd: Float
 }
 
 enum WorkflowExecutionStatus {

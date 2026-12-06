@@ -33,10 +33,19 @@ async def create_node(
     input_data: dict | None = None,
     model_provider: str | None = None,
     model_name: str | None = None,
+    node_id: str | None = None,
 ) -> dict:
-    """Create a new node in the execution graph."""
+    """Create a new node in the execution graph.
+
+    ``node_id`` is the DAG node id this graph node traces (canvas
+    C6): the canvas matches a graph row to the node it renders by
+    this id, not by ``node_name``, which is a display name. Rows
+    created before C6 have no ``node_id``; readers fall back to
+    ``node_name`` for those.
+    """
     node = stamp({
         "execution_id": str(execution_id),
+        "node_id": str(node_id) if node_id else None,
         "parent_node_id": str(parent_node_id) if parent_node_id else None,
         "node_type": node_type.value if hasattr(node_type, "value") else str(node_type),
         "node_name": node_name,

@@ -23,7 +23,14 @@ from dataclasses import dataclass, field
 from strawberry.dataloader import DataLoader
 
 from app.core.db import AnyDB
-from app.services import agent_service, run_store, telemetry_service, workspace_service
+from app.services import (
+    agent_service,
+    execution_graph_service,
+    run_store,
+    telemetry_service,
+    workflow_service,
+    workspace_service,
+)
 
 
 async def _can_read_workspace(db: AnyDB, user: dict, workspace_id: str) -> bool:
@@ -63,6 +70,7 @@ class Loaders:
     runs_by_agent_id: DataLoader[str, list[dict]] = field(init=False)
     steps_by_run_id: DataLoader[str, list[dict]] = field(init=False)
     events_by_run_id: DataLoader[str, list[dict]] = field(init=False)
+    nodes_by_execution_id: DataLoader[str, list[dict]] = field(init=False)
 
     def __post_init__(self) -> None:
         self.agent_by_id = DataLoader(load_fn=self._batch_agent_by_id)
@@ -70,6 +78,9 @@ class Loaders:
         self.runs_by_agent_id = DataLoader(load_fn=self._batch_runs_by_agent_id)
         self.steps_by_run_id = DataLoader(load_fn=self._batch_steps_by_run_id)
         self.events_by_run_id = DataLoader(load_fn=self._batch_events_by_run_id)
+        self.nodes_by_execution_id = DataLoader(
+            load_fn=self._batch_nodes_by_execution_id
+        )
 
     async def _load_one_agent(self, agent_id: str) -> dict | None:
         if self.db is None or self.user is None:
@@ -179,4 +190,38 @@ class Loaders:
         """Batch load event lists per run, in key order."""
         return await asyncio.gather(
             *[self._load_events_for_run(key) for key in keys]
+        )
+
+    async def _load_nodes_for_execution(self, execution_id: str) -> list[dict]:
+        """Graph nodes of one workflow execution, in creation order.
+
+        The workspace check runs through the execution's workflow:
+        a caller who cannot read that workspace sees no nodes, not
+        an error, matching the other loaders. A missing execution or
+        workflow reads as an empty list for the same reason.
+        """
+        if self.db is None or self.user is None:
+            return []
+        execution = await workflow_service.get_execution(self.db, str(execution_id))
+        if execution is None:
+            return []
+        workflow = await workflow_service.get_workflow_by_id(
+            self.db, str(execution.get("workflow_id") or "")
+        )
+        if workflow is None:
+            return []
+        if not await _can_read_workspace(
+            self.db, self.user, str(workflow.get("workspace_id") or "")
+        ):
+            return []
+        return await execution_graph_service.list_execution_nodes(
+            self.db, str(execution_id)
+        )
+
+    async def _batch_nodes_by_execution_id(
+        self, keys: list[str]
+    ) -> list[list[dict]]:
+        """Batch load graph-node lists per execution, in key order."""
+        return await asyncio.gather(
+            *[self._load_nodes_for_execution(key) for key in keys]
         )

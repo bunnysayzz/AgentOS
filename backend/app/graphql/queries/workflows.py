@@ -71,8 +71,13 @@ async def resolve_workflow_executions(
     after: str | None = None,
     last: int | None = None,
     before: str | None = None,
+    is_test: bool | None = None,
 ) -> WorkflowExecutionConnection:
-    """Executions of a workflow. REST twin: GET .../workflows/{id}/executions."""
+    """Executions of a workflow. REST twin: GET .../workflows/{id}/executions.
+
+    ``is_test`` (canvas C6) narrows the list to test runs or live
+    runs; without it the list is unfiltered, as before.
+    """
     ctx = info.context
     workspace = await require_workspace(ctx, str(workspace_id), "read")
     workflow = await workflow_service.get_workflow_by_id(ctx.db, str(workflow_id))
@@ -82,7 +87,8 @@ async def resolve_workflow_executions(
         raise _not_found()
     rows, total = await fetch_all(
         lambda page, page_size: workflow_service.list_executions(
-            ctx.db, str(workflow["id"]), page=page, page_size=page_size
+            ctx.db, str(workflow["id"]), page=page, page_size=page_size,
+            is_test=is_test,
         )
     )
     return build_connection(

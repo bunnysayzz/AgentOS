@@ -1088,6 +1088,7 @@ async def _execute_workflow_node(
     # Unknown/pass-through node types: mark skipped and pass input through.
     gnode = await execution_graph_service.create_node(
         db, execution["id"], NodeType.FUNCTION, node_name=nname,
+        node_id=node.get("id"),
         parent_node_id=parent_node_id, input_data=node_input,
     )
     await execution_graph_service.update_node_status(
@@ -1113,6 +1114,7 @@ async def _run_workflow_condition(
         execution["id"],
         NodeType.CONDITION,
         node_name=node.get("name") or node.get("id"),
+        node_id=node.get("id"),
         parent_node_id=parent_node_id,
         input_data={"expression": expression},
     )
@@ -1157,6 +1159,7 @@ async def _run_workflow_switch(
         execution["id"],
         NodeType.SWITCH,
         node_name=node.get("name") or node.get("id"),
+        node_id=node.get("id"),
         parent_node_id=parent_node_id,
         input_data={"cases": [str(c.get("label")) for c in cases if isinstance(c, dict)]},
     )
@@ -1211,6 +1214,7 @@ async def _run_workflow_merge(
         execution["id"],
         NodeType.MERGE,
         node_name=node.get("name") or node.get("id"),
+        node_id=node.get("id"),
         parent_node_id=parent_node_id,
         input_data={"mode": mode},
     )
@@ -1312,6 +1316,7 @@ async def _run_workflow_orchestrator(
         execution["id"],
         NodeType.ORCHESTRATOR,
         node_name=orchestrator.get("name") or node.get("name") or node.get("id"),
+        node_id=node.get("id"),
         parent_node_id=parent_node_id,
         input_data=node_input,
     )
@@ -1384,6 +1389,7 @@ async def _run_workflow_guardrail(
         execution["id"],
         NodeType.GUARDRAIL,
         node_name=node.get("name") or node.get("id"),
+        node_id=node.get("id"),
         parent_node_id=parent_node_id,
         input_data=node_input,
     )
@@ -1467,6 +1473,7 @@ async def _run_workflow_transform(
         execution["id"],
         NodeType.TRANSFORM,
         node_name=node.get("name") or node.get("id"),
+        node_id=node.get("id"),
         parent_node_id=parent_node_id,
         input_data=base,
     )
@@ -1529,6 +1536,7 @@ async def _run_workflow_wait(
         execution["id"],
         NodeType.WAIT,
         node_name=node.get("name") or node.get("id"),
+        node_id=node.get("id"),
         parent_node_id=parent_node_id,
         input_data={"seconds": delay},
     )
@@ -1577,6 +1585,7 @@ async def _run_workflow_deliver(
         execution["id"],
         NodeType.DELIVER,
         node_name=node.get("name") or node.get("id"),
+        node_id=node.get("id"),
         parent_node_id=parent_node_id,
         input_data={"channel": channel, "target": target},
     )
@@ -1708,6 +1717,7 @@ async def _run_workflow_prompt(
         execution["id"],
         NodeType.PROMPT,
         node_name=node.get("name") or node.get("id"),
+        node_id=node.get("id"),
         parent_node_id=parent_node_id,
         input_data={"prompt_id": config.get("prompt_id"), "version": config.get("version")},
     )
@@ -1817,6 +1827,7 @@ async def _run_workflow_loop(
         execution["id"],
         NodeType.LOOP,
         node_name=node.get("name") or node.get("id"),
+        node_id=node.get("id"),
         parent_node_id=parent_node_id,
         input_data={"items": items_ref, "item_var": item_var, "item_count": len(items)},
     )
@@ -1898,6 +1909,7 @@ async def _run_workflow_sub_workflow(
         execution["id"],
         NodeType.SUB_WORKFLOW,
         node_name=node.get("name") or child.get("name") or node.get("id"),
+        node_id=node.get("id"),
         parent_node_id=parent_node_id,
         input_data=node_input,
     )
@@ -2046,6 +2058,7 @@ async def _run_workflow_agent(
         execution["id"],
         NodeType.AGENT_CALL,
         node_name=agent.get("name"),
+        node_id=node.get("id"),
         model_provider=effective_agent.get("model_provider"),
         model_name=effective_agent.get("model_name"),
         parent_node_id=parent_node_id,
@@ -2272,6 +2285,7 @@ async def _run_workflow_team(
         execution["id"],
         NodeType.AGENT_CALL,
         node_name=team.get("name"),
+        node_id=node.get("id"),
         parent_node_id=parent_node_id,
         input_data=node_input,
     )
@@ -2336,6 +2350,7 @@ async def _run_workflow_tool(
 ) -> dict:
     gnode = await execution_graph_service.create_node(
         db, execution["id"], NodeType.TOOL_CALL, node_name=tool.get("name"),
+        node_id=node.get("id"),
         parent_node_id=parent_node_id, input_data=node_input,
     )
     graph_nodes[node.get("id")] = gnode
@@ -2469,6 +2484,7 @@ async def _walk_dag(
             gnode = await execution_graph_service.create_node(
                 db, execution["id"], NodeType.FUNCTION,
                 node_name=node.get("name") or nid,
+                node_id=nid,
                 parent_node_id=parent_node_id,
                 input_data=_node_input(node, context),
             )
@@ -2493,6 +2509,7 @@ async def _walk_dag(
                 )
             gnode = await execution_graph_service.create_node(
                 db, execution["id"], NodeType.APPROVAL_GATE, node_name=node.get("name") or nid,
+                node_id=nid,
                 parent_node_id=parent_node_id,
             )
             await execution_graph_service.update_node_status(
@@ -2566,8 +2583,21 @@ async def _workflow_graph_totals(db: FirestoreDB, execution: dict) -> dict:
         return {"total_cost_usd": 0.0, "total_tokens": 0, "total_duration_ms": 0}
 
 
-async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
-    """Walk a workflow DAG in topological order, executing each node."""
+async def run_workflow_execution(
+    db: FirestoreDB,
+    execution_id: str,
+    from_node: str | None = None,
+    input_override: dict | None = None,
+) -> None:
+    """Walk a workflow DAG in topological order, executing each node.
+
+    ``from_node`` / ``input_override`` are the single-node re-run
+    (canvas C6, plan 7.2): only the named node and its downstream
+    nodes run, with the stored outputs of the original run injected
+    for everything before it. Both also read off the execution row
+    (``from_node`` / ``rerun_of``), so a re-run started through the
+    generic start path still replays instead of running the whole DAG.
+    """
     execution = await workflow_service.get_execution(db, execution_id)
     if execution is None or execution.get("status") not in (
         WorkflowExecutionStatus.RUNNING.value,
@@ -2601,6 +2631,36 @@ async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
     context = dict(snapshot.get("context") or {})
     completed_nodes = set(snapshot.get("completed_nodes") or [])
     graph_nodes: dict = {}
+
+    # Single-node re-run: seed the context with the original run's
+    # stored outputs and mark every node before from_node completed,
+    # so the walker skips them and restores their branch results from
+    # the seeded outputs instead of running them again. A re-run never
+    # repeats an upstream side effect. An input_override replaces the
+    # run input the re-run node sees (its {{input.x}} templates).
+    rerun_from = from_node or execution.get("from_node")
+    rerun_of = execution.get("rerun_of")
+    if rerun_from and rerun_of:
+        if str(rerun_from) not in {n.get("id") for n in nodes if n.get("id")}:
+            await workflow_service.fail_execution(
+                db, execution, f"Node '{rerun_from}' is not in this workflow"
+            )
+            return
+        original = await workflow_service.get_execution(db, str(rerun_of))
+        if original is not None:
+            stored = (original.get("output_data") or {}).get("results") or (
+                original.get("snapshot") or {}
+            ).get("context") or {}
+            for key, value in (stored or {}).items():
+                context.setdefault(key, value)
+        for node in _topological_order(nodes, edges):
+            if node.get("id") == rerun_from:
+                break
+            if node.get("id"):
+                completed_nodes.add(node.get("id"))
+        if input_override is not None:
+            execution["input_data"] = input_override
+            db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
 
     # On resume after an approval gate, skip everything up to and including
     # the parked gate (its upstream nodes already ran; context is preserved).
