@@ -2,6 +2,8 @@
 
 from datetime import datetime, timedelta, timezone
 
+import asyncio
+
 from app.core.db import FirestoreDB, stamp
 from app.schemas.telemetry import TelemetryEventCreate
 
@@ -214,10 +216,20 @@ async def get_workspace_stats(db: FirestoreDB, workspace_id: str, days: int = 7)
     since = datetime.now(timezone.utc) - timedelta(days=days)
     since_iso = since.isoformat()
 
-    rows = db.query_since(EVENTS, "workspace_id", str(workspace_id), since_iso)
-    llm_rows = db.query_since(mcp_service.LLM_CALLS, "workspace_id", str(workspace_id), since_iso)
-    _, run_total = await run_store.list_runs(
-        db, workspace_id=str(workspace_id), since_iso=since_iso, page=1, page_size=1
+    # Four independent reads: events, the llm_calls ledger, the run
+    # count, and the audit log. They used to run one after another, each
+    # paying its own Firestore round trip. Overlap them in worker
+    # threads: every one of these is a sync read (list_runs is an async
+    # shell around one), and the Firestore client is thread-safe while
+    # the SQLite fallback serializes on its own lock.
+    rows, llm_rows, (_, run_total), audit_rows = await asyncio.gather(
+        asyncio.to_thread(db.query_since, EVENTS, "workspace_id", str(workspace_id), since_iso),
+        asyncio.to_thread(db.query_since, mcp_service.LLM_CALLS, "workspace_id", str(workspace_id), since_iso),
+        asyncio.to_thread(
+            asyncio.run,
+            run_store.list_runs(db, workspace_id=str(workspace_id), since_iso=since_iso, page=1, page_size=1),
+        ),
+        asyncio.to_thread(db.query_since, AUDIT, "workspace_id", str(workspace_id), since_iso),
     )
 
     event_counts: dict[str, int] = {}
@@ -233,7 +245,6 @@ async def get_workspace_stats(db: FirestoreDB, workspace_id: str, days: int = 7)
         if r.get("duration_ms") is not None:
             durations.append(r["duration_ms"])
 
-    audit_rows = db.query_since(AUDIT, "workspace_id", str(workspace_id), since_iso)
     audit_counts: dict[str, int] = {}
     for r in audit_rows:
         act = r.get("action") or "unknown"
