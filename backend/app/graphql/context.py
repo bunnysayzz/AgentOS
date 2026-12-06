@@ -68,7 +68,7 @@ async def get_graphql_context(
         user=user,
         is_guest=is_guest_user(user),
         db=db,
-        loaders=Loaders(),
+        loaders=Loaders(db=db, user=user),
     )
 
 

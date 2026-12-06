@@ -185,3 +185,121 @@ class TestRequireWorkspaceIsolation:
             with pytest.raises(GraphQLError) as exc:
                 await require_workspace(ctx_guest, test_workspace["id"], access)
             assert exc.value.extensions["code"] == "FORBIDDEN"
+
+
+class TestFieldLevelIsolation:
+    """Field-level isolation (PR 3): the same checks over HTTP.
+
+    Counterparts to the helper-level tests above, now through the
+    real ``/graphql`` endpoint: as A, ``workspace(id: WB)`` and
+    ``agents(workspaceId: WB)`` both error FORBIDDEN.
+    """
+
+    async def test_workspace_and_agents_of_other_owner_are_forbidden(
+        self, client, auth_headers, second_user, test_workspace
+    ):
+        if is_local_mode():
+            pytest.skip("one implicit user in local mode")
+        wb = await _make_workspace(client, second_user["auth_headers"], "B Workspace")
+        body = await _gql(
+            client, f'{{ workspace(id: "{wb["id"]}") {{ id }} }}', auth_headers
+        )
+        assert body.get("errors"), body
+        assert body["errors"][0]["extensions"]["code"] == "FORBIDDEN"
+        body = await _gql(
+            client,
+            f"""{{ agents(workspaceId: "{wb["id"]}") {{
+              edges {{ node {{ id }} }}
+            }} }}""",
+            auth_headers,
+        )
+        assert body.get("errors"), body
+        assert body["errors"][0]["extensions"]["code"] == "FORBIDDEN"
+
+    async def test_own_workspace_and_agents_resolve(
+        self, client, auth_headers, test_workspace
+    ):
+        if is_local_mode():
+            pytest.skip("one implicit user in local mode")
+        body = await _gql(
+            client,
+            f'{{ workspace(id: "{test_workspace["id"]}") {{ id }} }}',
+            auth_headers,
+        )
+        assert "errors" not in body, body
+        assert body["data"]["workspace"]["id"] == test_workspace["id"]
+        body = await _gql(
+            client,
+            f"""{{ agents(workspaceId: "{test_workspace["id"]}") {{
+              totalCount edges {{ node {{ id }} }}
+            }} }}""",
+            auth_headers,
+        )
+        assert "errors" not in body, body
+        assert body["data"]["agents"]["totalCount"] == 0
+
+    async def test_guest_workspace_queries_are_forbidden(self, client, test_workspace):
+        if is_local_mode():
+            pytest.skip("no guest user in local mode")
+        body = await _gql(
+            client, f'{{ workspace(id: "{test_workspace["id"]}") {{ id }} }}'
+        )
+        assert body.get("errors"), body
+        assert body["errors"][0]["extensions"]["code"] == "FORBIDDEN"
+        body = await _gql(client, "{ workspaces { totalCount } }")
+        assert body.get("errors"), body
+        assert body["errors"][0]["extensions"]["code"] == "FORBIDDEN"
+
+
+class TestAgentByIdLoader:
+    """The first loader: batch order, missing rows, workspace filter."""
+
+    async def _create_agent(self, client, headers, ws_id, name):
+        resp = await client.post(
+            f"/api/v1/workspaces/{ws_id}/agents/",
+            json={"name": name, "model_name": "gpt-4o"},
+            headers=headers,
+        )
+        assert resp.status_code == 201, resp.text
+        return resp.json()
+
+    async def test_loader_returns_rows_in_key_order_with_none_for_missing(
+        self, client, db_session, test_user, auth_headers, test_workspace
+    ):
+        agent = await self._create_agent(
+            client, auth_headers, test_workspace["id"], "Loader A"
+        )
+        loaders = Loaders(
+            db=db_session,
+            user=await _user_dict(db_session, test_user["id"]),
+        )
+        missing = "00000000-0000-0000-0000-000000000000"
+        rows = await loaders.agent_by_id.load_many([missing, agent["id"]])
+        assert rows[0] is None
+        assert rows[1] is not None
+        assert rows[1]["id"] == agent["id"]
+        rows = await loaders.agent_by_id.load_many([agent["id"], missing])
+        assert rows[0]["id"] == agent["id"]
+        assert rows[1] is None
+
+    async def test_loader_hides_agents_from_other_workspaces(
+        self, client, db_session, test_user, auth_headers, second_user,
+        test_workspace,
+    ):
+        if is_local_mode():
+            pytest.skip("one implicit user in local mode")
+        own = await self._create_agent(
+            client, auth_headers, test_workspace["id"], "Loader Own"
+        )
+        wb = await _make_workspace(client, second_user["auth_headers"], "B Workspace")
+        other = await self._create_agent(
+            client, second_user["auth_headers"], wb["id"], "Loader Other"
+        )
+        loaders = Loaders(
+            db=db_session,
+            user=await _user_dict(db_session, test_user["id"]),
+        )
+        rows = await loaders.agent_by_id.load_many([other["id"], own["id"]])
+        assert rows[0] is None
+        assert rows[1] is not None
+        assert rows[1]["id"] == own["id"]
