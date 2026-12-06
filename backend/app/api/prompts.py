@@ -77,6 +77,13 @@ async def get_prompt_or_404(
             return prompt
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
+    # A signed-in caller never reads the demo workspace: it does not
+    # exist for them, on any path, so a demo prompt 404s here rather
+    # than 403ing as a non-member read.
+    demo = await demo_service.get_demo_workspace(db)
+    if demo is not None and str(prompt.workspace_id) == str(demo["id"]):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Prompt not found")
+
     # Check access for workspace-scoped prompts
     return await _check_prompt_access(db, prompt, current_user)
 
@@ -88,15 +95,13 @@ async def get_prompt_for_read(
 ) -> Prompt:
     """Get a prompt for a read-only endpoint.
 
-    Same as :func:`get_prompt_or_404`, except the public demo workspace is
-    readable by everyone, signed-in or not. The list endpoint already works
-    that way through ``workspace_access(allow_demo_read=True)``; this dependency did
-    not, so a signed-in user who is not a demo member could list the demo
-    prompts but got 403 on every detail call (versions, single version,
-    render) and the detail page showed empty sections with no error.
-    Mutations keep using :func:`get_prompt_or_404`, which still requires a
-    real membership.
+    Same as :func:`get_prompt_or_404`, except the read path used to let
+    the public demo workspace be read by everyone, signed-in or not.
+    The demo is guest-only now: guests read it, a signed-in caller
+    gets 404, as if the prompt did not exist. Mutations keep using
+    :func:`get_prompt_or_404`, which still requires a real membership.
     """
+    from app.api.deps import is_guest_user
     from app.services import demo_service
 
     prompt = await prompt_service.get_prompt_by_id(db, prompt_id)
@@ -108,7 +113,9 @@ async def get_prompt_for_read(
 
     demo = await demo_service.get_demo_workspace(db)
     if demo is not None and str(prompt.workspace_id) == str(demo["id"]):
-        return prompt
+        if is_guest_user(current_user):
+            return prompt
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Prompt not found")
 
     return await _check_prompt_access(db, prompt, current_user)
 

@@ -5,9 +5,10 @@
  *
  * A demo workspace is never the landing workspace for a signed-in user:
  * the public demo carries is_demo, and a user-seeded copy has no flag
- * but is always named "Demo Workspace" by the seeder. If every own
- * workspace is a demo (a brand-new user who only seeded the demo), fall
- * back to the first one rather than nothing.
+ * but is always named "Demo Workspace" by the seeder. If the list has
+ * no own workspace yet, there is no default here: the caller lands on
+ * Personal once the backend creates it on first access. The demo is
+ * guest-only and is never a fallback.
  */
 export interface DefaultWorkspaceCandidate {
   id: string
@@ -28,8 +29,8 @@ export function pickDefaultWorkspace<T extends DefaultWorkspaceCandidate>(
   // heal to the same workspace. Without created_at, fall back to list
   // order.
   const own = list.filter((w) => !w.is_demo && w.name !== 'Demo Workspace')
-  const pool = own.length > 0 ? own : list
-  return pool.reduce((oldest, w) =>
+  if (own.length === 0) return null
+  return own.reduce((oldest, w) =>
     (w.created_at || '') < (oldest.created_at || '') ? w : oldest,
   )
 }

@@ -15,9 +15,10 @@ for two reasons that are both fixed here:
    configured" for a workspace that carries a $25/$5 hard cap.
 
 The fix: ``get_demo_workspace`` returns the NEWEST ``is_demo`` row,
-the reset deletes ALL stale demo rows under the seed lock, GET /budget
-allows signed-in demo reads, and the public demo summary carries the
-budget limits.
+the reset deletes ALL stale demo rows under the seed lock, and the
+public demo summary carries the budget limits. The demo is guest-only
+now, so a signed-in caller gets 404 on its budget instead of the
+signed-in demo read this file used to allow.
 """
 
 import pytest
@@ -126,26 +127,27 @@ class TestDemoBudgetReadAccess:
     async def test_signed_in_non_member_can_read_demo_budget(
         self, client, auth_headers, db_session
     ):
+        # The demo is guest-only: a signed-in caller gets 404 on its
+        # budget, as if the workspace did not exist.
         ws = await demo_service.seed_public_demo_workspace(db_session)
         resp = await client.get(
             f"/api/v1/workspaces/{ws['id']}/budget", headers=auth_headers
         )
-        assert resp.status_code == 200, resp.text
-        budget = resp.json()["budget"]
-        assert budget["monthly_limit_usd"] == 25.0
-        assert budget["daily_limit_usd"] == 5.0
-        assert budget["hard_limit"] is True
+        assert resp.status_code == 404, resp.text
 
     async def test_demo_budget_patch_still_forbidden_for_non_member(
         self, client, auth_headers, db_session
     ):
+        # Same 404 as the read: the demo workspace does not exist for a
+        # signed-in caller on any path, so a patch never reaches the
+        # owner/admin check.
         ws = await demo_service.seed_public_demo_workspace(db_session)
         resp = await client.patch(
             f"/api/v1/workspaces/{ws['id']}/budget",
             json={"monthly_limit_usd": 1.0},
             headers=auth_headers,
         )
-        assert resp.status_code == 403, resp.text
+        assert resp.status_code == 404, resp.text
 
     async def test_private_workspace_budget_still_forbidden_for_non_member(
         self, client, auth_headers, test_workspace, second_user

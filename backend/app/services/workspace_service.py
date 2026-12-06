@@ -182,33 +182,51 @@ def _member_count(db: FirestoreDB, workspace_id: str) -> int:
 async def list_user_workspaces(
     db: FirestoreDB | SQLiteDB, user: dict, page: int = 1, page_size: int = 50
 ) -> tuple[list[dict], int]:
-    """List all workspaces the user has access to."""
+    """List all workspaces the user has access to.
+
+    A signed-in user with no memberships yet (a fresh account) gets a
+    Personal workspace created on first access, the same lazy pattern
+    local mode already uses for its default workspace. A signed-in
+    user always lands on Personal, never on the public demo, and the
+    demo never appears in this list.
+    """
     if settings.is_local_mode:
         # First access creates the default workspace (with OWNER membership),
         # so the list below always contains exactly it.
         await get_or_create_default_workspace(db, user)
-    member_rows = db.query(MEMBERS, "user_id", user["id"])
-    role_by_ws = {str(r["workspace_id"]): r.get("role") for r in member_rows}
-    ws_ids = set(role_by_ws)
 
-    # The public demo workspace is never a membership: guests and signed-in
-    # users alike reach it through the demo card, the switcher and CmdK,
-    # which merge it in from GET /demo/workspace. A stale membership row
-    # (left behind by an old seed or a reset) used to surface it here too,
-    # so /workspaces listed "Demo Workspace" twice. Filter it out unless
-    # the user owns it (their own seeded copy has no is_demo flag).
-    user_id = str(user.get("id") or "")
-    rows = [
-        r
-        for r in db.query(WORKSPACES)
-        if not r.get("deleted_at")
-        and r["id"] in ws_ids
-        and not (r.get("is_demo") and str(r.get("owner_id") or "") != user_id)
-    ]
-    rows.sort(key=lambda r: (r.get("updated_at") or "", r.get("created_at") or ""), reverse=True)
-    for r in rows:
-        r["member_count"] = _member_count(db, r["id"])
-        r["role"] = role_by_ws.get(r["id"])
+    def load_rows() -> list[dict]:
+        member_rows = db.query(MEMBERS, "user_id", user["id"])
+        role_by_ws = {str(r["workspace_id"]): r.get("role") for r in member_rows}
+        ws_ids = set(role_by_ws)
+
+        # The public demo workspace is never a membership: guests reach
+        # it only through GET /demo/workspace. A stale membership row
+        # (left behind by an old seed or a reset) used to surface it
+        # here too, so /workspaces listed "Demo Workspace" twice.
+        # Filter it out unless the user owns it (their own seeded copy
+        # has no is_demo flag).
+        user_id = str(user.get("id") or "")
+        rows = [
+            r
+            for r in db.query(WORKSPACES)
+            if not r.get("deleted_at")
+            and r["id"] in ws_ids
+            and not (r.get("is_demo") and str(r.get("owner_id") or "") != user_id)
+        ]
+        rows.sort(key=lambda r: (r.get("updated_at") or "", r.get("created_at") or ""), reverse=True)
+        for r in rows:
+            r["member_count"] = _member_count(db, r["id"])
+            r["role"] = role_by_ws.get(r["id"])
+        return rows
+
+    rows = load_rows()
+    if not rows and not settings.is_local_mode:
+        # Fresh account: no memberships yet. Create their Personal
+        # workspace here so the list is never empty for a signed-in
+        # user and the frontend always has an own workspace to select.
+        await create_workspace(db, WorkspaceCreate(name="Personal"), owner=user)
+        rows = load_rows()
 
     total = len(rows)
     start = (page - 1) * page_size
@@ -225,8 +243,9 @@ def pick_default_workspace(workspaces: list[dict]) -> dict | None:
     registration) never moves, so it is the default. A demo workspace is
     never the default: the public demo carries is_demo, and a user-seeded
     copy has no flag but is always named "Demo Workspace" by the seeder.
-    If every workspace is a demo, fall back to the oldest one rather
-    than nothing.
+    If every workspace is a demo, there is no default for a signed-in
+    user: returns None, and callers land on Personal instead
+    (list_user_workspaces creates it on first access).
     """
     if not workspaces:
         return None
@@ -234,8 +253,9 @@ def pick_default_workspace(workspaces: list[dict]) -> dict | None:
         w for w in workspaces
         if not w.get("is_demo") and w.get("name") != "Demo Workspace"
     ]
-    pool = own if own else list(workspaces)
-    return min(pool, key=lambda w: (w.get("created_at") or "", w.get("id") or ""))
+    if not own:
+        return None
+    return min(own, key=lambda w: (w.get("created_at") or "", w.get("id") or ""))
 
 
 async def update_workspace(

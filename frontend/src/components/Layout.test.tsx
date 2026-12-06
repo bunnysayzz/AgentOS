@@ -121,19 +121,19 @@ describe('Layout workspace defaults', () => {
     })
   })
 
-  it('signed-in user who explicitly switched to the demo workspace stays there', async () => {
+  it('signed-in user with a demo selection heals to their own workspace', async () => {
+    // The demo is guest-only: a signed-in user never stays on it,
+    // however the selection got there. A demo id stored while a guest,
+    // or picked during an earlier signed-in session when the demo was
+    // still offered, heals to the user's own workspace.
     asSignedIn()
-    // Tagged 'signed-in': the user picked demo during this signed-in
-    // session, so the heal must keep it.
     useWorkspaceStore.setState({ selectedWorkspaceId: 'demo-new', selectedWorkspaceName: 'Demo Workspace', selectedWorkspaceMode: 'signed-in' })
     renderLayout()
 
-    // Let every query settle, then confirm nothing yanked the user out.
     await waitFor(() => {
-      expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('demo-new')
+      expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('ws-personal')
     })
-    await new Promise((r) => setTimeout(r, 200))
-    expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('demo-new')
+    expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Personal')
   })
 
   it('signed-in user with a demo selection carried over from guest mode lands on their own workspace', async () => {
@@ -178,20 +178,30 @@ describe('Layout workspace defaults', () => {
     expect(urls).not.toContain('/workspaces/')
   })
 
-  it('rendering the switchers does not mutate the shared workspaces query cache', async () => {
+  it('signed-in render never fetches the demo and does not mutate the shared workspaces query cache', async () => {
     // Regression: the sidebar and top-bar switchers merged the demo
     // entry into the query data array in place, so the cached
     // ['workspaces'] list gained the demo id and Layout's membership
     // check treated demo as an own workspace. The heal could then never
-    // fire for a demo selection at all.
+    // fire for a demo selection at all. The demo is guest-only now, so
+    // a signed-in render must not even fetch it, even with a stale
+    // demo entry sitting in the cache, and the workspaces cache must
+    // stay exactly the membership list.
+    queryClient.setQueryData(['demo-workspace'], {
+      id: 'demo-new', name: 'Demo Workspace', slug: 'demo-workspace',
+      description: null, is_demo: true,
+      counts: { agents: 0, workflows: 0, prompts: 0, tools: 0, memory_entries: 0, artifacts: 0 },
+      published_agents: [],
+    })
     asSignedIn()
     useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-personal', selectedWorkspaceName: 'Personal', selectedWorkspaceMode: 'signed-in' })
     renderLayout()
 
     await waitFor(() => {
-      expect(queryClient.getQueryData(['demo-workspace'])).toBeDefined()
+      expect((api.get as any).mock.calls.map((c: any[]) => c[0])).toContain('/workspaces/')
     })
     await new Promise((r) => setTimeout(r, 200))
+    expect(fetchDemoWorkspace).not.toHaveBeenCalled()
     const cached = queryClient.getQueryData(['workspaces']) as { id: string }[]
     expect(Array.isArray(cached)).toBe(true)
     expect(cached.map((w) => w.id)).toEqual(['ws-personal', 'ws-copy'])

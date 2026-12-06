@@ -7,9 +7,9 @@ as "demo-workspace-1" and the old exact-slug lookup never finds it. Every
 
 Bug 2: the same guest-only demo carve-out the prompts fix removed exists
 in tools.get_tool_or_404, so a signed-in user who is not a demo member
-could list the demo tools but got 403 on every per-tool read. Fixed the
-same way: get_tool_for_read lets the public demo workspace be read by
-everyone, signed-in or not, while mutations still need membership.
+could list the demo tools but got 403 on every per-tool read. The demo
+is guest-only now: guests read its tools, a signed-in caller gets 404,
+as if the tool did not exist.
 """
 
 import pytest
@@ -26,11 +26,11 @@ async def _public_demo(client: AsyncClient) -> dict:
     return resp.json()
 
 
-async def _demo_tool_id(client: AsyncClient, auth_headers: dict) -> str:
+async def _demo_tool_id(client: AsyncClient) -> str:
+    # Guest listing: the per-tool endpoints are guest-readable on the
+    # demo, and the list endpoint is too, so no auth headers here.
     demo = await _public_demo(client)
-    listing = await client.get(
-        f"/api/v1/workspaces/{demo['id']}/tools", headers=auth_headers
-    )
+    listing = await client.get(f"/api/v1/workspaces/{demo['id']}/tools")
     assert listing.status_code == 200, listing.text
     # Workspace-scoped demo tools only: the list also includes public
     # tools (workspace_id None), which any user can already read.
@@ -108,24 +108,33 @@ class TestSignedInDemoToolRead:
     async def test_signed_in_user_can_read_demo_tool(
         self, client: AsyncClient, auth_headers: dict
     ):
-        tool_id = await _demo_tool_id(client, auth_headers)
-        resp = await client.get(f"/api/v1/tools/{tool_id}", headers=auth_headers)
+        # Guests read demo tools; a signed-in caller gets 404, as if
+        # the tool did not exist.
+        tool_id = await _demo_tool_id(client)
+        resp = await client.get(f"/api/v1/tools/{tool_id}")
         assert resp.status_code == 200, resp.text
+
+        signed_in = await client.get(f"/api/v1/tools/{tool_id}", headers=auth_headers)
+        assert signed_in.status_code == 404, signed_in.text
 
     async def test_signed_in_user_can_list_demo_tool_executions(
         self, client: AsyncClient, auth_headers: dict
     ):
-        tool_id = await _demo_tool_id(client, auth_headers)
-        resp = await client.get(
+        tool_id = await _demo_tool_id(client)
+        resp = await client.get(f"/api/v1/tools/{tool_id}/executions")
+        assert resp.status_code == 200, resp.text
+
+        signed_in = await client.get(
             f"/api/v1/tools/{tool_id}/executions", headers=auth_headers
         )
-        assert resp.status_code == 200, resp.text
+        assert signed_in.status_code == 404, signed_in.text
 
     async def test_signed_in_user_still_cannot_read_or_mutate_private_tool(
         self, client: AsyncClient, auth_headers: dict, second_user: dict
     ):
-        # The demo exception is narrow: another user's workspace is still
-        # closed, for reads and for writes.
+        # Another user's workspace is still closed, for reads and for
+        # writes. (The demo is 404 for the same reason: nobody is a
+        # member of it, and it is guest-only.)
         ws = await client.post(
             "/api/v1/workspaces/",
             json={"name": "Private Workspace"},

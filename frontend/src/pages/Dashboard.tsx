@@ -20,6 +20,7 @@ import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { isLocalMode } from '@/utils/localMode'
 import { useIsGuest } from '@/utils/guest'
 import { fetchDemoWorkspace, type DemoAgent } from '@/services/demo'
+import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 import { pickDefaultWorkspace } from '@/utils/defaultWorkspace'
 import DemoChat from '@/components/DemoChat'
 import MyInvites from '@/components/MyInvites'
@@ -221,7 +222,6 @@ export default function Dashboard() {
   // Single source of truth for the active workspace is the persisted store
   // shared with the Sidebar - never a second local copy.
   const selectedWorkspaceId = useWorkspaceStore((s) => s.selectedWorkspaceId)
-  const selectedWorkspaceMode = useWorkspaceStore((s) => s.selectedWorkspaceMode)
   const setSelectedWorkspace = useWorkspaceStore((s) => s.setSelectedWorkspace)
 
   // One-time welcome: snapshot the flag at mount (fresh login), then clear it
@@ -265,17 +265,11 @@ export default function Dashboard() {
   // Guests get the demo workspace (auto-seeded server-side on first
   // visit) so they can chat with the published demo agents. Signed-in
   // users load a real demo workspace with the button below; for guests
-  // the button just opens the demo workspace they already have.
-  // The demo id is needed below to tell a real demo selection apart from
-  // a stale persisted one. The query is shared (key ['demo-workspace'])
-  // with the Layout switchers, so for signed-in users this is a cache
-  // hit, not an extra request.
-  const { data: demoWorkspace, isFetched: demoFetched } = useQuery({
-    queryKey: ['demo-workspace'],
-    queryFn: fetchDemoWorkspace,
-    staleTime: 5 * 60_000,
-    retry: false,
-  })
+  // the button just opens the demo workspace they already have. The
+  // hook only fetches for guests: a signed-in user never sees the
+  // demo, so the query never fires for them. Shared (key
+  // ['demo-workspace']) with the Layout switchers.
+  const { data: demoWorkspace } = useDemoWorkspace()
 
   const openDemoWorkspace = async () => {
     if (isGuest) {
@@ -396,17 +390,11 @@ export default function Dashboard() {
   // If nothing is selected yet (fresh login, direct deep link) but the user
   // has workspaces, adopt the default own workspace so dashboard + sidebar
   // agree. A persisted selection can also point at a workspace that no
-  // longer exists (deleted, or the public demo workspace after its hourly
-  // reset rotated its id): the dashboard then shows that phantom's zeros
-  // until the user re-selects a real workspace. Heal the store to the
-  // default own workspace - unless the user is viewing the demo workspace
-  // they picked while signed in, which is never in the membership list by
-  // design, and not until the demo id is known, so a demo viewer is never
-  // yanked out of it. The mode tag is what tells an explicit demo choice
-  // apart from a carried-over one: a demo selection stored while a guest,
-  // or stored before the mode tag existed, is stale for a signed-in user
-  // and heals, because a returning session never flips auth and
-  // AuthModeReset never clears it.
+  // longer exists (deleted, or a demo id carried over from a guest
+  // session): the dashboard then shows that phantom's zeros until the
+  // user re-selects a real workspace. Heal the store to the default own
+  // workspace. There is no keep-rule for a demo selection: a signed-in
+  // user never stays on the demo, however the selection got there.
   useEffect(() => {
     if (!isAuthenticated || !stats?.workspaceCount || !stats.workspaces?.length) return
     const first = pickDefaultWorkspace(stats.workspaces)
@@ -416,10 +404,8 @@ export default function Dashboard() {
       return
     }
     if (stats.workspaces.some((w) => w.id === selectedWorkspaceId)) return
-    if (selectedWorkspaceMode === 'signed-in' && demoWorkspace?.id && selectedWorkspaceId === demoWorkspace.id) return
-    if (!demoFetched) return
     setSelectedWorkspace(first.id, first.name, 'signed-in')
-  }, [stats, isAuthenticated, selectedWorkspaceId, selectedWorkspaceMode, setSelectedWorkspace, demoWorkspace, demoFetched])
+  }, [stats, isAuthenticated, selectedWorkspaceId, setSelectedWorkspace])
 
   // One layout while loading - no swap, no flash. Both transports
   // failed: show the error card with a Retry button, never an
@@ -449,11 +435,11 @@ export default function Dashboard() {
   const wsId = selectedWorkspaceId || stats.firstWs || ''
   const isLoading = globalStatsQuery.isLoading
   // The card and the greeting count every workspace the switcher
-  // lists: the user's own plus the public demo workspace. The
-  // onboarding logic below keeps using workspaceCount (memberships
-  // only): a user who only has the demo workspace has still not
-  // created one of their own.
-  const workspaceTotal = stats.workspaceCount + (stats.demoWorkspace ? 1 : 0)
+  // lists: the user's own, plus the public demo workspace for guests
+  // only. A signed-in user never sees the demo, so it never adds to
+  // their total. The onboarding logic below keeps using workspaceCount
+  // (memberships only).
+  const workspaceTotal = stats.workspaceCount + (isGuest && stats.demoWorkspace ? 1 : 0)
 
   // ─── Onboarding state ─────────────────────────────────────────────
   const isNewUser = isAuthenticated && !isLoading && stats.workspaceCount === 0
