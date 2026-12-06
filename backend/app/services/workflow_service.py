@@ -6,6 +6,7 @@ from app.core.db import FirestoreDB, now_iso, stamp
 from app.models.workflow import WorkflowStatus, WorkflowExecutionStatus
 from app.schemas.workflow import WorkflowCreate, WorkflowUpdate
 from app.services import agent_service, prompt_service
+from app.services.workflow_node_registry import TRIGGER_NODE_ID, canonical_type
 
 WORKFLOWS = "workflows"
 WORKFLOW_EXECUTIONS = "workflow_executions"
@@ -58,13 +59,33 @@ def validate_dag(dag: dict | None) -> list[str]:
 
         if not node.get("type"):
             errors.append(f"Node {nid or i} is missing a 'type' field")
+        elif canonical_type(node.get("type")) is None:
+            errors.append(f"Node {nid or i}: unknown node type '{node.get('type')}'")
+
+        # Canvas positions ride on the node rows; the engine ignores
+        # them. A position that is present must be numeric x and y.
+        position = node.get("position")
+        if position is not None:
+            if not isinstance(position, dict):
+                errors.append(
+                    f"Node {nid or i}: position must be an object with numeric x and y"
+                )
+            elif not _is_number(position.get("x")) or not _is_number(position.get("y")):
+                errors.append(
+                    f"Node {nid or i}: position must be an object with numeric x and y"
+                )
 
     for i, edge in enumerate(edges):
         source = edge.get("source")
         target = edge.get("target")
-        if source and source not in node_ids:
+        # The trigger is a virtual node: valid as an edge source, never
+        # stored in nodes, and it has no input port, so it cannot be a
+        # target.
+        if source and source != TRIGGER_NODE_ID and source not in node_ids:
             errors.append(f"Edge {i}: source '{source}' not found in nodes")
-        if target and target not in node_ids:
+        if target == TRIGGER_NODE_ID:
+            errors.append(f"Edge {i}: target '{target}' is the trigger, it has no input")
+        elif target and target not in node_ids:
             errors.append(f"Edge {i}: target '{target}' not found in nodes")
         label = edge.get("condition")
         if label is not None:
@@ -198,13 +219,20 @@ def _validate_workflow_node_configs(nodes: list[dict], errors: list[str]) -> Non
                 )
 
 
+def _is_number(value) -> bool:
+    """True for ints and floats (bools are not numbers here)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def _has_cycle(nodes: list[dict], edges: list[dict]) -> bool:
     """Detect cycles in a directed graph using DFS."""
     adj = {n["id"]: [] for n in nodes}
     for edge in edges:
         src = edge.get("source")
         tgt = edge.get("target")
-        if src and tgt:
+        # Edges from the virtual trigger node (or dangling edges, which
+        # are reported separately) have no row in the adjacency map.
+        if src in adj and tgt in adj:
             adj[src].append(tgt)
 
     visited = set()
