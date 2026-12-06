@@ -41,7 +41,7 @@ WORKSPACE_SCOPED = {
 
 # ─── Collections scoped by a parent id (cascade deletes) ────────────────────
 CHILD_SCOPED = {
-    "agent_executions": "agent_id",
+    "agent_runs": "agent_id",
     "workflow_executions": "workflow_id",
     "tool_executions": "tool_id",
     "prompt_versions": "prompt_id",

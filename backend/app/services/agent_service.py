@@ -1,16 +1,23 @@
 """Agent service - CRUD, execution lifecycle, state machine (Firestore-backed)."""
 
 import asyncio
+import json
 import uuid
 from datetime import datetime, timezone
 
 from app.core.db import FirestoreDB, now_iso, stamp
 from app.models.agent import AgentStatus, ExecutionStatus
 from app.schemas.agent import AgentCreate, AgentUpdate, AgentExecutionCreate
-from app.services import auth_service, workspace_service
+from app.services import auth_service, run_store, workspace_service
 
 AGENTS = "agents"
-EXECUTIONS = "agent_executions"
+
+# T7: there is no agent_executions collection any more. The run row in
+# agent_runs is the only run record, and the legacy execution shape is
+# a projection of it (run_store.project_execution). The execution id
+# is the run id: create_execution creates the run row and points its
+# execution_id at itself, so every join that used the execution id
+# (ledger, telemetry, graph nodes, trace) lands on the same row.
 
 
 # ─── Errors ──────────────────────────────────────────
@@ -546,7 +553,42 @@ def dedupe_cloned_agents(db: FirestoreDB) -> dict:
     return {"groups": len(groups), "removed": removed}
 
 
-# ─── Execution Lifecycle ────────────────────────────
+# ─── Execution Lifecycle (T7: run rows, projected as executions) ───
+
+
+def _user_text_from_input(input_data: dict | None) -> str:
+    """Extract a user message from an execution's input_data."""
+    data = input_data or {}
+    for key in ("input", "message", "task", "prompt"):
+        if data.get(key):
+            return str(data[key])
+    if data:
+        return json.dumps(data, default=str)
+    return "Run the agent."
+
+
+async def _load_run(db: FirestoreDB, execution: dict) -> dict:
+    """Reload the run row behind an execution dict (or projection)."""
+    run = await run_store.get_run(db, str(execution.get("id") or ""))
+    if run is None:
+        raise AgentError("Execution not found", status_code=404)
+    return run
+
+
+def _projected_status(run: dict) -> str:
+    return run_store.EXECUTION_STATUS_FOR_RUN.get(run.get("status") or "pending", "pending")
+
+
+def _transition_status(run: dict) -> str:
+    """The status the state machine validates from.
+
+    An approval-parked run is still an active run: it can be paused,
+    cancelled or failed, exactly as the old row (which stayed RUNNING
+    while the run waited) allowed. It cannot be resumed without a
+    decision, same as before.
+    """
+    status = run.get("status") or "pending"
+    return "running" if status == "awaiting_approval" else _projected_status(run)
 
 
 async def create_execution(
@@ -554,41 +596,37 @@ async def create_execution(
 ) -> dict:
     """Create a new execution for an agent.
 
-    ``user_id`` is who started it, when known: the engine passes it to
-    the runtime so the run's turns are stored as that user's memory.
-    Scheduler and webhook triggers leave it empty, and those runs store
-    no memory, same as before.
+    This creates the run row directly: the returned execution id is
+    the run id, and the run's execution_id points at itself. No
+    second record is written. ``user_id`` is who started it, when
+    known: the engine passes it to the runtime so the run's turns
+    are stored as that user's memory. Scheduler and webhook triggers
+    leave it empty, and those runs store no memory, same as before.
     """
     agent = await get_agent_by_id(db, agent_id)
     if agent is None:
         raise AgentNotFoundError()
 
     session_id = exec_in.session_id if exec_in and exec_in.session_id else str(uuid.uuid4())
+    input_data = exec_in.input_data if exec_in else None
 
-    execution = stamp({
-        "agent_id": str(agent_id),
-        "user_id": str(user_id) if user_id else None,
-        "session_id": session_id,
-        "status": ExecutionStatus.PENDING.value,
-        "input_data": exec_in.input_data if exec_in else None,
-        "output_data": None,
-        "error_message": None,
-        "started_at": None,
-        "completed_at": None,
-        "duration_ms": None,
-        "prompt_tokens": None,
-        "completion_tokens": None,
-        "total_tokens": None,
-        "cost_usd": None,
-        "checkpoint_path": None,
-    })
-    db.add(EXECUTIONS, execution)
-    return execution
+    run = await run_store.create_run(
+        db, agent, _user_text_from_input(input_data),
+        session_id=session_id, user_id=user_id,
+    )
+    # One id for both records: the run row is the execution row.
+    run["execution_id"] = str(run["id"])
+    run["input_data"] = input_data
+    run_store.save_run(db, run)
+    return run_store.project_execution(run)
 
 
 async def get_execution_by_id(db: FirestoreDB, execution_id: str) -> dict | None:
-    """Get an execution by ID."""
-    return db.get(EXECUTIONS, str(execution_id))
+    """Get an execution by ID (the run row, projected)."""
+    run = await run_store.get_run(db, str(execution_id))
+    if run is None:
+        return None
+    return run_store.project_execution(run)
 
 
 async def list_agent_executions(
@@ -598,24 +636,26 @@ async def list_agent_executions(
     page_size: int = 50,
     status_filter: ExecutionStatus | None = None,
 ) -> tuple[list[dict], int]:
-    """List executions for an agent."""
-    rows = [
-        r for r in db.query(EXECUTIONS, "agent_id", str(agent_id))
-        if (status_filter is None or r.get("status") == status_filter.value)
-    ]
-    rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
-    total = len(rows)
+    """List executions for an agent (its run rows, projected)."""
+    rows, _total = await run_store.list_runs(
+        db, agent_id=str(agent_id), page=1, page_size=10000,
+    )
+    projected = [run_store.project_execution(r) for r in rows]
+    if status_filter is not None:
+        projected = [r for r in projected if r.get("status") == status_filter.value]
+    total = len(projected)
     start = (page - 1) * page_size
-    return rows[start : start + page_size], total
+    return projected[start : start + page_size], total
 
 
 async def start_execution(db: FirestoreDB, execution: dict) -> dict:
     """Start an execution (PENDING -> RUNNING)."""
-    validate_transition(ExecutionStatus(execution["status"]), ExecutionStatus.RUNNING)
-    execution["status"] = ExecutionStatus.RUNNING.value
-    execution["started_at"] = now_iso()
-    db.set(EXECUTIONS, execution["id"], execution)
-    return execution
+    run = await _load_run(db, execution)
+    validate_transition(ExecutionStatus(_transition_status(run)), ExecutionStatus.RUNNING)
+    run["status"] = ExecutionStatus.RUNNING.value
+    run["started_at"] = now_iso()
+    run_store.save_run(db, run)
+    return run_store.project_execution(run)
 
 
 async def complete_execution(
@@ -627,61 +667,65 @@ async def complete_execution(
     cost_usd: float | None = None,
 ) -> dict:
     """Complete an execution (RUNNING -> COMPLETED)."""
-    validate_transition(ExecutionStatus(execution["status"]), ExecutionStatus.COMPLETED)
+    run = await _load_run(db, execution)
+    validate_transition(ExecutionStatus(_transition_status(run)), ExecutionStatus.COMPLETED)
 
-    execution["status"] = ExecutionStatus.COMPLETED.value
-    execution["completed_at"] = now_iso()
-    execution["output_data"] = output_data
-    execution["prompt_tokens"] = prompt_tokens
-    execution["completion_tokens"] = completion_tokens
+    run["status"] = ExecutionStatus.COMPLETED.value
+    run["completed_at"] = now_iso()
+    if output_data is not None:
+        run["output"] = str((output_data or {}).get("response") or "")
+        if (output_data or {}).get("provider"):
+            run["_provider"] = output_data["provider"]
+        if (output_data or {}).get("model"):
+            run["_model"] = output_data["model"]
+        if (output_data or {}).get("tool_steps"):
+            run["tool_calls"] = output_data["tool_steps"]
+    if prompt_tokens is not None:
+        run["prompt_tokens"] = prompt_tokens
+    if completion_tokens is not None:
+        run["completion_tokens"] = completion_tokens
     if prompt_tokens is not None and completion_tokens is not None:
-        execution["total_tokens"] = prompt_tokens + completion_tokens
-    execution["cost_usd"] = cost_usd
-    execution["duration_ms"] = _duration_ms(execution.get("started_at"))
+        run["total_tokens"] = prompt_tokens + completion_tokens
+    if cost_usd is not None:
+        run["cost_usd"] = cost_usd
+    run["duration_ms"] = _duration_ms(run.get("started_at"))
 
-    db.set(EXECUTIONS, execution["id"], execution)
-    return execution
+    run_store.save_run(db, run)
+    return run_store.project_execution(run)
 
 
 async def fail_execution(db: FirestoreDB, execution: dict, error_message: str) -> dict:
     """Fail an execution (RUNNING -> FAILED)."""
-    validate_transition(ExecutionStatus(execution["status"]), ExecutionStatus.FAILED)
-
-    execution["status"] = ExecutionStatus.FAILED.value
-    execution["completed_at"] = now_iso()
-    execution["error_message"] = error_message
-    execution["duration_ms"] = _duration_ms(execution.get("started_at"))
-
-    db.set(EXECUTIONS, execution["id"], execution)
-    return execution
+    run = await _load_run(db, execution)
+    validate_transition(ExecutionStatus(_transition_status(run)), ExecutionStatus.FAILED)
+    run_store.finish_run(db, run, ExecutionStatus.FAILED.value, error_message=error_message)
+    return run_store.project_execution(run)
 
 
 async def cancel_execution(db: FirestoreDB, execution: dict) -> dict:
     """Cancel an execution (any active state -> CANCELLED)."""
-    validate_transition(ExecutionStatus(execution["status"]), ExecutionStatus.CANCELLED)
-
-    execution["status"] = ExecutionStatus.CANCELLED.value
-    execution["completed_at"] = now_iso()
-    execution["duration_ms"] = _duration_ms(execution.get("started_at"))
-
-    db.set(EXECUTIONS, execution["id"], execution)
-    return execution
+    run = await _load_run(db, execution)
+    validate_transition(ExecutionStatus(_transition_status(run)), ExecutionStatus.CANCELLED)
+    run_store.finish_run(db, run, ExecutionStatus.CANCELLED.value, error_message="Run cancelled.")
+    return run_store.project_execution(run)
 
 
 async def pause_execution(db: FirestoreDB, execution: dict) -> dict:
     """Pause an execution (RUNNING -> PAUSED)."""
-    validate_transition(ExecutionStatus(execution["status"]), ExecutionStatus.PAUSED)
-    execution["status"] = ExecutionStatus.PAUSED.value
-    db.set(EXECUTIONS, execution["id"], execution)
-    return execution
+    run = await _load_run(db, execution)
+    validate_transition(ExecutionStatus(_transition_status(run)), ExecutionStatus.PAUSED)
+    run["status"] = ExecutionStatus.PAUSED.value
+    run_store.save_run(db, run)
+    return run_store.project_execution(run)
 
 
 async def resume_execution(db: FirestoreDB, execution: dict) -> dict:
     """Resume a paused execution (PAUSED -> RUNNING)."""
-    validate_transition(ExecutionStatus(execution["status"]), ExecutionStatus.RUNNING)
-    execution["status"] = ExecutionStatus.RUNNING.value
-    db.set(EXECUTIONS, execution["id"], execution)
-    return execution
+    run = await _load_run(db, execution)
+    validate_transition(ExecutionStatus(_transition_status(run)), ExecutionStatus.RUNNING)
+    run["status"] = ExecutionStatus.RUNNING.value
+    run_store.save_run(db, run)
+    return run_store.project_execution(run)
 
 
 # ─── Session Management ─────────────────────────────
@@ -691,7 +735,7 @@ async def list_session_executions(
     db: FirestoreDB, session_id: str, workspace_id: str | None = None, agent_id: str | None = None
 ) -> list[dict]:
     """List all executions in a session, optionally scoped to a workspace."""
-    rows = [r for r in db.query(EXECUTIONS, "session_id", session_id)]
+    rows = [r for r in db.query(run_store.RUNS, "session_id", session_id)]
 
     if workspace_id:
         agent_ids = {
@@ -703,4 +747,4 @@ async def list_session_executions(
         rows = [r for r in rows if str(r.get("agent_id") or "") == str(agent_id)]
 
     rows.sort(key=lambda r: r.get("created_at") or "")
-    return rows
+    return [run_store.project_execution(r) for r in rows]

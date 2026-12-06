@@ -462,20 +462,24 @@ async def _reap_orphaned_executions(db: FirestoreDB | SQLiteDB | None = None) ->
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
     reaped = 0
 
-    # Agent executions that have been idle since before the cutoff. Use
+    # Agent runs that have been idle since before the cutoff. Use
     # started_at (falling back to created_at for never-started PENDING rows)
-    # so a long-queued execution that only just began is not reaped.
-    for row in db.query(agent_service.EXECUTIONS):
+    # so a long-queued run that only just began is not reaped. T7: the
+    # run row is the execution row, so reaping it reaps the execution.
+    # Approval-parked and paused runs are left alone, as before.
+    from app.services import run_store
+
+    for row in db.query(run_store.RUNS):
         if row.get("status") not in (
             ExecutionStatus.RUNNING.value,
             ExecutionStatus.PENDING.value,
         ):
             continue
         if (row.get("started_at") or row.get("created_at") or "") < cutoff:
-            row["status"] = ExecutionStatus.FAILED.value
-            row["error_message"] = "Execution interrupted by service restart"
-            row["completed_at"] = datetime.now(timezone.utc).isoformat()
-            db.set(agent_service.EXECUTIONS, row["id"], row)
+            run_store.finish_run(
+                db, row, ExecutionStatus.FAILED.value,
+                error_message="Execution interrupted by service restart",
+            )
             reaped += 1
 
     # Same for workflow executions (respect approvals - leave those parked).
