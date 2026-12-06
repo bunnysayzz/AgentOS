@@ -63,6 +63,19 @@ describe('graphql client', () => {
     })
   })
 
+  it('passes a fetch with a timeout to the client', async () => {
+    mockRequest.mockResolvedValue({ dashboardStats: { workspaceCount: 1 } })
+
+    await fetchDashboardStats({ workspaceId: null, days: 7 })
+
+    // A hung /graphql call used to hang the Dashboard on its skeleton
+    // forever: the client gets a fetch that aborts at 30s, like axios.
+    expect(mockClientCtor).toHaveBeenCalledWith(
+      getGraphQLUrlForTest(),
+      expect.objectContaining({ fetch: expect.any(Function) }),
+    )
+  })
+
   it('sends the Bearer token from the auth store', async () => {
     useAuthStore.getState().setAuth('tok-123', '', null)
     mockRequest.mockResolvedValue({ dashboardStats: { workspaceCount: 1 } })

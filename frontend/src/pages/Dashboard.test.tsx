@@ -12,10 +12,15 @@ vi.mock('@/services/api', () => ({
 
 // The Dashboard reads stats through the GraphQL client, not axios: the
 // fetchers are mocked at the module boundary and resolve GraphQL-shaped
-// (camelCase) payloads, the same shape the real client returns.
+// (camelCase) payloads, the same shape the real client returns. The
+// auth check is mocked with the same rule as the real one, so the
+// fallback tests can tell an auth failure (no REST retry) apart from a
+// transport failure (REST retry).
 vi.mock('@/services/graphql', () => ({
   fetchDashboardStats: vi.fn(),
   fetchWorkspaceStats: vi.fn(),
+  isGraphQLUnauthenticatedError: (err: unknown) =>
+    (err as { response?: { status?: number } })?.response?.status === 401,
 }))
 
 import api from '@/services/api'
@@ -348,4 +353,98 @@ describe('Dashboard - authenticated', () => {
     })
     expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Prod')
   })
+})
+
+describe('Dashboard - stats fallback', () => {
+  // REST twin payload, snake_case, shaped like the live guest response:
+  // the demo workspace with real resource counts.
+  const REST_GUEST_STATS = {
+    workspaces: [{ id: 'e189847d-df4f-4655-8538-542cfe9784e2', name: 'Demo Workspace', role: 'guest' }],
+    workspace_count: 1,
+    model_count: 11,
+    call_count: 0,
+    total_tokens: 0,
+    total_cost_usd: 0.0,
+    key_count: 0,
+    configured_providers: 5,
+    first_ws: 'e189847d-df4f-4655-8538-542cfe9784e2',
+    workspace: {
+      agent_count: 4, workflow_count: 3, prompt_count: 3, tool_count: 10,
+      team_count: 0, secret_count: 0, artifact_count: 1,
+      telemetry_events: 0, telemetry_errors: 0,
+      call_count: 0, total_tokens: 0, total_cost_usd: 0.0,
+      run_count: 0, recent_runs: [],
+    },
+    is_guest: true, is_demo: true, demo_available: true,
+  }
+
+  beforeEach(() => {
+    useAuthStore.setState({
+      accessToken: null, refreshToken: null, user: null,
+      isAuthenticated: false, justSignedIn: false,
+    })
+    useWorkspaceStore.setState({ selectedWorkspaceId: null, selectedWorkspaceName: null })
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(fetchDashboardStats as any).mockResolvedValue(EMPTY_STATS)
+    ;(fetchWorkspaceStats as any).mockResolvedValue(EMPTY_WORKSPACE_STATS)
+  })
+
+  it('falls back to the REST twin when the GraphQL request fails, and renders the demo stats', async () => {
+    ;(fetchDashboardStats as any).mockRejectedValue(new Error('graphQL down'))
+    ;(api.get as any).mockImplementation((url: string) =>
+      url === '/dashboard/stats'
+        ? Promise.resolve({ data: REST_GUEST_STATS })
+        : Promise.resolve({ data: [] }),
+    )
+
+    renderDashboard()
+
+    const heading = await screen.findByRole('heading', { level: 1 }, { timeout: 10_000 })
+    expect(heading.textContent).toMatch(/Try the demo workspace/i)
+    expect(api.get).toHaveBeenCalledWith(
+      '/dashboard/stats',
+      expect.objectContaining({ params: expect.objectContaining({ days: 7 }) }),
+    )
+    // The mapped REST numbers render: 4 demo agents, not a skeleton.
+    expect(screen.getByText('Agents', { exact: true })).toBeInTheDocument()
+  }, 15_000)
+
+  it('does not fall back to REST on an auth failure', async () => {
+    ;(fetchDashboardStats as any).mockRejectedValue({ response: { status: 401 } })
+    ;(api.get as any).mockImplementation(() => Promise.resolve({ data: [] }))
+
+    renderDashboard()
+
+    await screen.findByRole('alert', {}, { timeout: 10_000 })
+    expect(api.get).not.toHaveBeenCalledWith(
+      '/dashboard/stats',
+      expect.anything(),
+    )
+  }, 15_000)
+
+  it('shows an error card with a Retry button when both transports fail, never an eternal skeleton', async () => {
+    ;(fetchDashboardStats as any).mockRejectedValue(new Error('graphQL down'))
+    ;(api.get as any).mockRejectedValue(new Error('REST down'))
+
+    renderDashboard()
+
+    expect(await screen.findByRole('alert', {}, { timeout: 10_000 })).toBeInTheDocument()
+    expect(screen.getByText('Could not load the dashboard')).toBeInTheDocument()
+    const retry = screen.getByRole('button', { name: 'Retry' })
+    fireEvent.click(retry)
+
+    // Retry re-fires the GraphQL query (and the REST fallback after it).
+    // 3 calls, not 2: the first mount already fired twice, the query
+    // itself retries once before it settles into the error state.
+    await waitFor(() => {
+      expect(fetchDashboardStats).toHaveBeenCalledTimes(3)
+    })
+    // The refetch retries once too, so the error card comes back after
+    // the skeleton flashes, it never sticks on the skeleton. The retry
+    // backoff is about a second, past findByText's 1s default.
+    expect(
+      await screen.findByText('Could not load the dashboard', {}, { timeout: 10_000 }),
+    ).toBeInTheDocument()
+  }, 15_000)
 })
