@@ -70,6 +70,15 @@ describe('Sidebar brand link', () => {
     })
   })
 
+  it('has no Workflows entry in the sidebar, but Orchestrators stays', async () => {
+    // The Workflows sidebar entry was removed; the /workflows route
+    // itself still works by direct URL, only the nav entry goes.
+    renderSidebar()
+
+    expect(await screen.findByText('Orchestrators')).toBeInTheDocument()
+    expect(screen.queryByText('Workflows')).not.toBeInTheDocument()
+  })
+
   it('switcher dropdown has New workspace and View all, and switching lands on the dashboard', async () => {
     ;(api.get as any).mockResolvedValue({
       data: [
