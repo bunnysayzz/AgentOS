@@ -13,6 +13,99 @@ export type Scalars = {
   JSON: { input: unknown; output: unknown; }
 };
 
+export type AbTest = {
+  completedAt?: Maybe<Scalars['DateTime']['output']>;
+  createdAt: Scalars['DateTime']['output'];
+  description?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  name: Scalars['String']['output'];
+  promptId?: Maybe<Scalars['String']['output']>;
+  startedAt?: Maybe<Scalars['DateTime']['output']>;
+  status: Scalars['String']['output'];
+  trafficSplit: Scalars['Int']['output'];
+  updatedAt?: Maybe<Scalars['DateTime']['output']>;
+  workspaceId: Scalars['ID']['output'];
+};
+
+export type AbTestCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<AbTestEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type AbTestEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: AbTest;
+};
+
+export type AbTestResults = {
+  testId: Scalars['ID']['output'];
+  variants: Array<AbTestVariantResult>;
+  winner?: Maybe<Scalars['ID']['output']>;
+};
+
+export type AbTestVariant = {
+  content?: Maybe<Scalars['String']['output']>;
+  createdAt: Scalars['DateTime']['output'];
+  id: Scalars['ID']['output'];
+  isControl: Scalars['Boolean']['output'];
+  name: Scalars['String']['output'];
+  testId: Scalars['ID']['output'];
+};
+
+export type AbTestVariantCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<AbTestVariantEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type AbTestVariantEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: AbTestVariant;
+};
+
+export type AbTestVariantResult = {
+  avgLatencyMs?: Maybe<Scalars['Int']['output']>;
+  avgScore?: Maybe<Scalars['Float']['output']>;
+  avgTokens?: Maybe<Scalars['Int']['output']>;
+  maxScore?: Maybe<Scalars['Float']['output']>;
+  minScore?: Maybe<Scalars['Float']['output']>;
+  negativeFeedback: Scalars['Int']['output'];
+  positiveFeedback: Scalars['Int']['output'];
+  totalRuns: Scalars['Int']['output'];
+  variant: AbTestVariant;
+};
+
+export type AdminAuditEntry = {
+  action?: Maybe<Scalars['String']['output']>;
+  actor?: Maybe<Scalars['String']['output']>;
+  at?: Maybe<Scalars['DateTime']['output']>;
+  detail?: Maybe<Scalars['JSON']['output']>;
+};
+
+export type AdminSettings = {
+  adminEmail?: Maybe<Scalars['String']['output']>;
+  audit: Array<AdminAuditEntry>;
+  authMode: Scalars['String']['output'];
+  mode: Scalars['String']['output'];
+  modeChangeNote: Scalars['String']['output'];
+  modeSource: Scalars['String']['output'];
+  persistentConfig: Scalars['Boolean']['output'];
+  settings?: Maybe<Scalars['JSON']['output']>;
+  setupCompleted: Scalars['Boolean']['output'];
+  storageBackend: Scalars['String']['output'];
+};
+
 export type Agent = {
   config?: Maybe<Scalars['JSON']['output']>;
   createdAt: Scalars['DateTime']['output'];
@@ -44,6 +137,13 @@ export type AgentRunsArgs = {
   last?: InputMaybe<Scalars['Int']['input']>;
 };
 
+export type AgentCostEntry = {
+  agentId: Scalars['String']['output'];
+  calls: Scalars['Int']['output'];
+  costUsd: Scalars['Float']['output'];
+  tokens: Scalars['Int']['output'];
+};
+
 export type AgentCountedConnection = {
   /** Contains the nodes in this connection */
   edges: Array<AgentEdge>;
@@ -66,6 +166,64 @@ export enum AgentStatus {
   Draft = 'DRAFT',
   Paused = 'PAUSED'
 }
+
+export type ApiKey = {
+  createdAt: Scalars['DateTime']['output'];
+  expiresAt?: Maybe<Scalars['DateTime']['output']>;
+  id: Scalars['ID']['output'];
+  isActive: Scalars['Boolean']['output'];
+  keyPrefix: Scalars['String']['output'];
+  lastUsedAt?: Maybe<Scalars['DateTime']['output']>;
+  name: Scalars['String']['output'];
+  scopes: Array<Scalars['String']['output']>;
+};
+
+export type ApiKeyCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<ApiKeyEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type ApiKeyEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: ApiKey;
+};
+
+export type Artifact = {
+  checksum?: Maybe<Scalars['String']['output']>;
+  contentType: Scalars['String']['output'];
+  createdAt: Scalars['DateTime']['output'];
+  hasStoredBytes: Scalars['Boolean']['output'];
+  id: Scalars['ID']['output'];
+  metadata?: Maybe<Scalars['JSON']['output']>;
+  name: Scalars['String']['output'];
+  sizeBytes: Scalars['Int']['output'];
+  storageBackend?: Maybe<Scalars['String']['output']>;
+  updatedAt?: Maybe<Scalars['DateTime']['output']>;
+  version: Scalars['Int']['output'];
+  workspaceId?: Maybe<Scalars['ID']['output']>;
+};
+
+export type ArtifactCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<ArtifactEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type ArtifactEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: Artifact;
+};
 
 export enum AuditAction {
   Approve = 'APPROVE',
@@ -109,6 +267,45 @@ export type AuditLogEdge = {
   node: AuditLog;
 };
 
+export type Budget = {
+  alerts: Array<BudgetAlert>;
+  blocked: Scalars['Boolean']['output'];
+  budget: BudgetSettings;
+  daily: PeriodCosts;
+  monthly: PeriodCosts;
+  perAgent: Array<PerAgentLimit>;
+  perUser: Array<PerUserLimit>;
+};
+
+export type BudgetAlert = {
+  agentId?: Maybe<Scalars['String']['output']>;
+  current?: Maybe<Scalars['Float']['output']>;
+  limit?: Maybe<Scalars['Float']['output']>;
+  pct?: Maybe<Scalars['Float']['output']>;
+  type: Scalars['String']['output'];
+  userId?: Maybe<Scalars['String']['output']>;
+};
+
+export type BudgetSettings = {
+  alertThresholdPct: Scalars['Int']['output'];
+  alertWebhook?: Maybe<Scalars['String']['output']>;
+  dailyLimitUsd?: Maybe<Scalars['Float']['output']>;
+  hardLimit: Scalars['Boolean']['output'];
+  monthlyLimitUsd?: Maybe<Scalars['Float']['output']>;
+  perAgentLimits?: Maybe<Scalars['JSON']['output']>;
+  perUserLimits?: Maybe<Scalars['JSON']['output']>;
+};
+
+export type CostBreakdown = {
+  byAgent: Array<AgentCostEntry>;
+  byUser: Array<UserCostEntry>;
+  period: Scalars['String']['output'];
+  periodLabel: Scalars['String']['output'];
+  startDate: Scalars['String']['output'];
+  totalCalls: Scalars['Int']['output'];
+  totalCostUsd: Scalars['Float']['output'];
+};
+
 export type DashboardDemoWorkspace = {
   id: Scalars['ID']['output'];
   name: Scalars['String']['output'];
@@ -136,6 +333,104 @@ export type DashboardWorkspaceSummary = {
   id: Scalars['ID']['output'];
   name: Scalars['String']['output'];
   role?: Maybe<Scalars['String']['output']>;
+};
+
+export type DemoPublishedAgent = {
+  description?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  modelName?: Maybe<Scalars['String']['output']>;
+  modelProvider?: Maybe<Scalars['String']['output']>;
+  name?: Maybe<Scalars['String']['output']>;
+};
+
+export type DemoWorkspace = {
+  counts: DemoWorkspaceCounts;
+  description?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  isDemo: Scalars['Boolean']['output'];
+  name: Scalars['String']['output'];
+  publishedAgents: Array<DemoPublishedAgent>;
+  slug: Scalars['String']['output'];
+};
+
+export type DemoWorkspaceCounts = {
+  agents: Scalars['Int']['output'];
+  artifacts: Scalars['Int']['output'];
+  memoryEntries: Scalars['Int']['output'];
+  prompts: Scalars['Int']['output'];
+  tools: Scalars['Int']['output'];
+  workflows: Scalars['Int']['output'];
+};
+
+export type DetectedProvider = {
+  baseUrl?: Maybe<Scalars['String']['output']>;
+  defaultModel?: Maybe<Scalars['String']['output']>;
+  detected: Scalars['Boolean']['output'];
+  label: Scalars['String']['output'];
+  provider?: Maybe<Scalars['String']['output']>;
+};
+
+export type EvaluationRegression = {
+  currentPassRate?: Maybe<Scalars['Float']['output']>;
+  message: Scalars['String']['output'];
+  previousPassRate?: Maybe<Scalars['Float']['output']>;
+  regressionDetected: Scalars['Boolean']['output'];
+  threshold?: Maybe<Scalars['Float']['output']>;
+};
+
+export type EvaluationRun = {
+  agentId?: Maybe<Scalars['String']['output']>;
+  completedAt?: Maybe<Scalars['DateTime']['output']>;
+  createdAt: Scalars['DateTime']['output'];
+  id: Scalars['ID']['output'];
+  modelName?: Maybe<Scalars['String']['output']>;
+  results?: Maybe<Scalars['JSON']['output']>;
+  status: Scalars['String']['output'];
+  suiteId: Scalars['ID']['output'];
+  summary?: Maybe<Scalars['JSON']['output']>;
+  workspaceId: Scalars['ID']['output'];
+};
+
+export type EvaluationRunCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<EvaluationRunEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type EvaluationRunEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: EvaluationRun;
+};
+
+export type EvaluationSuite = {
+  createdAt: Scalars['DateTime']['output'];
+  description?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  name: Scalars['String']['output'];
+  testCases?: Maybe<Scalars['JSON']['output']>;
+  updatedAt?: Maybe<Scalars['DateTime']['output']>;
+  workspaceId: Scalars['ID']['output'];
+};
+
+export type EvaluationSuiteCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<EvaluationSuiteEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type EvaluationSuiteEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: EvaluationSuite;
 };
 
 export enum EventSeverity {
@@ -172,6 +467,402 @@ export type ExecutionTraceTotals = {
   totalsAgree: Scalars['Boolean']['output'];
 };
 
+export type GalleryAgent = {
+  authorUsername: Scalars['String']['output'];
+  createdAt: Scalars['DateTime']['output'];
+  description?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  maxTokens: Scalars['Int']['output'];
+  modelName: Scalars['String']['output'];
+  modelProvider: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  publishedAt?: Maybe<Scalars['DateTime']['output']>;
+  status: Scalars['String']['output'];
+  systemPrompt?: Maybe<Scalars['String']['output']>;
+  temperature: Scalars['Float']['output'];
+  toolCount: Scalars['Int']['output'];
+  workspaceName: Scalars['String']['output'];
+};
+
+export type GalleryAgentCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<GalleryAgentEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type GalleryAgentEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: GalleryAgent;
+};
+
+export type Invite = {
+  createdAt: Scalars['DateTime']['output'];
+  email: Scalars['String']['output'];
+  expiresAt?: Maybe<Scalars['DateTime']['output']>;
+  id: Scalars['ID']['output'];
+  invitedBy?: Maybe<Scalars['String']['output']>;
+  invitedByEmail?: Maybe<Scalars['String']['output']>;
+  inviterName?: Maybe<Scalars['String']['output']>;
+  role: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+  workspaceId: Scalars['ID']['output'];
+  workspaceName?: Maybe<Scalars['String']['output']>;
+};
+
+export type InviteCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<InviteEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type InviteEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: Invite;
+};
+
+export type McpCall = {
+  agentId?: Maybe<Scalars['String']['output']>;
+  completionTokens: Scalars['Int']['output'];
+  costKnown: Scalars['Boolean']['output'];
+  costSource: Scalars['String']['output'];
+  costUsd: Scalars['Float']['output'];
+  createdAt?: Maybe<Scalars['DateTime']['output']>;
+  durationMs: Scalars['Int']['output'];
+  executionId?: Maybe<Scalars['String']['output']>;
+  id: Scalars['String']['output'];
+  isError: Scalars['Boolean']['output'];
+  modelName: Scalars['String']['output'];
+  promptTokens: Scalars['Int']['output'];
+  provider: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+  totalTokens: Scalars['Int']['output'];
+};
+
+export type McpCallCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<McpCallEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type McpCallEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: McpCall;
+};
+
+export type McpCostByModel = {
+  calls: Scalars['Int']['output'];
+  costUsd: Scalars['Float']['output'];
+  model: Scalars['String']['output'];
+  provider: Scalars['String']['output'];
+  tokens: Scalars['Int']['output'];
+};
+
+export type McpCostByProvider = {
+  calls: Scalars['Int']['output'];
+  costUsd: Scalars['Float']['output'];
+  provider: Scalars['String']['output'];
+  tokens: Scalars['Int']['output'];
+};
+
+export type McpCostDashboard = {
+  byModel: Array<McpCostByModel>;
+  byProvider: Array<McpCostByProvider>;
+  summary: McpCostSummary;
+};
+
+export type McpCostSummary = {
+  avgCostPerCall: Scalars['Float']['output'];
+  periodDays: Scalars['Int']['output'];
+  totalCalls: Scalars['Int']['output'];
+  totalCompletionTokens: Scalars['Int']['output'];
+  totalCostUsd: Scalars['Float']['output'];
+  totalPromptTokens: Scalars['Int']['output'];
+  totalTokens: Scalars['Int']['output'];
+};
+
+export type McpMarketplaceItem = {
+  args: Array<Scalars['String']['output']>;
+  authType: Scalars['String']['output'];
+  category: Scalars['String']['output'];
+  command: Scalars['String']['output'];
+  description: Scalars['String']['output'];
+  envVars: Array<Scalars['String']['output']>;
+  homepage: Scalars['String']['output'];
+  id: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  tools: Array<Scalars['String']['output']>;
+  transport: Scalars['String']['output'];
+  url?: Maybe<Scalars['String']['output']>;
+};
+
+export type McpMarketplaceItemCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<McpMarketplaceItemEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type McpMarketplaceItemEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: McpMarketplaceItem;
+};
+
+export type McpServer = {
+  args?: Maybe<Array<Scalars['String']['output']>>;
+  authType: Scalars['String']['output'];
+  command?: Maybe<Scalars['String']['output']>;
+  createdAt?: Maybe<Scalars['DateTime']['output']>;
+  enabled: Scalars['Boolean']['output'];
+  envNames: Array<Scalars['String']['output']>;
+  hasAuthToken: Scalars['Boolean']['output'];
+  headerNames: Array<Scalars['String']['output']>;
+  id: Scalars['String']['output'];
+  lastError?: Maybe<Scalars['String']['output']>;
+  lastTestedAt?: Maybe<Scalars['DateTime']['output']>;
+  name: Scalars['String']['output'];
+  timeoutSeconds: Scalars['Int']['output'];
+  toolCount?: Maybe<Scalars['Int']['output']>;
+  tools?: Maybe<Scalars['JSON']['output']>;
+  transport: Scalars['String']['output'];
+  updatedAt?: Maybe<Scalars['DateTime']['output']>;
+  url?: Maybe<Scalars['String']['output']>;
+  workspaceId?: Maybe<Scalars['String']['output']>;
+};
+
+export type McpServerCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<McpServerEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type McpServerEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: McpServer;
+};
+
+export type McpTool = {
+  description: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  name: Scalars['String']['output'];
+  schemaDefinition?: Maybe<Scalars['JSON']['output']>;
+  serverId: Scalars['String']['output'];
+  serverName: Scalars['String']['output'];
+  slug: Scalars['String']['output'];
+  toolType: Scalars['String']['output'];
+};
+
+export type McpToolCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<McpToolEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type McpToolEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: McpTool;
+};
+
+export type McpToolInfo = {
+  description: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+};
+
+export type McpToolInfoCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<McpToolInfoEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type McpToolInfoEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: McpToolInfo;
+};
+
+export type MemberPermissions = {
+  createAgents: Scalars['Boolean']['output'];
+  deleteAgents: Scalars['Boolean']['output'];
+  manageApiKeys: Scalars['Boolean']['output'];
+  manageBilling: Scalars['Boolean']['output'];
+  manageMembers: Scalars['Boolean']['output'];
+  manageProviders: Scalars['Boolean']['output'];
+  manageWorkspace: Scalars['Boolean']['output'];
+  runWorkflows: Scalars['Boolean']['output'];
+  viewTelemetry: Scalars['Boolean']['output'];
+};
+
+export type MemberRole = {
+  permissions: MemberPermissions;
+  role: Scalars['String']['output'];
+  userId: Scalars['String']['output'];
+};
+
+export type MemoryEntry = {
+  agentId?: Maybe<Scalars['ID']['output']>;
+  content: Scalars['String']['output'];
+  createdAt: Scalars['DateTime']['output'];
+  id: Scalars['ID']['output'];
+  importanceScore?: Maybe<Scalars['Float']['output']>;
+  memoryType: Scalars['String']['output'];
+  metadata?: Maybe<Scalars['JSON']['output']>;
+  role: Scalars['String']['output'];
+  sessionId?: Maybe<Scalars['String']['output']>;
+  workspaceId?: Maybe<Scalars['ID']['output']>;
+};
+
+export type MemoryEntryCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<MemoryEntryEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type MemoryEntryEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: MemoryEntry;
+};
+
+export type MemorySession = {
+  agentIds: Array<Scalars['String']['output']>;
+  entries: MemoryEntryCountedConnection;
+  entryCount: Scalars['Int']['output'];
+  firstCreatedAt?: Maybe<Scalars['DateTime']['output']>;
+  lastCreatedAt?: Maybe<Scalars['DateTime']['output']>;
+  preview?: Maybe<Scalars['String']['output']>;
+  sessionId: Scalars['String']['output'];
+  workspaceId?: Maybe<Scalars['ID']['output']>;
+};
+
+
+export type MemorySessionEntriesArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+};
+
+export type MemorySessionCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<MemorySessionEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type MemorySessionEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: MemorySession;
+};
+
+export type ModelInfo = {
+  capabilities: Array<Scalars['String']['output']>;
+  contextWindow: Scalars['Int']['output'];
+  description?: Maybe<Scalars['String']['output']>;
+  id: Scalars['String']['output'];
+  inputPricePer1k: Scalars['Float']['output'];
+  isActive: Scalars['Boolean']['output'];
+  maxOutputTokens: Scalars['Int']['output'];
+  modelName: Scalars['String']['output'];
+  outputPricePer1k: Scalars['Float']['output'];
+  provider: Scalars['String']['output'];
+};
+
+export type ModelInfoCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<ModelInfoEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type ModelInfoEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: ModelInfo;
+};
+
+export type Orchestrator = {
+  createdAt: Scalars['DateTime']['output'];
+  createdBy?: Maybe<Scalars['String']['output']>;
+  description?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  maxHandoffs: Scalars['Int']['output'];
+  maxRetriesPerMember: Scalars['Int']['output'];
+  members: Array<OrchestratorMember>;
+  name: Scalars['String']['output'];
+  strategy: Scalars['String']['output'];
+  supervisorAgentId?: Maybe<Scalars['ID']['output']>;
+  supervisorAgentName?: Maybe<Scalars['String']['output']>;
+  updatedAt?: Maybe<Scalars['DateTime']['output']>;
+  workspaceId: Scalars['ID']['output'];
+};
+
+export type OrchestratorCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<OrchestratorEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type OrchestratorEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: Orchestrator;
+};
+
+export type OrchestratorMember = {
+  agent?: Maybe<Agent>;
+  agentId: Scalars['ID']['output'];
+  description?: Maybe<Scalars['String']['output']>;
+  order: Scalars['Int']['output'];
+  role: Scalars['String']['output'];
+};
+
 /** Information to aid in pagination. */
 export type PageInfo = {
   /** When paginating forwards, the cursor to continue. */
@@ -184,25 +875,249 @@ export type PageInfo = {
   startCursor?: Maybe<Scalars['String']['output']>;
 };
 
+export type PerAgentLimit = {
+  agentId: Scalars['String']['output'];
+  blocked: Scalars['Boolean']['output'];
+  limit: Scalars['Float']['output'];
+  spent: Scalars['Float']['output'];
+};
+
+export type PerUserLimit = {
+  blocked: Scalars['Boolean']['output'];
+  limit: Scalars['Float']['output'];
+  spent: Scalars['Float']['output'];
+  userId: Scalars['String']['output'];
+};
+
+export type PeriodCosts = {
+  byModel?: Maybe<Scalars['JSON']['output']>;
+  period: Scalars['String']['output'];
+  periodLabel: Scalars['String']['output'];
+  startDate: Scalars['String']['output'];
+  totalCalls: Scalars['Int']['output'];
+  totalCostUsd: Scalars['Float']['output'];
+  totalTokens: Scalars['Int']['output'];
+};
+
+export type Prompt = {
+  createdAt: Scalars['DateTime']['output'];
+  currentVersion: Scalars['Int']['output'];
+  description?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  isPublic: Scalars['Boolean']['output'];
+  name: Scalars['String']['output'];
+  promptType: Scalars['String']['output'];
+  slug?: Maybe<Scalars['String']['output']>;
+  tags?: Maybe<Array<Scalars['String']['output']>>;
+  updatedAt?: Maybe<Scalars['DateTime']['output']>;
+  versions: PromptVersionCountedConnection;
+  workspaceId?: Maybe<Scalars['ID']['output']>;
+};
+
+
+export type PromptVersionsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+};
+
+export type PromptCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<PromptEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type PromptEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: Prompt;
+};
+
+export type PromptVersion = {
+  charCount?: Maybe<Scalars['Int']['output']>;
+  commitMessage?: Maybe<Scalars['String']['output']>;
+  content: Scalars['String']['output'];
+  createdAt: Scalars['DateTime']['output'];
+  id: Scalars['ID']['output'];
+  promptId: Scalars['ID']['output'];
+  templateVariables?: Maybe<Array<Scalars['String']['output']>>;
+  tokenCount?: Maybe<Scalars['Int']['output']>;
+  version: Scalars['Int']['output'];
+};
+
+export type PromptVersionCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<PromptVersionEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type PromptVersionEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: PromptVersion;
+};
+
+export type ProviderConfig = {
+  baseUrl?: Maybe<Scalars['String']['output']>;
+  createdAt: Scalars['DateTime']['output'];
+  defaultModel?: Maybe<Scalars['String']['output']>;
+  displayName?: Maybe<Scalars['String']['output']>;
+  isConfigured: Scalars['Boolean']['output'];
+  keyHint?: Maybe<Scalars['String']['output']>;
+  provider: Scalars['String']['output'];
+};
+
+export type ProviderConfigCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<ProviderConfigEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type ProviderConfigEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: ProviderConfig;
+};
+
 export type Query = {
+  abTest: AbTest;
+  abTestResults: AbTestResults;
+  abTestVariants: AbTestVariantCountedConnection;
+  abTests: AbTestCountedConnection;
+  adminSettings: AdminSettings;
   agent: Agent;
   agentRun: Run;
   agentRuns: RunCountedConnection;
   agents: AgentCountedConnection;
+  apiKeys: ApiKeyCountedConnection;
+  artifact: Artifact;
+  artifacts: ArtifactCountedConnection;
   auditLogs: AuditLogCountedConnection;
+  budget: Budget;
+  costBreakdown: CostBreakdown;
+  costSummary: PeriodCosts;
   dashboardStats: DashboardStats;
+  demoWorkspace: DemoWorkspace;
+  detectProvider: DetectedProvider;
+  evaluationRegression: EvaluationRegression;
+  evaluationRun: EvaluationRun;
+  evaluationRuns: EvaluationRunCountedConnection;
+  evaluationSuite: EvaluationSuite;
+  evaluationSuites: EvaluationSuiteCountedConnection;
   executionTrace: ExecutionTrace;
+  galleryAgent: GalleryAgent;
+  galleryAgents: GalleryAgentCountedConnection;
+  instanceMcpServers: McpServerCountedConnection;
+  invites: InviteCountedConnection;
+  mcpCalls: McpCallCountedConnection;
+  mcpCosts: McpCostDashboard;
+  mcpGatewayTools: McpToolInfoCountedConnection;
+  mcpMarketplace: McpMarketplaceItemCountedConnection;
+  mcpModels: ModelInfoCountedConnection;
+  mcpServer: McpServerCountedConnection;
+  mcpServers: McpServerCountedConnection;
+  mcpTools: McpToolCountedConnection;
+  memberRole: MemberRole;
+  memoryEntries: MemoryEntryCountedConnection;
+  memoryEntry: MemoryEntry;
+  memorySession: MemorySession;
+  memorySessions: MemorySessionCountedConnection;
+  myInvites: InviteCountedConnection;
+  orchestrator: Orchestrator;
   orchestratorRun: Run;
   orchestratorRuns: RunCountedConnection;
+  orchestrators: OrchestratorCountedConnection;
   ping: Scalars['String']['output'];
+  prompt: Prompt;
+  promptVersion: PromptVersion;
+  promptVersions: PromptVersionCountedConnection;
+  prompts: PromptCountedConnection;
+  provider: ProviderConfig;
+  providers: ProviderConfigCountedConnection;
+  publicPrompts: PromptCountedConnection;
+  publicTools: ToolCountedConnection;
+  renderPrompt: RenderedPrompt;
+  runSchedule: RunSchedule;
+  runSchedules: RunScheduleCountedConnection;
+  searchMemory: MemoryEntryCountedConnection;
+  secret: Secret;
+  secrets: SecretCountedConnection;
+  setupStatus: SetupStatus;
+  ssoConfig: SsoConfig;
+  storageSettings: StorageSettings;
+  team: Team;
+  teamActivity: TeamActivityEntryCountedConnection;
+  teamActivityStats: TeamActivityStats;
   teamRun: Run;
   teamRuns: RunCountedConnection;
+  teams: TeamCountedConnection;
   telemetryEvents: TelemetryEventCountedConnection;
   telemetryStats: TelemetryStats;
+  tool: Tool;
+  toolExecutions: ToolExecutionCountedConnection;
+  tools: ToolCountedConnection;
+  twoFactorStatus: TwoFactorStatus;
+  user: User;
+  userLookup: User;
+  users: UserCountedConnection;
   viewer: User;
+  webhookDeliveries: WebhookDeliveryCountedConnection;
+  webhookLog: WebhookLog;
+  webhookLogs: WebhookLogCountedConnection;
+  webhookSubscription: WebhookSubscription;
+  webhookSubscriptions: WebhookSubscriptionCountedConnection;
+  workflow: Workflow;
+  workflowExecution: WorkflowExecution;
+  workflowExecutions: WorkflowExecutionCountedConnection;
+  workflows: WorkflowCountedConnection;
   workspace: Workspace;
+  workspaceProviderOverrides: WorkspaceProviderOverrideCountedConnection;
   workspaceStats: WorkspaceStats;
   workspaces: WorkspaceCountedConnection;
+};
+
+
+export type QueryAbTestArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryAbTestResultsArgs = {
+  testId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryAbTestVariantsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  testId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryAbTestsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  workspaceId: Scalars['ID']['input'];
 };
 
 
@@ -238,6 +1153,30 @@ export type QueryAgentsArgs = {
 };
 
 
+export type QueryApiKeysArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type QueryArtifactArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryArtifactsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  contentType?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type QueryAuditLogsArgs = {
   action?: InputMaybe<AuditAction>;
   after?: InputMaybe<Scalars['String']['input']>;
@@ -249,14 +1188,222 @@ export type QueryAuditLogsArgs = {
 };
 
 
+export type QueryBudgetArgs = {
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryCostBreakdownArgs = {
+  period?: Scalars['String']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryCostSummaryArgs = {
+  period?: Scalars['String']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type QueryDashboardStatsArgs = {
   days?: Scalars['Int']['input'];
   workspaceId?: InputMaybe<Scalars['ID']['input']>;
 };
 
 
+export type QueryDetectProviderArgs = {
+  keyPrefix: Scalars['String']['input'];
+};
+
+
+export type QueryEvaluationRegressionArgs = {
+  runId: Scalars['ID']['input'];
+  threshold?: Scalars['Float']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryEvaluationRunArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryEvaluationRunsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  suiteId?: InputMaybe<Scalars['ID']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryEvaluationSuiteArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryEvaluationSuitesArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type QueryExecutionTraceArgs = {
   executionId: Scalars['ID']['input'];
+};
+
+
+export type QueryGalleryAgentArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type QueryGalleryAgentsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type QueryInstanceMcpServersArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type QueryInvitesArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryMcpCallsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  executionId?: InputMaybe<Scalars['ID']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  limit?: Scalars['Int']['input'];
+  workspaceId?: InputMaybe<Scalars['ID']['input']>;
+};
+
+
+export type QueryMcpCostsArgs = {
+  days?: Scalars['Int']['input'];
+  workspaceId?: InputMaybe<Scalars['ID']['input']>;
+};
+
+
+export type QueryMcpGatewayToolsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type QueryMcpMarketplaceArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type QueryMcpModelsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  provider?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type QueryMcpServerArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryMcpServersArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryMcpToolsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryMemberRoleArgs = {
+  userId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryMemoryEntriesArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  agentId?: InputMaybe<Scalars['ID']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  memoryType?: InputMaybe<Scalars['String']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryMemoryEntryArgs = {
+  entryId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryMemorySessionArgs = {
+  sessionId: Scalars['String']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryMemorySessionsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryMyInvitesArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type QueryOrchestratorArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
 };
 
 
@@ -277,6 +1424,145 @@ export type QueryOrchestratorRunsArgs = {
 };
 
 
+export type QueryOrchestratorsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryPromptArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryPromptVersionArgs = {
+  promptId: Scalars['ID']['input'];
+  version: Scalars['Int']['input'];
+};
+
+
+export type QueryPromptVersionsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  promptId: Scalars['ID']['input'];
+};
+
+
+export type QueryPromptsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryProviderArgs = {
+  name: Scalars['String']['input'];
+};
+
+
+export type QueryProvidersArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type QueryPublicPromptsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type QueryPublicToolsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type QueryRenderPromptArgs = {
+  promptId: Scalars['ID']['input'];
+  variables?: InputMaybe<Scalars['JSON']['input']>;
+  version?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type QueryRunScheduleArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryRunSchedulesArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  targetId?: InputMaybe<Scalars['ID']['input']>;
+  targetType?: InputMaybe<Scalars['String']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QuerySearchMemoryArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  agentId?: InputMaybe<Scalars['ID']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  memoryType?: InputMaybe<Scalars['String']['input']>;
+  query: Scalars['String']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QuerySecretArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QuerySecretsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryTeamArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryTeamActivityArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryTeamActivityStatsArgs = {
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type QueryTeamRunArgs = {
   runId: Scalars['ID']['input'];
   teamId: Scalars['ID']['input'];
@@ -290,6 +1576,15 @@ export type QueryTeamRunsArgs = {
   first?: InputMaybe<Scalars['Int']['input']>;
   last?: InputMaybe<Scalars['Int']['input']>;
   teamId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryTeamsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
   workspaceId: Scalars['ID']['input'];
 };
 
@@ -312,8 +1607,134 @@ export type QueryTelemetryStatsArgs = {
 };
 
 
+export type QueryToolArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryToolExecutionsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  toolId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryToolsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryUserArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type QueryUserLookupArgs = {
+  email: Scalars['String']['input'];
+};
+
+
+export type QueryUsersArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type QueryWebhookDeliveriesArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  status?: InputMaybe<Scalars['String']['input']>;
+  subscriptionId?: InputMaybe<Scalars['ID']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryWebhookLogArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryWebhookLogsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  webhookId?: InputMaybe<Scalars['String']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryWebhookSubscriptionArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryWebhookSubscriptionsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryWorkflowArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryWorkflowExecutionArgs = {
+  executionId: Scalars['ID']['input'];
+  workflowId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryWorkflowExecutionsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  workflowId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryWorkflowsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type QueryWorkspaceArgs = {
   id: Scalars['ID']['input'];
+};
+
+
+export type QueryWorkspaceProviderOverridesArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+  workspaceId: Scalars['ID']['input'];
 };
 
 
@@ -338,6 +1759,12 @@ export type RecentRun = {
   runId: Scalars['ID']['output'];
   status?: Maybe<Scalars['String']['output']>;
   totalTokens: Scalars['Int']['output'];
+};
+
+export type RenderedPrompt = {
+  content: Scalars['String']['output'];
+  promptId: Scalars['ID']['output'];
+  version: Scalars['Int']['output'];
 };
 
 export type Run = {
@@ -413,6 +1840,44 @@ export type RunEdge = {
   node: Run;
 };
 
+export type RunSchedule = {
+  createdAt?: Maybe<Scalars['DateTime']['output']>;
+  createdBy?: Maybe<Scalars['String']['output']>;
+  cron?: Maybe<Scalars['String']['output']>;
+  enabled: Scalars['Boolean']['output'];
+  id: Scalars['ID']['output'];
+  input: Scalars['String']['output'];
+  lastError?: Maybe<Scalars['String']['output']>;
+  lastRunAt?: Maybe<Scalars['String']['output']>;
+  lastRunId?: Maybe<Scalars['String']['output']>;
+  nextRunAt?: Maybe<Scalars['String']['output']>;
+  runAt?: Maybe<Scalars['String']['output']>;
+  runCount: Scalars['Int']['output'];
+  scheduleType: Scalars['String']['output'];
+  targetId: Scalars['String']['output'];
+  targetName?: Maybe<Scalars['String']['output']>;
+  targetType: Scalars['String']['output'];
+  timezone: Scalars['String']['output'];
+  updatedAt?: Maybe<Scalars['DateTime']['output']>;
+  workspaceId: Scalars['ID']['output'];
+};
+
+export type RunScheduleCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<RunScheduleEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type RunScheduleEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: RunSchedule;
+};
+
 export type RunStep = {
   attempts: Scalars['Int']['output'];
   completionTokens: Scalars['Int']['output'];
@@ -450,6 +1915,143 @@ export type RunStepEdge = {
   cursor: Scalars['String']['output'];
   /** The item at the end of the edge */
   node: RunStep;
+};
+
+export type Secret = {
+  createdAt: Scalars['DateTime']['output'];
+  description?: Maybe<Scalars['String']['output']>;
+  environment?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  isActive: Scalars['Boolean']['output'];
+  name: Scalars['String']['output'];
+  provider: Scalars['String']['output'];
+  slug: Scalars['String']['output'];
+  updatedAt?: Maybe<Scalars['DateTime']['output']>;
+  workspaceId: Scalars['ID']['output'];
+};
+
+export type SecretCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<SecretEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type SecretEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: Secret;
+};
+
+export type SetupStatus = {
+  authMode: Scalars['String']['output'];
+  defaultModel?: Maybe<Scalars['String']['output']>;
+  defaultProvider?: Maybe<Scalars['String']['output']>;
+  demoEnabled: Scalars['Boolean']['output'];
+  firebaseConfigured: Scalars['Boolean']['output'];
+  galleryPublic: Scalars['Boolean']['output'];
+  guestEnabled: Scalars['Boolean']['output'];
+  instanceName?: Maybe<Scalars['String']['output']>;
+  instanceTagline?: Maybe<Scalars['String']['output']>;
+  localAuthAvailable: Scalars['Boolean']['output'];
+  maxSessionsPerUser: Scalars['Int']['output'];
+  mode: Scalars['String']['output'];
+  passwordMinLength: Scalars['Int']['output'];
+  registrationOpen: Scalars['Boolean']['output'];
+  require2fa: Scalars['Boolean']['output'];
+  sessionTimeoutHours: Scalars['Int']['output'];
+  setupAvailable: Scalars['Boolean']['output'];
+  setupCompleted: Scalars['Boolean']['output'];
+  setupRequired: Scalars['Boolean']['output'];
+  setupTokenRequired: Scalars['Boolean']['output'];
+  ssoConfigured: Scalars['Boolean']['output'];
+  ssoEnabled: Scalars['Boolean']['output'];
+  storageBackend: Scalars['String']['output'];
+};
+
+export type SsoConfig = {
+  configured: Scalars['Boolean']['output'];
+  displayName: Scalars['String']['output'];
+  enabled: Scalars['Boolean']['output'];
+  issuerUrl: Scalars['String']['output'];
+};
+
+export type StorageSettings = {
+  accessKeyId?: Maybe<Scalars['String']['output']>;
+  addressingStyle?: Maybe<Scalars['String']['output']>;
+  bucket?: Maybe<Scalars['String']['output']>;
+  endpointUrl?: Maybe<Scalars['String']['output']>;
+  keyPrefix?: Maybe<Scalars['String']['output']>;
+  locked?: Maybe<Scalars['JSON']['output']>;
+  provider: Scalars['String']['output'];
+  region?: Maybe<Scalars['String']['output']>;
+  secretConfigured: Scalars['Boolean']['output'];
+  secretSource: Scalars['String']['output'];
+  sources?: Maybe<Scalars['JSON']['output']>;
+};
+
+export type Team = {
+  createdAt: Scalars['DateTime']['output'];
+  createdBy?: Maybe<Scalars['String']['output']>;
+  description?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  maxHandoffs: Scalars['Int']['output'];
+  maxRetriesPerMember: Scalars['Int']['output'];
+  members: Array<OrchestratorMember>;
+  name: Scalars['String']['output'];
+  routingMode: Scalars['String']['output'];
+  supervisorAgentId: Scalars['ID']['output'];
+  updatedAt?: Maybe<Scalars['DateTime']['output']>;
+  workspaceId: Scalars['ID']['output'];
+};
+
+export type TeamActivityEntry = {
+  action: Scalars['String']['output'];
+  createdAt: Scalars['DateTime']['output'];
+  details?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  userId?: Maybe<Scalars['String']['output']>;
+  workspaceId: Scalars['ID']['output'];
+};
+
+export type TeamActivityEntryCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<TeamActivityEntryEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type TeamActivityEntryEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: TeamActivityEntry;
+};
+
+export type TeamActivityStats = {
+  byAction?: Maybe<Scalars['JSON']['output']>;
+  totalEvents: Scalars['Int']['output'];
+};
+
+export type TeamCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<TeamEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type TeamEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: Team;
 };
 
 export type TelemetryEvent = {
@@ -497,6 +2099,81 @@ export type TelemetryStats = {
   totalTokens: Scalars['Int']['output'];
 };
 
+export type Tool = {
+  authConfig?: Maybe<Scalars['JSON']['output']>;
+  authType: Scalars['String']['output'];
+  circuitBreaker?: Maybe<Scalars['JSON']['output']>;
+  createdAt: Scalars['DateTime']['output'];
+  description?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  isActive: Scalars['Boolean']['output'];
+  isPublic: Scalars['Boolean']['output'];
+  name: Scalars['String']['output'];
+  parameters?: Maybe<Scalars['JSON']['output']>;
+  retryConfig?: Maybe<Scalars['JSON']['output']>;
+  schemaDefinition?: Maybe<Scalars['JSON']['output']>;
+  slug?: Maybe<Scalars['String']['output']>;
+  source?: Maybe<Scalars['String']['output']>;
+  tags?: Maybe<Array<Scalars['String']['output']>>;
+  toolType: Scalars['String']['output'];
+  updatedAt?: Maybe<Scalars['DateTime']['output']>;
+  version: Scalars['Int']['output'];
+  workspaceId?: Maybe<Scalars['ID']['output']>;
+};
+
+export type ToolCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<ToolEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type ToolEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: Tool;
+};
+
+export type ToolExecution = {
+  completedAt?: Maybe<Scalars['DateTime']['output']>;
+  createdAt: Scalars['DateTime']['output'];
+  durationMs?: Maybe<Scalars['Int']['output']>;
+  errorMessage?: Maybe<Scalars['String']['output']>;
+  executionId?: Maybe<Scalars['ID']['output']>;
+  id: Scalars['ID']['output'];
+  inputParams?: Maybe<Scalars['JSON']['output']>;
+  outputData?: Maybe<Scalars['JSON']['output']>;
+  startedAt?: Maybe<Scalars['DateTime']['output']>;
+  status: Scalars['String']['output'];
+  toolId: Scalars['ID']['output'];
+};
+
+export type ToolExecutionCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<ToolExecutionEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type ToolExecutionEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: ToolExecution;
+};
+
+export type TwoFactorStatus = {
+  backupCodesRemaining: Scalars['Int']['output'];
+  enabled: Scalars['Boolean']['output'];
+  enrolled: Scalars['Boolean']['output'];
+  requiredByPolicy: Scalars['Boolean']['output'];
+};
+
 export type User = {
   avatarUrl?: Maybe<Scalars['String']['output']>;
   createdAt: Scalars['DateTime']['output'];
@@ -512,6 +2189,196 @@ export type User = {
   username: Scalars['String']['output'];
 };
 
+export type UserCostEntry = {
+  calls: Scalars['Int']['output'];
+  costUsd: Scalars['Float']['output'];
+  tokens: Scalars['Int']['output'];
+  userId: Scalars['String']['output'];
+};
+
+export type UserCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<UserEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type UserEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: User;
+};
+
+export type WebhookDelivery = {
+  attempts: Scalars['Int']['output'];
+  createdAt: Scalars['DateTime']['output'];
+  deliveredAt?: Maybe<Scalars['DateTime']['output']>;
+  error?: Maybe<Scalars['String']['output']>;
+  event: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  nextRetryAt?: Maybe<Scalars['DateTime']['output']>;
+  responseBody?: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+  statusCode?: Maybe<Scalars['Int']['output']>;
+  subscriptionId?: Maybe<Scalars['String']['output']>;
+  url: Scalars['String']['output'];
+  workspaceId: Scalars['ID']['output'];
+};
+
+export type WebhookDeliveryCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<WebhookDeliveryEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type WebhookDeliveryEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: WebhookDelivery;
+};
+
+export type WebhookLog = {
+  body?: Maybe<Scalars['String']['output']>;
+  createdAt: Scalars['DateTime']['output'];
+  direction: Scalars['String']['output'];
+  durationMs?: Maybe<Scalars['Int']['output']>;
+  error?: Maybe<Scalars['String']['output']>;
+  headers?: Maybe<Scalars['JSON']['output']>;
+  id: Scalars['ID']['output'];
+  method: Scalars['String']['output'];
+  responseBody?: Maybe<Scalars['String']['output']>;
+  statusCode?: Maybe<Scalars['Int']['output']>;
+  url: Scalars['String']['output'];
+  webhookId: Scalars['String']['output'];
+  workspaceId: Scalars['ID']['output'];
+};
+
+export type WebhookLogCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<WebhookLogEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type WebhookLogEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: WebhookLog;
+};
+
+export type WebhookSubscription = {
+  active: Scalars['Boolean']['output'];
+  createdAt: Scalars['DateTime']['output'];
+  createdBy?: Maybe<Scalars['String']['output']>;
+  events: Array<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  secretHint?: Maybe<Scalars['String']['output']>;
+  url: Scalars['String']['output'];
+  workspaceId: Scalars['ID']['output'];
+};
+
+export type WebhookSubscriptionCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<WebhookSubscriptionEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type WebhookSubscriptionEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: WebhookSubscription;
+};
+
+export type Workflow = {
+  createdAt: Scalars['DateTime']['output'];
+  dagDefinition?: Maybe<Scalars['JSON']['output']>;
+  description?: Maybe<Scalars['String']['output']>;
+  executions: WorkflowExecutionCountedConnection;
+  id: Scalars['ID']['output'];
+  name: Scalars['String']['output'];
+  scheduleCron?: Maybe<Scalars['String']['output']>;
+  scheduleTimezone?: Maybe<Scalars['String']['output']>;
+  status: WorkflowStatus;
+  timeoutSeconds?: Maybe<Scalars['Int']['output']>;
+  triggerConfig?: Maybe<Scalars['JSON']['output']>;
+  triggerType?: Maybe<Scalars['String']['output']>;
+  updatedAt?: Maybe<Scalars['DateTime']['output']>;
+  version: Scalars['Int']['output'];
+  workspaceId: Scalars['ID']['output'];
+};
+
+
+export type WorkflowExecutionsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+};
+
+export type WorkflowCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<WorkflowEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type WorkflowEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: Workflow;
+};
+
+export type WorkflowExecution = {
+  completedAt?: Maybe<Scalars['DateTime']['output']>;
+  createdAt: Scalars['DateTime']['output'];
+  durationMs?: Maybe<Scalars['Int']['output']>;
+  errorMessage?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  inputData?: Maybe<Scalars['JSON']['output']>;
+  outputData?: Maybe<Scalars['JSON']['output']>;
+  startedAt?: Maybe<Scalars['DateTime']['output']>;
+  status: WorkflowExecutionStatus;
+  totalCostUsd?: Maybe<Scalars['Float']['output']>;
+  totalTokens?: Maybe<Scalars['Int']['output']>;
+  triggerEvent?: Maybe<Scalars['JSON']['output']>;
+  triggeredBy?: Maybe<Scalars['String']['output']>;
+  workflowId: Scalars['ID']['output'];
+  workflowVersion?: Maybe<Scalars['Int']['output']>;
+};
+
+export type WorkflowExecutionCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<WorkflowExecutionEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type WorkflowExecutionEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: WorkflowExecution;
+};
+
 export enum WorkflowExecutionStatus {
   AwaitingApproval = 'AWAITING_APPROVAL',
   Cancelled = 'CANCELLED',
@@ -522,6 +2389,13 @@ export enum WorkflowExecutionStatus {
   Running = 'RUNNING'
 }
 
+export enum WorkflowStatus {
+  Active = 'ACTIVE',
+  Archived = 'ARCHIVED',
+  Disabled = 'DISABLED',
+  Draft = 'DRAFT'
+}
+
 export type Workspace = {
   agents: AgentCountedConnection;
   createdAt: Scalars['DateTime']['output'];
@@ -530,14 +2404,50 @@ export type Workspace = {
   isDemo: Scalars['Boolean']['output'];
   memberCount: Scalars['Int']['output'];
   name: Scalars['String']['output'];
+  orchestrators: OrchestratorCountedConnection;
   ownerId: Scalars['String']['output'];
+  prompts: PromptCountedConnection;
   role?: Maybe<Scalars['String']['output']>;
   slug: Scalars['String']['output'];
+  teams: TeamCountedConnection;
+  tools: ToolCountedConnection;
   updatedAt?: Maybe<Scalars['DateTime']['output']>;
 };
 
 
 export type WorkspaceAgentsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type WorkspaceOrchestratorsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type WorkspacePromptsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type WorkspaceTeamsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  last?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type WorkspaceToolsArgs = {
   after?: InputMaybe<Scalars['String']['input']>;
   before?: InputMaybe<Scalars['String']['input']>;
   first?: InputMaybe<Scalars['Int']['input']>;
@@ -575,6 +2485,36 @@ export type WorkspaceEdge = {
   cursor: Scalars['String']['output'];
   /** The item at the end of the edge */
   node: Workspace;
+};
+
+export type WorkspaceProviderOverride = {
+  baseUrl?: Maybe<Scalars['String']['output']>;
+  createdAt?: Maybe<Scalars['DateTime']['output']>;
+  defaultModel?: Maybe<Scalars['String']['output']>;
+  displayName?: Maybe<Scalars['String']['output']>;
+  isActive: Scalars['Boolean']['output'];
+  keyHint?: Maybe<Scalars['String']['output']>;
+  lastError?: Maybe<Scalars['String']['output']>;
+  lastTestedAt?: Maybe<Scalars['DateTime']['output']>;
+  provider: Scalars['String']['output'];
+  updatedAt?: Maybe<Scalars['DateTime']['output']>;
+  workspaceId: Scalars['ID']['output'];
+};
+
+export type WorkspaceProviderOverrideCountedConnection = {
+  /** Contains the nodes in this connection */
+  edges: Array<WorkspaceProviderOverrideEdge>;
+  /** Pagination data for this connection */
+  pageInfo: PageInfo;
+  totalCount: Scalars['Int']['output'];
+};
+
+/** An edge in a connection. */
+export type WorkspaceProviderOverrideEdge = {
+  /** A cursor for use in pagination */
+  cursor: Scalars['String']['output'];
+  /** The item at the end of the edge */
+  node: WorkspaceProviderOverride;
 };
 
 export type WorkspaceStats = {

@@ -1,3 +1,100 @@
+type AbTest {
+  id: ID!
+  workspaceId: ID!
+  name: String!
+  description: String
+  promptId: String
+  status: String!
+  trafficSplit: Int!
+  createdAt: DateTime!
+  updatedAt: DateTime
+  startedAt: DateTime
+  completedAt: DateTime
+}
+
+type AbTestCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [AbTestEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type AbTestEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: AbTest!
+}
+
+type AbTestResults {
+  testId: ID!
+  variants: [AbTestVariantResult!]!
+  winner: ID
+}
+
+type AbTestVariant {
+  id: ID!
+  testId: ID!
+  name: String!
+  content: String
+  isControl: Boolean!
+  createdAt: DateTime!
+}
+
+type AbTestVariantCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [AbTestVariantEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type AbTestVariantEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: AbTestVariant!
+}
+
+type AbTestVariantResult {
+  variant: AbTestVariant!
+  totalRuns: Int!
+  avgScore: Float
+  minScore: Float
+  maxScore: Float
+  avgLatencyMs: Int
+  avgTokens: Int
+  positiveFeedback: Int!
+  negativeFeedback: Int!
+}
+
+type AdminAuditEntry {
+  action: String
+  actor: String
+  at: DateTime
+  detail: JSON
+}
+
+type AdminSettings {
+  mode: String!
+  modeSource: String!
+  modeChangeNote: String!
+  authMode: String!
+  storageBackend: String!
+  persistentConfig: Boolean!
+  setupCompleted: Boolean!
+  adminEmail: String
+  settings: JSON
+  audit: [AdminAuditEntry!]!
+}
+
 type Agent {
   id: ID!
   workspaceId: ID!
@@ -19,6 +116,13 @@ type Agent {
   publishedAt: DateTime
   warnings: [String!]!
   runs(first: Int = null, after: String = null, last: Int = null, before: String = null): RunCountedConnection!
+}
+
+type AgentCostEntry {
+  agentId: String!
+  calls: Int!
+  tokens: Int!
+  costUsd: Float!
 }
 
 type AgentCountedConnection {
@@ -44,6 +148,68 @@ enum AgentStatus {
   ACTIVE
   PAUSED
   ARCHIVED
+}
+
+type ApiKey {
+  id: ID!
+  name: String!
+  keyPrefix: String!
+  isActive: Boolean!
+  scopes: [String!]!
+  lastUsedAt: DateTime
+  expiresAt: DateTime
+  createdAt: DateTime!
+}
+
+type ApiKeyCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [ApiKeyEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type ApiKeyEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: ApiKey!
+}
+
+type Artifact {
+  id: ID!
+  workspaceId: ID
+  name: String!
+  contentType: String!
+  sizeBytes: Int!
+  checksum: String
+  metadata: JSON
+  version: Int!
+  storageBackend: String
+  hasStoredBytes: Boolean!
+  createdAt: DateTime!
+  updatedAt: DateTime
+}
+
+type ArtifactCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [ArtifactEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type ArtifactEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: Artifact!
 }
 
 enum AuditAction {
@@ -90,6 +256,45 @@ type AuditLogEdge {
   node: AuditLog!
 }
 
+type Budget {
+  budget: BudgetSettings!
+  monthly: PeriodCosts!
+  daily: PeriodCosts!
+  alerts: [BudgetAlert!]!
+  blocked: Boolean!
+  perAgent: [PerAgentLimit!]!
+  perUser: [PerUserLimit!]!
+}
+
+type BudgetAlert {
+  type: String!
+  limit: Float
+  current: Float
+  pct: Float
+  agentId: String
+  userId: String
+}
+
+type BudgetSettings {
+  monthlyLimitUsd: Float
+  dailyLimitUsd: Float
+  alertThresholdPct: Int!
+  hardLimit: Boolean!
+  alertWebhook: String
+  perAgentLimits: JSON
+  perUserLimits: JSON
+}
+
+type CostBreakdown {
+  period: String!
+  periodLabel: String!
+  startDate: String!
+  totalCostUsd: Float!
+  totalCalls: Int!
+  byAgent: [AgentCostEntry!]!
+  byUser: [UserCostEntry!]!
+}
+
 type DashboardDemoWorkspace {
   id: ID!
   name: String!
@@ -121,6 +326,108 @@ type DashboardWorkspaceSummary {
 
 """Date with time (isoformat)"""
 scalar DateTime
+
+type DemoPublishedAgent {
+  id: ID!
+  name: String
+  description: String
+  modelProvider: String
+  modelName: String
+}
+
+type DemoWorkspace {
+  id: ID!
+  name: String!
+  slug: String!
+  description: String
+  isDemo: Boolean!
+  counts: DemoWorkspaceCounts!
+  publishedAgents: [DemoPublishedAgent!]!
+}
+
+type DemoWorkspaceCounts {
+  agents: Int!
+  workflows: Int!
+  prompts: Int!
+  tools: Int!
+  memoryEntries: Int!
+  artifacts: Int!
+}
+
+type DetectedProvider {
+  detected: Boolean!
+  provider: String
+  label: String!
+  baseUrl: String
+  defaultModel: String
+}
+
+type EvaluationRegression {
+  regressionDetected: Boolean!
+  currentPassRate: Float
+  previousPassRate: Float
+  threshold: Float
+  message: String!
+}
+
+type EvaluationRun {
+  id: ID!
+  workspaceId: ID!
+  suiteId: ID!
+  agentId: String
+  modelName: String
+  status: String!
+  results: JSON
+  summary: JSON
+  createdAt: DateTime!
+  completedAt: DateTime
+}
+
+type EvaluationRunCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [EvaluationRunEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type EvaluationRunEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: EvaluationRun!
+}
+
+type EvaluationSuite {
+  id: ID!
+  workspaceId: ID!
+  name: String!
+  description: String
+  testCases: JSON
+  createdAt: DateTime!
+  updatedAt: DateTime
+}
+
+type EvaluationSuiteCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [EvaluationSuiteEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type EvaluationSuiteEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: EvaluationSuite!
+}
 
 enum EventSeverity {
   DEBUG
@@ -156,10 +463,420 @@ type ExecutionTraceTotals {
   totalsAgree: Boolean!
 }
 
+type GalleryAgent {
+  id: ID!
+  name: String!
+  description: String
+  systemPrompt: String
+  modelProvider: String!
+  modelName: String!
+  temperature: Float!
+  maxTokens: Int!
+  status: String!
+  authorUsername: String!
+  workspaceName: String!
+  toolCount: Int!
+  publishedAt: DateTime
+  createdAt: DateTime!
+}
+
+type GalleryAgentCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [GalleryAgentEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type GalleryAgentEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: GalleryAgent!
+}
+
+type Invite {
+  id: ID!
+  workspaceId: ID!
+  email: String!
+  role: String!
+  status: String!
+  invitedBy: String
+  invitedByEmail: String
+  workspaceName: String
+  inviterName: String
+  expiresAt: DateTime
+  createdAt: DateTime!
+}
+
+type InviteCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [InviteEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type InviteEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: Invite!
+}
+
 """
 The `JSON` scalar type represents JSON values as specified by [ECMA-404](https://ecma-international.org/wp-content/uploads/ECMA-404_2nd_edition_december_2017.pdf).
 """
 scalar JSON @specifiedBy(url: "https://ecma-international.org/wp-content/uploads/ECMA-404_2nd_edition_december_2017.pdf")
+
+type McpCall {
+  id: String!
+  provider: String!
+  modelName: String!
+  executionId: String
+  agentId: String
+  promptTokens: Int!
+  completionTokens: Int!
+  totalTokens: Int!
+  costUsd: Float!
+  costKnown: Boolean!
+  costSource: String!
+  durationMs: Int!
+  isError: Boolean!
+  status: String!
+  createdAt: DateTime
+}
+
+type McpCallCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [McpCallEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type McpCallEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: McpCall!
+}
+
+type McpCostByModel {
+  model: String!
+  provider: String!
+  costUsd: Float!
+  calls: Int!
+  tokens: Int!
+}
+
+type McpCostByProvider {
+  provider: String!
+  costUsd: Float!
+  calls: Int!
+  tokens: Int!
+}
+
+type McpCostDashboard {
+  summary: McpCostSummary!
+  byProvider: [McpCostByProvider!]!
+  byModel: [McpCostByModel!]!
+}
+
+type McpCostSummary {
+  totalCostUsd: Float!
+  totalPromptTokens: Int!
+  totalCompletionTokens: Int!
+  totalTokens: Int!
+  totalCalls: Int!
+  avgCostPerCall: Float!
+  periodDays: Int!
+}
+
+type McpMarketplaceItem {
+  id: String!
+  name: String!
+  description: String!
+  command: String!
+  args: [String!]!
+  envVars: [String!]!
+  homepage: String!
+  category: String!
+  url: String
+  transport: String!
+  authType: String!
+  tools: [String!]!
+}
+
+type McpMarketplaceItemCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [McpMarketplaceItemEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type McpMarketplaceItemEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: McpMarketplaceItem!
+}
+
+type McpServer {
+  id: String!
+  workspaceId: String
+  name: String!
+  url: String
+  transport: String!
+  authType: String!
+  hasAuthToken: Boolean!
+  headerNames: [String!]!
+  envNames: [String!]!
+  command: String
+  args: [String!]
+  timeoutSeconds: Int!
+  enabled: Boolean!
+  toolCount: Int
+  tools: JSON
+  lastTestedAt: DateTime
+  lastError: String
+  createdAt: DateTime
+  updatedAt: DateTime
+}
+
+type McpServerCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [McpServerEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type McpServerEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: McpServer!
+}
+
+type McpTool {
+  id: ID!
+  slug: String!
+  name: String!
+  description: String!
+  toolType: String!
+  serverId: String!
+  serverName: String!
+  schemaDefinition: JSON
+}
+
+type McpToolCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [McpToolEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type McpToolEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: McpTool!
+}
+
+type McpToolInfo {
+  name: String!
+  description: String!
+}
+
+type McpToolInfoCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [McpToolInfoEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type McpToolInfoEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: McpToolInfo!
+}
+
+type MemberPermissions {
+  manageWorkspace: Boolean!
+  manageMembers: Boolean!
+  manageBilling: Boolean!
+  createAgents: Boolean!
+  deleteAgents: Boolean!
+  runWorkflows: Boolean!
+  manageProviders: Boolean!
+  viewTelemetry: Boolean!
+  manageApiKeys: Boolean!
+}
+
+type MemberRole {
+  userId: String!
+  role: String!
+  permissions: MemberPermissions!
+}
+
+type MemoryEntry {
+  id: ID!
+  workspaceId: ID
+  agentId: ID
+  sessionId: String
+  role: String!
+  content: String!
+  memoryType: String!
+  importanceScore: Float
+  metadata: JSON
+  createdAt: DateTime!
+}
+
+type MemoryEntryCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [MemoryEntryEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type MemoryEntryEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: MemoryEntry!
+}
+
+type MemorySession {
+  sessionId: String!
+  workspaceId: ID
+  entryCount: Int!
+  firstCreatedAt: DateTime
+  lastCreatedAt: DateTime
+  agentIds: [String!]!
+  preview: String
+  entries(first: Int = null, after: String = null, last: Int = null, before: String = null): MemoryEntryCountedConnection!
+}
+
+type MemorySessionCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [MemorySessionEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type MemorySessionEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: MemorySession!
+}
+
+type ModelInfo {
+  id: String!
+  provider: String!
+  modelName: String!
+  capabilities: [String!]!
+  inputPricePer1k: Float!
+  outputPricePer1k: Float!
+  contextWindow: Int!
+  maxOutputTokens: Int!
+  isActive: Boolean!
+  description: String
+}
+
+type ModelInfoCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [ModelInfoEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type ModelInfoEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: ModelInfo!
+}
+
+type Orchestrator {
+  id: ID!
+  workspaceId: ID!
+  name: String!
+  description: String
+  supervisorAgentId: ID
+  supervisorAgentName: String
+  members: [OrchestratorMember!]!
+  strategy: String!
+  maxHandoffs: Int!
+  maxRetriesPerMember: Int!
+  createdBy: String
+  createdAt: DateTime!
+  updatedAt: DateTime
+}
+
+type OrchestratorCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [OrchestratorEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type OrchestratorEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: Orchestrator!
+}
+
+type OrchestratorMember {
+  agentId: ID!
+  role: String!
+  order: Int!
+  description: String
+  agent: Agent
+}
 
 """Information to aid in pagination."""
 type PageInfo {
@@ -174,6 +891,121 @@ type PageInfo {
 
   """When paginating forwards, the cursor to continue."""
   endCursor: String
+}
+
+type PerAgentLimit {
+  agentId: String!
+  limit: Float!
+  spent: Float!
+  blocked: Boolean!
+}
+
+type PerUserLimit {
+  userId: String!
+  limit: Float!
+  spent: Float!
+  blocked: Boolean!
+}
+
+type PeriodCosts {
+  period: String!
+  periodLabel: String!
+  startDate: String!
+  totalCostUsd: Float!
+  totalCalls: Int!
+  totalTokens: Int!
+  byModel: JSON
+}
+
+type Prompt {
+  id: ID!
+  workspaceId: ID
+  name: String!
+  slug: String
+  description: String
+  promptType: String!
+  isPublic: Boolean!
+  tags: [String!]
+  currentVersion: Int!
+  createdAt: DateTime!
+  updatedAt: DateTime
+  versions(first: Int = null, after: String = null, last: Int = null, before: String = null): PromptVersionCountedConnection!
+}
+
+type PromptCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [PromptEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type PromptEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: Prompt!
+}
+
+type PromptVersion {
+  id: ID!
+  promptId: ID!
+  version: Int!
+  content: String!
+  templateVariables: [String!]
+  commitMessage: String
+  tokenCount: Int
+  charCount: Int
+  createdAt: DateTime!
+}
+
+type PromptVersionCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [PromptVersionEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type PromptVersionEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: PromptVersion!
+}
+
+type ProviderConfig {
+  provider: String!
+  defaultModel: String
+  displayName: String
+  keyHint: String
+  isConfigured: Boolean!
+  baseUrl: String
+  createdAt: DateTime!
+}
+
+type ProviderConfigCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [ProviderConfigEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type ProviderConfigEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: ProviderConfig!
 }
 
 type Query {
@@ -195,6 +1027,82 @@ type Query {
   telemetryStats(workspaceId: ID!, days: Int! = 7): TelemetryStats!
   auditLogs(workspaceId: ID!, action: AuditAction = null, resourceType: String = null, first: Int = null, after: String = null, last: Int = null, before: String = null): AuditLogCountedConnection!
   executionTrace(executionId: ID!): ExecutionTrace!
+  orchestrators(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): OrchestratorCountedConnection!
+  orchestrator(workspaceId: ID!, id: ID!): Orchestrator!
+  teams(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): TeamCountedConnection!
+  team(workspaceId: ID!, id: ID!): Team!
+  prompts(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): PromptCountedConnection!
+  prompt(workspaceId: ID!, id: ID!): Prompt!
+  publicPrompts(first: Int = null, after: String = null, last: Int = null, before: String = null): PromptCountedConnection!
+  promptVersions(promptId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): PromptVersionCountedConnection!
+  promptVersion(promptId: ID!, version: Int!): PromptVersion!
+  renderPrompt(promptId: ID!, variables: JSON = null, version: Int = null): RenderedPrompt!
+  tools(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): ToolCountedConnection!
+  tool(workspaceId: ID!, id: ID!): Tool!
+  toolExecutions(workspaceId: ID!, toolId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): ToolExecutionCountedConnection!
+  publicTools(first: Int = null, after: String = null, last: Int = null, before: String = null): ToolCountedConnection!
+  mcpTools(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): McpToolCountedConnection!
+  memoryEntries(workspaceId: ID!, agentId: ID = null, memoryType: String = null, first: Int = null, after: String = null, last: Int = null, before: String = null): MemoryEntryCountedConnection!
+  memorySessions(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): MemorySessionCountedConnection!
+  memorySession(workspaceId: ID!, sessionId: String!): MemorySession!
+  searchMemory(workspaceId: ID!, query: String!, agentId: ID = null, memoryType: String = null, first: Int = null, after: String = null, last: Int = null, before: String = null): MemoryEntryCountedConnection!
+  memoryEntry(workspaceId: ID!, entryId: ID!): MemoryEntry!
+  workflows(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): WorkflowCountedConnection!
+  workflow(workspaceId: ID!, id: ID!): Workflow!
+  workflowExecutions(workspaceId: ID!, workflowId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): WorkflowExecutionCountedConnection!
+  workflowExecution(workspaceId: ID!, workflowId: ID!, executionId: ID!): WorkflowExecution!
+  artifacts(workspaceId: ID!, contentType: String = null, first: Int = null, after: String = null, last: Int = null, before: String = null): ArtifactCountedConnection!
+  artifact(workspaceId: ID!, id: ID!): Artifact!
+  galleryAgents(first: Int = null, after: String = null, last: Int = null, before: String = null): GalleryAgentCountedConnection!
+  galleryAgent(id: ID!): GalleryAgent!
+  providers(first: Int = null, after: String = null, last: Int = null, before: String = null): ProviderConfigCountedConnection!
+  provider(name: String!): ProviderConfig!
+  detectProvider(keyPrefix: String!): DetectedProvider!
+  workspaceProviderOverrides(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): WorkspaceProviderOverrideCountedConnection!
+  mcpServers(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): McpServerCountedConnection!
+  instanceMcpServers(first: Int = null, after: String = null, last: Int = null, before: String = null): McpServerCountedConnection!
+  mcpServer(workspaceId: ID!, id: ID!): McpServerCountedConnection!
+  mcpMarketplace(first: Int = null, after: String = null, last: Int = null, before: String = null): McpMarketplaceItemCountedConnection!
+  mcpGatewayTools(first: Int = null, after: String = null, last: Int = null, before: String = null): McpToolInfoCountedConnection!
+  mcpModels(provider: String = null, first: Int = null, after: String = null, last: Int = null, before: String = null): ModelInfoCountedConnection!
+  mcpCosts(workspaceId: ID = null, days: Int! = 30): McpCostDashboard!
+  mcpCalls(workspaceId: ID = null, executionId: ID = null, limit: Int! = 50, first: Int = null, after: String = null, last: Int = null, before: String = null): McpCallCountedConnection!
+  budget(workspaceId: ID!): Budget!
+  costSummary(workspaceId: ID!, period: String! = "monthly"): PeriodCosts!
+  costBreakdown(workspaceId: ID!, period: String! = "monthly"): CostBreakdown!
+  evaluationSuites(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): EvaluationSuiteCountedConnection!
+  evaluationSuite(workspaceId: ID!, id: ID!): EvaluationSuite!
+  evaluationRuns(workspaceId: ID!, suiteId: ID = null, first: Int = null, after: String = null, last: Int = null, before: String = null): EvaluationRunCountedConnection!
+  evaluationRun(workspaceId: ID!, id: ID!): EvaluationRun!
+  evaluationRegression(workspaceId: ID!, runId: ID!, threshold: Float! = 0.1): EvaluationRegression!
+  abTests(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): AbTestCountedConnection!
+  abTest(workspaceId: ID!, id: ID!): AbTest!
+  abTestResults(workspaceId: ID!, testId: ID!): AbTestResults!
+  abTestVariants(workspaceId: ID!, testId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): AbTestVariantCountedConnection!
+  secrets(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): SecretCountedConnection!
+  secret(workspaceId: ID!, id: ID!): Secret!
+  apiKeys(first: Int = null, after: String = null, last: Int = null, before: String = null): ApiKeyCountedConnection!
+  invites(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): InviteCountedConnection!
+  myInvites(first: Int = null, after: String = null, last: Int = null, before: String = null): InviteCountedConnection!
+  memberRole(workspaceId: ID!, userId: ID!): MemberRole!
+  teamActivity(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): TeamActivityEntryCountedConnection!
+  teamActivityStats(workspaceId: ID!): TeamActivityStats!
+  runSchedules(workspaceId: ID!, targetType: String = null, targetId: ID = null, first: Int = null, after: String = null, last: Int = null, before: String = null): RunScheduleCountedConnection!
+  runSchedule(workspaceId: ID!, id: ID!): RunSchedule!
+  webhookSubscriptions(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): WebhookSubscriptionCountedConnection!
+  webhookSubscription(workspaceId: ID!, id: ID!): WebhookSubscription!
+  webhookDeliveries(workspaceId: ID!, subscriptionId: ID = null, status: String = null, first: Int = null, after: String = null, last: Int = null, before: String = null): WebhookDeliveryCountedConnection!
+  webhookLogs(workspaceId: ID!, webhookId: String = null, first: Int = null, after: String = null, last: Int = null, before: String = null): WebhookLogCountedConnection!
+  webhookLog(workspaceId: ID!, id: ID!): WebhookLog!
+  setupStatus: SetupStatus!
+  adminSettings: AdminSettings!
+  storageSettings: StorageSettings!
+  demoWorkspace: DemoWorkspace!
+  ssoConfig: SsoConfig!
+  twoFactorStatus: TwoFactorStatus!
+  users(first: Int = null, after: String = null, last: Int = null, before: String = null): UserCountedConnection!
+  user(id: ID!): User!
+  userLookup(email: String!): User!
 }
 
 type RecentRun {
@@ -206,6 +1114,12 @@ type RecentRun {
   totalTokens: Int!
   costUsd: Float!
   createdAt: DateTime
+}
+
+type RenderedPrompt {
+  content: String!
+  promptId: ID!
+  version: Int!
 }
 
 type Run {
@@ -259,6 +1173,46 @@ type RunEdge {
   node: Run!
 }
 
+type RunSchedule {
+  id: ID!
+  workspaceId: ID!
+  targetType: String!
+  targetId: String!
+  targetName: String
+  input: String!
+  scheduleType: String!
+  runAt: String
+  cron: String
+  timezone: String!
+  nextRunAt: String
+  enabled: Boolean!
+  lastRunAt: String
+  lastRunId: String
+  runCount: Int!
+  lastError: String
+  createdBy: String
+  createdAt: DateTime
+  updatedAt: DateTime
+}
+
+type RunScheduleCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [RunScheduleEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type RunScheduleEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: RunSchedule!
+}
+
 type RunStep {
   seq: Int!
   kind: String!
@@ -298,6 +1252,149 @@ type RunStepEdge {
 
   """The item at the end of the edge"""
   node: RunStep!
+}
+
+type Secret {
+  id: ID!
+  workspaceId: ID!
+  name: String!
+  slug: String!
+  description: String
+  provider: String!
+  environment: String
+  isActive: Boolean!
+  createdAt: DateTime!
+  updatedAt: DateTime
+}
+
+type SecretCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [SecretEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type SecretEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: Secret!
+}
+
+type SetupStatus {
+  mode: String!
+  authMode: String!
+  storageBackend: String!
+  localAuthAvailable: Boolean!
+  firebaseConfigured: Boolean!
+  registrationOpen: Boolean!
+  guestEnabled: Boolean!
+  demoEnabled: Boolean!
+  galleryPublic: Boolean!
+  defaultProvider: String
+  defaultModel: String
+  passwordMinLength: Int!
+  sessionTimeoutHours: Int!
+  maxSessionsPerUser: Int!
+  instanceName: String
+  instanceTagline: String
+  ssoEnabled: Boolean!
+  ssoConfigured: Boolean!
+  require2fa: Boolean!
+  setupRequired: Boolean!
+  setupAvailable: Boolean!
+  setupCompleted: Boolean!
+  setupTokenRequired: Boolean!
+}
+
+type SsoConfig {
+  enabled: Boolean!
+  configured: Boolean!
+  displayName: String!
+  issuerUrl: String!
+}
+
+type StorageSettings {
+  provider: String!
+  endpointUrl: String
+  bucket: String
+  region: String
+  accessKeyId: String
+  addressingStyle: String
+  keyPrefix: String
+  secretConfigured: Boolean!
+  secretSource: String!
+  sources: JSON
+  locked: JSON
+}
+
+type Team {
+  id: ID!
+  workspaceId: ID!
+  name: String!
+  description: String
+  supervisorAgentId: ID!
+  members: [OrchestratorMember!]!
+  routingMode: String!
+  maxHandoffs: Int!
+  maxRetriesPerMember: Int!
+  createdBy: String
+  createdAt: DateTime!
+  updatedAt: DateTime
+}
+
+type TeamActivityEntry {
+  id: ID!
+  workspaceId: ID!
+  action: String!
+  userId: String
+  details: String
+  createdAt: DateTime!
+}
+
+type TeamActivityEntryCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [TeamActivityEntryEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type TeamActivityEntryEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: TeamActivityEntry!
+}
+
+type TeamActivityStats {
+  totalEvents: Int!
+  byAction: JSON
+}
+
+type TeamCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [TeamEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type TeamEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: Team!
 }
 
 type TelemetryEvent {
@@ -347,6 +1444,85 @@ type TelemetryStats {
   agentRuns: Int!
 }
 
+type Tool {
+  id: ID!
+  workspaceId: ID
+  name: String!
+  slug: String
+  description: String
+  toolType: String!
+  schemaDefinition: JSON
+  parameters: JSON
+  retryConfig: JSON
+  authType: String!
+  authConfig: JSON
+  isPublic: Boolean!
+  tags: [String!]
+  source: String
+  isActive: Boolean!
+  version: Int!
+  circuitBreaker: JSON
+  createdAt: DateTime!
+  updatedAt: DateTime
+}
+
+type ToolCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [ToolEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type ToolEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: Tool!
+}
+
+type ToolExecution {
+  id: ID!
+  toolId: ID!
+  executionId: ID
+  status: String!
+  inputParams: JSON
+  outputData: JSON
+  errorMessage: String
+  durationMs: Int
+  startedAt: DateTime
+  completedAt: DateTime
+  createdAt: DateTime!
+}
+
+type ToolExecutionCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [ToolExecutionEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type ToolExecutionEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: ToolExecution!
+}
+
+type TwoFactorStatus {
+  enabled: Boolean!
+  enrolled: Boolean!
+  backupCodesRemaining: Int!
+  requiredByPolicy: Boolean!
+}
+
 type User {
   id: String!
   email: String!
@@ -362,6 +1538,200 @@ type User {
   updatedAt: DateTime
 }
 
+type UserCostEntry {
+  userId: String!
+  calls: Int!
+  tokens: Int!
+  costUsd: Float!
+}
+
+type UserCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [UserEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type UserEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: User!
+}
+
+type WebhookDelivery {
+  id: ID!
+  workspaceId: ID!
+  subscriptionId: String
+  event: String!
+  url: String!
+  status: String!
+  statusCode: Int
+  attempts: Int!
+  nextRetryAt: DateTime
+  responseBody: String
+  error: String
+  createdAt: DateTime!
+  deliveredAt: DateTime
+}
+
+type WebhookDeliveryCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [WebhookDeliveryEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type WebhookDeliveryEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: WebhookDelivery!
+}
+
+type WebhookLog {
+  id: ID!
+  workspaceId: ID!
+  webhookId: String!
+  direction: String!
+  method: String!
+  url: String!
+  headers: JSON
+  body: String
+  statusCode: Int
+  responseBody: String
+  durationMs: Int
+  error: String
+  createdAt: DateTime!
+}
+
+type WebhookLogCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [WebhookLogEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type WebhookLogEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: WebhookLog!
+}
+
+type WebhookSubscription {
+  id: ID!
+  workspaceId: ID!
+  url: String!
+  events: [String!]!
+  active: Boolean!
+  secretHint: String
+  createdBy: String
+  createdAt: DateTime!
+}
+
+type WebhookSubscriptionCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [WebhookSubscriptionEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type WebhookSubscriptionEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: WebhookSubscription!
+}
+
+type Workflow {
+  id: ID!
+  workspaceId: ID!
+  name: String!
+  description: String
+  dagDefinition: JSON
+  triggerType: String
+  triggerConfig: JSON
+  scheduleCron: String
+  scheduleTimezone: String
+  timeoutSeconds: Int
+  status: WorkflowStatus!
+  version: Int!
+  createdAt: DateTime!
+  updatedAt: DateTime
+  executions(first: Int = null, after: String = null, last: Int = null, before: String = null): WorkflowExecutionCountedConnection!
+}
+
+type WorkflowCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [WorkflowEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type WorkflowEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: Workflow!
+}
+
+type WorkflowExecution {
+  id: ID!
+  workflowId: ID!
+  status: WorkflowExecutionStatus!
+  triggeredBy: String
+  triggerEvent: JSON
+  inputData: JSON
+  outputData: JSON
+  errorMessage: String
+  startedAt: DateTime
+  completedAt: DateTime
+  durationMs: Int
+  totalTokens: Int
+  totalCostUsd: Float
+  workflowVersion: Int
+  createdAt: DateTime!
+}
+
+type WorkflowExecutionCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [WorkflowExecutionEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type WorkflowExecutionEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: WorkflowExecution!
+}
+
 enum WorkflowExecutionStatus {
   PENDING
   RUNNING
@@ -370,6 +1740,13 @@ enum WorkflowExecutionStatus {
   CANCELLED
   PAUSED
   AWAITING_APPROVAL
+}
+
+enum WorkflowStatus {
+  DRAFT
+  ACTIVE
+  DISABLED
+  ARCHIVED
 }
 
 type Workspace {
@@ -384,6 +1761,10 @@ type Workspace {
   createdAt: DateTime!
   updatedAt: DateTime
   agents(first: Int = null, after: String = null, last: Int = null, before: String = null): AgentCountedConnection!
+  orchestrators(first: Int = null, after: String = null, last: Int = null, before: String = null): OrchestratorCountedConnection!
+  teams(first: Int = null, after: String = null, last: Int = null, before: String = null): TeamCountedConnection!
+  prompts(first: Int = null, after: String = null, last: Int = null, before: String = null): PromptCountedConnection!
+  tools(first: Int = null, after: String = null, last: Int = null, before: String = null): ToolCountedConnection!
 }
 
 type WorkspaceCountedConnection {
@@ -419,6 +1800,38 @@ type WorkspaceEdge {
 
   """The item at the end of the edge"""
   node: Workspace!
+}
+
+type WorkspaceProviderOverride {
+  workspaceId: ID!
+  provider: String!
+  baseUrl: String
+  defaultModel: String
+  displayName: String
+  keyHint: String
+  isActive: Boolean!
+  lastTestedAt: DateTime
+  lastError: String
+  createdAt: DateTime
+  updatedAt: DateTime
+}
+
+type WorkspaceProviderOverrideCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [WorkspaceProviderOverrideEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type WorkspaceProviderOverrideEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: WorkspaceProviderOverride!
 }
 
 type WorkspaceStats {
