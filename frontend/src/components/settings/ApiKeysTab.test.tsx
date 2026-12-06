@@ -25,6 +25,101 @@ function renderPage() {
   )
 }
 
+describe('API key scopes', () => {
+  beforeEach(() => {
+    useToastStore.getState().clearToasts()
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(api.get as any).mockImplementation(() => Promise.resolve({ data: [] }))
+    Object.assign(navigator, {
+      clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
+    })
+  })
+
+  async function openCreateForm() {
+    renderPage()
+    await waitFor(() => expect(screen.getByText(/Manage API keys/)).toBeInTheDocument())
+    fireEvent.click(screen.getAllByRole('button', { name: /Create Key/ })[0])
+    await waitFor(() => expect(screen.getByText('New API Key')).toBeInTheDocument())
+  }
+
+  it('shows the three scopes with plain language, all checked by default', async () => {
+    await openCreateForm()
+    for (const name of [/Read/, /Write/, /Admin/]) {
+      expect(screen.getByRole('checkbox', { name })).toBeChecked()
+    }
+    expect(screen.getByText(/View workspaces, agents, runs, and costs/)).toBeInTheDocument()
+    expect(screen.getByText(/Create and run things, including agent runs and chats/)).toBeInTheDocument()
+    expect(screen.getByText(/Manage members, budgets, and other API keys/)).toBeInTheDocument()
+  })
+
+  it('creating a key sends the selected scopes', async () => {
+    ;(api.post as any).mockResolvedValue({
+      data: {
+        id: '1',
+        name: 'CI key',
+        key_prefix: 'agos_ab12',
+        is_active: true,
+        scopes: 'read,write',
+        last_used_at: null,
+        expires_at: null,
+        created_at: '2026-12-06T00:00:00Z',
+        full_key: 'agos_ab12_secret',
+      },
+    })
+    await openCreateForm()
+    fireEvent.change(screen.getByPlaceholderText('e.g., Production CI'), {
+      target: { value: 'CI key' },
+    })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Admin/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/api-keys/', {
+        name: 'CI key',
+        scopes: ['read', 'write'],
+      }),
+    )
+    await waitFor(() =>
+      expect(screen.getByText('Scopes granted: Read, Write')).toBeInTheDocument(),
+    )
+  })
+
+  it('lists each key with its scopes', async () => {
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/api-keys/') {
+        return Promise.resolve({
+          data: [
+            {
+              id: '1',
+              name: 'Read key',
+              key_prefix: 'agos_1111',
+              is_active: true,
+              scopes: 'read,write',
+              last_used_at: null,
+              expires_at: null,
+              created_at: '2026-12-06T00:00:00Z',
+            },
+            {
+              id: '2',
+              name: 'Legacy key',
+              key_prefix: 'agos_2222',
+              is_active: true,
+              scopes: null,
+              last_used_at: null,
+              expires_at: null,
+              created_at: '2026-12-06T00:00:00Z',
+            },
+          ],
+        })
+      }
+      return Promise.resolve({ data: [] })
+    })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Scopes: Read, Write')).toBeInTheDocument())
+    expect(screen.getByText('Scopes: Full access')).toBeInTheDocument()
+  })
+})
+
 describe('ApiKeys connect guide', () => {
   beforeEach(() => {
     useToastStore.getState().clearToasts()
