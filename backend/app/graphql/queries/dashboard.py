@@ -27,8 +27,10 @@ async def resolve_dashboard_stats(
 ) -> DashboardStats:
     """Aggregate dashboard numbers. REST twin: GET /api/v1/dashboard/stats."""
     ctx = info.context
-    # Mirror the REST query validation (days 1..365).
-    days = max(1, min(365, days or 30))
+    # Mirror the REST query validation (days 1..365). An explicit 0
+    # clamps to 1, it must not fall through to the 30 default: only a
+    # missing value (None) means "not passed".
+    days = max(1, min(365, days if days is not None else 30))
     payload = await dashboard_service.get_dashboard_stats(
         ctx.db,
         user=ctx.user,
