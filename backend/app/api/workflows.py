@@ -16,7 +16,7 @@ from app.schemas.workflow import (
 from app.models.user import User
 from app.models.workspace import Workspace, MembershipRole
 from app.models.workflow import Workflow
-from app.services import workflow_service
+from app.services import workflow_node_registry, workflow_service
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/workflows",
@@ -67,6 +67,19 @@ async def create_workflow(
         return WorkflowResponse.model_validate(wf)
     except workflow_service.InvalidDAGError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
+
+
+@router.get("/node-types")
+async def list_node_types(
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
+):
+    """Node type registry for the canvas palette (read-only).
+
+    The palette renders from this endpoint, never from a hardcoded
+    frontend list. Registered before the /{workflow_id} routes so the
+    literal path wins over the UUID parameter.
+    """
+    return workflow_node_registry.list_node_types()
 
 
 @router.get("/{workflow_id}", response_model=WorkflowResponse)
