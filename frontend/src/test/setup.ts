@@ -91,6 +91,7 @@ vi.mock('@/services/firebase', () => ({
   uploadAvatar: vi.fn().mockResolvedValue('https://storage.example/avatar.png'),
   deleteAvatar: vi.fn().mockResolvedValue(undefined),
   changeFirebasePassword: vi.fn().mockResolvedValue(undefined),
+  firebaseHasPasswordProvider: vi.fn().mockReturnValue(null),
   sendPasswordResetEmail: vi.fn(),
   sendPasswordResetEmailWrapper: vi.fn(),
   resendVerificationEmail: vi.fn(),
