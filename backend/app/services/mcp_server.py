@@ -79,6 +79,13 @@ async def _require_membership(
     """
     if not user_id:
         return False
+    # Scope first, through this server's own key record: the workspace
+    # helper also checks scopes via the REST deps var (set by the same
+    # middleware), but a direct tool caller only sets this one, so the
+    # check has to live here too. No key record means no scope cap.
+    required_scope = kwargs.get("required_scope")
+    if required_scope is not None and not _key_scope_ok(required_scope):
+        return False
     user = auth_service.get_user_by_id(db, user_id)
     if user is None:
         return False
