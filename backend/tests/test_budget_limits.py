@@ -6,7 +6,7 @@ from httpx import AsyncClient
 
 from app.core.db import FirestoreDB, stamp
 from app.models.mcp import LLMProvider
-from app.services import budget_service, mcp_service
+from app.services import budget_service, demo_service, mcp_service
 
 
 def _record_call(db: FirestoreDB, workspace_id: str, cost: float = 0.25, tokens: int = 100) -> dict:
@@ -282,6 +282,33 @@ class TestDemoBudgetHardLimit:
         )
         assert chat.status_code == 402
         assert "budget" in chat.json()["detail"].lower()
+
+    async def test_public_demo_seed_keeps_its_budget(self, db_session):
+        """The public demo path (guest demo + hourly reset) keeps the hard cap.
+
+        The signed-in /demo/seed path returns the seeded row without
+        writing it back, so its budget survived and the test above passed.
+        The public path flags the row is_demo and writes the whole row
+        back: with the stale in-memory dict that wiped the budget the seed
+        had just stored, so the Budget page showed "No budget configured"
+        after every reset.
+        """
+        ws = await demo_service.seed_public_demo_workspace(db_session)
+        stored = db_session.get("workspaces", str(ws["id"]))
+        budget = (stored.get("settings") or {}).get("budget") or {}
+        assert budget.get("monthly_limit_usd") == 25.0
+        assert budget.get("daily_limit_usd") == 5.0
+        assert budget.get("hard_limit") is True
+
+        # And after a reset (the live hourly path), the replacement keeps it.
+        await demo_service.reset_demo_workspace(db_session)
+        new = await demo_service.get_demo_workspace(db_session)
+        assert new is not None
+        stored = db_session.get("workspaces", str(new["id"]))
+        budget = (stored.get("settings") or {}).get("budget") or {}
+        assert budget.get("monthly_limit_usd") == 25.0
+        assert budget.get("daily_limit_usd") == 5.0
+        assert budget.get("hard_limit") is True
 
 
 class TestDefaultBudgetCap:

@@ -107,6 +107,14 @@ async def seed_public_demo_workspace(
                 db.set("workspaces", existing["id"], dict(existing))
             return existing
     ws = await seed_demo_workspace(db, DEMO_OWNER, force_new=force_new)
+    # Re-read the row before flagging it: the seed writes the budget (and
+    # other settings) straight to the store after the in-memory ws dict
+    # was built, so writing ws back as-is would wipe the budget the seed
+    # just stored. That is why the public demo showed "No budget
+    # configured" after every reset even though the seed sets a hard cap.
+    fresh = db.get("workspaces", str(ws["id"]))
+    if fresh is not None:
+        ws = fresh
     ws["is_demo"] = True
     db.set("workspaces", ws["id"], dict(ws))
     logger.info("Seeded public demo workspace %s", ws["id"])
