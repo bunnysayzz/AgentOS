@@ -17,7 +17,16 @@ from app.graphql.context import GraphQLContext
 from app.graphql.pagination import CountedConnection, build_connection, fetch_all
 from app.graphql.types.agent import Agent
 from app.graphql.types.common import parse_datetime
-from app.services import agent_service
+from app.graphql.types.orchestrator import (
+    Orchestrator,
+    OrchestratorConnection,
+    Team,
+    TeamConnection,
+)
+from app.graphql.types.prompt import Prompt, PromptConnection
+from app.graphql.types.tool import Tool, ToolConnection
+from app.services import agent_service, orchestrator_service, prompt_service
+from app.services import agent_team_service, tool_service
 
 AgentConnection = CountedConnection[Agent]
 
@@ -84,6 +93,136 @@ class Workspace:
         return build_connection(
             AgentConnection,
             [Agent.from_row(row) for row in rows],
+            total,
+            info,
+            before=before,
+            after=after,
+            first=first,
+            last=last,
+        )
+
+    @strawberry.field
+    async def orchestrators(
+        self,
+        info: Info[GraphQLContext, None],
+        first: int | None = None,
+        after: str | None = None,
+        last: int | None = None,
+        before: str | None = None,
+    ) -> OrchestratorConnection:
+        """Orchestrators in this workspace, newest first.
+
+        The parent resolver already ran ``require_workspace`` on
+        this workspace, so no second check here. Rows come from the
+        same service the top-level ``orchestrators`` query calls.
+        """
+        ctx = info.context
+        rows, total = await fetch_all(
+            lambda page, page_size: orchestrator_service.list_workspace_orchestrators(
+                ctx.db, str(self.id), page=page, page_size=page_size
+            )
+        )
+        return build_connection(
+            OrchestratorConnection,
+            [Orchestrator.from_row(row) for row in rows],
+            total,
+            info,
+            before=before,
+            after=after,
+            first=first,
+            last=last,
+        )
+
+    @strawberry.field
+    async def teams(
+        self,
+        info: Info[GraphQLContext, None],
+        first: int | None = None,
+        after: str | None = None,
+        last: int | None = None,
+        before: str | None = None,
+    ) -> TeamConnection:
+        """Teams in this workspace, newest first.
+
+        Same pattern as ``orchestrators`` above.
+        """
+        ctx = info.context
+        rows, total = await fetch_all(
+            lambda page, page_size: agent_team_service.list_workspace_teams(
+                ctx.db, str(self.id), page=page, page_size=page_size
+            )
+        )
+        return build_connection(
+            TeamConnection,
+            [Team.from_row(row) for row in rows],
+            total,
+            info,
+            before=before,
+            after=after,
+            first=first,
+            last=last,
+        )
+
+    @strawberry.field
+    async def prompts(
+        self,
+        info: Info[GraphQLContext, None],
+        first: int | None = None,
+        after: str | None = None,
+        last: int | None = None,
+        before: str | None = None,
+    ) -> PromptConnection:
+        """Prompts in this workspace, newest first.
+
+        Same pattern as ``orchestrators`` above.
+        """
+        ctx = info.context
+        rows, total = await fetch_all(
+            lambda page, page_size: prompt_service.list_workspace_prompts(
+                ctx.db, str(self.id), page=page, page_size=page_size
+            )
+        )
+        return build_connection(
+            PromptConnection,
+            [Prompt.from_row(row) for row in rows],
+            total,
+            info,
+            before=before,
+            after=after,
+            first=first,
+            last=last,
+        )
+
+    @strawberry.field
+    async def tools(
+        self,
+        info: Info[GraphQLContext, None],
+        first: int | None = None,
+        after: str | None = None,
+        last: int | None = None,
+        before: str | None = None,
+    ) -> ToolConnection:
+        """Tools in this workspace (own plus public), as the Tools page lists them.
+
+        Same pattern as ``orchestrators`` above. The circuit
+        breaker state is filled in per row, exactly as the REST
+        list does it.
+        """
+        from app.services import circuit_breaker
+
+        ctx = info.context
+        rows, total = await fetch_all(
+            lambda page, page_size: tool_service.list_workspace_tools(
+                ctx.db, str(self.id), page=page, page_size=page_size
+            )
+        )
+        for row in rows:
+            row["circuit_breaker"] = circuit_breaker.breaker_state(
+                str(row.get("id"))
+            )
+        return build_connection(
+            ToolConnection,
+            [Tool.from_row(row) for row in rows],
             total,
             info,
             before=before,
