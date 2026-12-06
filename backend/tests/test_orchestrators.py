@@ -369,7 +369,9 @@ class TestSupervisorStrategy:
         assert trace_body["child_cost_usd"] == pytest.approx(0.0002)
         assert [c["run_id"] for c in trace_body["child_runs"]] == trace_body["child_run_ids"]
         assert [s["kind"] for s in trace_body["steps"]] == [
-            "model", "handoff", "model", "handoff", "model",
+            # T6: one loop, so each delegation leaves both the
+            # handler's handoff step and the loop's tool step.
+            "model", "handoff", "tool", "model", "handoff", "tool", "model",
         ]
         assert trace_body["child_runs"][0]["parent_run_id"] == body["run_id"]
 
