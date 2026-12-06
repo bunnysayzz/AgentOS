@@ -20,7 +20,7 @@ summary (truncated) so a runaway tool cannot blow up the trace.
 
 import copy
 
-from app.core.db import FirestoreDB, now_iso, stamp
+from app.core.db import AttrDict, FirestoreDB, now_iso, stamp
 
 RUNS = "agent_runs"
 RUN_STEPS = "agent_run_steps"
@@ -82,6 +82,7 @@ async def create_run(
     trigger_source: str | None = None,
     prompt_id: str | None = None,
     prompt_version: int | None = None,
+    eval_run_id: str | None = None,
 ) -> dict:
     """Create a run row in pending status. The caller flips it to running."""
     import uuid
@@ -133,6 +134,7 @@ async def create_run(
         "parent_run_id": str(parent_run_id) if parent_run_id else None,
         "team_id": str(team_id) if team_id else None,
         "orchestrator_id": str(orchestrator_id) if orchestrator_id else None,
+        "eval_run_id": str(eval_run_id) if eval_run_id else None,
         "child_run_ids": [],
         "child_tokens": 0,
         "child_cost_usd": 0.0,
@@ -201,6 +203,7 @@ async def create_gateway_run(
         "parent_run_id": None,
         "team_id": None,
         "orchestrator_id": None,
+        "eval_run_id": None,
         "child_run_ids": [],
         "child_tokens": 0,
         "child_cost_usd": 0.0,
@@ -212,6 +215,74 @@ async def create_gateway_run(
     })
     db.add(RUNS, run)
     return run
+
+
+# ─── Legacy execution view (T7) ─────────────────────────
+
+# Run rows carry "awaiting_approval" too; the execution view shows
+# that as paused, the state the old engine mapped it to.
+EXECUTION_STATUS_FOR_RUN = {
+    "pending": "pending",
+    "running": "running",
+    "completed": "completed",
+    "failed": "failed",
+    "cancelled": "cancelled",
+    "paused": "paused",
+    "awaiting_approval": "paused",
+}
+
+
+def project_execution(run: dict) -> dict:
+    """The legacy execution shape for one run row.
+
+    T7 read view: ``agent_executions`` is gone as a collection, so
+    every reader that used to fetch that row gets this projection of
+    the run row instead, under the same id. Tokens and cost are only
+    filled once the run is completed, as the old row did (it kept
+    them None until complete); a pending or running run shows None.
+    ``tool_steps`` comes from the tool calls the runtime stored on
+    the run row when it finished.
+    """
+    status = EXECUTION_STATUS_FOR_RUN.get(run.get("status") or "pending", "pending")
+    output_data = None
+    if status == "completed":
+        output_data = {
+            "response": run.get("output") or "",
+            "provider": run.get("_provider") or "",
+            "model": run.get("_model") or "",
+            "run_id": str(run["id"]),
+        }
+        tool_calls = run.get("tool_calls") or []
+        if tool_calls:
+            output_data["tool_steps"] = tool_calls
+    input_data = run.get("input_data")
+    if input_data is None:
+        input_data = {"input": run.get("input")} if run.get("input") is not None else None
+    finished = status in ("completed", "failed", "cancelled")
+    return AttrDict({
+        "id": str(run["id"]),
+        "agent_id": str(run.get("agent_id") or ""),
+        "user_id": run.get("user_id"),
+        "session_id": run.get("session_id"),
+        "status": status,
+        "input_data": input_data,
+        "output_data": output_data,
+        "error_message": run.get("error_message"),
+        "started_at": run.get("started_at"),
+        "completed_at": run.get("completed_at"),
+        "duration_ms": run.get("duration_ms"),
+        "prompt_tokens": (run.get("prompt_tokens") or 0) if finished else None,
+        "completion_tokens": (run.get("completion_tokens") or 0) if finished else None,
+        "total_tokens": (run.get("total_tokens") or 0) if finished else None,
+        "cost_usd": (run.get("cost_usd") or 0.0) if finished else None,
+        "created_at": run.get("created_at"),
+        "updated_at": run.get("updated_at"),
+        # Run-row links, for callers that need the trace fields.
+        "run_id": str(run["id"]),
+        "parent_run_id": run.get("parent_run_id"),
+        "child_run_ids": list(run.get("child_run_ids") or []),
+        "eval_run_id": run.get("eval_run_id"),
+    })
 
 
 async def get_run(db: FirestoreDB, run_id: str) -> dict | None:
@@ -433,6 +504,7 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
         "parent_run_id": run.get("parent_run_id"),
         "team_id": run.get("team_id"),
         "orchestrator_id": run.get("orchestrator_id"),
+        "eval_run_id": run.get("eval_run_id"),
         "child_run_ids": list(run.get("child_run_ids") or []),
         "child_runs": child_runs if child_runs is not None else [],
         "child_tokens": run.get("child_tokens") or 0,

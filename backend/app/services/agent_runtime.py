@@ -431,6 +431,7 @@ async def _call_model(
     api_key_override: str | None = None,
     user_id: str | None = None,
     run: dict | None = None,
+    eval_run_id: str | None = None,
 ) -> dict:
     """One LLM call with tools when bound, plain completion otherwise.
 
@@ -454,6 +455,10 @@ async def _call_model(
     extra: dict = {}
     if api_key_override is not None:
         extra["api_key_override"] = api_key_override
+    # Same rule for eval_run_id: only pass it when the run is an eval
+    # case, so non-eval callers and their stand-ins see no new kwarg.
+    if eval_run_id is not None:
+        extra["eval_run_id"] = eval_run_id
     if tool_schemas:
         return await mcp_service.route_chat_completion_raw(
             db,
@@ -694,6 +699,10 @@ async def run_agent_stream(
     trigger_source: str | None = None,
     extra_tools: list[dict] | None = None,
     extra_system_messages: list[ChatMessage] | None = None,
+    parent_run_id: str | None = None,
+    team_id: str | None = None,
+    orchestrator_id: str | None = None,
+    eval_run_id: str | None = None,
 ):
     """Run the ReAct loop, yielding SSE-shaped events as it goes.
 
@@ -730,6 +739,10 @@ async def run_agent_stream(
                 session_id=session_id, user_id=user_id,
                 execution_id=execution_id,
                 trigger_source=trigger_source,
+                parent_run_id=parent_run_id,
+                team_id=team_id,
+                orchestrator_id=orchestrator_id,
+                eval_run_id=eval_run_id,
             )
             tools_preview = await load_agent_tools(db, agent)
             missing = [
@@ -755,6 +768,17 @@ async def run_agent_stream(
             ]
         else:
             resumed = True
+            # A caller that hands in a run row can still link it: the
+            # eval path and the team paths pass the parent here, and a
+            # resumed run keeps the links it already had otherwise.
+            if parent_run_id:
+                run["parent_run_id"] = str(parent_run_id)
+            if team_id:
+                run["team_id"] = str(team_id)
+            if orchestrator_id:
+                run["orchestrator_id"] = str(orchestrator_id)
+            if eval_run_id:
+                run["eval_run_id"] = str(eval_run_id)
             tools_preview = await load_agent_tools(db, agent)
             run["tool_versions"] = [
                 {"name": t.get("slug") or t.get("id"), "version": t.get("version") or 1}
@@ -1148,7 +1172,7 @@ async def run_agent_stream(
 
             model_started = time.monotonic()
             try:
-                raw = await _call_model(db, agent, messages, tool_schemas, execution_id, api_key_override, run.get("user_id"), run=run)
+                raw = await _call_model(db, agent, messages, tool_schemas, execution_id, api_key_override, run.get("user_id"), run=run, eval_run_id=eval_run_id)
             except Exception as exc:
                 raise RunError(str(exc))
             provider_used = raw.get("provider") or provider_used
@@ -1248,6 +1272,9 @@ async def run_agent_stream(
         else:
             final_content = final_content or "(Agent reached the max turns without a final answer)"
 
+        # The tool calls the run made, kept on the row so the legacy
+        # execution view can serve them as output_data.tool_steps.
+        run["tool_calls"] = tool_calls_out
         run_store.finish_run(db, run, "completed", output=final_content)
         await _record_run_telemetry(db, run, agent, "completed", None)
         if store_memory and user_id and _memory_mode(agent) != "off":
@@ -1307,6 +1334,10 @@ async def run_agent(
     trigger_source: str | None = None,
     extra_tools: list[dict] | None = None,
     extra_system_messages: list[ChatMessage] | None = None,
+    parent_run_id: str | None = None,
+    team_id: str | None = None,
+    orchestrator_id: str | None = None,
+    eval_run_id: str | None = None,
 ) -> dict:
     """Run an agent to completion and return the run envelope.
 
@@ -1322,6 +1353,8 @@ async def run_agent(
         store_memory=store_memory, history=history,
         trigger_source=trigger_source,
         extra_tools=extra_tools, extra_system_messages=extra_system_messages,
+        parent_run_id=parent_run_id, team_id=team_id,
+        orchestrator_id=orchestrator_id, eval_run_id=eval_run_id,
     ):
         events.append(event)
     final = events[-1] if events else {}

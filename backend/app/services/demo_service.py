@@ -216,7 +216,6 @@ async def _delete_demo_workspace(db: FirestoreDB, ws_id: str) -> None:
     are left alone."""
     for coll in (
         "agents",
-        "agent_executions",
         "agent_runs",
         "agent_run_steps",
         "workflows",

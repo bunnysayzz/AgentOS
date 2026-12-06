@@ -289,13 +289,10 @@ async def cancel_execution(
     try:
         from app.services import run_store
 
-        run = await run_store.get_run_by_execution(db, str(execution_id))
+        run = await run_store.get_run(db, str(execution_id))
         if run is not None and run.get("status") in ("pending", "running"):
             run["cancel_requested"] = True
-            if run.get("status") == "pending":
-                run_store.finish_run(db, run, "cancelled", error_message="Run cancelled.")
-            else:
-                run_store.save_run(db, run)
+            run_store.save_run(db, run)
         execution = await agent_service.cancel_execution(db, execution)
         return AgentExecutionResponse.model_validate(execution)
     except agent_service.InvalidTransitionError as e:
@@ -320,7 +317,7 @@ async def pause_execution(
     try:
         from app.services import run_store
 
-        run = await run_store.get_run_by_execution(db, str(execution_id))
+        run = await run_store.get_run(db, str(execution_id))
         if run is not None and run.get("status") == "running":
             run["pause_requested"] = True
             run_store.save_run(db, run)
