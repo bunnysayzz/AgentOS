@@ -6,6 +6,7 @@ import api from '@/services/api'
 import { fetchMcpTools, fetchPublicTools, fetchTools } from '@/services/graphql'
 import { useIsGuest } from '@/utils/guest'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
+import { truncateAtWord } from '@/utils/truncate'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import { SkeletonCard } from '@/components/Skeleton'
@@ -326,10 +327,10 @@ function ToolsContent({ wsId }: { wsId: string }) {
                 </div>
                 <div className="min-w-0">
                   <p className="font-medium truncate group-hover:text-primary-400 transition-colors">{tool.name}{tool.is_active === false && <span className="text-xs text-amber-400 ml-2">disabled</span>}</p>
-                  <p className="text-xs text-surface-500 truncate">{tool.slug} · {tool.tool_type}{tool.description ? ` · ${tool.description.slice(0, 60)}` : ''}</p>
+                  <p className="text-xs text-surface-500 truncate" title={tool.description}>{tool.slug} · {tool.tool_type}{tool.description ? ` · ${truncateAtWord(tool.description, 60)}` : ''}</p>
                 </div>
               </div>
-              <div className="flex items-center gap-1 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+              <div className="flex items-center gap-1 flex-shrink-0">
                 {canAdmin && tab === 'workspace' && (
                 <>
                 <button
@@ -382,7 +383,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
                   </div>
                   <div className="min-w-0">
                     <p className="font-medium truncate group-hover:text-primary-400 transition-colors">{tool.name}</p>
-                    <p className="text-xs text-surface-500 truncate">{tool.slug} · mcp · {tool.server_name}{tool.description ? ` · ${tool.description.slice(0, 60)}` : ''}</p>
+                    <p className="text-xs text-surface-500 truncate" title={tool.description}>{tool.slug} · mcp · {tool.server_name}{tool.description ? ` · ${truncateAtWord(tool.description, 60)}` : ''}</p>
                   </div>
                 </div>
                 <ChevronRightIcon size={16} className="text-surface-500 flex-shrink-0" />
