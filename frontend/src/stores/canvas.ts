@@ -1,0 +1,472 @@
+import { create } from 'zustand'
+import type { EdgeChange, NodeChange } from '@xyflow/react'
+import {
+  dagToFlow,
+  flowToDag,
+  validateDagClient,
+  autoLayout,
+  TRIGGER_NODE_ID,
+  type CanvasNode,
+  type CanvasEdge,
+  type ClientValidation,
+  type DagDefinition,
+  type NodeTypeEntry,
+} from '@/types/canvas'
+
+export interface GraphSnapshot {
+  nodes: CanvasNode[]
+  edges: CanvasEdge[]
+}
+
+const HISTORY_LIMIT = 50
+const ROW_OFFSET = 130
+
+function snapshot(nodes: CanvasNode[], edges: CanvasEdge[]): GraphSnapshot {
+  return {
+    nodes: structuredClone(nodes),
+    edges: structuredClone(edges),
+  }
+}
+
+function snapshotKey(nodes: CanvasNode[], edges: CanvasEdge[]): string {
+  return JSON.stringify({
+    nodes: [...nodes]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((n) => ({
+        id: n.id,
+        type: n.data.nodeType,
+        name: n.data.name,
+        x: n.position.x,
+        y: n.position.y,
+        config: n.data.config,
+      })),
+    edges: [...edges]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((e) => ({ s: e.source, t: e.target, h: e.sourceHandle || '' })),
+  })
+}
+
+let nodeCounter = 0
+
+export function nextNodeId(): string {
+  nodeCounter += 1
+  return `node-${Date.now().toString(36)}-${nodeCounter}`
+}
+
+export interface CanvasStore {
+  nodes: CanvasNode[]
+  edges: CanvasEdge[]
+  selectedNodeId: string | null
+  /** DAG-level validation errors (block save/run). */
+  validationErrors: string[]
+  nodeErrors: Record<string, string[]>
+  dirty: boolean
+  /** Node id whose `+` stub was clicked; the palette connects from it. */
+  pendingConnectionFrom: string | null
+  /** Registry entries loaded for the current workspace (for validation). */
+  nodeTypes: NodeTypeEntry[]
+  canUndo: boolean
+  canRedo: boolean
+
+  loadDag: (dag: DagDefinition, nodeTypes: NodeTypeEntry[], triggerType?: string) => void
+  setNodeTypes: (nodeTypes: NodeTypeEntry[]) => void
+  applyNodeChanges: (changes: NodeChange<CanvasNode>[]) => void
+  applyEdgeChanges: (changes: EdgeChange<CanvasEdge>[]) => void
+  commitDrag: () => void
+  addNode: (type: string, position?: { x: number; y: number }) => string | null
+  removeNode: (id: string) => void
+  duplicateNode: (id: string) => void
+  updateNode: (id: string, patch: { name?: string; config?: Record<string, unknown> }) => void
+  connectNodes: (source: string, target: string, sourceHandle?: string | null) => boolean
+  selectNode: (id: string | null) => void
+  setPendingConnectionFrom: (id: string | null) => void
+  applyAutoLayout: () => void
+  undo: () => void
+  redo: () => void
+  markSaved: () => void
+  toDag: () => DagDefinition
+  reset: () => void
+}
+
+function withErrors(nodes: CanvasNode[], nodeErrors: Record<string, string[]>): CanvasNode[] {
+  return nodes.map((n) => {
+    const errs = n.id === TRIGGER_NODE_ID ? [] : nodeErrors[n.id] || []
+    if (n.data.errors === errs) return n
+    return { ...n, data: { ...n.data, errors: errs } }
+  })
+}
+
+/**
+ * validationErrors is the single gate for save/run/autosave: global
+ * errors plus per-node errors, named by node so the top bar reads
+ * like the backend's messages. nodeErrors stays separate for the
+ * per-node error dots.
+ */
+function combinedErrors(result: ClientValidation, nodes: CanvasNode[]): string[] {
+  const names = new Map(nodes.map((n) => [n.id, n.data?.name || n.id]))
+  const nodeErrs = Object.entries(result.nodeErrors).flatMap(([id, errs]) =>
+    errs.map((e) => `Node '${names.get(id) || id}': ${e}`),
+  )
+  return [...result.errors, ...nodeErrs]
+}
+
+export const useCanvasStore = create<CanvasStore>()((set, get) => {
+  // History lives in closure variables, never in the zustand state, so
+  // it cannot leak into snapshots or the saved DAG.
+  let past: GraphSnapshot[] = []
+  let future: GraphSnapshot[] = []
+  let savedKey: string | null = null
+
+  const pushHistory = () => {
+    past = [...past, snapshot(get().nodes, get().edges)].slice(-HISTORY_LIMIT)
+    future = []
+  }
+
+  const refresh = (
+    nodes: CanvasNode[],
+    edges: CanvasEdge[],
+    opts: { history?: boolean; saved?: boolean } = {},
+  ) => {
+    const { nodeTypes } = get()
+    if (opts.history) pushHistory()
+    const result = validateDagClient(flowToDag(nodes, edges), nodeTypes)
+    const stamped = withErrors(nodes, result.nodeErrors)
+    const key = snapshotKey(stamped, edges)
+    if (opts.saved) savedKey = key
+    set({
+      nodes: stamped,
+      edges,
+      validationErrors: combinedErrors(result, nodes),
+      nodeErrors: result.nodeErrors,
+      dirty: savedKey === null ? false : key !== savedKey,
+      canUndo: past.length > 0,
+      canRedo: future.length > 0,
+    })
+  }
+
+  const applyValidation = (nodes: CanvasNode[], edges: CanvasEdge[]) => {
+    const result = validateDagClient(flowToDag(nodes, edges), get().nodeTypes)
+    const key = snapshotKey(nodes, edges)
+    set({
+      nodes: withErrors(nodes, result.nodeErrors),
+      edges,
+      validationErrors: combinedErrors(result, nodes),
+      nodeErrors: result.nodeErrors,
+      dirty: savedKey === null ? false : key !== savedKey,
+      canUndo: past.length > 0,
+      canRedo: future.length > 0,
+    })
+  }
+
+  return {
+    nodes: [],
+    edges: [],
+    selectedNodeId: null,
+    validationErrors: [],
+    nodeErrors: {},
+    dirty: false,
+    pendingConnectionFrom: null,
+    nodeTypes: [],
+    canUndo: false,
+    canRedo: false,
+
+    loadDag: (dag, nodeTypes, triggerType) => {
+      past = []
+      future = []
+      const { nodes, edges } = dagToFlow(dag, nodeTypes, triggerType)
+      const result = validateDagClient(flowToDag(nodes, edges), nodeTypes)
+      const stamped = withErrors(nodes, result.nodeErrors)
+      savedKey = snapshotKey(stamped, edges)
+      set({
+        nodes: stamped,
+        edges,
+        nodeTypes,
+        selectedNodeId: null,
+        pendingConnectionFrom: null,
+        validationErrors: combinedErrors(result, nodes),
+        nodeErrors: result.nodeErrors,
+        dirty: false,
+        canUndo: false,
+        canRedo: false,
+      })
+    },
+
+    setNodeTypes: (nodeTypes) => {
+      const { nodes, edges } = get()
+      const result = validateDagClient(flowToDag(nodes, edges), nodeTypes)
+      set({
+        nodeTypes,
+        validationErrors: combinedErrors(result, nodes),
+        nodeErrors: result.nodeErrors,
+        nodes: withErrors(nodes, result.nodeErrors),
+      })
+    },
+
+    applyNodeChanges: (changes) => {
+      const { nodes, edges } = get()
+      let next = nodes
+      for (const ch of changes) {
+        if (ch.type === 'position' && ch.position) {
+          next = next.map((n) => (n.id === ch.id ? { ...n, position: ch.position! } : n))
+        } else if (ch.type === 'select') {
+          next = next.map((n) => (n.id === ch.id ? { ...n, selected: ch.selected } : n))
+          if (ch.selected) set({ selectedNodeId: ch.id })
+          else if (get().selectedNodeId === ch.id) set({ selectedNodeId: null })
+        } else if (ch.type === 'remove') {
+          const id = ch.id
+          if (id === TRIGGER_NODE_ID) continue
+          refresh(
+            next.filter((n) => n.id !== id),
+            edges.filter((e) => e.source !== id && e.target !== id),
+            { history: true },
+          )
+          if (get().selectedNodeId === id) set({ selectedNodeId: null })
+          return
+        }
+      }
+      // Position/selection changes never push history; a drag commits
+      // one history entry on drag end (commitDrag).
+      const key = snapshotKey(next, edges)
+      set({ nodes: next, dirty: savedKey === null ? false : key !== savedKey })
+    },
+
+    applyEdgeChanges: (changes) => {
+      const { nodes, edges } = get()
+      let next = edges
+      let structural = false
+      for (const ch of changes) {
+        if (ch.type === 'select') {
+          next = next.map((e) => (e.id === ch.id ? { ...e, selected: ch.selected } : e))
+        } else if (ch.type === 'remove') {
+          structural = true
+          next = next.filter((e) => e.id !== ch.id)
+        }
+      }
+      if (structural) refresh(nodes, next, { history: true })
+      else set({ edges: next })
+    },
+
+    commitDrag: () => {
+      // A drag just ended: record one history entry for the move.
+      const { nodes, edges } = get()
+      const prev = past[past.length - 1]
+      const key = snapshotKey(nodes, edges)
+      const prevKey = prev ? snapshotKey(prev.nodes, prev.edges) : null
+      if (prevKey === key) return
+      past = [...past, snapshot(nodes, edges)].slice(-HISTORY_LIMIT)
+      future = []
+      set({ canUndo: past.length > 0, canRedo: false, dirty: savedKey === null ? false : key !== savedKey })
+    },
+
+    addNode: (type, position) => {
+      const { nodes, edges, nodeTypes, pendingConnectionFrom } = get()
+      const entry = nodeTypes.find((t) => t.type === type)
+      if (!entry || !entry.available) return null
+      const id = nextNodeId()
+      const pos = position || { x: 80, y: 80 + nodes.length * ROW_OFFSET }
+      // Defaults that keep a fresh node saveable where the backend
+      // allows it: a condition needs an expression, a loop needs items.
+      // Tool/prompt/sub-workflow still need a ref picked in the
+      // inspector, which validation flags until then.
+      const defaultConfig: Record<string, unknown> =
+        type === 'condition'
+          ? { expression: { operator: 'equals', left: '', right: '' } }
+          : type === 'loop'
+            ? { items: [], nodes: [] }
+            : {}
+      const node: CanvasNode = {
+        id,
+        type: 'canvas',
+        position: pos,
+        data: {
+          nodeType: type,
+          group: entry.group,
+          label: entry.label,
+          name: entry.label,
+          config: defaultConfig,
+          errors: [],
+        },
+      }
+      let nextEdges = edges
+      if (pendingConnectionFrom) {
+        nextEdges = [
+          ...edges,
+          {
+            id: `${pendingConnectionFrom}:out->${id}`,
+            source: pendingConnectionFrom,
+            target: id,
+            targetHandle: 'in',
+            type: 'canvas',
+            data: {},
+          },
+        ]
+      }
+      refresh([...nodes, node], nextEdges, { history: true })
+      set({ selectedNodeId: id, pendingConnectionFrom: null })
+      return id
+    },
+
+    removeNode: (id) => {
+      if (id === TRIGGER_NODE_ID) return
+      const { nodes, edges } = get()
+      refresh(
+        nodes.filter((n) => n.id !== id),
+        edges.filter((e) => e.source !== id && e.target !== id),
+        { history: true },
+      )
+      if (get().selectedNodeId === id) set({ selectedNodeId: null })
+    },
+
+    duplicateNode: (id) => {
+      const { nodes, edges } = get()
+      const src = nodes.find((n) => n.id === id)
+      if (!src || src.id === TRIGGER_NODE_ID) return
+      const copyId = nextNodeId()
+      const copy: CanvasNode = {
+        ...structuredClone(src),
+        id: copyId,
+        position: { x: src.position.x + 40, y: src.position.y + 40 },
+        selected: false,
+        data: { ...structuredClone(src.data), name: `${src.data.name} copy` },
+      }
+      refresh([...nodes, copy], edges, { history: true })
+      set({ selectedNodeId: copyId })
+    },
+
+    updateNode: (id, patch) => {
+      const { nodes, edges } = get()
+      const next = nodes.map((n) =>
+        n.id === id
+          ? {
+              ...n,
+              data: {
+                ...n.data,
+                ...(patch.name !== undefined ? { name: patch.name } : {}),
+                ...(patch.config !== undefined ? { config: patch.config } : {}),
+              },
+            }
+          : n,
+      )
+      refresh(next, edges, { history: true })
+    },
+
+    connectNodes: (source, target, sourceHandle) => {
+      const { nodes, edges } = get()
+      if (source === target) return false
+      if (target === TRIGGER_NODE_ID) return false
+      if (!nodes.some((n) => n.id === source) || !nodes.some((n) => n.id === target)) return false
+      // Refuse cycles: no path may already run target -> source.
+      const adjacency = new Map<string, string[]>()
+      for (const e of edges) {
+        const list = adjacency.get(e.source) || []
+        list.push(e.target)
+        adjacency.set(e.source, list)
+      }
+      const stack = [target]
+      const seen = new Set<string>()
+      while (stack.length > 0) {
+        const cur = stack.pop()!
+        if (cur === source) return false
+        if (seen.has(cur)) continue
+        seen.add(cur)
+        for (const next of adjacency.get(cur) || []) stack.push(next)
+      }
+      const handle = sourceHandle || 'out'
+      const edgeId = `${source}:${handle}->${target}`
+      if (edges.some((e) => e.id === edgeId)) return false
+      const srcNode = nodes.find((n) => n.id === source)
+      const isCondition = srcNode?.data.nodeType === 'condition'
+      const edge: CanvasEdge = {
+        id: edgeId,
+        source,
+        target,
+        sourceHandle: handle === 'out' ? undefined : handle,
+        targetHandle: 'in',
+        type: 'canvas',
+        data:
+          isCondition && (handle === 'true' || handle === 'false')
+            ? { label: handle, condition: handle }
+            : {},
+      }
+      refresh(nodes, [...edges, edge], { history: true })
+      return true
+    },
+
+    selectNode: (id) => set({ selectedNodeId: id }),
+
+    setPendingConnectionFrom: (id) => set({ pendingConnectionFrom: id }),
+
+    applyAutoLayout: () => {
+      const { nodes, edges } = get()
+      const dag = flowToDag(nodes, edges)
+      // Force a fresh layout for every node (drop stored positions).
+      const positions = autoLayout({ ...dag, nodes: (dag.nodes || []).map((n) => ({ ...n, position: undefined })) })
+      const next = nodes.map((n) => {
+        if (n.id === TRIGGER_NODE_ID) return n
+        const pos = positions.get(n.id)
+        return pos ? { ...n, position: pos } : n
+      })
+      refresh(next, edges, { history: true })
+    },
+
+    undo: () => {
+      if (past.length === 0) return
+      const { nodes, edges } = get()
+      const prev = past[past.length - 1]
+      past = past.slice(0, -1)
+      future = [snapshot(nodes, edges), ...future]
+      const key = snapshotKey(prev.nodes, prev.edges)
+      set({
+        nodes: prev.nodes,
+        edges: prev.edges,
+        dirty: savedKey === null ? false : key !== savedKey,
+        canUndo: past.length > 0,
+        canRedo: future.length > 0,
+      })
+      applyValidation(prev.nodes, prev.edges)
+    },
+
+    redo: () => {
+      if (future.length === 0) return
+      const { nodes, edges } = get()
+      const next = future[0]
+      future = future.slice(1)
+      past = [...past, snapshot(nodes, edges)]
+      const key = snapshotKey(next.nodes, next.edges)
+      set({
+        nodes: next.nodes,
+        edges: next.edges,
+        dirty: savedKey === null ? false : key !== savedKey,
+        canUndo: past.length > 0,
+        canRedo: future.length > 0,
+      })
+      applyValidation(next.nodes, next.edges)
+    },
+
+    markSaved: () => {
+      const { nodes, edges } = get()
+      savedKey = snapshotKey(nodes, edges)
+      set({ dirty: false })
+    },
+
+    toDag: () => flowToDag(get().nodes, get().edges),
+
+    reset: () => {
+      past = []
+      future = []
+      savedKey = null
+      set({
+        nodes: [],
+        edges: [],
+        selectedNodeId: null,
+        validationErrors: [],
+        nodeErrors: {},
+        dirty: false,
+        pendingConnectionFrom: null,
+        nodeTypes: [],
+        canUndo: false,
+        canRedo: false,
+      })
+    },
+  }
+})

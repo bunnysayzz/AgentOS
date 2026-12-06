@@ -1,0 +1,215 @@
+import { memo } from 'react'
+import { Handle, Position, type NodeProps } from '@xyflow/react'
+import {
+  BotIcon, DatabaseIcon, GitBranchIcon, SendIcon, ShieldIcon,
+  TrashIcon, WorkflowIcon, ZapIcon,
+} from '@/components/Icons'
+import { GROUP_BORDER, TRIGGER_NODE_ID, type CanvasNodeData } from '@/types/canvas'
+import { useCanvasStore } from '@/stores/canvas'
+import { cn } from '@/utils/cn'
+
+function GroupIcon({ group, nodeType }: { group: string | null; nodeType: string }) {
+  const size = 16
+  if (nodeType === 'condition' || nodeType === 'switch' || nodeType === 'merge' || nodeType === 'loop') {
+    return <GitBranchIcon size={size} />
+  }
+  switch (group) {
+    case 'Agents':
+      return <BotIcon size={size} />
+    case 'Logic':
+      return <GitBranchIcon size={size} />
+    case 'Data':
+      return <DatabaseIcon size={size} />
+    case 'Delivery':
+      return <SendIcon size={size} />
+    case 'Control':
+      return <ShieldIcon size={size} />
+    default:
+      return <WorkflowIcon size={size} />
+  }
+}
+
+function NodeCardInner({ id, data, selected }: NodeProps) {
+  const setPendingConnectionFrom = useCanvasStore((s) => s.setPendingConnectionFrom)
+  const removeNode = useCanvasStore((s) => s.removeNode)
+  const d = data as unknown as CanvasNodeData
+  const errors = d.errors || []
+  const hasError = errors.length > 0
+  const isCondition = d.nodeType === 'condition'
+  const border = GROUP_BORDER[d.group || ''] || 'border-l-surface-600'
+  const status = hasError ? errors[0] : configuredSummary(d)
+
+  return (
+    <div
+      className={cn(
+        'group relative w-[220px] rounded-xl border border-surface-700/60 bg-surface-900 shadow-lg',
+        'border-l-4',
+        border,
+        selected && 'ring-2 ring-primary-400',
+        hasError && 'border-red-500/60',
+      )}
+      data-testid={`canvas-node-${id}`}
+    >
+      <Handle
+        type="target"
+        position={Position.Left}
+        id="in"
+        data-testid={`target-${id}`}
+        className="!w-3 !h-3 !bg-surface-400 !border-surface-900"
+      />
+      <div className="flex items-center gap-2 px-3 pt-2.5">
+        <span className="text-primary-400 shrink-0">
+          <GroupIcon group={d.group} nodeType={d.nodeType} />
+        </span>
+        <span className="text-sm font-medium truncate" title={d.name}>
+          {d.name}
+        </span>
+        {hasError && (
+          <span
+            className="ml-auto shrink-0 w-4 h-4 rounded-full bg-red-500 text-white text-[10px] leading-4 text-center font-bold"
+            title={errors.join('; ')}
+            data-testid={`node-error-${id}`}
+          >
+            !
+          </span>
+        )}
+      </div>
+      <div className="px-3 pb-2.5 pt-0.5">
+        <p className="text-[11px] text-surface-500 truncate" title={status}>
+          {d.label} · {status}
+        </p>
+      </div>
+      {/* Output handles. Condition nodes get one per case, labelled. */}
+      {isCondition ? (
+        <>
+          <Handle
+            type="source"
+            position={Position.Right}
+            id="true"
+            data-testid={`source-${id}-true`}
+            style={{ top: '32%' }}
+            className="!w-3 !h-3 !bg-emerald-400 !border-surface-900"
+          />
+          <Handle
+            type="source"
+            position={Position.Right}
+            id="false"
+            data-testid={`source-${id}-false`}
+            style={{ top: '68%' }}
+            className="!w-3 !h-3 !bg-red-400 !border-surface-900"
+          />
+          <span className="absolute -right-9 top-[26%] text-[10px] font-semibold text-emerald-400 pointer-events-none">true</span>
+          <span className="absolute -right-9 top-[62%] text-[10px] font-semibold text-red-400 pointer-events-none">false</span>
+        </>
+      ) : (
+        <Handle
+          type="source"
+          position={Position.Right}
+          id="out"
+          data-testid={`source-${id}`}
+          className="!w-3 !h-3 !bg-surface-400 !border-surface-900"
+        />
+      )}
+      {/* `+` stub: pick the next node, auto-wired from this one. */}
+      <button
+        type="button"
+        aria-label={`Add node after ${d.name}`}
+        data-testid={`add-after-${id}`}
+        onClick={(e) => {
+          e.stopPropagation()
+          setPendingConnectionFrom(id)
+        }}
+        className="absolute -right-3 top-[calc(100%-8px)] -translate-y-1/2 w-6 h-6 rounded-full border border-surface-600 bg-surface-800 text-surface-300 hover:text-white hover:border-primary-400 hover:bg-primary-500/20 text-sm leading-none opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+      >
+        +
+      </button>
+      {/* Hover delete. */}
+      <button
+        type="button"
+        aria-label={`Delete ${d.name}`}
+        data-testid={`delete-${id}`}
+        onClick={(e) => {
+          e.stopPropagation()
+          removeNode(id)
+        }}
+        className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-red-500/90 text-white text-xs leading-none opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+      >
+        <TrashIcon size={11} className="mx-auto" />
+      </button>
+      <span className="absolute -bottom-5 left-0 right-0 text-center text-[11px] text-surface-500 pointer-events-none">
+        {d.name}
+      </span>
+    </div>
+  )
+}
+
+/** One-line config summary: what the node is set to, or what is missing. */
+function configuredSummary(d: CanvasNodeData): string {
+  const cfg = d.config || {}
+  switch (d.nodeType) {
+    case 'agent':
+      return cfg.agent_id ? 'agent bound' : 'no agent bound'
+    case 'team':
+      return cfg.team_id ? 'team bound' : 'no team bound'
+    case 'tool':
+      return cfg.tool_id ? 'tool bound' : 'no tool bound'
+    case 'prompt':
+      return cfg.prompt_id || cfg.prompt ? 'prompt bound' : 'no prompt bound'
+    case 'sub_workflow':
+      return cfg.workflow_id ? 'workflow bound' : 'no workflow bound'
+    case 'condition':
+      return cfg.expression ? 'expression set' : 'no expression'
+    case 'loop':
+      return cfg.items ? 'items set' : 'no items'
+    default:
+      return Object.keys(cfg).length > 0 ? 'configured' : 'unconfigured'
+  }
+}
+
+export const NodeCard = memo(NodeCardInner)
+
+/** The trigger: a pennant/flag shape with a lightning badge, no input port. */
+export function TriggerNode({ data }: NodeProps) {
+  const d = data as unknown as CanvasNodeData
+  const triggerType = d.triggerType || 'manual'
+  return (
+    <div
+      className="relative w-[180px] rounded-xl border border-amber-500/50 bg-amber-500/10 shadow-lg px-3 py-2.5"
+      data-testid="canvas-node-trigger"
+    >
+      <div className="flex items-center gap-2">
+        <span className="w-6 h-6 rounded-full bg-amber-500 text-surface-950 flex items-center justify-center shrink-0">
+          <ZapIcon size={13} />
+        </span>
+        <span className="text-sm font-medium truncate">{d.name}</span>
+      </div>
+      <p className="text-[11px] text-amber-400/80 mt-1 capitalize">{triggerType} trigger</p>
+      <Handle
+        type="source"
+        position={Position.Right}
+        id="out"
+        data-testid="source-trigger"
+        className="!w-3 !h-3 !bg-amber-400 !border-surface-900"
+      />
+      <button
+        type="button"
+        aria-label="Add node after trigger"
+        data-testid={`add-after-${TRIGGER_NODE_ID}`}
+        onClick={(e) => {
+          e.stopPropagation()
+          useCanvasStore.getState().setPendingConnectionFrom(TRIGGER_NODE_ID)
+        }}
+        className="absolute -right-3 top-[calc(100%-8px)] -translate-y-1/2 w-6 h-6 rounded-full border border-surface-600 bg-surface-800 text-surface-300 hover:text-white hover:border-primary-400 hover:bg-primary-500/20 text-sm leading-none"
+      >
+        +
+      </button>
+      <span className="absolute -bottom-5 left-0 right-0 text-center text-[11px] text-surface-500 pointer-events-none">
+        Trigger
+      </span>
+    </div>
+  )
+}
+
+export function NodeCardIcon({ group, nodeType }: { group: string | null; nodeType: string }) {
+  return <GroupIcon group={group} nodeType={nodeType} />
+}

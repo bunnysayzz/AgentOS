@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import { ReactFlow, ReactFlowProvider } from '@xyflow/react'
+import { NodeCard, TriggerNode } from './NodeCard'
+import { CanvasEdge } from './EdgeLabel'
+import type { CanvasNode, CanvasEdge as CanvasEdgeType } from '@/types/canvas'
+
+function renderFlow(nodes: CanvasNode[], edges: CanvasEdgeType[] = []) {
+  return render(
+    <ReactFlowProvider>
+      <div style={{ width: 1200, height: 600 }}>
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={{ canvas: NodeCard, trigger: TriggerNode }}
+          edgeTypes={{ canvas: CanvasEdge }}
+          colorMode="dark"
+          fitView
+        />
+      </div>
+    </ReactFlowProvider>,
+  )
+}
+
+function node(
+  id: string,
+  nodeType: string,
+  name: string,
+  config: Record<string, unknown> = {},
+  errors: string[] = [],
+): CanvasNode {
+  return {
+    id,
+    type: 'canvas',
+    position: { x: 100, y: 100 },
+    data: {
+      nodeType,
+      group: nodeType === 'tool' ? 'Data' : nodeType === 'condition' ? 'Logic' : 'Agents',
+      label: nodeType,
+      name,
+      config,
+      errors,
+    },
+  }
+}
+
+describe('NodeCard', () => {
+  it('renders each available C2 node type with its name', () => {
+    renderFlow([
+      node('a1', 'agent', 'Research Analyst', { agent_id: 'a1' }),
+      node('t1', 'team', 'Support Team', { team_id: 't1' }),
+      node('tool1', 'tool', 'Slack', { tool_id: 'tool-1' }),
+      node('p1', 'prompt', 'Brief', { prompt_id: 'p1' }),
+      node('c1', 'condition', 'Is a manager?', { expression: { operator: 'equals', left: '{{a1.output.x}}', right: true } }),
+      node('l1', 'loop', 'For each ticket', { items: '{{trigger.tickets}}', nodes: [{ id: 'x', type: 'agent' }] }),
+      node('s1', 'sub_workflow', 'Weekly Digest', { workflow_id: 'w1' }),
+      node('ap1', 'approval', 'Manager approval', { message: 'Approve?' }),
+    ])
+    for (const name of ['Research Analyst', 'Support Team', 'Slack', 'Brief', 'Is a manager?', 'For each ticket', 'Weekly Digest', 'Manager approval']) {
+      // The name renders twice per node (header + label below the node).
+      expect(screen.getAllByText(name).length).toBeGreaterThanOrEqual(1)
+    }
+  })
+
+  it('shows an error dot on a tool node missing tool_id', () => {
+    renderFlow([node('tool1', 'tool', 'Slack', {}, ['missing required config: tool_id'])])
+    expect(screen.getByTestId('node-error-tool1')).toBeInTheDocument()
+    expect(screen.getByTestId('node-error-tool1')).toHaveTextContent('!')
+  })
+
+  it('shows the configured summary for a bound agent and unconfigured for an empty one', () => {
+    renderFlow([
+      node('a1', 'agent', 'Bound', { agent_id: 'a1' }),
+      node('a2', 'agent', 'Empty', {}),
+    ])
+    // The status line reads "<label> · <summary>"; the title holds the
+    // exact summary string.
+    expect(screen.getByTitle('agent bound')).toBeInTheDocument()
+    expect(screen.getByTitle('no agent bound')).toBeInTheDocument()
+  })
+
+  it('renders the trigger node with its lightning badge and no error', () => {
+    renderFlow([
+      {
+        id: 'trigger',
+        type: 'trigger',
+        position: { x: 0, y: 100 },
+        data: {
+          nodeType: 'trigger',
+          group: 'Trigger',
+          label: 'Trigger',
+          name: 'Manual trigger',
+          config: {},
+          errors: [],
+          isTrigger: true,
+          triggerType: 'manual',
+        },
+      },
+      node('a1', 'agent', 'Research Analyst', { agent_id: 'a1' }),
+    ])
+    expect(screen.getByTestId('canvas-node-trigger')).toBeInTheDocument()
+    expect(screen.getByText('Manual trigger')).toBeInTheDocument()
+    expect(screen.getByText('manual trigger')).toBeInTheDocument()
+  })
+
+  it('renders true/false labels on a condition node and its edges', () => {
+    renderFlow(
+      [
+        node('a1', 'agent', 'Research Analyst', { agent_id: 'a1' }),
+        node('c1', 'condition', 'Is a manager?', { expression: { operator: 'equals', left: '{{a1.output.x}}', right: true } }),
+        node('t1', 'tool', 'Add to channel', { tool_id: 'tool-1' }),
+        node('t2', 'tool', 'Update profile', { tool_id: 'tool-2' }),
+      ],
+      [
+        { id: 'trigger:out->a1', source: 'trigger', target: 'a1', type: 'canvas', data: {} },
+        { id: 'a1:out->c1', source: 'a1', target: 'c1', type: 'canvas', data: {} },
+        { id: 'c1:true->t1', source: 'c1', target: 't1', sourceHandle: 'true', type: 'canvas', data: { label: 'true', condition: 'true' } },
+        { id: 'c1:false->t2', source: 'c1', target: 't2', sourceHandle: 'false', type: 'canvas', data: { label: 'false', condition: 'false' } },
+      ],
+    )
+    expect(screen.getByTestId('source-c1-true')).toBeInTheDocument()
+    expect(screen.getByTestId('source-c1-false')).toBeInTheDocument()
+    expect(screen.getAllByText('true').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('false').length).toBeGreaterThan(0)
+  })
+})
