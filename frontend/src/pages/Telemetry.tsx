@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ActivityIcon, AlertTriangleIcon, BarChart3Icon, ClockIcon, DollarSignIcon, ListOrderedIcon, PhoneIcon, PlusIcon, SendIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { fetchAuditLogs, fetchTelemetryEvents, fetchTelemetryStats } from '@/services/graphql'
+import { SkeletonStatCard } from '@/components/Skeleton'
 import PageHeader from '@/components/PageHeader'
 import CreateModal from '@/components/CreateModal'
 import RequireWorkspace from '@/components/RequireWorkspace'
@@ -86,7 +87,7 @@ function TelemetryContent({ wsId }: { wsId: string }) {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['telemetry-events', wsId] }); qc.invalidateQueries({ queryKey: ['telemetry-stats', wsId] }); setShowCreateEvent(false); setEventForm({ event_name: '', event_type: 'custom', severity: 'info', body: '' }) },
   })
 
-  const { data: stats } = useQuery({
+  const { data: stats, isLoading: statsLoading } = useQuery({
     queryKey: ['telemetry-stats', wsId],
     queryFn: () => fetchTelemetryStats({ workspaceId: wsId }),
     enabled: !!wsId,
@@ -128,7 +129,15 @@ function TelemetryContent({ wsId }: { wsId: string }) {
 
       {tab === 'stats' && (
         <div>
-          {stats ? (
+          {statsLoading ? (
+            // Same six-card grid as the loaded stats, so the page does
+            // not flash the "No stats yet" empty state while loading.
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-6">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <SkeletonStatCard key={i} />
+              ))}
+            </div>
+          ) : stats ? (
             <>
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-6">
                 <div className="card"><ActivityIcon size={18} className="text-primary-400 mb-2" /><p className="text-2xl font-bold">{stats.total_events}</p><p className="text-xs text-surface-500">Events (7d)</p></div>
