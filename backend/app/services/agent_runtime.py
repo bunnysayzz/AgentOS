@@ -374,17 +374,29 @@ def resolve_budget(agent: dict, overrides: dict | None = None) -> dict:
     except (TypeError, ValueError):
         max_wall = DEFAULT_MAX_WALL_SECONDS
     max_wall = max(1, min(max_wall, HARD_MAX_WALL_SECONDS))
+    # Step budget: one model turn costs a model step plus one tool step
+    # per tool call, so twice the turn count covers the single loop.
+    # A caller whose tool calls legitimately add extra trace steps per
+    # turn (the supervisor records a handoff step per delegation) can
+    # raise it with a max_steps override instead of raising max_turns.
+    try:
+        max_steps = int(config.get("max_steps") or max_turns * 2)
+    except (TypeError, ValueError):
+        max_steps = max_turns * 2
+    max_steps = max(1, max_steps)
     return {
         "max_turns": max_turns,
         "max_tokens_total": max_tokens,
         "max_cost_usd": max_cost,
         "max_wall_seconds": max_wall,
+        "max_steps": max_steps,
     }
 
 
 def _check_budget(budget: dict, run: dict, started_mono: float) -> None:
     """Raise BudgetExceededError when any budget is already spent."""
-    if (run.get("step_count") or 0) >= budget["max_turns"] * 2:
+    max_steps = budget.get("max_steps") or budget["max_turns"] * 2
+    if (run.get("step_count") or 0) >= max_steps:
         raise BudgetExceededError("run hit the max step budget")
     if (run.get("total_tokens") or 0) >= budget["max_tokens_total"]:
         raise BudgetExceededError(
@@ -680,6 +692,8 @@ async def run_agent_stream(
     store_memory: bool = True,
     history: list[ChatMessage] | None = None,
     trigger_source: str | None = None,
+    extra_tools: list[dict] | None = None,
+    extra_system_messages: list[ChatMessage] | None = None,
 ):
     """Run the ReAct loop, yielding SSE-shaped events as it goes.
 
@@ -687,6 +701,15 @@ async def run_agent_stream(
     tool_call_completed, run_completed, run_failed, run_paused. The
     stored trace carries the same steps, so watching live and reading
     later never disagree.
+
+    ``extra_tools`` are virtual tools: OpenAI-schema dicts that carry
+    an async ``handler`` callable taking the parsed args and returning
+    the tool result dict. A tool call naming one runs its handler
+    instead of the execution engine, so a caller can plug its own
+    tools into this one loop (the supervisor's delegate tools) without
+    registering them. ``extra_system_messages`` are appended after the
+    resolved system prompt, so caller instructions survive even when
+    the agent runs a bound prompt instead of its own system text.
     """
     started_mono = time.monotonic()
     budget = resolve_budget(agent, budget_overrides)
@@ -757,7 +780,15 @@ async def run_agent_stream(
 
         # ─── Messages: system prompt, history, current input ─────
         tools = tools_preview
-        tool_schemas = [tool_to_openai_schema(t) for t in tools] if tools else None
+        tool_schemas = [tool_to_openai_schema(t) for t in tools] if tools else []
+        # Virtual tools ride the same schema list the model sees. The
+        # handler never leaves the backend: it is stripped here, so the
+        # model only ever sees the plain OpenAI shape.
+        for extra in extra_tools or []:
+            schema = {k: v for k, v in extra.items() if k != "handler"}
+            if (schema.get("function") or {}).get("name"):
+                tool_schemas.append(schema)
+        tool_schemas = tool_schemas or None
         if resumed and run.get("checkpoint") and run["checkpoint"].get("messages"):
             messages = [ChatMessage(**m) for m in run["checkpoint"]["messages"]]
             tool_calls_out = []
@@ -775,6 +806,11 @@ async def run_agent_stream(
                     db, agent.get("workspace_id"), system_text
                 )
                 messages.append(ChatMessage(role="system", content=system))
+            # Caller instructions go after the resolved prompt, never
+            # folded into it: a bound agent runs the bound prompt
+            # text, not agent["system_prompt"], so prepending there
+            # would silently drop them.
+            messages.extend(extra_system_messages or [])
             # Memory mode is the agent's own setting: off means this run
             # starts fresh and stores nothing, workspace mode reads
             # every session of this agent in the workspace.
@@ -829,6 +865,13 @@ async def run_agent_stream(
                         "not making progress."
                     )
                 tool = find_tool_by_name(tools, fn_name)
+                extra = next(
+                    (
+                        t for t in (extra_tools or [])
+                        if (t.get("function") or {}).get("name") == fn_name
+                    ),
+                    None,
+                )
                 events.append({
                     "type": "tool_call_started",
                     "run_id": str(run["id"]),
@@ -838,7 +881,16 @@ async def run_agent_stream(
                 tool_started = time.monotonic()
                 decision = decisions.get(tc_id)
                 status = "completed"
-                if tool is None:
+                if extra is not None:
+                    # Virtual tool: the handler owns the call. No
+                    # registry validation, no approval pause, no
+                    # tool-output rail: the handler returns the exact
+                    # dict the model sees, and records its own trace
+                    # step when it has one.
+                    result = await extra["handler"](args)
+                    attempts = 1
+                    result_for_model = result
+                elif tool is None:
                     result: dict = {"ok": False, "error": f"Unknown tool '{fn_name}'"}
                     attempts = 1
                     result_for_model: dict = result
@@ -1253,6 +1305,8 @@ async def run_agent(
     store_memory: bool = True,
     history: list[ChatMessage] | None = None,
     trigger_source: str | None = None,
+    extra_tools: list[dict] | None = None,
+    extra_system_messages: list[ChatMessage] | None = None,
 ) -> dict:
     """Run an agent to completion and return the run envelope.
 
@@ -1267,6 +1321,7 @@ async def run_agent(
         max_tokens_per_call=max_tokens_per_call, api_key_override=api_key_override,
         store_memory=store_memory, history=history,
         trigger_source=trigger_source,
+        extra_tools=extra_tools, extra_system_messages=extra_system_messages,
     ):
         events.append(event)
     final = events[-1] if events else {}
