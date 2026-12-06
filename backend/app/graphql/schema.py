@@ -14,6 +14,16 @@ PR 7 adds the first mutations: workspace and agent CRUD, publish
 and unpublish, prompt create/update/version/rollback, tool
 create/update/delete/execute, secret create/update/delete, and
 API key create/delete.
+
+PR 8 adds every remaining mutation: orchestrators, teams,
+schedules, invites and members, providers, MCP servers,
+webhooks, budgets, evaluations, A/B tests, workflows,
+artifacts metadata, gallery clone, run cancel/continue, legacy
+executions, memory, telemetry, admin settings and storage, and
+users. completeSetup is left out on purpose: the setup gate
+returns 409 on /graphql until first-admin setup completes, so
+a completeSetup mutation over GraphQL would be unreachable
+exactly when it is needed. REST setup remains the path.
 """
 
 import strawberry
@@ -25,51 +35,205 @@ from strawberry.types import Info
 from app.core.config import settings
 from app.graphql.context import GraphQLContext
 from app.graphql.mutations import (
+    resolve_accept_invite,
+    resolve_add_evaluation_result,
+    resolve_add_evaluation_test_case,
+    resolve_approve_workflow_execution,
+    resolve_cancel_agent_execution,
+    resolve_cancel_invite,
+    resolve_cancel_run,
+    resolve_cancel_workflow_execution,
+    resolve_clear_session_memory,
+    resolve_clone_gallery_agent,
+    resolve_complete_evaluation_run,
+    resolve_consolidate_memory,
+    resolve_continue_run,
+    resolve_create_ab_test,
     resolve_create_agent,
+    resolve_create_agent_execution,
     resolve_create_api_key,
+    resolve_create_artifact,
+    resolve_create_evaluation_run,
+    resolve_create_evaluation_suite,
+    resolve_create_invite,
+    resolve_create_mcp_server,
+    resolve_create_orchestrator,
     resolve_create_prompt,
     resolve_create_prompt_version,
+    resolve_create_run_schedule,
     resolve_create_secret,
+    resolve_create_team,
     resolve_create_tool,
+    resolve_create_webhook_subscription,
+    resolve_create_workflow,
+    resolve_create_workflow_webhook_token,
     resolve_create_workspace,
+    resolve_decline_invite,
     resolve_delete_agent,
     resolve_delete_api_key,
+    resolve_delete_artifact,
+    resolve_delete_current_user,
+    resolve_delete_mcp_marketplace_entry,
+    resolve_delete_mcp_server,
+    resolve_delete_memory_entry,
+    resolve_delete_orchestrator,
     resolve_delete_prompt,
+    resolve_delete_provider_config,
+    resolve_delete_run_schedule,
     resolve_delete_secret,
+    resolve_delete_team,
     resolve_delete_tool,
+    resolve_delete_user,
+    resolve_delete_webhook_subscription,
+    resolve_delete_workflow,
     resolve_delete_workspace,
+    resolve_delete_workspace_provider_override,
+    resolve_disable_mcp_server,
+    resolve_enable_mcp_server,
+    resolve_execute_evaluation_run,
     resolve_execute_tool,
+    resolve_execute_workflow,
+    resolve_fetch_provider_models,
+    resolve_fetch_workspace_provider_models,
+    resolve_pause_agent_execution,
+    resolve_pause_workflow_execution,
     resolve_publish_agent,
+    resolve_put_provider_config,
+    resolve_put_workspace_provider_override,
+    resolve_record_ab_test_result,
+    resolve_record_telemetry_event,
+    resolve_refresh_mcp_server,
+    resolve_reset_user_two_factor,
+    resolve_resume_agent_execution,
+    resolve_resume_workflow_execution,
+    resolve_retry_failed_webhook_deliveries,
+    resolve_retry_webhook_delivery,
+    resolve_retry_webhook_log,
     resolve_rollback_prompt_version,
+    resolve_rotate_webhook_secret,
+    resolve_run_schedule_now,
+    resolve_seed_mcp_models,
+    resolve_start_ab_test,
+    resolve_start_agent_execution,
+    resolve_start_workflow_execution,
+    resolve_stop_ab_test,
+    resolve_store_memory,
+    resolve_test_mcp_server,
+    resolve_test_provider,
+    resolve_test_storage_settings,
+    resolve_test_webhook_debugger,
+    resolve_test_workspace_provider,
     resolve_unpublish_agent,
+    resolve_update_ab_test_variant,
+    resolve_update_admin_settings,
     resolve_update_agent,
+    resolve_update_artifact,
+    resolve_update_budget,
+    resolve_update_mcp_server,
+    resolve_update_member_role,
+    resolve_update_orchestrator,
     resolve_update_prompt,
+    resolve_update_run_schedule,
     resolve_update_secret,
+    resolve_update_storage_settings,
+    resolve_update_team,
     resolve_update_tool,
+    resolve_update_user,
+    resolve_update_workflow,
     resolve_update_workspace,
+    resolve_verify_mcp_server,
+)
+from app.graphql.mutations.admin import (
+    ResetUserTwoFactorPayload,
+    StorageTestResult,
 )
 from app.graphql.mutations.agents import DeleteAgentPayload
+from app.graphql.mutations.artifacts import DeleteArtifactPayload
 from app.graphql.mutations.inputs import (
+    AbTestCreateInput,
+    AbTestResultInput,
+    AbTestVariantUpdateInput,
+    AdminSettingsInput,
     AgentCreateInput,
+    AgentExecutionCreateInput,
     AgentUpdateInput,
     ApiKeyCreateInput,
+    ArtifactCreateInput,
+    ArtifactUpdateInput,
+    BudgetUpdateInput,
+    ContinueRunInput,
+    EvaluationResultInput,
+    EvaluationRunCreateInput,
+    EvaluationSuiteCreateInput,
+    EvaluationTestCaseInput,
+    FetchModelsInput,
+    InviteCreateInput,
+    McpServerCreateInput,
+    McpServerUpdateInput,
+    MemoryEntryCreateInput,
+    OrchestratorCreateInput,
+    OrchestratorUpdateInput,
     PromptCreateInput,
     PromptUpdateInput,
     PromptVersionCreateInput,
+    ProviderConfigInput,
+    ScheduleCreateInput,
+    ScheduleUpdateInput,
     SecretCreateInput,
     SecretUpdateInput,
+    StorageSettingsInput,
+    TeamCreateInput,
+    TeamUpdateInput,
+    TelemetryEventCreateInput,
     ToolCreateInput,
     ToolUpdateInput,
+    UserUpdateInput,
+    WebhookSubscriptionCreateInput,
+    WebhookTestInput,
+    WorkflowCreateInput,
+    WorkflowUpdateInput,
     WorkspaceCreateInput,
     WorkspaceUpdateInput,
 )
+from app.graphql.mutations.memory import (
+    ClearSessionMemoryPayload,
+    ConsolidateMemoryPayload,
+    DeleteMemoryEntryPayload,
+)
+from app.graphql.mutations.mcp import (
+    DeleteMcpMarketplaceEntryPayload,
+    DeleteMcpServerPayload,
+    SeedMcpModelsPayload,
+)
+from app.graphql.mutations.orchestrators import DeleteOrchestratorPayload
 from app.graphql.mutations.prompts import DeletePromptPayload
+from app.graphql.mutations.providers import (
+    DeleteProviderConfigPayload,
+    DeleteWorkspaceProviderOverridePayload,
+)
+from app.graphql.mutations.runs import ContinueRunPayload
+from app.graphql.mutations.schedules import (
+    DeleteRunSchedulePayload,
+    RunScheduleNowPayload,
+)
 from app.graphql.mutations.secrets import (
     CreateApiKeyPayload,
     DeleteApiKeyPayload,
     DeleteSecretPayload,
 )
+from app.graphql.mutations.team import CancelInvitePayload, CreateInvitePayload
+from app.graphql.mutations.teams import DeleteTeamPayload
 from app.graphql.mutations.tools import DeleteToolPayload
+from app.graphql.mutations.users import DeleteUserPayload
+from app.graphql.mutations.webhooks import (
+    CreateWebhookSubscriptionPayload,
+    DeleteWebhookSubscriptionPayload,
+    RotateWebhookSecretPayload,
+)
+from app.graphql.mutations.workflows import (
+    CreateWorkflowWebhookTokenPayload,
+    DeleteWorkflowPayload,
+)
 from app.graphql.mutations.workspaces import DeleteWorkspacePayload
 from app.graphql.queries import (
     resolve_ab_test,
@@ -175,18 +339,24 @@ from app.graphql.types.admin import (
     User,
     UserConnection,
 )
-from app.graphql.types.agent import Agent
+from app.graphql.types.agent import Agent, AgentExecution
 from app.graphql.types.artifact import Artifact, ArtifactConnection
 from app.graphql.types.catalog import (
     DetectedProvider,
     McpCallConnection,
     McpCostDashboard,
     McpMarketplaceItemConnection,
+    McpServer,
     McpServerConnection,
+    McpServerRefreshResult,
+    McpServerTestResult,
     McpToolInfoConnection,
     ModelInfoConnection,
     ProviderConfig,
     ProviderConfigConnection,
+    ProviderModels,
+    ProviderTestResult,
+    WorkspaceProviderOverride,
     WorkspaceProviderOverrideConnection,
     GalleryAgent,
     GalleryAgentConnection,
@@ -201,16 +371,21 @@ from app.graphql.types.memory import (
 from app.graphql.types.ops import (
     AbTest,
     AbTestConnection,
+    AbTestResult,
     AbTestResults,
+    AbTestVariant,
     AbTestVariantConnection,
     ApiKeyConnection,
     Budget,
     CostBreakdown,
     EvaluationRegression,
+    EvaluationResult,
     EvaluationRun,
     EvaluationRunConnection,
     EvaluationSuite,
     EvaluationSuiteConnection,
+    EvaluationTestCase,
+    Invite,
     InviteConnection,
     MemberRole,
     PeriodCosts,
@@ -220,6 +395,7 @@ from app.graphql.types.ops import (
     SecretConnection,
     TeamActivityEntryConnection,
     TeamActivityStats,
+    WebhookDelivery,
     WebhookDeliveryConnection,
     WebhookLog,
     WebhookLogConnection,
@@ -244,6 +420,7 @@ from app.graphql.types.telemetry import (
     AuditAction,
     AuditLogConnection,
     EventSeverity,
+    TelemetryEvent,
     TelemetryEventConnection,
     TelemetryStats,
 )
@@ -1650,7 +1827,7 @@ class Query:
 
 @strawberry.type
 class Mutation:
-    """PR 7: first mutations.
+    """PR 7: first mutations. PR 8: every remaining mutation.
 
     Every mutation mirrors its REST write one for one: same service
     function, same workspace check, same minimum role from
@@ -1895,6 +2072,959 @@ class Mutation:
     ) -> DeleteApiKeyPayload:
         """Revoke an API key. REST twin: DELETE /api-keys/{id}."""
         return await resolve_delete_api_key(info, str(id))
+
+    # ─── PR 8: orchestrators ──────────────────────────────
+
+    @strawberry.field
+    async def create_orchestrator(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: OrchestratorCreateInput,
+    ) -> Orchestrator:
+        """Create an orchestrator. REST twin: POST /workspaces/{id}/orchestrators."""
+        return await resolve_create_orchestrator(info, str(workspace_id), input)
+
+    @strawberry.field
+    async def update_orchestrator(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+        input: OrchestratorUpdateInput,
+    ) -> Orchestrator:
+        """Update an orchestrator. REST twin: PATCH .../orchestrators/{oid}."""
+        return await resolve_update_orchestrator(
+            info, str(workspace_id), str(id), input
+        )
+
+    @strawberry.field
+    async def delete_orchestrator(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> DeleteOrchestratorPayload:
+        """Delete an orchestrator. REST twin: DELETE .../orchestrators/{oid}."""
+        return await resolve_delete_orchestrator(info, str(workspace_id), str(id))
+
+    # ─── PR 8: teams ──────────────────────────────────────
+
+    @strawberry.field
+    async def create_team(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: TeamCreateInput,
+    ) -> Team:
+        """Create a team. REST twin: POST /workspaces/{id}/teams."""
+        return await resolve_create_team(info, str(workspace_id), input)
+
+    @strawberry.field
+    async def update_team(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+        input: TeamUpdateInput,
+    ) -> Team:
+        """Update a team. REST twin: PATCH .../teams/{tid}."""
+        return await resolve_update_team(info, str(workspace_id), str(id), input)
+
+    @strawberry.field
+    async def delete_team(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> DeleteTeamPayload:
+        """Delete a team. REST twin: DELETE .../teams/{tid}."""
+        return await resolve_delete_team(info, str(workspace_id), str(id))
+
+    # ─── PR 8: run schedules ──────────────────────────────
+
+    @strawberry.field
+    async def create_run_schedule(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: ScheduleCreateInput,
+    ) -> RunSchedule:
+        """Create a schedule. REST twin: POST /workspaces/{id}/schedules."""
+        return await resolve_create_run_schedule(info, str(workspace_id), input)
+
+    @strawberry.field
+    async def update_run_schedule(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+        input: ScheduleUpdateInput,
+    ) -> RunSchedule:
+        """Update a schedule. REST twin: PATCH .../schedules/{id}."""
+        return await resolve_update_run_schedule(
+            info, str(workspace_id), str(id), input
+        )
+
+    @strawberry.field
+    async def delete_run_schedule(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> DeleteRunSchedulePayload:
+        """Delete a schedule. REST twin: DELETE .../schedules/{id}."""
+        return await resolve_delete_run_schedule(info, str(workspace_id), str(id))
+
+    @strawberry.field
+    async def run_schedule_now(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> RunScheduleNowPayload:
+        """Fire a schedule once right now. REST twin: POST .../schedules/{id}/run-now."""
+        return await resolve_run_schedule_now(info, str(workspace_id), str(id))
+
+    # ─── PR 8: invites and members ────────────────────────
+
+    @strawberry.field
+    async def create_invite(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: InviteCreateInput,
+    ) -> CreateInvitePayload:
+        """Create a team invitation. REST twin: POST .../team/invites (Admin+)."""
+        return await resolve_create_invite(info, str(workspace_id), input)
+
+    @strawberry.field
+    async def cancel_invite(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        invite_id: strawberry.ID,
+    ) -> CancelInvitePayload:
+        """Cancel a pending invitation. REST twin: POST .../invites/{id}/cancel (Admin+)."""
+        return await resolve_cancel_invite(info, str(workspace_id), str(invite_id))
+
+    @strawberry.field
+    async def accept_invite(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        invite_id: strawberry.ID,
+    ) -> MemberRole:
+        """Accept a team invitation by id. REST twin: POST .../team/invites/accept."""
+        return await resolve_accept_invite(info, str(workspace_id), str(invite_id))
+
+    @strawberry.field
+    async def decline_invite(
+        self, info: Info[GraphQLContext, None], invite_id: strawberry.ID
+    ) -> Invite:
+        """Decline an invite by row id. REST twin: POST /invites/by-id/{id}/decline."""
+        return await resolve_decline_invite(info, str(invite_id))
+
+    @strawberry.field
+    async def update_member_role(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        user_id: strawberry.ID,
+        role: str,
+    ) -> MemberRole:
+        """Update a member's role. REST twin: PATCH .../team/members/{uid}/role (Admin+)."""
+        return await resolve_update_member_role(
+            info, str(workspace_id), str(user_id), role
+        )
+
+    # ─── PR 8: providers ──────────────────────────────────
+
+    @strawberry.field
+    async def put_provider_config(
+        self,
+        info: Info[GraphQLContext, None],
+        provider: str,
+        input: ProviderConfigInput,
+    ) -> ProviderConfig:
+        """Create or update an LLM provider config. REST twin: PUT /mcp/providers/{provider}."""
+        return await resolve_put_provider_config(info, provider, input)
+
+    @strawberry.field
+    async def delete_provider_config(
+        self, info: Info[GraphQLContext, None], provider: str
+    ) -> DeleteProviderConfigPayload:
+        """Delete a provider config. REST twin: DELETE /mcp/providers/{provider}."""
+        return await resolve_delete_provider_config(info, provider)
+
+    @strawberry.field
+    async def fetch_provider_models(
+        self,
+        info: Info[GraphQLContext, None],
+        provider: str,
+        input: FetchModelsInput | None = None,
+    ) -> ProviderModels:
+        """Fetch the live model list from a provider. REST twin: POST .../fetch-models."""
+        return await resolve_fetch_provider_models(info, provider, input)
+
+    @strawberry.field
+    async def test_provider(
+        self, info: Info[GraphQLContext, None], provider: str
+    ) -> ProviderTestResult:
+        """Test the connection to a configured provider. REST twin: POST .../test."""
+        return await resolve_test_provider(info, provider)
+
+    @strawberry.field
+    async def put_workspace_provider_override(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        provider: str,
+        input: ProviderConfigInput,
+    ) -> WorkspaceProviderOverride:
+        """Set or replace a workspace provider override. REST twin: PUT .../providers/{provider} (Admin+)."""
+        return await resolve_put_workspace_provider_override(
+            info, str(workspace_id), provider, input
+        )
+
+    @strawberry.field
+    async def delete_workspace_provider_override(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        provider: str,
+    ) -> DeleteWorkspaceProviderOverridePayload:
+        """Delete a workspace provider override. REST twin: DELETE .../providers/{provider} (Admin+)."""
+        return await resolve_delete_workspace_provider_override(
+            info, str(workspace_id), provider
+        )
+
+    @strawberry.field
+    async def fetch_workspace_provider_models(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        provider: str,
+        input: FetchModelsInput | None = None,
+    ) -> ProviderModels:
+        """Fetch the live model list for a workspace override. REST twin: POST .../fetch-models (Admin+)."""
+        return await resolve_fetch_workspace_provider_models(
+            info, str(workspace_id), provider, input
+        )
+
+    @strawberry.field
+    async def test_workspace_provider(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        provider: str,
+    ) -> ProviderTestResult:
+        """Test a workspace override's key. REST twin: POST .../test (Admin+)."""
+        return await resolve_test_workspace_provider(
+            info, str(workspace_id), provider
+        )
+
+    # ─── PR 8: MCP servers ────────────────────────────────
+
+    @strawberry.field
+    async def create_mcp_server(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: McpServerCreateInput,
+    ) -> McpServer:
+        """Add a custom MCP server. REST twin: POST .../mcp-servers (Admin+)."""
+        return await resolve_create_mcp_server(info, str(workspace_id), input)
+
+    @strawberry.field
+    async def update_mcp_server(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+        input: McpServerUpdateInput,
+    ) -> McpServer:
+        """Edit a workspace MCP server. REST twin: PATCH .../mcp-servers/{id} (Admin+)."""
+        return await resolve_update_mcp_server(
+            info, str(workspace_id), str(id), input
+        )
+
+    @strawberry.field
+    async def delete_mcp_server(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> DeleteMcpServerPayload:
+        """Delete a workspace MCP server. REST twin: DELETE .../mcp-servers/{id} (Admin+)."""
+        return await resolve_delete_mcp_server(info, str(workspace_id), str(id))
+
+    @strawberry.field
+    async def verify_mcp_server(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: McpServerCreateInput,
+    ) -> McpServerTestResult:
+        """Verify Connection before saving. REST twin: POST .../mcp-servers/verify (Admin+)."""
+        return await resolve_verify_mcp_server(info, str(workspace_id), input)
+
+    @strawberry.field
+    async def test_mcp_server(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> McpServerTestResult:
+        """Re-run initialize + tools/list on a server. REST twin: POST .../{id}/test (Admin+)."""
+        return await resolve_test_mcp_server(info, str(workspace_id), str(id))
+
+    @strawberry.field
+    async def refresh_mcp_server(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> McpServerRefreshResult:
+        """Re-list a server's tools now and store the diff. REST twin: POST .../{id}/refresh (Admin+)."""
+        return await resolve_refresh_mcp_server(info, str(workspace_id), str(id))
+
+    @strawberry.field
+    async def enable_mcp_server(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> McpServer:
+        """Enable a workspace MCP server. REST twin: POST .../{id}/enable (Admin+)."""
+        return await resolve_enable_mcp_server(info, str(workspace_id), str(id))
+
+    @strawberry.field
+    async def disable_mcp_server(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> McpServer:
+        """Disable a workspace MCP server. REST twin: POST .../{id}/disable (Admin+)."""
+        return await resolve_disable_mcp_server(info, str(workspace_id), str(id))
+
+    @strawberry.field
+    async def delete_mcp_marketplace_entry(
+        self, info: Info[GraphQLContext, None], id: strawberry.ID
+    ) -> DeleteMcpMarketplaceEntryPayload:
+        """Delete a marketplace entry. REST twin: DELETE /mcp/marketplace/{id} (superuser)."""
+        return await resolve_delete_mcp_marketplace_entry(info, str(id))
+
+    @strawberry.field
+    async def seed_mcp_models(
+        self, info: Info[GraphQLContext, None]
+    ) -> SeedMcpModelsPayload:
+        """Seed default model pricing into the registry. REST twin: POST /mcp/models/seed."""
+        return await resolve_seed_mcp_models(info)
+
+    # ─── PR 8: webhooks ───────────────────────────────────
+
+    @strawberry.field
+    async def create_webhook_subscription(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: WebhookSubscriptionCreateInput,
+    ) -> CreateWebhookSubscriptionPayload:
+        """Subscribe a URL to run events. REST twin: POST .../webhook-subscriptions (Admin+)."""
+        return await resolve_create_webhook_subscription(
+            info, str(workspace_id), input
+        )
+
+    @strawberry.field
+    async def delete_webhook_subscription(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> DeleteWebhookSubscriptionPayload:
+        """Delete a subscription. REST twin: DELETE .../webhook-subscriptions/{id} (Admin+)."""
+        return await resolve_delete_webhook_subscription(
+            info, str(workspace_id), str(id)
+        )
+
+    @strawberry.field
+    async def rotate_webhook_secret(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> RotateWebhookSecretPayload:
+        """Issue a new signing secret. REST twin: POST .../{id}/rotate (Admin+)."""
+        return await resolve_rotate_webhook_secret(
+            info, str(workspace_id), str(id)
+        )
+
+    @strawberry.field
+    async def retry_webhook_delivery(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        delivery_id: strawberry.ID,
+    ) -> WebhookDelivery:
+        """Retry one failed delivery now. REST twin: POST .../deliveries/{id}/retry (Admin+)."""
+        return await resolve_retry_webhook_delivery(
+            info, str(workspace_id), str(delivery_id)
+        )
+
+    @strawberry.field
+    async def retry_failed_webhook_deliveries(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+    ) -> list[WebhookDelivery]:
+        """Retry every failed delivery whose backoff elapsed. REST twin: POST .../deliveries/retry-failed (Admin+)."""
+        return await resolve_retry_failed_webhook_deliveries(
+            info, str(workspace_id)
+        )
+
+    @strawberry.field
+    async def test_webhook_debugger(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: WebhookTestInput,
+    ) -> WebhookLog:
+        """Send a test webhook and log the result. REST twin: POST .../webhook-debugger/test."""
+        return await resolve_test_webhook_debugger(info, str(workspace_id), input)
+
+    @strawberry.field
+    async def retry_webhook_log(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> WebhookLog:
+        """Retry a webhook from a previous log entry. REST twin: POST .../webhook-debugger/retry/{id}."""
+        return await resolve_retry_webhook_log(info, str(workspace_id), str(id))
+
+    # ─── PR 8: budgets ────────────────────────────────────
+
+    @strawberry.field
+    async def update_budget(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: BudgetUpdateInput,
+    ) -> Budget:
+        """Update budget settings. REST twin: PATCH .../budget (Admin+)."""
+        return await resolve_update_budget(info, str(workspace_id), input)
+
+    # ─── PR 8: evaluations ────────────────────────────────
+
+    @strawberry.field
+    async def create_evaluation_suite(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: EvaluationSuiteCreateInput,
+    ) -> EvaluationSuite:
+        """Create an evaluation suite. REST twin: POST .../evaluations/suites."""
+        return await resolve_create_evaluation_suite(info, str(workspace_id), input)
+
+    @strawberry.field
+    async def add_evaluation_test_case(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        suite_id: strawberry.ID,
+        input: EvaluationTestCaseInput,
+    ) -> EvaluationTestCase:
+        """Add a test case to a suite. REST twin: POST .../suites/{id}/test-cases."""
+        return await resolve_add_evaluation_test_case(
+            info, str(workspace_id), str(suite_id), input
+        )
+
+    @strawberry.field
+    async def create_evaluation_run(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: EvaluationRunCreateInput,
+    ) -> EvaluationRun:
+        """Create an evaluation run. REST twin: POST .../evaluations/runs."""
+        return await resolve_create_evaluation_run(info, str(workspace_id), input)
+
+    @strawberry.field
+    async def add_evaluation_result(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        run_id: strawberry.ID,
+        input: EvaluationResultInput,
+    ) -> EvaluationResult:
+        """Record an eval result for a run. REST twin: POST .../runs/{id}/results."""
+        return await resolve_add_evaluation_result(
+            info, str(workspace_id), str(run_id), input
+        )
+
+    @strawberry.field
+    async def complete_evaluation_run(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        run_id: strawberry.ID,
+    ) -> EvaluationRun:
+        """Mark an eval run completed and compute its summary. REST twin: POST .../runs/{id}/complete."""
+        return await resolve_complete_evaluation_run(
+            info, str(workspace_id), str(run_id)
+        )
+
+    @strawberry.field
+    async def execute_evaluation_run(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        run_id: strawberry.ID,
+    ) -> EvaluationRun:
+        """Auto-execute every test case in a run and judge the outputs. REST twin: POST .../runs/{id}/execute."""
+        return await resolve_execute_evaluation_run(
+            info, str(workspace_id), str(run_id)
+        )
+
+    # ─── PR 8: A/B tests ──────────────────────────────────
+
+    @strawberry.field
+    async def create_ab_test(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: AbTestCreateInput,
+    ) -> AbTest:
+        """Create an A/B test. REST twin: POST .../ab-tests."""
+        return await resolve_create_ab_test(info, str(workspace_id), input)
+
+    @strawberry.field
+    async def start_ab_test(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> AbTest:
+        """Start an A/B test. REST twin: POST .../ab-tests/{id}/start."""
+        return await resolve_start_ab_test(info, str(workspace_id), str(id))
+
+    @strawberry.field
+    async def stop_ab_test(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> AbTest:
+        """Stop an A/B test. REST twin: POST .../ab-tests/{id}/stop."""
+        return await resolve_stop_ab_test(info, str(workspace_id), str(id))
+
+    @strawberry.field
+    async def record_ab_test_result(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        test_id: strawberry.ID,
+        input: AbTestResultInput,
+    ) -> AbTestResult:
+        """Record a result for an A/B test variant. REST twin: POST .../ab-tests/{id}/results."""
+        return await resolve_record_ab_test_result(
+            info, str(workspace_id), str(test_id), input
+        )
+
+    @strawberry.field
+    async def update_ab_test_variant(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        test_id: strawberry.ID,
+        variant_id: strawberry.ID,
+        input: AbTestVariantUpdateInput,
+    ) -> AbTestVariant:
+        """Update a variant. REST twin: PATCH .../ab-tests/{id}/variants/{vid}."""
+        return await resolve_update_ab_test_variant(
+            info, str(workspace_id), str(test_id), str(variant_id), input
+        )
+
+    # ─── PR 8: workflows ──────────────────────────────────
+
+    @strawberry.field
+    async def create_workflow(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: WorkflowCreateInput,
+    ) -> Workflow:
+        """Create a workflow. REST twin: POST .../workflows."""
+        return await resolve_create_workflow(info, str(workspace_id), input)
+
+    @strawberry.field
+    async def update_workflow(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+        input: WorkflowUpdateInput,
+    ) -> Workflow:
+        """Update a workflow. REST twin: PUT .../workflows/{id}."""
+        return await resolve_update_workflow(info, str(workspace_id), str(id), input)
+
+    @strawberry.field
+    async def delete_workflow(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> DeleteWorkflowPayload:
+        """Delete a workflow and its executions. REST twin: DELETE .../workflows/{id} (Admin+)."""
+        return await resolve_delete_workflow(info, str(workspace_id), str(id))
+
+    @strawberry.field
+    async def execute_workflow(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+        input_data: JSON | None = None,
+    ) -> WorkflowExecution:
+        """Run a workflow once. REST twin: POST .../workflows/{id}/execute."""
+        return await resolve_execute_workflow(
+            info, str(workspace_id), str(id), input_data
+        )
+
+    @strawberry.field
+    async def start_workflow_execution(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+        auto_run: bool = True,
+    ) -> WorkflowExecution:
+        """Start a pending workflow execution. REST twin: POST .../executions/{id}/start."""
+        return await resolve_start_workflow_execution(
+            info, str(workspace_id), str(id), auto_run
+        )
+
+    @strawberry.field
+    async def pause_workflow_execution(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> WorkflowExecution:
+        """Pause a running workflow execution. REST twin: POST .../executions/{id}/pause."""
+        return await resolve_pause_workflow_execution(
+            info, str(workspace_id), str(id)
+        )
+
+    @strawberry.field
+    async def resume_workflow_execution(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+        auto_run: bool = True,
+    ) -> WorkflowExecution:
+        """Resume a paused workflow execution. REST twin: POST .../executions/{id}/resume."""
+        return await resolve_resume_workflow_execution(
+            info, str(workspace_id), str(id), auto_run
+        )
+
+    @strawberry.field
+    async def cancel_workflow_execution(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> WorkflowExecution:
+        """Cancel a workflow execution. REST twin: POST .../executions/{id}/cancel."""
+        return await resolve_cancel_workflow_execution(
+            info, str(workspace_id), str(id)
+        )
+
+    @strawberry.field
+    async def approve_workflow_execution(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+        auto_run: bool = True,
+    ) -> WorkflowExecution:
+        """Approve a workflow execution waiting on a human. REST twin: POST .../executions/{id}/approve (Admin+)."""
+        return await resolve_approve_workflow_execution(
+            info, str(workspace_id), str(id), auto_run
+        )
+
+    @strawberry.field
+    async def create_workflow_webhook_token(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> CreateWorkflowWebhookTokenPayload:
+        """Mint a webhook token for a workflow. REST twin: POST .../workflows/{id}/webhook-token (Admin+)."""
+        return await resolve_create_workflow_webhook_token(
+            info, str(workspace_id), str(id)
+        )
+
+    # ─── PR 8: artifacts ──────────────────────────────────
+
+    @strawberry.field
+    async def create_artifact(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: ArtifactCreateInput,
+    ) -> Artifact:
+        """Create artifact metadata. REST twin: POST .../artifacts."""
+        return await resolve_create_artifact(info, str(workspace_id), input)
+
+    @strawberry.field
+    async def update_artifact(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+        input: ArtifactUpdateInput,
+    ) -> Artifact:
+        """Update artifact metadata. REST twin: PUT .../artifacts/{id}."""
+        return await resolve_update_artifact(info, str(workspace_id), str(id), input)
+
+    @strawberry.field
+    async def delete_artifact(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> DeleteArtifactPayload:
+        """Delete an artifact. REST twin: DELETE .../artifacts/{id} (Admin+)."""
+        return await resolve_delete_artifact(info, str(workspace_id), str(id))
+
+    # ─── PR 8: gallery ────────────────────────────────────
+
+    @strawberry.field
+    async def clone_gallery_agent(
+        self,
+        info: Info[GraphQLContext, None],
+        id: strawberry.ID,
+        workspace_id: strawberry.ID | None = None,
+    ) -> Agent:
+        """Clone a gallery agent into my workspace. REST twin: POST .../gallery/{id}/clone."""
+        return await resolve_clone_gallery_agent(
+            info, str(id), str(workspace_id) if workspace_id else None
+        )
+
+    # ─── PR 8: runs ───────────────────────────────────────
+
+    @strawberry.field
+    async def cancel_run(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> Run:
+        """Cancel a run. REST twin: POST .../agent-runs/{id}/cancel."""
+        return await resolve_cancel_run(info, str(workspace_id), str(id))
+
+    @strawberry.field
+    async def continue_run(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+        input: ContinueRunInput,
+    ) -> ContinueRunPayload:
+        """Answer an approval prompt, or resume a paused run. REST twin: POST .../agent-runs/{id}/continue."""
+        return await resolve_continue_run(info, str(workspace_id), str(id), input)
+
+    # ─── PR 8: legacy executions ──────────────────────────
+
+    @strawberry.field
+    async def create_agent_execution(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        agent_id: strawberry.ID,
+        input: AgentExecutionCreateInput | None = None,
+        auto_start: bool = True,
+    ) -> AgentExecution:
+        """Create an execution for an agent. REST twin: POST .../agents/{id}/executions."""
+        return await resolve_create_agent_execution(
+            info, str(workspace_id), str(agent_id), input, auto_start
+        )
+
+    @strawberry.field
+    async def start_agent_execution(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+        auto_run: bool = True,
+    ) -> AgentExecution:
+        """Start an execution. REST twin: POST .../agents/executions/{id}/start."""
+        return await resolve_start_agent_execution(
+            info, str(workspace_id), str(id), auto_run
+        )
+
+    @strawberry.field
+    async def pause_agent_execution(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> AgentExecution:
+        """Pause an execution. REST twin: POST .../agents/executions/{id}/pause."""
+        return await resolve_pause_agent_execution(info, str(workspace_id), str(id))
+
+    @strawberry.field
+    async def resume_agent_execution(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+        auto_run: bool = True,
+    ) -> AgentExecution:
+        """Resume an execution. REST twin: POST .../agents/executions/{id}/resume."""
+        return await resolve_resume_agent_execution(
+            info, str(workspace_id), str(id), auto_run
+        )
+
+    @strawberry.field
+    async def cancel_agent_execution(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> AgentExecution:
+        """Cancel an execution. REST twin: POST .../agents/executions/{id}/cancel."""
+        return await resolve_cancel_agent_execution(info, str(workspace_id), str(id))
+
+    # ─── PR 8: memory ─────────────────────────────────────
+
+    @strawberry.field
+    async def store_memory(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: MemoryEntryCreateInput,
+        agent_id: strawberry.ID | None = None,
+    ) -> MemoryEntry:
+        """Store a memory entry. REST twin: POST .../memory."""
+        return await resolve_store_memory(
+            info, str(workspace_id), input, str(agent_id) if agent_id else None
+        )
+
+    @strawberry.field
+    async def clear_session_memory(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        session_id: str,
+    ) -> ClearSessionMemoryPayload:
+        """Delete all memory for a session. REST twin: DELETE .../memory/session/{session_id}."""
+        return await resolve_clear_session_memory(
+            info, str(workspace_id), session_id
+        )
+
+    @strawberry.field
+    async def consolidate_memory(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        session_id: str | None = None,
+        agent_id: strawberry.ID | None = None,
+        max_entries: int = 50,
+    ) -> ConsolidateMemoryPayload:
+        """Summarize old memories into one summary entry. REST twin: POST .../memory/consolidate (Admin+)."""
+        return await resolve_consolidate_memory(
+            info,
+            str(workspace_id),
+            session_id=session_id,
+            agent_id=str(agent_id) if agent_id else None,
+            max_entries=max_entries,
+        )
+
+    @strawberry.field
+    async def delete_memory_entry(
+        self, info: Info[GraphQLContext, None], id: strawberry.ID
+    ) -> DeleteMemoryEntryPayload:
+        """Delete one memory entry. REST twin: DELETE /memory/{entry_id}."""
+        return await resolve_delete_memory_entry(info, str(id))
+
+    # ─── PR 8: telemetry ──────────────────────────────────
+
+    @strawberry.field
+    async def record_telemetry_event(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: TelemetryEventCreateInput,
+        execution_id: strawberry.ID | None = None,
+    ) -> TelemetryEvent:
+        """Record a telemetry event. REST twin: POST .../telemetry/events."""
+        return await resolve_record_telemetry_event(
+            info,
+            str(workspace_id),
+            input,
+            str(execution_id) if execution_id else None,
+        )
+
+    # ─── PR 8: admin ──────────────────────────────────────
+
+    @strawberry.field
+    async def update_admin_settings(
+        self, info: Info[GraphQLContext, None], input: AdminSettingsInput
+    ) -> AdminSettings:
+        """Save deployment settings. REST twin: PATCH /admin/settings (superuser)."""
+        return await resolve_update_admin_settings(info, input)
+
+    @strawberry.field
+    async def reset_user_two_factor(
+        self, info: Info[GraphQLContext, None], user_id: strawberry.ID
+    ) -> ResetUserTwoFactorPayload:
+        """Clear a user's TOTP so they can sign in with just a password. REST twin: POST /admin/users/{id}/2fa/reset (superuser)."""
+        return await resolve_reset_user_two_factor(info, str(user_id))
+
+    @strawberry.field
+    async def update_storage_settings(
+        self, info: Info[GraphQLContext, None], input: StorageSettingsInput
+    ) -> StorageSettings:
+        """Save object storage settings. REST twin: PATCH /admin/settings/storage (superuser)."""
+        return await resolve_update_storage_settings(info, input)
+
+    @strawberry.field
+    async def test_storage_settings(
+        self, info: Info[GraphQLContext, None]
+    ) -> StorageTestResult:
+        """Probe the configured object backend end to end. REST twin: POST /admin/settings/storage/test (superuser)."""
+        return await resolve_test_storage_settings(info)
+
+    # ─── PR 8: users ──────────────────────────────────────
+
+    @strawberry.field
+    async def delete_current_user(
+        self, info: Info[GraphQLContext, None]
+    ) -> DeleteUserPayload:
+        """Permanently delete my own account and all my data. REST twin: DELETE /users/me."""
+        return await resolve_delete_current_user(info)
+
+    @strawberry.field
+    async def update_user(
+        self,
+        info: Info[GraphQLContext, None],
+        id: strawberry.ID,
+        input: UserUpdateInput,
+    ) -> User:
+        """Update a user profile. REST twin: PATCH /users/{id} (self or superuser)."""
+        return await resolve_update_user(info, str(id), input)
+
+    @strawberry.field
+    async def delete_user(
+        self, info: Info[GraphQLContext, None], id: strawberry.ID
+    ) -> DeleteUserPayload:
+        """Soft-delete a user. REST twin: DELETE /users/{id} (superuser)."""
+        return await resolve_delete_user(info, str(id))
 
 
 def _build_schema() -> strawberry.Schema:

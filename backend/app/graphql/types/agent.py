@@ -18,9 +18,62 @@ from app.graphql.pagination import build_connection
 from app.graphql.types.common import parse_datetime
 from app.graphql.types.run import Run, RunConnection
 from app.models.agent import AgentStatus as AgentStatusModel
+from app.models.agent import ExecutionStatus as ExecutionStatusModel
 from app.services import agent_service
 
 AgentStatus = strawberry.enum(AgentStatusModel)
+ExecutionStatus = strawberry.enum(ExecutionStatusModel)
+
+
+@strawberry.type
+class AgentExecution:
+    """One legacy agent execution, mirroring ``schemas/agent.py``.
+
+    Added in PR 8: the legacy execution mutations need a return
+    type, and the read side never got one in PR 6. Status uses the
+    same ``ExecutionStatus`` enum REST uses.
+    """
+
+    id: strawberry.ID
+    agent_id: strawberry.ID
+    session_id: str | None
+    status: ExecutionStatus
+    input_data: JSON | None
+    output_data: JSON | None
+    error_message: str | None
+    started_at: datetime | None
+    completed_at: datetime | None
+    duration_ms: int | None
+    prompt_tokens: int | None
+    completion_tokens: int | None
+    total_tokens: int | None
+    cost_usd: float | None
+    created_at: datetime
+
+    @staticmethod
+    def from_row(row: dict) -> "AgentExecution":
+        try:
+            status = ExecutionStatusModel(str(row.get("status") or "pending"))
+        except ValueError:
+            status = ExecutionStatusModel.PENDING
+        return AgentExecution(
+            id=strawberry.ID(str(row.get("id") or "")),
+            agent_id=strawberry.ID(str(row.get("agent_id") or "")),
+            session_id=row.get("session_id"),
+            status=status,
+            input_data=row.get("input_data"),
+            output_data=row.get("output_data"),
+            error_message=row.get("error_message"),
+            started_at=parse_datetime(row.get("started_at")),
+            completed_at=parse_datetime(row.get("completed_at")),
+            duration_ms=row.get("duration_ms"),
+            prompt_tokens=row.get("prompt_tokens"),
+            completion_tokens=row.get("completion_tokens"),
+            total_tokens=row.get("total_tokens"),
+            cost_usd=row.get("cost_usd"),
+            created_at=parse_datetime(row.get("created_at"))
+            or datetime.now(timezone.utc),
+        )
 
 
 @strawberry.type
