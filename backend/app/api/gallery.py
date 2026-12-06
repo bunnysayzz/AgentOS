@@ -126,18 +126,9 @@ async def clone_gallery_agent(
             db, WorkspaceCreate(name="Personal"), current_user
         )
 
-    existing = next(
-        (
-            row
-            for row in db.query(agent_service.AGENTS, "workspace_id", str(target["id"]))
-            if str(row.get("cloned_from") or "") == str(agent_id)
-            and not row.get("deleted_at")
-        ),
-        None,
+    agent, created = await agent_service.clone_agent_idempotent(
+        db, source, target["id"]
     )
-    if existing is not None:
+    if not created:
         response.status_code = status.HTTP_200_OK
-        return AgentResponse.model_validate(existing)
-
-    agent = await agent_service.clone_agent(db, source, target["id"])
     return AgentResponse.model_validate(agent)
