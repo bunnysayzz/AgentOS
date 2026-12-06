@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.core.config import settings
 from app.core.db import FirestoreDB
@@ -26,160 +26,194 @@ from app.services.dashboard_service import get_workspace_resource_counts
 router = APIRouter(prefix="/workspaces", tags=["Workspaces"])
 
 
-# ─── Dependency: get workspace by ID with access check ────
+# ─── One access check ──────────────────────────────────────
+# Every surface (REST routers, GraphQL resolvers, MCP tools) goes
+# through ``require_workspace_access`` below. Demo and guest
+# exceptions live here and nowhere else. The three old dependencies
+# (get_workspace_or_404, get_workspace_for_guest_read,
+# get_workspace_for_run, require_workspace_role) were thin wrappers
+# over the same three checks and are gone: routers use the
+# ``workspace_access`` adapter, direct callers use the helper.
+
+ROLE_HIERARCHY = {
+    MembershipRole.VIEWER: 0,
+    MembershipRole.MEMBER: 1,
+    MembershipRole.ADMIN: 2,
+    MembershipRole.OWNER: 3,
+}
 
 
-async def get_workspace_or_404(
-    workspace_id: UUID,
-    db: FirestoreDB = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
-) -> Workspace:
-    """Get a workspace and verify the user has access."""
-    workspace = await workspace_service.get_workspace_by_id(db, workspace_id)
-    if workspace is None:
-        # Local mode has exactly one workspace: any lookup resolves to the
-        # auto-created default (slug "local") instead of 404ing - the
-        # client may not know its generated UUID yet. Shared mode keeps
-        # the strict 404. require_workspace_role delegates here, so it is
-        # covered too.
-        if settings.is_local_mode:
-            return await workspace_service.get_or_create_default_workspace(
-                db, current_user
-            )
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
-
-    # Check membership
-    membership = await workspace_service.get_workspace_membership(
-        db, current_user.id, workspace_id
-    )
-    if membership is None and not current_user.is_superuser:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
-
-    return workspace
+def _user_id(user) -> str:
+    """User id from a dict, AttrDict, or model - all three shapes occur."""
+    if isinstance(user, dict):
+        return str(user.get("id") or "")
+    return str(getattr(user, "id", "") or "")
 
 
-async def get_workspace_for_guest_read(
-    workspace_id: UUID,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_user_or_guest),
-) -> Workspace:
-    """Get a workspace for a read-only GET: members read their own, guests
-    read only the public demo workspace, and signed-in users read the
-    public demo workspace too (they are not members of it, so the
-    membership check below used to 403 them and the demo workspace was
-    unreachable once signed in).
+def _user_flag(user, name: str) -> bool:
+    if isinstance(user, dict):
+        return bool(user.get(name))
+    return bool(getattr(user, name, False))
 
-    This is the dependency read endpoints use when the page is
-    guest-readable (agents, workflows, tools, prompts, memory, artifacts,
-    telemetry, graphs, workspace detail). Mutations keep using
-    :func:`require_workspace_role`, which requires a real signed-in user,
-    and sensitive surfaces (secrets, budgets, evaluations, A/B, IaC) keep
-    using :func:`get_workspace_or_404` with an authenticated user - a
-    guest never reaches them through this dependency.
+
+def _role_level(role) -> int:
+    """Numeric level for a stored membership role, -1 when unknown."""
+    if isinstance(role, MembershipRole):
+        return ROLE_HIERARCHY[role]
+    try:
+        return ROLE_HIERARCHY[MembershipRole(str(role))]
+    except ValueError:
+        return -1
+
+
+async def require_workspace_access(
+    db,
+    user,
+    workspace_id,
+    *,
+    allow_demo_read: bool = False,
+    allow_demo_run: bool = False,
+    minimum_role: MembershipRole | None = None,
+    required_scope: str | None = None,
+):
+    """The one workspace access check.
+
+    ``db`` is the store, ``user`` is the caller (dict, AttrDict, or
+    model), ``workspace_id`` is the requested workspace. Returns the
+    workspace row, or raises 404 / 403. Rules, in order:
+
+    - The workspace must exist. Local mode keeps its old rule: any
+      lookup resolves to the auto-created default workspace instead
+      of 404ing. Shared mode 404s.
+    - The public demo workspace (``is_demo``) is readable by everyone
+      when ``allow_demo_read`` is set, and runnable by any signed-in
+      user when ``allow_demo_run`` is set. Guests never run: they have
+      no token and the runs API never lets them in.
+    - Otherwise the caller must be a member or a superuser. A guest
+      (``is_guest``) is never a member: on a non-demo workspace a
+      guest gets 403, with the sign-in hint on the read path.
+    - ``minimum_role`` enforces the role hierarchy (VIEWER 0, MEMBER
+      1, ADMIN 2, OWNER 3). Superusers bypass the role check.
+    - ``required_scope`` caps API key callers: when this request
+      authed via an ``agos_`` key, the key must grant the scope
+      (``admin`` implies ``write`` implies ``read``). JWT, Firebase,
+      and local-mode callers are not scope-checked, and a key owned
+      by a superuser is capped exactly the same way.
     """
-    workspace = await workspace_service.get_workspace_by_id(db, workspace_id)
+    workspace = await workspace_service.get_workspace_by_id(db, str(workspace_id))
     if workspace is None:
-        # Local mode: any lookup resolves to the default workspace, same
-        # as get_workspace_or_404 above.
+        # Local mode has exactly one workspace: any lookup resolves to
+        # the auto-created default (slug "local") instead of 404ing -
+        # the client may not know its generated UUID yet. Shared mode
+        # keeps the strict 404.
         if settings.is_local_mode:
-            return await workspace_service.get_or_create_default_workspace(
-                db, current_user
-            )
+            return await workspace_service.get_or_create_default_workspace(db, user)
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+
+    is_guest = _user_flag(user, "is_guest")
+    is_superuser = _user_flag(user, "is_superuser")
+    user_id = _user_id(user)
+
+    # Scopes are checked before any carve-out returns: the demo
+    # workspace is public, but a scope-less API key still gets nothing
+    # from it. Guests and JWT callers hold no key record, so this is a
+    # no-op for them. A key owned by a superuser is capped here too,
+    # before the superuser bypass below.
+    if required_scope is not None:
+        from app.api.deps import check_api_key_scope
+
+        check_api_key_scope(required_scope)
 
     if workspace.get("is_demo"):
-        # The public demo workspace is readable by everyone, signed-in or
-        # not. Nobody is a member of it, so a membership check would deny
-        # exactly the people it is meant for.
-        return workspace
+        if allow_demo_read:
+            # The public demo workspace is readable by everyone,
+            # signed-in or not. Nobody is a member of it, so a
+            # membership check would deny exactly the people it is
+            # meant for.
+            return workspace
+        if allow_demo_run and not is_guest:
+            return workspace
+        # Otherwise the demo workspace is just another workspace the
+        # caller is not a member of: fall through to the checks below.
 
-    if is_guest_user(current_user):
+    if is_guest:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="This workspace is not public. Sign in to access your workspaces.",
+            detail=(
+                "This workspace is not public. Sign in to access your workspaces."
+                if allow_demo_read
+                else "Access denied"
+            ),
         )
 
-    membership = await workspace_service.get_workspace_membership(
-        db, current_user["id"], workspace_id
-    )
-    if membership is None and not current_user.get("is_superuser"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
-
-    return workspace
-
-
-async def get_workspace_for_run(
-    workspace_id: UUID,
-    db: FirestoreDB = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
-) -> Workspace:
-    """Get a workspace for starting an agent run: members run in their
-    own workspaces, and any signed-in user may run an agent in the public
-    demo workspace. Nobody is a member of the demo workspace, so the
-    membership check in :func:`get_workspace_or_404` denied exactly the
-    people the demo is for: a signed-in chat with a demo agent answered
-    403 Access denied. Mutations still need a membership - this
-    dependency never authorizes creates, updates or deletes. Guests
-    cannot reach it at all: the runs API needs a Bearer token or API
-    key, and guests use the capped POST /demo/chat instead.
-    """
-    workspace = await workspace_service.get_workspace_by_id(db, workspace_id)
-    if workspace is None:
-        # Local mode: any lookup resolves to the default workspace, same
-        # as get_workspace_or_404 above.
-        if settings.is_local_mode:
-            return await workspace_service.get_or_create_default_workspace(
-                db, current_user
-            )
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
-
-    if workspace.get("is_demo"):
-        return workspace
-
-    if current_user.is_superuser:
-        return workspace
-
-    membership = await workspace_service.get_workspace_membership(
-        db, current_user.id, workspace_id
-    )
-    if membership is None:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
-
-    return workspace
-
-
-def require_workspace_role(required_role: MembershipRole):
-    """Dependency factory: require a minimum role in a workspace."""
-    role_hierarchy = {
-        MembershipRole.VIEWER: 0,
-        MembershipRole.MEMBER: 1,
-        MembershipRole.ADMIN: 2,
-        MembershipRole.OWNER: 3,
-    }
-
-    async def _check_role(
-        workspace: Workspace = Depends(get_workspace_or_404),
-        current_user: User = Depends(get_current_active_user),
-        db: FirestoreDB = Depends(get_db),
-    ) -> Workspace:
-        # Superusers bypass role checks
-        if current_user.is_superuser:
-            return workspace
-
+    # Superusers bypass membership and role checks, but not scopes:
+    # the scope check above already capped an API key owned by one.
+    if not is_superuser:
         membership = await workspace_service.get_workspace_membership(
-            db, current_user.id, workspace.id
+            db, user_id, str(workspace_id)
         )
         if membership is None:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
-        if role_hierarchy.get(membership.role, -1) < role_hierarchy.get(required_role, 0):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Requires at least {required_role.value} role",
-            )
-        return workspace
+        if minimum_role is not None:
+            if _role_level(membership.get("role")) < ROLE_HIERARCHY[minimum_role]:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Requires at least {minimum_role.value} role",
+                )
 
-    return _check_role
+    return workspace
+
+
+def workspace_access(
+    *,
+    allow_demo_read: bool = False,
+    allow_demo_run: bool = False,
+    minimum_role: MembershipRole | None = None,
+):
+    """FastAPI adapter over :func:`require_workspace_access`.
+
+    Returns a dependency that resolves ``workspace_id`` from the path
+    and the caller from the auth layer, then runs the one check. The
+    scope the operation needs follows from the call itself: admin and
+    owner role endpoints need the ``admin`` scope, runs need ``write``,
+    reads need ``read``, and any other mutation needs ``write``. The
+    scope only bites when auth came via an ``agos_`` key.
+
+    - ``allow_demo_read=True``: the guest-readable read path (agents,
+      workflows, tools, prompts, memory, artifacts, telemetry,
+      graphs, workspace detail).
+    - ``allow_demo_run=True``: starting a run; any signed-in user may
+      run a demo agent.
+    - ``minimum_role``: mutations that need a real membership role.
+    - no flags: strict membership, for sensitive surfaces (secrets,
+      budgets, evaluations, A/B, IaC).
+    """
+    user_dep = get_current_user_or_guest if allow_demo_read else get_current_active_user
+
+    async def _check(
+        workspace_id: UUID,
+        request: Request,
+        db: FirestoreDB = Depends(get_db),
+        current_user: dict = Depends(user_dep),
+    ):
+        if minimum_role in (MembershipRole.ADMIN, MembershipRole.OWNER):
+            required_scope = "admin"
+        elif request.method in ("GET", "HEAD") and not allow_demo_run:
+            required_scope = "read"
+        else:
+            required_scope = "write"
+        return await require_workspace_access(
+            db,
+            current_user,
+            workspace_id,
+            allow_demo_read=allow_demo_read,
+            allow_demo_run=allow_demo_run,
+            minimum_role=minimum_role,
+            required_scope=required_scope,
+        )
+
+    return _check
 
 
 # ─── Workspace CRUD ───────────────────────────────────────
@@ -235,7 +269,7 @@ async def create_workspace(
 @router.get("/{workspace_id}", response_model=WorkspaceResponse)
 @router.get("/{workspace_id}/", response_model=WorkspaceResponse)
 async def get_workspace(
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     db: FirestoreDB = Depends(get_db),
     current_user: dict = Depends(get_current_user_or_guest),
 ):
@@ -254,7 +288,7 @@ async def get_workspace(
 @router.get("/{workspace_id}/stats", response_model=WorkspaceStatsResponse)
 @router.get("/{workspace_id}/stats/", response_model=WorkspaceStatsResponse)
 async def get_workspace_stats(
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Resource counts for the workspace overview cards (guests: demo only).
@@ -273,7 +307,7 @@ async def get_workspace_stats(
 @router.patch("/{workspace_id}/", response_model=WorkspaceResponse)
 async def update_workspace(
     workspace_in: WorkspaceUpdate,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.ADMIN)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Update a workspace (Admin+ required)."""
@@ -287,7 +321,7 @@ async def update_workspace(
 @router.delete("/{workspace_id}", status_code=status.HTTP_204_NO_CONTENT)
 @router.delete("/{workspace_id}/", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_workspace(
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.OWNER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.OWNER)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Delete a workspace (Owner only)."""
@@ -301,7 +335,7 @@ async def delete_workspace(
 @router.get("/{workspace_id}/members", response_model=list[WorkspaceMemberResponse])
 @router.get("/{workspace_id}/members/", response_model=list[WorkspaceMemberResponse])
 async def list_members(
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(workspace_access()),
     db: FirestoreDB = Depends(get_db),
 ):
     """List all members of a workspace."""
@@ -316,7 +350,7 @@ async def list_members(
 )
 async def add_member(
     member_in: WorkspaceMemberAdd,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.ADMIN)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Add a member to a workspace (Admin+)."""
@@ -340,7 +374,7 @@ async def add_member(
 async def update_member_role(
     user_id: UUID,
     member_in: WorkspaceMemberUpdate,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.ADMIN)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Update a member's role (Admin+). Cannot change the owner's role."""
@@ -366,7 +400,7 @@ async def update_member_role(
 @router.delete("/{workspace_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def remove_member(
     user_id: UUID,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.ADMIN)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Remove a member from a workspace (Admin+). Cannot remove the owner."""

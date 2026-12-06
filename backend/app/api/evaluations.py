@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.api.deps import get_current_active_user
-from app.api.workspaces import get_workspace_or_404
+from app.api.workspaces import require_workspace_access
 from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.services import eval_service
@@ -51,7 +51,7 @@ async def list_suites(
     current_user: dict = Depends(get_current_active_user),
 ):
     """List all evaluation suites for a workspace."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     return eval_service.list_eval_suites(db, workspace["id"])
 
 
@@ -63,7 +63,7 @@ async def create_suite(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Create a new evaluation suite."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     return eval_service.create_eval_suite(
         db, workspace["id"],
         name=suite_in.name,
@@ -80,7 +80,7 @@ async def get_suite(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Get an evaluation suite by ID."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     suite = eval_service.get_eval_suite(db, suite_id)
     if not suite or suite.get("workspace_id") != workspace["id"]:
         raise HTTPException(status_code=404, detail="Suite not found")
@@ -96,7 +96,7 @@ async def add_test_case(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Add a test case to an eval suite."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     return eval_service.add_test_case(
         db, suite_id,
         input_text=tc_in.input,
@@ -116,7 +116,7 @@ async def list_runs(
     current_user: dict = Depends(get_current_active_user),
 ):
     """List evaluation runs."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     return eval_service.list_eval_runs(db, workspace["id"], suite_id)
 
 
@@ -128,7 +128,7 @@ async def create_run(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Create a new evaluation run."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     return eval_service.create_eval_run(
         db, workspace["id"],
         suite_id=run_in.suite_id,
@@ -145,7 +145,7 @@ async def get_run(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Get an eval run by ID."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     run = eval_service.get_eval_run(db, run_id)
     if not run or run.get("workspace_id") != workspace["id"]:
         raise HTTPException(status_code=404, detail="Run not found")
@@ -161,7 +161,7 @@ async def record_result(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Record an eval result for a run."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     return eval_service.record_eval_result(
         db, run_id,
         test_case_id=result_in.test_case_id,
@@ -181,7 +181,7 @@ async def complete_run(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Mark an eval run as completed and compute summary."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     return eval_service.complete_eval_run(db, run_id)
 
 
@@ -193,7 +193,7 @@ async def execute_run(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Auto-execute every test case in a run and judge the outputs."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     run = eval_service.get_eval_run(db, run_id)
     if not run or run.get("workspace_id") != workspace["id"]:
         raise HTTPException(status_code=404, detail="Run not found")
@@ -209,7 +209,7 @@ async def check_regression(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Check if current run regresses against previous runs."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     run = eval_service.get_eval_run(db, run_id)
     if not run or run.get("workspace_id") != workspace["id"]:
         raise HTTPException(status_code=404, detail="Run not found")

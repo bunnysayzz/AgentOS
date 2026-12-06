@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.api.deps import get_current_active_user
-from app.api.workspaces import get_workspace_for_guest_read, get_workspace_or_404, require_workspace_role
+from app.api.workspaces import require_workspace_access, workspace_access
 from app.schemas.workflow import (
     WorkflowCreate, WorkflowUpdate, WorkflowResponse,
     WorkflowExecutionResponse,
@@ -29,7 +29,7 @@ router = APIRouter(
 
 async def get_workflow_or_404(
     workflow_id: UUID,
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     db: FirestoreDB = Depends(get_db),
 ) -> Workflow:
     wf = await workflow_service.get_workflow_by_id(db, workflow_id)
@@ -44,7 +44,7 @@ async def get_workflow_or_404(
 @router.get("", response_model=list[WorkflowResponse])
 @router.get("/", response_model=list[WorkflowResponse])
 async def list_workflows(
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: FirestoreDB = Depends(get_db),
@@ -59,7 +59,7 @@ async def list_workflows(
 @router.post("/", response_model=WorkflowResponse, status_code=status.HTTP_201_CREATED)
 async def create_workflow(
     wf_in: WorkflowCreate,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
 ):
     try:
@@ -78,7 +78,7 @@ async def get_workflow(workflow: Workflow = Depends(get_workflow_or_404)):
 async def update_workflow(
     wf_in: WorkflowUpdate,
     workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
 ):
     try:
@@ -91,7 +91,7 @@ async def update_workflow(
 @router.delete("/{workflow_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_workflow(
     workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.ADMIN)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: FirestoreDB = Depends(get_db),
 ):
     await workflow_service.delete_workflow(db, workflow)
@@ -111,7 +111,7 @@ class WorkflowExecuteRequest(BaseModel):
 async def execute_workflow(
     body: WorkflowExecuteRequest | None = Body(default=None),
     workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     current_user: User = Depends(get_current_active_user),
     db: FirestoreDB = Depends(get_db),
 ):
@@ -156,7 +156,7 @@ async def get_execution(
 async def start_execution(
     execution_id: UUID,
     workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
     auto_run: bool = Query(True, description="Run the workflow DAG immediately in the background"),
 ):
@@ -177,7 +177,7 @@ async def start_execution(
 async def pause_execution(
     execution_id: UUID,
     workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
 ):
     execution = await workflow_service.get_execution(db, execution_id)
@@ -194,7 +194,7 @@ async def pause_execution(
 async def resume_execution(
     execution_id: UUID,
     workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
     auto_run: bool = Query(True, description="Re-run the workflow DAG from its snapshot right away"),
 ):
@@ -216,7 +216,7 @@ async def resume_execution(
 async def cancel_execution(
     execution_id: UUID,
     workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
 ):
     execution = await workflow_service.get_execution(db, execution_id)
@@ -233,7 +233,7 @@ async def cancel_execution(
 @router.post("/{workflow_id}/webhook-token")
 async def get_webhook_token(
     workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.ADMIN)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Get (or lazily generate) the webhook token for a workflow (Admin+).
@@ -252,7 +252,7 @@ async def get_webhook_token(
 async def approve_execution(
     execution_id: UUID,
     workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.ADMIN)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Approve a workflow execution that's waiting for approval (Admin+)."""

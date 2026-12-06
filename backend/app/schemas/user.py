@@ -108,6 +108,20 @@ class ApiKeyCreate(BaseModel):
     scopes: list[str] | None = None
     expires_at: datetime | None = None
 
+    @field_validator("scopes")
+    @classmethod
+    def _validate_scopes(cls, v):
+        if v is None:
+            return v
+        allowed = {"read", "write", "admin"}
+        bad = sorted(set(v) - allowed)
+        if bad:
+            raise ValueError(
+                f"Unknown API key scope(s): {', '.join(bad)}. "
+                "Use read, write, admin."
+            )
+        return list(dict.fromkeys(v))
+
 
 class ApiKeyResponse(BaseModel):
     id: UUID

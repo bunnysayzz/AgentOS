@@ -30,7 +30,7 @@ from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.api.agent_runs import _post_webhook
 from app.api.deps import get_current_user
-from app.api.workspaces import get_workspace_for_guest_read, require_workspace_role
+from app.api.workspaces import workspace_access
 from app.models.workspace import MembershipRole, Workspace
 from app.services import agent_service, agent_team_service, budget_service, outbound_webhooks, run_store, supervisor_service
 from app.services.agent_team_service import TeamValidationError
@@ -108,7 +108,7 @@ def _budget_overrides(body: TeamRunCreate) -> dict:
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_team(
     body: TeamCreate,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     current_user: dict = Depends(get_current_user),
     db: FirestoreDB = Depends(get_db),
 ):
@@ -130,7 +130,7 @@ async def create_team(
 
 @router.get("")
 async def list_teams(
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: FirestoreDB = Depends(get_db),
@@ -150,7 +150,7 @@ async def list_teams(
 @router.get("/{team_id}")
 async def get_team(
     team_id: UUID,
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     db: FirestoreDB = Depends(get_db),
 ):
     team = await _get_team_or_404(db, workspace, team_id)
@@ -161,7 +161,7 @@ async def get_team(
 async def update_team(
     team_id: UUID,
     body: TeamUpdate,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
 ):
     team = await _get_team_or_404(db, workspace, team_id)
@@ -177,7 +177,7 @@ async def update_team(
 @router.delete("/{team_id}")
 async def delete_team(
     team_id: UUID,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
 ):
     team = await _get_team_or_404(db, workspace, team_id)
@@ -318,7 +318,7 @@ async def _team_run_events(db: FirestoreDB, run: dict):
 async def run_team_endpoint(
     team_id: UUID,
     body: TeamRunCreate,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     current_user: dict = Depends(get_current_user),
     db: FirestoreDB = Depends(get_db),
 ):
@@ -388,7 +388,7 @@ async def _get_supervisor_agent(db: FirestoreDB, team: dict) -> dict:
 @router.get("/{team_id}/runs")
 async def list_team_runs(
     team_id: UUID,
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     status_filter: str | None = Query(None, alias="status"),
     trigger_source: str | None = Query(None, description="manual, api, schedule, webhook"),
     page: int = Query(1, ge=1),
@@ -414,7 +414,7 @@ async def list_team_runs(
 async def stream_team_run(
     team_id: UUID,
     run_id: UUID,
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Re-attach to a team run's event stream (same events as POST stream)."""
@@ -433,7 +433,7 @@ async def stream_team_run(
 async def get_team_run(
     team_id: UUID,
     run_id: UUID,
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Parent trace for a team run, with each child run expanded."""

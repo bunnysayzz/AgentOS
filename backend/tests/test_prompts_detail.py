@@ -3,7 +3,7 @@
 The signed-in browser re-test found the Prompts detail page broken for the
 demo workspace prompt "Code Review Notes": Version History empty, the prompt
 body nowhere visible, and Render producing nothing. The prompt list itself
-loads (it uses get_workspace_for_guest_read, which lets signed-in users read
+loads (it uses workspace_access(allow_demo_read=True), which lets signed-in users read
 the public demo workspace), but every per-prompt endpoint goes through
 get_prompt_or_404, which only grants demo-workspace access to guests and
 403s signed-in non-members. The frontend swallows those failures, so the

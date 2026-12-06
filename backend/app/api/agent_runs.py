@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field
 from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.api.deps import get_current_user
-from app.api.workspaces import get_workspace_for_guest_read, get_workspace_for_run
+from app.api.workspaces import workspace_access
 from app.services import budget_service, outbound_webhooks
 from app.models.workspace import Workspace
 from app.services import agent_runtime, agent_service, run_store
@@ -197,7 +197,7 @@ async def _run_background(
 async def create_run(
     body: RunCreate,
     agent_id: UUID,
-    workspace: Workspace = Depends(get_workspace_for_run),
+    workspace: Workspace = Depends(workspace_access(allow_demo_run=True)),
     current_user: dict = Depends(get_current_user),
     db: FirestoreDB = Depends(get_db),
 ):
@@ -256,7 +256,7 @@ async def create_run(
 @router.get("")
 async def list_runs(
     agent_id: UUID,
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     session_id: str | None = Query(None),
     status_filter: str | None = Query(None, alias="status"),
     trigger_source: str | None = Query(None, description="manual, api, schedule, webhook"),
@@ -294,7 +294,7 @@ async def list_runs(
 async def get_run(
     run_id: UUID,
     agent_id: UUID,
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     db: FirestoreDB = Depends(get_db),
 ):
     """The full trace for a run: every step in order, tokens, cost, output."""
@@ -311,7 +311,7 @@ async def get_run(
 async def stream_run(
     run_id: UUID,
     agent_id: UUID,
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Replay a run's stored steps as SSE, then wait for it to finish.
@@ -393,7 +393,7 @@ async def stream_run(
 async def cancel_run(
     run_id: UUID,
     agent_id: UUID,
-    workspace: Workspace = Depends(get_workspace_for_run),
+    workspace: Workspace = Depends(workspace_access(allow_demo_run=True)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Cancel a run. A pending run is cancelled at once; a running run is
@@ -418,7 +418,7 @@ async def continue_run_endpoint(
     run_id: UUID,
     agent_id: UUID,
     body: ContinueRun | None = None,
-    workspace: Workspace = Depends(get_workspace_for_run),
+    workspace: Workspace = Depends(workspace_access(allow_demo_run=True)),
     current_user: dict = Depends(get_current_user),
     db: FirestoreDB = Depends(get_db),
 ):

@@ -12,7 +12,7 @@ the provider, base URL, model and test state only.
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
-from app.api.workspaces import require_workspace_role
+from app.api.workspaces import workspace_access
 from app.core.database import get_db
 from app.core.db import FirestoreDB
 from app.models.mcp import LLMProvider
@@ -37,7 +37,7 @@ class WorkspaceProviderOverrideResponse(BaseModel):
 
 @router.get("", response_model=list[WorkspaceProviderOverrideResponse])
 async def list_workspace_providers(
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
 ):
     """List this workspace's provider overrides (keys never returned)."""
@@ -47,7 +47,7 @@ async def list_workspace_providers(
 @router.get("/{provider}", response_model=WorkspaceProviderOverrideResponse)
 async def get_workspace_provider(
     provider: LLMProvider,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Get one workspace provider override."""
@@ -61,7 +61,7 @@ async def get_workspace_provider(
 async def upsert_workspace_provider(
     provider: LLMProvider,
     config_in: ProviderConfigCreate,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.ADMIN)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Set or replace a workspace provider override (key stored encrypted)."""
@@ -82,7 +82,7 @@ async def upsert_workspace_provider(
 async def fetch_workspace_provider_models(
     provider: LLMProvider,
     body: FetchModelsRequest | None = None,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.ADMIN)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Fetch the live model list for a workspace override (or a
@@ -103,7 +103,7 @@ async def fetch_workspace_provider_models(
 @router.delete("/{provider}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_workspace_provider(
     provider: LLMProvider,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.ADMIN)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Delete a workspace provider override (instance default applies again)."""
@@ -117,7 +117,7 @@ async def delete_workspace_provider(
 @router.post("/{provider}/test")
 async def test_workspace_provider(
     provider: LLMProvider,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.ADMIN)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Test a workspace override's key against the provider."""
