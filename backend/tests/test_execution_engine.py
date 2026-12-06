@@ -168,20 +168,33 @@ class TestAgentExecution:
         created = await agent_service.get_execution_by_id(db_session, "missing")
         assert created is None
 
-        # Orphan execution via low-level stamping:
+        # Orphan run via low-level stamping: a run row whose agent is gone.
         from app.core.db import stamp
         from app.models.agent import ExecutionStatus as ES
+        from app.services import run_store
 
         orphan = stamp({
             "agent_id": "no-such-agent",
+            "agent_version": 1,
             "session_id": "s",
             "status": ES.RUNNING.value,
-            "input_data": {"input": "hi"},
+            "input": "hi",
+            "execution_id": "orphan-run",
+            "workspace_id": "",
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "cost_usd": 0.0,
+            "step_count": 0,
+            "child_run_ids": [],
+            "child_tokens": 0,
+            "child_cost_usd": 0.0,
         })
-        db_session.add(agent_service.EXECUTIONS, orphan)
+        orphan["execution_id"] = orphan["id"]
+        db_session.add(run_store.RUNS, orphan)
 
         await run_agent_execution(db_session, orphan["id"])
-        done = await agent_service.get_execution_by_id(db_session, orphan["id"])
+        done = await run_store.get_run(db_session, orphan["id"])
         assert done["status"] == ExecutionStatus.FAILED.value
 
     async def test_agent_execution_skips_non_running(
