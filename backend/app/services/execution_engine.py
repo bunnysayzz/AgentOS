@@ -1011,7 +1011,7 @@ async def _execute_workflow_node(
             raise ValueError(f"Tool '{nname}' not found in workspace")
         return await _run_workflow_tool(
             db, workflow, execution, node, tool, node_input, graph_nodes,
-            parent_node_id=parent_node_id,
+            parent_node_id=parent_node_id, context=context,
         )
 
     if ntype in ("approval_gate", "approval", "human_input"):
@@ -2233,6 +2233,9 @@ async def _start_workflow_agent_run(
         # execution id, so the trace, telemetry and budget all join
         # this node's spend to the workflow run instead of losing it.
         execution_id=str(execution["id"]),
+        # T10 G7: the child run links back to this workflow execution,
+        # so the workflow run lists its agent runs and sums their spend.
+        parent_run_id=str(execution["id"]),
         # The traced run carries where the run came from: a schedule
         # firing shows trigger_source schedule, not manual.
         trigger_source=await _trigger_source_for_execution(execution),
@@ -2347,7 +2350,22 @@ async def _run_workflow_tool(
     node_input: dict,
     graph_nodes: dict,
     parent_node_id: str | None = None,
+    context: dict | None = None,
 ) -> dict:
+    """Run one workflow tool node, with the approval gate (T10 G6).
+
+    Same order as the agent loop: validate the args, then check
+    approval, then execute. A tool that needs approval parks the
+    execution at ``awaiting_approval`` exactly the way approval-gate
+    nodes do, with the pending call on the snapshot so the approve
+    endpoint resumes this node with the same arguments. A decision
+    already on the snapshot (from the approve endpoint) runs the call
+    or fails the node on a rejection; read-only tools never park,
+    because the check is the same ``requires_approval`` the agent
+    loop uses. A park inside a loop or sub-workflow body cannot
+    resume, and the walker turns it into a plain error there, same
+    as an approval gate in a body.
+    """
     gnode = await execution_graph_service.create_node(
         db, execution["id"], NodeType.TOOL_CALL, node_name=tool.get("name"),
         node_id=node.get("id"),
@@ -2358,6 +2376,68 @@ async def _run_workflow_tool(
     started = time.monotonic()
 
     try:
+        snapshot = execution.get("snapshot") or {}
+        pending_tool = snapshot.get("pending_tool") or {}
+        decision = snapshot.get("pending_tool_decision")
+        tool_name = tool.get("slug") or tool.get("name") or "tool"
+        if pending_tool.get("node_id") == node.get("id") and decision:
+            # Resume after a park: the approver already decided.
+            if decision.get("decision") == "reject":
+                note = decision.get("note") or "no reason given"
+                snap = dict(snapshot)
+                snap["rejected_tool_approval"] = {
+                    "node_id": node.get("id"),
+                    "tool": tool_name,
+                    "args": pending_tool.get("args") or {},
+                    "reason": pending_tool.get("reason") or "",
+                    "note": note,
+                }
+                execution["snapshot"] = snap
+                db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
+                raise ValueError(f"Tool call rejected by approver: {note}")
+            # Approved: run the exact arguments that were parked, not
+            # a fresh render, so the approver sees what actually runs.
+            node_input = pending_tool.get("args") or node_input
+        else:
+            problems = agent_runtime.validate_tool_args(tool, node_input)
+            if problems:
+                raise ValueError("Invalid tool arguments: " + "; ".join(problems))
+            needs, reason = guardrails.requires_approval(
+                tool, _workflow_tool_agent_context(node)
+            )
+            if needs:
+                pending = {
+                    "tool": tool_name,
+                    "tool_call_id": f"workflow:{execution['id']}:{node.get('id')}",
+                    "args": node_input,
+                    "reason": reason,
+                }
+                await execution_graph_service.update_node_status(
+                    db, gnode, NodeStatus.AWAITING_INPUT,
+                    output_data={"pending_approval": pending},
+                    duration_ms=int((time.monotonic() - started) * 1000),
+                )
+                await workflow_service.request_approval(db, execution)
+                execution["snapshot"] = {
+                    "context": context or {},
+                    "completed_nodes": sorted(snapshot.get("completed_nodes") or []),
+                    "pending_node": node.get("id"),
+                    "approval_node_id": gnode["id"],
+                    "pending_tool": {
+                        "node_id": node.get("id"),
+                        "tool_id": str(tool.get("id") or ""),
+                        "tool": tool_name,
+                        "args": node_input,
+                        "reason": reason,
+                    },
+                    "call_depth": snapshot.get("call_depth", 0),
+                }
+                db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
+                return {
+                    "_parked": True,
+                    "pending_approval": pending,
+                }
+
         # No retry here: the node retry policy owns retries, run_tool
         # with its default would retry again and double-count attempts.
         output, _attempts = await run_tool(
@@ -2384,6 +2464,29 @@ async def _run_workflow_tool(
             duration_ms=int((time.monotonic() - started) * 1000),
         )
         raise
+
+
+def _workflow_tool_agent_context(node: dict) -> dict:
+    """The agent-shaped context ``requires_approval`` reads, for a tool node.
+
+    A workflow tool node has no agent row, so the node config carries
+    the levers: ``tools_requiring_approval`` lists tools that pause
+    on this node (same list agent nodes carry), and ``guardrails``
+    holds approval mode plus required/exempt lists. Without them the
+    defaults apply: destructive tools park, read-only tools do not.
+    """
+    config = node.get("config") or {}
+    guardrails_cfg = config.get("guardrails") or {}
+    if not isinstance(guardrails_cfg, dict):
+        guardrails_cfg = {}
+    return {
+        "config": {
+            "guardrails": guardrails_cfg,
+            "tools_requiring_approval": [
+                str(t) for t in (config.get("tools_requiring_approval") or [])
+            ],
+        },
+    }
 
 
 async def _walk_dag(
@@ -2566,21 +2669,67 @@ async def _walk_dag(
     return context, False
 
 
-async def _workflow_graph_totals(db: FirestoreDB, execution: dict) -> dict:
-    """Graph sums for one workflow execution, never raising.
+async def _workflow_finish_totals(db: FirestoreDB, execution: dict) -> dict:
+    """Totals written once onto a finishing workflow execution row.
 
-    The telemetry event and the execution row read these, so a missing
-    graph still leaves the run with zeros instead of failing it.
+    T10 G7: agent-node spend is the sum of the child runs' ledger
+    usage (``list_runs`` by ``parent_run_id``, ``ledger_usage`` per
+    child), the T8 source of truth, never the run-row fields. The
+    graph nodes for those agent runs carry the same spend, so they
+    are left out of the graph sum to avoid counting it twice; the
+    graph still covers the spend no child run owns (team and
+    orchestrator nodes, which link differently). A missing graph or
+    an empty child list still leaves zeros instead of failing the
+    finish, and the duration always comes from the graph.
     """
+    child_tokens = 0
+    child_cost = 0.0
     try:
-        _nodes, stats = await execution_graph_service.get_execution_graph(db, execution["id"])
+        page = 1
+        while True:
+            children, _total = await run_store.list_runs(
+                db, parent_run_id=str(execution["id"]), page=page, page_size=100,
+            )
+            if not children:
+                break
+            for child in children:
+                usage = run_store.ledger_usage(db, str(child["id"]))
+                child_tokens += usage["total_tokens"]
+                child_cost += usage["cost_usd"]
+            if len(children) < 100:
+                break
+            page += 1
+    except Exception:
+        child_tokens, child_cost = 0, 0.0
+    try:
+        nodes, stats = await execution_graph_service.get_execution_graph(
+            db, execution["id"]
+        )
+        other_tokens = 0
+        other_cost = 0.0
+        for gnode in nodes:
+            # An agent node's graph row is the child run's spend in a
+            # second place (same run_id); team nodes share the type
+            # but carry team_run_id instead, so they stay in the sum.
+            if gnode.get("node_type") == NodeType.AGENT_CALL.value and (
+                gnode.get("output_data") or {}
+            ).get("run_id"):
+                continue
+            other_tokens += (gnode.get("prompt_tokens") or 0) + (
+                gnode.get("completion_tokens") or 0
+            )
+            other_cost += gnode.get("cost_usd") or 0.0
         return {
-            "total_cost_usd": round(stats.get("total_cost_usd") or 0.0, 6),
-            "total_tokens": stats.get("total_tokens") or 0,
+            "total_cost_usd": round(child_cost + other_cost, 6),
+            "total_tokens": child_tokens + other_tokens,
             "total_duration_ms": stats.get("total_duration_ms") or 0,
         }
     except Exception:
-        return {"total_cost_usd": 0.0, "total_tokens": 0, "total_duration_ms": 0}
+        return {
+            "total_cost_usd": round(child_cost, 6),
+            "total_tokens": child_tokens,
+            "total_duration_ms": 0,
+        }
 
 
 async def run_workflow_execution(
@@ -2666,9 +2815,11 @@ async def run_workflow_execution(
     # the parked gate (its upstream nodes already ran; context is preserved).
     # A tool-level approval parks an agent node instead: the node itself
     # stays in the walk so it can continue the parked agent run, and only
-    # the nodes before it are dropped.
+    # the nodes before it are dropped. A parked tool node stays for the
+    # same reason: it resumes with the approver's decision on the snapshot.
     pending_node = snapshot.get("pending_node")
     pending_agent_run_id = snapshot.get("pending_agent_run_id")
+    pending_tool = snapshot.get("pending_tool")
     if pending_node:
         seen_gate = False
         remaining = []
@@ -2676,7 +2827,7 @@ async def run_workflow_execution(
             if not seen_gate:
                 if node.get("id") == pending_node:
                     seen_gate = True
-                    if pending_agent_run_id:
+                    if pending_agent_run_id or pending_tool:
                         remaining.append(node)
                 continue  # drop nodes already executed before the gate
             remaining.append(node)
@@ -2714,17 +2865,17 @@ async def run_workflow_execution(
         await workflow_service.complete_execution(
             db, fresh or execution, output_data={"results": {k: v for k, v in context.items()}}
         )
-        # The graph already summed per-node cost, tokens and duration;
-        # carry those totals onto the execution row and into the
-        # telemetry event, so Graphs, Telemetry and the trace endpoint
-        # all report the same numbers for this run (telemetry G15).
+        # Child-run ledger sums plus the remaining graph spend, written
+        # once at finish; carry those totals onto the execution row and
+        # into the telemetry event, so Graphs, Telemetry and the trace
+        # endpoint all report the same numbers for this run (telemetry G15).
         # Totals go on the reloaded row complete_execution wrote, not
         # the stale copy, or the completed status would be overwritten.
         target = fresh or execution
-        graph_totals = await _workflow_graph_totals(db, target)
-        target["total_cost_usd"] = graph_totals["total_cost_usd"]
-        target["total_tokens"] = graph_totals["total_tokens"]
-        target["total_duration_ms"] = graph_totals["total_duration_ms"]
+        finish_totals = await _workflow_finish_totals(db, target)
+        target["total_cost_usd"] = finish_totals["total_cost_usd"]
+        target["total_tokens"] = finish_totals["total_tokens"]
+        target["total_duration_ms"] = finish_totals["total_duration_ms"]
         db.set(workflow_service.WORKFLOW_EXECUTIONS, target["id"], target)
         await _record_telemetry(
             db,
@@ -2737,8 +2888,8 @@ async def run_workflow_execution(
                 "workflow_name": workflow.get("name"),
                 "node_count": node_count,
             },
-            duration_ms=graph_totals["total_duration_ms"],
-            cost_usd=graph_totals["total_cost_usd"],
+            duration_ms=finish_totals["total_duration_ms"],
+            cost_usd=finish_totals["total_cost_usd"],
         )
     except Exception as exc:
         # A pause or cancel that lands between the last node and the
@@ -2753,9 +2904,9 @@ async def run_workflow_execution(
             return
         target = fresh or execution
         await workflow_service.fail_execution(db, target, str(exc))
-        graph_totals = await _workflow_graph_totals(db, target)
-        target["total_cost_usd"] = graph_totals["total_cost_usd"]
-        target["total_tokens"] = graph_totals["total_tokens"]
+        finish_totals = await _workflow_finish_totals(db, target)
+        target["total_cost_usd"] = finish_totals["total_cost_usd"]
+        target["total_tokens"] = finish_totals["total_tokens"]
         db.set(workflow_service.WORKFLOW_EXECUTIONS, target["id"], target)
         await _record_telemetry(
             db,
@@ -2767,7 +2918,7 @@ async def run_workflow_execution(
                 "workflow_id": str(workflow["id"]) if workflow else None,
                 "workflow_name": workflow.get("name") if workflow else None,
             },
-            duration_ms=graph_totals["total_duration_ms"],
-            cost_usd=graph_totals["total_cost_usd"],
+            duration_ms=finish_totals["total_duration_ms"],
+            cost_usd=finish_totals["total_cost_usd"],
             error_message=str(exc)[:500],
         )
