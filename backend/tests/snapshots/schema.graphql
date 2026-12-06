@@ -1,3 +1,22 @@
+"""Date with time (isoformat)"""
+scalar DateTime
+
 type Query {
   ping: String!
+  viewer: User!
+}
+
+type User {
+  id: String!
+  email: String!
+  username: String!
+  fullName: String
+  isActive: Boolean!
+  isSuperuser: Boolean!
+  isVerified: Boolean!
+  totpEnabled: Boolean!
+  avatarUrl: String
+  lastLoginAt: DateTime
+  createdAt: DateTime!
+  updatedAt: DateTime
 }
