@@ -11,7 +11,12 @@ vi.mock('@/services/demo', () => ({
   exportSettings: vi.fn(),
 }))
 
+vi.mock('@/services/graphql', () => ({
+  fetchStorageSettingsGraphQL: vi.fn(),
+}))
+
 import { fetchDeploymentSettings } from '@/services/demo'
+import { fetchStorageSettingsGraphQL } from '@/services/graphql'
 
 const SETTINGS: Record<string, { value: string | number | boolean; source: string; locked: boolean }> = {
   guest_enabled: { value: true, source: 'default', locked: false },
@@ -62,6 +67,19 @@ describe('AdminSettings flagship page', () => {
       accessToken: 'a', refreshToken: 'r', isAuthenticated: true,
       user: { id: 'u1', email: 'admin@example.com', username: 'admin', fullName: 'Admin', isSuperuser: true },
     })
+    ;(fetchStorageSettingsGraphQL as any).mockResolvedValue({
+      provider: 'firestore',
+      endpoint_url: '',
+      bucket: '',
+      region: '',
+      access_key_id: '',
+      addressing_style: 'path',
+      key_prefix: '',
+      secret_configured: false,
+      secret_source: 'none',
+      sources: {},
+      locked: {},
+    })
     ;(fetchDeploymentSettings as any).mockResolvedValue({
       mode: 'shared', mode_source: 'default', mode_change_note: '',
       auth_mode: 'first-admin', storage_backend: 'firestore',
@@ -74,8 +92,11 @@ describe('AdminSettings flagship page', () => {
     renderSettings()
     await waitFor(() => expect(screen.getByText('Minimum password length')).toBeVisible())
     expect(screen.getByText('Showing 26 of 26 settings.')).toBeVisible()
-    // 26 settings plus the SSO & 2FA section badge below them.
-    expect(screen.getAllByText('Live')).toHaveLength(27)
+    // 26 settings plus the SSO & 2FA section badge below them, plus the
+    // object-storage section badge: the storage settings now load in
+    // this test (mocked GraphQL fetcher), where the old REST fetch
+    // failed silently and the section never rendered its badge.
+    expect(screen.getAllByText('Live')).toHaveLength(28)
     expect(screen.getByRole('heading', { name: 'General' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Auth & access' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Single sign-on' })).toBeVisible()

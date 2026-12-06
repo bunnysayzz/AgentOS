@@ -1,9 +1,57 @@
 import { GraphQLClient, gql } from 'graphql-request'
+import type { EvalResult, TestCase } from '@/components/evaluations/types'
 import type {
+  AbTestResultsQuery,
+  AbTestResultsQueryVariables,
+  AbTestsQuery,
+  AbTestsQueryVariables,
+  AgentsQuery,
+  AgentsQueryVariables,
+  ApiKeysQuery,
+  AuditLogsQuery,
+  AuditLogsQueryVariables,
+  BudgetQuery,
+  BudgetQueryVariables,
+  CostBreakdownQuery,
+  CostBreakdownQueryVariables,
+  CostSummaryQuery,
+  CostSummaryQueryVariables,
   DashboardStatsQuery,
   DashboardStatsQueryVariables,
+  EvalRunsQuery,
+  EvalRunsQueryVariables,
+  EvalSuitesQuery,
+  EvalSuitesQueryVariables,
+  GalleryAgentsQuery,
+  McpToolsQuery,
+  McpToolsQueryVariables,
+  MemorySearchQuery,
+  MemorySearchQueryVariables,
+  MemorySessionQuery,
+  MemorySessionQueryVariables,
+  MemorySessionsQuery,
+  MemorySessionsQueryVariables,
+  MyInvitesQuery,
+  OrchestratorsQuery,
+  OrchestratorsQueryVariables,
+  PromptsQuery,
+  PromptsQueryVariables,
+  PublicToolsQuery,
+  StorageSettingsQuery,
+  TeamsQuery,
+  TeamsQueryVariables,
+  TelemetryEventsQuery,
+  TelemetryEventsQueryVariables,
+  TelemetryStatsQuery,
+  TelemetryStatsQueryVariables,
+  ToolsQuery,
+  ToolsQueryVariables,
+  ViewerQuery,
+  WorkflowsQuery,
+  WorkflowsQueryVariables,
   WorkspaceStatsQuery,
   WorkspaceStatsQueryVariables,
+  WorkspacesQuery,
 } from '@/graphql/generated'
 import { useAuthStore } from '@/stores/authStore'
 import { logoutToLogin, refreshSessionToken } from '@/services/api'
@@ -13,8 +61,8 @@ import { getApiBaseUrl } from '@/utils/runtimeEnv'
 /**
  * GraphQL client (PR 4). TanStack Query keeps owning caching and
  * invalidation; this module is only the transport plus the typed
- * fetchers for the migrated Dashboard page. The axios client stays
- * for everything not yet migrated.
+ * fetchers for the migrated Dashboard page (PR 4) and the list pages
+ * (PR 9). The axios client stays for everything not yet migrated.
  *
  * Auth mirrors the axios interceptor in services/api.ts: the same
  * Bearer token from the auth store goes out on every request (none
@@ -216,4 +264,1517 @@ export async function fetchWorkspaceStats(
     variables,
   )
   return data.workspaceStats
+}
+
+// ── PR 9: list-page fetchers ──────────────────────────────────────────
+// One fetcher per list page. Each returns the page's existing REST shape
+// (snake_case), mapped from the GraphQL connection nodes, so the page
+// change is only the queryFn. Enum values come back UPPER from GraphQL
+// and are lowercased here to match what REST returned. Lists cap at
+// first: 100, the Relay max; REST returned everything, and lists over
+// 100 rows need cursor pagination in a later PR.
+
+export interface ListAgent {
+  id: string
+  name: string
+  description?: string
+  system_prompt?: string
+  prompt_id?: string | null
+  prompt_version?: number | null
+  status: string
+  model_name: string
+  model_provider?: string
+  tool_ids?: string[]
+  config?: Record<string, unknown>
+  created_at: string
+  published?: boolean
+}
+
+export const AGENTS_QUERY = gql`
+  query Agents($workspaceId: ID!) {
+    agents(workspaceId: $workspaceId, first: 100) {
+      edges {
+        node {
+          id
+          name
+          description
+          systemPrompt
+          promptId
+          promptVersion
+          modelProvider
+          modelName
+          status
+          toolIds
+          config
+          createdAt
+          published
+        }
+      }
+    }
+  }
+`
+
+/** Workspace agents, newest first. REST twin: GET /workspaces/{id}/agents/. */
+export async function fetchAgents(
+  variables: AgentsQueryVariables,
+): Promise<ListAgent[]> {
+  const data = await requestGraphQL<AgentsQuery>(AGENTS_QUERY, variables)
+  return (data.agents?.edges ?? []).map((e) => {
+    const n = e.node
+    return {
+      id: n.id,
+      name: n.name,
+      description: n.description ?? undefined,
+      system_prompt: n.systemPrompt ?? undefined,
+      prompt_id: n.promptId ?? null,
+      prompt_version: n.promptVersion ?? null,
+      status: n.status.toLowerCase(),
+      model_name: n.modelName,
+      model_provider: n.modelProvider,
+      tool_ids: n.toolIds ?? undefined,
+      config: (n.config as Record<string, unknown> | undefined) ?? undefined,
+      created_at: n.createdAt,
+      published: n.published,
+    }
+  })
+}
+
+export interface ListOrchestratorMember {
+  agent_id: string
+  agent_name?: string
+  role: string
+  description?: string
+  tool_name?: string
+  order?: number
+}
+
+export interface ListOrchestrator {
+  id: string
+  name: string
+  description?: string
+  supervisor_agent_id?: string | null
+  supervisor_agent_name?: string | null
+  members: ListOrchestratorMember[]
+  strategy: string
+  max_handoffs: number
+  max_retries_per_member: number
+  created_at: string
+}
+
+export const ORCHESTRATORS_QUERY = gql`
+  query Orchestrators($workspaceId: ID!) {
+    orchestrators(workspaceId: $workspaceId, first: 100) {
+      edges {
+        node {
+          id
+          name
+          description
+          supervisorAgentId
+          supervisorAgentName
+          members {
+            agentId
+            agentName
+            role
+            description
+            toolName
+            order
+          }
+          strategy
+          maxHandoffs
+          maxRetriesPerMember
+          createdAt
+        }
+      }
+    }
+  }
+`
+
+/** Workspace orchestrators. REST twin: GET /workspaces/{id}/orchestrators. */
+export async function fetchOrchestrators(
+  variables: OrchestratorsQueryVariables,
+): Promise<ListOrchestrator[]> {
+  const data = await requestGraphQL<OrchestratorsQuery>(
+    ORCHESTRATORS_QUERY,
+    variables,
+  )
+  return (data.orchestrators?.edges ?? []).map((e) => {
+    const n = e.node
+    return {
+      id: n.id,
+      name: n.name,
+      description: n.description ?? undefined,
+      supervisor_agent_id: n.supervisorAgentId ?? null,
+      supervisor_agent_name: n.supervisorAgentName ?? undefined,
+      members: n.members.map((m) => ({
+        agent_id: m.agentId,
+        agent_name: m.agentName ?? undefined,
+        role: m.role,
+        description: m.description ?? undefined,
+        tool_name: m.toolName ?? undefined,
+        order: m.order,
+      })),
+      strategy: n.strategy,
+      max_handoffs: n.maxHandoffs,
+      max_retries_per_member: n.maxRetriesPerMember,
+      created_at: n.createdAt,
+    }
+  })
+}
+
+export interface ListTeamMember {
+  agent_id: string
+  agent_name?: string
+  role: string
+  description?: string
+  tool_name?: string
+}
+
+export interface ListTeam {
+  id: string
+  name: string
+  description?: string
+  supervisor_agent_id: string
+  members: ListTeamMember[]
+  routing_mode: string
+  max_handoffs: number
+  max_retries_per_member: number
+  created_at: string
+}
+
+export const TEAMS_QUERY = gql`
+  query Teams($workspaceId: ID!) {
+    teams(workspaceId: $workspaceId, first: 100) {
+      edges {
+        node {
+          id
+          name
+          description
+          supervisorAgentId
+          members {
+            agentId
+            agentName
+            role
+            description
+            toolName
+          }
+          routingMode
+          maxHandoffs
+          maxRetriesPerMember
+          createdAt
+        }
+      }
+    }
+  }
+`
+
+/** Workspace teams. REST twin: GET /workspaces/{id}/teams. */
+export async function fetchTeams(
+  variables: TeamsQueryVariables,
+): Promise<ListTeam[]> {
+  const data = await requestGraphQL<TeamsQuery>(TEAMS_QUERY, variables)
+  return (data.teams?.edges ?? []).map((e) => {
+    const n = e.node
+    return {
+      id: n.id,
+      name: n.name,
+      description: n.description ?? undefined,
+      supervisor_agent_id: n.supervisorAgentId,
+      members: n.members.map((m) => ({
+        agent_id: m.agentId,
+        agent_name: m.agentName ?? undefined,
+        role: m.role,
+        description: m.description ?? undefined,
+        tool_name: m.toolName ?? undefined,
+      })),
+      routing_mode: n.routingMode,
+      max_handoffs: n.maxHandoffs,
+      max_retries_per_member: n.maxRetriesPerMember,
+      created_at: n.createdAt,
+    }
+  })
+}
+
+export interface ListTool {
+  id: string
+  name: string
+  slug: string
+  description?: string
+  tool_type: string
+  source?: string | null
+  schema_definition?: Record<string, unknown> | null
+  parameters?: Record<string, unknown> | null
+  auth_type?: string
+  auth_config?: Record<string, unknown> | null
+  is_active?: boolean
+  created_at: string
+}
+
+export const TOOLS_QUERY = gql`
+  query Tools($workspaceId: ID!, $includeInactive: Boolean) {
+    tools(workspaceId: $workspaceId, first: 100, includeInactive: $includeInactive) {
+      edges {
+        node {
+          id
+          name
+          slug
+          description
+          toolType
+          source
+          schemaDefinition
+          parameters
+          authType
+          authConfig
+          isActive
+          createdAt
+        }
+      }
+    }
+  }
+`
+
+function mapTool(
+  n: ToolsQuery['tools']['edges'][number]['node'],
+): ListTool {
+  return {
+    id: n.id,
+    name: n.name,
+    slug: n.slug ?? '',
+    description: n.description ?? undefined,
+    tool_type: n.toolType,
+    source: n.source ?? null,
+    schema_definition: (n.schemaDefinition as Record<string, unknown> | null) ?? null,
+    parameters: (n.parameters as Record<string, unknown> | null) ?? null,
+    auth_type: n.authType,
+    auth_config: (n.authConfig as Record<string, unknown> | null) ?? null,
+    is_active: n.isActive,
+    created_at: n.createdAt,
+  }
+}
+
+/** Workspace tools. REST twin: GET /workspaces/{id}/tools. */
+export async function fetchTools(
+  variables: ToolsQueryVariables,
+): Promise<ListTool[]> {
+  const data = await requestGraphQL<ToolsQuery>(TOOLS_QUERY, variables)
+  return (data.tools?.edges ?? []).map((e) => mapTool(e.node))
+}
+
+export const PUBLIC_TOOLS_QUERY = gql`
+  query PublicTools {
+    publicTools(first: 100) {
+      edges {
+        node {
+          id
+          name
+          slug
+          description
+          toolType
+          source
+          schemaDefinition
+          parameters
+          authType
+          authConfig
+          isActive
+          createdAt
+        }
+      }
+    }
+  }
+`
+
+/** Public tools. REST twin: GET /tools/public. */
+export async function fetchPublicTools(): Promise<ListTool[]> {
+  const data = await requestGraphQL<PublicToolsQuery>(PUBLIC_TOOLS_QUERY)
+  return (data.publicTools?.edges ?? []).map((e) => mapTool(e.node))
+}
+
+export interface ListMcpTool {
+  id: string
+  name: string
+  slug: string
+  description?: string
+  tool_type: string
+  server_id: string
+  server_name: string
+  schema_definition?: Record<string, unknown> | null
+}
+
+export const MCP_TOOLS_QUERY = gql`
+  query McpTools($workspaceId: ID!) {
+    mcpTools(workspaceId: $workspaceId, first: 100) {
+      edges {
+        node {
+          id
+          name
+          slug
+          description
+          toolType
+          serverId
+          serverName
+          schemaDefinition
+        }
+      }
+    }
+  }
+`
+
+/** MCP tools in a workspace. REST twin: GET /workspaces/{id}/mcp-tools. */
+export async function fetchMcpTools(
+  variables: McpToolsQueryVariables,
+): Promise<ListMcpTool[]> {
+  const data = await requestGraphQL<McpToolsQuery>(MCP_TOOLS_QUERY, variables)
+  return (data.mcpTools?.edges ?? []).map((e) => {
+    const n = e.node
+    return {
+      id: n.id,
+      name: n.name,
+      slug: n.slug,
+      description: n.description ?? undefined,
+      tool_type: n.toolType,
+      server_id: n.serverId,
+      server_name: n.serverName,
+      schema_definition: (n.schemaDefinition as Record<string, unknown> | null) ?? null,
+    }
+  })
+}
+
+export interface ListPrompt {
+  id: string
+  name: string
+  slug: string
+  description?: string
+  current_version: number
+  created_at: string
+}
+
+export const PROMPTS_QUERY = gql`
+  query Prompts($workspaceId: ID!) {
+    prompts(workspaceId: $workspaceId, first: 100) {
+      edges {
+        node {
+          id
+          name
+          slug
+          description
+          currentVersion
+          createdAt
+        }
+      }
+    }
+  }
+`
+
+/** Workspace prompts. REST twin: GET /workspaces/{id}/prompts. */
+export async function fetchPrompts(
+  variables: PromptsQueryVariables,
+): Promise<ListPrompt[]> {
+  const data = await requestGraphQL<PromptsQuery>(PROMPTS_QUERY, variables)
+  return (data.prompts?.edges ?? []).map((e) => {
+    const n = e.node
+    return {
+      id: n.id,
+      name: n.name,
+      slug: n.slug ?? '',
+      description: n.description ?? undefined,
+      current_version: n.currentVersion,
+      created_at: n.createdAt,
+    }
+  })
+}
+
+export interface ListMemoryEntry {
+  id: string
+  session_id: string
+  role: string
+  content: string
+  memory_type: string
+  importance_score?: number
+  created_at: string
+}
+
+function mapMemoryEntry(
+  n: MemorySessionQuery['memorySession']['entries']['edges'][number]['node'],
+  fallbackSessionId: string,
+): ListMemoryEntry {
+  return {
+    id: n.id,
+    session_id: n.sessionId ?? fallbackSessionId,
+    role: n.role,
+    content: n.content,
+    memory_type: n.memoryType,
+    importance_score: n.importanceScore ?? undefined,
+    created_at: n.createdAt,
+  }
+}
+
+export interface ListMemorySession {
+  session_id: string
+  entry_count: number
+  first_created_at: string | null
+  last_created_at: string | null
+  agent_ids: string[]
+  preview: string | null
+}
+
+export const MEMORY_SESSIONS_QUERY = gql`
+  query MemorySessions($workspaceId: ID!) {
+    memorySessions(workspaceId: $workspaceId, first: 100) {
+      edges {
+        node {
+          sessionId
+          entryCount
+          firstCreatedAt
+          lastCreatedAt
+          agentIds
+          preview
+        }
+      }
+    }
+  }
+`
+
+/** Memory sessions. REST twin: GET /workspaces/{id}/memory/sessions. */
+export async function fetchMemorySessions(
+  variables: MemorySessionsQueryVariables,
+): Promise<ListMemorySession[]> {
+  const data = await requestGraphQL<MemorySessionsQuery>(
+    MEMORY_SESSIONS_QUERY,
+    variables,
+  )
+  return (data.memorySessions?.edges ?? []).map((e) => {
+    const n = e.node
+    return {
+      session_id: n.sessionId,
+      entry_count: n.entryCount,
+      first_created_at: n.firstCreatedAt,
+      last_created_at: n.lastCreatedAt,
+      agent_ids: n.agentIds ?? [],
+      preview: n.preview,
+    }
+  })
+}
+
+export const MEMORY_SESSION_QUERY = gql`
+  query MemorySession($workspaceId: ID!, $sessionId: String!) {
+    memorySession(workspaceId: $workspaceId, sessionId: $sessionId) {
+      entries(first: 100) {
+        edges {
+          node {
+            id
+            sessionId
+            role
+            content
+            memoryType
+            importanceScore
+            createdAt
+          }
+        }
+      }
+    }
+  }
+`
+
+/** Entries of one memory session. REST twin: GET /workspaces/{id}/memory/sessions/{sessionId}. */
+export async function fetchMemorySessionEntries(
+  variables: MemorySessionQueryVariables,
+): Promise<ListMemoryEntry[]> {
+  const data = await requestGraphQL<MemorySessionQuery>(
+    MEMORY_SESSION_QUERY,
+    variables,
+  )
+  return (data.memorySession?.entries?.edges ?? []).map((e) =>
+    mapMemoryEntry(e.node, variables.sessionId),
+  )
+}
+
+export const MEMORY_SEARCH_QUERY = gql`
+  query MemorySearch($workspaceId: ID!, $query: String!) {
+    searchMemory(workspaceId: $workspaceId, query: $query, first: 50) {
+      edges {
+        node {
+          id
+          sessionId
+          role
+          content
+          memoryType
+          importanceScore
+          createdAt
+        }
+      }
+    }
+  }
+`
+
+/** Memory search. REST twin: GET /workspaces/{id}/memory/search. */
+export async function fetchMemorySearch(
+  variables: MemorySearchQueryVariables,
+): Promise<ListMemoryEntry[]> {
+  const data = await requestGraphQL<MemorySearchQuery>(
+    MEMORY_SEARCH_QUERY,
+    variables,
+  )
+  return (data.searchMemory?.edges ?? []).map((e) =>
+    mapMemoryEntry(e.node, ''),
+  )
+}
+
+export interface ListTelemetryEvent {
+  id: string
+  event_name: string
+  event_type: string
+  severity: string
+  duration_ms?: number
+  cost_usd?: number
+  created_at: string
+}
+
+export const TELEMETRY_EVENTS_QUERY = gql`
+  query TelemetryEvents($workspaceId: ID!, $severity: EventSeverity) {
+    telemetryEvents(workspaceId: $workspaceId, severity: $severity, first: 50) {
+      edges {
+        node {
+          id
+          eventName
+          eventType
+          severity
+          durationMs
+          costUsd
+          createdAt
+        }
+      }
+    }
+  }
+`
+
+/**
+ * Telemetry events, newest first. REST twin: GET /workspaces/{id}/events.
+ * The page passes the severity filter as a lowercase string; the
+ * GraphQL enum is UPPER, so it is converted here.
+ */
+export async function fetchTelemetryEvents(variables: {
+  workspaceId: string
+  severity?: string | null
+}): Promise<ListTelemetryEvent[]> {
+  const data = await requestGraphQL<TelemetryEventsQuery>(
+    TELEMETRY_EVENTS_QUERY,
+    {
+      workspaceId: variables.workspaceId,
+      severity: variables.severity
+        ? (variables.severity.toUpperCase() as TelemetryEventsQueryVariables['severity'])
+        : null,
+    },
+  )
+  return (data.telemetryEvents?.edges ?? []).map((e) => {
+    const n = e.node
+    return {
+      id: n.id,
+      event_name: n.eventName,
+      event_type: n.eventType,
+      severity: n.severity.toLowerCase(),
+      duration_ms: n.durationMs ?? undefined,
+      cost_usd: n.costUsd ?? undefined,
+      created_at: n.createdAt,
+    }
+  })
+}
+
+export interface TelemetryStatsRow {
+  total_events: number
+  errors: number
+  total_cost_usd: number
+  avg_duration_ms: number
+  agent_runs: number
+  llm_calls: number
+  total_tokens: number
+  events_by_type: Record<string, number>
+}
+
+export const TELEMETRY_STATS_QUERY = gql`
+  query TelemetryStats($workspaceId: ID!) {
+    telemetryStats(workspaceId: $workspaceId, days: 7) {
+      totalEvents
+      errors
+      totalCostUsd
+      avgDurationMs
+      agentRuns
+      llmCalls
+      totalTokens
+      eventsByType
+    }
+  }
+`
+
+/** Telemetry stats (7d). REST twin: GET /workspaces/{id}/events/stats. */
+export async function fetchTelemetryStats(
+  variables: TelemetryStatsQueryVariables,
+): Promise<TelemetryStatsRow> {
+  const data = await requestGraphQL<TelemetryStatsQuery>(
+    TELEMETRY_STATS_QUERY,
+    variables,
+  )
+  const s = data.telemetryStats
+  return {
+    total_events: s.totalEvents,
+    errors: s.errors,
+    total_cost_usd: s.totalCostUsd,
+    avg_duration_ms: s.avgDurationMs,
+    agent_runs: s.agentRuns,
+    llm_calls: s.llmCalls,
+    total_tokens: s.totalTokens,
+    events_by_type: (s.eventsByType as Record<string, number> | null) ?? {},
+  }
+}
+
+export interface ListAuditLog {
+  id: string
+  action: string
+  resource_type: string
+  resource_id?: string
+  created_at: string
+}
+
+export const AUDIT_LOGS_QUERY = gql`
+  query AuditLogs($workspaceId: ID!) {
+    auditLogs(workspaceId: $workspaceId, first: 50) {
+      edges {
+        node {
+          id
+          action
+          resourceType
+          resourceId
+          createdAt
+        }
+      }
+    }
+  }
+`
+
+/** Audit log, newest first. REST twin: GET /workspaces/{id}/audit-logs. */
+export async function fetchAuditLogs(
+  variables: AuditLogsQueryVariables,
+): Promise<ListAuditLog[]> {
+  const data = await requestGraphQL<AuditLogsQuery>(AUDIT_LOGS_QUERY, variables)
+  return (data.auditLogs?.edges ?? []).map((e) => {
+    const n = e.node
+    return {
+      id: n.id,
+      action: n.action.toLowerCase(),
+      resource_type: n.resourceType,
+      resource_id: n.resourceId ?? undefined,
+      created_at: n.createdAt,
+    }
+  })
+}
+
+export interface ListWorkflow {
+  id: string
+  name: string
+  description?: string
+  status: string
+  trigger_type?: string
+  schedule_cron?: string
+  dag_definition?: { nodes?: { id?: string; type?: string; name?: string; config?: unknown }[]; edges?: { source?: string; target?: string }[] }
+  created_at: string
+}
+
+export const WORKFLOWS_QUERY = gql`
+  query Workflows($workspaceId: ID!) {
+    workflows(workspaceId: $workspaceId, first: 100) {
+      edges {
+        node {
+          id
+          name
+          description
+          status
+          triggerType
+          scheduleCron
+          dagDefinition
+          createdAt
+        }
+      }
+    }
+  }
+`
+
+/** Workspace workflows. REST twin: GET /workspaces/{id}/workflows/. */
+export async function fetchWorkflows(
+  variables: WorkflowsQueryVariables,
+): Promise<ListWorkflow[]> {
+  const data = await requestGraphQL<WorkflowsQuery>(WORKFLOWS_QUERY, variables)
+  return (data.workflows?.edges ?? []).map((e) => {
+    const n = e.node
+    return {
+      id: n.id,
+      name: n.name,
+      description: n.description ?? undefined,
+      status: n.status.toLowerCase(),
+      trigger_type: n.triggerType ?? undefined,
+      schedule_cron: n.scheduleCron ?? undefined,
+      dag_definition: (n.dagDefinition as ListWorkflow['dag_definition'] | undefined) ?? undefined,
+      created_at: n.createdAt,
+    }
+  })
+}
+
+export interface ListWorkspace {
+  id: string
+  name: string
+  slug: string
+  description?: string
+  is_personal: boolean
+  role?: string
+  created_at: string
+}
+
+export const WORKSPACES_QUERY = gql`
+  query Workspaces {
+    workspaces(first: 100) {
+      edges {
+        node {
+          id
+          name
+          slug
+          description
+          role
+          createdAt
+        }
+      }
+    }
+  }
+`
+
+/**
+ * Workspaces the user can access. REST twin: GET /workspaces/.
+ * REST never returned is_personal either (the response model has no
+ * such field), so it maps to false, exactly as the page saw before.
+ */
+export async function fetchWorkspaces(): Promise<ListWorkspace[]> {
+  const data = await requestGraphQL<WorkspacesQuery>(WORKSPACES_QUERY)
+  return (data.workspaces?.edges ?? []).map((e) => {
+    const n = e.node
+    return {
+      id: n.id,
+      name: n.name,
+      slug: n.slug,
+      description: n.description ?? undefined,
+      is_personal: false,
+      role: n.role ?? undefined,
+      created_at: n.createdAt,
+    }
+  })
+}
+
+export interface ViewerProfile {
+  id: string
+  email: string
+  username: string
+  full_name: string | null
+  avatar_url: string | null
+  is_active: boolean
+  is_superuser: boolean
+  is_verified: boolean
+  totp_enabled?: boolean
+  last_login_at: string | null
+  created_at: string
+  updated_at: string | null
+}
+
+export const VIEWER_QUERY = gql`
+  query Viewer {
+    viewer {
+      id
+      email
+      username
+      fullName
+      avatarUrl
+      isActive
+      isSuperuser
+      isVerified
+      totpEnabled
+      lastLoginAt
+      createdAt
+      updatedAt
+    }
+  }
+`
+
+/** Signed-in user. REST twin: GET /users/me. */
+export async function fetchViewer(): Promise<ViewerProfile> {
+  const data = await requestGraphQL<ViewerQuery>(VIEWER_QUERY)
+  const u = data.viewer
+  return {
+    id: u.id,
+    email: u.email,
+    username: u.username,
+    full_name: u.fullName,
+    avatar_url: u.avatarUrl,
+    is_active: u.isActive,
+    is_superuser: u.isSuperuser,
+    is_verified: u.isVerified,
+    totp_enabled: u.totpEnabled,
+    last_login_at: u.lastLoginAt,
+    created_at: u.createdAt,
+    updated_at: u.updatedAt,
+  }
+}
+
+export interface ListApiKey {
+  id: string
+  name: string
+  key_prefix: string
+  is_active: boolean
+  scopes: string | null
+  last_used_at: string | null
+  expires_at: string | null
+  created_at: string
+}
+
+export const API_KEYS_QUERY = gql`
+  query ApiKeys {
+    apiKeys(first: 100) {
+      edges {
+        node {
+          id
+          name
+          keyPrefix
+          isActive
+          scopes
+          lastUsedAt
+          expiresAt
+          createdAt
+        }
+      }
+    }
+  }
+`
+
+/**
+ * API keys. REST twin: GET /api-keys/. REST stores scopes as one
+ * comma-joined string; GraphQL returns the list, joined back here.
+ */
+export async function fetchApiKeys(): Promise<ListApiKey[]> {
+  const data = await requestGraphQL<ApiKeysQuery>(API_KEYS_QUERY)
+  return (data.apiKeys?.edges ?? []).map((e) => {
+    const n = e.node
+    return {
+      id: n.id,
+      name: n.name,
+      key_prefix: n.keyPrefix,
+      is_active: n.isActive,
+      scopes: n.scopes.length > 0 ? n.scopes.join(',') : null,
+      last_used_at: n.lastUsedAt,
+      expires_at: n.expiresAt,
+      created_at: n.createdAt,
+    }
+  })
+}
+
+export interface GraphQLStorageSettings {
+  provider: string
+  endpoint_url: string
+  bucket: string
+  region: string
+  access_key_id: string
+  addressing_style: string
+  key_prefix: string
+  secret_configured: boolean
+  secret_source: 'env' | 'file' | 'saved' | 'none'
+  sources: Record<string, string>
+  locked: Record<string, boolean>
+}
+
+export const STORAGE_SETTINGS_QUERY = gql`
+  query StorageSettings {
+    storageSettings {
+      provider
+      endpointUrl
+      bucket
+      region
+      accessKeyId
+      addressingStyle
+      keyPrefix
+      secretConfigured
+      secretSource
+      sources
+      locked
+    }
+  }
+`
+
+/** Object storage settings. REST twin: GET /admin/settings/storage. */
+export async function fetchStorageSettingsGraphQL(): Promise<GraphQLStorageSettings> {
+  const data = await requestGraphQL<StorageSettingsQuery>(STORAGE_SETTINGS_QUERY)
+  const s = data.storageSettings
+  return {
+    provider: s.provider,
+    endpoint_url: s.endpointUrl ?? '',
+    bucket: s.bucket ?? '',
+    region: s.region ?? '',
+    access_key_id: s.accessKeyId ?? '',
+    addressing_style: s.addressingStyle ?? '',
+    key_prefix: s.keyPrefix ?? '',
+    secret_configured: s.secretConfigured,
+    secret_source: s.secretSource as GraphQLStorageSettings['secret_source'],
+    sources: (s.sources as Record<string, string> | null) ?? {},
+    locked: (s.locked as Record<string, boolean> | null) ?? {},
+  }
+}
+
+export interface ListGalleryAgent {
+  id: string
+  name: string
+  description?: string | null
+  system_prompt?: string | null
+  model_provider: string
+  model_name: string
+  temperature?: number
+  max_tokens?: number
+  status: string
+  author_username: string
+  workspace_name: string
+  tool_count?: number
+  published_at?: string | null
+  created_at?: string
+}
+
+export const GALLERY_AGENTS_QUERY = gql`
+  query GalleryAgents {
+    galleryAgents(first: 100) {
+      edges {
+        node {
+          id
+          name
+          description
+          systemPrompt
+          modelProvider
+          modelName
+          temperature
+          maxTokens
+          status
+          authorUsername
+          workspaceName
+          toolCount
+          publishedAt
+          createdAt
+        }
+      }
+    }
+  }
+`
+
+/**
+ * Community gallery. REST twin: GET /gallery/. REST never returned
+ * tags, clone_count or featured either, so they stay unset here, as
+ * the page saw before.
+ */
+export async function fetchGalleryAgents(): Promise<ListGalleryAgent[]> {
+  const data = await requestGraphQL<GalleryAgentsQuery>(GALLERY_AGENTS_QUERY)
+  return (data.galleryAgents?.edges ?? []).map((e) => {
+    const n = e.node
+    return {
+      id: n.id,
+      name: n.name,
+      description: n.description,
+      system_prompt: n.systemPrompt,
+      model_provider: n.modelProvider,
+      model_name: n.modelName,
+      temperature: n.temperature,
+      max_tokens: n.maxTokens,
+      status: n.status,
+      author_username: n.authorUsername,
+      workspace_name: n.workspaceName,
+      tool_count: n.toolCount,
+      published_at: n.publishedAt,
+      created_at: n.createdAt,
+    }
+  })
+}
+
+export interface BudgetCheckRow {
+  budget: {
+    monthly_limit_usd: number | null
+    daily_limit_usd: number | null
+    alert_threshold_pct: number
+    hard_limit: boolean
+    alert_webhook: string | null
+  }
+  monthly: CostDataRow
+  daily: CostDataRow
+  alerts: Array<{ type: string; limit: number; current: number; pct: number }>
+  blocked: boolean
+  per_agent?: Array<{ agent_id: string; limit: number; spent: number; blocked: boolean }>
+  per_user?: Array<{ user_id: string; limit: number; spent: number; blocked: boolean }>
+}
+
+export interface CostDataRow {
+  total_cost_usd: number
+  total_calls: number
+  total_tokens: number
+  by_model: Record<string, { calls: number; tokens: number; cost_usd: number }>
+}
+
+export const BUDGET_QUERY = gql`
+  query Budget($workspaceId: ID!) {
+    budget(workspaceId: $workspaceId) {
+      budget {
+        monthlyLimitUsd
+        dailyLimitUsd
+        alertThresholdPct
+        hardLimit
+        alertWebhook
+      }
+      monthly {
+        totalCostUsd
+        totalCalls
+        totalTokens
+        byModel
+      }
+      daily {
+        totalCostUsd
+        totalCalls
+        totalTokens
+        byModel
+      }
+      alerts {
+        type
+        limit
+        current
+        pct
+      }
+      blocked
+      perAgent {
+        agentId
+        limit
+        spent
+        blocked
+      }
+      perUser {
+        userId
+        limit
+        spent
+        blocked
+      }
+    }
+  }
+`
+
+function mapPeriodCosts(
+  p: BudgetQuery['budget']['monthly'],
+): CostDataRow {
+  return {
+    total_cost_usd: p.totalCostUsd,
+    total_calls: p.totalCalls,
+    total_tokens: p.totalTokens,
+    by_model: (p.byModel as CostDataRow['by_model'] | null) ?? {},
+  }
+}
+
+/** Budget settings + spend. REST twin: GET /workspaces/{id}/budget. */
+export async function fetchBudget(
+  variables: BudgetQueryVariables,
+): Promise<BudgetCheckRow> {
+  const data = await requestGraphQL<BudgetQuery>(BUDGET_QUERY, variables)
+  const b = data.budget
+  return {
+    budget: {
+      monthly_limit_usd: b.budget.monthlyLimitUsd,
+      daily_limit_usd: b.budget.dailyLimitUsd,
+      alert_threshold_pct: b.budget.alertThresholdPct,
+      hard_limit: b.budget.hardLimit,
+      alert_webhook: b.budget.alertWebhook,
+    },
+    monthly: mapPeriodCosts(b.monthly),
+    daily: mapPeriodCosts(b.daily),
+    alerts: b.alerts.map((a) => ({
+      type: a.type,
+      limit: a.limit ?? 0,
+      current: a.current ?? 0,
+      pct: a.pct ?? 0,
+    })),
+    blocked: b.blocked,
+    per_agent: b.perAgent.map((p) => ({
+      agent_id: p.agentId,
+      limit: p.limit,
+      spent: p.spent,
+      blocked: p.blocked,
+    })),
+    per_user: b.perUser.map((p) => ({
+      user_id: p.userId,
+      limit: p.limit,
+      spent: p.spent,
+      blocked: p.blocked,
+    })),
+  }
+}
+
+export const COST_SUMMARY_QUERY = gql`
+  query CostSummary($workspaceId: ID!, $period: String!) {
+    costSummary(workspaceId: $workspaceId, period: $period) {
+      totalCostUsd
+      totalCalls
+      totalTokens
+      byModel
+    }
+  }
+`
+
+/** Spend for one period. REST twin: GET /workspaces/{id}/budget/costs?period=. */
+export async function fetchCostSummary(
+  variables: CostSummaryQueryVariables,
+): Promise<CostDataRow> {
+  const data = await requestGraphQL<CostSummaryQuery>(
+    COST_SUMMARY_QUERY,
+    variables,
+  )
+  return mapPeriodCosts(data.costSummary)
+}
+
+export interface CostBreakdownRow {
+  total_cost_usd: number
+  total_calls: number
+  by_agent: Array<{ agent_id: string; calls: number; tokens: number; cost_usd: number }>
+  by_user: Array<{ user_id: string; calls: number; tokens: number; cost_usd: number }>
+}
+
+export const COST_BREAKDOWN_QUERY = gql`
+  query CostBreakdown($workspaceId: ID!, $period: String!) {
+    costBreakdown(workspaceId: $workspaceId, period: $period) {
+      totalCostUsd
+      totalCalls
+      byAgent {
+        agentId
+        calls
+        tokens
+        costUsd
+      }
+      byUser {
+        userId
+        calls
+        tokens
+        costUsd
+      }
+    }
+  }
+`
+
+/** Spend breakdown. REST twin: GET /workspaces/{id}/budget/costs/breakdown?period=. */
+export async function fetchCostBreakdown(
+  variables: CostBreakdownQueryVariables,
+): Promise<CostBreakdownRow> {
+  const data = await requestGraphQL<CostBreakdownQuery>(
+    COST_BREAKDOWN_QUERY,
+    variables,
+  )
+  const b = data.costBreakdown
+  return {
+    total_cost_usd: b.totalCostUsd,
+    total_calls: b.totalCalls,
+    by_agent: b.byAgent.map((r) => ({
+      agent_id: r.agentId,
+      calls: r.calls,
+      tokens: r.tokens,
+      cost_usd: r.costUsd,
+    })),
+    by_user: b.byUser.map((r) => ({
+      user_id: r.userId,
+      calls: r.calls,
+      tokens: r.tokens,
+      cost_usd: r.costUsd,
+    })),
+  }
+}
+
+export interface ListEvalSuite {
+  id: string
+  name: string
+  description?: string | null
+  test_cases: TestCase[]
+  created_at: string
+  updated_at: string
+}
+
+export const EVAL_SUITES_QUERY = gql`
+  query EvalSuites($workspaceId: ID!) {
+    evaluationSuites(workspaceId: $workspaceId, first: 100) {
+      edges {
+        node {
+          id
+          name
+          description
+          testCases
+          createdAt
+          updatedAt
+        }
+      }
+    }
+  }
+`
+
+/** Evaluation suites. REST twin: GET /workspaces/{id}/evaluations/suites. */
+export async function fetchEvalSuites(
+  variables: EvalSuitesQueryVariables,
+): Promise<ListEvalSuite[]> {
+  const data = await requestGraphQL<EvalSuitesQuery>(EVAL_SUITES_QUERY, variables)
+  return (data.evaluationSuites?.edges ?? []).map((e) => {
+    const n = e.node
+    return {
+      id: n.id,
+      name: n.name,
+      description: n.description,
+      test_cases: (n.testCases as TestCase[] | null) ?? [],
+      created_at: n.createdAt,
+      updated_at: n.updatedAt ?? n.createdAt,
+    }
+  })
+}
+
+export interface ListEvalRun {
+  id: string
+  suite_id: string
+  agent_id?: string | null
+  model_name?: string | null
+  status: string
+  results: EvalResult[]
+  summary?: {
+    total: number
+    passed: number
+    failed: number
+    pass_rate: number
+    avg_score: number
+    min_score: number
+    max_score: number
+  } | null
+  created_at: string
+  completed_at?: string | null
+}
+
+export const EVAL_RUNS_QUERY = gql`
+  query EvalRuns($workspaceId: ID!, $suiteId: ID) {
+    evaluationRuns(workspaceId: $workspaceId, suiteId: $suiteId, first: 100) {
+      edges {
+        node {
+          id
+          suiteId
+          agentId
+          modelName
+          status
+          results
+          summary
+          createdAt
+          completedAt
+        }
+      }
+    }
+  }
+`
+
+/** Evaluation runs. REST twin: GET /workspaces/{id}/evaluations/runs. */
+export async function fetchEvalRuns(
+  variables: EvalRunsQueryVariables,
+): Promise<ListEvalRun[]> {
+  const data = await requestGraphQL<EvalRunsQuery>(EVAL_RUNS_QUERY, variables)
+  return (data.evaluationRuns?.edges ?? []).map((e) => {
+    const n = e.node
+    return {
+      id: n.id,
+      suite_id: n.suiteId,
+      agent_id: n.agentId,
+      model_name: n.modelName,
+      status: n.status,
+      results: (n.results as EvalResult[] | null) ?? [],
+      summary: (n.summary as ListEvalRun['summary']) ?? undefined,
+      created_at: n.createdAt,
+      completed_at: n.completedAt,
+    }
+  })
+}
+
+export interface ListAbTest {
+  id: string
+  name: string
+  description?: string | null
+  prompt_id?: string | null
+  status: 'draft' | 'running' | 'completed'
+  traffic_split: number
+  created_at: string
+  updated_at: string
+  started_at?: string | null
+  completed_at?: string | null
+}
+
+export const AB_TESTS_QUERY = gql`
+  query AbTests($workspaceId: ID!) {
+    abTests(workspaceId: $workspaceId, first: 100) {
+      edges {
+        node {
+          id
+          name
+          description
+          promptId
+          status
+          trafficSplit
+          createdAt
+          updatedAt
+          startedAt
+          completedAt
+        }
+      }
+    }
+  }
+`
+
+/** A/B tests. REST twin: GET /workspaces/{id}/ab-tests. */
+export async function fetchAbTests(
+  variables: AbTestsQueryVariables,
+): Promise<ListAbTest[]> {
+  const data = await requestGraphQL<AbTestsQuery>(AB_TESTS_QUERY, variables)
+  return (data.abTests?.edges ?? []).map((e) => {
+    const n = e.node
+    return {
+      id: n.id,
+      name: n.name,
+      description: n.description,
+      prompt_id: n.promptId,
+      status: n.status as ListAbTest['status'],
+      traffic_split: n.trafficSplit,
+      created_at: n.createdAt,
+      updated_at: n.updatedAt ?? n.createdAt,
+      started_at: n.startedAt,
+      completed_at: n.completedAt,
+    }
+  })
+}
+
+export interface AbTestResultsRow {
+  test_id: string
+  variants: Record<
+    string,
+    {
+      variant: {
+        id: string
+        test_id: string
+        name: string
+        content?: string | null
+        is_control: boolean
+        created_at: string
+      }
+      total_runs: number
+      avg_score?: number | null
+      min_score?: number | null
+      max_score?: number | null
+      avg_latency_ms?: number | null
+      avg_tokens?: number | null
+      positive_feedback: number
+      negative_feedback: number
+    }
+  >
+  winner?: string | null
+}
+
+export const AB_TEST_RESULTS_QUERY = gql`
+  query AbTestResults($workspaceId: ID!, $testId: ID!) {
+    abTestResults(workspaceId: $workspaceId, testId: $testId) {
+      testId
+      winner
+      variants {
+        variant {
+          id
+          testId
+          name
+          content
+          isControl
+          createdAt
+        }
+        totalRuns
+        avgScore
+        minScore
+        maxScore
+        avgLatencyMs
+        avgTokens
+        positiveFeedback
+        negativeFeedback
+      }
+    }
+  }
+`
+
+/** A/B test results. REST twin: GET /workspaces/{id}/ab-tests/{id}/results. */
+export async function fetchAbTestResults(
+  variables: AbTestResultsQueryVariables,
+): Promise<AbTestResultsRow> {
+  const data = await requestGraphQL<AbTestResultsQuery>(
+    AB_TEST_RESULTS_QUERY,
+    variables,
+  )
+  const r = data.abTestResults
+  const variants: AbTestResultsRow['variants'] = {}
+  for (const v of r.variants) {
+    variants[v.variant.id] = {
+      variant: {
+        id: v.variant.id,
+        test_id: v.variant.testId,
+        name: v.variant.name,
+        content: v.variant.content,
+        is_control: v.variant.isControl,
+        created_at: v.variant.createdAt,
+      },
+      total_runs: v.totalRuns,
+      avg_score: v.avgScore,
+      min_score: v.minScore,
+      max_score: v.maxScore,
+      avg_latency_ms: v.avgLatencyMs,
+      avg_tokens: v.avgTokens,
+      positive_feedback: v.positiveFeedback,
+      negative_feedback: v.negativeFeedback,
+    }
+  }
+  return { test_id: r.testId, variants, winner: r.winner }
+}
+
+export interface ListMyInvite {
+  id: string
+  workspace_id: string
+  workspace_name?: string | null
+  email: string
+  role: string
+  invited_by_name?: string | null
+  expires_at?: string | null
+  created_at: string
+}
+
+export const MY_INVITES_QUERY = gql`
+  query MyInvites {
+    myInvites(first: 100) {
+      edges {
+        node {
+          id
+          workspaceId
+          workspaceName
+          email
+          role
+          inviterName
+          expiresAt
+          createdAt
+        }
+      }
+    }
+  }
+`
+
+/** Invites for the signed-in user. REST twin: GET /invites/mine. */
+export async function fetchMyInvites(): Promise<ListMyInvite[]> {
+  const data = await requestGraphQL<MyInvitesQuery>(MY_INVITES_QUERY)
+  return (data.myInvites?.edges ?? []).map((e) => {
+    const n = e.node
+    return {
+      id: n.id,
+      workspace_id: n.workspaceId,
+      workspace_name: n.workspaceName,
+      email: n.email,
+      role: n.role,
+      invited_by_name: n.inviterName,
+      expires_at: n.expiresAt,
+      created_at: n.createdAt,
+    }
+  })
 }

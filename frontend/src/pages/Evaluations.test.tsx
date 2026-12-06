@@ -9,7 +9,13 @@ vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
 }))
 
+vi.mock('@/services/graphql', () => ({
+  fetchEvalSuites: vi.fn(),
+  fetchEvalRuns: vi.fn(),
+}))
+
 import api from '@/services/api'
+import { fetchEvalRuns, fetchEvalSuites } from '@/services/graphql'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
@@ -30,6 +36,8 @@ describe('Evaluations', () => {
     useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1', selectedWorkspaceName: 'Prod' })
     queryClient.clear()
     vi.clearAllMocks()
+    ;(fetchEvalSuites as any).mockResolvedValue([])
+    ;(fetchEvalRuns as any).mockResolvedValue([])
     ;(api.get as any).mockImplementation((url: string) => {
       if (url.includes('/agents/')) return Promise.resolve({ data: [] })
       return Promise.resolve({ data: [] })
@@ -59,10 +67,10 @@ describe('Evaluations', () => {
       results: [{ id: 'r1', test_case_id: 'tc-1', input: 'hi', actual_output: 'hello', score: 0.9, judge_reasoning: 'ok', passed: true, created_at: '2026-01-01' }],
     }
     let currentRun = run
+    ;(fetchEvalSuites as any).mockResolvedValue([suite])
+    ;(fetchEvalRuns as any).mockImplementation(() => Promise.resolve([currentRun]))
     ;(api.get as any).mockImplementation((url: string) => {
       if (url.includes('/agents/')) return Promise.resolve({ data: [] })
-      if (url.includes('/evaluations/suites')) return Promise.resolve({ data: [suite] })
-      if (url.includes('/evaluations/runs')) return Promise.resolve({ data: [currentRun] })
       return Promise.resolve({ data: [] })
     })
     ;(api.post as any).mockImplementation((url: string) => {

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
+import { fetchViewer } from '@/services/graphql'
 import { useAuthStore } from '@/stores/authStore'
 import { toast } from '@/components/Toast'
 import { SkeletonPage } from '@/components/Skeleton'
@@ -39,7 +40,7 @@ export default function ProfileTab() {
 
   const { data: profile, isLoading, isError, refetch, isFetching } = useQuery({
     queryKey: ['profile'],
-    queryFn: () => api.get<UserProfile>('/users/me').then((r) => r.data),
+    queryFn: () => fetchViewer(),
     retry: 1,
   })
 

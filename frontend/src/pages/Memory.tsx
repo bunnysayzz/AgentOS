@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { CheckIcon, CopyIcon, LayersIcon, MessageSquareIcon, SearchIcon, Trash2Icon } from '@/components/Icons'
 import api from '@/services/api'
+import { fetchMemorySearch, fetchMemorySessionEntries, fetchMemorySessions } from '@/services/graphql'
 import { useIsGuest } from '@/utils/guest'
 import { apiErrorMessage, apiErrorDetail } from '@/types/api'
 import PageHeader from '@/components/PageHeader'
@@ -39,13 +40,13 @@ function MemoryContent({ wsId }: { wsId: string }) {
 
   const { data: entries, isLoading } = useQuery({
     queryKey: ['session-memory', wsId, sessionId],
-    queryFn: () => api.get(`/workspaces/${wsId}/memory/sessions/${sessionId}`).then((r) => r.data),
+    queryFn: () => fetchMemorySessionEntries({ workspaceId: wsId, sessionId }),
     enabled: !!wsId && !!sessionId,
   })
 
   const { data: searchResults, isLoading: searching } = useQuery({
     queryKey: ['memory-search', wsId, searchTerm],
-    queryFn: () => api.get(`/workspaces/${wsId}/memory/search`, { params: { q: searchTerm, limit: 50 } }).then((r) => r.data),
+    queryFn: () => fetchMemorySearch({ workspaceId: wsId, query: searchTerm }),
     enabled: !!wsId && !!searchTerm,
   })
 
@@ -53,7 +54,7 @@ function MemoryContent({ wsId }: { wsId: string }) {
   // a session instead of pasting an ID they were never shown.
   const { data: sessions, isLoading: sessionsLoading } = useQuery({
     queryKey: ['memory-sessions', wsId],
-    queryFn: () => api.get(`/workspaces/${wsId}/memory/sessions`).then((r) => r.data),
+    queryFn: () => fetchMemorySessions({ workspaceId: wsId }),
     enabled: !!wsId,
   })
   const sessionList: SessionSummary[] = Array.isArray(sessions) ? sessions : []

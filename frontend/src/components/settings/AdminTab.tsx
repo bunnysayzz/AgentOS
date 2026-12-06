@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { fetchDeploymentSettings, saveDeploymentSettings, exportSettings, type DeploymentSetting } from '@/services/demo'
-import { fetchStorageSettings, saveStorageSettings, testStorageConnection } from '@/services/storage'
+import { saveStorageSettings, testStorageConnection } from '@/services/storage'
+import { fetchStorageSettingsGraphQL } from '@/services/graphql'
 import { useAuthStore } from '@/stores/authStore'
 import { SettingsIcon, DownloadIcon, CheckIcon } from '@/components/Icons'
 import { toast } from '@/components/Toast'
@@ -86,7 +87,7 @@ function ObjectStorageSection() {
 
   const { data, isLoading } = useQuery({
     queryKey: ['storage-settings'],
-    queryFn: fetchStorageSettings,
+    queryFn: fetchStorageSettingsGraphQL,
     retry: false,
   })
 

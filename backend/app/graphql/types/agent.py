@@ -92,6 +92,7 @@ class Agent:
     temperature: float
     max_tokens: int
     config: JSON | None
+    tool_ids: list[str] | None
     status: AgentStatus
     version: int
     created_at: datetime
@@ -127,6 +128,9 @@ class Agent:
             temperature=float(row.get("temperature") or 0.7),
             max_tokens=int(row.get("max_tokens") or 4096),
             config=row.get("config"),
+            tool_ids=list(row.get("tool_ids") or [])
+            if row.get("tool_ids") is not None
+            else None,
             status=status,
             version=int(row.get("version") or 1),
             created_at=parse_datetime(row.get("created_at"))
