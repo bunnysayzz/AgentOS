@@ -267,13 +267,19 @@ async def approve_execution(
     workflow: Workflow = Depends(get_workflow_or_404),
     workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: FirestoreDB = Depends(get_db),
+    body: dict | None = Body(default=None),
 ):
-    """Approve a workflow execution that's waiting for approval (Admin+)."""
+    """Approve a workflow execution that's waiting for approval (Admin+).
+
+    The body is optional: ``{"decision": "approve"|"reject", "note": ...}``
+    decides a tool-level approval park (a plain approval gate just
+    approves). No body means approve.
+    """
     execution = await workflow_service.get_execution(db, execution_id)
     if execution is None or execution.workflow_id != workflow.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
     try:
-        execution = await workflow_service.approve_execution(db, execution)
+        execution = await workflow_service.approve_execution(db, execution, decision=body)
         # Resume the DAG from where it parked at the approval gate.
         from app.services.execution_engine import run_workflow_execution, schedule
         schedule(db, lambda: run_workflow_execution(db, str(execution["id"])))

@@ -57,16 +57,12 @@ class TestRegistry:
     def test_available_runners_exist_in_engine(self):
         from app.services import execution_engine
 
-        # C4 types have no runner yet; everything else runs today.
-        not_yet = {"orchestrator", "switch", "merge", "transform", "guardrail", "wait", "deliver"}
+        # Every type except Note runs today (C4 landed the last seven).
         for entry in NODE_TYPES:
             if entry["type"] == "note":
                 assert entry["available"] is False
                 continue
-            if entry["type"] in not_yet:
-                assert entry["available"] is False, entry["type"]
-                assert not hasattr(execution_engine, entry["engine_runner"])
-            elif entry["engine_runner"] == "approval_gate":
+            if entry["engine_runner"] == "approval_gate":
                 # Handled inline in _execute_workflow_node, not a function.
                 assert entry["available"] is True
             else:

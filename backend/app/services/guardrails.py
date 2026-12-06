@@ -266,6 +266,17 @@ def requires_approval(tool: dict, agent: dict | None) -> tuple[bool, str]:
     required = set(cfg["approval_required_tools"])
     if names & required:
         return True, f"tool '{label}' is on the agent approval list"
+    # C4 tool-level approval: a workflow agent node lists the tools
+    # that pause for human approval in config.tools_requiring_approval
+    # (carried onto the effective agent config by the engine). The
+    # list holds tool ids, slugs or names, matched the same way.
+    node_required = set(
+        str(t)
+        for t in (((agent or {}).get("config") or {}).get("tools_requiring_approval") or [])
+        if t
+    )
+    if names & node_required:
+        return True, f"tool '{label}' requires approval on this node"
     if names & set(cfg["approval_exempt_tools"]):
         return False, ""
     mode = cfg["approval_mode"]

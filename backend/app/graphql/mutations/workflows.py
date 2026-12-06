@@ -239,6 +239,8 @@ async def resolve_approve_workflow_execution(
     workspace_id: str,
     id: str,
     auto_run: bool = True,
+    decision: str | None = None,
+    note: str | None = None,
 ) -> WorkflowExecution:
     """Approve a workflow execution waiting on a human. REST twin: POST .../executions/{id}/approve (Admin+).
 
@@ -250,7 +252,10 @@ async def resolve_approve_workflow_execution(
     workspace = await require_workspace(ctx, str(workspace_id), "admin")
     execution, _workflow = await _execution_in_workspace(ctx, workspace, id)
     try:
-        execution = await workflow_service.approve_execution(ctx.db, execution)
+        execution = await workflow_service.approve_execution(
+            ctx.db, execution,
+            decision={"decision": decision, "note": note} if decision else None,
+        )
     except (WorkflowError, InvalidDAGError) as exc:
         raise map_service_error(exc)
     if auto_run:
