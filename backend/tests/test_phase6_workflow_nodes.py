@@ -27,7 +27,9 @@ from app.services import (
     agent_runtime,
     agent_service,
     execution_graph_service,
+    memory_service,
     prompt_service,
+    run_store,
     tool_service,
     workflow_service,
 )
@@ -932,3 +934,292 @@ class TestNodeValidation:
                 {"nodes": [{"id": "m1", "type": "mystery", "name": "Mystery"}], "edges": []},
             )
         assert "mystery" in str(excinfo.value)
+
+
+# ─── C3: agent node sub-slots ─────────────────────────────────────
+
+
+class TestAgentSubSlots:
+    """C3: an agent node carries its own model, memory, and tool set.
+
+    The slots are config on the agent node, not graph nodes: the engine
+    runs one agent node and costs it on one run row.
+    """
+
+    def _echo_plain(self, monkeypatch):
+        """Plain gateway that answers with the requested model echoed back.
+
+        The fake's model is the model the gateway was asked for, so the
+        run row's ``_model`` proves which model the node actually used.
+        """
+        from datetime import datetime, timezone
+
+        from app.models.mcp import LLMProvider
+        from app.schemas.mcp import ChatCompletionResponse
+
+        async def fake(db, request, **kwargs):
+            return ChatCompletionResponse(
+                id="chatcmpl-fake",
+                model=request.model,
+                provider=LLMProvider.ANTHROPIC,
+                choices=[{"index": 0, "message": {"role": "assistant", "content": "done"}, "finish_reason": "stop"}],
+                usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+                cost_usd=0.0001,
+                created=datetime.now(timezone.utc),
+            )
+
+        monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion", fake)
+
+    async def test_model_override_runs_on_override_model(
+        self, db_session, ws, plain_agent, monkeypatch
+    ):
+        seen = []
+
+        async def capture_plain(db, request, **kwargs):
+            seen.append(request)
+            return _plain_response("done")
+
+        monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion", capture_plain)
+        wf = await _make_workflow(
+            db_session,
+            ws,
+            "Override Flow",
+            {
+                "nodes": [
+                    {
+                        "id": "a1",
+                        "type": "agent",
+                        "name": "Plain Agent",
+                        "config": {
+                            "agent_id": str(plain_agent["id"]),
+                            "model_override": {"provider": "anthropic", "model": "claude-sonnet-4-5"},
+                        },
+                    }
+                ],
+                "edges": [],
+            },
+        )
+        done = await _run(db_session, wf)
+        assert done["status"] == WorkflowExecutionStatus.COMPLETED.value
+        # The gateway was asked for the override model, not the agent row's.
+        assert seen and seen[0].model == "claude-sonnet-4-5"
+        # The graph row records the model that actually ran.
+        nodes = await _nodes(db_session, done["id"])
+        assert nodes["Plain Agent"]["model_name"] == "claude-sonnet-4-5"
+        assert nodes["Plain Agent"]["model_provider"] == "anthropic"
+
+    async def test_model_override_recorded_on_run_row(
+        self, db_session, ws, plain_agent, monkeypatch
+    ):
+        self._echo_plain(monkeypatch)
+        wf = await _make_workflow(
+            db_session,
+            ws,
+            "Override Row Flow",
+            {
+                "nodes": [
+                    {
+                        "id": "a1",
+                        "type": "agent",
+                        "name": "Plain Agent",
+                        "config": {
+                            "agent_id": str(plain_agent["id"]),
+                            "model_override": {"provider": "anthropic", "model": "claude-sonnet-4-5"},
+                        },
+                    }
+                ],
+                "edges": [],
+            },
+        )
+        done = await _run(db_session, wf)
+        assert done["status"] == WorkflowExecutionStatus.COMPLETED.value
+        run = await run_store.get_run_by_execution(db_session, done["id"])
+        assert run is not None
+        assert run.get("_model") == "claude-sonnet-4-5"
+        assert run.get("_provider") == "anthropic"
+
+    async def test_memory_off_stores_no_turn(self, db_session, ws, plain_agent, fake_plain):
+        fake_plain("done")
+        wf = await _make_workflow(
+            db_session,
+            ws,
+            "Memory Off Flow",
+            {
+                "nodes": [
+                    {
+                        "id": "a1",
+                        "type": "agent",
+                        "name": "Plain Agent",
+                        "config": {
+                            "agent_id": str(plain_agent["id"]),
+                            "memory": {"mode": "off"},
+                        },
+                    }
+                ],
+                "edges": [],
+            },
+        )
+        done = await _run(db_session, wf)
+        assert done["status"] == WorkflowExecutionStatus.COMPLETED.value
+        entries = await memory_service.list_session_memory(
+            db_session, f"workflow-{done['id']}", agent_id=str(plain_agent["id"])
+        )
+        assert entries == []
+
+    async def test_memory_mode_off_skips_store_while_session_stores(
+        self, db_session, ws, plain_agent, fake_plain
+    ):
+        """The mode reaches the runtime: off stores nothing, session stores the turn."""
+        from app.services.execution_engine import _effective_agent_for_node
+
+        fake_plain("hello back")
+        effective_off, _ = _effective_agent_for_node(
+            plain_agent, {"memory": {"mode": "off"}}, {}
+        )
+        result = await agent_runtime.run_agent(
+            db_session, effective_off, "hi", session_id="mem-off", user_id="u1"
+        )
+        assert result["status"] == "completed"
+        assert (
+            await memory_service.list_session_memory(
+                db_session, "mem-off", agent_id=str(plain_agent["id"])
+            )
+            == []
+        )
+        effective_on, _ = _effective_agent_for_node(
+            plain_agent, {"memory": {"mode": "session"}}, {}
+        )
+        result = await agent_runtime.run_agent(
+            db_session, effective_on, "hi", session_id="mem-on", user_id="u1"
+        )
+        assert result["status"] == "completed"
+        entries = await memory_service.list_session_memory(
+            db_session, "mem-on", agent_id=str(plain_agent["id"])
+        )
+        assert len(entries) == 2
+        assert {e["role"] for e in entries} == {"user", "assistant"}
+
+    async def test_empty_tool_override_runs_with_no_tools(
+        self, db_session, ws, agent, monkeypatch
+    ):
+        raw_calls = []
+
+        async def fake_raw(db, request, **kwargs):
+            raw_calls.append(request)
+            if len(raw_calls) == 1:
+                return _raw_response(tool_calls=[_tool_call("calculator", {"expression": "2+3"})])
+            return _raw_response(content="The total is 5.")
+
+        async def fake_plain(db, request, **kwargs):
+            return _plain_response("done")
+
+        monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion_raw", fake_raw)
+        monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion", fake_plain)
+        wf = await _make_workflow(
+            db_session,
+            ws,
+            "No Tools Flow",
+            {
+                "nodes": [
+                    {
+                        "id": "a1",
+                        "type": "agent",
+                        "name": "Phase6 Agent",
+                        "config": {"agent_id": str(agent["id"]), "tool_ids": []},
+                    }
+                ],
+                "edges": [],
+            },
+        )
+        done = await _run(db_session, wf)
+        assert done["status"] == WorkflowExecutionStatus.COMPLETED.value
+        # No tool schemas were built, so the tool path never ran.
+        assert raw_calls == []
+        steps = await run_store.list_steps(
+            db_session, (await run_store.get_run_by_execution(db_session, done["id"]))["id"]
+        )
+        assert all(s.get("kind") != "tool" for s in steps)
+
+        # Positive control: the same agent without the override does call
+        # the calculator, so the empty list is what silenced it.
+        wf2 = await _make_workflow(
+            db_session,
+            ws,
+            "Tools Flow",
+            {
+                "nodes": [
+                    {
+                        "id": "a1",
+                        "type": "agent",
+                        "name": "Phase6 Agent",
+                        "config": {"agent_id": str(agent["id"])},
+                    }
+                ],
+                "edges": [],
+            },
+        )
+        done2 = await _run(db_session, wf2)
+        assert done2["status"] == WorkflowExecutionStatus.COMPLETED.value
+        assert len(raw_calls) >= 1
+
+    async def test_deleted_tool_id_in_override_fails_at_save(
+        self, db_session, ws, plain_agent
+    ):
+        with pytest.raises(workflow_service.InvalidDAGError) as excinfo:
+            await _make_workflow(
+                db_session,
+                ws,
+                "Bad Tool Flow",
+                {
+                    "nodes": [
+                        {
+                            "id": "a1",
+                            "type": "agent",
+                            "name": "Plain Agent",
+                            "config": {
+                                "agent_id": str(plain_agent["id"]),
+                                "tool_ids": ["missing-tool-id"],
+                            },
+                        }
+                    ],
+                    "edges": [],
+                },
+            )
+        assert "missing-tool-id" in str(excinfo.value)
+
+    def test_validate_dag_rejects_bad_subslots(self):
+        errors = workflow_service.validate_dag(
+            {
+                "nodes": [
+                    {
+                        "id": "a1",
+                        "type": "agent",
+                        "name": "A",
+                        "config": {"model_override": {"provider": "bogus", "model": "x"}},
+                    },
+                    {
+                        "id": "a2",
+                        "type": "agent",
+                        "name": "B",
+                        "config": {"memory": {"mode": "sometimes"}},
+                    },
+                    {
+                        "id": "a3",
+                        "type": "agent",
+                        "name": "C",
+                        "config": {"memory": {"max_turns": 0}},
+                    },
+                    {
+                        "id": "a4",
+                        "type": "agent",
+                        "name": "D",
+                        "config": {"tool_ids": "not-a-list"},
+                    },
+                ],
+                "edges": [],
+            }
+        )
+        assert any("unknown model provider 'bogus'" in e for e in errors)
+        assert any("memory.mode must be session, workspace or off" in e for e in errors)
+        assert any("memory.max_turns must be between 1 and 50" in e for e in errors)
+        assert any("tool_ids must be a list of tool ids" in e for e in errors)

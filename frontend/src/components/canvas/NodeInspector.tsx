@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import api from '@/services/api'
 import { useCanvasStore } from '@/stores/canvas'
 import type { NodeTypeEntry } from '@/types/canvas'
+import { getProviderLabel, type ProviderConfig } from '@/components/providers/types'
 import { cn } from '@/utils/cn'
 
 interface RefOption {
@@ -272,6 +274,202 @@ function JsonField({
   )
 }
 
+/** C3 sub-node slots for an agent node: model, memory, tools. Config
+    slots on the node, not graph nodes. An unset slot means the agent
+    row's own value; the engine resolves the default at run time. */
+function AgentSubSlots({
+  config,
+  setField,
+  toolOptions,
+  providers,
+  focusSlot,
+}: {
+  config: Record<string, unknown>
+  setField: (key: string, value: unknown) => void
+  toolOptions: RefOption[]
+  providers: ProviderConfig[]
+  focusSlot: 'model' | 'memory' | 'tools' | null
+}) {
+  const modelRef = useRef<HTMLDivElement>(null)
+  const memoryRef = useRef<HTMLDivElement>(null)
+  const toolsRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const target =
+      focusSlot === 'model' ? modelRef : focusSlot === 'memory' ? memoryRef : focusSlot === 'tools' ? toolsRef : null
+    target?.current?.scrollIntoView({ block: 'nearest' })
+  }, [focusSlot])
+
+  const override = (config.model_override || {}) as Record<string, unknown>
+  const memory = (config.memory || {}) as Record<string, unknown>
+  const toolIds = Array.isArray(config.tool_ids) ? (config.tool_ids as string[]) : undefined
+
+  const setOverride = (patch: Record<string, unknown>) => {
+    const next = { ...override, ...patch }
+    for (const k of Object.keys(next)) if (next[k] === undefined || next[k] === '') delete next[k]
+    setField('model_override', Object.keys(next).length > 0 ? next : undefined)
+  }
+  const setMemory = (patch: Record<string, unknown>) => {
+    const next = { ...memory, ...patch }
+    for (const k of Object.keys(next)) if (next[k] === undefined || next[k] === '') delete next[k]
+    setField('memory', Object.keys(next).length > 0 ? next : undefined)
+  }
+  const setToolIds = (next: string[] | undefined) => setField('tool_ids', next)
+
+  const provider = typeof override.provider === 'string' ? override.provider : ''
+  const providerRow = providers.find((p) => p.provider === provider)
+  const sectionRing = (key: 'model' | 'memory' | 'tools') =>
+    focusSlot === key ? 'rounded-lg ring-1 ring-primary-400 p-2 -m-2' : ''
+
+  return (
+    <div className="space-y-4">
+      <div ref={modelRef} className={cn('space-y-2', sectionRing('model'))}>
+        <p className="text-xs font-medium text-surface-300">Model</p>
+        {providers.length === 0 ? (
+          <p className="text-[11px] text-surface-500">
+            No provider configured yet - add a key in{' '}
+            <Link to="/providers" className="text-primary-400 hover:text-primary-300">Providers</Link>.
+          </p>
+        ) : (
+          <>
+            <select
+              value={provider}
+              onChange={(e) => setOverride({ provider: e.target.value || undefined })}
+              className="input-field w-full py-1.5 text-sm"
+              data-testid="inspector-subslot-model-provider"
+              aria-label="Model provider"
+            >
+              <option value="">Agent default</option>
+              {providers.map((p) => (
+                <option key={p.provider} value={p.provider} disabled={!p.is_configured}>
+                  {getProviderLabel(p.provider)}
+                  {p.is_configured ? '' : ' (no key)'}
+                </option>
+              ))}
+            </select>
+            {!providerRow?.is_configured && provider !== '' && (
+              <p className="text-[11px] text-surface-500">
+                This provider has no key - add one in{' '}
+                <Link to="/providers" className="text-primary-400 hover:text-primary-300">Providers</Link>.
+              </p>
+            )}
+            <input
+              type="text"
+              value={typeof override.model === 'string' ? override.model : ''}
+              onChange={(e) => setOverride({ model: e.target.value || undefined })}
+              placeholder={providerRow?.default_model || 'Model name'}
+              className="input-field w-full py-1.5 text-sm"
+              data-testid="inspector-subslot-model-name"
+              aria-label="Model name"
+            />
+          </>
+        )}
+      </div>
+
+      <div ref={memoryRef} className={cn('space-y-2', sectionRing('memory'))}>
+        <p className="text-xs font-medium text-surface-300">Memory</p>
+        <div className="flex flex-col gap-1.5" role="radiogroup" aria-label="Memory mode">
+          {(['', 'session', 'workspace', 'off'] as const).map((mode) => (
+            <label key={mode || 'default'} className="flex items-center gap-2 text-sm text-surface-300">
+              <input
+                type="radio"
+                name={`memory-mode-${mode}`}
+                checked={(typeof memory.mode === 'string' ? memory.mode : '') === mode}
+                onChange={() => setMemory({ mode: mode || undefined })}
+                className="accent-primary-500"
+                data-testid={`inspector-subslot-memory-mode-${mode || 'default'}`}
+              />
+              <span>{mode === '' ? 'Agent default' : mode === 'off' ? 'Off (no history, no store)' : mode}</span>
+            </label>
+          ))}
+        </div>
+        <label className="block">
+          <span className="text-xs text-surface-500">Max turns</span>
+          <input
+            type="number"
+            min={1}
+            max={50}
+            value={typeof memory.max_turns === 'number' ? memory.max_turns : ''}
+            onChange={(e) => {
+              const v = e.target.value === '' ? undefined : Number(e.target.value)
+              setMemory({ max_turns: v === undefined || Number.isNaN(v) ? undefined : v })
+            }}
+            placeholder="10"
+            className="input-field w-full mt-1 py-1.5 text-sm"
+            data-testid="inspector-subslot-memory-max-turns"
+          />
+        </label>
+        <label className="flex items-center gap-2 text-sm text-surface-300">
+          <input
+            type="checkbox"
+            checked={memory.use_summaries !== false}
+            onChange={(e) => setMemory({ use_summaries: e.target.checked })}
+            className="accent-primary-500"
+            data-testid="inspector-subslot-memory-use-summaries"
+          />
+          <span>Use summaries</span>
+        </label>
+      </div>
+
+      <div ref={toolsRef} className={cn('space-y-2', sectionRing('tools'))}>
+        <div className="flex items-center justify-between">
+          <p className="text-xs font-medium text-surface-300">Tools</p>
+          {toolIds !== undefined && (
+            <button
+              type="button"
+              onClick={() => setToolIds(undefined)}
+              className="text-[11px] text-primary-400 hover:text-primary-300"
+              data-testid="inspector-subslot-tools-default"
+            >
+              Use agent default
+            </button>
+          )}
+        </div>
+        {toolIds === undefined && (
+          <p className="text-[11px] text-surface-500">Uses the agent&apos;s tools. Pick tools below to override.</p>
+        )}
+        {toolIds !== undefined && toolIds.length === 0 && (
+          <p className="text-[11px] text-surface-500">No tools in this node - the agent runs without tools.</p>
+        )}
+        <div className="space-y-1.5 max-h-48 overflow-y-auto">
+          {toolOptions.map((t) => {
+            const checked = toolIds !== undefined && toolIds.includes(t.id)
+            return (
+              <label key={t.id} className="flex items-center gap-2 text-sm text-surface-300">
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={(e) => {
+                    const base = toolIds ?? []
+                    setToolIds(
+                      e.target.checked ? [...base, t.id] : base.filter((x) => x !== t.id),
+                    )
+                  }}
+                  className="accent-primary-500"
+                  data-testid={`inspector-subslot-tool-${t.id}`}
+                />
+                <span className="truncate" title={t.hint ? `${t.name} (${t.hint})` : t.name}>
+                  {t.hint ? `${t.name} (${t.hint})` : t.name}
+                </span>
+              </label>
+            )
+          })}
+          {(toolIds || [])
+            .filter((id) => !toolOptions.some((o) => o.id === id))
+            .map((id) => (
+              <p key={id} className="text-xs text-red-300">
+                {id} (not found - deleted or disabled)
+              </p>
+            ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** Config fields rendered by the dedicated sub-slot sections, not the
+    generic schema renderer, on agent nodes. */
+const SUBSLOT_FIELDS = new Set(['model_override', 'memory', 'tool_ids'])
+
 export interface WorkflowSummary {
   name: string
   status: string
@@ -294,9 +492,15 @@ export default function NodeInspector({
   workflow: WorkflowSummary
 }) {
   const selectedNodeId = useCanvasStore((s) => s.selectedNodeId)
+  const selectedSubSlot = useCanvasStore((s) => s.selectedSubSlot)
   const nodes = useCanvasStore((s) => s.nodes)
   const updateNode = useCanvasStore((s) => s.updateNode)
   const options = useRefOptions(wsId)
+  const providersQuery = useQuery({
+    queryKey: ['canvas-providers'],
+    queryFn: () => api.get<ProviderConfig[]>('/mcp/providers').then((r) => r.data),
+  })
+  const providers = Array.isArray(providersQuery.data) ? providersQuery.data : []
 
   const node = nodes.find((n) => n.id === selectedNodeId)
 
@@ -369,19 +573,30 @@ export default function NodeInspector({
         </div>
       )}
 
-      {Object.keys(props).length === 0 && (
+      {Object.keys(props).length === 0 && node.data.nodeType !== 'agent' && (
         <p className="text-xs text-surface-500">This node type has no configurable fields.</p>
       )}
-      {Object.entries(props).map(([key, prop]) => (
-        <SchemaField
-          key={key}
-          fieldKey={key}
-          prop={prop as Record<string, unknown>}
-          value={config[key]}
-          onChange={(v) => setField(key, v)}
-          options={options[REF_PICKERS[key]] || []}
+      {node.data.nodeType === 'agent' && (
+        <AgentSubSlots
+          config={config}
+          setField={setField}
+          toolOptions={options.tool}
+          providers={providers}
+          focusSlot={selectedSubSlot}
         />
-      ))}
+      )}
+      {Object.entries(props)
+        .filter(([key]) => !(node.data.nodeType === 'agent' && SUBSLOT_FIELDS.has(key)))
+        .map(([key, prop]) => (
+          <SchemaField
+            key={key}
+            fieldKey={key}
+            prop={prop as Record<string, unknown>}
+            value={config[key]}
+            onChange={(v) => setField(key, v)}
+            options={options[REF_PICKERS[key]] || []}
+          />
+        ))}
     </div>
   )
 }

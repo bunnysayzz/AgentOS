@@ -1,4 +1,15 @@
 import type { Edge, Node } from '@xyflow/react'
+import { PROVIDER_LABELS } from '@/components/providers/types'
+
+/**
+ * Providers the canvas knows by name. The backend LLMProvider enum is
+ * the authority (170+ values); the client only needs to catch a
+ * clearly bogus value before save, so the frontend's provider labels
+ * are the set it checks against.
+ */
+export const KNOWN_MODEL_PROVIDERS = new Set(Object.keys(PROVIDER_LABELS))
+
+export const MEMORY_MODES = new Set(['session', 'workspace', 'off'])
 
 /** The stored DAG shape (workflow row `dag_definition`). */
 export interface DagNode {
@@ -357,6 +368,53 @@ export function validateDagClient(
       }
       if (canonical === 'agent' && !cfg.agent_id && !n.name) {
         errs.push('agent node needs agent_id or a name')
+      }
+      if (canonical === 'agent') {
+        // C3 sub-slots: shape checks mirror the backend; the registry
+        // check for tool ids runs server-side at save.
+        const override = cfg.model_override
+        if (override !== undefined && override !== null) {
+          if (typeof override !== 'object' || Array.isArray(override)) {
+            errs.push('model_override must be an object')
+          } else {
+            const provider = String(
+              (override as Record<string, unknown>).provider || '',
+            )
+              .trim()
+              .toLowerCase()
+            if (provider && !KNOWN_MODEL_PROVIDERS.has(provider)) {
+              errs.push(`unknown model provider '${provider}'`)
+            }
+          }
+        }
+        const memory = cfg.memory
+        if (memory !== undefined && memory !== null) {
+          if (typeof memory !== 'object' || Array.isArray(memory)) {
+            errs.push('memory must be an object')
+          } else {
+            const mem = memory as Record<string, unknown>
+            const mode = String(mem.mode || 'session').trim().toLowerCase()
+            if (!MEMORY_MODES.has(mode)) {
+              errs.push('memory.mode must be session, workspace or off')
+            }
+            const maxTurns = mem.max_turns
+            if (
+              maxTurns !== undefined &&
+              maxTurns !== null &&
+              (typeof maxTurns !== 'number' || !Number.isInteger(maxTurns) || maxTurns < 1 || maxTurns > 50)
+            ) {
+              errs.push('memory.max_turns must be between 1 and 50')
+            }
+          }
+        }
+        const toolIds = cfg.tool_ids
+        if (
+          toolIds !== undefined &&
+          toolIds !== null &&
+          (!Array.isArray(toolIds) || toolIds.some((t) => typeof t !== 'string'))
+        ) {
+          errs.push('tool_ids must be a list of tool ids')
+        }
       }
       if (canonical === 'condition') {
         // Presence of `expression` is already covered by the registry
