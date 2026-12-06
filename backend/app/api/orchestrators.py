@@ -31,7 +31,15 @@ from app.api.agent_runs import _post_webhook
 from app.api.deps import get_current_user
 from app.api.workspaces import workspace_access
 from app.models.workspace import MembershipRole, Workspace
-from app.services import agent_service, orchestrator_runner, orchestrator_service, run_store, supervisor_service
+from app.services import (
+    agent_service,
+    budget_service,
+    orchestrator_runner,
+    orchestrator_service,
+    outbound_webhooks,
+    run_store,
+    supervisor_service,
+)
 from app.services.orchestrator_service import OrchestratorValidationError
 
 logger = logging.getLogger(__name__)
@@ -214,6 +222,32 @@ async def _run_orchestrator_background(
         result = {"run_id": str(run["id"]), "status": "failed", "error": str(exc)}
     if body.webhook_url:
         await _post_webhook(body.webhook_url, result)
+    await _notify_orchestrator_run_finished(db, orchestrator, result)
+
+
+async def _notify_orchestrator_run_finished(db: FirestoreDB, orchestrator: dict, result: dict) -> None:
+    """Fan a finished orchestrator run out to webhook subscriptions and re-check budget.
+
+    Best-effort: a dead subscriber never fails the run. The per-call
+    ``webhook_url`` post above stays as well; the subscription fan-out
+    is in addition, not instead.
+    """
+    workspace_id = orchestrator.get("workspace_id")
+    if not workspace_id:
+        return
+    status = result.get("status")
+    event = "run.completed" if status == "completed" else "run.failed"
+    try:
+        await outbound_webhooks.notify_run_finished(
+            db, str(workspace_id), event,
+            dict(result, orchestrator_id=str(orchestrator.get("id") or "")),
+        )
+    except Exception as exc:  # noqa: BLE001 - a dead subscriber never fails the run
+        logger.warning("orchestrator run event dispatch failed: %s", exc)
+    try:
+        await budget_service.check_budget_and_notify(db, str(workspace_id))
+    except Exception:  # noqa: BLE001 - the budget check never fails the run
+        pass
 
 
 async def _orchestrator_run_events(db: FirestoreDB, run: dict):
@@ -334,7 +368,7 @@ async def run_orchestrator_endpoint(
         _schedule(db, lambda: _run_orchestrator_background(db, orchestrator, run, body, user_id))
         return StreamingResponse(_orchestrator_run_events(db, run), media_type="text/event-stream")
     try:
-        return await orchestrator_runner.run_orchestrator(
+        result = await orchestrator_runner.run_orchestrator(
             db, orchestrator, body.input,
             session_id=body.session_id,
             user_id=user_id,
@@ -344,6 +378,8 @@ async def run_orchestrator_endpoint(
         )
     except orchestrator_runner.OrchestratorRunError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    await _notify_orchestrator_run_finished(db, orchestrator, result)
+    return result
 
 
 async def _get_run_agent(db: FirestoreDB, orchestrator: dict) -> dict:
@@ -422,3 +458,51 @@ async def get_orchestrator_run(
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Orchestrator run not found")
     return await supervisor_service.orchestrator_run_trace(db, run)
+
+
+# ─── Inbound webhook token ──────────────────────────
+
+
+@router.post("/{orchestrator_id}/webhook-token")
+async def get_orchestrator_webhook_token(
+    orchestrator_id: UUID,
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    current_user: dict = Depends(get_current_user),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Get (or lazily generate) the inbound webhook token for an orchestrator (Admin+).
+
+    POSTing to ``/api/v1/webhooks/{token}`` starts an orchestrator run
+    with ``trigger_source="webhook"``. The token is a secret - treat it
+    like a password.
+    """
+    from app.services import inbound_webhooks
+
+    orchestrator = await _get_orchestrator_or_404(db, workspace, orchestrator_id)
+    row = inbound_webhooks.issue_token(
+        db, str(workspace.id), "orchestrator", str(orchestrator["id"]),
+        created_by=str(current_user.get("id") or ""),
+    )
+    return inbound_webhooks.token_response(row)
+
+
+@router.post("/{orchestrator_id}/webhook-token/rotate")
+async def rotate_orchestrator_webhook_token(
+    orchestrator_id: UUID,
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    current_user: dict = Depends(get_current_user),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Issue a new inbound webhook token for an orchestrator (Admin+).
+
+    The old token stops working at once: it answers 404 on the
+    inbound webhook URL.
+    """
+    from app.services import inbound_webhooks
+
+    orchestrator = await _get_orchestrator_or_404(db, workspace, orchestrator_id)
+    row = inbound_webhooks.rotate_token(
+        db, str(workspace.id), "orchestrator", str(orchestrator["id"]),
+        created_by=str(current_user.get("id") or ""),
+    )
+    return inbound_webhooks.token_response(row)

@@ -683,6 +683,8 @@ async def get_or_create_webhook_token(db: FirestoreDB, workflow: dict) -> str:
 
     The token is stored BOTH at the top level (``webhook_token`` - enables an
     indexed Firestore lookup) and inside ``trigger_config`` for display.
+    The inbound token row is kept in step so the generic webhook
+    endpoint reads one lookup.
     """
     token = workflow.get("webhook_token")
     if not token:
@@ -692,6 +694,29 @@ async def get_or_create_webhook_token(db: FirestoreDB, workflow: dict) -> str:
         cfg["webhook_token"] = token
         workflow["trigger_config"] = cfg
         db.set(WORKFLOWS, workflow["id"], workflow)
+    from app.services import inbound_webhooks
+
+    inbound_webhooks.sync_token(
+        db, str(workflow.get("workspace_id") or ""), "workflow", str(workflow["id"]), token,
+    )
+    return token
+
+
+async def rotate_webhook_token(db: FirestoreDB, workflow: dict) -> str:
+    """Issue a new webhook token for the workflow and invalidate the
+    old one immediately: the old token matches no lookup after this
+    returns, so it answers 404. The token row is kept in step."""
+    token = _gen_webhook_token()
+    workflow["webhook_token"] = token
+    cfg = dict(workflow.get("trigger_config") or {})
+    cfg["webhook_token"] = token
+    workflow["trigger_config"] = cfg
+    db.set(WORKFLOWS, workflow["id"], workflow)
+    from app.services import inbound_webhooks
+
+    inbound_webhooks.sync_token(
+        db, str(workflow.get("workspace_id") or ""), "workflow", str(workflow["id"]), token,
+    )
     return token
 
 

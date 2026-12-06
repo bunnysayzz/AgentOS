@@ -151,16 +151,10 @@ async def _notify_run_finished(db: FirestoreDB, agent: dict, result: dict) -> No
         return
     status = result.get("status")
     event = "run.completed" if status == "completed" else "run.failed"
-    payload = {
-        "event": event,
-        "run_id": str(result.get("run_id") or ""),
-        "agent_id": str(agent.get("id") or ""),
-        "status": status,
-        "output": result.get("output"),
-        "error": result.get("error"),
-    }
     try:
-        await outbound_webhooks.dispatch_event(db, str(workspace_id), event, payload)
+        await outbound_webhooks.notify_run_finished(
+            db, str(workspace_id), event, dict(result, agent_id=str(agent.get("id") or "")),
+        )
     except Exception as exc:  # noqa: BLE001 - a dead subscriber never fails the run
         logger.warning("run event dispatch failed: %s", exc)
     try:

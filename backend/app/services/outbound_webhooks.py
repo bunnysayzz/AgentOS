@@ -12,6 +12,7 @@ being silently marked delivered.
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -20,6 +21,8 @@ import httpx
 
 from app.core.db import FirestoreDB, new_id, now_iso
 from app.services.webhook_debugger import _is_safe_url
+
+logger = logging.getLogger(__name__)
 
 SUBSCRIPTIONS = "webhook_subscriptions"
 DELIVERIES = "webhook_deliveries"
@@ -232,6 +235,37 @@ async def deliver_to_url(
         (datetime.now(timezone.utc) + timedelta(seconds=_backoff_seconds(1))).isoformat(),
         response_body=response_body, error=error, payload=payload,
     )
+
+
+async def notify_run_finished(
+    db: FirestoreDB, workspace_id: str, event_type: str, run: dict
+) -> None:
+    """Fan one finished run out to every subscription listening for it.
+
+    The one fan-out every run path calls on completion and on failure
+    (agent, team, orchestrator, workflow). ``event_type`` is exactly
+    ``run.completed`` or ``run.failed``; ``run`` is the run result or
+    row, carrying ``run_id`` (or ``id``), ``status``, ``output`` and
+    ``error``, plus whichever of ``agent_id``, ``team_id``,
+    ``orchestrator_id``, ``workflow_id`` or ``execution_id`` identifies
+    what ran. Best-effort: a dead subscriber never fails the run.
+    """
+    if event_type not in ("run.completed", "run.failed"):
+        raise ValueError(f"unknown run event '{event_type}'")
+    payload: dict = {
+        "event": event_type,
+        "run_id": str(run.get("run_id") or run.get("id") or ""),
+        "status": run.get("status"),
+        "output": run.get("output"),
+        "error": run.get("error") or run.get("error_message"),
+    }
+    for key in ("agent_id", "team_id", "orchestrator_id", "workflow_id", "execution_id"):
+        if run.get(key):
+            payload[key] = str(run[key])
+    try:
+        await dispatch_event(db, str(workspace_id), event_type, payload)
+    except Exception as exc:  # noqa: BLE001 - a dead subscriber never fails the run
+        logger.warning("run event dispatch failed: %s", exc)
 
 
 async def dispatch_event(db: FirestoreDB, workspace_id: str, event: str, payload: dict) -> list[dict]:

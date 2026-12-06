@@ -285,6 +285,25 @@ async def get_webhook_token(
     }
 
 
+@router.post("/{workflow_id}/webhook-token/rotate")
+async def rotate_webhook_token(
+    workflow: Workflow = Depends(get_workflow_or_404),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Issue a new webhook token for a workflow (Admin+).
+
+    The old token stops working at once: it answers 404 on the
+    inbound webhook URL. The token is a secret - treat it like a
+    password.
+    """
+    token = await workflow_service.rotate_webhook_token(db, workflow)
+    return {
+        "token": token,
+        "webhook_path": f"/api/v1/webhooks/{token}",
+    }
+
+
 @router.post("/{workflow_id}/executions/{execution_id}/approve", response_model=WorkflowExecutionResponse)
 async def approve_execution(
     execution_id: UUID,

@@ -227,16 +227,10 @@ async def _notify_team_run_finished(db: FirestoreDB, team: dict, result: dict) -
         return
     status = result.get("status")
     event = "run.completed" if status == "completed" else "run.failed"
-    payload = {
-        "event": event,
-        "run_id": str(result.get("run_id") or ""),
-        "team_id": str(team.get("id") or ""),
-        "status": status,
-        "output": result.get("output"),
-        "error": result.get("error"),
-    }
     try:
-        await outbound_webhooks.dispatch_event(db, str(workspace_id), event, payload)
+        await outbound_webhooks.notify_run_finished(
+            db, str(workspace_id), event, dict(result, team_id=str(team.get("id") or "")),
+        )
     except Exception as exc:  # noqa: BLE001 - a dead subscriber never fails the run
         logger.warning("team run event dispatch failed: %s", exc)
     try:
@@ -446,3 +440,51 @@ async def get_team_run(
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Team run not found")
     return await supervisor_service.team_run_trace(db, run)
+
+
+# ─── Inbound webhook token ──────────────────────────
+
+
+@router.post("/{team_id}/webhook-token")
+async def get_team_webhook_token(
+    team_id: UUID,
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    current_user: dict = Depends(get_current_user),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Get (or lazily generate) the inbound webhook token for a team (Admin+).
+
+    POSTing to ``/api/v1/webhooks/{token}`` starts a team run with
+    ``trigger_source="webhook"``. The token is a secret - treat it
+    like a password.
+    """
+    from app.services import inbound_webhooks
+
+    team = await _get_team_or_404(db, workspace, team_id)
+    row = inbound_webhooks.issue_token(
+        db, str(workspace.id), "team", str(team["id"]),
+        created_by=str(current_user.get("id") or ""),
+    )
+    return inbound_webhooks.token_response(row)
+
+
+@router.post("/{team_id}/webhook-token/rotate")
+async def rotate_team_webhook_token(
+    team_id: UUID,
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    current_user: dict = Depends(get_current_user),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Issue a new inbound webhook token for a team (Admin+).
+
+    The old token stops working at once: it answers 404 on the
+    inbound webhook URL.
+    """
+    from app.services import inbound_webhooks
+
+    team = await _get_team_or_404(db, workspace, team_id)
+    row = inbound_webhooks.rotate_token(
+        db, str(workspace.id), "team", str(team["id"]),
+        created_by=str(current_user.get("id") or ""),
+    )
+    return inbound_webhooks.token_response(row)

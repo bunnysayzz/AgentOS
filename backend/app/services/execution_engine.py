@@ -2795,6 +2795,41 @@ async def _workflow_finish_totals(db: FirestoreDB, execution: dict) -> dict:
         }
 
 
+async def _notify_workflow_finished(
+    db: FirestoreDB,
+    execution: dict,
+    workspace_id: str | None,
+    status: str,
+    error: str | None = None,
+) -> None:
+    """Fan a finished workflow execution out to webhook subscriptions.
+
+    The workflow leg of the one fan-out: ``run.completed`` on success,
+    ``run.failed`` on failure, with the execution id as the run id.
+    Best-effort: a dead subscriber never fails the execution.
+    """
+    if not workspace_id:
+        return
+    from app.services import outbound_webhooks
+
+    event = "run.completed" if status == "completed" else "run.failed"
+    try:
+        await outbound_webhooks.notify_run_finished(
+            db, str(workspace_id), event,
+            {
+                "run_id": str(execution["id"]),
+                "id": str(execution["id"]),
+                "status": status,
+                "output": (execution.get("output_data") or {}).get("results"),
+                "error": error,
+                "workflow_id": str(execution.get("workflow_id") or ""),
+                "execution_id": str(execution["id"]),
+            },
+        )
+    except Exception as exc:  # noqa: BLE001 - a dead subscriber never fails the run
+        logger.warning("workflow run event dispatch failed: %s", exc)
+
+
 async def run_workflow_execution(
     db: FirestoreDB,
     execution_id: str,
@@ -2822,6 +2857,10 @@ async def run_workflow_execution(
     if workflow is None:
         if not run_definition.get("dag_definition"):
             await workflow_service.fail_execution(db, execution, "Workflow not found")
+            await _notify_workflow_finished(
+                db, execution, run_definition.get("workspace_id"),
+                "failed", "Workflow not found",
+            )
             return
         # The workflow row is gone (deleted mid-run). The snapshot still
         # has everything the run needs, so the run finishes from it.
@@ -2830,6 +2869,13 @@ async def run_workflow_execution(
             "workspace_id": run_definition.get("workspace_id"),
             "name": run_definition.get("workflow_name"),
         }
+
+    async def _notify_finished(status: str, error: str | None = None) -> None:
+        """Fan the finished execution out to webhook subscriptions."""
+        await _notify_workflow_finished(
+            db, execution, workflow.get("workspace_id") if workflow else None,
+            status, error,
+        )
 
     # Run from the snapshot taken at run start. A mid-run edit to the
     # workflow, an agent, or a prompt changes the next run, never this
@@ -2856,6 +2902,9 @@ async def run_workflow_execution(
         if str(rerun_from) not in {n.get("id") for n in nodes if n.get("id")}:
             await workflow_service.fail_execution(
                 db, execution, f"Node '{rerun_from}' is not in this workflow"
+            )
+            await _notify_finished(
+                "failed", f"Node '{rerun_from}' is not in this workflow",
             )
             return
         original = await workflow_service.get_execution(db, str(rerun_of))
@@ -2993,6 +3042,9 @@ async def run_workflow_execution(
             duration_ms=finish_totals["total_duration_ms"],
             cost_usd=finish_totals["total_cost_usd"],
         )
+        await _notify_workflow_finished(
+            db, target, workflow.get("workspace_id"), "completed",
+        )
     except Exception as exc:
         # A pause or cancel that lands between the last node and the
         # completion owns the row: completing or failing it here would
@@ -3023,4 +3075,8 @@ async def run_workflow_execution(
             duration_ms=finish_totals["total_duration_ms"],
             cost_usd=finish_totals["total_cost_usd"],
             error_message=str(exc)[:500],
+        )
+        await _notify_workflow_finished(
+            db, target, workflow.get("workspace_id") if workflow else None,
+            "failed", str(exc),
         )

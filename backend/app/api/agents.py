@@ -368,3 +368,49 @@ async def list_session_executions(
         db, session_id, workspace_id=workspace.id
     )
     return [AgentExecutionResponse.model_validate(e) for e in executions]
+
+
+# ─── Inbound webhook token ──────────────────────────
+
+
+@router.post("/{agent_id}/webhook-token")
+async def get_agent_webhook_token(
+    agent: Agent = Depends(get_agent_or_404),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    current_user: dict = Depends(get_current_user),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Get (or lazily generate) the inbound webhook token for an agent (Admin+).
+
+    POSTing to ``/api/v1/webhooks/{token}`` starts an agent run with
+    ``trigger_source="webhook"``. The token is a secret - treat it
+    like a password.
+    """
+    from app.services import inbound_webhooks
+
+    row = inbound_webhooks.issue_token(
+        db, str(workspace.id), "agent", str(agent["id"]),
+        created_by=str(current_user.get("id") or ""),
+    )
+    return inbound_webhooks.token_response(row)
+
+
+@router.post("/{agent_id}/webhook-token/rotate")
+async def rotate_agent_webhook_token(
+    agent: Agent = Depends(get_agent_or_404),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    current_user: dict = Depends(get_current_user),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Issue a new inbound webhook token for an agent (Admin+).
+
+    The old token stops working at once: it answers 404 on the
+    inbound webhook URL.
+    """
+    from app.services import inbound_webhooks
+
+    row = inbound_webhooks.rotate_token(
+        db, str(workspace.id), "agent", str(agent["id"]),
+        created_by=str(current_user.get("id") or ""),
+    )
+    return inbound_webhooks.token_response(row)
