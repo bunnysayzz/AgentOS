@@ -1374,7 +1374,9 @@ export type MutationAddEvaluationTestCaseArgs = {
 
 export type MutationApproveWorkflowExecutionArgs = {
   autoRun?: Scalars['Boolean']['input'];
+  decision?: InputMaybe<Scalars['String']['input']>;
   id: Scalars['ID']['input'];
+  note?: InputMaybe<Scalars['String']['input']>;
   workspaceId: Scalars['ID']['input'];
 };
 
