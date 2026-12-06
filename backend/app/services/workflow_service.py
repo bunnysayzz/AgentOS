@@ -1102,6 +1102,17 @@ async def cancel_execution(db: FirestoreDB, execution: dict) -> dict:
             execution["duration_ms"] = int((datetime.now(timezone.utc) - start).total_seconds() * 1000)
         except Exception:
             pass
+    # T10 G7: a cancelled run still finishes, so it carries the same
+    # write-once totals as a completed or failed one: child-run ledger
+    # sums plus the remaining graph spend, as they stand at cancel time.
+    try:
+        from app.services.execution_engine import _workflow_finish_totals
+
+        totals = await _workflow_finish_totals(db, execution)
+        execution["total_tokens"] = totals["total_tokens"]
+        execution["total_cost_usd"] = totals["total_cost_usd"]
+    except Exception:
+        pass
     db.set(WORKFLOW_EXECUTIONS, execution["id"], execution)
     return execution
 
@@ -1139,6 +1150,19 @@ async def approve_execution(
                 "note": (decision or {}).get("note") or "",
             }
             run_store.save_run(db, parked_run)
+    # T10 G6: a parked tool node carries the decision on the snapshot
+    # instead, and the resumed node reads it there. Reject is not
+    # decided here; the node fails with the rejection on resume.
+    elif (execution.get("snapshot") or {}).get("pending_tool"):
+        choice = (decision or {}).get("decision") or "approve"
+        if choice not in ("approve", "reject"):
+            raise WorkflowError(f"Unknown approval decision '{choice}'")
+        snapshot = dict(execution.get("snapshot") or {})
+        snapshot["pending_tool_decision"] = {
+            "decision": choice,
+            "note": (decision or {}).get("note") or "",
+        }
+        execution["snapshot"] = snapshot
     execution["status"] = WorkflowExecutionStatus.RUNNING.value
     db.set(WORKFLOW_EXECUTIONS, execution["id"], execution)
     return execution
