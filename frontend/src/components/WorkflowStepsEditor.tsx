@@ -174,8 +174,38 @@ export function dagToSteps(dag: { nodes?: { id?: string; type?: string; name?: s
   })
 }
 
-export default function WorkflowStepsEditor({ steps, onChange, wsId }: { steps: WorkflowStep[]; onChange: (steps: WorkflowStep[]) => void; wsId?: string }) {
+/**
+ * The steps list. In read-only mode (the canvas is the editor since C2)
+ * it renders a static list with no controls; editing happens on the
+ * Canvas tab.
+ */
+export default function WorkflowStepsEditor({ steps, onChange, wsId, readOnly }: { steps: WorkflowStep[]; onChange: (steps: WorkflowStep[]) => void; wsId?: string; readOnly?: boolean }) {
   const options = useStepOptions(wsId)
+  if (readOnly) {
+    return (
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <p className="text-sm font-medium text-surface-300">Steps</p>
+          <span className="text-xs text-surface-500">run in order, top to bottom</span>
+        </div>
+        {steps.length === 0 && (
+          <p className="text-sm text-surface-500">No steps yet. Use the Canvas tab to build this workflow.</p>
+        )}
+        <ol className="space-y-2">
+          {steps.map((step, i) => (
+            <li key={step.id} className="flex items-center gap-3 py-2 px-3 rounded-xl bg-surface-800/50">
+              <span className="text-xs font-semibold text-surface-500 w-5 flex-shrink-0">{i + 1}.</span>
+              <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full border border-surface-600/50 text-surface-400 flex-shrink-0">{step.type}</span>
+              <span className="text-sm font-medium truncate">{step.name || step.id}</span>
+              {step.config.trim() && (
+                <span className="text-xs text-surface-500 font-mono truncate hidden sm:inline">{step.config.trim().slice(0, 80)}</span>
+              )}
+            </li>
+          ))}
+        </ol>
+      </div>
+    )
+  }
   const update = (i: number, patch: Partial<WorkflowStep>) => {
     const next = steps.map((s, j) => (j === i ? { ...s, ...patch } : s))
     onChange(next)

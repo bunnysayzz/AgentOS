@@ -1,0 +1,479 @@
+import type { Edge, Node } from '@xyflow/react'
+
+/** The stored DAG shape (workflow row `dag_definition`). */
+export interface DagNode {
+  id: string
+  type: string
+  name?: string
+  position?: { x: number; y: number }
+  config?: Record<string, unknown>
+  /** Legacy ordering hint on seeded rows; edges are the source of truth. */
+  depends_on?: string[]
+  [key: string]: unknown
+}
+
+export interface DagEdge {
+  source: string
+  target: string
+  /** Condition node output handle: 'true' | 'false'. Switch case label. */
+  sourceHandle?: string
+  /** 'true' | 'false', only from a condition node. */
+  condition?: string | boolean
+  label?: string
+}
+
+export interface DagNote {
+  id: string
+  text: string
+  position?: { x: number; y: number }
+}
+
+export interface DagDefinition {
+  nodes?: DagNode[]
+  edges?: DagEdge[]
+  notes?: DagNote[]
+}
+
+/** One registry entry from GET /workflows/node-types. */
+export interface NodeTypeEntry {
+  type: string
+  group: string | null
+  label: string
+  handles: {
+    in?: number | null
+    out?: number | null
+    out_labels?: string[]
+    body?: boolean
+  }
+  required_config: string[]
+  config_schema: {
+    type: string
+    properties?: Record<string, Record<string, unknown>>
+    required?: string[]
+    description?: string
+  }
+  engine_runner: string | null
+  available: boolean
+}
+
+export const TRIGGER_NODE_ID = 'trigger'
+
+/** Palette group order (same order as the backend registry). */
+export const GROUP_ORDER = ['Trigger', 'Agents', 'Logic', 'Data', 'Delivery', 'Control']
+
+/** Legacy type aliases the engine accepts, mapped to canonical types. */
+export const TYPE_ALIASES: Record<string, string> = {
+  agent_call: 'agent',
+  tool_call: 'tool',
+  webhook: 'tool',
+  iteration: 'loop',
+  subworkflow: 'sub_workflow',
+  workflow: 'sub_workflow',
+  approval_gate: 'approval',
+  human_input: 'approval',
+}
+
+export function canonicalType(ntype: string | null | undefined): string | null {
+  if (!ntype) return null
+  const lowered = ntype.toLowerCase()
+  return TYPE_ALIASES[lowered] || lowered
+}
+
+/** Data carried on every canvas node. */
+export interface CanvasNodeData extends Record<string, unknown> {
+  nodeType: string
+  group: string | null
+  label: string
+  name: string
+  config: Record<string, unknown>
+  errors: string[]
+  /** True for the virtual trigger node (edge source only, never stored). */
+  isTrigger?: boolean
+  triggerType?: string
+  disabled?: boolean
+}
+
+export type CanvasNode = Node<CanvasNodeData, 'canvas' | 'trigger'>
+export type CanvasEdge = Edge<{ label?: string; condition?: string }>
+
+export const NODE_WIDTH = 220
+export const NODE_HEIGHT = 72
+export const COLUMN_GAP = 300
+export const ROW_GAP = 130
+
+/** Condition operators the backend accepts (mirrors workflow_service). */
+export const CONDITION_OPERATORS = new Set([
+  'equals',
+  'not_equals',
+  'contains',
+  'not_contains',
+  'starts_with',
+  'ends_with',
+  'greater_than',
+  'less_than',
+  'greater_or_equal',
+  'less_or_equal',
+  'is_empty',
+  'is_not_empty',
+])
+
+/** Depth of each node from the trigger/start, following edges. */
+export function computeDepths(nodes: DagNode[], edges: DagEdge[]): Map<string, number> {
+  const depths = new Map<string, number>()
+  const byTarget = new Map<string, string[]>()
+  for (const e of edges) {
+    const list = byTarget.get(e.target) || []
+    list.push(e.source)
+    byTarget.set(e.target, list)
+  }
+  const visiting = new Set<string>()
+  const visit = (id: string): number => {
+    if (depths.has(id)) return depths.get(id)!
+    if (visiting.has(id)) return 0
+    visiting.add(id)
+    let max = -1
+    for (const src of byTarget.get(id) || []) {
+      if (src === TRIGGER_NODE_ID) continue
+      max = Math.max(max, visit(src))
+    }
+    visiting.delete(id)
+    const depth = max + 1
+    depths.set(id, depth)
+    return depth
+  }
+  for (const n of nodes) visit(n.id)
+  return depths
+}
+
+/**
+ * Layered auto-layout: trigger left, nodes in topological order left to
+ * right, branches stacked vertically. Only nodes without a position get
+ * one; positioned nodes keep theirs.
+ */
+export function autoLayout(dag: DagDefinition): Map<string, { x: number; y: number }> {
+  const nodes = dag.nodes || []
+  const edges = deriveEdges(dag)
+  const depths = computeDepths(nodes, edges)
+  const placed = new Map<string, { x: number; y: number }>()
+  const columnCount = new Map<number, number>()
+  for (const n of nodes) {
+    if (n.position && typeof n.position.x === 'number' && typeof n.position.y === 'number') {
+      placed.set(n.id, { x: n.position.x, y: n.position.y })
+      continue
+    }
+    const depth = depths.get(n.id) || 0
+    const slot = columnCount.get(depth) || 0
+    columnCount.set(depth, slot + 1)
+    placed.set(n.id, { x: 80 + depth * COLUMN_GAP, y: 80 + slot * ROW_GAP })
+  }
+  return placed
+}
+
+/**
+ * Edges for the canvas. Stored edges win; a DAG without edges derives
+ * them from `depends_on`, falling back to a linear chain in node order
+ * (the seeded demo shape). Every node ends up connected.
+ */
+export function deriveEdges(dag: DagDefinition): DagEdge[] {
+  const nodes = dag.nodes || []
+  if (nodes.length === 0) return []
+  if (dag.edges && dag.edges.length > 0) return dag.edges
+  const edges: DagEdge[] = []
+  const fromDepends = nodes.some((n) => (n.depends_on || []).length > 0)
+  if (fromDepends) {
+    const seen = new Set<string>()
+    for (const n of nodes) {
+      const deps = (n.depends_on || []).filter((d) => nodes.some((x) => x.id === d))
+      if (deps.length === 0 && !seen.has(n.id)) {
+        edges.push({ source: TRIGGER_NODE_ID, target: n.id })
+      }
+      for (const d of deps) edges.push({ source: d, target: n.id })
+      seen.add(n.id)
+    }
+    return edges
+  }
+  edges.push({ source: TRIGGER_NODE_ID, target: nodes[0].id })
+  for (let i = 1; i < nodes.length; i++) {
+    edges.push({ source: nodes[i - 1].id, target: nodes[i].id })
+  }
+  return edges
+}
+
+/** Stored DAG -> React Flow nodes and edges. */
+export function dagToFlow(
+  dag: DagDefinition,
+  nodeTypes: NodeTypeEntry[],
+  triggerType?: string,
+): { nodes: CanvasNode[]; edges: CanvasEdge[] } {
+  const byType = new Map(nodeTypes.map((t) => [t.type, t]))
+  const positions = autoLayout(dag)
+  const edges = deriveEdges(dag)
+  const nodes: CanvasNode[] = [
+    {
+      id: TRIGGER_NODE_ID,
+      type: 'trigger',
+      position: { x: -260, y: 80 },
+      data: {
+        nodeType: 'trigger',
+        group: 'Trigger',
+        label: 'Trigger',
+        name: triggerLabel(triggerType),
+        config: {},
+        errors: [],
+        isTrigger: true,
+        triggerType,
+      },
+    },
+  ]
+  for (const n of dag.nodes || []) {
+    const canonical = canonicalType(n.type) || n.type
+    const entry = byType.get(canonical)
+    const pos = positions.get(n.id) || { x: 80, y: 80 }
+    nodes.push({
+      id: n.id,
+      type: 'canvas',
+      position: { x: pos.x, y: pos.y },
+      data: {
+        nodeType: canonical,
+        group: entry?.group ?? null,
+        label: entry?.label || n.type,
+        name: n.name || n.id,
+        config: (n.config as Record<string, unknown>) || {},
+        errors: [],
+      },
+    })
+  }
+  const flowEdges: CanvasEdge[] = edges.map((e) => {
+    const handle = edgeSourceHandle(e)
+    return {
+      id: `${e.source}:${handle || 'out'}->${e.target}`,
+      source: e.source,
+      target: e.target,
+      sourceHandle: handle || undefined,
+      targetHandle: 'in',
+      type: 'canvas',
+      data: {
+        label: e.condition != null ? String(e.condition) : e.label,
+        condition: e.condition != null ? String(e.condition) : undefined,
+      },
+    }
+  })
+  return { nodes, edges: flowEdges }
+}
+
+function triggerLabel(triggerType?: string): string {
+  switch ((triggerType || 'manual').toLowerCase()) {
+    case 'webhook':
+      return 'Webhook trigger'
+    case 'schedule':
+      return 'Schedule trigger'
+    case 'form':
+      return 'Form trigger'
+    default:
+      return 'Manual trigger'
+  }
+}
+
+function edgeSourceHandle(e: DagEdge): string | null {
+  if (e.sourceHandle) return e.sourceHandle
+  if (e.condition != null) return String(e.condition)
+  return null
+}
+
+/** React Flow nodes and edges -> stored DAG (trigger node dropped). */
+export function flowToDag(nodes: CanvasNode[], edges: CanvasEdge[]): DagDefinition {
+  const dagNodes: DagNode[] = []
+  for (const n of nodes) {
+    if (n.id === TRIGGER_NODE_ID) continue
+    dagNodes.push({
+      id: n.id,
+      type: n.data.nodeType,
+      name: n.data.name,
+      position: { x: Math.round(n.position.x), y: Math.round(n.position.y) },
+      ...(Object.keys(n.data.config).length > 0 ? { config: n.data.config } : {}),
+    })
+  }
+  const dagEdges: DagEdge[] = edges.map((e) => {
+    const out: DagEdge = { source: e.source, target: e.target }
+    const handle = e.sourceHandle
+    if (handle === 'true' || handle === 'false') {
+      out.condition = handle
+    } else if (handle && handle !== 'out') {
+      out.sourceHandle = handle
+    }
+    if (e.data?.label && !out.condition) out.label = e.data.label
+    return out
+  })
+  return { nodes: dagNodes, edges: dagEdges }
+}
+
+export interface ClientValidation {
+  /** DAG-level errors (block save/run). */
+  errors: string[]
+  /** Per-node errors, keyed by node id. */
+  nodeErrors: Record<string, string[]>
+  /** Non-blocking warnings, e.g. template refs to unknown nodes. */
+  warnings: string[]
+}
+
+/**
+ * Client-side mirror of the backend `validate_dag` rules that can be
+ * checked without a server round-trip. The backend is authoritative on
+ * save; this drives the error dots and disables Run.
+ */
+export function validateDagClient(
+  dag: DagDefinition,
+  nodeTypes: NodeTypeEntry[],
+): ClientValidation {
+  const errors: string[] = []
+  const warnings: string[] = []
+  const nodeErrors: Record<string, string[]> = {}
+  const nodes = dag.nodes || []
+  const edges = dag.edges || []
+  const byType = new Map(nodeTypes.map((t) => [t.type, t]))
+  if (nodes.length === 0) {
+    errors.push('DAG must have at least one node')
+    return { errors, nodeErrors, warnings }
+  }
+  const ids = new Set<string>()
+  for (const n of nodes) {
+    const errs: string[] = []
+    if (!n.id) errs.push('missing id')
+    else if (ids.has(n.id)) errs.push(`duplicate node id: ${n.id}`)
+    else ids.add(n.id)
+    const canonical = canonicalType(n.type)
+    const entry = canonical ? byType.get(canonical) : undefined
+    if (!n.type) errs.push('missing type')
+    else if (!entry) errs.push(`unknown node type '${n.type}'`)
+    if (entry) {
+      const cfg = (n.config as Record<string, unknown>) || {}
+      for (const key of entry.required_config) {
+        if (cfg[key] === undefined || cfg[key] === '' || cfg[key] === null) {
+          errs.push(`missing required config: ${key}`)
+        }
+      }
+      if (canonical === 'prompt' && !cfg.prompt_id && !cfg.prompt) {
+        errs.push('prompt node needs prompt_id or an inline prompt')
+      }
+      if (canonical === 'agent' && !cfg.agent_id && !n.name) {
+        errs.push('agent node needs agent_id or a name')
+      }
+      if (canonical === 'condition') {
+        // Presence of `expression` is already covered by the registry
+        // required_config loop above; here only the shape the backend
+        // enforces: a known operator and a 'left' value.
+        const expr = cfg.expression ?? cfg.condition
+        if (expr !== undefined && expr !== '' && expr !== null && typeof expr === 'object') {
+          const op = String(
+            (expr as Record<string, unknown>).operator || 'equals',
+          ).toLowerCase()
+          if (!CONDITION_OPERATORS.has(op)) {
+            errs.push(`condition node: unknown operator '${op}'`)
+          }
+          if (!('left' in (expr as Record<string, unknown>))) {
+            errs.push("condition expression needs a 'left' value")
+          }
+        }
+      }
+      if (canonical === 'loop') {
+        // Presence of `items`/`nodes` is already covered by the
+        // registry required_config loop; the backend also needs a
+        // non-empty body, which an empty array would pass above.
+        const body = cfg.nodes
+        if (!Array.isArray(body) || body.length === 0) {
+          errs.push('loop node needs a non-empty body')
+        }
+      }
+    }
+    if (errs.length > 0) nodeErrors[n.id] = errs
+  }
+  for (let i = 0; i < edges.length; i++) {
+    const e = edges[i]
+    if (e.source && e.source !== TRIGGER_NODE_ID && !ids.has(e.source)) {
+      errors.push(`Edge ${i}: source '${e.source}' not found in nodes`)
+    }
+    if (e.target === TRIGGER_NODE_ID) {
+      errors.push(`Edge ${i}: the trigger has no input`)
+    } else if (e.target && !ids.has(e.target)) {
+      errors.push(`Edge ${i}: target '${e.target}' not found in nodes`)
+    }
+    if (e.condition != null) {
+      const label = String(e.condition).toLowerCase()
+      if (label !== 'true' && label !== 'false') {
+        errors.push(`Edge ${i}: condition must be 'true' or 'false'`)
+      } else {
+        const src = nodes.find((n) => n.id === e.source)
+        if (src && canonicalType(src.type) !== 'condition') {
+          errors.push(`Edge ${i}: condition label only makes sense from a condition node`)
+        }
+      }
+    }
+  }
+  // Cycle check (DFS over edges).
+  const adjacency = new Map<string, string[]>()
+  for (const e of edges) {
+    if (e.source === TRIGGER_NODE_ID) continue
+    const list = adjacency.get(e.source) || []
+    list.push(e.target)
+    adjacency.set(e.source, list)
+  }
+  const visiting = new Set<string>()
+  const done = new Set<string>()
+  let cycle = false
+  const dfs = (id: string) => {
+    if (cycle || done.has(id)) return
+    if (visiting.has(id)) {
+      cycle = true
+      return
+    }
+    visiting.add(id)
+    for (const next of adjacency.get(id) || []) dfs(next)
+    visiting.delete(id)
+    done.add(id)
+  }
+  for (const n of nodes) dfs(n.id)
+  if (cycle) errors.push('DAG contains a cycle - workflows must be acyclic')
+  // Connected check, same rule as the backend: with edges present, every
+  // node must appear on at least one edge.
+  if (edges.length > 0) {
+    const connected = new Set<string>()
+    for (const e of edges) {
+      if (e.source && e.source !== TRIGGER_NODE_ID) connected.add(e.source)
+      if (e.target) connected.add(e.target)
+    }
+    for (const n of nodes) {
+      if (!connected.has(n.id)) {
+        ;(nodeErrors[n.id] = nodeErrors[n.id] || []).push('disconnected (no incoming or outgoing edges)')
+      }
+    }
+  }
+  // Template references to unknown node ids are warnings, not errors:
+  // the field may appear at run time from a tool.
+  const templateRe = /\{\{\s*([a-zA-Z0-9_-]+)\./g
+  const scan = (value: unknown) => {
+    if (typeof value === 'string') {
+      for (const m of value.matchAll(templateRe)) {
+        const ref = m[1]
+        if (ref !== 'trigger' && ref !== 'static' && !ids.has(ref)) {
+          warnings.push(`template references unknown node '${ref}'`)
+        }
+      }
+    } else if (Array.isArray(value)) {
+      value.forEach(scan)
+    } else if (value && typeof value === 'object') {
+      Object.values(value as Record<string, unknown>).forEach(scan)
+    }
+  }
+  for (const n of nodes) scan(n.config)
+  return { errors, nodeErrors, warnings: [...new Set(warnings)] }
+}
+
+/** Group colour per palette group (left border on the node card). */
+export const GROUP_BORDER: Record<string, string> = {
+  Agents: 'border-l-blue-500',
+  Logic: 'border-l-amber-500',
+  Data: 'border-l-emerald-500',
+  Delivery: 'border-l-purple-500',
+  Control: 'border-l-red-500',
+  Trigger: 'border-l-orange-500',
+}
