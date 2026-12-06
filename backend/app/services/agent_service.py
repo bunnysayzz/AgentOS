@@ -1,6 +1,7 @@
 """Agent service - CRUD, execution lifecycle, state machine (Firestore-backed)."""
 
 import asyncio
+import copy
 import json
 import uuid
 from datetime import datetime, timezone
@@ -12,6 +13,26 @@ from app.schemas.agent import AgentCreate, AgentUpdate, AgentExecutionCreate
 from app.services import auth_service, run_store, workspace_service
 
 AGENTS = "agents"
+GALLERY_SNAPSHOTS = "gallery_snapshots"
+
+# Fields frozen into a gallery snapshot at publish time: everything the
+# gallery serves and a clone copies. Anything not listed here (status,
+# version, deleted_at, the published flag itself) stays live-only: the
+# gallery shows the live status, and inclusion is governed by the live
+# row's published flag plus the snapshot, never by the live fields.
+SNAPSHOT_FIELDS = (
+    "name",
+    "description",
+    "system_prompt",
+    "prompt_id",
+    "prompt_version",
+    "model_provider",
+    "model_name",
+    "temperature",
+    "max_tokens",
+    "config",
+    "tool_ids",
+)
 
 # T7: there is no agent_executions collection any more. The run row in
 # agent_runs is the only run record, and the legacy execution shape is
@@ -237,9 +258,96 @@ async def delete_agent(db: FirestoreDB, agent: dict) -> None:
     agent["published"] = False
     agent["published_at"] = None
     db.set(AGENTS, agent["id"], agent)
+    # A deleted agent leaves the gallery too: drop its snapshots so no
+    # frozen copy keeps serving after the live row is gone.
+    _delete_snapshots(db, agent["id"])
 
 
 # ─── Gallery (publish / unpublish / clone) ─────────────
+
+
+def get_latest_snapshot(db: FirestoreDB, agent_id: str) -> dict | None:
+    """The newest gallery snapshot for an agent, or None."""
+    rows = db.query(GALLERY_SNAPSHOTS, "agent_id", str(agent_id))
+    if not rows:
+        return None
+    return max(rows, key=lambda r: (r.get("snapshot_version") or 0, r.get("created_at") or ""))
+
+
+def _delete_snapshots(db: FirestoreDB, agent_id: str) -> None:
+    for snap in db.query(GALLERY_SNAPSHOTS, "agent_id", str(agent_id)):
+        db.delete(GALLERY_SNAPSHOTS, str(snap["id"]))
+
+
+def _write_snapshot(
+    db: FirestoreDB, agent: dict, version: int, published_at: str
+) -> dict:
+    """Freeze the live agent's publishable fields as a snapshot row.
+
+    Deep-copied: the in-memory store hands out the same dict objects,
+    so a shallow copy would let a later live edit mutate the frozen
+    row through the shared config / tool_ids references.
+    """
+    snap = stamp({
+        "agent_id": str(agent["id"]),
+        "snapshot_version": version,
+        "published_at": published_at,
+        "workspace_id": agent.get("workspace_id"),
+        **{f: copy.deepcopy(agent.get(f)) for f in SNAPSHOT_FIELDS},
+    })
+    db.add(GALLERY_SNAPSHOTS, snap)
+    return snap
+
+
+def _backfill_snapshot(db: FirestoreDB, agent: dict) -> dict:
+    """Lazy migration for agents published before snapshots existed.
+
+    The gallery never serves a live row, not even a legacy publish:
+    the first gallery read after the deploy freezes the live row as
+    version 1, and every later read serves that frozen copy.
+    """
+    return _write_snapshot(
+        db, agent, 1, agent.get("published_at") or now_iso()
+    )
+
+
+def _snapshot_view(db: FirestoreDB, agent: dict, snap: dict) -> dict:
+    """An agent-shaped dict built from the frozen snapshot.
+
+    The id stays the live agent's id (gallery URLs and clone-by-id
+    both key on it); every publishable field comes from the snapshot,
+    deep-copied again so a caller mutating the view (the runtime caps
+    max_tokens on the dict it runs) can never touch the stored row.
+    Status is the one live field: pausing a published agent still
+    shows as paused in the gallery, exactly as before.
+    """
+    view = {
+        "id": agent["id"],
+        "workspace_id": snap.get("workspace_id") or agent.get("workspace_id"),
+        "status": agent.get("status"),
+        "version": agent.get("version"),
+        "published": True,
+        "published_at": snap.get("published_at"),
+        "created_at": snap.get("created_at"),
+        "updated_at": snap.get("updated_at"),
+        "cloned_from": agent.get("cloned_from"),
+    }
+    for field in SNAPSHOT_FIELDS:
+        view[field] = copy.deepcopy(snap.get(field))
+    return view
+
+
+def _published_view(db: FirestoreDB, agent: dict) -> dict | None:
+    """The enriched gallery view of a live agent row, or None.
+
+    Returns None when the agent is not published or is deleted. The
+    frozen copy is what the gallery serves; the live row only gates
+    inclusion.
+    """
+    if agent is None or agent.get("deleted_at") or not agent.get("published"):
+        return None
+    snap = get_latest_snapshot(db, agent["id"]) or _backfill_snapshot(db, agent)
+    return _enrich_gallery_agent(db, _snapshot_view(db, agent, snap))
 
 
 async def set_published(db: FirestoreDB, agent: dict, published: bool) -> dict:
@@ -247,6 +355,13 @@ async def set_published(db: FirestoreDB, agent: dict, published: bool) -> dict:
 
     Only ACTIVE agents can be published - a draft/paused agent has no place
     in a public gallery.
+
+    Publishing freezes the agent's publishable fields into a new
+    gallery_snapshots row (versioned, so republishing writes a new
+    version and the gallery moves to it). Editing the live agent
+    afterwards touches the live row only; the snapshot, and what the
+    gallery serves, does not move until the next publish. Unpublishing
+    drops the snapshots, so the gallery stops serving the agent at once.
     """
     if published and agent.get("status") != AgentStatus.ACTIVE.value:
         raise AgentError(
@@ -256,6 +371,12 @@ async def set_published(db: FirestoreDB, agent: dict, published: bool) -> dict:
     agent["published"] = published
     agent["published_at"] = now_iso() if published else None
     db.set(AGENTS, agent["id"], agent)
+    if published:
+        latest = get_latest_snapshot(db, agent["id"])
+        version = ((latest or {}).get("snapshot_version") or 0) + 1
+        _write_snapshot(db, agent, version, agent["published_at"])
+    else:
+        _delete_snapshots(db, agent["id"])
     return agent
 
 
@@ -280,21 +401,33 @@ async def list_published_agents(
     """List all published agents (newest first) with author info.
 
     The single equality filter (published == True) is pushed to Firestore;
-    soft-deletes are filtered out in Python.
+    soft-deletes are filtered out in Python. What each row serves is the
+    frozen snapshot, never the live row: editing a published agent does
+    not move what the gallery shows until the next publish.
     """
     rows = [r for r in db.query(AGENTS, "published", True) if not r.get("deleted_at")]
-    rows.sort(key=lambda r: r.get("published_at") or "", reverse=True)
-    total = len(rows)
+    views = []
+    for r in rows:
+        view = _published_view(db, r)
+        if view is not None:
+            views.append(view)
+    views.sort(key=lambda r: r.get("published_at") or "", reverse=True)
+    total = len(views)
     start = (page - 1) * page_size
-    return [_enrich_gallery_agent(db, r) for r in rows[start : start + page_size]], total
+    return views[start : start + page_size], total
 
 
 async def get_published_agent_by_id(db: FirestoreDB, agent_id: str) -> dict | None:
-    """Get a single published agent (public gallery view)."""
+    """Get a single published agent (public gallery view).
+
+    Returns the frozen snapshot, not the live row: the demo guest chat
+    and the clone path both read through here, so both run / copy the
+    published version, not whatever the live agent has become since.
+    """
     agent = await get_agent_by_id(db, agent_id)
-    if agent is None or not agent.get("published"):
+    if agent is None:
         return None
-    return _enrich_gallery_agent(db, agent)
+    return _published_view(db, agent)
 
 
 async def clone_agent(db: FirestoreDB, source: dict, target_workspace_id: str) -> dict:
