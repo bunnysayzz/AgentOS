@@ -201,7 +201,10 @@ export default function CommandPalette() {
     }))
 
     const quick: CmdItem[] = [
-      { id: 'new-ws', label: 'New workspace', hint: 'Create', icon: PlusIcon, group: 'Actions', keywords: 'create workspace new', action: () => { navigate('/workspaces?new=1'); close() } },
+      // Guests see demo only: no workspace creation anywhere.
+      ...(!isGuest
+        ? [{ id: 'new-ws', label: 'New workspace', hint: 'Create', icon: PlusIcon, group: 'Actions', keywords: 'create workspace new', action: () => { navigate('/workspaces?new=1'); close() } }]
+        : []),
       { id: 'invite-teammate', label: 'Invite teammate', hint: 'Invite', icon: UserPlusIcon, group: 'Actions', keywords: 'invite teammate member add team', action: () => { if (selectedWorkspaceId) navigate(`/workspaces/${selectedWorkspaceId}`); else navigate('/workspaces'); close() } },
       { id: 'new-agent', label: 'New agent', hint: 'Create', icon: BotIcon, group: 'Actions', keywords: 'create agent new', action: () => { navigate('/agents'); close() } },
       { id: 'new-workflow', label: 'New workflow', hint: 'Create', icon: WorkflowIcon, group: 'Actions', keywords: 'create workflow new', action: () => { navigate('/workflows'); close() } },

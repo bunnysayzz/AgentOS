@@ -98,6 +98,27 @@ describe('Sidebar brand link', () => {
     })
   })
 
+  it('hides New workspace for a guest, but keeps View all workspaces', async () => {
+    // Guests see demo only: no workspace creation anywhere.
+    useAuthStore.setState({
+      accessToken: null, refreshToken: null, user: null,
+      isAuthenticated: false, justSignedIn: false, signedInAt: null,
+    })
+    useWorkspaceStore.getState().clearSelectedWorkspace()
+    queryClient.setQueryData(['demo-workspace'], {
+      id: 'demo-1', name: 'Demo Workspace', slug: 'demo', is_demo: true,
+      counts: { agents: 4, workflows: 3, prompts: 3, tools: 5, memory_entries: 3, artifacts: 1 },
+      published_agents: [],
+    })
+    const user = userEvent.setup()
+    renderSidebar()
+
+    await user.click(await screen.findByRole('button', { name: /select workspace/i }))
+    expect(await screen.findByText('Demo Workspace')).toBeInTheDocument()
+    expect(screen.queryByText('New workspace')).not.toBeInTheDocument()
+    expect(screen.getByText('View all workspaces')).toBeInTheDocument()
+  })
+
   it('switcher dropdown is a solid panel, not glass', async () => {
     // Regression: the dropdown used glass-panel, 50% transparent in
     // dark mode, so page content showed through it. Floating surfaces
