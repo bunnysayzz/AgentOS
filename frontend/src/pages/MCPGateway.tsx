@@ -9,6 +9,7 @@ import CustomMcpServers, { type MarketplacePrefill } from '@/components/mcp/Cust
 import McpServerSection from '@/components/mcp/McpServerSection'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import PageHeader from '@/components/PageHeader'
+import { Skeleton } from '@/components/Skeleton'
 import EmptyState from '@/components/EmptyState'
 import TabBar, { type TabItem } from '@/components/TabBar'
 import { toast } from '@/components/Toast'
@@ -135,7 +136,13 @@ export default function MCPGateway() {
           <div className="flex items-center gap-2">
             <h2 className="microlabel">Best open-source servers</h2>
             <span className="h-px flex-1 bg-white/[0.06]" />
-            <span className="chip">{serverList.length} available</span>
+            {/* No count while loading: the list starts empty, so "0
+                available" flashes before the real count resolves. */}
+            {marketplaceQuery.isLoading ? (
+              <Skeleton className="h-5 w-20 rounded-full" />
+            ) : (
+              <span className="chip">{serverList.length} available</span>
+            )}
           </div>
           <p className="text-xs text-surface-500 -mt-2">
             The best-maintained open-source MCP servers, verified against their upstream repos.

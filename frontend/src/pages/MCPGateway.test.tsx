@@ -131,6 +131,18 @@ describe('MCPGateway - Your servers tab', () => {
     expect(screen.getByText('fetch')).toBeInTheDocument()
   })
 
+  it('does not read "0 available" while the marketplace is still loading', async () => {
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.endsWith('/mcp/marketplace')) return new Promise(() => {})
+      if (url.endsWith('/mcp/tools')) return Promise.resolve({ data: TOOLS })
+      return Promise.resolve({ data: [] })
+    })
+    renderMcp(['/mcp'])
+
+    expect(await screen.findByText('Best open-source servers')).toBeInTheDocument()
+    expect(screen.queryByText(/\d+ available/)).not.toBeInTheDocument()
+  })
+
   it('falls back to Your servers for an unknown ?tab= value', async () => {
     renderMcp(['/mcp?tab=nope'])
 

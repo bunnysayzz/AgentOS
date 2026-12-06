@@ -52,6 +52,16 @@ export function SkeletonTable({ rows = 5 }: { rows?: number }) {
   )
 }
 
+export function SkeletonStatCard() {
+  return (
+    <div className="card p-5 space-y-3">
+      <Skeleton className="h-[18px] w-[18px] rounded" />
+      <Skeleton className="h-8 w-16" />
+      <Skeleton className="h-3 w-20" />
+    </div>
+  )
+}
+
 export function SkeletonPage() {
   return (
     <div className="space-y-6">
@@ -77,4 +87,117 @@ export function SkeletonPage() {
       </div>
     </div>
   )
+}
+
+function SkeletonHeader() {
+  return (
+    <div className="flex items-center justify-between">
+      <div className="space-y-2">
+        <Skeleton className="h-7 w-48" />
+        <Skeleton className="h-4 w-72" />
+      </div>
+      <Skeleton className="h-10 w-32 rounded-xl" />
+    </div>
+  )
+}
+
+// Telemetry stats tab: six stat cards in the same 2/3/6 grid as the
+// loaded page, then the events-by-type panel.
+export function SkeletonTelemetry() {
+  return (
+    <div className="space-y-6">
+      <SkeletonHeader />
+      <div className="flex gap-2">
+        {Array.from({ length: 5 }).map((_, i) => (
+          <Skeleton key={i} className="h-9 w-24 rounded-full" />
+        ))}
+      </div>
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+        {Array.from({ length: 6 }).map((_, i) => (
+          <SkeletonStatCard key={i} />
+        ))}
+      </div>
+      <div className="glass-panel p-5 space-y-3">
+        <Skeleton className="h-5 w-32" />
+        {Array.from({ length: 3 }).map((_, i) => (
+          <div key={i} className="flex items-center justify-between py-1.5">
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-2 w-24 rounded-full" />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// Execution Graphs: recent-executions list panel, the load-by-ID row,
+// then the tall graph canvas.
+export function SkeletonGraphs() {
+  return (
+    <div className="space-y-6">
+      <SkeletonHeader />
+      <div className="glass-panel p-5 space-y-3">
+        <Skeleton className="h-4 w-36" />
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="flex items-center gap-3 py-2.5 border-t border-surface-800/50">
+            <Skeleton className="h-5 w-16 rounded-full" />
+            <Skeleton className="h-4 w-1/3" />
+            <Skeleton className="h-4 w-20 ml-auto" />
+          </div>
+        ))}
+      </div>
+      <div className="flex gap-2">
+        <Skeleton className="h-10 flex-1 rounded-xl" />
+        <Skeleton className="h-10 w-28 rounded-xl" />
+      </div>
+      <div className="glass-panel p-5">
+        <Skeleton className="h-96 w-full" />
+      </div>
+    </div>
+  )
+}
+
+// Orchestrators (and Teams): a two-column grid of cards.
+export function SkeletonCardGrid({ cards = 2 }: { cards?: number }) {
+  return (
+    <div className="space-y-6">
+      <SkeletonHeader />
+      <div className="grid gap-4 md:grid-cols-2">
+        {Array.from({ length: cards }).map((_, i) => (
+          <SkeletonCard key={i} />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// Artifacts: filter chips, then a list of cards.
+export function SkeletonList({ rows = 3 }: { rows?: number }) {
+  return (
+    <div className="space-y-6">
+      <SkeletonHeader />
+      <div className="flex gap-2 items-center">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Skeleton key={i} className="h-7 w-16 rounded-full" />
+        ))}
+      </div>
+      <div className="grid gap-3">
+        {Array.from({ length: rows }).map((_, i) => (
+          <SkeletonCard key={i} />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// Route-aware Suspense fallback: the generic SkeletonPage (four stat
+// cards + table) only matches pages shaped like that. The pages below
+// never look like it, so they get a skeleton shaped like their own
+// final layout instead of flashing the wrong shape on every navigation.
+export function RouteSkeleton({ pathname }: { pathname: string }) {
+  if (/(^|\/)telemetry$/.test(pathname)) return <SkeletonTelemetry />
+  if (/(^|\/)graphs$/.test(pathname)) return <SkeletonGraphs />
+  if (/(^|\/)orchestrators$/.test(pathname)) return <SkeletonCardGrid />
+  if (/(^|\/)artifacts$/.test(pathname)) return <SkeletonList />
+  return <SkeletonPage />
 }

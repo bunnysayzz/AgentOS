@@ -7,7 +7,7 @@ import ToastContainer from './Toast'
 import ConfirmDialog from './ConfirmDialog'
 import ErrorBoundary from './ErrorBoundary'
 import CommandPalette from './CommandPalette'
-import { SkeletonPage } from './Skeleton'
+import { RouteSkeleton } from './Skeleton'
 import { useUIStore } from '@/stores/uiStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useIsGuest } from '@/utils/guest'
@@ -165,7 +165,7 @@ export default function Layout() {
             animate={{ opacity: 1 }}
             transition={{ duration: 0.15, ease: 'easeOut' }}
           >
-            <Suspense fallback={<SkeletonPage />}>
+            <Suspense fallback={<RouteSkeleton pathname={location.pathname} />}>
               <Outlet />
             </Suspense>
           </motion.div>
