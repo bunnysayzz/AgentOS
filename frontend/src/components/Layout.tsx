@@ -11,7 +11,7 @@ import { SkeletonPage } from './Skeleton'
 import { useUIStore } from '@/stores/uiStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useIsGuest } from '@/utils/guest'
-import { fetchDemoWorkspace } from '@/services/demo'
+import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 import { fetchSetupStatus } from '@/services/demo'
 import { instanceName } from '@/utils/setupFlags'
 import { pickDefaultWorkspace } from '@/utils/defaultWorkspace'
@@ -25,21 +25,18 @@ export default function Layout() {
   const theme = useUIStore((s) => s.theme)
   const toggleTheme = useUIStore((s) => s.toggleTheme)
   const location = useLocation()
-  const { selectedWorkspaceId, selectedWorkspaceMode, setSelectedWorkspace } = useWorkspaceStore()
+  const { selectedWorkspaceId, setSelectedWorkspace } = useWorkspaceStore()
   const isGuest = useIsGuest()
 
   // Signed-in default: the user's own workspace, never the demo. A
   // persisted selection can point at a workspace that no longer exists
-  // (deleted, or the public demo workspace after its hourly reset rotated
-  // its id) - heal it to the default instead of showing that phantom's
-  // zeros. A demo selection is only kept when it was picked while
-  // signed in (mode 'signed-in'): a demo id stored while a guest, or
-  // stored before the mode tag existed, is stale for a signed-in user,
-  // not an explicit choice. That distinction is what the re-test caught:
-  // a returning signed-in session never flips auth, so AuthModeReset
-  // never clears, and the old keep-rule held the carried-over demo
-  // selection forever. Guests have no workspace list (GET /workspaces
-  // is signed-in only), so the query below is skipped for them.
+  // (deleted, or a demo id carried over from a guest session) - heal
+  // it to the default instead of showing that phantom's zeros. There
+  // is no keep-rule for a demo selection anymore: a signed-in user
+  // never stays on the demo, however the selection got there. The
+  // demo is guest-only, so a signed-in render never fetches it.
+  // Guests have no workspace list (GET /workspaces is signed-in
+  // only), so the query below is skipped for them.
   const { data: workspaces } = useQuery({
     queryKey: ['workspaces'],
     queryFn: () => api.get('/workspaces/').then((r) => r.data),
@@ -47,17 +44,11 @@ export default function Layout() {
     enabled: !isGuest,
   })
 
-  // The public demo workspace, for both modes: guests live in it, and
-  // signed-in users need its id to tell an explicit demo selection apart
-  // from a stale persisted one. One cached query (key ['demo-workspace'])
-  // serves every surface; the switcher needs it to offer the badged demo
-  // option. Demo content itself stays guest-only (see Dashboard).
-  const { data: demoWorkspace } = useQuery({
-    queryKey: ['demo-workspace'],
-    queryFn: fetchDemoWorkspace,
-    retry: 1,
-    staleTime: 5 * 60_000,
-  })
+  // The public demo workspace, guest-only: guests live in it. A
+  // signed-in user never sees it, so the hook never fetches it for
+  // them. One cached query (key ['demo-workspace']) serves every
+  // surface.
+  const { data: demoWorkspace } = useDemoWorkspace()
 
   useEffect(() => {
     if (isGuest) return
@@ -70,12 +61,10 @@ export default function Layout() {
       return
     }
     const own = list.some((ws) => ws.id === selectedWorkspaceId)
-    const onDemo =
-      selectedWorkspaceMode === 'signed-in' && demoWorkspace?.id === selectedWorkspaceId
-    if (!own && !onDemo) {
+    if (!own) {
       setSelectedWorkspace(target.id, target.name, 'signed-in')
     }
-  }, [isGuest, workspaces, demoWorkspace, selectedWorkspaceId, selectedWorkspaceMode, setSelectedWorkspace])
+  }, [isGuest, workspaces, selectedWorkspaceId, setSelectedWorkspace])
 
   // Guests read the public demo workspace: fetch it (first visit seeds it
   // server-side) and select it, so workspace-scoped pages render demo

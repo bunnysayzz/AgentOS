@@ -35,10 +35,10 @@ async def test_dashboard_stats_reflects_user_data(
 async def test_dashboard_stats_reports_demo_workspace_separately(
     client, auth_headers, test_workspace
 ):
-    """The Workspaces card counts what the switcher lists: the user's own
-    workspaces plus the public demo workspace. workspace_count stays
-    membership-only (onboarding uses it), and the demo workspace is
-    reported in its own field for the card to add."""
+    """The Workspaces card counts only the user's own workspaces: the
+    demo is guest-only, so a signed-in user's stats never mention it.
+    workspace_count stays membership-only (onboarding uses it), and
+    demo_workspace is None for signed-in callers."""
     demo = await client.get("/api/v1/demo/workspace")
     assert demo.status_code == 200, demo.text
     demo_id = demo.json()["id"]
@@ -47,9 +47,7 @@ async def test_dashboard_stats_reports_demo_workspace_separately(
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert data["workspace_count"] == 1
-    assert data["demo_workspace"] is not None
-    assert data["demo_workspace"]["id"] == demo_id
-    assert data["demo_workspace"]["name"] == "Demo Workspace"
+    assert data["demo_workspace"] is None
     assert all(w["id"] != demo_id for w in data["workspaces"])
 
 

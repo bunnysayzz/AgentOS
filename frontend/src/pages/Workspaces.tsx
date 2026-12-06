@@ -110,17 +110,11 @@ export default function Workspaces() {
   })
 
   // Guests see exactly one workspace: the public demo workspace
-  // (auto-seeded server-side). No empty state, no dead button.
-  // Signed-in users get it too, as a read-only card above their own
-  // list: the demo workspace used to be unreachable once signed in,
-  // because the membership list never contained it and the only entry
-  // point (the empty-state button) vanished once they had a workspace.
-  const { data: demoWorkspace, isLoading: demoLoading, isError: demoError, error: demoFetchError, refetch: refetchDemo } = useDemoWorkspace()
-  // A failed demo fetch used to fail silent: no card, no error, no way to
-  // retry, on any of the four surfaces that read this query. A 403 means
-  // demo mode is off on purpose, so it still stays quiet; anything else
-  // (cold dyno, network blip) gets a retry row instead of nothing.
-  const demoFailed = demoError && (demoFetchError as { response?: { status?: number } })?.response?.status !== 403
+  // (auto-seeded server-side). No empty state, no dead button. A
+  // signed-in user never sees the demo card: the demo is guest-only,
+  // so the hook never fetches it for them and this page lists only
+  // their own workspaces.
+  const { data: demoWorkspace, isLoading: demoLoading } = useDemoWorkspace()
 
   const { mutate: createWorkspace, isPending: creating } = useMutation({
     mutationFn: (data: { name: string; description: string }) =>
@@ -140,12 +134,9 @@ export default function Workspaces() {
   const ownList = demoWorkspace?.id
     ? list.filter((ws) => ws.id !== demoWorkspace.id)
     : list
-  // The heading counts every card actually listed. The demo card sits
-  // above the membership list, so it counts too: the heading used to
-  // say "1 workspace" while two cards were on screen. The demo card
-  // only renders once the user has at least one own workspace (the
-  // empty state shows instead), so it only counts then.
-  const shownCount = ownList.length + (ownList.length > 0 && demoWorkspace?.id ? 1 : 0)
+  // The heading counts every card actually listed. The demo card is
+  // guest-only, so for a signed-in user this is just their own list.
+  const shownCount = ownList.length
 
   return (
     <div className="space-y-6">
@@ -217,18 +208,6 @@ export default function Workspaces() {
           />
         ) : (
           <>
-            {demoWorkspace?.id && <DemoWorkspaceCard demoWorkspace={demoWorkspace} />}
-            {demoFailed && (
-              <button
-                onClick={() => refetchDemo()}
-                className="card flex items-center justify-between group text-left w-full"
-              >
-                <span className="text-sm text-surface-400">
-                  Demo workspace couldn&rsquo;t load - tap to retry
-                </span>
-                <span className="text-xs text-primary-400 flex-shrink-0">Retry</span>
-              </button>
-            )}
             {ownList.map((ws) => (
               <Link
                 key={ws.id}

@@ -73,14 +73,23 @@ async def get_tool_or_404(
     if tool is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tool not found")
 
+    # The public demo workspace is guest-only: a signed-in caller gets
+    # 404, as if the tool did not exist, on any path. Public tools (no
+    # workspace) stay readable by everyone, so this check only fires
+    # for workspace-scoped demo tools. Guests read them; anything else
+    # needs a workspace membership, as before.
+    if tool.workspace_id:
+        demo = await demo_service.get_demo_workspace(db)
+        if demo is not None and str(tool.workspace_id) == str(demo["id"]):
+            if is_guest_user(current_user):
+                return tool
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tool not found")
+
     # Allow access if: public tool, same workspace, or superuser
     if tool.is_public or current_user.get("is_superuser"):
         return tool
 
     if is_guest_user(current_user):
-        demo = await demo_service.get_demo_workspace(db)
-        if demo is not None and tool.workspace_id and str(tool.workspace_id) == str(demo["id"]):
-            return tool
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
     if tool.workspace_id:
@@ -102,27 +111,33 @@ async def get_tool_for_read(
 ) -> Tool:
     """Get a tool for a read-only endpoint.
 
-    Same as :func:`get_tool_or_404`, except the public demo workspace is
-    readable by everyone, signed-in or not. The list endpoint already works
-    that way through ``workspace_access(allow_demo_read=True)``; this dependency did
-    not, so a signed-in user who is not a demo member could list the demo
-    tools but got 403 on every detail call. Mutations keep using
-    :func:`get_tool_or_404` (via ``require_tool_edit_permission``), which
-    still requires a real membership.
+    Same as :func:`get_tool_or_404`, except the read path used to let
+    the public demo workspace be read by everyone, signed-in or not.
+    The demo is guest-only now: guests read it, a signed-in caller
+    gets 404, as if the tool did not exist. Mutations keep using
+    :func:`get_tool_or_404` (via ``require_tool_edit_permission``),
+    which still requires a real membership.
     """
+    from app.api.deps import is_guest_user
     from app.services import demo_service
 
     tool = await tool_service.get_tool_by_id(db, tool_id)
     if tool is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tool not found")
 
-    if tool.is_public or current_user.get("is_superuser"):
-        return tool
-
+    # The public demo workspace is guest-only: a signed-in caller gets
+    # 404, as if the tool did not exist. Public tools (no workspace)
+    # stay readable by everyone, so this check only fires for
+    # workspace-scoped demo tools.
     if tool.workspace_id:
         demo = await demo_service.get_demo_workspace(db)
         if demo is not None and str(tool.workspace_id) == str(demo["id"]):
-            return tool
+            if is_guest_user(current_user):
+                return tool
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tool not found")
+
+    if tool.is_public or current_user.get("is_superuser"):
+        return tool
 
     return await _check_tool_access(db, tool, current_user)
 

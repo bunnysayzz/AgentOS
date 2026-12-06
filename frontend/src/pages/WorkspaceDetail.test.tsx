@@ -274,9 +274,8 @@ describe('WorkspaceDetail - overview stats', () => {
   })
 
   it('treats a signed-in viewer without a membership as a read-only guest', async () => {
-    // Regression: the public demo workspace is readable by signed-in
-    // users who are not members, but the old `role || "member"` fallback
-    // showed them member UI (Add member button and all) that 403s.
+    // A workspace detail with no role (non-member view) must not show
+    // member UI (Add member button and all) that 403s.
     mockBackend({ role: null, members: [] })
     renderDetail()
 

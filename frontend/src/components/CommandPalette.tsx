@@ -135,11 +135,13 @@ export default function CommandPalette() {
   const wsList: { id: string; name: string }[] = Array.isArray(workspaces) ? workspaces : []
 
   // The public demo workspace is not a membership, so GET /workspaces
-  // never lists it - searching "demo" found nothing for signed-in users.
-  // Merge it in as a jump-to entry, read-only as designed.
+  // never lists it. For guests it is merged in here as their only
+  // jump-to entry. A signed-in user never sees it: the merge is
+  // guest-only, and the hook only fetches for guests, so a stale
+  // cached demo entry cannot leak into a signed-in list either.
   const { data: demoWorkspace } = useDemoWorkspace(isOpen)
   const wsWithDemo = [...wsList]
-  if (demoWorkspace?.id && !wsWithDemo.some((ws) => ws.id === demoWorkspace.id)) {
+  if (isGuest && demoWorkspace?.id && !wsWithDemo.some((ws) => ws.id === demoWorkspace.id)) {
     wsWithDemo.push({ id: demoWorkspace.id, name: demoWorkspace.name })
   }
 
