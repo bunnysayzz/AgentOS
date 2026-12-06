@@ -1,11 +1,69 @@
-"""GraphQL mutation resolvers, one module per domain (PR 7)."""
+"""GraphQL mutation resolvers, one module per domain (PR 7, PR 8)."""
 
+from app.graphql.mutations.ab_testing import (
+    resolve_create_ab_test,
+    resolve_record_ab_test_result,
+    resolve_start_ab_test,
+    resolve_stop_ab_test,
+    resolve_update_ab_test_variant,
+)
+from app.graphql.mutations.admin import (
+    resolve_reset_user_two_factor,
+    resolve_test_storage_settings,
+    resolve_update_admin_settings,
+    resolve_update_storage_settings,
+)
 from app.graphql.mutations.agents import (
     resolve_create_agent,
     resolve_delete_agent,
     resolve_publish_agent,
     resolve_unpublish_agent,
     resolve_update_agent,
+)
+from app.graphql.mutations.artifacts import (
+    resolve_create_artifact,
+    resolve_delete_artifact,
+    resolve_update_artifact,
+)
+from app.graphql.mutations.budgets import resolve_update_budget
+from app.graphql.mutations.evaluations import (
+    resolve_add_evaluation_result,
+    resolve_add_evaluation_test_case,
+    resolve_complete_evaluation_run,
+    resolve_create_evaluation_run,
+    resolve_create_evaluation_suite,
+    resolve_execute_evaluation_run,
+)
+from app.graphql.mutations.executions import (
+    resolve_cancel_agent_execution,
+    resolve_create_agent_execution,
+    resolve_pause_agent_execution,
+    resolve_resume_agent_execution,
+    resolve_start_agent_execution,
+)
+from app.graphql.mutations.gallery import resolve_clone_gallery_agent
+from app.graphql.mutations.mcp import (
+    resolve_create_mcp_server,
+    resolve_delete_mcp_marketplace_entry,
+    resolve_delete_mcp_server,
+    resolve_disable_mcp_server,
+    resolve_enable_mcp_server,
+    resolve_refresh_mcp_server,
+    resolve_seed_mcp_models,
+    resolve_test_mcp_server,
+    resolve_update_mcp_server,
+    resolve_verify_mcp_server,
+)
+from app.graphql.mutations.memory import (
+    resolve_clear_session_memory,
+    resolve_consolidate_memory,
+    resolve_delete_memory_entry,
+    resolve_store_memory,
+)
+from app.graphql.mutations.orchestrators import (
+    resolve_create_orchestrator,
+    resolve_delete_orchestrator,
+    resolve_update_orchestrator,
 )
 from app.graphql.mutations.prompts import (
     resolve_create_prompt,
@@ -14,6 +72,26 @@ from app.graphql.mutations.prompts import (
     resolve_rollback_prompt_version,
     resolve_update_prompt,
 )
+from app.graphql.mutations.providers import (
+    resolve_delete_provider_config,
+    resolve_delete_workspace_provider_override,
+    resolve_fetch_provider_models,
+    resolve_fetch_workspace_provider_models,
+    resolve_put_provider_config,
+    resolve_put_workspace_provider_override,
+    resolve_test_provider,
+    resolve_test_workspace_provider,
+)
+from app.graphql.mutations.runs import (
+    resolve_cancel_run,
+    resolve_continue_run,
+)
+from app.graphql.mutations.schedules import (
+    resolve_create_run_schedule,
+    resolve_delete_run_schedule,
+    resolve_run_schedule_now,
+    resolve_update_run_schedule,
+)
 from app.graphql.mutations.secrets import (
     resolve_create_api_key,
     resolve_create_secret,
@@ -21,11 +99,50 @@ from app.graphql.mutations.secrets import (
     resolve_delete_secret,
     resolve_update_secret,
 )
+from app.graphql.mutations.team import (
+    resolve_accept_invite,
+    resolve_cancel_invite,
+    resolve_create_invite,
+    resolve_decline_invite,
+    resolve_update_member_role,
+)
+from app.graphql.mutations.teams import (
+    resolve_create_team,
+    resolve_delete_team,
+    resolve_update_team,
+)
+from app.graphql.mutations.telemetry import resolve_record_telemetry_event
 from app.graphql.mutations.tools import (
     resolve_create_tool,
     resolve_delete_tool,
     resolve_execute_tool,
     resolve_update_tool,
+)
+from app.graphql.mutations.users import (
+    resolve_delete_current_user,
+    resolve_delete_user,
+    resolve_update_user,
+)
+from app.graphql.mutations.webhooks import (
+    resolve_create_webhook_subscription,
+    resolve_delete_webhook_subscription,
+    resolve_retry_failed_webhook_deliveries,
+    resolve_retry_webhook_delivery,
+    resolve_retry_webhook_log,
+    resolve_rotate_webhook_secret,
+    resolve_test_webhook_debugger,
+)
+from app.graphql.mutations.workflows import (
+    resolve_approve_workflow_execution,
+    resolve_cancel_workflow_execution,
+    resolve_create_workflow,
+    resolve_create_workflow_webhook_token,
+    resolve_delete_workflow,
+    resolve_execute_workflow,
+    resolve_pause_workflow_execution,
+    resolve_resume_workflow_execution,
+    resolve_start_workflow_execution,
+    resolve_update_workflow,
 )
 from app.graphql.mutations.workspaces import (
     resolve_create_workspace,
@@ -34,26 +151,111 @@ from app.graphql.mutations.workspaces import (
 )
 
 __all__ = [
+    "resolve_accept_invite",
+    "resolve_add_evaluation_result",
+    "resolve_add_evaluation_test_case",
+    "resolve_approve_workflow_execution",
+    "resolve_cancel_agent_execution",
+    "resolve_cancel_invite",
+    "resolve_cancel_run",
+    "resolve_cancel_workflow_execution",
+    "resolve_clear_session_memory",
+    "resolve_clone_gallery_agent",
+    "resolve_complete_evaluation_run",
+    "resolve_consolidate_memory",
+    "resolve_continue_run",
+    "resolve_create_ab_test",
     "resolve_create_agent",
+    "resolve_create_agent_execution",
     "resolve_create_api_key",
+    "resolve_create_artifact",
+    "resolve_create_evaluation_run",
+    "resolve_create_evaluation_suite",
+    "resolve_create_invite",
+    "resolve_create_mcp_server",
+    "resolve_create_orchestrator",
     "resolve_create_prompt",
     "resolve_create_prompt_version",
+    "resolve_create_run_schedule",
     "resolve_create_secret",
+    "resolve_create_team",
     "resolve_create_tool",
+    "resolve_create_webhook_subscription",
+    "resolve_create_workflow",
+    "resolve_create_workflow_webhook_token",
     "resolve_create_workspace",
+    "resolve_decline_invite",
     "resolve_delete_agent",
     "resolve_delete_api_key",
+    "resolve_delete_artifact",
+    "resolve_delete_current_user",
+    "resolve_delete_mcp_marketplace_entry",
+    "resolve_delete_mcp_server",
+    "resolve_delete_memory_entry",
+    "resolve_delete_orchestrator",
     "resolve_delete_prompt",
+    "resolve_delete_provider_config",
+    "resolve_delete_run_schedule",
     "resolve_delete_secret",
+    "resolve_delete_team",
     "resolve_delete_tool",
+    "resolve_delete_user",
+    "resolve_delete_webhook_subscription",
+    "resolve_delete_workflow",
     "resolve_delete_workspace",
+    "resolve_delete_workspace_provider_override",
+    "resolve_disable_mcp_server",
+    "resolve_enable_mcp_server",
+    "resolve_execute_evaluation_run",
     "resolve_execute_tool",
+    "resolve_execute_workflow",
+    "resolve_fetch_provider_models",
+    "resolve_fetch_workspace_provider_models",
+    "resolve_pause_agent_execution",
+    "resolve_pause_workflow_execution",
     "resolve_publish_agent",
+    "resolve_put_provider_config",
+    "resolve_put_workspace_provider_override",
+    "resolve_record_ab_test_result",
+    "resolve_record_telemetry_event",
+    "resolve_refresh_mcp_server",
+    "resolve_reset_user_two_factor",
+    "resolve_resume_agent_execution",
+    "resolve_resume_workflow_execution",
+    "resolve_retry_failed_webhook_deliveries",
+    "resolve_retry_webhook_delivery",
+    "resolve_retry_webhook_log",
     "resolve_rollback_prompt_version",
+    "resolve_rotate_webhook_secret",
+    "resolve_run_schedule_now",
+    "resolve_seed_mcp_models",
+    "resolve_start_ab_test",
+    "resolve_start_agent_execution",
+    "resolve_start_workflow_execution",
+    "resolve_stop_ab_test",
+    "resolve_store_memory",
+    "resolve_test_mcp_server",
+    "resolve_test_provider",
+    "resolve_test_storage_settings",
+    "resolve_test_webhook_debugger",
+    "resolve_test_workspace_provider",
     "resolve_unpublish_agent",
+    "resolve_update_ab_test_variant",
+    "resolve_update_admin_settings",
     "resolve_update_agent",
+    "resolve_update_artifact",
+    "resolve_update_budget",
+    "resolve_update_mcp_server",
+    "resolve_update_member_role",
+    "resolve_update_orchestrator",
     "resolve_update_prompt",
+    "resolve_update_run_schedule",
     "resolve_update_secret",
+    "resolve_update_storage_settings",
+    "resolve_update_team",
     "resolve_update_tool",
+    "resolve_update_user",
+    "resolve_update_workflow",
     "resolve_update_workspace",
+    "resolve_verify_mcp_server",
 ]

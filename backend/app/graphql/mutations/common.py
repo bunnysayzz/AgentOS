@@ -67,7 +67,9 @@ def map_service_error(exc: Exception) -> GraphQLError:
         return GraphQLError(detail, extensions={"code": "FORBIDDEN"})
     if status == 404:
         return GraphQLError(detail, extensions={"code": "NOT_FOUND"})
-    if status in (400, 409, 422):
+    if status in (400, 409, 410, 422):
+        # 410 is Gone, e.g. an expired invite: a client error the
+        # caller can fix by getting a fresh invite.
         return GraphQLError(detail, extensions={"code": "BAD_USER_INPUT"})
     raise exc
 

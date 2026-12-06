@@ -21,6 +21,14 @@ type AbTestCountedConnection {
   totalCount: Int!
 }
 
+input AbTestCreateInput {
+  name: String!
+  description: String
+  promptId: String
+  variants: JSON
+  trafficSplit: Int
+}
+
 """An edge in a connection."""
 type AbTestEdge {
   """A cursor for use in pagination"""
@@ -28,6 +36,29 @@ type AbTestEdge {
 
   """The item at the end of the edge"""
   node: AbTest!
+}
+
+type AbTestResult {
+  id: ID!
+  testId: ID!
+  variantId: String!
+  input: String!
+  output: String!
+  score: Float
+  latencyMs: Int
+  tokensUsed: Int
+  userFeedback: String
+  createdAt: DateTime
+}
+
+input AbTestResultInput {
+  variantId: String!
+  input: String!
+  output: String!
+  score: Float
+  latencyMs: Int
+  tokensUsed: Int
+  userFeedback: String
 }
 
 type AbTestResults {
@@ -75,6 +106,12 @@ type AbTestVariantResult {
   negativeFeedback: Int!
 }
 
+input AbTestVariantUpdateInput {
+  name: String
+  content: String
+  isControl: Boolean
+}
+
 type AdminAuditEntry {
   action: String
   actor: String
@@ -93,6 +130,35 @@ type AdminSettings {
   adminEmail: String
   settings: JSON
   audit: [AdminAuditEntry!]!
+}
+
+input AdminSettingsInput {
+  guestEnabled: Boolean
+  demoEnabled: Boolean
+  registrationOpen: Boolean
+  galleryPublic: Boolean
+  defaultProvider: String
+  defaultModel: String
+  demoBudgetMonthlyUsd: Float
+  demoBudgetDailyUsd: Float
+  guestChatPerMinute: Int
+  guestChatPerHour: Int
+  passwordMinLength: Int
+  sessionTimeoutHours: Int
+  maxSessionsPerUser: Int
+  allowUserProviderKeys: Boolean
+  artifactMaxSizeMb: Int
+  telemetryRetentionDays: Int
+  auditRetentionDays: Int
+  instanceName: String
+  instanceTagline: String
+  demoResetEnabled: Boolean
+  ssoEnabled: Boolean
+  ssoIssuerUrl: String
+  ssoClientId: String
+  ssoScopes: String
+  ssoDisplayName: String
+  require2fa: Boolean
 }
 
 type Agent {
@@ -155,6 +221,29 @@ type AgentEdge {
 
   """The item at the end of the edge"""
   node: Agent!
+}
+
+type AgentExecution {
+  id: ID!
+  agentId: ID!
+  sessionId: String
+  status: ExecutionStatus!
+  inputData: JSON
+  outputData: JSON
+  errorMessage: String
+  startedAt: DateTime
+  completedAt: DateTime
+  durationMs: Int
+  promptTokens: Int
+  completionTokens: Int
+  totalTokens: Int
+  costUsd: Float
+  createdAt: DateTime!
+}
+
+input AgentExecutionCreateInput {
+  inputData: JSON
+  sessionId: String
 }
 
 enum AgentStatus {
@@ -238,6 +327,12 @@ type ArtifactCountedConnection {
   totalCount: Int!
 }
 
+input ArtifactCreateInput {
+  name: String!
+  contentType: String!
+  metadata: JSON
+}
+
 """An edge in a connection."""
 type ArtifactEdge {
   """A cursor for use in pagination"""
@@ -245,6 +340,11 @@ type ArtifactEdge {
 
   """The item at the end of the edge"""
   node: Artifact!
+}
+
+input ArtifactUpdateInput {
+  name: String
+  metadata: JSON
 }
 
 enum AuditAction {
@@ -320,6 +420,53 @@ type BudgetSettings {
   perUserLimits: JSON
 }
 
+input BudgetUpdateInput {
+  monthlyLimitUsd: Float
+  dailyLimitUsd: Float
+  alertThresholdPct: Int
+  hardLimit: Boolean
+  alertWebhook: String
+  perAgentLimits: JSON
+  perUserLimits: JSON
+}
+
+type CancelInvitePayload {
+  success: Boolean!
+  invite: Invite!
+}
+
+type ClearSessionMemoryPayload {
+  success: Boolean!
+  deleted: Int!
+  sessionId: String!
+}
+
+type ConsolidateMemoryPayload {
+  success: Boolean!
+  deleted: Int!
+  summarized: Int!
+  summaryEntryId: String
+}
+
+input ContinueRunInput {
+  decision: String
+  editedArgs: JSON
+  note: String
+}
+
+type ContinueRunPayload {
+  runId: String!
+  sessionId: String
+  status: String!
+  output: String
+  error: String
+  toolCalls: JSON
+  usage: JSON
+  provider: String
+  model: String
+  pendingApproval: JSON
+}
+
 type CostBreakdown {
   period: String!
   periodLabel: String!
@@ -334,6 +481,24 @@ type CreateApiKeyPayload {
   success: Boolean!
   apiKey: ApiKey!
   fullKey: String!
+}
+
+type CreateInvitePayload {
+  success: Boolean!
+  invite: Invite!
+  inviteToken: String!
+}
+
+type CreateWebhookSubscriptionPayload {
+  success: Boolean!
+  subscription: WebhookSubscription!
+  secret: String!
+}
+
+type CreateWorkflowWebhookTokenPayload {
+  success: Boolean!
+  token: String!
+  workflowId: String!
 }
 
 type DashboardDemoWorkspace {
@@ -378,9 +543,43 @@ type DeleteApiKeyPayload {
   apiKey: ApiKey!
 }
 
+type DeleteArtifactPayload {
+  success: Boolean!
+  artifact: Artifact!
+}
+
+type DeleteMcpMarketplaceEntryPayload {
+  success: Boolean!
+}
+
+type DeleteMcpServerPayload {
+  success: Boolean!
+  mcpServer: McpServer!
+}
+
+type DeleteMemoryEntryPayload {
+  success: Boolean!
+  memoryEntry: MemoryEntry!
+}
+
+type DeleteOrchestratorPayload {
+  success: Boolean!
+  orchestrator: Orchestrator!
+}
+
 type DeletePromptPayload {
   success: Boolean!
   prompt: Prompt!
+}
+
+type DeleteProviderConfigPayload {
+  success: Boolean!
+  provider: String!
+}
+
+type DeleteRunSchedulePayload {
+  success: Boolean!
+  schedule: RunSchedule!
 }
 
 type DeleteSecretPayload {
@@ -388,14 +587,39 @@ type DeleteSecretPayload {
   secret: Secret!
 }
 
+type DeleteTeamPayload {
+  success: Boolean!
+  team: Team!
+}
+
 type DeleteToolPayload {
   success: Boolean!
   tool: Tool!
 }
 
+type DeleteUserPayload {
+  success: Boolean!
+  userId: String!
+}
+
+type DeleteWebhookSubscriptionPayload {
+  success: Boolean!
+  subscription: WebhookSubscription!
+}
+
+type DeleteWorkflowPayload {
+  success: Boolean!
+  workflow: Workflow!
+}
+
 type DeleteWorkspacePayload {
   success: Boolean!
   workspace: Workspace!
+}
+
+type DeleteWorkspaceProviderOverridePayload {
+  success: Boolean!
+  provider: String!
 }
 
 type DemoPublishedAgent {
@@ -441,6 +665,27 @@ type EvaluationRegression {
   message: String!
 }
 
+type EvaluationResult {
+  id: ID!
+  runId: ID!
+  testCaseId: String
+  input: String!
+  actualOutput: String!
+  score: Float!
+  judgeReasoning: String
+  passed: Boolean!
+  createdAt: DateTime
+}
+
+input EvaluationResultInput {
+  testCaseId: String!
+  input: String!
+  actualOutput: String!
+  score: Float!
+  judgeReasoning: String
+  passed: Boolean
+}
+
 type EvaluationRun {
   id: ID!
   workspaceId: ID!
@@ -461,6 +706,12 @@ type EvaluationRunCountedConnection {
   """Contains the nodes in this connection"""
   edges: [EvaluationRunEdge!]!
   totalCount: Int!
+}
+
+input EvaluationRunCreateInput {
+  suiteId: String!
+  agentId: String
+  modelName: String
 }
 
 """An edge in a connection."""
@@ -491,6 +742,12 @@ type EvaluationSuiteCountedConnection {
   totalCount: Int!
 }
 
+input EvaluationSuiteCreateInput {
+  name: String!
+  description: String
+  testCases: JSON
+}
+
 """An edge in a connection."""
 type EvaluationSuiteEdge {
   """A cursor for use in pagination"""
@@ -500,12 +757,37 @@ type EvaluationSuiteEdge {
   node: EvaluationSuite!
 }
 
+type EvaluationTestCase {
+  id: ID!
+  input: String!
+  expectedOutput: String
+  criteria: String
+  tags: [String!]!
+  createdAt: DateTime
+}
+
+input EvaluationTestCaseInput {
+  input: String!
+  expectedOutput: String
+  criteria: String
+  tags: [String!]
+}
+
 enum EventSeverity {
   DEBUG
   INFO
   WARNING
   ERROR
   CRITICAL
+}
+
+enum ExecutionStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+  PAUSED
 }
 
 type ExecutionTrace {
@@ -532,6 +814,11 @@ type ExecutionTraceTotals {
   tokens: Int!
   costUsd: Float!
   totalsAgree: Boolean!
+}
+
+input FetchModelsInput {
+  apiKey: String
+  baseUrl: String
 }
 
 type GalleryAgent {
@@ -590,6 +877,11 @@ type InviteCountedConnection {
   """Contains the nodes in this connection"""
   edges: [InviteEdge!]!
   totalCount: Int!
+}
+
+input InviteCreateInput {
+  email: String!
+  role: String
 }
 
 """An edge in a connection."""
@@ -737,6 +1029,19 @@ type McpServerCountedConnection {
   totalCount: Int!
 }
 
+input McpServerCreateInput {
+  name: String!
+  url: String
+  transport: String
+  authType: String
+  authToken: String
+  headers: JSON
+  command: String
+  args: [String!]
+  env: JSON
+  timeoutSeconds: Int
+}
+
 """An edge in a connection."""
 type McpServerEdge {
   """A cursor for use in pagination"""
@@ -744,6 +1049,37 @@ type McpServerEdge {
 
   """The item at the end of the edge"""
   node: McpServer!
+}
+
+type McpServerRefreshResult {
+  serverId: String!
+  added: [String!]!
+  removed: [String!]!
+  changed: [String!]!
+  tools: JSON
+  error: String
+  refreshed: Boolean!
+}
+
+type McpServerTestResult {
+  serverId: String!
+  success: Boolean!
+  message: String!
+  tools: JSON
+}
+
+input McpServerUpdateInput {
+  name: String
+  url: String
+  transport: String
+  authType: String
+  authToken: String
+  headers: JSON
+  command: String
+  args: [String!]
+  env: JSON
+  timeoutSeconds: Int
+  enabled: Boolean
 }
 
 type McpTool {
@@ -798,6 +1134,12 @@ type McpToolInfoEdge {
   node: McpToolInfo!
 }
 
+input MemberInput {
+  agentId: String!
+  role: String!
+  description: String
+}
+
 type MemberPermissions {
   manageWorkspace: Boolean!
   manageMembers: Boolean!
@@ -836,6 +1178,14 @@ type MemoryEntryCountedConnection {
   """Contains the nodes in this connection"""
   edges: [MemoryEntryEdge!]!
   totalCount: Int!
+}
+
+input MemoryEntryCreateInput {
+  role: String
+  content: String!
+  metadata: JSON
+  memoryType: String
+  sessionId: String
 }
 
 """An edge in a connection."""
@@ -930,6 +1280,91 @@ type Mutation {
   deleteSecret(workspaceId: ID!, id: ID!): DeleteSecretPayload!
   createApiKey(input: ApiKeyCreateInput!): CreateApiKeyPayload!
   deleteApiKey(id: ID!): DeleteApiKeyPayload!
+  createOrchestrator(workspaceId: ID!, input: OrchestratorCreateInput!): Orchestrator!
+  updateOrchestrator(workspaceId: ID!, id: ID!, input: OrchestratorUpdateInput!): Orchestrator!
+  deleteOrchestrator(workspaceId: ID!, id: ID!): DeleteOrchestratorPayload!
+  createTeam(workspaceId: ID!, input: TeamCreateInput!): Team!
+  updateTeam(workspaceId: ID!, id: ID!, input: TeamUpdateInput!): Team!
+  deleteTeam(workspaceId: ID!, id: ID!): DeleteTeamPayload!
+  createRunSchedule(workspaceId: ID!, input: ScheduleCreateInput!): RunSchedule!
+  updateRunSchedule(workspaceId: ID!, id: ID!, input: ScheduleUpdateInput!): RunSchedule!
+  deleteRunSchedule(workspaceId: ID!, id: ID!): DeleteRunSchedulePayload!
+  runScheduleNow(workspaceId: ID!, id: ID!): RunScheduleNowPayload!
+  createInvite(workspaceId: ID!, input: InviteCreateInput!): CreateInvitePayload!
+  cancelInvite(workspaceId: ID!, inviteId: ID!): CancelInvitePayload!
+  acceptInvite(workspaceId: ID!, inviteId: ID!): MemberRole!
+  declineInvite(inviteId: ID!): Invite!
+  updateMemberRole(workspaceId: ID!, userId: ID!, role: String!): MemberRole!
+  putProviderConfig(provider: String!, input: ProviderConfigInput!): ProviderConfig!
+  deleteProviderConfig(provider: String!): DeleteProviderConfigPayload!
+  fetchProviderModels(provider: String!, input: FetchModelsInput = null): ProviderModels!
+  testProvider(provider: String!): ProviderTestResult!
+  putWorkspaceProviderOverride(workspaceId: ID!, provider: String!, input: ProviderConfigInput!): WorkspaceProviderOverride!
+  deleteWorkspaceProviderOverride(workspaceId: ID!, provider: String!): DeleteWorkspaceProviderOverridePayload!
+  fetchWorkspaceProviderModels(workspaceId: ID!, provider: String!, input: FetchModelsInput = null): ProviderModels!
+  testWorkspaceProvider(workspaceId: ID!, provider: String!): ProviderTestResult!
+  createMcpServer(workspaceId: ID!, input: McpServerCreateInput!): McpServer!
+  updateMcpServer(workspaceId: ID!, id: ID!, input: McpServerUpdateInput!): McpServer!
+  deleteMcpServer(workspaceId: ID!, id: ID!): DeleteMcpServerPayload!
+  verifyMcpServer(workspaceId: ID!, input: McpServerCreateInput!): McpServerTestResult!
+  testMcpServer(workspaceId: ID!, id: ID!): McpServerTestResult!
+  refreshMcpServer(workspaceId: ID!, id: ID!): McpServerRefreshResult!
+  enableMcpServer(workspaceId: ID!, id: ID!): McpServer!
+  disableMcpServer(workspaceId: ID!, id: ID!): McpServer!
+  deleteMcpMarketplaceEntry(id: ID!): DeleteMcpMarketplaceEntryPayload!
+  seedMcpModels: SeedMcpModelsPayload!
+  createWebhookSubscription(workspaceId: ID!, input: WebhookSubscriptionCreateInput!): CreateWebhookSubscriptionPayload!
+  deleteWebhookSubscription(workspaceId: ID!, id: ID!): DeleteWebhookSubscriptionPayload!
+  rotateWebhookSecret(workspaceId: ID!, id: ID!): RotateWebhookSecretPayload!
+  retryWebhookDelivery(workspaceId: ID!, deliveryId: ID!): WebhookDelivery!
+  retryFailedWebhookDeliveries(workspaceId: ID!): [WebhookDelivery!]!
+  testWebhookDebugger(workspaceId: ID!, input: WebhookTestInput!): WebhookLog!
+  retryWebhookLog(workspaceId: ID!, id: ID!): WebhookLog!
+  updateBudget(workspaceId: ID!, input: BudgetUpdateInput!): Budget!
+  createEvaluationSuite(workspaceId: ID!, input: EvaluationSuiteCreateInput!): EvaluationSuite!
+  addEvaluationTestCase(workspaceId: ID!, suiteId: ID!, input: EvaluationTestCaseInput!): EvaluationTestCase!
+  createEvaluationRun(workspaceId: ID!, input: EvaluationRunCreateInput!): EvaluationRun!
+  addEvaluationResult(workspaceId: ID!, runId: ID!, input: EvaluationResultInput!): EvaluationResult!
+  completeEvaluationRun(workspaceId: ID!, runId: ID!): EvaluationRun!
+  executeEvaluationRun(workspaceId: ID!, runId: ID!): EvaluationRun!
+  createAbTest(workspaceId: ID!, input: AbTestCreateInput!): AbTest!
+  startAbTest(workspaceId: ID!, id: ID!): AbTest!
+  stopAbTest(workspaceId: ID!, id: ID!): AbTest!
+  recordAbTestResult(workspaceId: ID!, testId: ID!, input: AbTestResultInput!): AbTestResult!
+  updateAbTestVariant(workspaceId: ID!, testId: ID!, variantId: ID!, input: AbTestVariantUpdateInput!): AbTestVariant!
+  createWorkflow(workspaceId: ID!, input: WorkflowCreateInput!): Workflow!
+  updateWorkflow(workspaceId: ID!, id: ID!, input: WorkflowUpdateInput!): Workflow!
+  deleteWorkflow(workspaceId: ID!, id: ID!): DeleteWorkflowPayload!
+  executeWorkflow(workspaceId: ID!, id: ID!, inputData: JSON = null): WorkflowExecution!
+  startWorkflowExecution(workspaceId: ID!, id: ID!, autoRun: Boolean! = true): WorkflowExecution!
+  pauseWorkflowExecution(workspaceId: ID!, id: ID!): WorkflowExecution!
+  resumeWorkflowExecution(workspaceId: ID!, id: ID!, autoRun: Boolean! = true): WorkflowExecution!
+  cancelWorkflowExecution(workspaceId: ID!, id: ID!): WorkflowExecution!
+  approveWorkflowExecution(workspaceId: ID!, id: ID!, autoRun: Boolean! = true): WorkflowExecution!
+  createWorkflowWebhookToken(workspaceId: ID!, id: ID!): CreateWorkflowWebhookTokenPayload!
+  createArtifact(workspaceId: ID!, input: ArtifactCreateInput!): Artifact!
+  updateArtifact(workspaceId: ID!, id: ID!, input: ArtifactUpdateInput!): Artifact!
+  deleteArtifact(workspaceId: ID!, id: ID!): DeleteArtifactPayload!
+  cloneGalleryAgent(id: ID!, workspaceId: ID = null): Agent!
+  cancelRun(workspaceId: ID!, id: ID!): Run!
+  continueRun(workspaceId: ID!, id: ID!, input: ContinueRunInput!): ContinueRunPayload!
+  createAgentExecution(workspaceId: ID!, agentId: ID!, input: AgentExecutionCreateInput = null, autoStart: Boolean! = true): AgentExecution!
+  startAgentExecution(workspaceId: ID!, id: ID!, autoRun: Boolean! = true): AgentExecution!
+  pauseAgentExecution(workspaceId: ID!, id: ID!): AgentExecution!
+  resumeAgentExecution(workspaceId: ID!, id: ID!, autoRun: Boolean! = true): AgentExecution!
+  cancelAgentExecution(workspaceId: ID!, id: ID!): AgentExecution!
+  storeMemory(workspaceId: ID!, input: MemoryEntryCreateInput!, agentId: ID = null): MemoryEntry!
+  clearSessionMemory(workspaceId: ID!, sessionId: String!): ClearSessionMemoryPayload!
+  consolidateMemory(workspaceId: ID!, sessionId: String = null, agentId: ID = null, maxEntries: Int! = 50): ConsolidateMemoryPayload!
+  deleteMemoryEntry(id: ID!): DeleteMemoryEntryPayload!
+  recordTelemetryEvent(workspaceId: ID!, input: TelemetryEventCreateInput!, executionId: ID = null): TelemetryEvent!
+  updateAdminSettings(input: AdminSettingsInput!): AdminSettings!
+  resetUserTwoFactor(userId: ID!): ResetUserTwoFactorPayload!
+  updateStorageSettings(input: StorageSettingsInput!): StorageSettings!
+  testStorageSettings: StorageTestResult!
+  deleteCurrentUser: DeleteUserPayload!
+  updateUser(id: ID!, input: UserUpdateInput!): User!
+  deleteUser(id: ID!): DeleteUserPayload!
 }
 
 type Orchestrator {
@@ -957,6 +1392,16 @@ type OrchestratorCountedConnection {
   totalCount: Int!
 }
 
+input OrchestratorCreateInput {
+  name: String!
+  description: String
+  supervisorAgentId: String
+  members: [MemberInput!]!
+  strategy: String
+  maxHandoffs: Int
+  maxRetriesPerMember: Int
+}
+
 """An edge in a connection."""
 type OrchestratorEdge {
   """A cursor for use in pagination"""
@@ -972,6 +1417,16 @@ type OrchestratorMember {
   order: Int!
   description: String
   agent: Agent
+}
+
+input OrchestratorUpdateInput {
+  name: String
+  description: String
+  supervisorAgentId: String
+  members: [MemberInput!]
+  strategy: String
+  maxHandoffs: Int
+  maxRetriesPerMember: Int
 }
 
 """Information to aid in pagination."""
@@ -1134,6 +1589,25 @@ type ProviderConfigEdge {
   node: ProviderConfig!
 }
 
+input ProviderConfigInput {
+  apiKey: String!
+  baseUrl: String
+  defaultModel: String
+  displayName: String
+  config: JSON
+}
+
+type ProviderModels {
+  provider: String!
+  models: [String!]!
+}
+
+type ProviderTestResult {
+  provider: String!
+  success: Boolean!
+  message: String!
+}
+
 type Query {
   ping: String!
   viewer: User!
@@ -1248,6 +1722,17 @@ type RenderedPrompt {
   version: Int!
 }
 
+type ResetUserTwoFactorPayload {
+  success: Boolean!
+  userId: String!
+}
+
+type RotateWebhookSecretPayload {
+  success: Boolean!
+  subscription: WebhookSubscription!
+  secret: String!
+}
+
 type Run {
   id: ID!
   agentId: ID!
@@ -1339,6 +1824,12 @@ type RunScheduleEdge {
   node: RunSchedule!
 }
 
+type RunScheduleNowPayload {
+  success: Boolean!
+  run: Run!
+  status: String!
+}
+
 type RunStep {
   seq: Int!
   kind: String!
@@ -1378,6 +1869,25 @@ type RunStepEdge {
 
   """The item at the end of the edge"""
   node: RunStep!
+}
+
+input ScheduleCreateInput {
+  targetType: String!
+  targetId: String!
+  input: String!
+  scheduleType: String!
+  runAt: String
+  cron: String
+  timezone: String
+}
+
+input ScheduleUpdateInput {
+  input: String
+  scheduleType: String
+  runAt: String
+  cron: String
+  timezone: String
+  enabled: Boolean
 }
 
 type Secret {
@@ -1434,6 +1944,11 @@ input SecretUpdateInput {
   isActive: Boolean
 }
 
+type SeedMcpModelsPayload {
+  seeded: Int!
+  message: String!
+}
+
 type SetupStatus {
   mode: String!
   authMode: String!
@@ -1479,6 +1994,23 @@ type StorageSettings {
   secretSource: String!
   sources: JSON
   locked: JSON
+}
+
+input StorageSettingsInput {
+  provider: String
+  endpointUrl: String
+  bucket: String
+  region: String
+  accessKeyId: String
+  secret: String
+  addressingStyle: String
+  keyPrefix: String
+}
+
+type StorageTestResult {
+  ok: Boolean!
+  backend: String!
+  detail: String
 }
 
 type Team {
@@ -1537,6 +2069,16 @@ type TeamCountedConnection {
   totalCount: Int!
 }
 
+input TeamCreateInput {
+  name: String!
+  description: String
+  supervisorAgentId: String!
+  members: [MemberInput!]!
+  routingMode: String
+  maxHandoffs: Int
+  maxRetriesPerMember: Int
+}
+
 """An edge in a connection."""
 type TeamEdge {
   """A cursor for use in pagination"""
@@ -1544,6 +2086,16 @@ type TeamEdge {
 
   """The item at the end of the edge"""
   node: Team!
+}
+
+input TeamUpdateInput {
+  name: String
+  description: String
+  supervisorAgentId: String
+  members: [MemberInput!]
+  routingMode: String
+  maxHandoffs: Int
+  maxRetriesPerMember: Int
 }
 
 type TelemetryEvent {
@@ -1567,6 +2119,19 @@ type TelemetryEventCountedConnection {
   """Contains the nodes in this connection"""
   edges: [TelemetryEventEdge!]!
   totalCount: Int!
+}
+
+input TelemetryEventCreateInput {
+  eventName: String!
+  eventType: String!
+  severity: EventSeverity
+  attributes: JSON
+  body: String
+  durationMs: Int
+  errorMessage: String
+  costUsd: Float
+  traceId: String
+  spanId: String
 }
 
 """An edge in a connection."""
@@ -1765,6 +2330,12 @@ type UserEdge {
   node: User!
 }
 
+input UserUpdateInput {
+  email: String
+  fullName: String
+  avatarUrl: String
+}
+
 type WebhookDelivery {
   id: ID!
   workspaceId: ID!
@@ -1853,6 +2424,11 @@ type WebhookSubscriptionCountedConnection {
   totalCount: Int!
 }
 
+input WebhookSubscriptionCreateInput {
+  url: String!
+  events: [String!]!
+}
+
 """An edge in a connection."""
 type WebhookSubscriptionEdge {
   """A cursor for use in pagination"""
@@ -1860,6 +2436,13 @@ type WebhookSubscriptionEdge {
 
   """The item at the end of the edge"""
   node: WebhookSubscription!
+}
+
+input WebhookTestInput {
+  url: String!
+  method: String
+  headers: JSON
+  body: String
 }
 
 type Workflow {
@@ -1887,6 +2470,17 @@ type WorkflowCountedConnection {
   """Contains the nodes in this connection"""
   edges: [WorkflowEdge!]!
   totalCount: Int!
+}
+
+input WorkflowCreateInput {
+  name: String!
+  description: String
+  dagDefinition: JSON
+  triggerType: String
+  triggerConfig: JSON
+  scheduleCron: String
+  scheduleTimezone: String
+  timeoutSeconds: Int
 }
 
 """An edge in a connection."""
@@ -1949,6 +2543,18 @@ enum WorkflowStatus {
   ACTIVE
   DISABLED
   ARCHIVED
+}
+
+input WorkflowUpdateInput {
+  name: String
+  description: String
+  dagDefinition: JSON
+  triggerType: String
+  triggerConfig: JSON
+  status: WorkflowStatus
+  scheduleCron: String
+  scheduleTimezone: String
+  timeoutSeconds: Int
 }
 
 type Workspace {

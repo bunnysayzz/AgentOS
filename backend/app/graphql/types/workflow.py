@@ -100,10 +100,14 @@ class Workflow:
 
     @staticmethod
     def from_row(row: dict) -> "Workflow":
-        try:
-            status = WorkflowStatusModel(str(row.get("status") or "draft"))
-        except ValueError:
-            status = WorkflowStatusModel.DRAFT
+        raw_status = row.get("status")
+        if isinstance(raw_status, WorkflowStatusModel):
+            status = raw_status
+        else:
+            try:
+                status = WorkflowStatusModel(str(raw_status or "draft"))
+            except ValueError:
+                status = WorkflowStatusModel.DRAFT
         return Workflow(
             id=strawberry.ID(str(row.get("id") or "")),
             workspace_id=strawberry.ID(str(row.get("workspace_id") or "")),
