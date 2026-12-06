@@ -150,6 +150,70 @@ async def create_run(
     return run
 
 
+async def create_gateway_run(
+    db: FirestoreDB,
+    workspace_id: str | None,
+    input_text: str,
+    user_id: str | None = None,
+    execution_id: str | None = None,
+    trigger_source: str | None = "api",
+) -> dict:
+    """Create a run row for a standalone gateway call (no agent).
+
+    Raw chat paths (POST /mcp/chat/completions, /mcp/chat/stream, the
+    MCP ``chat`` tool, memory summaries, eval judge calls) have no
+    agent and no run loop, so without this their model calls left no
+    trace: spend showed in the ledger but nowhere else. A gateway run
+    is the same row shape as an agent run with no agent id, so the
+    trace, telemetry and dashboard reads all work unchanged. The
+    run starts running at once: a gateway call starts the moment it
+    is created, there is no pending step before it.
+    """
+    import uuid
+
+    run = stamp({
+        "agent_id": None,
+        "agent_version": 1,
+        "agent_name": "gateway chat",
+        "system_prompt_version": 1,
+        "prompt_id": None,
+        "prompt_version": None,
+        "workspace_id": str(workspace_id) if workspace_id else "",
+        "session_id": str(uuid.uuid4()),
+        "user_id": str(user_id) if user_id else None,
+        "execution_id": str(execution_id) if execution_id else None,
+        "status": "running",
+        "mode": "sync",
+        "trigger_source": normalize_trigger_source(trigger_source),
+        "webhook_url": None,
+        "input": input_text,
+        "output": None,
+        "error_message": None,
+        "tool_versions": [],
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "cost_usd": 0.0,
+        "step_count": 0,
+        "started_at": now_iso(),
+        "completed_at": None,
+        "duration_ms": None,
+        "parent_run_id": None,
+        "team_id": None,
+        "orchestrator_id": None,
+        "child_run_ids": [],
+        "child_tokens": 0,
+        "child_cost_usd": 0.0,
+        "cancel_requested": False,
+        "pause_requested": False,
+        "pending_approval": None,
+        "approval_decision": None,
+        "checkpoint": None,
+    })
+    db.add(RUNS, run)
+    return run
+
+
 async def get_run(db: FirestoreDB, run_id: str) -> dict | None:
     """Get a run row by id."""
     return db.get(RUNS, str(run_id))

@@ -29,7 +29,7 @@ from app.services import (
 
 async def fake_route_chat_completion(
     db, request, workspace_id=None, agent_id=None, execution_id=None,
-    use_fallback=True, preferred_provider=None, user_id=None,
+    use_fallback=True, preferred_provider=None, user_id=None, run=None,
 ):
     """Canned gateway response - no real LLM call."""
     from app.schemas.mcp import ChatCompletionResponse

@@ -418,13 +418,16 @@ async def _call_model(
     execution_id: str | None,
     api_key_override: str | None = None,
     user_id: str | None = None,
+    run: dict | None = None,
 ) -> dict:
     """One LLM call with tools when bound, plain completion otherwise.
 
     Returns a raw-style dict: {provider, model, message, usage, cost_usd}.
     The tool-free path keeps using ``route_chat_completion`` (same call
     the engine always made); the tool path uses ``route_chat_completion_raw``
-    so tool calls come back.
+    so tool calls come back. ``run`` is the owning run row: passing it
+    tells the gateway the call already has a run, so it records only
+    the ledger row instead of creating a second run for the same call.
     """
     preferred = _preferred_provider(agent)
     request = ChatCompletionRequest(
@@ -449,6 +452,7 @@ async def _call_model(
             preferred_provider=preferred,
             tools=tool_schemas,
             user_id=user_id,
+            run=run,
             **extra,
         )
     response = await mcp_service.route_chat_completion(
@@ -459,6 +463,7 @@ async def _call_model(
         execution_id=execution_id,
         preferred_provider=preferred,
         user_id=user_id,
+        run=run,
         **extra,
     )
     return {
@@ -1091,7 +1096,7 @@ async def run_agent_stream(
 
             model_started = time.monotonic()
             try:
-                raw = await _call_model(db, agent, messages, tool_schemas, execution_id, api_key_override, run.get("user_id"))
+                raw = await _call_model(db, agent, messages, tool_schemas, execution_id, api_key_override, run.get("user_id"), run=run)
             except Exception as exc:
                 raise RunError(str(exc))
             provider_used = raw.get("provider") or provider_used
