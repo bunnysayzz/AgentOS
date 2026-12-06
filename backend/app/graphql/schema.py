@@ -868,6 +868,7 @@ class Query:
         after: str | None = None,
         last: int | None = None,
         before: str | None = None,
+        include_inactive: bool | None = None,
     ) -> ToolConnection:
         """Tools in a workspace. REST twin: GET /workspaces/{id}/tools."""
         return await resolve_tools(
@@ -877,6 +878,7 @@ class Query:
             after=after,
             last=last,
             before=before,
+            include_inactive=include_inactive,
         )
 
     @strawberry.field

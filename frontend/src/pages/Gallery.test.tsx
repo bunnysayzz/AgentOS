@@ -10,7 +10,12 @@ vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
 }))
 
+vi.mock('@/services/graphql', () => ({
+  fetchGalleryAgents: vi.fn(),
+}))
+
 import api from '@/services/api'
+import { fetchGalleryAgents } from '@/services/graphql'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
@@ -56,7 +61,7 @@ describe('Gallery', () => {
     })
     queryClient.clear()
     vi.clearAllMocks()
-    ;(api.get as any).mockResolvedValue({ data: publishedAgents })
+    ;(fetchGalleryAgents as any).mockResolvedValue(publishedAgents)
   })
 
   it('renders published agents from the public gallery', async () => {
@@ -66,7 +71,7 @@ describe('Gallery', () => {
     expect(screen.getByText(/Drafts pull-request summaries/)).toBeInTheDocument()
     expect(screen.getByText(/@dev/)).toBeInTheDocument()
     expect(screen.getByText('gpt-4o-mini')).toBeInTheDocument()
-    expect(api.get).toHaveBeenCalledWith('/gallery/')
+    expect(fetchGalleryAgents).toHaveBeenCalled()
   })
 
   it('opens the detail modal with the system prompt', async () => {
@@ -112,7 +117,7 @@ describe('Gallery', () => {
   })
 
   it('shows an empty state when nothing is published yet', async () => {
-    ;(api.get as any).mockResolvedValue({ data: [] })
+    ;(fetchGalleryAgents as any).mockResolvedValue([])
 
     renderGallery()
 

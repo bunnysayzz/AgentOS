@@ -5,6 +5,7 @@ import {
   TrophyIcon, CheckIcon, XIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
+import { fetchAbTestResults, fetchAbTests } from '@/services/graphql'
 import { apiErrorDetail } from '@/types/api'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
@@ -90,7 +91,7 @@ function ABTestingContent({ wsId }: { wsId: string }) {
 
   const { data: tests } = useQuery({
     queryKey: ['ab-tests', wsId],
-    queryFn: () => api.get(`/workspaces/${wsId}/ab-tests`).then((r) => r.data),
+    queryFn: () => fetchAbTests({ workspaceId: wsId }),
     enabled: !!wsId,
   })
 
@@ -102,7 +103,7 @@ function ABTestingContent({ wsId }: { wsId: string }) {
 
   const { data: resultsData } = useQuery({
     queryKey: ['ab-results', wsId, selectedTestId],
-    queryFn: () => api.get(`/workspaces/${wsId}/ab-tests/${selectedTestId}/results`).then((r) => r.data),
+    queryFn: () => fetchAbTestResults({ workspaceId: wsId, testId: selectedTestId! }),
     enabled: !!wsId && !!selectedTestId,
   })
 

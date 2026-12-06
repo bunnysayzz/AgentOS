@@ -5,6 +5,7 @@ import {
   SaveIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
+import { fetchBudget, fetchCostBreakdown, fetchCostSummary } from '@/services/graphql'
 import { apiErrorDetail } from '@/types/api'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
@@ -74,25 +75,25 @@ function BudgetContent({ wsId }: { wsId: string }) {
 
   const { data: budgetData, isLoading } = useQuery({
     queryKey: ['budget', wsId],
-    queryFn: () => api.get(`/workspaces/${wsId}/budget`).then((r) => r.data),
+    queryFn: () => fetchBudget({ workspaceId: wsId }),
     enabled: !!wsId,
   })
 
   const { data: monthlyCosts } = useQuery({
     queryKey: ['budget-costs', wsId, 'monthly'],
-    queryFn: () => api.get(`/workspaces/${wsId}/budget/costs?period=monthly`).then((r) => r.data),
+    queryFn: () => fetchCostSummary({ workspaceId: wsId, period: 'monthly' }),
     enabled: !!wsId,
   })
 
   const { data: dailyCosts } = useQuery({
     queryKey: ['budget-costs', wsId, 'daily'],
-    queryFn: () => api.get(`/workspaces/${wsId}/budget/costs?period=daily`).then((r) => r.data),
+    queryFn: () => fetchCostSummary({ workspaceId: wsId, period: 'daily' }),
     enabled: !!wsId,
   })
 
   const { data: breakdown } = useQuery({
     queryKey: ['budget-breakdown', wsId, 'monthly'],
-    queryFn: () => api.get(`/workspaces/${wsId}/budget/costs/breakdown?period=monthly`).then((r) => r.data),
+    queryFn: () => fetchCostBreakdown({ workspaceId: wsId, period: 'monthly' }),
     enabled: !!wsId,
   })
 
@@ -107,10 +108,10 @@ function BudgetContent({ wsId }: { wsId: string }) {
     onError: (err: unknown) => toast.error('Update failed', apiErrorDetail(err)),
   })
 
-  const budget: BudgetCheck | null = budgetData
-  const monthly: CostData | null = monthlyCosts
-  const daily: CostData | null = dailyCosts
-  const costBreakdown: CostBreakdown | null = breakdown
+  const budget: BudgetCheck | null = budgetData ?? null
+  const monthly: CostData | null = monthlyCosts ?? null
+  const daily: CostData | null = dailyCosts ?? null
+  const costBreakdown: CostBreakdown | null = breakdown ?? null
 
 
   const monthlyLimit = budget?.budget?.monthly_limit_usd

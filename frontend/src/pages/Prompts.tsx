@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeftIcon, ChevronRightIcon, CodeIcon, EyeIcon, FileTextIcon, HistoryIcon, PlusIcon, RotateCcwIcon } from '@/components/Icons'
 import api from '@/services/api'
+import { fetchPrompts } from '@/services/graphql'
 import { useIsGuest } from '@/utils/guest'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 import PageHeader from '@/components/PageHeader'
@@ -51,7 +52,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
 
   const { data: prompts, isLoading } = useQuery({
     queryKey: ['prompts', wsId],
-    queryFn: () => api.get(`/workspaces/${wsId}/prompts`).then((r) => r.data),
+    queryFn: () => fetchPrompts({ workspaceId: wsId }),
     enabled: !!wsId,
   })
 

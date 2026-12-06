@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { GlobeIcon, PlusIcon, SearchIcon, Trash2Icon, WrenchIcon, ChevronRightIcon, ArrowLeftIcon, CodeIcon, CpuIcon } from '@/components/Icons'
 import api from '@/services/api'
+import { fetchMcpTools, fetchPublicTools, fetchTools } from '@/services/graphql'
 import { useIsGuest } from '@/utils/guest'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 import PageHeader from '@/components/PageHeader'
@@ -112,13 +113,13 @@ function ToolsContent({ wsId }: { wsId: string }) {
 
   const { data: workspaceTools, isLoading: wsLoading } = useQuery({
     queryKey: ['tools', wsId, showDisabled],
-    queryFn: () => api.get(`/workspaces/${wsId}/tools`, { params: showDisabled ? { include_inactive: true } : {} }).then((r) => r.data),
+    queryFn: () => fetchTools({ workspaceId: wsId, includeInactive: showDisabled ? true : null }),
     enabled: !!wsId && tab === 'workspace',
   })
 
   const { data: publicTools, isLoading: pubLoading } = useQuery({
     queryKey: ['public-tools'],
-    queryFn: () => api.get('/tools/public').then((r) => r.data),
+    queryFn: () => fetchPublicTools(),
     enabled: tab === 'public',
   })
 
@@ -127,7 +128,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
   // and Test run with registered tools. Managed on the MCP page.
   const { data: mcpToolsData } = useQuery({
     queryKey: ['mcp-tools', wsId],
-    queryFn: () => api.get(`/workspaces/${wsId}/mcp-tools`).then((r) => r.data),
+    queryFn: () => fetchMcpTools({ workspaceId: wsId }),
     enabled: !!wsId && tab === 'workspace',
   })
   const mcpTools: McpTool[] = tab === 'workspace'

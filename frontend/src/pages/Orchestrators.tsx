@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { BotIcon, PlayIcon, PlusIcon } from '@/components/Icons'
 import api from '@/services/api'
+import { fetchOrchestrators } from '@/services/graphql'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import PageHeader from '@/components/PageHeader'
@@ -111,7 +112,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
 
   const { data: orchestratorsData, isLoading } = useQuery({
     queryKey: ['orchestrators', wsId],
-    queryFn: () => api.get(`/workspaces/${wsId}/orchestrators`).then((r) => r.data),
+    queryFn: () => fetchOrchestrators({ workspaceId: wsId }),
     enabled: !!wsId,
   })
   const { data: agentsData } = useQuery({
@@ -120,9 +121,9 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
     enabled: !!wsId,
   })
 
-  const orchestrators: Orchestrator[] = Array.isArray(orchestratorsData)
-    ? orchestratorsData
-    : (orchestratorsData?.orchestrators ?? [])
+  // The GraphQL fetcher returns a plain array (the old REST envelope
+  // { orchestrators: [...] } is gone with the migration).
+  const orchestrators: Orchestrator[] = orchestratorsData ?? []
   const agents: Agent[] = Array.isArray(agentsData) ? agentsData : (agentsData?.agents ?? [])
   const selected = orchestrators.find((o) => o.id === selectedId) ?? null
   const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? id

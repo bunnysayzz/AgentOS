@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { GlobeIcon, LockIcon, PlusIcon, RocketIcon, SettingsIcon, UsersIcon } from '@/components/Icons'
 import api from '@/services/api'
+import { fetchWorkspaces } from '@/services/graphql'
 import { toast } from '@/components/Toast'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
@@ -105,7 +106,7 @@ export default function Workspaces() {
 
   const { data: workspaces, isLoading } = useQuery({
     queryKey: ['workspaces'],
-    queryFn: () => api.get('/workspaces/').then((r) => r.data),
+    queryFn: () => fetchWorkspaces(),
     enabled: !isGuest,
   })
 

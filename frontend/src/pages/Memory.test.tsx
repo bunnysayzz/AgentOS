@@ -10,7 +10,14 @@ vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
 }))
 
+vi.mock('@/services/graphql', () => ({
+  fetchMemorySessions: vi.fn(),
+  fetchMemorySessionEntries: vi.fn(),
+  fetchMemorySearch: vi.fn(),
+}))
+
 import api from '@/services/api'
+import { fetchMemorySessionEntries, fetchMemorySessions } from '@/services/graphql'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
@@ -47,8 +54,8 @@ describe('Memory', () => {
   })
 
   it('lists sessions from the server with preview, agent, count and full ID', async () => {
+    ;(fetchMemorySessions as any).mockResolvedValue(sessionSummaries)
     ;(api.get as any).mockImplementation((url: string) => {
-      if (url.endsWith('/memory/sessions')) return Promise.resolve({ data: sessionSummaries })
       if (url.endsWith('/agents/')) return Promise.resolve({ data: agents })
       return Promise.resolve({ data: [] })
     })
@@ -67,10 +74,10 @@ describe('Memory', () => {
 
   it('opens a session by clicking its row and shows importance stars', async () => {
     const user = userEvent.setup()
+    ;(fetchMemorySessions as any).mockResolvedValue(sessionSummaries)
+    ;(fetchMemorySessionEntries as any).mockResolvedValue(sessionEntries)
     ;(api.get as any).mockImplementation((url: string) => {
-      if (url.endsWith('/memory/sessions')) return Promise.resolve({ data: sessionSummaries })
       if (url.endsWith('/agents/')) return Promise.resolve({ data: agents })
-      if (url.includes('/sessions/')) return Promise.resolve({ data: sessionEntries })
       return Promise.resolve({ data: [] })
     })
 
@@ -80,13 +87,13 @@ describe('Memory', () => {
 
     expect(await screen.findByText(/★ 0.4/)).toBeInTheDocument()
     await waitFor(() =>
-      expect(api.get).toHaveBeenCalledWith('/workspaces/ws1/memory/sessions/sess-aaaa1111'),
+      expect(fetchMemorySessionEntries).toHaveBeenCalledWith({ workspaceId: 'ws1', sessionId: 'sess-aaaa1111' }),
     )
   })
 
   it('shows an honest empty state when there are no sessions', async () => {
+    ;(fetchMemorySessions as any).mockResolvedValue([])
     ;(api.get as any).mockImplementation((url: string) => {
-      if (url.endsWith('/memory/sessions')) return Promise.resolve({ data: [] })
       if (url.endsWith('/agents/')) return Promise.resolve({ data: [] })
       return Promise.resolve({ data: [] })
     })
