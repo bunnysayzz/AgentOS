@@ -1091,316 +1091,170 @@ def _get_model_for_provider(provider: LLMProvider) -> str | None:
     return model_map.get(provider)
 
 
-async def _enforce_hard_limit(db: FirestoreDB, workspace_id: str | None) -> None:
-    """Block an LLM call when the workspace's hard budget limit is exceeded.
+# ─── One gateway ───────────────────────────────────────────────
+# Every model call goes through ``route()`` below. The two public
+# functions are thin wrappers over it: one returns the OpenAI-shaped
+# response (and answers with a simulated reply when every provider
+# fails), the other returns the raw first-choice message so a
+# tool-calling loop can run. The streaming entry point keeps its own
+# transport loop but shares the run and reservation helpers here, so
+# a streamed call is a traced run too.
+#
+# A call that arrives with a run row (the agent runtime, the team
+# supervisor) belongs to that run: the caller owns the run record,
+# the trace step and the reservation, and the gateway only records
+# the ledger row. A call with no run (raw chat, MCP chat, memory
+# summaries, eval judge calls) gets a gateway run row here, so every
+# model call is a traced run with one ledger row, and the budget
+# reservation runs before any provider is called.
 
-    Only kicks in for workspace-scoped calls where a budget with
-    ``hard_limit`` is configured (a single workspace-doc read otherwise), so
-    the common path stays cheap.
+
+def _gateway_input_text(request: ChatCompletionRequest) -> str:
+    """First user message, for the gateway run row input field."""
+    for m in request.messages or []:
+        if m.role == "user" and (m.content or ""):
+            return str(m.content)[:500]
+    return ""
+
+
+async def _record_gateway_telemetry(
+    db: FirestoreDB, run: dict, status: str, error_message: str | None
+) -> None:
+    """One telemetry event per standalone gateway call, best effort.
+
+    Same shape as the agent runtime event (``_record_run_telemetry``):
+    run id in the attributes, the run's own tokens and cost, the run
+    id as execution id, so the Telemetry page finds the call by its
+    run and the cost totals agree with the ledger and the trace.
     """
-    if not workspace_id:
-        return
-    from app.services import budget_service
+    try:
+        from app.models.telemetry import EventSeverity
+        from app.schemas.telemetry import TelemetryEventCreate
+        from app.services import telemetry_service
 
-    budget = budget_service.get_budget_settings(db, str(workspace_id))
-    if not budget.get("hard_limit"):
-        return
-    if budget.get("monthly_limit_usd") is None and budget.get("daily_limit_usd") is None:
-        return
-
-    result = budget_service.check_budget(db, str(workspace_id))
-    if result.get("blocked"):
-        raise MCPError(
-            "Workspace budget exceeded - calls are blocked by the hard spending limit. "
-            "Raise the limit or disable the hard limit in the Budget page.",
-            status_code=402,
+        name = "agent_run_completed" if status == "completed" else "agent_run_failed"
+        await telemetry_service.create_event(
+            db,
+            run.get("workspace_id") or None,
+            TelemetryEventCreate(
+                event_name=name,
+                event_type="execution",
+                severity=EventSeverity.INFO if status == "completed" else EventSeverity.ERROR,
+                attributes={
+                    "agent_id": None,
+                    "agent_name": "gateway chat",
+                    "run_id": str(run["id"]),
+                    "session_id": run.get("session_id"),
+                    "provider": run.get("_provider"),
+                    "model": run.get("_model"),
+                    "prompt_tokens": run.get("prompt_tokens") or 0,
+                    "completion_tokens": run.get("completion_tokens") or 0,
+                    "step_count": run.get("step_count") or 0,
+                },
+                duration_ms=run.get("duration_ms"),
+                error_message=(error_message or "")[:500] if error_message else None,
+                cost_usd=run.get("cost_usd") or 0.0,
+            ),
+            execution_id=str(run["id"]),
         )
+    except Exception:
+        # Telemetry must not fail a call.
+        pass
 
 
-async def route_chat_completion(
+async def _block_gateway_run(db: FirestoreDB, run: dict, error_message: str) -> None:
+    """Record a blocked call on its run row: guardrail step, failed
+    run, failed telemetry event. No model spend happened."""
+    from app.services import run_store
+
+    await run_store.add_step(db, run, {
+        "kind": "guardrail",
+        "name": "budget reservation",
+        "status": "blocked",
+        "input": "next model call",
+        "error_message": error_message,
+    })
+    run_store.finish_run(db, run, "failed", error_message=error_message)
+    await _record_gateway_telemetry(db, run, "failed", error_message)
+
+
+async def _begin_gateway_run(
     db: FirestoreDB,
     request: ChatCompletionRequest,
-    workspace_id: str | None = None,
+    workspace_id: str | None,
+    user_id: str | None = None,
     agent_id: str | None = None,
     execution_id: str | None = None,
-    eval_run_id: str | None = None,
-    user_id: str | None = None,
-    use_fallback: bool = True,
-    preferred_provider: LLMProvider | None = None,
-    api_key_override: str | None = None,
-) -> ChatCompletionResponse:
-    """Route a chat completion request to the appropriate LLM provider.
+    budget: dict | None = None,
+) -> dict:
+    """Create the gateway run row and reserve the call against the
+    budget, before any provider is called.
 
-    ``preferred_provider`` pins the first provider to try (used by agent and
-    workflow execution so an agent's declared provider is honored); the
-    normal model-prefix detection + fallback chain still applies afterwards.
-
-    A/B routing: when the request names a ``prompt_id`` or ``ab_test_id``
-    and a running test matches, one variant is picked per the test's
-    traffic_split, its content replaces the system prompt, and the result
-    is recorded against that variant. ``api_key_override`` (guest
-    session-only BYOK) replaces the stored key for the primary provider
-    on this request only; it is never stored.
+    Raises ``MCPError`` 402 when the reservation refuses the call,
+    after recording the block on the run row, so the refusal shows
+    in the trace and in telemetry with zero model spend.
     """
-    await _enforce_hard_limit(db, workspace_id)
-    model_name = request.model
-    messages = list(request.messages)
+    from app.services import guardrails, run_store
 
-    # ─── A/B test routing ────────────────────────────────────────────
-    ab_test = None
-    ab_variant = None
-    if workspace_id and (request.prompt_id or request.ab_test_id):
-        from app.services import ab_testing as ab_service
-
-        if request.ab_test_id:
-            ab_test = ab_service.get_running_test(db, request.ab_test_id)
-        else:
-            ab_test = ab_service.get_running_test_for_prompt(
-                db, str(workspace_id), request.prompt_id
-            )
-        if ab_test is not None:
-            ab_variant = ab_service.pick_variant(db, ab_test)
-            content = (ab_variant or {}).get("content")
-            if ab_variant is not None and content:
-                replaced = False
-                routed: list[ChatMessage] = []
-                for m in messages:
-                    if m.role == "system" and not replaced:
-                        routed.append(ChatMessage(role="system", content=content))
-                        replaced = True
-                    else:
-                        routed.append(m)
-                if not replaced:
-                    routed.insert(0, ChatMessage(role="system", content=content))
-                messages = routed
-
-    system_prompt = _build_system_message(messages)
-    temperature = request.temperature if request.temperature is not None else 0.7
-
-    # One provider-resolution path for every chat entry point: the inline
-    # prefix stub that used to live here only knew claude/gemini/ollama/
-    # deepseek and defaulted everything else to OpenAI, so a llama model
-    # was posted to api.openai.com and 404d there. _resolve_provider_chain
-    # carries the full prefix map plus default-model matching.
-    providers_to_try, primary_provider = await _resolve_provider_chain(
-        db, model_name, preferred_provider,
-        workspace_id=str(workspace_id) if workspace_id else None,
+    run = await run_store.create_gateway_run(
+        db, workspace_id, _gateway_input_text(request),
+        user_id=user_id, execution_id=execution_id,
     )
-    if not use_fallback:
-        providers_to_try = [primary_provider]
+    try:
+        guardrails.check_reservation(
+            db, workspace_id, budget or {}, 0.0,
+            request.model, request.messages, request.max_tokens,
+            agent_id=agent_id, user_id=user_id,
+        )
+    except guardrails.BudgetExceededError as exc:
+        await _block_gateway_run(db, run, str(exc))
+        raise MCPError(str(exc), status_code=402)
+    return run
 
-    last_error = None
-    messages_dict: list[dict] = _clean_messages([m.model_dump() for m in messages])
 
-    for attempt_idx, provider in enumerate(providers_to_try):
-        provider_config = await _get_provider_config_for_workspace(db, provider, workspace_id)
-        api_key = get_api_key_for_provider(provider_config)
-        if api_key_override and provider == primary_provider:
-            api_key = api_key_override
-        is_fallback = provider != primary_provider
-        if not api_key:
-            continue  # Skip if no key configured for this provider
+async def _finish_gateway_run(
+    db: FirestoreDB,
+    run: dict,
+    *,
+    provider: str,
+    model: str,
+    output: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+    cost_usd: float,
+    duration_ms: int,
+    status: str = "completed",
+    error_message: str | None = None,
+) -> None:
+    """Close a gateway run: model step, finished run, telemetry event.
 
-        start_time = time.monotonic()
+    A completed call adds one model step carrying the same tokens and
+    cost as its ledger row, so the trace, the run totals and the
+    ledger agree. A failed call adds no model step (no model call
+    succeeded) and finishes failed with the error.
+    """
+    from app.services import run_store
 
-        try:
-            messages_dict = _clean_messages([m.model_dump() for m in messages])
-
-            actual_model = model_name
-            if is_fallback:
-                default_model = (provider_config or {}).get("default_model") or _get_model_for_provider(provider)
-                actual_model = default_model or model_name
-
-            if not _is_native_provider(provider):
-                # All OpenAI-compatible providers (172+ from models.dev)
-                base_url = _base_url_for_provider(provider, provider_config)
-
-                result = await _call_openai_compatible(
-                    api_key=api_key,
-                    messages=messages_dict,
-                    model=actual_model,
-                    temperature=temperature,
-                    max_tokens=request.max_tokens,
-                    base_url=base_url,
-                    provider=provider.value,
-                )
-                response_content = result["choices"][0]["message"]["content"]
-                prompt_tokens = result["usage"].get("prompt_tokens", 10)
-                completion_tokens = result["usage"].get("completion_tokens", 10)
-                finish_reason = result["choices"][0].get("finish_reason", "stop")
-
-            elif provider == LLMProvider.ANTHROPIC:
-                result = await _call_anthropic(api_key, messages_dict, actual_model, temperature, request.max_tokens)
-                response_content = result["choices"][0]["message"]["content"]
-                prompt_tokens = result["usage"]["prompt_tokens"]
-                completion_tokens = result["usage"]["completion_tokens"]
-                finish_reason = result["choices"][0].get("finish_reason", "stop")
-
-            elif provider == LLMProvider.GOOGLE:
-                result = await _call_google(api_key, messages_dict, actual_model, temperature, request.max_tokens)
-                response_content = result["choices"][0]["message"]["content"]
-                prompt_tokens = result["usage"]["prompt_tokens"]
-                completion_tokens = result["usage"]["completion_tokens"]
-                finish_reason = result["choices"][0].get("finish_reason", "stop")
-
-            else:
-                # Every other provider is OpenAI-compatible. Fall back to the
-                # provider's metadata base URL when one wasn't stored (matches
-                # test_connection), so all 30+ providers can actually chat.
-                base_url = (provider_config.get("base_url") if provider_config else None) or ""
-                if not base_url:
-                    base_url = get_provider_metadata(provider).get("base_url") or ""
-                if base_url:
-                    result = await _call_openai_compatible(
-                        api_key=api_key,
-                        messages=messages_dict,
-                        model=actual_model,
-                        temperature=temperature,
-                        max_tokens=request.max_tokens,
-                        base_url=base_url,
-                        provider=provider.value,
-                    )
-                    response_content = result["choices"][0]["message"]["content"]
-                    prompt_tokens = result["usage"].get("prompt_tokens", 10)
-                    completion_tokens = result["usage"].get("completion_tokens", 10)
-                    finish_reason = result["choices"][0].get("finish_reason", "stop")
-                else:
-                    raise MCPError(
-                        f"Provider '{provider.value}' has no base URL configured. "
-                        "Set a base URL in the Providers page, or choose a different provider.",
-                        status_code=400,
-                    )
-
-            duration_ms = int((time.monotonic() - start_time) * 1000)
-            total_tokens = prompt_tokens + completion_tokens
-            # Provider-reported cost beats the price table; the table
-            # beats an invented fallback (see model_pricing.py).
-            priced = price_call(
-                actual_model, prompt_tokens, completion_tokens,
-                usage=result.get("usage") if isinstance(result, dict) else None,
-                overrides=_registry_price(db, actual_model),
-            )
-            cost_usd = priced["cost_usd"]
-
-            llm_call = _record_call(
-                db, workspace_id, agent_id, execution_id,
-                provider, actual_model, system_prompt,
-                messages_dict,
-                temperature, request.max_tokens,
-                response_content, finish_reason,
-                prompt_tokens, completion_tokens, cost_usd,
-                duration_ms, False, None, request.stream,
-                cost_known=priced["pricing_known"],
-                cost_source=priced["cost_source"],
-                eval_run_id=eval_run_id,
-                user_id=user_id,
-            )
-
-            # A/B routing: record which variant served this request, so
-            # the results ledger is fed by real traffic, not by hand.
-            if ab_variant is not None and ab_test is not None:
-                from app.services import ab_testing as ab_service
-
-                last_user = next(
-                    (m.content for m in reversed(messages) if m.role == "user"), ""
-                )
-                ab_service.record_ab_result(
-                    db, ab_test["id"],
-                    variant_id=ab_variant["id"],
-                    input_text=last_user or "",
-                    output_text=response_content,
-                    latency_ms=duration_ms,
-                    tokens_used=total_tokens,
-                )
-
-            return ChatCompletionResponse(
-                id=f"chatcmpl-{llm_call['id']}",
-                model=actual_model,
-                provider=provider,
-                choices=[{
-                    "index": 0,
-                    "message": {"role": "assistant", "content": response_content},
-                    "finish_reason": finish_reason,
-                }],
-                usage={
-                    "prompt_tokens": prompt_tokens,
-                    "completion_tokens": completion_tokens,
-                    "total_tokens": total_tokens,
-                },
-                cost_usd=cost_usd,
-                created=datetime.now(timezone.utc),
-                ab_variant_id=str(ab_variant["id"]) if ab_variant is not None else None,
-            )
-
-        except Exception as e:
-            if isinstance(e, httpx.HTTPError):
-                error_str = _connect_error_message(provider, e)
-            else:
-                error_str = str(e)
-                # Mask any API keys that might appear in error messages
-                for sensitive in [api_key, api_key[:8] if api_key else ""]:
-                    if sensitive and len(sensitive) > 4:
-                        error_str = error_str.replace(sensitive, _mask_key(sensitive))
-            last_error = error_str
-
-            duration_ms = int((time.monotonic() - start_time) * 1000)
-            _record_call(
-                db, workspace_id, agent_id, execution_id,
-                provider, model_name, system_prompt,
-                messages_dict,
-                temperature, request.max_tokens,
-                "", "error", 0, 0, 0.0, duration_ms,
-                True, f"Fallback from {provider.value}: {error_str}", request.stream,
-                user_id=user_id,
-            )
-
-            if is_fallback or (is_rate_limit_error(error_str) and len(providers_to_try) > 1):
-                continue
-            break
-
-    # All providers failed - return simulated response with error info
-    last_user_msg = ""
-    for msg in reversed(messages):
-        if msg.role == "user":
-            last_user_msg = msg.content[:100]
-            break
-
-    response_content = (
-        f"⚠️ All providers unavailable. "
-        f"Last error: {last_error or 'No configured providers'}. "
-        f"Your message: '{last_user_msg}...'"
-    )
-    prompt_tokens = max(len(str([m.model_dump() for m in messages])) // 4, 10)
-    completion_tokens = max(len(response_content) // 4, 10)
-    total_tokens = prompt_tokens + completion_tokens
-    # No provider call happened, so no spend happened either. The old
-    # code priced this simulated error reply as a real call.
-    cost_usd = 0.0
-
-    llm_call = _record_call(
-        db, workspace_id, agent_id, execution_id,
-        primary_provider, model_name, system_prompt,
-        [m.model_dump() for m in messages],
-        temperature, request.max_tokens,
-        response_content, "stop", prompt_tokens, completion_tokens, cost_usd,
-        0, True, f"All providers failed. Last: {last_error}", request.stream,
-        cost_known=True, cost_source="no_call",
-        user_id=user_id,
-    )
-
-    return ChatCompletionResponse(
-        id=f"chatcmpl-{llm_call['id']}",
-        model=model_name,
-        provider=primary_provider,
-        choices=[{
-            "index": 0,
-            "message": {"role": "assistant", "content": response_content},
-            "finish_reason": "stop",
-        }],
-        usage={"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens, "total_tokens": total_tokens},
-        cost_usd=cost_usd,
-        created=datetime.now(timezone.utc),
-    )
+    run["_provider"] = provider
+    run["_model"] = model
+    if status == "completed":
+        await run_store.add_step(db, run, {
+            "kind": "model",
+            "name": "model call",
+            "status": "completed",
+            "model": model,
+            "provider": provider,
+            "input": "gateway chat",
+            "output": output,
+            "duration_ms": duration_ms,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "cost_usd": cost_usd,
+        })
+        run_store.finish_run(db, run, "completed", output=output)
+    else:
+        run_store.finish_run(db, run, "failed", error_message=error_message)
+    await _record_gateway_telemetry(db, run, status, error_message)
 
 
 def _detect_primary_provider(model_name: str) -> LLMProvider:
@@ -1514,7 +1368,9 @@ async def _resolve_provider_chain(
     return (fallback_providers or [primary_provider]), primary_provider
 
 
-async def route_chat_completion_raw(
+
+
+async def route(
     db: FirestoreDB,
     request: ChatCompletionRequest,
     workspace_id: str | None = None,
@@ -1522,60 +1378,142 @@ async def route_chat_completion_raw(
     execution_id: str | None = None,
     eval_run_id: str | None = None,
     user_id: str | None = None,
+    use_fallback: bool = True,
     preferred_provider: LLMProvider | None = None,
-    tools: list[dict] | None = None,
     api_key_override: str | None = None,
+    tools: list[dict] | None = None,
+    run: dict | None = None,
+    budget: dict | None = None,
+    simulate_on_failure: bool = False,
 ) -> dict:
-    """Like ``route_chat_completion`` but returns the raw first-choice message
-    (content **and** ``tool_calls``) so callers can run a tool-calling loop.
+    """One internal gateway: every non-streaming model call runs here.
 
-    Tools go to every provider now: OpenAI-compatible providers get the
-    OpenAI schemas as-is, Anthropic gets them translated to its native
-    tool format and Google to functionDeclarations. Tools that cannot
-    be translated are skipped and reported in ``tool_warnings`` on the
-    returned dict, so the run trace records why a tool never fired.
-    The call is recorded in the ledger, and a ``MCPError`` is raised if
-    every configured provider fails.
+    ``run`` is the owning run row when the caller has one (agent run,
+    team supervisor run): the gateway then only records the ledger
+    row, and the caller owns the reservation, the trace step and
+    telemetry. Without ``run`` the call is standalone, so the gateway
+    creates a gateway run row, reserves the call against the budget,
+    and closes the run with a model step and a telemetry event.
+
+    ``preferred_provider`` pins the first provider to try (used by
+    agent and workflow execution so an agent's declared provider is
+    honored); the normal model-prefix detection plus fallback chain
+    still applies afterwards.
+
+    A/B routing: when the request names a ``prompt_id`` or
+    ``ab_test_id`` and a running test matches, one variant is picked
+    per the test's traffic_split, its content replaces the system
+    prompt, and the result is recorded against that variant.
+    ``api_key_override`` (guest session-only BYOK) replaces the
+    stored key for the primary provider on this request only; it is
+    never stored.
+
+    Returns a raw-style dict: provider, model, message, usage,
+    cost_usd, tool_warnings, plus llm_call_id, run_id,
+    ab_variant_id, and simulated (True when every provider failed
+    and ``simulate_on_failure`` asked for the simulated reply
+    instead of an error). Raises ``MCPError`` when every provider
+    fails and ``simulate_on_failure`` is False.
     """
-    await _enforce_hard_limit(db, workspace_id)
-    model_name = request.model
-    system_prompt = _build_system_message(request.messages)
-    temperature = request.temperature if request.temperature is not None else 0.7
-    messages_dict = _clean_messages([m.model_dump() for m in request.messages])
+    # ─── Run row + reservation (standalone calls only) ────────
+    standalone = run is None
+    if standalone:
+        run = await _begin_gateway_run(
+            db, request, workspace_id,
+            user_id=user_id, agent_id=agent_id,
+            execution_id=execution_id, budget=budget,
+        )
+    # The ledger joins the call to the run: the caller's execution id
+    # when one was given, else the gateway run id (same rule the
+    # runtime uses when it sets execution_id to its run id).
+    ledger_execution_id = execution_id or str(run["id"])
+    trace_id = str(run["id"])
 
+    model_name = request.model
+    messages = list(request.messages)
+
+    # ─── A/B test routing ────────────────────────────────────────
+    ab_test = None
+    ab_variant = None
+    if workspace_id and (request.prompt_id or request.ab_test_id):
+        from app.services import ab_testing as ab_service
+
+        if request.ab_test_id:
+            ab_test = ab_service.get_running_test(db, request.ab_test_id)
+        else:
+            ab_test = ab_service.get_running_test_for_prompt(
+                db, str(workspace_id), request.prompt_id
+            )
+        if ab_test is not None:
+            ab_variant = ab_service.pick_variant(db, ab_test)
+            content = (ab_variant or {}).get("content")
+            if ab_variant is not None and content:
+                replaced = False
+                routed: list[ChatMessage] = []
+                for m in messages:
+                    if m.role == "system" and not replaced:
+                        routed.append(ChatMessage(role="system", content=content))
+                        replaced = True
+                    else:
+                        routed.append(m)
+                if not replaced:
+                    routed.insert(0, ChatMessage(role="system", content=content))
+                messages = routed
+
+    system_prompt = _build_system_message(messages)
+    temperature = request.temperature if request.temperature is not None else 0.7
+
+    # One provider-resolution path for every chat entry point: the inline
+    # prefix stub that used to live here only knew claude/gemini/ollama/
+    # deepseek and defaulted everything else to OpenAI, so a llama model
+    # was posted to api.openai.com and 404d there. _resolve_provider_chain
+    # carries the full prefix map plus default-model matching.
     providers_to_try, primary_provider = await _resolve_provider_chain(
         db, model_name, preferred_provider,
         workspace_id=str(workspace_id) if workspace_id else None,
     )
-    last_error = None
+    if not use_fallback:
+        providers_to_try = [primary_provider]
 
-    for attempt_idx, provider in enumerate(providers_to_try):
+    last_error = None
+    messages_dict: list[dict] = _clean_messages([m.model_dump() for m in messages])
+
+    for provider in providers_to_try:
         provider_config = await _get_provider_config_for_workspace(db, provider, workspace_id)
         api_key = get_api_key_for_provider(provider_config)
         if api_key_override and provider == primary_provider:
             api_key = api_key_override
         is_fallback = provider != primary_provider
         if not api_key:
-            continue
+            continue  # Skip if no key configured for this provider
 
         start_time = time.monotonic()
-        actual_model = model_name
-        if is_fallback:
-            actual_model = (provider_config or {}).get("default_model") or _get_model_for_provider(provider) or model_name
-
         tool_warnings: list[str] = []
         try:
-            messages_dict = _clean_messages([m.model_dump() for m in request.messages])
+            actual_model = model_name
+            if is_fallback:
+                default_model = (provider_config or {}).get("default_model") or _get_model_for_provider(provider)
+                actual_model = default_model or model_name
 
             if not _is_native_provider(provider):
                 # All OpenAI-compatible providers (172+ from models.dev)
                 base_url = _base_url_for_provider(provider, provider_config)
                 result = await _call_openai_compatible(
-                    api_key=api_key, messages=messages_dict, model=actual_model,
-                    temperature=temperature, max_tokens=request.max_tokens,
-                    base_url=base_url, tools=tools,
+                    api_key=api_key,
+                    messages=messages_dict,
+                    model=actual_model,
+                    temperature=temperature,
+                    max_tokens=request.max_tokens,
+                    base_url=base_url,
+                    tools=tools,
                     provider=provider.value,
                 )
+                response_content = result["choices"][0]["message"]["content"]
+                prompt_tokens = result["usage"].get("prompt_tokens", 10)
+                completion_tokens = result["usage"].get("completion_tokens", 10)
+                finish_reason = result["choices"][0].get("finish_reason", "stop")
+                message = result["choices"][0]["message"]
+
             elif provider == LLMProvider.ANTHROPIC:
                 anthropic_tools, tool_warnings = openai_tools_to_anthropic(tools)
                 result = await _call_anthropic(
@@ -1583,6 +1521,12 @@ async def route_chat_completion_raw(
                     tools=anthropic_tools or None,
                     base_url=(provider_config or {}).get("base_url"),
                 )
+                response_content = result["choices"][0]["message"]["content"]
+                prompt_tokens = result["usage"]["prompt_tokens"]
+                completion_tokens = result["usage"]["completion_tokens"]
+                finish_reason = result["choices"][0].get("finish_reason", "stop")
+                message = result["choices"][0]["message"]
+
             elif provider == LLMProvider.GOOGLE:
                 gemini_tools, tool_warnings = openai_tools_to_gemini(tools)
                 result = await _call_google(
@@ -1590,7 +1534,16 @@ async def route_chat_completion_raw(
                     tools=gemini_tools or None,
                     base_url=(provider_config or {}).get("base_url"),
                 )
+                response_content = result["choices"][0]["message"]["content"]
+                prompt_tokens = result["usage"]["prompt_tokens"]
+                completion_tokens = result["usage"]["completion_tokens"]
+                finish_reason = result["choices"][0].get("finish_reason", "stop")
+                message = result["choices"][0]["message"]
+
             else:
+                # Every other provider is OpenAI-compatible. Fall back to the
+                # provider's metadata base URL when one wasn't stored (matches
+                # test_connection), so all 30+ providers can actually chat.
                 base_url = (provider_config.get("base_url") if provider_config else None) or ""
                 if not base_url:
                     base_url = get_provider_metadata(provider).get("base_url") or ""
@@ -1606,31 +1559,64 @@ async def route_chat_completion_raw(
                     base_url=base_url, tools=tools,
                     provider=provider.value,
                 )
+                response_content = result["choices"][0]["message"]["content"]
+                prompt_tokens = result["usage"].get("prompt_tokens", 10)
+                completion_tokens = result["usage"].get("completion_tokens", 10)
+                finish_reason = result["choices"][0].get("finish_reason", "stop")
+                message = result["choices"][0]["message"]
 
-            choice = (result.get("choices") or [{}])[0]
-            message = choice.get("message") or {}
-            usage = result.get("usage") or {}
-            prompt_tokens = usage.get("prompt_tokens") or 0
-            completion_tokens = usage.get("completion_tokens") or 0
+            duration_ms = int((time.monotonic() - start_time) * 1000)
+            total_tokens = prompt_tokens + completion_tokens
+            # Provider-reported cost beats the price table; the table
+            # beats an invented fallback (see model_pricing.py).
             priced = price_call(
                 actual_model, prompt_tokens, completion_tokens,
-                usage=usage,
+                usage=result.get("usage") if isinstance(result, dict) else None,
                 overrides=_registry_price(db, actual_model),
             )
             cost_usd = priced["cost_usd"]
 
-            _record_call(
-                db, workspace_id, agent_id, execution_id,
-                provider, actual_model, system_prompt, messages_dict,
+            llm_call = _record_call(
+                db, workspace_id, agent_id, ledger_execution_id,
+                provider, actual_model, system_prompt,
+                messages_dict,
                 temperature, request.max_tokens,
-                message.get("content") or "", choice.get("finish_reason") or "stop",
+                response_content, finish_reason,
                 prompt_tokens, completion_tokens, cost_usd,
-                int((time.monotonic() - start_time) * 1000), False, None, False,
+                duration_ms, False, None, request.stream,
                 cost_known=priced["pricing_known"],
                 cost_source=priced["cost_source"],
                 eval_run_id=eval_run_id,
+                trace_id=trace_id,
                 user_id=user_id,
             )
+
+            # A/B routing: record which variant served this request, so
+            # the results ledger is fed by real traffic, not by hand.
+            if ab_variant is not None and ab_test is not None:
+                from app.services import ab_testing as ab_service
+
+                last_user = next(
+                    (m.content for m in reversed(messages) if m.role == "user"), ""
+                )
+                ab_service.record_ab_result(
+                    db, ab_test["id"],
+                    variant_id=ab_variant["id"],
+                    input_text=last_user or "",
+                    output_text=response_content,
+                    latency_ms=duration_ms,
+                    tokens_used=total_tokens,
+                )
+
+            if standalone:
+                await _finish_gateway_run(
+                    db, run,
+                    provider=provider.value, model=actual_model,
+                    output=response_content,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    cost_usd=cost_usd, duration_ms=duration_ms,
+                )
 
             return {
                 "provider": provider.value,
@@ -1639,18 +1625,212 @@ async def route_chat_completion_raw(
                 "usage": {
                     "prompt_tokens": prompt_tokens,
                     "completion_tokens": completion_tokens,
-                    "total_tokens": prompt_tokens + completion_tokens,
+                    "total_tokens": total_tokens,
                 },
                 "cost_usd": cost_usd,
                 "tool_warnings": tool_warnings,
+                "finish_reason": finish_reason,
+                "llm_call_id": str(llm_call["id"]),
+                "run_id": str(run["id"]),
+                "ab_variant_id": str(ab_variant["id"]) if ab_variant is not None else None,
+                "simulated": False,
             }
+
         except Exception as e:
-            last_error = str(e)
-            if is_fallback or (is_rate_limit_error(str(e)) and len(providers_to_try) > 1):
+            if isinstance(e, httpx.HTTPError):
+                error_str = _connect_error_message(provider, e)
+            else:
+                error_str = str(e)
+                # Mask any API keys that might appear in error messages
+                for sensitive in [api_key, api_key[:8] if api_key else ""]:
+                    if sensitive and len(sensitive) > 4:
+                        error_str = error_str.replace(sensitive, _mask_key(sensitive))
+            last_error = error_str
+
+            duration_ms = int((time.monotonic() - start_time) * 1000)
+            _record_call(
+                db, workspace_id, agent_id, ledger_execution_id,
+                provider, model_name, system_prompt,
+                messages_dict,
+                temperature, request.max_tokens,
+                "", "error", 0, 0, 0.0, duration_ms,
+                True, f"Fallback from {provider.value}: {error_str}", request.stream,
+                trace_id=trace_id,
+                user_id=user_id,
+            )
+
+            if is_fallback or (is_rate_limit_error(error_str) and len(providers_to_try) > 1):
                 continue
             break
 
-    raise MCPError(last_error or "No configured providers", status_code=503)
+    # All providers failed.
+    if not simulate_on_failure:
+        if standalone:
+            await _finish_gateway_run(
+                db, run,
+                provider=primary_provider.value, model=model_name,
+                output="", prompt_tokens=0, completion_tokens=0,
+                cost_usd=0.0, duration_ms=0,
+                status="failed",
+                error_message=last_error or "No configured providers",
+            )
+        raise MCPError(last_error or "No configured providers", status_code=503)
+
+    last_user_msg = ""
+    for msg in reversed(messages):
+        if msg.role == "user":
+            last_user_msg = msg.content[:100]
+            break
+
+    response_content = (
+        f"⚠️ All providers unavailable. "
+        f"Last error: {last_error or 'No configured providers'}. "
+        f"Your message: '{last_user_msg}...'"
+    )
+    prompt_tokens = max(len(str([m.model_dump() for m in messages])) // 4, 10)
+    completion_tokens = max(len(response_content) // 4, 10)
+    total_tokens = prompt_tokens + completion_tokens
+    # No provider call happened, so no spend happened either. The old
+    # code priced this simulated error reply as a real call.
+    cost_usd = 0.0
+
+    llm_call = _record_call(
+        db, workspace_id, agent_id, ledger_execution_id,
+        primary_provider, model_name, system_prompt,
+        [m.model_dump() for m in messages],
+        temperature, request.max_tokens,
+        response_content, "stop", prompt_tokens, completion_tokens, cost_usd,
+        0, True, f"All providers failed. Last: {last_error}", request.stream,
+        cost_known=True, cost_source="no_call",
+        trace_id=trace_id,
+        user_id=user_id,
+    )
+
+    if standalone:
+        await _finish_gateway_run(
+            db, run,
+            provider=primary_provider.value, model=model_name,
+            output="", prompt_tokens=0, completion_tokens=0,
+            cost_usd=0.0, duration_ms=0,
+            status="failed",
+            error_message=f"All providers failed. Last: {last_error}",
+        )
+
+    return {
+        "provider": primary_provider.value,
+        "model": model_name,
+        "message": {"role": "assistant", "content": response_content, "tool_calls": []},
+        "usage": {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": total_tokens,
+        },
+        "cost_usd": cost_usd,
+        "tool_warnings": [],
+        "finish_reason": "stop",
+        "llm_call_id": str(llm_call["id"]),
+        "run_id": str(run["id"]),
+        "ab_variant_id": None,
+        "simulated": True,
+    }
+
+
+async def route_chat_completion(
+    db: FirestoreDB,
+    request: ChatCompletionRequest,
+    workspace_id: str | None = None,
+    agent_id: str | None = None,
+    execution_id: str | None = None,
+    eval_run_id: str | None = None,
+    user_id: str | None = None,
+    use_fallback: bool = True,
+    preferred_provider: LLMProvider | None = None,
+    api_key_override: str | None = None,
+    run: dict | None = None,
+) -> ChatCompletionResponse:
+    """Route a chat completion request to the appropriate LLM provider.
+
+    Thin wrapper over :func:`route`: same provider chain, same ledger
+    row, same run record. When every provider fails it answers with
+    the simulated all-providers-unavailable reply instead of raising,
+    as before. ``run`` is the owning run row when the caller has one
+    (the agent runtime passes its run, so the gateway does not create
+    a second run for a call the run loop already records).
+    """
+    result = await route(
+        db, request,
+        workspace_id=workspace_id, agent_id=agent_id,
+        execution_id=execution_id, eval_run_id=eval_run_id,
+        user_id=user_id, use_fallback=use_fallback,
+        preferred_provider=preferred_provider,
+        api_key_override=api_key_override,
+        run=run,
+        simulate_on_failure=True,
+    )
+    return ChatCompletionResponse(
+        id=f"chatcmpl-{result['llm_call_id']}",
+        model=result["model"],
+        provider=LLMProvider(result["provider"]),
+        choices=[{
+            "index": 0,
+            "message": {"role": "assistant", "content": result["message"].get("content") or ""},
+            "finish_reason": result["finish_reason"],
+        }],
+        usage=result["usage"],
+        cost_usd=result["cost_usd"],
+        created=datetime.now(timezone.utc),
+        ab_variant_id=result["ab_variant_id"],
+    )
+
+
+async def route_chat_completion_raw(
+    db: FirestoreDB,
+    request: ChatCompletionRequest,
+    workspace_id: str | None = None,
+    agent_id: str | None = None,
+    execution_id: str | None = None,
+    eval_run_id: str | None = None,
+    user_id: str | None = None,
+    preferred_provider: LLMProvider | None = None,
+    tools: list[dict] | None = None,
+    api_key_override: str | None = None,
+    run: dict | None = None,
+) -> dict:
+    """Like ``route_chat_completion`` but returns the raw first-choice message
+    (content **and** ``tool_calls``) so callers can run a tool-calling loop.
+
+    Thin wrapper over :func:`route`. Tools go to every provider now:
+    OpenAI-compatible providers get the OpenAI schemas as-is, Anthropic
+    gets them translated to its native tool format and Google to
+    functionDeclarations. Tools that cannot be translated are skipped
+    and reported in ``tool_warnings`` on the returned dict, so the run
+    trace records why a tool never fired. The call is recorded in the
+    ledger, and a ``MCPError`` is raised if every configured provider
+    fails. ``run`` is the owning run row when the caller has one (the
+    agent runtime and the team supervisor pass theirs, so the gateway
+    does not create a second run for a call the run loop already
+    records).
+    """
+    result = await route(
+        db, request,
+        workspace_id=workspace_id, agent_id=agent_id,
+        execution_id=execution_id, eval_run_id=eval_run_id,
+        user_id=user_id,
+        preferred_provider=preferred_provider,
+        api_key_override=api_key_override,
+        tools=tools,
+        run=run,
+        simulate_on_failure=False,
+    )
+    return {
+        "provider": result["provider"],
+        "model": result["model"],
+        "message": result["message"],
+        "usage": result["usage"],
+        "cost_usd": result["cost_usd"],
+        "tool_warnings": result["tool_warnings"],
+    }
+
 
 
 # ─── Streaming ──────────────────────────────────────
@@ -1751,13 +1931,25 @@ async def stream_chat_completion(
     ``{"type": "usage", ...}`` for token counts (when reported), and finally
     ``{"type": "done", "model", "provider", "usage", "cost_usd"}``. On total
     failure yields ``{"type": "error", "message": ...}``. The call is recorded
-    in the LLM-call ledger exactly like the non-streaming path.
+    in the LLM-call ledger exactly like the non-streaming path, and it is
+    a traced run too: the gateway run row is created and the budget
+    reservation runs before any provider is called, same as ``route()``.
+    The transport loop stays here (streaming deltas cannot go through
+    the non-streaming core), but the run record and the reservation
+    are shared with it.
     """
     try:
-        await _enforce_hard_limit(db, workspace_id)
+        gateway_run = await _begin_gateway_run(
+            db, request, workspace_id,
+            user_id=user_id, agent_id=agent_id, execution_id=execution_id,
+        )
     except MCPError as e:
         yield {"type": "error", "message": e.message}
         return
+    # The ledger joins the call to the run: the caller's execution id
+    # when one was given, else the gateway run id (same rule the
+    # runtime uses when it sets execution_id to its run id).
+    ledger_execution_id = execution_id or str(gateway_run["id"])
     model_name = request.model
     system_prompt = _build_system_message(request.messages)
     temperature = request.temperature if request.temperature is not None else 0.7
@@ -1862,7 +2054,7 @@ async def stream_chat_completion(
             cost_usd = priced["cost_usd"]
 
             _record_call(
-                db, workspace_id, agent_id, execution_id,
+                db, workspace_id, agent_id, ledger_execution_id,
                 provider, actual_model, system_prompt, messages_dict,
                 temperature, request.max_tokens,
                 "".join(chunks), "stop",
@@ -1871,7 +2063,17 @@ async def stream_chat_completion(
                 cost_known=priced["pricing_known"],
                 cost_source=priced["cost_source"],
                 eval_run_id=eval_run_id,
+                trace_id=str(gateway_run["id"]),
                 user_id=user_id,
+            )
+
+            await _finish_gateway_run(
+                db, gateway_run,
+                provider=provider.value, model=actual_model,
+                output="".join(chunks),
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                cost_usd=cost_usd, duration_ms=duration_ms,
             )
 
             yield {
@@ -1904,14 +2106,23 @@ async def stream_chat_completion(
     # Record the total failure in the ledger for observability.
     try:
         _record_call(
-            db, workspace_id, agent_id, execution_id,
+            db, workspace_id, agent_id, ledger_execution_id,
             primary_provider, model_name, system_prompt, messages_dict,
             temperature, request.max_tokens, "", "error", 0, 0, 0.0,
             0, True, f"Streaming failed: {last_error or 'No configured providers'}", True,
+            trace_id=str(gateway_run["id"]),
             user_id=user_id,
         )
     except Exception:
         pass
+    await _finish_gateway_run(
+        db, gateway_run,
+        provider=primary_provider.value, model=model_name,
+        output="", prompt_tokens=0, completion_tokens=0,
+        cost_usd=0.0, duration_ms=0,
+        status="failed",
+        error_message=last_error or "No configured providers",
+    )
     yield {"type": "error", "message": last_error or "No configured providers"}
 
 

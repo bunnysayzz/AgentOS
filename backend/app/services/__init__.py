@@ -74,6 +74,7 @@ from app.services.tool_service import (
 )
 
 from app.services.mcp_service import (
+    route,
     route_chat_completion,
     get_available_models,
     seed_default_models,
@@ -246,6 +247,7 @@ __all__ = [
     "ToolNotFoundError",
     "ToolSlugTakenError",
     # MCP
+    "route",
     "route_chat_completion",
     "get_available_models",
     "seed_default_models",

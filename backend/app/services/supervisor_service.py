@@ -288,7 +288,7 @@ async def run_team(
             model_started = time.monotonic()
             raw = await agent_runtime._call_model(
                 db, supervisor, messages, tool_schemas, execution_id=None,
-                user_id=run.get("user_id"),
+                user_id=run.get("user_id"), run=run,
             )
             run["_provider"] = raw.get("provider") or run.get("_provider")
             run["_model"] = raw.get("model") or run.get("_model")
@@ -464,7 +464,7 @@ async def run_team(
             ))
             raw = await agent_runtime._call_model(
                 db, supervisor, messages, None, execution_id=None,
-                user_id=run.get("user_id"),
+                user_id=run.get("user_id"), run=run,
             )
             usage = raw.get("usage") or {}
             final_content = (raw.get("message") or {}).get("content") or ""
