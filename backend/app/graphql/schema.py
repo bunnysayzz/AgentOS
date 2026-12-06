@@ -125,6 +125,7 @@ from app.graphql.mutations import (
     resolve_rollback_prompt_version,
     resolve_rotate_webhook_secret,
     resolve_run_schedule_now,
+    resolve_run_single_node,
     resolve_seed_mcp_models,
     resolve_start_ab_test,
     resolve_start_agent_execution,
@@ -1094,6 +1095,7 @@ class Query:
         after: str | None = None,
         last: int | None = None,
         before: str | None = None,
+        is_test: bool | None = None,
     ) -> WorkflowExecutionConnection:
         """Executions of a workflow. REST twin: GET .../workflows/{id}/executions."""
         return await resolve_workflow_executions(
@@ -1104,6 +1106,7 @@ class Query:
             after=after,
             last=last,
             before=before,
+            is_test=is_test,
         )
 
     @strawberry.field
@@ -2702,10 +2705,34 @@ class Mutation:
         workspace_id: strawberry.ID,
         id: strawberry.ID,
         input_data: JSON | None = None,
+        is_test: bool = False,
     ) -> WorkflowExecution:
         """Run a workflow once. REST twin: POST .../workflows/{id}/execute."""
         return await resolve_execute_workflow(
-            info, str(workspace_id), str(id), input_data
+            info, str(workspace_id), str(id), input_data, is_test=is_test
+        )
+
+    @strawberry.field
+    async def run_single_node(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        workflow_id: strawberry.ID,
+        execution_id: strawberry.ID,
+        node_id: str,
+        input_override: JSON | None = None,
+    ) -> WorkflowExecution:
+        """Re-run one node of a finished execution (canvas C6, plan 7.2).
+
+        REST twin: POST .../workflows/{id}/executions/{eid}/nodes/{nid}/rerun.
+        """
+        return await resolve_run_single_node(
+            info,
+            str(workspace_id),
+            str(workflow_id),
+            str(execution_id),
+            node_id,
+            input_override=input_override,
         )
 
     @strawberry.field

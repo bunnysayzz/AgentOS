@@ -118,6 +118,7 @@ class WorkflowExecuteRequest(BaseModel):
     """Optional JSON body for workflow execution (empty body is allowed)."""
 
     input_data: dict | None = None
+    is_test: bool = False
 
 
 @router.post("/{workflow_id}/execute", response_model=WorkflowExecutionResponse)
@@ -135,6 +136,7 @@ async def execute_workflow(
             input_data=body.input_data if body else None,
             triggered_by=str(current_user.id),
             trigger_source="manual",
+            is_test=body.is_test if body else False,
         )
         return WorkflowExecutionResponse.model_validate(execution)
     except workflow_service.WorkflowError as e:
@@ -285,5 +287,47 @@ async def approve_execution(
         from app.services.execution_engine import run_workflow_execution, schedule
         schedule(db, lambda: run_workflow_execution(db, str(execution["id"])))
         return WorkflowExecutionResponse.model_validate(execution)
+    except workflow_service.WorkflowError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
+
+
+class WorkflowRerunNodeRequest(BaseModel):
+    """Optional JSON body for a single-node re-run (empty body is allowed)."""
+
+    input_override: dict | None = None
+
+
+@router.post(
+    "/{workflow_id}/executions/{execution_id}/nodes/{node_id}/rerun",
+    response_model=WorkflowExecutionResponse,
+)
+async def rerun_execution_node(
+    execution_id: UUID,
+    node_id: str,
+    body: WorkflowRerunNodeRequest | None = Body(default=None),
+    workflow: Workflow = Depends(get_workflow_or_404),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: User = Depends(get_current_active_user),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Re-run one node of a finished execution (canvas C6, plan 7.2).
+
+    GraphQL twin: ``runSingleNode``. Same service function: the new
+    run is a test run that replays the original's stored outputs up
+    to the node instead of running them again.
+    """
+    execution = await workflow_service.get_execution(db, execution_id)
+    if execution is None or execution.workflow_id != workflow.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
+    try:
+        new_execution = await workflow_service.rerun_execution_node(
+            db,
+            workflow,
+            execution,
+            node_id,
+            input_override=body.input_override if body else None,
+            triggered_by=str(current_user.id),
+        )
+        return WorkflowExecutionResponse.model_validate(new_execution)
     except workflow_service.WorkflowError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)

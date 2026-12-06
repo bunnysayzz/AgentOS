@@ -142,11 +142,14 @@ async def resolve_execute_workflow(
     workspace_id: str,
     id: str,
     input_data: strawberry.scalars.JSON | None = None,
+    is_test: bool = False,
 ) -> WorkflowExecution:
     """Run a workflow once. REST twin: POST .../workflows/{id}/execute.
 
     Only creates the execution, exactly as REST does: the run
-    starts when the execution is started, not here.
+    starts when the execution is started, not here. ``is_test``
+    (canvas C6) marks a test run: it may start from a DRAFT
+    workflow and its deliver nodes stub their deliveries.
     """
     ctx = info.context
     require_signed_in(ctx)
@@ -159,10 +162,50 @@ async def resolve_execute_workflow(
             input_data=input_data,
             triggered_by=str(ctx.user.get("id") or ""),
             trigger_source="manual",
+            is_test=is_test,
         )
     except (WorkflowError, InvalidDAGError) as exc:
         raise map_service_error(exc)
     return WorkflowExecution.from_row(execution)
+
+
+async def resolve_run_single_node(
+    info: Info[GraphQLContext, None],
+    workspace_id: str,
+    workflow_id: str,
+    execution_id: str,
+    node_id: str,
+    input_override: strawberry.scalars.JSON | None = None,
+) -> WorkflowExecution:
+    """Re-run one node of a finished execution (canvas C6, plan 7.2).
+
+    REST twin: POST .../workflows/{id}/executions/{eid}/nodes/{nid}/rerun.
+    Same service function, same checks: the original run must be
+    finished and the node must be in its frozen DAG. The new run is a
+    test run that replays the original's stored outputs up to the node
+    instead of running them again.
+    """
+    ctx = info.context
+    require_signed_in(ctx)
+    workspace = await require_workspace(ctx, str(workspace_id), "write")
+    workflow = await _workflow_in_workspace(ctx, workspace, workflow_id)
+    execution, _ = await _execution_in_workspace(ctx, workspace, execution_id)
+    if str(execution.get("workflow_id") or "") != str(workflow["id"]):
+        raise _not_found("Execution not found")
+    try:
+        new_execution = await workflow_service.rerun_execution_node(
+            ctx.db,
+            workflow,
+            execution,
+            str(node_id),
+            input_override=(
+                input_override if isinstance(input_override, dict) else None
+            ),
+            triggered_by=str(ctx.user.get("id") or ""),
+        )
+    except (WorkflowError, InvalidDAGError) as exc:
+        raise map_service_error(exc)
+    return WorkflowExecution.from_row(new_execution)
 
 
 async def resolve_start_workflow_execution(

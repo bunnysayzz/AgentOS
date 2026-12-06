@@ -201,3 +201,49 @@ export type MyInvitesQueryVariables = Exact<{ [key: string]: never; }>;
 
 
 export type MyInvitesQuery = { myInvites: { edges: Array<{ node: { id: string, workspaceId: string, workspaceName: string | null, email: string, role: string, inviterName: string | null, expiresAt: string | null, createdAt: string } }> } };
+
+export type CanvasRunsQueryVariables = Exact<{
+  workspaceId: string | number;
+  workflowId: string | number;
+  isTest?: boolean | null | undefined;
+}>;
+
+
+export type CanvasRunsQuery = { workflowExecutions: { edges: Array<{ node: { id: string, status: Types.WorkflowExecutionStatus, isTest: boolean, totalTokens: number | null, totalCostUsd: number | null, startedAt: string | null, completedAt: string | null } }> } };
+
+export type CanvasExecutionQueryVariables = Exact<{
+  workspaceId: string | number;
+  workflowId: string | number;
+  executionId: string | number;
+}>;
+
+
+export type CanvasExecutionQuery = { workflowExecution: { id: string, status: Types.WorkflowExecutionStatus, isTest: boolean, rerunOf: string | null, fromNode: string | null, totalTokens: number | null, totalCostUsd: number | null, startedAt: string | null, completedAt: string | null, nodes: Array<{ id: string, nodeId: string, nodeType: string, nodeName: string | null, status: string, inputData: unknown, outputData: unknown, errorMessage: string | null, startedAt: string | null, completedAt: string | null, durationMs: number | null, modelProvider: string | null, modelName: string | null, promptTokens: number | null, completionTokens: number | null, costUsd: number | null }> } };
+
+export type CanvasTraceQueryVariables = Exact<{
+  executionId: string | number;
+}>;
+
+
+export type CanvasTraceQuery = { executionTrace: { executionId: string, kind: string, workspaceId: string | null, execution: unknown, graph: unknown, totals: { ledgerTokens: number, ledgerCostUsd: number, graphTokens: number, graphCostUsd: number, runTokens: number, runCostUsd: number, tokens: number, costUsd: number, totalsAgree: boolean } | null } };
+
+export type ExecuteCanvasWorkflowMutationVariables = Exact<{
+  workspaceId: string | number;
+  id: string | number;
+  inputData?: unknown;
+  isTest?: boolean | null | undefined;
+}>;
+
+
+export type ExecuteCanvasWorkflowMutation = { executeWorkflow: { id: string, status: Types.WorkflowExecutionStatus, isTest: boolean, totalTokens: number | null, totalCostUsd: number | null } };
+
+export type RunCanvasSingleNodeMutationVariables = Exact<{
+  workspaceId: string | number;
+  workflowId: string | number;
+  executionId: string | number;
+  nodeId: string;
+  inputOverride?: unknown;
+}>;
+
+
+export type RunCanvasSingleNodeMutation = { runSingleNode: { id: string, status: Types.WorkflowExecutionStatus, isTest: boolean, rerunOf: string | null, fromNode: string | null } };

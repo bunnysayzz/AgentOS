@@ -12,6 +12,12 @@ import type {
   AuditLogsQueryVariables,
   BudgetQuery,
   BudgetQueryVariables,
+  CanvasExecutionQuery,
+  CanvasExecutionQueryVariables,
+  CanvasRunsQuery,
+  CanvasRunsQueryVariables,
+  CanvasTraceQuery,
+  CanvasTraceQueryVariables,
   CostBreakdownQuery,
   CostBreakdownQueryVariables,
   CostSummaryQuery,
@@ -22,6 +28,8 @@ import type {
   EvalRunsQueryVariables,
   EvalSuitesQuery,
   EvalSuitesQueryVariables,
+  ExecuteCanvasWorkflowMutation,
+  ExecuteCanvasWorkflowMutationVariables,
   GalleryAgentsQuery,
   McpToolsQuery,
   McpToolsQueryVariables,
@@ -37,6 +45,8 @@ import type {
   PromptsQuery,
   PromptsQueryVariables,
   PublicToolsQuery,
+  RunCanvasSingleNodeMutation,
+  RunCanvasSingleNodeMutationVariables,
   StorageSettingsQuery,
   TeamsQuery,
   TeamsQueryVariables,
@@ -1777,4 +1787,264 @@ export async function fetchMyInvites(): Promise<ListMyInvite[]> {
       created_at: n.createdAt,
     }
   })
+}
+
+/* ─── Canvas runs (C6, plan 8.2) ───────────────────────────── */
+
+export interface CanvasRun {
+  id: string
+  status: string
+  is_test: boolean
+  total_tokens?: number | null
+  total_cost_usd?: number | null
+  started_at?: string | null
+  completed_at?: string | null
+}
+
+export const CANVAS_RUNS_QUERY = gql`
+  query CanvasRuns($workspaceId: ID!, $workflowId: ID!, $isTest: Boolean) {
+    workflowExecutions(
+      workspaceId: $workspaceId
+      workflowId: $workflowId
+      first: 50
+      isTest: $isTest
+    ) {
+      edges {
+        node {
+          id
+          status
+          isTest
+          totalTokens
+          totalCostUsd
+          startedAt
+          completedAt
+        }
+      }
+    }
+  }
+`
+
+/** Runs of one workflow for the canvas run list. REST twin: GET .../workflows/{id}/executions. */
+export async function fetchCanvasRuns(
+  variables: CanvasRunsQueryVariables,
+): Promise<CanvasRun[]> {
+  const data = await requestGraphQL<CanvasRunsQuery>(CANVAS_RUNS_QUERY, variables)
+  return (data.workflowExecutions?.edges ?? []).map((e) => {
+    const n = e.node
+    return {
+      id: n.id,
+      status: n.status,
+      is_test: n.isTest,
+      total_tokens: n.totalTokens ?? undefined,
+      total_cost_usd: n.totalCostUsd ?? undefined,
+      started_at: n.startedAt ?? undefined,
+      completed_at: n.completedAt ?? undefined,
+    }
+  })
+}
+
+export interface CanvasExecutionNode {
+  id: string
+  node_id: string
+  node_type: string
+  node_name?: string | null
+  status: string
+  input_data?: unknown
+  output_data?: unknown
+  error_message?: string | null
+  started_at?: string | null
+  completed_at?: string | null
+  duration_ms?: number | null
+  model_provider?: string | null
+  model_name?: string | null
+  prompt_tokens?: number | null
+  completion_tokens?: number | null
+  cost_usd?: number | null
+}
+
+export interface CanvasExecution extends CanvasRun {
+  rerun_of?: string | null
+  from_node?: string | null
+  nodes: CanvasExecutionNode[]
+}
+
+export const CANVAS_EXECUTION_QUERY = gql`
+  query CanvasExecution(
+    $workspaceId: ID!
+    $workflowId: ID!
+    $executionId: ID!
+  ) {
+    workflowExecution(
+      workspaceId: $workspaceId
+      workflowId: $workflowId
+      executionId: $executionId
+    ) {
+      id
+      status
+      isTest
+      rerunOf
+      fromNode
+      totalTokens
+      totalCostUsd
+      startedAt
+      completedAt
+      nodes {
+        id
+        nodeId
+        nodeType
+        nodeName
+        status
+        inputData
+        outputData
+        errorMessage
+        startedAt
+        completedAt
+        durationMs
+        modelProvider
+        modelName
+        promptTokens
+        completionTokens
+        costUsd
+      }
+    }
+  }
+`
+
+/** One run with its per-node trace for the canvas live view. Polls every 2s while running (C7). */
+export async function fetchCanvasExecution(
+  variables: CanvasExecutionQueryVariables,
+): Promise<CanvasExecution> {
+  const data = await requestGraphQL<CanvasExecutionQuery>(
+    CANVAS_EXECUTION_QUERY,
+    variables,
+  )
+  const n = data.workflowExecution
+  return {
+    id: n.id,
+    status: n.status,
+    is_test: n.isTest,
+    rerun_of: n.rerunOf ?? undefined,
+    from_node: n.fromNode ?? undefined,
+    total_tokens: n.totalTokens ?? undefined,
+    total_cost_usd: n.totalCostUsd ?? undefined,
+    started_at: n.startedAt ?? undefined,
+    completed_at: n.completedAt ?? undefined,
+    nodes: (n.nodes ?? []).map((node) => ({
+      id: node.id,
+      node_id: node.nodeId,
+      node_type: node.nodeType,
+      node_name: node.nodeName ?? undefined,
+      status: node.status,
+      input_data: node.inputData,
+      output_data: node.outputData,
+      error_message: node.errorMessage ?? undefined,
+      started_at: node.startedAt ?? undefined,
+      completed_at: node.completedAt ?? undefined,
+      duration_ms: node.durationMs ?? undefined,
+      model_provider: node.modelProvider ?? undefined,
+      model_name: node.modelName ?? undefined,
+      prompt_tokens: node.promptTokens ?? undefined,
+      completion_tokens: node.completionTokens ?? undefined,
+      cost_usd: node.costUsd ?? undefined,
+    })),
+  }
+}
+
+export const CANVAS_TRACE_QUERY = gql`
+  query CanvasTrace($executionId: ID!) {
+    executionTrace(executionId: $executionId) {
+      executionId
+      kind
+      workspaceId
+      execution
+      graph
+      totals {
+        ledgerTokens
+        ledgerCostUsd
+        graphTokens
+        graphCostUsd
+        runTokens
+        runCostUsd
+        tokens
+        costUsd
+        totalsAgree
+      }
+    }
+  }
+`
+
+/** Full trace of a run, opened from the canvas. REST twin: GET .../executions/{eid}/trace. */
+export async function fetchCanvasTrace(
+  variables: CanvasTraceQueryVariables,
+): Promise<CanvasTraceQuery['executionTrace']> {
+  const data = await requestGraphQL<CanvasTraceQuery>(CANVAS_TRACE_QUERY, variables)
+  return data.executionTrace
+}
+
+export const EXECUTE_CANVAS_WORKFLOW_MUTATION = gql`
+  mutation ExecuteCanvasWorkflow(
+    $workspaceId: ID!
+    $id: ID!
+    $inputData: JSON
+    $isTest: Boolean = false
+  ) {
+    executeWorkflow(
+      workspaceId: $workspaceId
+      id: $id
+      inputData: $inputData
+      isTest: $isTest
+    ) {
+      id
+      status
+      isTest
+      totalTokens
+      totalCostUsd
+    }
+  }
+`
+
+/** Run a workflow from the canvas. REST twin: POST .../workflows/{id}/execute. */
+export async function executeCanvasWorkflow(
+  variables: ExecuteCanvasWorkflowMutationVariables,
+): Promise<ExecuteCanvasWorkflowMutation['executeWorkflow']> {
+  const data = await requestGraphQL<ExecuteCanvasWorkflowMutation>(
+    EXECUTE_CANVAS_WORKFLOW_MUTATION,
+    variables,
+  )
+  return data.executeWorkflow
+}
+
+export const RUN_CANVAS_SINGLE_NODE_MUTATION = gql`
+  mutation RunCanvasSingleNode(
+    $workspaceId: ID!
+    $workflowId: ID!
+    $executionId: ID!
+    $nodeId: String!
+    $inputOverride: JSON
+  ) {
+    runSingleNode(
+      workspaceId: $workspaceId
+      workflowId: $workflowId
+      executionId: $executionId
+      nodeId: $nodeId
+      inputOverride: $inputOverride
+    ) {
+      id
+      status
+      isTest
+      rerunOf
+      fromNode
+    }
+  }
+`
+
+/** Re-run one node of a finished run from the canvas. REST twin: POST .../workflows/{id}/executions/{eid}/nodes/{nid}/rerun. */
+export async function runCanvasSingleNode(
+  variables: RunCanvasSingleNodeMutationVariables,
+): Promise<RunCanvasSingleNodeMutation['runSingleNode']> {
+  const data = await requestGraphQL<RunCanvasSingleNodeMutation>(
+    RUN_CANVAS_SINGLE_NODE_MUTATION,
+    variables,
+  )
+  return data.runSingleNode
 }

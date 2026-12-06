@@ -52,6 +52,8 @@ class WorkflowExecutionResponse(BaseModel):
     triggered_by: str | None
     trigger_source: str | None = None
     is_test: bool = False
+    rerun_of: UUID | None = None
+    from_node: str | None = None
     trigger_event: dict | None
     input_data: dict | None
     output_data: dict | None

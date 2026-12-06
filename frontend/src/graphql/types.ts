@@ -1319,6 +1319,7 @@ export type Mutation = {
   rollbackPromptVersion: PromptVersion;
   rotateWebhookSecret: RotateWebhookSecretPayload;
   runScheduleNow: RunScheduleNowPayload;
+  runSingleNode: WorkflowExecution;
   seedMcpModels: SeedMcpModelsPayload;
   startAbTest: AbTest;
   startAgentExecution: AgentExecution;
@@ -1694,6 +1695,7 @@ export type MutationExecuteToolArgs = {
 export type MutationExecuteWorkflowArgs = {
   id: Scalars['ID']['input'];
   inputData?: InputMaybe<Scalars['JSON']['input']>;
+  isTest?: Scalars['Boolean']['input'];
   workspaceId: Scalars['ID']['input'];
 };
 
@@ -1813,6 +1815,15 @@ export type MutationRotateWebhookSecretArgs = {
 
 export type MutationRunScheduleNowArgs = {
   id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationRunSingleNodeArgs = {
+  executionId: Scalars['ID']['input'];
+  inputOverride?: InputMaybe<Scalars['JSON']['input']>;
+  nodeId: Scalars['String']['input'];
+  workflowId: Scalars['ID']['input'];
   workspaceId: Scalars['ID']['input'];
 };
 
@@ -2954,6 +2965,7 @@ export type QueryWorkflowExecutionsArgs = {
   after?: InputMaybe<Scalars['String']['input']>;
   before?: InputMaybe<Scalars['String']['input']>;
   first?: InputMaybe<Scalars['Int']['input']>;
+  isTest?: InputMaybe<Scalars['Boolean']['input']>;
   last?: InputMaybe<Scalars['Int']['input']>;
   workflowId: Scalars['ID']['input'];
   workspaceId: Scalars['ID']['input'];
@@ -3788,9 +3800,13 @@ export type WorkflowExecution = {
   createdAt: Scalars['DateTime']['output'];
   durationMs?: Maybe<Scalars['Int']['output']>;
   errorMessage?: Maybe<Scalars['String']['output']>;
+  fromNode?: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
   inputData?: Maybe<Scalars['JSON']['output']>;
+  isTest: Scalars['Boolean']['output'];
+  nodes: Array<WorkflowExecutionNode>;
   outputData?: Maybe<Scalars['JSON']['output']>;
+  rerunOf?: Maybe<Scalars['ID']['output']>;
   startedAt?: Maybe<Scalars['DateTime']['output']>;
   status: WorkflowExecutionStatus;
   totalCostUsd?: Maybe<Scalars['Float']['output']>;
@@ -3815,6 +3831,25 @@ export type WorkflowExecutionEdge = {
   cursor: Scalars['String']['output'];
   /** The item at the end of the edge */
   node: WorkflowExecution;
+};
+
+export type WorkflowExecutionNode = {
+  completedAt?: Maybe<Scalars['DateTime']['output']>;
+  completionTokens?: Maybe<Scalars['Int']['output']>;
+  costUsd?: Maybe<Scalars['Float']['output']>;
+  durationMs?: Maybe<Scalars['Int']['output']>;
+  errorMessage?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  inputData?: Maybe<Scalars['JSON']['output']>;
+  modelName?: Maybe<Scalars['String']['output']>;
+  modelProvider?: Maybe<Scalars['String']['output']>;
+  nodeId: Scalars['String']['output'];
+  nodeName?: Maybe<Scalars['String']['output']>;
+  nodeType: Scalars['String']['output'];
+  outputData?: Maybe<Scalars['JSON']['output']>;
+  promptTokens?: Maybe<Scalars['Int']['output']>;
+  startedAt?: Maybe<Scalars['DateTime']['output']>;
+  status: Scalars['String']['output'];
 };
 
 export type WorkflowExecutionStatus =

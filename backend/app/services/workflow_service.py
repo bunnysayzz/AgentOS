@@ -779,6 +779,8 @@ async def create_execution(
     triggered_by: str | None = None,
     trigger_source: str | None = None,
     is_test: bool = False,
+    rerun_of: str | None = None,
+    from_node: str | None = None,
 ) -> dict:
     """Create a PENDING execution row.
 
@@ -787,6 +789,9 @@ async def create_execution(
     ``is_test`` marks test executions: they run the same DAG, but
     deliver nodes stub their deliveries (plan section 7.3), and a test
     run may start from a DRAFT workflow. A live run still needs ACTIVE.
+    ``rerun_of`` / ``from_node`` mark a single-node re-run (canvas
+    C6, plan section 7.2): the new run replays the stored outputs of
+    ``rerun_of`` up to ``from_node`` and only runs that node onward.
     """
     status = workflow.get("status")
     if is_test:
@@ -802,6 +807,8 @@ async def create_execution(
         "triggered_by": triggered_by or "user",
         "trigger_source": trigger_source or "manual",
         "is_test": bool(is_test),
+        "rerun_of": str(rerun_of) if rerun_of else None,
+        "from_node": str(from_node) if from_node else None,
         "trigger_event": None,
         "output_data": None,
         "error_message": None,
@@ -922,9 +929,12 @@ async def get_execution(db: FirestoreDB, execution_id: str) -> dict | None:
 
 
 async def list_executions(
-    db: FirestoreDB, workflow_id: str, page: int = 1, page_size: int = 50
+    db: FirestoreDB, workflow_id: str, page: int = 1, page_size: int = 50,
+    is_test: bool | None = None,
 ) -> tuple[list[dict], int]:
     rows = db.query(WORKFLOW_EXECUTIONS, "workflow_id", str(workflow_id))
+    if is_test is not None:
+        rows = [r for r in rows if bool(r.get("is_test")) is is_test]
     rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
     total = len(rows)
     start = (page - 1) * page_size
@@ -958,6 +968,69 @@ async def start_execution(db: FirestoreDB, execution: dict) -> dict:
     execution["started_at"] = now_iso()
     db.set(WORKFLOW_EXECUTIONS, execution["id"], execution)
     return execution
+
+
+async def rerun_execution_node(
+    db: FirestoreDB,
+    workflow: dict,
+    execution: dict,
+    node_id: str,
+    input_override: dict | None = None,
+    triggered_by: str | None = None,
+) -> dict:
+    """Re-run one node of a finished execution (canvas C6, plan 7.2).
+
+    The new execution is a test run: it inherits the original's
+    trigger source, records ``rerun_of`` and ``from_node``, and the
+    engine replays the original's stored outputs for every node
+    before ``from_node`` instead of running them again, so a re-run
+    never repeats an upstream side effect. ``input_override`` replaces
+    the run input the re-run node sees; without it the original input
+    is reused. Only a finished run (completed or failed) can be
+    re-run, and the node must exist in the run's frozen DAG.
+    """
+    status = execution.get("status")
+    if status not in (
+        WorkflowExecutionStatus.COMPLETED.value,
+        WorkflowExecutionStatus.FAILED.value,
+    ):
+        raise WorkflowError(
+            f"Cannot re-run a node of an execution in '{status}' status"
+        )
+    run_definition = execution.get("run_definition") or {}
+    dag = run_definition.get("dag_definition") or workflow.get("dag_definition") or {}
+    node_ids = {n.get("id") for n in (dag.get("nodes") or []) if n.get("id")}
+    if str(node_id) not in node_ids:
+        raise WorkflowError(f"Node '{node_id}' is not in this workflow")
+    new_execution = await create_execution(
+        db,
+        workflow,
+        input_data=(
+            input_override
+            if input_override is not None
+            else execution.get("input_data")
+        ),
+        triggered_by=triggered_by,
+        trigger_source=execution.get("trigger_source") or "manual",
+        is_test=True,
+        rerun_of=str(execution["id"]),
+        from_node=str(node_id),
+    )
+    new_execution = await start_execution(db, new_execution)
+    # Local import: execution_engine imports this module at the top,
+    # so the engine can only be pulled in once the call is running.
+    from app.services.execution_engine import run_workflow_execution, schedule
+
+    schedule(
+        db,
+        lambda: run_workflow_execution(
+            db,
+            str(new_execution["id"]),
+            from_node=str(node_id),
+            input_override=input_override,
+        ),
+    )
+    return new_execution
 
 
 async def complete_execution(db: FirestoreDB, execution: dict, output_data: dict | None = None) -> dict:

@@ -2967,6 +2967,270 @@ class TestWorkflowMutations:
         assert _code(body) == "FORBIDDEN"
 
 
+    TRANSFORM_DAG = (
+        '{nodes: ['
+        '{id: "n1", type: "transform", config: {fields: [{key: "greeting", value: "hello"}]}}, '
+        '{id: "n2", type: "transform", config: {fields: [{key: "echo", value: "{{input.name}} says {{n1.greeting}}"}]}}'
+        '], edges: [{source: "n1", target: "n2"}]}'
+    )
+
+    async def _create_transform_workflow(
+        self, client, headers, ws_id, name="GQL Transform Flow"
+    ):
+        data = await _mut(
+            client,
+            f"""mutation {{
+              createWorkflow(workspaceId: "{ws_id}", input: {{
+                name: "{name}", dagDefinition: {self.TRANSFORM_DAG}
+              }}) {{
+                id workspaceId name status version dagDefinition
+              }}
+            }}""",
+            headers,
+        )
+        return data["createWorkflow"]
+
+    async def _run_to_completion(
+        self, client, headers, db_session, ws_id, execution_id
+    ):
+        """Start a pending execution without auto-run and drive the engine directly."""
+        from app.services import execution_engine as ee
+        from app.services import workflow_service
+
+        data = await _mut(
+            client,
+            f"""mutation {{
+              startWorkflowExecution(workspaceId: "{ws_id}",
+                id: "{execution_id}", autoRun: false) {{
+                id status
+              }}
+            }}""",
+            headers,
+        )
+        assert data["startWorkflowExecution"]["status"] == "RUNNING"
+        await ee.run_workflow_execution(db_session, execution_id)
+        done = await workflow_service.get_execution(db_session, execution_id)
+        from app.models.workflow import WorkflowExecutionStatus
+
+        assert (
+            done["status"] == WorkflowExecutionStatus.COMPLETED.value
+        ), done.get("error_message")
+        return done
+
+    async def test_execute_workflow_is_test(
+        self, client, auth_headers, test_workspace
+    ):
+        workflow = await self._create_transform_workflow(
+            client, auth_headers, test_workspace["id"]
+        )
+        await self._activate_workflow(
+            client, auth_headers, test_workspace["id"], workflow["id"]
+        )
+        data = await _mut(
+            client,
+            f"""mutation {{
+              executeWorkflow(workspaceId: "{test_workspace['id']}",
+                id: "{workflow['id']}", isTest: true) {{
+                id workflowId status isTest
+              }}
+            }}""",
+            auth_headers,
+        )
+        execution = data["executeWorkflow"]
+        assert execution["workflowId"] == workflow["id"]
+        assert execution["status"] == "PENDING"
+        assert execution["isTest"] is True
+
+    async def test_workflow_executions_is_test_filter(
+        self, client, auth_headers, test_workspace
+    ):
+        workflow = await self._create_transform_workflow(
+            client, auth_headers, test_workspace["id"]
+        )
+        await self._activate_workflow(
+            client, auth_headers, test_workspace["id"], workflow["id"]
+        )
+        await self._execute(
+            client, auth_headers, test_workspace["id"], workflow["id"]
+        )
+        data = await _mut(
+            client,
+            f"""mutation {{
+              executeWorkflow(workspaceId: "{test_workspace['id']}",
+                id: "{workflow['id']}", isTest: true) {{
+                id
+              }}
+            }}""",
+            auth_headers,
+        )
+        assert data["executeWorkflow"]["id"]
+        body = await _gql(
+            client,
+            f"""{{ workflowExecutions(workspaceId: "{test_workspace['id']}",
+              workflowId: "{workflow['id']}", isTest: true) {{
+              totalCount edges {{ node {{ id isTest }} }}
+            }} }}""",
+            auth_headers,
+        )
+        test_runs = body["data"]["workflowExecutions"]
+        assert test_runs["totalCount"] == 1
+        assert test_runs["edges"][0]["node"]["isTest"] is True
+        body = await _gql(
+            client,
+            f"""{{ workflowExecutions(workspaceId: "{test_workspace['id']}",
+              workflowId: "{workflow['id']}", isTest: false) {{
+              totalCount edges {{ node {{ id isTest }} }}
+            }} }}""",
+            auth_headers,
+        )
+        live_runs = body["data"]["workflowExecutions"]
+        assert live_runs["totalCount"] == 1
+        assert live_runs["edges"][0]["node"]["isTest"] is False
+
+    async def test_run_single_node(
+        self, client, auth_headers, db_session, test_workspace
+    ):
+        import asyncio
+
+        from app.services import execution_graph_service, workflow_service
+
+        ws_id = test_workspace["id"]
+        workflow = await self._create_transform_workflow(
+            client, auth_headers, ws_id
+        )
+        await self._activate_workflow(
+            client, auth_headers, ws_id, workflow["id"]
+        )
+        data = await _mut(
+            client,
+            f"""mutation {{
+              executeWorkflow(workspaceId: "{ws_id}",
+                id: "{workflow['id']}", inputData: {{name: "first"}}) {{
+                id status
+              }}
+            }}""",
+            auth_headers,
+        )
+        execution = data["executeWorkflow"]
+        original = await self._run_to_completion(
+            client, auth_headers, db_session, ws_id, execution["id"]
+        )
+        assert original["output_data"]["results"]["n2"]["echo"] == (
+            "first says hello"
+        )
+        original_nodes = await execution_graph_service.list_execution_nodes(
+            db_session, execution["id"]
+        )
+        assert len(original_nodes) == 2
+        assert {n["node_id"] for n in original_nodes} == {"n1", "n2"}
+
+        data = await _mut(
+            client,
+            f"""mutation {{
+              runSingleNode(workspaceId: "{ws_id}",
+                workflowId: "{workflow['id']}",
+                executionId: "{execution['id']}", nodeId: "n2",
+                inputOverride: {{name: "second"}}) {{
+                id status isTest rerunOf fromNode
+              }}
+            }}""",
+            auth_headers,
+        )
+        rerun = data["runSingleNode"]
+        assert rerun["status"] == "RUNNING"
+        assert rerun["isTest"] is True
+        assert rerun["rerunOf"] == execution["id"]
+        assert rerun["fromNode"] == "n2"
+
+        # The service schedules the re-run in the background: poll
+        # until it lands, instead of driving the engine twice.
+        for _ in range(100):
+            body = await _gql(
+                client,
+                f"""{{ workflowExecution(workspaceId: "{ws_id}",
+                  workflowId: "{workflow['id']}",
+                  executionId: "{rerun['id']}") {{
+                  status outputData
+                  nodes {{ nodeId status outputData }}
+                }} }}""",
+                auth_headers,
+            )
+            rerun_row = body["data"]["workflowExecution"]
+            if rerun_row["status"] == "COMPLETED":
+                break
+            await asyncio.sleep(0.05)
+        else:
+            raise AssertionError("re-run did not complete")
+        # Only n2 ran again: n1's stored output was injected, and the
+        # input override reached the node instead of the original input.
+        assert len(rerun_row["nodes"]) == 1
+        assert rerun_row["nodes"][0]["nodeId"] == "n2"
+        assert rerun_row["nodes"][0]["status"] == "completed"
+        assert rerun_row["outputData"]["results"]["n2"]["echo"] == (
+            "second says hello"
+        )
+        assert rerun_row["outputData"]["results"]["n1"]["greeting"] == "hello"
+        rerun_db = await workflow_service.get_execution(
+            db_session, rerun["id"]
+        )
+        assert rerun_db["is_test"] is True
+        assert rerun_db["rerun_of"] == execution["id"]
+        assert rerun_db["from_node"] == "n2"
+
+    async def test_run_single_node_unknown_node_is_bad_input(
+        self, client, auth_headers, db_session, test_workspace
+    ):
+        workflow = await self._create_transform_workflow(
+            client, auth_headers, test_workspace["id"]
+        )
+        await self._activate_workflow(
+            client, auth_headers, test_workspace["id"], workflow["id"]
+        )
+        execution = await self._execute(
+            client, auth_headers, test_workspace["id"], workflow["id"]
+        )
+        await self._run_to_completion(
+            client, auth_headers, db_session, test_workspace["id"], execution["id"]
+        )
+        body = await _gql(
+            client,
+            f"""mutation {{
+              runSingleNode(workspaceId: "{test_workspace['id']}",
+                workflowId: "{workflow['id']}",
+                executionId: "{execution['id']}", nodeId: "nope") {{
+                id
+              }}
+            }}""",
+            auth_headers,
+        )
+        assert _code(body) == "BAD_USER_INPUT"
+
+    async def test_run_single_node_pending_is_bad_input(
+        self, client, auth_headers, test_workspace
+    ):
+        workflow = await self._create_transform_workflow(
+            client, auth_headers, test_workspace["id"]
+        )
+        await self._activate_workflow(
+            client, auth_headers, test_workspace["id"], workflow["id"]
+        )
+        execution = await self._execute(
+            client, auth_headers, test_workspace["id"], workflow["id"]
+        )
+        body = await _gql(
+            client,
+            f"""mutation {{
+              runSingleNode(workspaceId: "{test_workspace['id']}",
+                workflowId: "{workflow['id']}",
+                executionId: "{execution['id']}", nodeId: "n2") {{
+                id
+              }}
+            }}""",
+            auth_headers,
+        )
+        assert _code(body) == "BAD_USER_INPUT"
+
+
 class TestArtifactMutations:
     async def _create_artifact(
         self, client, headers, ws_id, name="GQL Artifact"

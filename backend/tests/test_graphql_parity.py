@@ -2181,3 +2181,241 @@ class TestPR6AuthIsolation:
                 field,
                 body,
             )
+
+
+# ─── Canvas C6: single-node re-run parity ─────────────────
+
+
+class TestWorkflowRerunParity:
+    TRANSFORM_DAG = {
+        "nodes": [
+            {
+                "id": "n1",
+                "type": "transform",
+                "config": {"fields": [{"key": "greeting", "value": "hello"}]},
+            },
+            {
+                "id": "n2",
+                "type": "transform",
+                "config": {
+                    "fields": [
+                        {"key": "echo", "value": "{{input.name}} says {{n1.greeting}}"}
+                    ]
+                },
+            },
+        ],
+        "edges": [{"source": "n1", "target": "n2"}],
+    }
+
+    async def _active_transform_workflow(self, client, headers, ws_id):
+        resp = await client.post(
+            f"/api/v1/workspaces/{ws_id}/workflows",
+            json={"name": "Parity Rerun Flow", "dag_definition": self.TRANSFORM_DAG},
+            headers=headers,
+        )
+        assert resp.status_code in (200, 201), resp.text
+        wf = resp.json()
+        resp = await client.patch(
+            f"/api/v1/workspaces/{ws_id}/workflows/{wf['id']}",
+            json={"status": "active"},
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    async def _completed_execution(
+        self, client, headers, db_session, ws_id, workflow_id
+    ):
+        """Execute, start without auto-run, drive the engine directly."""
+        from app.services import execution_engine as ee
+        from app.services import workflow_service
+
+        resp = await client.post(
+            f"/api/v1/workspaces/{ws_id}/workflows/{workflow_id}/execute",
+            json={"input_data": {"name": "first"}},
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        execution = resp.json()
+        resp = await client.post(
+            f"/api/v1/workspaces/{ws_id}/workflows/{workflow_id}"
+            f"/executions/{execution['id']}/start?auto_run=false",
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        await ee.run_workflow_execution(db_session, execution["id"])
+        done = await workflow_service.get_execution(
+            db_session, execution["id"]
+        )
+        assert done["status"] == "completed", done.get("error_message")
+        return done
+
+    async def _poll_execution_status(
+        self, client, headers, ws_id, workflow_id, execution_id
+    ):
+        import asyncio
+
+        for _ in range(100):
+            body = await _gql(
+                client,
+                f"""{{ workflowExecution(workspaceId: "{ws_id}",
+                  workflowId: "{workflow_id}",
+                  executionId: "{execution_id}") {{
+                  status
+                }} }}""",
+                headers,
+            )
+            status = body["data"]["workflowExecution"]["status"]
+            if status in ("COMPLETED", "FAILED"):
+                return status
+            await asyncio.sleep(0.05)
+        raise AssertionError("execution did not finish")
+
+    async def test_rest_rerun_and_gql_run_single_node_same_shape(
+        self, client, auth_headers, db_session, test_workspace
+    ):
+        ws_id = test_workspace["id"]
+        wf = await self._active_transform_workflow(
+            client, auth_headers, ws_id
+        )
+        original = await self._completed_execution(
+            client, auth_headers, db_session, ws_id, wf["id"]
+        )
+        assert original["output_data"]["results"]["n2"]["echo"] == (
+            "first says hello"
+        )
+
+        resp = await client.post(
+            f"/api/v1/workspaces/{ws_id}/workflows/{wf['id']}"
+            f"/executions/{original['id']}/nodes/n2/rerun",
+            json={"input_override": {"name": "second"}},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        rest_rerun = resp.json()
+        assert rest_rerun["is_test"] is True
+        assert rest_rerun["rerun_of"] == original["id"]
+        assert rest_rerun["from_node"] == "n2"
+        assert await self._poll_execution_status(
+            client, auth_headers, ws_id, wf["id"], rest_rerun["id"]
+        ) == "COMPLETED"
+
+        data = await _gql_q(
+            client,
+            """mutation RSN($workspaceId: ID!, $workflowId: ID!,
+              $executionId: ID!, $nodeId: String!, $inputOverride: JSON) {
+              runSingleNode(workspaceId: $workspaceId,
+                workflowId: $workflowId,
+                executionId: $executionId, nodeId: $nodeId,
+                inputOverride: $inputOverride) {
+                id status isTest rerunOf fromNode
+              }
+            }""",
+            {
+                "workspaceId": ws_id,
+                "workflowId": wf["id"],
+                "executionId": original["id"],
+                "nodeId": "n2",
+                "inputOverride": {"name": "third"},
+            },
+            auth_headers,
+        )
+        gql_rerun = data["runSingleNode"]
+        assert gql_rerun["status"] == "RUNNING"
+        assert gql_rerun["isTest"] is True
+        assert gql_rerun["rerunOf"] == original["id"]
+        assert gql_rerun["fromNode"] == "n2"
+        assert await self._poll_execution_status(
+            client, auth_headers, ws_id, wf["id"], gql_rerun["id"]
+        ) == "COMPLETED"
+
+        # Same shape: the REST row and the GraphQL node agree field
+        # for field, and both re-runs produced the overridden output.
+        for rerun, name in (
+            (rest_rerun, "second"),
+            (gql_rerun, "third"),
+        ):
+            body = await _gql(
+                client,
+                f"""{{ workflowExecution(workspaceId: "{ws_id}",
+                  workflowId: "{wf['id']}",
+                  executionId: "{rerun['id']}") {{
+                  id status isTest rerunOf fromNode outputData
+                }} }}""",
+                auth_headers,
+            )
+            row = body["data"]["workflowExecution"]
+            assert row["id"] == rerun["id"]
+            assert row["status"] == "COMPLETED"
+            assert row["isTest"] is True
+            assert row["rerunOf"] == original["id"]
+            assert row["fromNode"] == "n2"
+            assert row["outputData"]["results"]["n2"]["echo"] == (
+                f"{name} says hello"
+            )
+
+    async def test_gql_nodes_match_rest_graph_rows(
+        self, client, auth_headers, db_session, test_workspace
+    ):
+        ws_id = test_workspace["id"]
+        wf = await self._active_transform_workflow(
+            client, auth_headers, ws_id
+        )
+        original = await self._completed_execution(
+            client, auth_headers, db_session, ws_id, wf["id"]
+        )
+
+        resp = await client.get(
+            f"/api/v1/workspaces/{ws_id}/executions/{original['id']}/graph",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        rest_nodes = resp.json()["nodes"]
+        assert len(rest_nodes) == 2
+
+        body = await _gql(
+            client,
+            f"""{{ workflowExecution(workspaceId: "{ws_id}",
+              workflowId: "{wf['id']}",
+              executionId: "{original['id']}") {{
+              totalTokens totalCostUsd
+              nodes {{
+                id nodeId nodeType nodeName status
+                inputData outputData errorMessage
+                startedAt completedAt durationMs
+                modelProvider modelName
+                promptTokens completionTokens costUsd
+              }}
+            }} }}""",
+            auth_headers,
+        )
+        gql_execution = body["data"]["workflowExecution"]
+        gql_nodes = gql_execution["nodes"]
+        assert len(gql_nodes) == len(rest_nodes)
+        rest_by_id = {n["node_id"]: n for n in rest_nodes}
+        assert set(rest_by_id) == {"n1", "n2"}
+        for gql_node in gql_nodes:
+            rest_node = rest_by_id[gql_node["nodeId"]]
+            assert gql_node["id"] == rest_node["id"]
+            assert gql_node["nodeType"] == rest_node["node_type"]
+            assert gql_node["nodeName"] == rest_node["node_name"]
+            assert gql_node["status"] == rest_node["status"]
+            assert gql_node["inputData"] == rest_node["input_data"]
+            assert gql_node["outputData"] == rest_node["output_data"]
+            assert gql_node["errorMessage"] == rest_node["error_message"]
+            assert gql_node["durationMs"] == rest_node["duration_ms"]
+            assert gql_node["modelProvider"] == rest_node["model_provider"]
+            assert gql_node["modelName"] == rest_node["model_name"]
+            assert gql_node["promptTokens"] == rest_node["prompt_tokens"]
+            assert (
+                gql_node["completionTokens"] == rest_node["completion_tokens"]
+            )
+            assert gql_node["costUsd"] == rest_node["cost_usd"]
+        # Totals agree with the graph sums, on both surfaces.
+        assert gql_execution["totalTokens"] == sum(
+            (n["prompt_tokens"] or 0) + (n["completion_tokens"] or 0)
+            for n in rest_nodes
+        )
+        assert gql_execution["totalCostUsd"] == round(
+            sum(n["cost_usd"] or 0.0 for n in rest_nodes), 6
+        )

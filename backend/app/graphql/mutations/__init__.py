@@ -141,6 +141,7 @@ from app.graphql.mutations.workflows import (
     resolve_execute_workflow,
     resolve_pause_workflow_execution,
     resolve_resume_workflow_execution,
+    resolve_run_single_node,
     resolve_start_workflow_execution,
     resolve_update_workflow,
 )
@@ -222,6 +223,7 @@ __all__ = [
     "resolve_reset_user_two_factor",
     "resolve_resume_agent_execution",
     "resolve_resume_workflow_execution",
+    "resolve_run_single_node",
     "resolve_retry_failed_webhook_deliveries",
     "resolve_retry_webhook_delivery",
     "resolve_retry_webhook_log",

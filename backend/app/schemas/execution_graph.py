@@ -13,6 +13,7 @@ class ExecutionGraphNodeResponse(BaseModel):
     parent_node_id: UUID | None
     node_type: NodeType
     node_name: str | None
+    node_id: str | None = None
     status: NodeStatus
     input_data: dict | None
     output_data: dict | None
