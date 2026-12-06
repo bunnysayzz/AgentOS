@@ -129,6 +129,23 @@ class Settings(BaseSettings):
     AGENTOS_GUEST_CHAT_PER_MINUTE: int | None = None
     AGENTOS_GUEST_CHAT_PER_HOUR: int | None = None
 
+    # Outbound email (SMTP) for the send-email builtin and the Deliver
+    # node email channel. Off unless SMTP_HOST is set; nothing sends
+    # mail when it is unset. The password is env-only: it is never
+    # stored in the DB and never returned by any API, like DATABASE_URL
+    # and the S3 secret.
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM: str = ""
+    SMTP_USE_TLS: bool = True
+
+    @property
+    def smtp_configured(self) -> bool:
+        """True when outbound email has an SMTP host to send through."""
+        return bool((self.SMTP_HOST or "").strip())
+
     # Storage backend: "firestore" | "sqlite" | "sql" | "postgres" |
     # "mysql" | "mongo". Empty means auto: sqlite in local mode,
     # firestore otherwise. Env wins, else the "storage_backend" key in

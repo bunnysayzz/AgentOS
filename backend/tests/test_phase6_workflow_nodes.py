@@ -1223,3 +1223,894 @@ class TestAgentSubSlots:
         assert any("memory.mode must be session, workspace or off" in e for e in errors)
         assert any("memory.max_turns must be between 1 and 50" in e for e in errors)
         assert any("tool_ids must be a list of tool ids" in e for e in errors)
+
+
+# ─── C4: new engine nodes ─────────────────────────────────────
+# Switch, merge, orchestrator, guardrail, transform, wait, deliver,
+# plus router mode and tool-level approval on agent nodes.
+
+
+def _transform_node(nid, name, items, drop_others=True):
+    return {
+        "id": nid,
+        "type": "transform",
+        "name": name,
+        "config": {
+            "fields": [{"key": "items", "value": items}],
+            "drop_others": drop_others,
+        },
+    }
+
+
+def _marker_transform(nid, name, marker):
+    return {
+        "id": nid,
+        "type": "transform",
+        "name": name,
+        "config": {
+            "fields": [{"key": "branch", "value": marker}],
+            "drop_others": True,
+        },
+    }
+
+
+def _switch_dag():
+    return {
+        "nodes": [
+            {
+                "id": "sw",
+                "type": "switch",
+                "name": "Size switch",
+                "config": {
+                    "cases": [
+                        {"label": "big", "expression": {"operator": "equals", "left": "{{input.size}}", "right": "big"}},
+                        {"label": "medium", "expression": {"operator": "equals", "left": "{{input.size}}", "right": "medium"}},
+                        {"label": "small", "expression": {"operator": "equals", "left": "{{input.size}}", "right": "small"}},
+                    ],
+                },
+            },
+            _marker_transform("t-big", "Big branch", "big"),
+            _marker_transform("t-medium", "Medium branch", "medium"),
+            _marker_transform("t-small", "Small branch", "small"),
+            _marker_transform("t-default", "Default branch", "default"),
+        ],
+        "edges": [
+            {"source": "trigger", "target": "sw"},
+            {"source": "sw", "target": "t-big", "label": "big"},
+            {"source": "sw", "target": "t-medium", "label": "medium"},
+            {"source": "sw", "target": "t-small", "label": "small"},
+            {"source": "sw", "target": "t-default", "label": "default"},
+        ],
+    }
+
+
+class TestSwitchNodes:
+    @pytest.mark.parametrize(
+        "size,expected",
+        [("big", "Big branch"), ("medium", "Medium branch"), ("small", "Small branch"), ("huge", "Default branch")],
+    )
+    async def test_routes_to_matching_case(self, db_session, ws, size, expected):
+        wf = await _make_workflow(db_session, ws, "Switch", _switch_dag())
+        execution = await _run(db_session, wf, input_data={"size": size})
+        assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
+        results = (execution.get("output_data") or {}).get("results") or {}
+        assert results["sw"]["label"] == ("default" if size == "huge" else size)
+        nodes = await _nodes(db_session, execution["id"])
+        assert nodes[expected]["status"] == NodeStatus.COMPLETED.value
+        assert nodes[expected]["output_data"]["branch"] == (
+            "default" if size == "huge" else size
+        )
+        for name in ("Big branch", "Medium branch", "Small branch", "Default branch"):
+            if name != expected:
+                assert nodes[name]["status"] == NodeStatus.SKIPPED.value
+
+    def test_no_cases_fails_validation(self):
+        errors = workflow_service.validate_dag(
+            {
+                "nodes": [{"id": "sw", "type": "switch", "name": "S", "config": {"cases": []}}],
+                "edges": [],
+            }
+        )
+        assert any("at least one case" in e for e in errors)
+
+    def test_duplicate_case_labels_fail_validation(self):
+        errors = workflow_service.validate_dag(
+            {
+                "nodes": [
+                    {
+                        "id": "sw",
+                        "type": "switch",
+                        "name": "S",
+                        "config": {
+                            "cases": [
+                                {"label": "a", "expression": "true"},
+                                {"label": "a", "expression": "false"},
+                            ]
+                        },
+                    }
+                ],
+                "edges": [],
+            }
+        )
+        assert any("labels must be unique" in e for e in errors)
+
+    def test_label_from_non_switch_fails_validation(self):
+        errors = workflow_service.validate_dag(
+            {
+                "nodes": [
+                    {"id": "t1", "type": "transform", "name": "T", "config": {"fields": [{"key": "a", "value": 1}]}},
+                    {"id": "t2", "type": "transform", "name": "U", "config": {"fields": [{"key": "a", "value": 1}]}},
+                ],
+                "edges": [{"source": "t1", "target": "t2", "label": "big"}],
+            }
+        )
+        assert any("label only makes sense from a switch node" in e for e in errors)
+
+
+class TestMergeNodes:
+    def _dag(self, mode, wait_for_all=True, join_key=None):
+        config = {"mode": mode, "wait_for_all": wait_for_all}
+        if join_key:
+            config["join_key"] = join_key
+        return {
+            "nodes": [
+                _transform_node("b1", "Branch one", ["a", "b"]),
+                _transform_node("b2", "Branch two", ["1", "2"]),
+                {"id": "m", "type": "merge", "name": "Merge", "config": config},
+            ],
+            "edges": [
+                {"source": "trigger", "target": "b1"},
+                {"source": "trigger", "target": "b2"},
+                {"source": "b1", "target": "m"},
+                {"source": "b2", "target": "m"},
+            ],
+        }
+
+    async def test_append_stacks_items(self, db_session, ws):
+        wf = await _make_workflow(db_session, ws, "Merge append", self._dag("append"))
+        execution = await _run(db_session, wf)
+        assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
+        results = (execution.get("output_data") or {}).get("results") or {}
+        assert results["m"]["items"] == ["a", "b", "1", "2"]
+        assert results["m"]["count"] == 4
+
+    async def test_zip_combines_by_position(self, db_session, ws):
+        wf = await _make_workflow(db_session, ws, "Merge zip", self._dag("zip"))
+        execution = await _run(db_session, wf)
+        assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
+        results = (execution.get("output_data") or {}).get("results") or {}
+        assert results["m"]["items"] == [["a", "1"], ["b", "2"]]
+
+    async def test_join_matches_on_field(self, db_session, ws):
+        dag = {
+            "nodes": [
+                _transform_node("b1", "Branch one", [{"id": 1, "v": "a"}, {"id": 2, "v": "b"}]),
+                _transform_node("b2", "Branch two", [{"id": 2, "v": "two"}, {"id": 1, "v": "one"}]),
+                {"id": "m", "type": "merge", "name": "Merge", "config": {"mode": "join", "join_key": "id"}},
+            ],
+            "edges": [
+                {"source": "trigger", "target": "b1"},
+                {"source": "trigger", "target": "b2"},
+                {"source": "b1", "target": "m"},
+                {"source": "b2", "target": "m"},
+            ],
+        }
+        wf = await _make_workflow(db_session, ws, "Merge join", dag)
+        execution = await _run(db_session, wf)
+        assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
+        results = (execution.get("output_data") or {}).get("results") or {}
+        joined = results["m"]["items"]
+        assert len(joined) == 2
+        assert {row["id"] for row in joined} == {1, 2}
+        assert joined[0]["left"]["v"] == "a"
+        assert joined[0]["right"]["v"] == "one"
+
+    def _branch_dag(self, wait_for_all):
+        return {
+            "nodes": [
+                {
+                    "id": "c",
+                    "type": "condition",
+                    "name": "Flag?",
+                    "config": {"expression": {"operator": "equals", "left": "{{input.flag}}", "right": "yes"}},
+                },
+                _transform_node("b1", "Branch one", ["a"]),
+                _transform_node("b2", "Branch two", ["1"]),
+                {"id": "m", "type": "merge", "name": "Merge", "config": {"mode": "append", "wait_for_all": wait_for_all}},
+            ],
+            "edges": [
+                {"source": "trigger", "target": "c"},
+                {"source": "trigger", "target": "b1"},
+                {"source": "c", "target": "b2", "condition": "true"},
+                {"source": "b1", "target": "m"},
+                {"source": "b2", "target": "m"},
+            ],
+        }
+
+    async def test_wait_for_all_true_skips_when_branch_missing(self, db_session, ws):
+        wf = await _make_workflow(db_session, ws, "Merge wait", self._branch_dag(True))
+        execution = await _run(db_session, wf, input_data={"flag": "no"})
+        assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
+        nodes = await _nodes(db_session, execution["id"])
+        assert nodes["Merge"]["status"] == NodeStatus.SKIPPED.value
+
+    async def test_wait_for_all_false_runs_on_first_branch(self, db_session, ws):
+        wf = await _make_workflow(db_session, ws, "Merge nowait", self._branch_dag(False))
+        execution = await _run(db_session, wf, input_data={"flag": "no"})
+        assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
+        results = (execution.get("output_data") or {}).get("results") or {}
+        assert results["m"]["items"] == ["a"]
+
+
+class TestRouterMode:
+    def _dag(self, edge_labels):
+        edges = [{"source": "trigger", "target": "a1"}]
+        for label in edge_labels:
+            edges.append({"source": "a1", "target": f"t-{label}", "label": label})
+        return {
+            "nodes": [
+                {
+                    "id": "a1",
+                    "type": "agent",
+                    "name": "Router",
+                    "config": {
+                        "prompt": "a customer asks for a refund",
+                        "router": True,
+                        "scenarios": ["refund", "upgrade", "other"],
+                    },
+                },
+                *[_marker_transform(f"t-{label}", f"{label.title()} branch", label) for label in edge_labels],
+            ],
+            "edges": edges,
+        }
+
+    async def test_router_follows_scenario_edge(self, db_session, ws, plain_agent, fake_plain):
+        fake_plain("refund")
+        wf = await _make_workflow(
+            db_session, ws, "Router",
+            {
+                "nodes": [
+                    {
+                        "id": "a1",
+                        "type": "agent",
+                        "name": "Router",
+                        "config": {
+                            "agent_id": plain_agent["id"],
+                            "prompt": "a customer asks for a refund",
+                            "router": True,
+                            "scenarios": ["refund", "upgrade", "other"],
+                        },
+                    },
+                    _marker_transform("t-refund", "Refund branch", "refund"),
+                    _marker_transform("t-upgrade", "Upgrade branch", "upgrade"),
+                    _marker_transform("t-other", "Other branch", "other"),
+                ],
+                "edges": [
+                    {"source": "trigger", "target": "a1"},
+                    {"source": "a1", "target": "t-refund", "label": "refund"},
+                    {"source": "a1", "target": "t-upgrade", "label": "upgrade"},
+                    {"source": "a1", "target": "t-other", "label": "other"},
+                ],
+            },
+        )
+        execution = await _run(db_session, wf)
+        assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
+        results = (execution.get("output_data") or {}).get("results") or {}
+        assert results["a1"]["router_label"] == "refund"
+        nodes = await _nodes(db_session, execution["id"])
+        assert nodes["Refund branch"]["status"] == NodeStatus.COMPLETED.value
+        assert nodes["Upgrade branch"]["status"] == NodeStatus.SKIPPED.value
+        assert nodes["Other branch"]["status"] == NodeStatus.SKIPPED.value
+
+    async def test_router_label_with_no_edge_fails(self, db_session, ws, plain_agent, fake_plain):
+        fake_plain("refund")
+        wf = await _make_workflow(
+            db_session, ws, "Router no edge",
+            {
+                "nodes": [
+                    {
+                        "id": "a1",
+                        "type": "agent",
+                        "name": "Router",
+                        "config": {
+                            "agent_id": plain_agent["id"],
+                            "prompt": "a customer asks for a refund",
+                            "router": True,
+                            "scenarios": ["refund", "upgrade", "other"],
+                        },
+                    },
+                    _marker_transform("t-upgrade", "Upgrade branch", "upgrade"),
+                ],
+                "edges": [
+                    {"source": "trigger", "target": "a1"},
+                    {"source": "a1", "target": "t-upgrade", "label": "upgrade"},
+                ],
+            },
+        )
+        execution = await _run(db_session, wf)
+        assert execution["status"] == WorkflowExecutionStatus.FAILED.value
+        assert "refund" in (execution.get("error_message") or "")
+
+    async def test_router_reply_matching_no_scenario_fails(self, db_session, ws, plain_agent, fake_plain):
+        fake_plain("gibberish and nothing else")
+        wf = await _make_workflow(
+            db_session, ws, "Router gibberish",
+            {
+                "nodes": [
+                    {
+                        "id": "a1",
+                        "type": "agent",
+                        "name": "Router",
+                        "config": {
+                            "agent_id": plain_agent["id"],
+                            "prompt": "a customer asks for a refund",
+                            "router": True,
+                            "scenarios": ["refund", "upgrade", "other"],
+                        },
+                    },
+                    _marker_transform("t-refund", "Refund branch", "refund"),
+                ],
+                "edges": [
+                    {"source": "trigger", "target": "a1"},
+                    {"source": "a1", "target": "t-refund", "label": "refund"},
+                ],
+            },
+        )
+        execution = await _run(db_session, wf)
+        assert execution["status"] == WorkflowExecutionStatus.FAILED.value
+        assert "matches no scenario" in (execution.get("error_message") or "")
+
+
+def _approval_script(monkeypatch):
+    """Gateway: ask for the calculator until the run has tool history,
+    then answer. Stateless per run, so a fresh re-run re-asks."""
+
+    async def fake_raw(db, request, **kwargs):
+        messages = request.messages or []
+        has_tool_history = any(
+            getattr(m, "role", "") == "tool" or bool(getattr(m, "tool_calls", None))
+            for m in messages
+        )
+        if has_tool_history:
+            return _raw_response("The answer is 4.")
+        return _raw_response(
+            "", tool_calls=[_tool_call("calculator", {"expression": "2+2"})]
+        )
+
+    async def fake_plain(db, request, **kwargs):
+        return _plain_response("The answer is 4.")
+
+    monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion_raw", fake_raw)
+    monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion", fake_plain)
+
+
+def _approval_dag(agent_id, tool_id):
+    return {
+        "nodes": [
+            {
+                "id": "a1",
+                "type": "agent",
+                "name": "Calc agent",
+                "config": {
+                    "agent_id": agent_id,
+                    "prompt": "what is 2+2?",
+                    "tools_requiring_approval": [tool_id],
+                },
+            },
+            _marker_transform("done", "Done", "done"),
+        ],
+        "edges": [
+            {"source": "trigger", "target": "a1"},
+            {"source": "a1", "target": "done"},
+        ],
+    }
+
+
+class TestToolLevelApproval:
+    async def test_approve_runs_tool_once_with_exact_params(
+        self, db_session, ws, agent, calculator, monkeypatch
+    ):
+        _approval_script(monkeypatch)
+        wf = await _make_workflow(
+            db_session, ws, "Approval", _approval_dag(agent["id"], calculator["id"])
+        )
+        execution = await _run(db_session, wf)
+        assert execution["status"] == WorkflowExecutionStatus.AWAITING_APPROVAL.value
+        parked_run_id = (execution.get("snapshot") or {}).get("pending_agent_run_id")
+        assert parked_run_id
+        parked_run = await run_store.get_run(db_session, parked_run_id)
+        pending = parked_run.get("pending_approval") or {}
+        assert pending.get("tool") == "calculator"
+        assert pending.get("args") == {"expression": "2+2"}
+
+        execution = await workflow_service.approve_execution(
+            db_session, execution, decision={"decision": "approve"}
+        )
+        from app.services.execution_engine import run_workflow_execution
+
+        await run_workflow_execution(db_session, execution["id"])
+        execution = await workflow_service.get_execution(db_session, execution["id"])
+        assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
+        results = (execution.get("output_data") or {}).get("results") or {}
+        assert results["a1"]["response"] == "The answer is 4."
+        steps = await run_store.list_steps(db_session, parked_run_id)
+        tool_steps = [s for s in steps if s.get("kind") == "tool" and s.get("tool_name") == "calculator"]
+        assert len(tool_steps) == 1
+        assert tool_steps[0].get("tool_args") == {"expression": "2+2"}
+        assert tool_steps[0].get("status") == "completed"
+
+    async def test_deny_feeds_denial_back_to_agent(
+        self, db_session, ws, agent, calculator, monkeypatch
+    ):
+        _approval_script(monkeypatch)
+        wf = await _make_workflow(
+            db_session, ws, "Approval deny", _approval_dag(agent["id"], calculator["id"])
+        )
+        execution = await _run(db_session, wf)
+        assert execution["status"] == WorkflowExecutionStatus.AWAITING_APPROVAL.value
+        parked_run_id = (execution.get("snapshot") or {}).get("pending_agent_run_id")
+        execution = await workflow_service.approve_execution(
+            db_session, execution,
+            decision={"decision": "reject", "note": "not now"},
+        )
+        from app.services.execution_engine import run_workflow_execution
+
+        await run_workflow_execution(db_session, execution["id"])
+        execution = await workflow_service.get_execution(db_session, execution["id"])
+        assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
+        results = (execution.get("output_data") or {}).get("results") or {}
+        assert "4." in (results["a1"].get("response") or "")
+        steps = await run_store.list_steps(db_session, parked_run_id)
+        tool_steps = [
+            s for s in steps
+            if s.get("kind") == "tool" and s.get("tool_name") == "calculator"
+            and s.get("status") == "completed"
+        ]
+        assert tool_steps == []
+        rejected = [s for s in steps if s.get("kind") == "approval" and s.get("status") == "rejected"]
+        assert len(rejected) == 1
+
+    async def test_rerun_reasks(self, db_session, ws, agent, calculator, monkeypatch):
+        _approval_script(monkeypatch)
+        wf = await _make_workflow(
+            db_session, ws, "Approval rerun", _approval_dag(agent["id"], calculator["id"])
+        )
+        first = await _run(db_session, wf)
+        assert first["status"] == WorkflowExecutionStatus.AWAITING_APPROVAL.value
+        second = await _run(db_session, wf)
+        assert second["status"] == WorkflowExecutionStatus.AWAITING_APPROVAL.value
+        assert (second.get("snapshot") or {}).get("pending_agent_run_id")
+        assert (second.get("snapshot") or {}).get("pending_agent_run_id") != (
+            first.get("snapshot") or {}
+        ).get("pending_agent_run_id")
+
+
+class TestOrchestratorNode:
+    @pytest.fixture
+    async def orchestrator(self, db_session, ws):
+        from app.services import orchestrator_service
+
+        member = await agent_service.create_agent(
+            db_session,
+            ws["id"],
+            AgentCreate(
+                name="Member Agent",
+                description="member",
+                system_prompt="You are a member.",
+                model_provider="groq",
+                model_name="llama-3.3-70b-versatile",
+                temperature=0.2,
+                max_tokens=256,
+            ),
+        )
+        member["status"] = AgentStatus.ACTIVE.value
+        db_session.set(agent_service.AGENTS, member["id"], member)
+        return await orchestrator_service.create_orchestrator(
+            db_session,
+            ws["id"],
+            "C4 Orchestrator",
+            members=[{"agent_id": member["id"], "role": "researcher"}],
+            strategy="sequential",
+        )
+
+    async def test_orchestrator_returns_output_and_links_children(
+        self, db_session, ws, orchestrator, fake_plain
+    ):
+        fake_plain("member result")
+        wf = await _make_workflow(
+            db_session, ws, "Orch node",
+            {
+                "nodes": [
+                    {
+                        "id": "o1",
+                        "type": "orchestrator",
+                        "name": "Orch",
+                        "config": {"orchestrator_id": orchestrator["id"], "input": "research this"},
+                    },
+                ],
+                "edges": [{"source": "trigger", "target": "o1"}],
+            },
+        )
+        execution = await _run(db_session, wf)
+        assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
+        results = (execution.get("output_data") or {}).get("results") or {}
+        assert results["o1"]["status"] == "completed"
+        assert results["o1"]["run_id"]
+        children, _total = await run_store.list_runs(
+            db_session, parent_run_id=str(results["o1"]["run_id"])
+        )
+        assert len(children) >= 1
+
+    async def test_call_depth_4_refused(self, db_session, ws, orchestrator, fake_plain):
+        fake_plain("member result")
+
+        async def _chain_workflow(name, child_id=None, with_orch=False):
+            if with_orch:
+                nodes = [
+                    {
+                        "id": "o1",
+                        "type": "orchestrator",
+                        "name": "Orch",
+                        "config": {"orchestrator_id": orchestrator["id"], "input": "research this"},
+                    }
+                ]
+                edges = [{"source": "trigger", "target": "o1"}]
+            else:
+                nodes = [
+                    {
+                        "id": "s1",
+                        "type": "sub_workflow",
+                        "name": "Child",
+                        "config": {"workflow_id": child_id},
+                    }
+                ]
+                edges = [{"source": "trigger", "target": "s1"}]
+            return await _make_workflow(db_session, ws, name, {"nodes": nodes, "edges": edges})
+
+        d = await _chain_workflow("Chain D", with_orch=True)
+        c = await _chain_workflow("Chain C", child_id=d["id"])
+        b = await _chain_workflow("Chain B", child_id=c["id"])
+        a = await _chain_workflow("Chain A", child_id=b["id"])
+        execution = await _run(db_session, a)
+        assert execution["status"] == WorkflowExecutionStatus.FAILED.value
+        assert "call depth exceeded" in (execution.get("error_message") or "")
+
+
+def _recording_plain(monkeypatch, cost=0.0001):
+    """Plain gateway that also writes the llm_calls ledger row, like the
+    real gateway does: the guardrail node reads its spend from there."""
+    from app.services import mcp_service
+
+    async def fake(db, request, **kwargs):
+        db.add(
+            mcp_service.LLM_CALLS,
+            {
+                "workspace_id": kwargs.get("workspace_id"),
+                "agent_id": kwargs.get("agent_id"),
+                "execution_id": kwargs.get("execution_id"),
+                "provider": "groq",
+                "model_name": "llama-3.3-70b-versatile",
+                "prompt_tokens": 10,
+                "completion_tokens": 5,
+                "total_tokens": 15,
+                "cost_usd": cost,
+            },
+        )
+        return _plain_response("hello", cost=cost)
+
+    monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion", fake)
+
+
+class TestGuardrailNode:
+    async def test_spend_over_cap_stops_run(self, db_session, ws, plain_agent, monkeypatch):
+        _recording_plain(monkeypatch)
+        wf = await _make_workflow(
+            db_session, ws, "Guardrail cap",
+            {
+                "nodes": [
+                    {
+                        "id": "a1",
+                        "type": "agent",
+                        "name": "Agent",
+                        "config": {"agent_id": plain_agent["id"], "prompt": "hi"},
+                    },
+                    {"id": "g1", "type": "guardrail", "name": "Cap", "config": {"max_cost_usd": 0.00001}},
+                ],
+                "edges": [
+                    {"source": "trigger", "target": "a1"},
+                    {"source": "a1", "target": "g1"},
+                ],
+            },
+        )
+        execution = await _run(db_session, wf)
+        assert execution["status"] == WorkflowExecutionStatus.FAILED.value
+        assert "exceeds" in (execution.get("error_message") or "")
+        nodes = await _nodes(db_session, execution["id"])
+        assert nodes["Cap"]["status"] == NodeStatus.FAILED.value
+
+    async def test_under_cap_passes(self, db_session, ws, plain_agent, monkeypatch):
+        _recording_plain(monkeypatch)
+        wf = await _make_workflow(
+            db_session, ws, "Guardrail pass",
+            {
+                "nodes": [
+                    {
+                        "id": "a1",
+                        "type": "agent",
+                        "name": "Agent",
+                        "config": {"agent_id": plain_agent["id"], "prompt": "hi"},
+                    },
+                    {"id": "g1", "type": "guardrail", "name": "Cap", "config": {"max_cost_usd": 1.0}},
+                ],
+                "edges": [
+                    {"source": "trigger", "target": "a1"},
+                    {"source": "a1", "target": "g1"},
+                ],
+            },
+        )
+        execution = await _run(db_session, wf)
+        assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
+        results = (execution.get("output_data") or {}).get("results") or {}
+        assert results["g1"]["passed"] is True
+
+    async def test_block_on_pii_stops_run(self, db_session, ws):
+        wf = await _make_workflow(
+            db_session, ws, "Guardrail PII",
+            {
+                "nodes": [
+                    {
+                        "id": "g1",
+                        "type": "guardrail",
+                        "name": "PII",
+                        "config": {"block_on_pii": True, "input": "SSN is 123-45-6789"},
+                    },
+                ],
+                "edges": [{"source": "trigger", "target": "g1"}],
+            },
+        )
+        execution = await _run(db_session, wf)
+        assert execution["status"] == WorkflowExecutionStatus.FAILED.value
+        assert "personal data" in (execution.get("error_message") or "")
+
+    def test_bad_caps_fail_validation(self):
+        errors = workflow_service.validate_dag(
+            {
+                "nodes": [
+                    {"id": "g1", "type": "guardrail", "name": "G", "config": {"max_cost_usd": 0}},
+                    {"id": "g2", "type": "guardrail", "name": "H", "config": {"max_tokens": -5}},
+                ],
+                "edges": [],
+            }
+        )
+        assert any("max_cost_usd must be greater than 0" in e for e in errors)
+        assert any("max_tokens must be greater than 0" in e for e in errors)
+
+
+class TestTransformNode:
+    async def test_fields_set_from_templates(self, db_session, ws):
+        wf = await _make_workflow(
+            db_session, ws, "Transform",
+            {
+                "nodes": [
+                    {
+                        "id": "t1",
+                        "type": "transform",
+                        "name": "Set",
+                        "config": {
+                            "fields": [{"key": "greeting", "value": "hello {{input.name}}"}],
+                            "drop_others": True,
+                        },
+                    },
+                ],
+                "edges": [{"source": "trigger", "target": "t1"}],
+            },
+        )
+        execution = await _run(db_session, wf, input_data={"name": "Azhar"})
+        assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
+        results = (execution.get("output_data") or {}).get("results") or {}
+        assert results["t1"] == {"greeting": "hello Azhar"}
+
+    async def test_drop_others_false_keeps_input(self, db_session, ws):
+        wf = await _make_workflow(
+            db_session, ws, "Transform keep",
+            {
+                "nodes": [
+                    _transform_node("b1", "Branch one", ["a"]),
+                    {
+                        "id": "t1",
+                        "type": "transform",
+                        "name": "Set",
+                        "config": {
+                            "fields": [{"key": "extra", "value": "yes"}],
+                            "drop_others": False,
+                        },
+                    },
+                ],
+                "edges": [
+                    {"source": "trigger", "target": "b1"},
+                    {"source": "b1", "target": "t1"},
+                ],
+            },
+        )
+        execution = await _run(db_session, wf)
+        assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
+        results = (execution.get("output_data") or {}).get("results") or {}
+        assert results["t1"]["items"] == ["a"]
+        assert results["t1"]["extra"] == "yes"
+
+
+class TestWaitNode:
+    async def test_one_second_wait_delays_next_node(self, db_session, ws):
+        import time as _time
+
+        wf = await _make_workflow(
+            db_session, ws, "Wait",
+            {
+                "nodes": [
+                    {"id": "w1", "type": "wait", "name": "Pause", "config": {"seconds": 1}},
+                    _marker_transform("done", "Done", "done"),
+                ],
+                "edges": [
+                    {"source": "trigger", "target": "w1"},
+                    {"source": "w1", "target": "done"},
+                ],
+            },
+        )
+        started = _time.monotonic()
+        execution = await _run(db_session, wf)
+        elapsed = _time.monotonic() - started
+        assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
+        assert elapsed >= 0.9
+        nodes = await _nodes(db_session, execution["id"])
+        assert nodes["Pause"]["output_data"]["waited_seconds"] == 1
+
+
+class TestDeliverNode:
+    async def test_slack_posts_to_webhook(self, db_session, ws, monkeypatch):
+        import httpx as _httpx
+
+        posted = {}
+
+        class FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, url, **kwargs):
+                posted["url"] = url
+                posted["json"] = kwargs.get("json")
+                posted["content"] = kwargs.get("content")
+
+                class Resp:
+                    status_code = 200
+
+                return Resp()
+
+        monkeypatch.setattr(_httpx, "AsyncClient", FakeClient)
+        wf = await _make_workflow(
+            db_session, ws, "Deliver slack",
+            {
+                "nodes": [
+                    {
+                        "id": "d1",
+                        "type": "deliver",
+                        "name": "Notify",
+                        "config": {
+                            "channel": "slack",
+                            "target": "https://hooks.slack.com/services/T/B/xxx",
+                            "message": "run done for {{input.name}}",
+                        },
+                    },
+                ],
+                "edges": [{"source": "trigger", "target": "d1"}],
+            },
+        )
+        execution = await _run(db_session, wf, input_data={"name": "Azhar"})
+        assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
+        assert posted["url"] == "https://hooks.slack.com/services/T/B/xxx"
+        assert posted["json"]["text"] == "run done for Azhar"
+
+    def test_email_without_smtp_fails_validation(self):
+        errors = workflow_service.validate_dag(
+            {
+                "nodes": [
+                    {
+                        "id": "d1",
+                        "type": "deliver",
+                        "name": "Mail",
+                        "config": {"channel": "email", "target": "a@example.com", "message": "hi"},
+                    },
+                ],
+                "edges": [],
+            }
+        )
+        assert any("SMTP" in e for e in errors)
+
+    async def test_artifact_writes_row_with_run_id(self, db_session, ws):
+        from app.services import artifact_service
+
+        wf = await _make_workflow(
+            db_session, ws, "Deliver artifact",
+            {
+                "nodes": [
+                    {
+                        "id": "d1",
+                        "type": "deliver",
+                        "name": "Save",
+                        "config": {"channel": "artifact", "target": "run-output", "message": "hello"},
+                    },
+                ],
+                "edges": [{"source": "trigger", "target": "d1"}],
+            },
+        )
+        execution = await _run(db_session, wf)
+        assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
+        results = (execution.get("output_data") or {}).get("results") or {}
+        artifact_id = results["d1"]["artifact_id"]
+        artifact = await artifact_service.get_artifact_by_id(db_session, artifact_id)
+        assert artifact is not None
+        assert (artifact.get("artifact_metadata") or {}).get("run_id") == str(execution["id"])
+
+    async def test_reply_sets_output(self, db_session, ws):
+        wf = await _make_workflow(
+            db_session, ws, "Deliver reply",
+            {
+                "nodes": [
+                    {
+                        "id": "d1",
+                        "type": "deliver",
+                        "name": "Reply",
+                        "config": {"channel": "reply", "message": "done {{input.name}}"},
+                    },
+                ],
+                "edges": [{"source": "trigger", "target": "d1"}],
+            },
+        )
+        execution = await _run(db_session, wf, input_data={"name": "Azhar"})
+        assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
+        results = (execution.get("output_data") or {}).get("results") or {}
+        assert results["d1"]["reply"] == "done Azhar"
+
+
+class TestC4Validation:
+    def test_orchestrator_needs_id(self):
+        errors = workflow_service.validate_dag(
+            {"nodes": [{"id": "o1", "type": "orchestrator", "name": "O", "config": {}}], "edges": []}
+        )
+        assert any("orchestrator_id" in e for e in errors)
+
+    def test_merge_bad_mode(self):
+        errors = workflow_service.validate_dag(
+            {"nodes": [{"id": "m", "type": "merge", "name": "M", "config": {"mode": "sideways"}}], "edges": []}
+        )
+        assert any("merge mode must be append, zip or join" in e for e in errors)
+
+    def test_wait_needs_seconds_or_until(self):
+        errors = workflow_service.validate_dag(
+            {"nodes": [{"id": "w", "type": "wait", "name": "W", "config": {}}], "edges": []}
+        )
+        assert any("needs config.seconds or config.until" in e for e in errors)
+
+    def test_deliver_bad_channel(self):
+        errors = workflow_service.validate_dag(
+            {"nodes": [{"id": "d", "type": "deliver", "name": "D", "config": {"channel": "pigeon"}}], "edges": []}
+        )
+        assert any("deliver channel must be slack, email, webhook, artifact or reply" in e for e in errors)
+
+    def test_router_needs_scenarios(self):
+        errors = workflow_service.validate_dag(
+            {
+                "nodes": [
+                    {"id": "a1", "type": "agent", "name": "R", "config": {"router": True, "scenarios": []}},
+                ],
+                "edges": [],
+            }
+        )
+        assert any("router mode needs config.scenarios" in e for e in errors)
+
+

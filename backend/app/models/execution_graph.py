@@ -21,6 +21,13 @@ class NodeType(str, enum.Enum):
     SUB_WORKFLOW = "sub_workflow"
     PROMPT = "prompt"
     FUNCTION = "function"
+    SWITCH = "switch"
+    MERGE = "merge"
+    ORCHESTRATOR = "orchestrator"
+    GUARDRAIL = "guardrail"
+    TRANSFORM = "transform"
+    WAIT = "wait"
+    DELIVER = "deliver"
 
 
 class NodeStatus(str, enum.Enum):

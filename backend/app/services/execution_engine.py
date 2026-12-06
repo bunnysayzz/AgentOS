@@ -793,6 +793,8 @@ def _node_active(
     edges: list[dict],
     skipped: set,
     condition_results: dict,
+    branch_results: dict | None = None,
+    node: dict | None = None,
 ) -> bool:
     """Decide whether a node runs, from its incoming edges.
 
@@ -801,26 +803,64 @@ def _node_active(
     carries no condition label or its label matches the source condition
     node's result. A join after a branch therefore runs when any branch
     reached it, and the untaken branch stays skipped.
+
+    Labelled edges (``label``) come from switch nodes and router-mode
+    agent nodes: the edge is live only when the source node's chosen
+    label equals the edge label. A merge node with ``wait_for_all``
+    true is the exception to the any-live-edge rule: it runs only when
+    every wired branch arrived, so a skipped branch holds it back.
     """
+    branch_results = branch_results or {}
     incoming = [e for e in edges if e.get("target") == node_id]
     if not incoming:
+        return True
+    config = (node or {}).get("config") or {}
+    if (node or {}).get("type") in ("merge",) and config.get("wait_for_all", True):
+        # Synchronisation point: every wired branch must have arrived.
+        for edge in incoming:
+            source = edge.get("source")
+            if source in skipped:
+                return False
+            label = edge.get("condition")
+            if label is not None:
+                if str(label).lower() in ("true", "false"):
+                    if condition_results.get(source) != (str(label).lower() == "true"):
+                        return False
+                continue
+            edge_label = edge.get("label")
+            if edge_label is not None and branch_results.get(source) != str(edge_label):
+                return False
         return True
     for edge in incoming:
         source = edge.get("source")
         if source in skipped:
             continue
         label = edge.get("condition")
-        if label is None:
-            return True
-        if str(label).lower() in ("true", "false"):
-            if condition_results.get(source) == (str(label).lower() == "true"):
+        if label is not None:
+            if str(label).lower() in ("true", "false"):
+                if condition_results.get(source) == (str(label).lower() == "true"):
+                    return True
+            continue
+        edge_label = edge.get("label")
+        if edge_label is not None:
+            if branch_results.get(source) == str(edge_label):
                 return True
+            continue
+        return True
     return False
 
 
 # Max sub-workflow nesting: A calling B calling A is caught by the chain
 # check below, but a long chain still needs a hard stop.
 MAX_SUB_WORKFLOW_DEPTH = 3
+# Call-depth guard (plan section 6.3): one counter for orchestrator and
+# sub-workflow calls, starting at 0 on the execution row. A call that
+# would exceed the cap fails the node with this message.
+MAX_CALL_DEPTH = 3
+CALL_DEPTH_EXCEEDED_MESSAGE = (
+    "call depth exceeded: a workflow cannot call a workflow that calls "
+    "a workflow that calls an orchestrator"
+)
 # Max items a loop node iterates over in one run.
 MAX_LOOP_ITEMS = 100
 DEFAULT_LOOP_ITEMS = 10
@@ -880,6 +920,8 @@ async def _execute_node_with_policy(
     parent_node_id: str | None = None,
     depth: int = 0,
     workflow_chain: tuple = (),
+    call_depth: int = 0,
+    edges: list[dict] | None = None,
 ) -> dict:
     """Run one node with its retry and error policy.
 
@@ -918,7 +960,8 @@ async def _execute_node_with_policy(
             output = await _execute_workflow_node(
                 db, workflow, execution, node, context, graph_nodes,
                 parent_node_id=parent_node_id, depth=depth,
-                workflow_chain=workflow_chain,
+                workflow_chain=workflow_chain, call_depth=call_depth,
+                edges=edges,
             )
             if attempt > 1:
                 output["attempts"] = attempt
@@ -970,11 +1013,16 @@ async def _execute_workflow_node(
     parent_node_id: str | None = None,
     depth: int = 0,
     workflow_chain: tuple = (),
+    call_depth: int = 0,
+    edges: list[dict] | None = None,
 ) -> dict:
     """Execute a single DAG node; returns its output dict.
 
     ``parent_node_id`` links body nodes of a loop to the loop graph node.
     ``depth``/``workflow_chain`` bound sub-workflow nesting.
+    ``call_depth`` counts orchestrator and sub-workflow calls on this
+    chain (plan section 6.3); ``edges`` is the DAG's edge list, which
+    router agents and transform nodes read.
     """
     ntype = (node.get("type") or "").lower()
     nname = node.get("name") or node.get("id")
@@ -994,7 +1042,7 @@ async def _execute_workflow_node(
             raise ValueError(f"Agent '{nname}' not found in workspace")
         return await _run_workflow_agent(
             db, workflow, execution, node, agent, node_input, graph_nodes,
-            context=context, parent_node_id=parent_node_id,
+            context=context, parent_node_id=parent_node_id, edges=edges,
         )
 
     if ntype == "team":
@@ -1033,17 +1081,60 @@ async def _execute_workflow_node(
             parent_node_id=parent_node_id,
         )
 
+    if ntype == "switch":
+        return await _run_workflow_switch(
+            db, execution, node, context, graph_nodes,
+            parent_node_id=parent_node_id,
+        )
+
+    if ntype == "merge":
+        return await _run_workflow_merge(
+            db, execution, node, context, graph_nodes,
+            parent_node_id=parent_node_id, edges=edges,
+        )
+
+    if ntype == "orchestrator":
+        return await _run_workflow_orchestrator(
+            db, workflow, execution, node, node_input, graph_nodes,
+            parent_node_id=parent_node_id, call_depth=call_depth,
+        )
+
+    if ntype == "guardrail":
+        return await _run_workflow_guardrail(
+            db, execution, node, node_input, graph_nodes,
+            parent_node_id=parent_node_id,
+        )
+
+    if ntype == "transform":
+        return await _run_workflow_transform(
+            db, execution, node, context, graph_nodes,
+            parent_node_id=parent_node_id, edges=edges,
+        )
+
+    if ntype == "wait":
+        return await _run_workflow_wait(
+            db, execution, node, graph_nodes,
+            parent_node_id=parent_node_id,
+        )
+
+    if ntype == "deliver":
+        return await _run_workflow_deliver(
+            db, workflow, execution, node, context, graph_nodes,
+            parent_node_id=parent_node_id,
+        )
+
     if ntype in ("loop", "iteration"):
         return await _run_workflow_loop(
             db, workflow, execution, node, context, graph_nodes,
             parent_node_id=parent_node_id, depth=depth,
+            call_depth=call_depth,
         )
 
     if ntype in ("sub_workflow", "subworkflow", "workflow"):
         return await _run_workflow_sub_workflow(
             db, workflow, execution, node, node_input, graph_nodes,
             parent_node_id=parent_node_id, depth=depth,
-            workflow_chain=workflow_chain,
+            workflow_chain=workflow_chain, call_depth=call_depth,
         )
 
     if ntype == "prompt":
@@ -1095,6 +1186,534 @@ async def _run_workflow_condition(
         )
         raise
     output = {"result": result, **detail}
+    await execution_graph_service.update_node_status(
+        db, gnode, NodeStatus.COMPLETED, output_data=output,
+        duration_ms=int((time.monotonic() - started) * 1000),
+    )
+    return output
+
+
+async def _run_workflow_switch(
+    db: FirestoreDB,
+    execution: dict,
+    node: dict,
+    context: dict,
+    graph_nodes: dict,
+    parent_node_id: str | None = None,
+) -> dict:
+    """Evaluate a switch node: first case whose expression is true wins.
+
+    The chosen label is stored on the output (and in the run context),
+    so the walker follows the edge carrying that label; no case
+    matching means the ``default`` edge. Each case is evaluated with
+    the same expression language as condition nodes.
+    """
+    config = node.get("config") or {}
+    cases = config.get("cases") or []
+    gnode = await execution_graph_service.create_node(
+        db,
+        execution["id"],
+        NodeType.SWITCH,
+        node_name=node.get("name") or node.get("id"),
+        parent_node_id=parent_node_id,
+        input_data={"cases": [str(c.get("label")) for c in cases if isinstance(c, dict)]},
+    )
+    graph_nodes[node.get("id")] = gnode
+    await execution_graph_service.update_node_status(db, gnode, NodeStatus.RUNNING)
+    started = time.monotonic()
+    try:
+        matched: str | None = None
+        evaluated: list[dict] = []
+        for case in cases:
+            if not isinstance(case, dict):
+                continue
+            label = str(case.get("label") or "")
+            result, detail = _eval_condition(
+                case.get("expression"), context, execution.get("input_data")
+            )
+            evaluated.append({"label": label, "result": result, **detail})
+            if result and matched is None:
+                matched = label
+        label = matched if matched is not None else str(config.get("default") or "default")
+    except Exception as exc:
+        await execution_graph_service.update_node_status(
+            db, gnode, NodeStatus.FAILED, error_message=str(exc),
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        raise
+    output = {"label": label, "matched_case": matched, "cases": evaluated}
+    await execution_graph_service.update_node_status(
+        db, gnode, NodeStatus.COMPLETED, output_data=output,
+        duration_ms=int((time.monotonic() - started) * 1000),
+    )
+    return output
+
+
+async def _run_workflow_merge(
+    db: FirestoreDB,
+    execution: dict,
+    node: dict,
+    context: dict,
+    graph_nodes: dict,
+    parent_node_id: str | None = None,
+    edges: list[dict] | None = None,
+) -> dict:
+    """Combine branch outputs: append stacks, zip pairs by position,
+    join matches on a field. Which branches are present is decided by
+    the walker (``wait_for_all``); this runner merges what arrived.
+    """
+    config = node.get("config") or {}
+    mode = str(config.get("mode") or "append").lower()
+    gnode = await execution_graph_service.create_node(
+        db,
+        execution["id"],
+        NodeType.MERGE,
+        node_name=node.get("name") or node.get("id"),
+        parent_node_id=parent_node_id,
+        input_data={"mode": mode},
+    )
+    graph_nodes[node.get("id")] = gnode
+    await execution_graph_service.update_node_status(db, gnode, NodeStatus.RUNNING)
+    started = time.monotonic()
+    try:
+        sources = [e.get("source") for e in (edges or []) if e.get("target") == node.get("id")]
+        inputs = []
+        for source in sources:
+            output = context.get(source)
+            if not isinstance(output, dict) or output.get("skipped"):
+                continue
+            items = output.get("items") if isinstance(output.get("items"), list) else None
+            inputs.append(items if items is not None else output)
+        if mode == "append":
+            items: list = []
+            for value in inputs:
+                if isinstance(value, list):
+                    items.extend(value)
+                else:
+                    items.append(value)
+            output = {"mode": "append", "items": items, "count": len(items)}
+        elif mode == "zip":
+            lists = [v if isinstance(v, list) else [v] for v in inputs]
+            zipped = [list(row) for row in zip(*lists)] if lists else []
+            output = {"mode": "zip", "items": zipped, "count": len(zipped)}
+        elif mode == "join":
+            join_key = str(config.get("join_key") or "")
+            if not join_key:
+                raise ValueError("Merge node in join mode needs config.join_key")
+            joined: list = []
+            for value in inputs:
+                rows = value if isinstance(value, list) else [value]
+                if not joined:
+                    joined = [{join_key: r.get(join_key) if isinstance(r, dict) else None, "left": r} for r in rows]
+                    continue
+                by_key = {}
+                for row in rows:
+                    key = row.get(join_key) if isinstance(row, dict) else None
+                    by_key.setdefault(key, []).append(row)
+                next_joined = []
+                for entry in joined:
+                    for match in by_key.get(entry.get(join_key), []):
+                        merged = dict(entry)
+                        merged["right"] = match
+                        next_joined.append(merged)
+                joined = next_joined
+            output = {"mode": "join", "join_key": join_key, "items": joined, "count": len(joined)}
+        else:
+            raise ValueError(f"Unknown merge mode '{mode}'")
+    except Exception as exc:
+        await execution_graph_service.update_node_status(
+            db, gnode, NodeStatus.FAILED, error_message=str(exc),
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        raise
+    await execution_graph_service.update_node_status(
+        db, gnode, NodeStatus.COMPLETED, output_data=output,
+        duration_ms=int((time.monotonic() - started) * 1000),
+    )
+    return output
+
+
+async def _run_workflow_orchestrator(
+    db: FirestoreDB,
+    workflow: dict,
+    execution: dict,
+    node: dict,
+    node_input: dict,
+    graph_nodes: dict,
+    parent_node_id: str | None = None,
+    call_depth: int = 0,
+) -> dict:
+    """Run an orchestrator as one node, with the call-depth guard.
+
+    The parent run row is created first (background-mode pattern) and
+    passed as ``existing_run``, so the run id is known before the run
+    starts and the child runs carry it as ``parent_run_id``. Until T7
+    lands its one run record, the parent row is the orchestrator's own
+    run row, not the workflow execution row.
+    """
+    from app.services import orchestrator_runner, orchestrator_service
+
+    config = node.get("config") or {}
+    orchestrator_id = config.get("orchestrator_id")
+    if not orchestrator_id:
+        raise ValueError("Orchestrator node needs config.orchestrator_id")
+    if call_depth >= MAX_CALL_DEPTH:
+        raise ValueError(CALL_DEPTH_EXCEEDED_MESSAGE)
+    orchestrator = await orchestrator_service.get_orchestrator_by_id(db, str(orchestrator_id))
+    if orchestrator is None or str(orchestrator.get("workspace_id") or "") != str(workflow["workspace_id"]):
+        raise ValueError(f"Orchestrator '{orchestrator_id}' not found in workspace")
+    input_text = _render_template(
+        str(config.get("input") or ""), {}, execution.get("input_data")
+    ) if config.get("input") else _user_text_from_input(node_input)
+    gnode = await execution_graph_service.create_node(
+        db,
+        execution["id"],
+        NodeType.ORCHESTRATOR,
+        node_name=orchestrator.get("name") or node.get("name") or node.get("id"),
+        parent_node_id=parent_node_id,
+        input_data=node_input,
+    )
+    graph_nodes[node.get("id")] = gnode
+    await execution_graph_service.update_node_status(db, gnode, NodeStatus.RUNNING)
+    started = time.monotonic()
+    try:
+        supervisor, members = await orchestrator_runner._load_orchestrator_agents(db, orchestrator)
+        # The parent run row's agent is the supervisor when one is set,
+        # else the first member, same as run_orchestrator picks it.
+        run_agent = supervisor or (members[0]["agent"] if members else None)
+        if run_agent is None:
+            raise ValueError("Orchestrator has no supervisor agent and no members")
+        parent_run = await run_store.create_run(
+            db, run_agent, input_text,
+            session_id=f"workflow-{execution['id']}",
+            execution_id=str(execution["id"]),
+            orchestrator_id=str(orchestrator["id"]),
+            trigger_source="workflow",
+        )
+        result = await orchestrator_runner.run_orchestrator(
+            db, orchestrator, input_text,
+            session_id=f"workflow-{execution['id']}",
+            existing_run=parent_run,
+            trigger_source="workflow",
+            max_handoffs=config.get("max_handoffs"),
+        )
+        if result.get("status") != "completed":
+            raise ValueError(result.get("error") or "orchestrator run failed")
+    except Exception as exc:
+        await execution_graph_service.update_node_status(
+            db, gnode, NodeStatus.FAILED, error_message=str(exc),
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        raise
+    output = {
+        "orchestrator_run_id": result.get("orchestrator_run_id") or result.get("run_id"),
+        "run_id": result.get("run_id"),
+        "orchestrator_id": str(orchestrator["id"]),
+        "strategy": result.get("strategy"),
+        "status": result.get("status"),
+        "output": result.get("output"),
+        "handoffs": result.get("handoffs"),
+        "usage": result.get("total_usage") or result.get("usage") or {},
+    }
+    await execution_graph_service.update_node_status(
+        db, gnode, NodeStatus.COMPLETED, output_data=output,
+        duration_ms=int((time.monotonic() - started) * 1000),
+    )
+    return output
+
+
+async def _run_workflow_guardrail(
+    db: FirestoreDB,
+    execution: dict,
+    node: dict,
+    node_input: dict,
+    graph_nodes: dict,
+    parent_node_id: str | None = None,
+) -> dict:
+    """Check the run's spend so far (and its input) against the caps.
+
+    The spend comes from the one ledger, ``llm_calls`` rows for this
+    execution id, so the node and the Dashboard always agree. A hit
+    fails the node with a clear status, which fails the run.
+    """
+    config = node.get("config") or {}
+    gnode = await execution_graph_service.create_node(
+        db,
+        execution["id"],
+        NodeType.GUARDRAIL,
+        node_name=node.get("name") or node.get("id"),
+        parent_node_id=parent_node_id,
+        input_data=node_input,
+    )
+    graph_nodes[node.get("id")] = gnode
+    await execution_graph_service.update_node_status(db, gnode, NodeStatus.RUNNING)
+    started = time.monotonic()
+    try:
+        calls = db.query(mcp_service.LLM_CALLS, "execution_id", str(execution["id"]))
+        cost_so_far = round(sum(float(c.get("cost_usd") or 0.0) for c in calls), 6)
+        tokens_so_far = sum(int(c.get("total_tokens") or 0) for c in calls)
+        max_cost = config.get("max_cost_usd")
+        if max_cost is not None and cost_so_far > float(max_cost):
+            raise ValueError(
+                f"Guardrail stopped the run: spend ${cost_so_far:.4f} exceeds "
+                f"the ${float(max_cost):.4f} cap on node '{node.get('name') or node.get('id')}'"
+            )
+        max_tokens = config.get("max_tokens")
+        if max_tokens is not None and tokens_so_far > int(max_tokens):
+            raise ValueError(
+                f"Guardrail stopped the run: {tokens_so_far} tokens exceed "
+                f"the {int(max_tokens)} cap on node '{node.get('name') or node.get('id')}'"
+            )
+        if config.get("block_on_pii"):
+            findings = [
+                f for f in guardrails.scan_text(json.dumps(node_input, default=str))
+                if f.get("kind") == "pii"
+            ]
+            if findings:
+                details = "; ".join(sorted({f.get("detail") or "pii" for f in findings}))
+                raise ValueError(
+                    "Guardrail stopped the run: input contains blocked "
+                    f"personal data ({details})"
+                )
+    except Exception as exc:
+        await execution_graph_service.update_node_status(
+            db, gnode, NodeStatus.FAILED, error_message=str(exc),
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        raise
+    output = {
+        "passed": True,
+        "cost_usd_so_far": cost_so_far,
+        "tokens_so_far": tokens_so_far,
+    }
+    await execution_graph_service.update_node_status(
+        db, gnode, NodeStatus.COMPLETED, output_data=output,
+        duration_ms=int((time.monotonic() - started) * 1000),
+    )
+    return output
+
+
+async def _run_workflow_transform(
+    db: FirestoreDB,
+    execution: dict,
+    node: dict,
+    context: dict,
+    graph_nodes: dict,
+    parent_node_id: str | None = None,
+    edges: list[dict] | None = None,
+) -> dict:
+    """Set fields from templates. ``drop_others`` drops the rest of the
+    input; otherwise the new fields merge over it. The input is the
+    node's configured input, or the single upstream node's output when
+    the node has no input config.
+    """
+    config = node.get("config") or {}
+    fields = config.get("fields") or []
+    base: dict = {}
+    raw_input = config.get("input") or config.get("params")
+    if raw_input:
+        base = dict(_node_input(node, context))
+    else:
+        sources = [e.get("source") for e in (edges or []) if e.get("target") == node.get("id")]
+        for source in sources:
+            upstream = context.get(source)
+            if isinstance(upstream, dict) and not upstream.get("skipped"):
+                base = dict(upstream)
+                break
+    gnode = await execution_graph_service.create_node(
+        db,
+        execution["id"],
+        NodeType.TRANSFORM,
+        node_name=node.get("name") or node.get("id"),
+        parent_node_id=parent_node_id,
+        input_data=base,
+    )
+    graph_nodes[node.get("id")] = gnode
+    await execution_graph_service.update_node_status(db, gnode, NodeStatus.RUNNING)
+    started = time.monotonic()
+    try:
+        output: dict = {} if config.get("drop_others") else dict(base)
+        for field in fields:
+            if not isinstance(field, dict) or not field.get("key"):
+                continue
+            value = field.get("value")
+            if isinstance(value, str):
+                value = _render_template(value, context, execution.get("input_data"))
+            output[str(field["key"])] = value
+    except Exception as exc:
+        await execution_graph_service.update_node_status(
+            db, gnode, NodeStatus.FAILED, error_message=str(exc),
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        raise
+    await execution_graph_service.update_node_status(
+        db, gnode, NodeStatus.COMPLETED, output_data=output,
+        duration_ms=int((time.monotonic() - started) * 1000),
+    )
+    return output
+
+
+async def _run_workflow_wait(
+    db: FirestoreDB,
+    execution: dict,
+    node: dict,
+    graph_nodes: dict,
+    parent_node_id: str | None = None,
+) -> dict:
+    """Pause the run for ``seconds`` (max 3600) or until ``until``.
+
+    The wait sleeps in-process: a deploy mid-wait restarts the run
+    from the snapshot, and the node re-waits from the start. Long waits
+    belong on a schedule, not on this node.
+    """
+    config = node.get("config") or {}
+    seconds = config.get("seconds")
+    delay: float | None = None
+    if seconds is not None:
+        delay = float(seconds)
+    elif config.get("until"):
+        try:
+            until = datetime.fromisoformat(str(config["until"]).replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError("Wait node until must be an ISO time")
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=timezone.utc)
+        delay = max(0.0, (until - datetime.now(timezone.utc)).total_seconds())
+    if delay is None:
+        raise ValueError("Wait node needs config.seconds or config.until")
+    delay = min(delay, 3600.0)
+    gnode = await execution_graph_service.create_node(
+        db,
+        execution["id"],
+        NodeType.WAIT,
+        node_name=node.get("name") or node.get("id"),
+        parent_node_id=parent_node_id,
+        input_data={"seconds": delay},
+    )
+    graph_nodes[node.get("id")] = gnode
+    await execution_graph_service.update_node_status(db, gnode, NodeStatus.RUNNING)
+    started = time.monotonic()
+    await asyncio.sleep(delay)
+    output = {"waited_seconds": round(delay, 3)}
+    await execution_graph_service.update_node_status(
+        db, gnode, NodeStatus.COMPLETED, output_data=output,
+        duration_ms=int((time.monotonic() - started) * 1000),
+    )
+    return output
+
+
+async def _run_workflow_deliver(
+    db: FirestoreDB,
+    workflow: dict,
+    execution: dict,
+    node: dict,
+    context: dict,
+    graph_nodes: dict,
+    parent_node_id: str | None = None,
+) -> dict:
+    """Deliver the run's output: Slack, email, webhook, artifact, reply.
+
+    Slack reuses the slack-notify builtin, email the send-email
+    builtin (refused at validation when SMTP is not configured),
+    webhook posts once with HMAC signing when the workspace has a
+    webhook subscription for the target URL, artifact writes a row
+    carrying the run id, reply sets the node's output for the caller.
+    """
+    from app.services import artifact_service, outbound_webhooks
+    from app.services.webhook_debugger import _is_safe_url
+    from app.schemas.artifact import ArtifactCreate
+
+    config = node.get("config") or {}
+    channel = str(config.get("channel") or "").lower()
+    target = str(config.get("target") or "").strip()
+    message = _render_template(
+        str(config.get("message") or ""), context, execution.get("input_data")
+    )
+    gnode = await execution_graph_service.create_node(
+        db,
+        execution["id"],
+        NodeType.DELIVER,
+        node_name=node.get("name") or node.get("id"),
+        parent_node_id=parent_node_id,
+        input_data={"channel": channel, "target": target},
+    )
+    graph_nodes[node.get("id")] = gnode
+    await execution_graph_service.update_node_status(db, gnode, NodeStatus.RUNNING)
+    started = time.monotonic()
+    try:
+        ws_id = str(workflow.get("workspace_id") or "")
+        if channel == "slack":
+            if not _is_safe_url(target):
+                raise ValueError(f"Deliver target URL is not safe: {target}")
+            result = await builtin_tools.execute_builtin(
+                {"slug": "slack-notify", "parameters": {"webhook_url": target}},
+                {"message": message}, db, ws_id,
+            )
+            if not result.get("ok"):
+                raise ValueError(str(result.get("error") or "Slack delivery failed"))
+            output = {"channel": "slack", "target": target, "delivered": True, "status_code": (result.get("data") or {}).get("status_code")}
+        elif channel == "email":
+            result = await builtin_tools.execute_builtin(
+                {"slug": "send-email"},
+                {"to": target, "subject": str(config.get("subject") or "AgentOS workflow delivery"), "message": message},
+                db, ws_id,
+            )
+            if not result.get("ok"):
+                raise ValueError(str(result.get("error") or "Email delivery failed"))
+            output = {"channel": "email", "target": target, "delivered": True}
+        elif channel == "webhook":
+            if not _is_safe_url(target):
+                raise ValueError(f"Deliver target URL is not safe: {target}")
+            payload = {
+                "message": message,
+                "workflow_id": str(workflow.get("id") or ""),
+                "execution_id": str(execution["id"]),
+                "node_id": str(node.get("id") or ""),
+            }
+            body = json.dumps(payload).encode()
+            headers = {"Content-Type": "application/json"}
+            secret = None
+            for sub in db.query(outbound_webhooks.SUBSCRIPTIONS, "workspace_id", ws_id):
+                if sub.get("active") and str(sub.get("url") or "") == target and sub.get("secret"):
+                    secret = sub["secret"]
+                    break
+            if secret:
+                import time as _time
+
+                headers["X-AgentOS-Signature"] = outbound_webhooks.sign_payload(
+                    secret, int(_time.time()), body
+                )
+            async with httpx.AsyncClient(timeout=10) as client:
+                resp = await client.post(target, content=body, headers=headers)
+            if resp.status_code >= 400:
+                raise ValueError(f"Webhook delivery answered {resp.status_code}")
+            output = {"channel": "webhook", "target": target, "delivered": True, "status_code": resp.status_code}
+        elif channel == "artifact":
+            artifact = await artifact_service.create_artifact(
+                db, ws_id,
+                ArtifactCreate(
+                    name=target,
+                    content_type="text/plain",
+                    metadata={
+                        "run_id": str(execution["id"]),
+                        "execution_id": str(execution["id"]),
+                        "node_id": str(node.get("id") or ""),
+                        "workflow_id": str(workflow.get("id") or ""),
+                    },
+                ),
+                data=message.encode(),
+            )
+            output = {"channel": "artifact", "target": target, "delivered": True, "artifact_id": str(artifact["id"])}
+        elif channel == "reply":
+            output = {"channel": "reply", "reply": message, "delivered": True}
+        else:
+            raise ValueError(f"Unknown deliver channel '{channel}'")
+    except Exception as exc:
+        await execution_graph_service.update_node_status(
+            db, gnode, NodeStatus.FAILED, error_message=str(exc),
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        raise
     await execution_graph_service.update_node_status(
         db, gnode, NodeStatus.COMPLETED, output_data=output,
         duration_ms=int((time.monotonic() - started) * 1000),
@@ -1189,6 +1808,7 @@ async def _run_workflow_loop(
     graph_nodes: dict,
     parent_node_id: str | None = None,
     depth: int = 0,
+    call_depth: int = 0,
 ) -> dict:
     """Run a loop node: its body DAG once per item, with a hard item cap.
 
@@ -1247,7 +1867,7 @@ async def _run_workflow_loop(
                 db, workflow, execution, body_nodes, body_edges,
                 iteration_context, graph_nodes,
                 depth=depth + 1, parent_node_id=gnode["id"],
-                persist_heartbeat=False,
+                persist_heartbeat=False, call_depth=call_depth,
             )
             if parked:
                 raise RuntimeError(
@@ -1282,6 +1902,7 @@ async def _run_workflow_sub_workflow(
     parent_node_id: str | None = None,
     depth: int = 0,
     workflow_chain: tuple = (),
+    call_depth: int = 0,
 ) -> dict:
     """Run another workflow as one node, with its own execution id.
 
@@ -1297,6 +1918,8 @@ async def _run_workflow_sub_workflow(
         raise ValueError(f"Sub-workflow '{child_id}' not found")
     if str(child["id"]) == str(workflow["id"]):
         raise ValueError("Sub-workflow node cannot call its own workflow")
+    if call_depth >= MAX_CALL_DEPTH:
+        raise ValueError(CALL_DEPTH_EXCEEDED_MESSAGE)
     if depth >= MAX_SUB_WORKFLOW_DEPTH:
         raise ValueError(
             f"Sub-workflow nesting too deep (max {MAX_SUB_WORKFLOW_DEPTH})"
@@ -1330,6 +1953,7 @@ async def _run_workflow_sub_workflow(
             depth=depth + 1,
             workflow_chain=workflow_chain + (str(workflow["id"]),),
             persist_heartbeat=False,
+            call_depth=call_depth + 1,
         )
         if parked:
             raise RuntimeError(
@@ -1413,6 +2037,12 @@ def _effective_agent_for_node(
         cfg["memory_max_turns"] = memory["max_turns"]
     if memory.get("use_summaries") is not None:
         cfg["memory_use_summaries"] = memory["use_summaries"]
+    # C4 tool-level approval: the node's gated-tool list rides on the
+    # effective agent config, where guardrails.requires_approval reads
+    # it before every tool call.
+    gated = config.get("tools_requiring_approval")
+    if gated is not None:
+        cfg["tools_requiring_approval"] = [str(t) for t in gated]
     effective["config"] = cfg
     return effective, {"mode": mode}
 
@@ -1427,6 +2057,7 @@ async def _run_workflow_agent(
     graph_nodes: dict,
     context: dict | None = None,
     parent_node_id: str | None = None,
+    edges: list[dict] | None = None,
 ) -> dict:
     config = node.get("config") or {}
     # Frozen sub-slots first (the snapshot took them at run start), the
@@ -1468,23 +2099,69 @@ async def _run_workflow_agent(
             )
         else:
             user_text = _user_text_from_input(node_input)
-        result = await agent_runtime.run_agent(
-            db,
-            effective_agent,
-            user_text,
-            session_id=f"workflow-{execution['id']}",
-            # The node's LLM calls land in the ledger under the workflow
-            # execution id, so the trace, telemetry and budget all join
-            # this node's spend to the workflow run instead of losing it.
-            execution_id=str(execution["id"]),
-            # The traced run carries where the run came from: a schedule
-            # firing shows trigger_source schedule, not manual.
-            trigger_source=await _trigger_source_for_execution(execution),
-            # C3: memory.mode=off stores no turn, and the node's
-            # max_tokens_per_call caps the call when set.
-            store_memory=memory["mode"] != "off",
-            max_tokens_per_call=config.get("max_tokens_per_call"),
-        )
+        # C4 router mode: the agent returns one scenario label, and the
+        # engine follows the edge carrying it. The instruction goes in
+        # the user text so any agent can follow it.
+        scenarios = []
+        if config.get("router"):
+            scenarios = [str(s) for s in (config.get("scenarios") or []) if str(s).strip()]
+            if scenarios:
+                user_text += (
+                    "\n\nReply with exactly one scenario label, and nothing else. "
+                    f"Scenarios: {', '.join(scenarios)}."
+                )
+        # Resume after a tool-level approval park: the agent run is
+        # parked with its pending tool call, and the approver's
+        # decision is already on the run row (set by the approve
+        # endpoint). Continue it instead of starting a new run.
+        snapshot = execution.get("snapshot") or {}
+        pending_run_id = snapshot.get("pending_agent_run_id")
+        if pending_run_id and snapshot.get("pending_node") == node.get("id"):
+            parked_run = await run_store.get_run(db, str(pending_run_id))
+            if parked_run is not None and parked_run.get("status") in (
+                "paused", "awaiting_approval",
+            ):
+                decision = parked_run.get("approval_decision") or {"decision": "approve"}
+                result = await agent_runtime.continue_run(
+                    db, parked_run, effective_agent, decision=decision,
+                )
+            else:
+                result = await _start_workflow_agent_run(
+                    db, effective_agent, user_text, execution, memory, config,
+                )
+        else:
+            result = await _start_workflow_agent_run(
+                db, effective_agent, user_text, execution, memory, config,
+            )
+        if result.get("status") in ("paused", "awaiting_approval"):
+            # Tool-level approval: park the execution on the existing
+            # approval-gate path. The approver sees the exact tool
+            # parameters on the parked run row; Approve runs the tool
+            # once with those parameters, Deny feeds the denial back.
+            # The walker sees the _parked sentinel and stops the walk.
+            pending = result.get("pending_approval") or {}
+            await execution_graph_service.update_node_status(
+                db, gnode, NodeStatus.AWAITING_INPUT,
+                output_data={"pending_approval": pending, "run_id": result.get("run_id")},
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            await workflow_service.request_approval(db, execution)
+            execution["snapshot"] = {
+                "context": context or {},
+                "completed_nodes": sorted(
+                    ((execution.get("snapshot") or {}).get("completed_nodes") or [])
+                ),
+                "pending_node": node.get("id"),
+                "approval_node_id": gnode["id"],
+                "pending_agent_run_id": result.get("run_id"),
+                "call_depth": (execution.get("snapshot") or {}).get("call_depth", 0),
+            }
+            db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
+            return {
+                "_parked": True,
+                "pending_approval": pending,
+                "run_id": result.get("run_id"),
+            }
         if result.get("status") != "completed":
             raise RuntimeError(result.get("error") or "agent run failed")
         content = result.get("output") or ""
@@ -1493,35 +2170,112 @@ async def _run_workflow_agent(
         # Mirror _run_workflow_tool: a failed LLM call must surface as a
         # FAILED graph node, never a node left stuck in RUNNING.
         await execution_graph_service.update_node_status(
-            db,
-            gnode,
+            db, gnode,
             NodeStatus.FAILED,
             error_message=str(exc),
             duration_ms=int((time.monotonic() - started) * 1000),
         )
         raise
 
-    await execution_graph_service.update_node_status(
-        db,
-        gnode,
-        NodeStatus.COMPLETED,
-        output_data={
-            "response": content,
-            "provider": result.get("provider") or "",
-            "model": result.get("model") or "",
-            "run_id": result.get("run_id"),
-        },
-        duration_ms=int((time.monotonic() - started) * 1000),
-        prompt_tokens=usage.get("prompt_tokens", 0),
-        completion_tokens=usage.get("completion_tokens", 0),
-        cost_usd=usage.get("cost_usd") or 0.0,
-    )
-    return {
+    output = {
         "response": content,
         "provider": result.get("provider") or "",
         "model": result.get("model") or "",
         "run_id": result.get("run_id"),
     }
+    if scenarios:
+        label = _parse_router_label(content, scenarios)
+        if label is None:
+            await execution_graph_service.update_node_status(
+                db, gnode, NodeStatus.FAILED,
+                error_message=(
+                    f"Router agent returned '{content.strip()[:200]}', which "
+                    "matches no scenario"
+                ),
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+            raise ValueError(
+                f"Router agent returned '{content.strip()[:200]}', which matches no scenario"
+            )
+        if edges is not None:
+            labels = {
+                str(e.get("label"))
+                for e in edges
+                if e.get("source") == node.get("id") and e.get("label") is not None
+            }
+            if label not in labels:
+                await execution_graph_service.update_node_status(
+                    db, gnode, NodeStatus.FAILED,
+                    error_message=(
+                        f"Router label '{label}' has no matching edge from "
+                        f"node '{node.get('name') or node.get('id')}'"
+                    ),
+                    duration_ms=int((time.monotonic() - started) * 1000),
+                )
+                raise ValueError(
+                    f"Router label '{label}' has no matching edge from node "
+                    f"'{node.get('name') or node.get('id')}'"
+                )
+        output["router_label"] = label
+        output["scenarios"] = scenarios
+    await execution_graph_service.update_node_status(
+        db,
+        gnode,
+        NodeStatus.COMPLETED,
+        output_data=output,
+        duration_ms=int((time.monotonic() - started) * 1000),
+        prompt_tokens=usage.get("prompt_tokens", 0),
+        completion_tokens=usage.get("completion_tokens", 0),
+        cost_usd=usage.get("cost_usd") or 0.0,
+    )
+    return output
+
+
+async def _start_workflow_agent_run(
+    db: FirestoreDB,
+    effective_agent: dict,
+    user_text: str,
+    execution: dict,
+    memory: dict,
+    config: dict,
+) -> dict:
+    """One fresh agent run for a workflow node (shared by first run and
+    re-runs after a parked run is gone)."""
+    return await agent_runtime.run_agent(
+        db,
+        effective_agent,
+        user_text,
+        session_id=f"workflow-{execution['id']}",
+        # The node's LLM calls land in the ledger under the workflow
+        # execution id, so the trace, telemetry and budget all join
+        # this node's spend to the workflow run instead of losing it.
+        execution_id=str(execution["id"]),
+        # The traced run carries where the run came from: a schedule
+        # firing shows trigger_source schedule, not manual.
+        trigger_source=await _trigger_source_for_execution(execution),
+        # C3: memory.mode=off stores no turn, and the node's
+        # max_tokens_per_call caps the call when set.
+        store_memory=memory["mode"] != "off",
+        max_tokens_per_call=config.get("max_tokens_per_call"),
+    )
+
+
+def _parse_router_label(content: str, scenarios: list[str]) -> str | None:
+    """The scenario label an agent's reply carries, or None.
+
+    An exact reply wins; otherwise the first scenario label that
+    appears as a whole word in the reply wins. A reply naming no
+    scenario is a node failure, not a guess.
+    """
+    text = (content or "").strip().strip("\"'")
+    lowered = text.lower()
+    for label in scenarios:
+        if lowered == label.lower():
+            return label
+    for label in scenarios:
+        if re.search(r"(?<!\w)" + re.escape(label.lower()) + r"(?!\w)", lowered):
+            return label
+    return None
 
 
 async def _run_workflow_team(
@@ -1661,13 +2415,16 @@ async def _walk_dag(
     persist_heartbeat: bool = True,
     approval_node_id: str | None = None,
     completed_nodes: set | None = None,
+    call_depth: int = 0,
 ) -> tuple[dict, bool]:
     """Walk one DAG in topological order, executing each live node.
 
     Returns (context, parked): parked is True when the walk stopped at an
     approval gate, which only the top-level walk may do. Branch edges
     labelled ``condition: "true"`` / ``"false"`` follow the matching
-    condition result; untaken branches are marked SKIPPED, never run.
+    condition result; labelled edges (``label``) from switch nodes and
+    router-mode agent nodes follow the chosen label; untaken branches
+    are marked SKIPPED, never run.
     Nested walks (loop bodies, sub-workflows) share this code so a node
     behaves the same at any depth.
 
@@ -1681,6 +2438,7 @@ async def _walk_dag(
     order = _topological_order(nodes, edges)
     skipped: set = set()
     condition_results: dict = {}
+    branch_results: dict = {}
     gate_marked = False
     completed = completed_nodes if completed_nodes is not None else set()
 
@@ -1699,7 +2457,11 @@ async def _walk_dag(
                 WorkflowExecutionStatus.PAUSED.value,
                 WorkflowExecutionStatus.CANCELLED.value,
             ):
-                fresh["snapshot"] = {"context": context, "completed_nodes": sorted(completed)}
+                fresh["snapshot"] = {
+                    "context": context,
+                    "completed_nodes": sorted(completed),
+                    "call_depth": call_depth,
+                }
                 db.set(workflow_service.WORKFLOW_EXECUTIONS, fresh["id"], fresh)
                 return context, True
 
@@ -1714,14 +2476,26 @@ async def _walk_dag(
 
         ntype = (node.get("type") or "").lower()
         # Resume: this node already ran, its output is in the snapshot
-        # context. Do not re-run it, and restore a condition result so
-        # downstream branch edges evaluate the same way as the first run.
+        # context. Do not re-run it, and restore a condition/branch
+        # result so downstream branch edges evaluate the same way as
+        # the first run.
         if depth == 0 and nid in completed:
-            if ntype == "condition":
-                condition_results[nid] = bool((context.get(nid) or {}).get("result"))
+            # Node outputs are dicts in practice, but a snapshot can
+            # hold a plain value (a test stores "already done"); only
+            # read branch results off dict outputs.
+            prior = context.get(nid)
+            if isinstance(prior, dict):
+                if ntype == "condition":
+                    condition_results[nid] = bool(prior.get("result"))
+                elif ntype == "switch":
+                    branch_results[nid] = prior.get("label")
+                elif ntype == "agent":
+                    label = prior.get("router_label")
+                    if label is not None:
+                        branch_results[nid] = label
             continue
 
-        if not _node_active(nid, edges, skipped, condition_results):
+        if not _node_active(nid, edges, skipped, condition_results, branch_results, node):
             gnode = await execution_graph_service.create_node(
                 db, execution["id"], NodeType.FUNCTION,
                 node_name=node.get("name") or nid,
@@ -1760,6 +2534,7 @@ async def _walk_dag(
                 "completed_nodes": sorted(completed),
                 "pending_node": nid,
                 "approval_node_id": gnode["id"],
+                "call_depth": call_depth,
             }
             db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
             return context, True
@@ -1767,11 +2542,22 @@ async def _walk_dag(
         output = await _execute_node_with_policy(
             db, workflow, execution, node, context, graph_nodes,
             parent_node_id=parent_node_id, depth=depth,
-            workflow_chain=workflow_chain,
+            workflow_chain=workflow_chain, call_depth=call_depth,
+            edges=edges,
         )
         context[nid] = output
         if ntype == "condition":
             condition_results[nid] = bool(output.get("result"))
+        elif ntype == "switch":
+            branch_results[nid] = output.get("label")
+        elif ntype == "agent" and output.get("router_label") is not None:
+            branch_results[nid] = output.get("router_label")
+        # A tool-level approval parks the run inside the agent runner
+        # (the snapshot already holds the pending run). Stop the walk
+        # here without a heartbeat: the heartbeat would overwrite the
+        # park snapshot with one that has no pending node.
+        if output.get("_parked"):
+            return context, True
 
         # Heartbeat: persist progress so resume/cancel can see where we are.
         # Reload first: the engine holds a stale copy, and a blind
@@ -1783,10 +2569,16 @@ async def _walk_dag(
             fresh_hb = await workflow_service.get_execution(db, execution["id"])
             if fresh_hb is not None:
                 execution = fresh_hb
-            execution["snapshot"] = {"context": context, "completed_nodes": sorted(completed)}
+            execution["snapshot"] = {
+                "context": context,
+                "completed_nodes": sorted(completed),
+                "call_depth": call_depth,
+            }
             db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
 
     return context, False
+
+
 async def _workflow_graph_totals(db: FirestoreDB, execution: dict) -> dict:
     """Graph sums for one workflow execution, never raising.
 
@@ -1842,7 +2634,11 @@ async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
 
     # On resume after an approval gate, skip everything up to and including
     # the parked gate (its upstream nodes already ran; context is preserved).
+    # A tool-level approval parks an agent node instead: the node itself
+    # stays in the walk so it can continue the parked agent run, and only
+    # the nodes before it are dropped.
     pending_node = snapshot.get("pending_node")
+    pending_agent_run_id = snapshot.get("pending_agent_run_id")
     if pending_node:
         seen_gate = False
         remaining = []
@@ -1850,6 +2646,8 @@ async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
             if not seen_gate:
                 if node.get("id") == pending_node:
                     seen_gate = True
+                    if pending_agent_run_id:
+                        remaining.append(node)
                 continue  # drop nodes already executed before the gate
             remaining.append(node)
         nodes = remaining
@@ -1870,6 +2668,7 @@ async def run_workflow_execution(db: FirestoreDB, execution_id: str) -> None:
             depth=0, workflow_chain=(str(workflow["id"]),),
             approval_node_id=approval_node_id,
             completed_nodes=completed_nodes,
+            call_depth=int(snapshot.get("call_depth") or 0),
         )
         if parked:
             return

@@ -1341,7 +1341,7 @@ type Mutation {
   pauseWorkflowExecution(workspaceId: ID!, id: ID!): WorkflowExecution!
   resumeWorkflowExecution(workspaceId: ID!, id: ID!, autoRun: Boolean! = true): WorkflowExecution!
   cancelWorkflowExecution(workspaceId: ID!, id: ID!): WorkflowExecution!
-  approveWorkflowExecution(workspaceId: ID!, id: ID!, autoRun: Boolean! = true): WorkflowExecution!
+  approveWorkflowExecution(workspaceId: ID!, id: ID!, autoRun: Boolean! = true, decision: String = null, note: String = null): WorkflowExecution!
   createWorkflowWebhookToken(workspaceId: ID!, id: ID!): CreateWorkflowWebhookTokenPayload!
   createArtifact(workspaceId: ID!, input: ArtifactCreateInput!): Artifact!
   updateArtifact(workspaceId: ID!, id: ID!, input: ArtifactUpdateInput!): Artifact!

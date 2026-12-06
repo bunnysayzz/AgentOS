@@ -381,6 +381,13 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
       if (edges.some((e) => e.id === edgeId)) return false
       const srcNode = nodes.find((n) => n.id === source)
       const isCondition = srcNode?.data.nodeType === 'condition'
+      // Switch and router-agent edges carry the case/scenario label:
+      // the handle id is the label, and flowToDag writes it as
+      // edge.label so the backend routes on it.
+      const isLabelledSource =
+        srcNode?.data.nodeType === 'switch' ||
+        (srcNode?.data.nodeType === 'agent' &&
+          Boolean((srcNode.data.config as Record<string, unknown> | undefined)?.router))
       const edge: CanvasEdge = {
         id: edgeId,
         source,
@@ -391,7 +398,9 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
         data:
           isCondition && (handle === 'true' || handle === 'false')
             ? { label: handle, condition: handle }
-            : {},
+            : isLabelledSource && handle !== 'out'
+              ? { label: handle }
+              : {},
       }
       refresh(nodes, [...edges, edge], { history: true })
       return true

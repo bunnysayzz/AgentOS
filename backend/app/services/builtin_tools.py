@@ -1,14 +1,15 @@
 """Builtin tool executors.
 
-The eight seeded public tools (Web Search, Calculator, Current Date and
+The nine seeded public tools (Web Search, Calculator, Current Date and
 Time, UUID Generator, JSON Formatter, Word Counter, GitHub Search,
-Write Code) are offered to the model but ``run_tool`` used to have no builtin branch, so every call
+Write Code, Send Email) are offered to the model but ``run_tool`` used to have no builtin branch, so every call
 failed with "has no resolvable source URL". These executors run locally
 in-process: no external credentials, no stored secrets, no network call
 except Web Search (Tavily, then Brave, then DuckDuckGo; the keyed ones
-read their key from the workspace Secrets at call time) and GitHub
+read their key from the workspace Secrets at call time), GitHub
 Search (public repos and issues need no token; code search needs a
-GITHUB_TOKEN secret).
+GITHUB_TOKEN secret), and Send Email (deployment SMTP setting, off
+unless configured).
 
 The three workspace tools the demo seed binds to its demo agents
 (Search Knowledge Base, Get Order Status, Slack Notify) have real
@@ -49,7 +50,76 @@ _BUILTIN_SLUGS = {
     "word-counter",
     "github-search",
     "write-code",
+    "send-email",
 }
+
+
+def smtp_configured() -> bool:
+    """True when the deployment has an SMTP host for outbound email."""
+    from app.core.config import settings
+
+    return settings.smtp_configured
+
+
+async def _send_email(params: dict, ctx: dict | None = None) -> dict:
+    """Send one plain-text email through the deployment SMTP setting.
+
+    Off unless SMTP_HOST is set: an unconfigured deploy gets a clear
+    configuration error, never a fake success. The SMTP call is
+    blocking, so it runs in a worker thread.
+    """
+    import asyncio
+    import smtplib
+    from email.message import EmailMessage
+
+    from app.core.config import settings
+
+    to = str(params.get("to") or params.get("address") or "").strip()
+    subject = str(params.get("subject") or "AgentOS workflow delivery").strip()
+    body = str(params.get("message") or params.get("body") or "")
+    if not to:
+        return {"ok": False, "error": "send-email needs a 'to' address"}
+    if "@" not in to:
+        return {"ok": False, "error": f"send-email got an invalid address '{to}'"}
+    if not settings.smtp_configured:
+        return {
+            "ok": False,
+            "error": (
+                "Email is not configured on this deployment: set SMTP_HOST "
+                "(and SMTP_FROM) in Settings, then try again."
+            ),
+        }
+
+    def _send() -> None:
+        msg = EmailMessage()
+        msg["From"] = settings.SMTP_FROM or settings.SMTP_USERNAME
+        msg["To"] = to
+        msg["Subject"] = subject
+        msg.set_content(body)
+        if settings.SMTP_USE_TLS:
+            server = smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15)
+            try:
+                server.starttls()
+                if settings.SMTP_USERNAME:
+                    server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
+                server.send_message(msg)
+            finally:
+                server.quit()
+        else:
+            server = smtplib.SMTP_SSL(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15)
+            try:
+                if settings.SMTP_USERNAME:
+                    server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
+                server.send_message(msg)
+            finally:
+                server.quit()
+
+    try:
+        await asyncio.to_thread(_send)
+    except Exception as exc:  # noqa: BLE001 - network failure is a retryable tool error
+        logger.warning("send-email failed for %r: %s", to, exc)
+        return {"ok": False, "error": f"Email send failed: {exc}", "retryable": True}
+    return {"ok": True, "data": {"to": to, "subject": subject}}
 
 
 def is_builtin_tool(tool: dict) -> bool:
@@ -694,6 +764,7 @@ _BUILTIN_EXECUTORS = {
     "word-counter": _word_counter,
     "github-search": _github_search,
     "write-code": _write_code,
+    "send-email": _send_email,
 }
 
 

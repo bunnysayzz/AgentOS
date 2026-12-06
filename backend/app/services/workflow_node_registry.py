@@ -10,8 +10,8 @@ counts and labels), ``required_config`` (keys the validator requires),
 ``config_schema`` (JSON Schema the inspector renders fields from),
 ``engine_runner`` (function name in ``execution_engine``, or the inline
 handling for the approval gate, or None for the non-executable Note), and
-``available`` (True when the runner exists in the engine today; the C4
-types flip to True when their runners land).
+``available`` (True when the runner exists in the engine today; the
+Note type is never available because it is not executable).
 
 Legacy type aliases (``iteration``, ``subworkflow``, ``tool_call`` and
 friends) are accepted by validation and map to their canonical type, so
@@ -99,7 +99,7 @@ NODE_TYPES = [
             required=["orchestrator_id"],
         ),
         "engine_runner": "_run_workflow_orchestrator",
-        "available": False,
+        "available": True,
     },
     {
         "type": "team",
@@ -172,7 +172,7 @@ NODE_TYPES = [
             required=["cases"],
         ),
         "engine_runner": "_run_workflow_switch",
-        "available": False,
+        "available": True,
     },
     {
         "type": "merge",
@@ -184,10 +184,11 @@ NODE_TYPES = [
             {
                 "mode": {"type": "string", "enum": ["append", "zip", "join"]},
                 "wait_for_all": {"type": "boolean"},
+                "join_key": {"type": "string", "description": "Field to match on in join mode"},
             },
         ),
         "engine_runner": "_run_workflow_merge",
-        "available": False,
+        "available": True,
     },
     {
         "type": "loop",
@@ -262,7 +263,7 @@ NODE_TYPES = [
             required=["fields"],
         ),
         "engine_runner": "_run_workflow_transform",
-        "available": False,
+        "available": True,
     },
     {
         "type": "deliver",
@@ -280,7 +281,7 @@ NODE_TYPES = [
             required=["channel"],
         ),
         "engine_runner": "_run_workflow_deliver",
-        "available": False,
+        "available": True,
     },
     {
         "type": "approval",
@@ -314,7 +315,7 @@ NODE_TYPES = [
             },
         ),
         "engine_runner": "_run_workflow_guardrail",
-        "available": False,
+        "available": True,
     },
     {
         "type": "wait",
@@ -329,7 +330,7 @@ NODE_TYPES = [
             },
         ),
         "engine_runner": "_run_workflow_wait",
-        "available": False,
+        "available": True,
     },
     {
         "type": "note",
