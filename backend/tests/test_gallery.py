@@ -163,3 +163,91 @@ async def test_clone_requires_auth(client, auth_headers, test_workspace):
         assert resp.json()["workspace_id"] is not None
     else:
         assert resp.status_code == 401
+
+
+async def test_clone_twice_returns_same_draft(client, auth_headers, second_user, test_workspace):
+    """Cloning the same gallery agent twice returns the same draft."""
+    agent = await _create_agent(client, auth_headers, test_workspace["id"])
+    await _publish_active_agent(client, auth_headers, test_workspace["id"], agent["id"])
+
+    first = await client.post(
+        f"/api/v1/gallery/{agent['id']}/clone",
+        headers=second_user["auth_headers"],
+    )
+    assert first.status_code == 201
+    second = await client.post(
+        f"/api/v1/gallery/{agent['id']}/clone",
+        headers=second_user["auth_headers"],
+    )
+    assert second.status_code == 200
+    assert second.json()["id"] == first.json()["id"]
+
+    # Exactly one clone in the target workspace.
+    workspaces = await client.get("/api/v1/workspaces/", headers=second_user["auth_headers"])
+    ws_id = first.json()["workspace_id"]
+    assert ws_id in {w["id"] for w in workspaces.json()}
+    rows = await client.get(
+        f"/api/v1/workspaces/{ws_id}/agents/",
+        headers=second_user["auth_headers"],
+    )
+    assert rows.status_code == 200
+    clones = [r for r in rows.json() if r["name"] == agent["name"]]
+    assert len(clones) == 1
+
+
+async def test_clone_concurrent_requests_create_one(client, auth_headers, second_user, test_workspace):
+    """Two clone requests racing each other still create a single draft."""
+    import asyncio
+
+    agent = await _create_agent(client, auth_headers, test_workspace["id"])
+    await _publish_active_agent(client, auth_headers, test_workspace["id"], agent["id"])
+
+    first, second = await asyncio.gather(
+        client.post(f"/api/v1/gallery/{agent['id']}/clone", headers=second_user["auth_headers"]),
+        client.post(f"/api/v1/gallery/{agent['id']}/clone", headers=second_user["auth_headers"]),
+    )
+    assert {first.status_code, second.status_code} == {200, 201}
+    assert first.json()["id"] == second.json()["id"]
+
+    ws_id = first.json()["workspace_id"]
+    rows = await client.get(
+        f"/api/v1/workspaces/{ws_id}/agents/",
+        headers=second_user["auth_headers"],
+    )
+    clones = [r for r in rows.json() if r["name"] == agent["name"]]
+    assert len(clones) == 1
+
+
+async def test_dedupe_cloned_agents_keeps_oldest(client, auth_headers, second_user, test_workspace, db_session):
+    """Startup dedupe keeps the oldest clone and soft-deletes the extras."""
+    from app.services import agent_service
+
+    agent = await _create_agent(client, auth_headers, test_workspace["id"])
+    await _publish_active_agent(client, auth_headers, test_workspace["id"], agent["id"])
+
+    # Build the pre-fix state: one API clone (creates the workspace and
+    # is the oldest) plus two direct clones that bypass the guard.
+    first = await client.post(
+        f"/api/v1/gallery/{agent['id']}/clone",
+        headers=second_user["auth_headers"],
+    )
+    assert first.status_code == 201
+    ws_id = first.json()["workspace_id"]
+    source = await agent_service.get_published_agent_by_id(db_session, agent["id"])
+    extras = [await agent_service.clone_agent(db_session, source, ws_id) for _ in range(2)]
+    assert len({c["id"] for c in extras}) == 2
+    # The direct clones sort after the API clone so "oldest" is the API one.
+    for clone, day in zip(extras, ("07", "08")):
+        clone["created_at"] = f"2026-12-{day}T00:00:00+00:00"
+        db_session.set(agent_service.AGENTS, clone["id"], clone)
+
+    result = agent_service.dedupe_cloned_agents(db_session)
+    assert result["removed"] == 2
+
+    live, _ = await agent_service.list_workspace_agents(db_session, ws_id)
+    kept = [r for r in live if r["name"] == agent["name"]]
+    assert len(kept) == 1
+    assert kept[0]["id"] == first.json()["id"]
+
+    # Idempotent: a second run removes nothing.
+    assert agent_service.dedupe_cloned_agents(db_session)["removed"] == 0
