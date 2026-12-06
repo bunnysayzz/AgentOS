@@ -230,7 +230,13 @@ function MemoryContent({ wsId }: { wsId: string }) {
             className="input-field w-full"
             aria-label="Jump to a session by ID"
           />
-          <p className="text-[11px] text-surface-500 mt-2">Session IDs are created by agent chats and the demo seed. Pick a session above, or paste an ID here to open it.</p>
+          <p className="text-[11px] text-surface-500 mt-2">
+            {sessionList.length > 0
+              ? 'Session IDs are created by agent chats and the demo seed. Pick a session above, or paste an ID here to open it.'
+              : sessionsLoading
+                ? 'Session IDs are created by agent chats and the demo seed.'
+                : 'Session IDs are created by agent chats and the demo seed. No sessions here yet, run an agent chat to create one, or paste an ID above to open it.'}
+          </p>
         </div>
         {sessionId && !isGuest && (
           <div className="flex gap-2 mb-4">
