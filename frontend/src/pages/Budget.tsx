@@ -116,6 +116,19 @@ function BudgetContent({ wsId }: { wsId: string }) {
 
   const monthlyLimit = budget?.budget?.monthly_limit_usd
   const dailyLimit = budget?.budget?.daily_limit_usd
+  // The status card and the empty state below must agree: a workspace
+  // with no limits set has no budget, so the card reads "Not set"
+  // instead of "Active". While the budget is still loading the card
+  // shows nothing rather than a confident "Active" that flips once
+  // the data lands.
+  const hasBudget = !!(monthlyLimit || dailyLimit)
+  const budgetStatus = budget?.blocked
+    ? 'BLOCKED'
+    : isLoading
+      ? '—'
+      : hasBudget
+        ? 'Active'
+        : 'Not set'
   const monthlyPct = monthlyLimit && monthly ? (monthly.total_cost_usd / monthlyLimit) * 100 : 0
   const dailyPct = dailyLimit && daily ? (daily.total_cost_usd / dailyLimit) * 100 : 0
 
@@ -179,8 +192,8 @@ function BudgetContent({ wsId }: { wsId: string }) {
           <p className="text-xs text-surface-500">Calls This Month</p>
         </div>
         <div className="card">
-          <ShieldIcon size={18} className={budget?.blocked ? 'text-red-400 mb-2' : 'text-emerald-400 mb-2'} />
-          <p className="text-2xl font-bold">{budget?.blocked ? 'BLOCKED' : 'Active'}</p>
+          <ShieldIcon size={18} className={budget?.blocked ? 'text-red-400 mb-2' : hasBudget ? 'text-emerald-400 mb-2' : 'text-surface-500 mb-2'} />
+          <p className="text-2xl font-bold">{budgetStatus}</p>
           <p className="text-xs text-surface-500">Budget Status</p>
         </div>
       </div>
