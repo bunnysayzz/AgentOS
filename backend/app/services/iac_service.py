@@ -1,6 +1,7 @@
 """Infrastructure as Code service - YAML export/import for agents, workflows, prompts."""
 
 from app.core.db import FirestoreDB, now_iso, stamp
+from app.services.tool_service import is_valid_tool_row
 
 AGENTS = "agents"
 WORKFLOWS = "workflows"
@@ -11,11 +12,23 @@ IAC_VERSION = "1.0"
 
 
 def export_workspace_as_iac(db: FirestoreDB, workspace_id: str) -> dict:
-    """Export all workspace resources as IaC manifest."""
+    """Export all workspace resources as IaC manifest.
+
+    Tools use the same rule as the Tools page (tool_service
+    list/count_workspace_tools): workspace tools plus public tools, active
+    rows only, invalid rows skipped. The export used to query by
+    workspace_id only, so a workspace whose tools are all public builtins
+    exported Tools 0 while the Tools page listed 7.
+    """
     agents = [a for a in db.query(AGENTS, "workspace_id", workspace_id) if not a.get("deleted_at")]
     workflows = [w for w in db.query(WORKFLOWS, "workspace_id", workspace_id) if not w.get("deleted_at")]
     prompts = [p for p in db.query(PROMPTS, "workspace_id", workspace_id) if not p.get("deleted_at")]
-    tools = [t for t in db.query(TOOLS, "workspace_id", workspace_id) if not t.get("deleted_at")]
+    tools = [
+        t for t in db.query(TOOLS)
+        if t.get("is_active") and not t.get("deleted_at")
+        and (str(t.get("workspace_id") or "") == str(workspace_id) or t.get("is_public"))
+        and is_valid_tool_row(t)
+    ]
     
     return {
         "agentos_version": IAC_VERSION,
@@ -76,13 +89,19 @@ def _export_prompt(prompt: dict) -> dict:
 
 
 def _export_tool(tool: dict) -> dict:
-    """Export a tool as IaC-friendly dict."""
+    """Export a tool as IaC-friendly dict.
+
+    ``is_public`` marks tools that exist globally (the seeded builtins):
+    import skips them instead of duplicating one copy per workspace, and
+    agent tool_refs resolve to the existing public row.
+    """
     return {
         "name": tool.get("name"),
         "slug": tool.get("slug"),
         "description": tool.get("description"),
         "tool_type": tool.get("tool_type"),
         "config": tool.get("config"),
+        "is_public": bool(tool.get("is_public")),
     }
 
 
@@ -105,11 +124,13 @@ def import_iac_to_workspace(
         return {
             "success": True,
             "dry_run": True,
+            # Public tools already exist on the instance, so importing
+            # them creates nothing: only workspace tools would be made.
             "would_import": {
                 "agents": len(resources.get("agents", [])),
                 "workflows": len(resources.get("workflows", [])),
                 "prompts": len(resources.get("prompts", [])),
-                "tools": len(resources.get("tools", [])),
+                "tools": len([t for t in resources.get("tools", []) if not t.get("is_public")]),
             },
         }
     
@@ -119,6 +140,23 @@ def import_iac_to_workspace(
     # resources are indistinguishable from locally created ones.
     tool_id_map = {}
     for tool_data in resources.get("tools", []):
+        # A public tool already exists on the instance: re-creating it
+        # would leave a duplicate in every workspace the manifest is
+        # imported into. Map the slug to the existing public row instead,
+        # so agent tool_refs still resolve to a real tool.
+        if tool_data.get("is_public"):
+            existing = next(
+                (r for r in db.query(TOOLS)
+                 if r.get("is_public") and r.get("slug") == tool_data.get("slug")),
+                None,
+            )
+            if existing:
+                tool_id_map[tool_data.get("slug", "")] = existing["id"]
+            else:
+                errors.append(
+                    f"Tool '{tool_data.get('name')}': public tool not found on this instance, skipped"
+                )
+            continue
         try:
             tool = stamp({
                 "workspace_id": workspace_id,

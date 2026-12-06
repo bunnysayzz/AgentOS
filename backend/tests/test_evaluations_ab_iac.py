@@ -373,6 +373,86 @@ class TestIaC:
         assert data["resources"]["agents"][0]["name"] == "Exported Agent"
         assert data["resources"]["prompts"][0]["slug"] == "exported-prompt"
 
+    async def test_export_counts_public_tools(self, client, auth_headers, test_workspace):
+        # The Tools page lists workspace tools plus public tools; the
+        # export used to count workspace tools only, so a workspace
+        # whose tools are all public builtins exported Tools 0.
+        ws = test_workspace["id"]
+        await client.post(
+            f"/api/v1/workspaces/{ws}/tools/",
+            json={"name": "Own Tool", "slug": "own-tool"},
+            headers=auth_headers,
+        )
+        await client.post(
+            f"/api/v1/workspaces/{ws}/tools/",
+            json={"name": "Shared Tool", "slug": "shared-tool", "is_public": True},
+            headers=auth_headers,
+        )
+
+        data = (
+            await client.get(f"/api/v1/workspaces/{ws}/iac/export/json", headers=auth_headers)
+        ).json()
+        assert data["summary"]["tools"] == 2
+        exported = {t["slug"]: t for t in data["resources"]["tools"]}
+        assert exported["own-tool"]["is_public"] is False
+        assert exported["shared-tool"]["is_public"] is True
+
+    async def test_import_skips_public_tools(self, client, auth_headers, test_workspace):
+        # Importing a manifest that carries a public tool must not
+        # duplicate the public row in this workspace; agent tool_refs
+        # still resolve to the existing public tool.
+        ws = test_workspace["id"]
+        shared = (
+            await client.post(
+                f"/api/v1/workspaces/{ws}/tools/",
+                json={"name": "Shared Tool", "slug": "shared-tool", "is_public": True},
+                headers=auth_headers,
+            )
+        ).json()
+        manifest = {
+            "agentos_version": "1.0",
+            "resources": {
+                "agents": [
+                    {"name": "Agent With Public Tool", "model_name": "gpt-4o", "tool_refs": ["shared-tool"]}
+                ],
+                "workflows": [],
+                "prompts": [],
+                "tools": [
+                    {"name": "Shared Tool", "slug": "shared-tool", "is_public": True},
+                    {"name": "Fresh Tool", "slug": "fresh-tool"},
+                ],
+            },
+        }
+        resp = await client.post(
+            f"/api/v1/workspaces/{ws}/iac/import",
+            json={"manifest": manifest, "dry_run": False},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["success"] is True
+        # Only the workspace tool was created; the public one was mapped.
+        assert data["imported"]["tools"] == 1
+        tools = (
+            await client.get(f"/api/v1/workspaces/{ws}/tools", headers=auth_headers)
+        ).json()
+        assert len([t for t in tools if t["slug"] == "shared-tool"]) == 1
+        agent = (
+            await client.get(f"/api/v1/workspaces/{ws}/agents/", headers=auth_headers)
+        ).json()
+        assert agent[0]["tool_ids"] == [shared["id"]]
+
+        # Dry run agrees: a public-only manifest would import nothing.
+        dry = await client.post(
+            f"/api/v1/workspaces/{ws}/iac/import",
+            json={"manifest": {"agentos_version": "1.0", "resources": {
+                "agents": [], "workflows": [], "prompts": [],
+                "tools": [{"name": "Shared Tool", "slug": "shared-tool", "is_public": True}],
+            }}, "dry_run": True},
+            headers=auth_headers,
+        )
+        assert dry.json()["would_import"]["tools"] == 0
+
     async def test_dry_run_import_creates_nothing(self, client, auth_headers, test_workspace):
         ws = test_workspace["id"]
         manifest = {
