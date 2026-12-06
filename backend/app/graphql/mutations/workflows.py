@@ -158,6 +158,7 @@ async def resolve_execute_workflow(
             workflow,
             input_data=input_data,
             triggered_by=str(ctx.user.get("id") or ""),
+            trigger_source="manual",
         )
     except (WorkflowError, InvalidDAGError) as exc:
         raise map_service_error(exc)
