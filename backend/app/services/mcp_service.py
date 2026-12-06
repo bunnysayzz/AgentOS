@@ -1934,11 +1934,35 @@ def _cost_rows(db: FirestoreDB, workspace_id: str | None, days: int) -> list[dic
     return rows
 
 
+def _cost_rows_for(db: FirestoreDB, workspace_ids: list[str] | None, days: int) -> list[dict]:
+    """LLM calls for a list of workspaces.
+
+    ``None`` means every workspace (superusers only; the endpoints
+    resolve the list before calling). An empty list means no workspace
+    the caller may see, so no rows. A workspace id is fetched per id
+    because the store has no multi-value equality query.
+    """
+    if workspace_ids is None:
+        return _cost_rows(db, None, days)
+    rows: list[dict] = []
+    for ws_id in workspace_ids:
+        rows.extend(_cost_rows(db, ws_id, days))
+    return rows
+
+
 async def get_cost_summary(
-    db: FirestoreDB, workspace_id: str | None = None, days: int = 30
+    db: FirestoreDB, workspace_id: str | None = None, days: int = 30,
+    workspace_ids: list[str] | None = None,
 ) -> dict:
-    """Get cost summary for a workspace or globally."""
-    rows = _cost_rows(db, workspace_id, days)
+    """Get cost summary for a workspace or globally.
+
+    ``workspace_ids`` scopes the summary to the caller's workspaces;
+    ``None`` is the global total and only superusers may ask for it.
+    ``workspace_id`` is kept for single-workspace callers.
+    """
+    if workspace_ids is None and workspace_id is not None:
+        workspace_ids = [str(workspace_id)]
+    rows = _cost_rows_for(db, workspace_ids, days)
 
     total_calls = len(rows)
     total_prompt = sum(r.get("prompt_tokens") or 0 for r in rows)
@@ -1958,10 +1982,13 @@ async def get_cost_summary(
 
 
 async def get_cost_by_provider(
-    db: FirestoreDB, workspace_id: str | None = None, days: int = 30
+    db: FirestoreDB, workspace_id: str | None = None, days: int = 30,
+    workspace_ids: list[str] | None = None,
 ) -> list[dict]:
     """Get cost breakdown by LLM provider."""
-    rows = _cost_rows(db, workspace_id, days)
+    if workspace_ids is None and workspace_id is not None:
+        workspace_ids = [str(workspace_id)]
+    rows = _cost_rows_for(db, workspace_ids, days)
     agg: dict[str, dict] = {}
     for r in rows:
         prov = r.get("provider") or "unknown"
@@ -1978,10 +2005,13 @@ async def get_cost_by_provider(
 
 
 async def get_cost_by_model(
-    db: FirestoreDB, workspace_id: str | None = None, days: int = 30
+    db: FirestoreDB, workspace_id: str | None = None, days: int = 30,
+    workspace_ids: list[str] | None = None,
 ) -> list[dict]:
     """Get cost breakdown by model."""
-    rows = _cost_rows(db, workspace_id, days)
+    if workspace_ids is None and workspace_id is not None:
+        workspace_ids = [str(workspace_id)]
+    rows = _cost_rows_for(db, workspace_ids, days)
     agg: dict[tuple, dict] = {}
     for r in rows:
         key = (r.get("model_name") or "unknown", r.get("provider") or "unknown")
@@ -2000,21 +2030,33 @@ async def get_cost_by_model(
 async def get_recent_calls(
     db: FirestoreDB, workspace_id: str | None = None, limit: int = 50,
     execution_id: str | None = None,
+    workspace_ids: list[str] | None = None,
 ) -> list[dict]:
     """Get the newest N LLM calls (order+limit pushed to Firestore).
 
     ``execution_id`` narrows to one run: the trace endpoint reads its
     calls this way, so a caller no longer has to page the whole list
     and filter client side.
+
+    ``workspace_ids`` scopes the rows to the caller's workspaces;
+    ``None`` is the global list and only superusers may ask for it.
+    Rows recorded without a workspace (unscoped gateway calls) are
+    never in a scoped list.
     """
+    if workspace_ids is None and workspace_id is not None:
+        workspace_ids = [str(workspace_id)]
     if execution_id is not None:
         rows = db.query(LLM_CALLS, "execution_id", str(execution_id))
         rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
-        if workspace_id is not None:
-            rows = [r for r in rows if str(r.get("workspace_id") or "") == str(workspace_id)]
+        if workspace_ids is not None:
+            rows = [r for r in rows if str(r.get("workspace_id") or "") in workspace_ids]
         return rows[:limit]
-    if workspace_id is None:
+    if workspace_ids is None:
         rows = db.query_top(LLM_CALLS, None, None, limit)
     else:
-        rows = db.query_top(LLM_CALLS, "workspace_id", str(workspace_id), limit)
+        rows = []
+        for ws_id in workspace_ids:
+            rows.extend(db.query_top(LLM_CALLS, "workspace_id", ws_id, limit))
+        rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+        rows = rows[:limit]
     return rows
