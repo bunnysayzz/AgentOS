@@ -91,6 +91,7 @@ async def lifespan(app: FastAPI):
         _spawn_bounded_warmup("execution reaper", _reap_sync),
         _spawn_bounded_warmup("agentrouter provider seed", _seed_agentrouter_sync),
         _spawn_bounded_warmup("deployment bootstrap", _deployment_bootstrap_sync),
+        _spawn_bounded_warmup("clone dedupe", _dedupe_cloned_agents_sync),
     ]
     if not settings.is_local_mode:
         # Firebase cert warmup fetches Google signing certs - meaningless
@@ -428,6 +429,22 @@ def _reap_sync() -> None:
     import asyncio as _asyncio
 
     _asyncio.run(_reap_orphaned_executions())
+
+
+def _dedupe_cloned_agents_sync() -> None:
+    """One-time repair for duplicate gallery clones (see agent_service).
+
+    Runs on every startup but is idempotent: after the first run there
+    are no duplicate groups left and it removes nothing.
+    """
+    from app.services import agent_service
+
+    result = agent_service.dedupe_cloned_agents(make_db())
+    if result["removed"]:
+        print(
+            f"🧹 Clone dedupe: removed {result['removed']} duplicate "
+            f"clone(s) in {result['groups']} group(s)"
+        )
 
 
 async def _reap_orphaned_executions(db: FirestoreDB | SQLiteDB | None = None) -> None:
