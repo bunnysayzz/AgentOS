@@ -145,12 +145,22 @@ test.describe('responsive layout @mobile', () => {
       await expect(page.locator('main h1').first()).toBeVisible({ timeout: 30_000 })
       for (const route of PAGES) {
         if (route !== '/dashboard') {
-          if (width < 768) {
+          if (route === '/workflows') {
+            // No sidebar entry anymore (removed by design): the route
+            // still works by direct URL, so navigate that way. The
+            // layout assertions below are about the rendered page, not
+            // how it was reached.
+            await page.goto(route, { waitUntil: 'domcontentloaded' })
+          } else if (width < 768) {
             // Below md the sidebar is a drawer that closes on navigate.
             await page.getByRole('button', { name: 'Open sidebar' }).click()
             await page.waitForTimeout(300)
-          }
-          if (route === '/settings') {
+            if (route === '/settings') {
+              await page.locator('aside button', { hasText: 'Settings' }).click()
+            } else {
+              await page.locator(`aside a[href="${route}"]`).first().click()
+            }
+          } else if (route === '/settings') {
             await page.locator('aside button', { hasText: 'Settings' }).click()
           } else {
             await page.locator(`aside a[href="${route}"]`).first().click()
