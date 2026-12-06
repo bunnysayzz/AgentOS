@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Background,
@@ -13,6 +14,11 @@ import {
 import '@xyflow/react/dist/style.css'
 import { PlayIcon } from '@/components/Icons'
 import api, { getWorkflowNodeTypes } from '@/services/api'
+import {
+  fetchCanvasExecution,
+  runCanvasSingleNode,
+  type CanvasExecution,
+} from '@/services/graphql'
 import { useCanvasStore } from '@/stores/canvas'
 import { apiErrorMessage, type WorkflowExecution } from '@/types/api'
 import { toast } from '@/components/Toast'
@@ -134,6 +140,27 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const wrapperRef = useRef<HTMLDivElement>(null)
   const [testDrawerOpen, setTestDrawerOpen] = useState(false)
   const saveRef = useRef<() => void>(() => {})
+
+  // ── C7 run mode: a watched test run, polled every 2s until terminal.
+  const [activeExecutionId, setActiveExecutionId] = useState<string | null>(null)
+  const [runMode, setRunMode] = useState(false)
+  const [debug, setDebug] = useState<{ executionId: string; input: Record<string, unknown> } | null>(null)
+  const [rerunningNodeId, setRerunningNodeId] = useState<string | null>(null)
+
+  const { data: activeExecution } = useQuery({
+    queryKey: ['canvas-execution', wsId, workflow.id, activeExecutionId],
+    queryFn: () =>
+      fetchCanvasExecution({
+        workspaceId: wsId,
+        workflowId: workflow.id,
+        executionId: activeExecutionId as string,
+      }),
+    enabled: !!activeExecutionId && !!wsId && !!workflow.id,
+    refetchInterval: (query) => {
+      const status = (query.state.data as CanvasExecution | undefined)?.status
+      return status && ['completed', 'failed', 'cancelled'].includes(status) ? false : 2000
+    },
+  })
 
   const nodes = useCanvasStore((s) => s.nodes)
   const edges = useCanvasStore((s) => s.edges)
@@ -296,6 +323,161 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const lastRun = execList[0]
   const firstError = validationErrors[0]
 
+  // ── C7 run overlay: the polled execution's per-node rows, keyed by
+  // DAG node id, merged onto the store nodes for display only. The
+  // store nodes are never mutated by a run.
+  const runNodeById = useMemo(() => {
+    const map = new Map<string, NonNullable<CanvasExecution['nodes']>[number]>()
+    for (const n of activeExecution?.nodes ?? []) map.set(n.node_id, n)
+    return map
+  }, [activeExecution])
+
+  const displayNodes = useMemo(() => {
+    if (!runMode || runNodeById.size === 0) return nodes
+    return nodes.map((n) => {
+      const rn = runNodeById.get(n.id)
+      if (!rn) return n
+      const tokens =
+        rn.prompt_tokens != null || rn.completion_tokens != null
+          ? (rn.prompt_tokens ?? 0) + (rn.completion_tokens ?? 0)
+          : null
+      return {
+        ...n,
+        data: {
+          ...n.data,
+          run: {
+            status: rn.status,
+            tokens,
+            cost: rn.cost_usd,
+            error: rn.error_message,
+            durationMs: rn.duration_ms,
+          },
+        },
+      }
+    })
+  }, [nodes, runNodeById, runMode])
+
+  const runTerminal =
+    !!activeExecution && ['completed', 'failed', 'cancelled'].includes(activeExecution.status)
+  const runFailed = activeExecution?.status === 'failed'
+  const runAwaitingApproval = activeExecution?.status === 'awaiting_approval'
+  const failedNode = runFailed
+    ? (activeExecution?.nodes ?? []).find((n) => n.status === 'failed')
+    : undefined
+  const pinnedUsed = useMemo(() => {
+    const pinData = (workflow.dag_definition as { pinData?: Record<string, unknown> } | undefined)?.pinData
+    if (!pinData || !activeExecution) return []
+    const completed = new Set(
+      (activeExecution.nodes ?? []).filter((n) => n.status === 'completed').map((n) => n.node_id),
+    )
+    return Object.keys(pinData).filter((id) => completed.has(id))
+  }, [workflow.dag_definition, activeExecution])
+
+  // When the watched run reaches a terminal status, refresh the
+  // executions list so the Executions tab agrees with the canvas.
+  const terminalRef = useRef(false)
+  useEffect(() => {
+    if (runTerminal && !terminalRef.current) {
+      terminalRef.current = true
+      qc.invalidateQueries({ queryKey: ['wf-executions', workflow.id] })
+    }
+    if (!runTerminal) terminalRef.current = false
+  }, [runTerminal, qc, workflow.id])
+
+  const startWatching = useCallback((executionId: string) => {
+    setActiveExecutionId(executionId)
+    setRunMode(true)
+    setTestDrawerOpen(false)
+    // A new run consumes the debug pin: the failed input stays in the
+    // drawer editor, but the banner no longer claims it is pinned.
+    setDebug(null)
+  }, [])
+
+  const stopWatching = useCallback(() => {
+    setRunMode(false)
+    setActiveExecutionId(null)
+  }, [])
+
+  const rerunNode = useMutation({
+    mutationFn: (nodeId: string) =>
+      runCanvasSingleNode({
+        workspaceId: wsId,
+        workflowId: workflow.id,
+        executionId: (activeExecution?.id || lastRun?.id) as string,
+        nodeId,
+      }),
+    onMutate: (nodeId: string) => setRerunningNodeId(nodeId),
+    onSettled: () => setRerunningNodeId(null),
+    onSuccess: (execution) => {
+      toast.success('Node re-run started', 'Upstream outputs are replayed, only this node onward runs.')
+      startWatching(execution.id)
+    },
+    onError: (err: unknown) => toast.error('Re-run failed', apiErrorMessage(err)),
+  })
+
+  const approveRun = useMutation({
+    mutationFn: (decision: 'approve' | 'reject') =>
+      api
+        .post(`/workspaces/${wsId}/workflows/${workflow.id}/executions/${activeExecutionId}/approve`, {
+          decision,
+        })
+        .then((r) => r.data),
+    onSuccess: () => {
+      toast.success('Decision recorded', 'The run continues from the approval gate.')
+      qc.invalidateQueries({ queryKey: ['canvas-execution', wsId, workflow.id, activeExecutionId] })
+    },
+    onError: (err: unknown) => toast.error('Approval failed', apiErrorMessage(err)),
+  })
+
+  const patchPinData = useMutation({
+    mutationFn: (pinData: Record<string, unknown>) => {
+      const dag = toDag()
+      return api
+        .patch(`/workspaces/${wsId}/workflows/${workflow.id}`, {
+          dag_definition: { ...dag, pinData },
+        })
+        .then((r) => r.data)
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['workflows', wsId] })
+    },
+    onError: (err: unknown) => toast.error('Could not save pin', apiErrorMessage(err)),
+  })
+
+  const pinNode = useCallback(
+    (nodeId: string, output: unknown) => {
+      const dag = toDag()
+      const pinData = { ...((dag.pinData as Record<string, unknown> | undefined) || {}), [nodeId]: output }
+      patchPinData.mutate(pinData)
+    },
+    [toDag, patchPinData],
+  )
+
+  const unpinNode = useCallback(
+    (nodeId: string) => {
+      const dag = toDag()
+      const pinData = { ...((dag.pinData as Record<string, unknown> | undefined) || {}) }
+      delete pinData[nodeId]
+      patchPinData.mutate(pinData)
+    },
+    [toDag, patchPinData],
+  )
+
+  const debugRun = useCallback(() => {
+    if (!activeExecution) return
+    const input =
+      activeExecution.input_data && typeof activeExecution.input_data === 'object' && !Array.isArray(activeExecution.input_data)
+        ? (activeExecution.input_data as Record<string, unknown>)
+        : {}
+    setDebug({ executionId: activeExecution.id, input })
+    setTestDrawerOpen(true)
+  }, [activeExecution])
+
+  // The finished execution the inspector can re-run from: the watched
+  // one, once terminal. It carries the per-node outputs the pin action
+  // needs; older runs live on the Executions tab.
+  const inspectorExecution = runTerminal && activeExecution ? activeExecution : null
+
   return (
     <div className="space-y-3" data-testid="workflow-canvas">
       {/* Top bar: trigger badge, dirty state, save, run/test, tidy up. */}
@@ -363,8 +545,89 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         </div>
       </div>
 
+      {/* C7 run banner: live status, totals, trace, approval, debug. */}
+      {runMode && activeExecution && (
+        <div
+          className="flex items-center gap-3 flex-wrap rounded-xl border border-surface-700/60 bg-surface-900 px-3 py-2 text-xs"
+          data-testid="canvas-run-banner"
+        >
+          <span
+            className={cn(
+              'font-medium',
+              activeExecution.status === 'completed' && 'text-emerald-400',
+              activeExecution.status === 'failed' && 'text-red-400',
+              activeExecution.status === 'running' && 'text-amber-400',
+              activeExecution.status === 'awaiting_approval' && 'text-violet-400',
+              !['completed', 'failed', 'running', 'awaiting_approval'].includes(activeExecution.status) &&
+                'text-surface-300',
+            )}
+          >
+            {activeExecution.status === 'running' ? '● Running…' : `Run ${activeExecution.status}`}
+            {activeExecution.is_test ? ' (test)' : ''}
+          </span>
+          {activeExecution.total_tokens != null && (
+            <span className="text-surface-300">{activeExecution.total_tokens} tokens</span>
+          )}
+          {activeExecution.total_cost_usd != null && (
+            <span className="text-surface-300">${Number(activeExecution.total_cost_usd).toFixed(4)}</span>
+          )}
+          {failedNode && (
+            <span className="text-red-400 truncate max-w-md" title={failedNode.error_message || undefined}>
+              {failedNode.node_name || failedNode.node_id} failed: {failedNode.error_message || 'error'}
+            </span>
+          )}
+          {pinnedUsed.length > 0 && (
+            <span className="text-violet-300" title="Pinned outputs were reused instead of running those nodes">
+              Pinned output reused for: {pinnedUsed.join(', ')}
+            </span>
+          )}
+          {runAwaitingApproval && (
+            <>
+              <button
+                type="button"
+                onClick={() => approveRun.mutate('approve')}
+                disabled={approveRun.isPending}
+                className="btn-primary text-xs py-1 px-3 disabled:opacity-40"
+                data-testid="canvas-run-approve"
+              >
+                Approve
+              </button>
+              <button
+                type="button"
+                onClick={() => approveRun.mutate('reject')}
+                disabled={approveRun.isPending}
+                className="btn-secondary text-xs py-1 px-3 disabled:opacity-40"
+                data-testid="canvas-run-reject"
+              >
+                Reject
+              </button>
+            </>
+          )}
+          {runFailed && (
+            <button
+              type="button"
+              onClick={debugRun}
+              className="btn-secondary text-xs py-1 px-3"
+              data-testid="canvas-debug-run"
+            >
+              Debug this run
+            </button>
+          )}
+          <Link
+            to={`/workspaces/${wsId}/workflows/${workflow.id}?tab=executions&execution=${activeExecution.id}`}
+            className="text-primary-400 hover:underline"
+            data-testid="canvas-run-trace"
+          >
+            View trace
+          </Link>
+          <button type="button" onClick={stopWatching} className="btn-secondary text-xs py-1 px-3 ml-auto">
+            Stop watching
+          </button>
+        </div>
+      )}
+
       <div className="flex rounded-xl border border-surface-800 overflow-hidden bg-surface-950 h-[calc(100vh-280px)] min-h-[520px]">
-        <Palette nodeTypes={registry || []} onPick={pickFromPalette} />
+        {!runMode && <Palette nodeTypes={registry || []} onPick={pickFromPalette} />}
         <div
           ref={wrapperRef}
           className="flex-1 relative min-w-0"
@@ -375,7 +638,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           }}
         >
           <ReactFlow
-            nodes={nodes}
+            nodes={displayNodes}
             edges={edges}
             onNodesChange={applyNodeChanges}
             onEdgesChange={applyEdgeChanges}
@@ -401,7 +664,24 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             </p>
           )}
           {testDrawerOpen && (
-            <TestDrawer wsId={wsId} workflowId={workflow.id} onClose={() => setTestDrawerOpen(false)} />
+            <TestDrawer
+              wsId={wsId}
+              workflow={workflow}
+              lastInput={
+                lastRun?.input_data && typeof lastRun.input_data === 'object' && !Array.isArray(lastRun.input_data)
+                  ? (lastRun.input_data as Record<string, unknown>)
+                  : null
+              }
+              debug={debug}
+              onClose={() => {
+                // Closing the drawer keeps the debug pin: the user closes
+                // it to fix the node, then reopens it to re-run against
+                // the same pinned input. Only "Unpin input" clears it.
+                setTestDrawerOpen(false)
+              }}
+              onRunStarted={startWatching}
+              onClearDebug={() => setDebug(null)}
+            />
           )}
         </div>
         <NodeInspector
@@ -417,6 +697,16 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             schedule_timezone: workflow.schedule_timezone,
             version: workflow.version,
           }}
+          runExecution={inspectorExecution}
+          onRerunNode={(nodeId) => rerunNode.mutate(nodeId)}
+          rerunningNodeId={rerunningNodeId}
+          pinnedOutputs={
+            ((workflow.dag_definition as { pinData?: Record<string, unknown> } | undefined)?.pinData as
+              | Record<string, unknown>
+              | undefined) || {}
+          }
+          onPinNode={pinNode}
+          onUnpinNode={unpinNode}
         />
       </div>
       <p className="text-[11px] text-surface-500">

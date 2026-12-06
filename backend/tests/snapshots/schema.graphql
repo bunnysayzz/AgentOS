@@ -1336,7 +1336,7 @@ type Mutation {
   createWorkflow(workspaceId: ID!, input: WorkflowCreateInput!): Workflow!
   updateWorkflow(workspaceId: ID!, id: ID!, input: WorkflowUpdateInput!): Workflow!
   deleteWorkflow(workspaceId: ID!, id: ID!): DeleteWorkflowPayload!
-  executeWorkflow(workspaceId: ID!, id: ID!, inputData: JSON = null, isTest: Boolean! = false): WorkflowExecution!
+  executeWorkflow(workspaceId: ID!, id: ID!, inputData: JSON = null, isTest: Boolean! = false, deliverForReal: Boolean! = false, deliverEmailTo: String = null): WorkflowExecution!
   runSingleNode(workspaceId: ID!, workflowId: ID!, executionId: ID!, nodeId: String!, inputOverride: JSON = null): WorkflowExecution!
   startWorkflowExecution(workspaceId: ID!, id: ID!, autoRun: Boolean! = true): WorkflowExecution!
   pauseWorkflowExecution(workspaceId: ID!, id: ID!): WorkflowExecution!

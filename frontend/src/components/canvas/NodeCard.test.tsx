@@ -28,6 +28,7 @@ function node(
   name: string,
   config: Record<string, unknown> = {},
   errors: string[] = [],
+  run?: { status: string; tokens?: number | null; cost?: number | null; error?: string | null; durationMs?: number | null },
 ): CanvasNode {
   return {
     id,
@@ -40,6 +41,7 @@ function node(
       name,
       config,
       errors,
+      run,
     },
   }
 }
@@ -177,5 +179,41 @@ describe('NodeCard', () => {
     expect(screen.getByTitle('wait 60s')).toBeInTheDocument()
     expect(screen.getByTitle('channel: slack')).toBeInTheDocument()
     expect(screen.getByTitle('$0.5 cap, 1000 tokens')).toBeInTheDocument()
+  })
+
+  it('C7: shows tokens and cost on a completed node', () => {
+    renderFlow([
+      node('a1', 'agent', 'Research', { agent_id: 'a1' }, [], {
+        status: 'completed',
+        tokens: 120,
+        cost: 0.0016,
+      }),
+    ])
+    const runLine = screen.getByTestId('node-run-a1')
+    expect(runLine).toHaveTextContent('completed')
+    expect(runLine).toHaveTextContent('120 tok')
+    expect(runLine).toHaveTextContent('$0.0016')
+    expect(screen.getByTestId('canvas-node-a1')).toHaveAttribute('data-run-status', 'completed')
+  })
+
+  it('C7: shows the error on a failed node', () => {
+    renderFlow([
+      node('a1', 'agent', 'Research', { agent_id: 'a1' }, [], {
+        status: 'failed',
+        error: "Agent 'Research' not found in workspace",
+      }),
+    ])
+    expect(screen.getByTestId('node-run-a1')).toHaveTextContent(
+      "Failed: Agent 'Research' not found in workspace",
+    )
+    expect(screen.getByTestId('canvas-node-a1')).toHaveAttribute('data-run-status', 'failed')
+  })
+
+  it('C7: pulses the ring on a running node', () => {
+    renderFlow([
+      node('a1', 'agent', 'Research', { agent_id: 'a1' }, [], { status: 'running' }),
+    ])
+    expect(screen.getByTestId('node-run-a1')).toHaveTextContent('running')
+    expect(screen.getByTestId('canvas-node-a1').className).toContain('animate-pulse')
   })
 })

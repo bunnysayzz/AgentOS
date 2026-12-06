@@ -2706,10 +2706,18 @@ class Mutation:
         id: strawberry.ID,
         input_data: JSON | None = None,
         is_test: bool = False,
+        deliver_for_real: bool = False,
+        deliver_email_to: str | None = None,
     ) -> WorkflowExecution:
         """Run a workflow once. REST twin: POST .../workflows/{id}/execute."""
         return await resolve_execute_workflow(
-            info, str(workspace_id), str(id), input_data, is_test=is_test
+            info,
+            str(workspace_id),
+            str(id),
+            input_data,
+            is_test=is_test,
+            deliver_for_real=deliver_for_real,
+            deliver_email_to=deliver_email_to,
         )
 
     @strawberry.field

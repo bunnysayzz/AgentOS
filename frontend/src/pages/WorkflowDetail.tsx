@@ -27,6 +27,7 @@ export interface WF {
   trigger_type?: string
   trigger_config?: {
     fields?: { name: string; type?: string; required?: boolean; options?: string[] }[]
+    sample_input?: Record<string, unknown>
   } | null
   schedule_cron?: string
   schedule_timezone?: string

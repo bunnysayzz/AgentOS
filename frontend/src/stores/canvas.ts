@@ -70,6 +70,10 @@ export interface CanvasStore {
   nodeTypes: NodeTypeEntry[]
   canUndo: boolean
   canRedo: boolean
+  /** DAG-level keys the flow editor does not own (pinData, state_keys):
+      kept from loadDag and merged back by toDag, so a canvas save never
+      wipes them (C7 pinned outputs, plan 7.5). */
+  extraDag: Record<string, unknown>
 
   loadDag: (dag: DagDefinition, nodeTypes: NodeTypeEntry[], triggerType?: string) => void
   setNodeTypes: (nodeTypes: NodeTypeEntry[]) => void
@@ -174,17 +178,24 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
     nodeTypes: [],
     canUndo: false,
     canRedo: false,
+    extraDag: {},
 
     loadDag: (dag, nodeTypes, triggerType) => {
       past = []
       future = []
       const { nodes, edges } = dagToFlow(dag, nodeTypes, triggerType)
+      // Everything in the DAG that is not nodes/edges (pinData,
+      // state_keys, ...) rides along untouched through saves.
+      const extra: Record<string, unknown> = { ...(dag as Record<string, unknown>) }
+      delete extra.nodes
+      delete extra.edges
       const result = validateDagClient(flowToDag(nodes, edges), nodeTypes)
       const stamped = withErrors(nodes, result.nodeErrors)
       savedKey = snapshotKey(stamped, edges)
       set({
         nodes: stamped,
         edges,
+        extraDag: extra,
         nodeTypes,
         selectedNodeId: null,
         pendingConnectionFrom: null,
@@ -465,7 +476,7 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
       set({ dirty: false })
     },
 
-    toDag: () => flowToDag(get().nodes, get().edges),
+    toDag: () => ({ ...get().extraDag, ...flowToDag(get().nodes, get().edges) }),
 
     reset: () => {
       past = []
@@ -481,6 +492,7 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
         dirty: false,
         pendingConnectionFrom: null,
         nodeTypes: [],
+        extraDag: {},
         canUndo: false,
         canRedo: false,
       })

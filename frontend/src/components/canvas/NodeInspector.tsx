@@ -780,10 +780,23 @@ export default function NodeInspector({
   wsId,
   nodeTypes,
   workflow,
+  runExecution,
+  onRerunNode,
+  rerunningNodeId,
+  pinnedOutputs,
+  onPinNode,
+  onUnpinNode,
 }: {
   wsId: string
   nodeTypes: NodeTypeEntry[]
   workflow: WorkflowSummary
+  /** Finished watched run (C7): enables re-run and pin actions. */
+  runExecution?: import('@/services/graphql').CanvasExecution | null
+  onRerunNode?: (nodeId: string) => void
+  rerunningNodeId?: string | null
+  pinnedOutputs?: Record<string, unknown>
+  onPinNode?: (nodeId: string, output: unknown) => void
+  onUnpinNode?: (nodeId: string) => void
 }) {
   const selectedNodeId = useCanvasStore((s) => s.selectedNodeId)
   const selectedSubSlot = useCanvasStore((s) => s.selectedSubSlot)
@@ -892,6 +905,76 @@ export default function NodeInspector({
             options={options[REF_PICKERS[key]] || []}
           />
         ))}
+
+      {/* C7: last run for this node, from the finished watched run. */}
+      {runExecution &&
+        (() => {
+          const runNode = (runExecution.nodes ?? []).find((n) => n.node_id === node.id)
+          const isPinned = pinnedOutputs ? node.id in pinnedOutputs : false
+          return (
+            <div className="rounded-lg border border-surface-700/50 bg-surface-800/50 px-3 py-2 space-y-2" data-testid="inspector-run">
+              <p className="text-xs font-medium text-surface-300">
+                Last run {runExecution.is_test ? '(test)' : ''}
+              </p>
+              {runNode ? (
+                <>
+                  <p className="text-xs text-surface-400">
+                    Status:{' '}
+                    <span
+                      className={
+                        runNode.status === 'failed'
+                          ? 'text-red-400'
+                          : runNode.status === 'completed'
+                            ? 'text-emerald-400'
+                            : 'text-surface-300'
+                      }
+                    >
+                      {runNode.status}
+                    </span>
+                    {(runNode.prompt_tokens != null || runNode.completion_tokens != null) &&
+                      ` · ${(runNode.prompt_tokens ?? 0) + (runNode.completion_tokens ?? 0)} tokens`}
+                    {runNode.cost_usd != null && ` · $${Number(runNode.cost_usd).toFixed(4)}`}
+                  </p>
+                  {runNode.status === 'failed' && runNode.error_message && (
+                    <p className="text-xs text-red-400">{runNode.error_message}</p>
+                  )}
+                  {isPinned && (
+                    <p className="text-xs text-violet-300" data-testid="inspector-pinned-banner">
+                      Output pinned — future test runs reuse it instead of running this node.
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    {onRerunNode && (
+                      <button
+                        type="button"
+                        onClick={() => onRerunNode(node.id)}
+                        disabled={rerunningNodeId === node.id}
+                        className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
+                        data-testid="inspector-rerun-node"
+                      >
+                        {rerunningNodeId === node.id ? 'Re-running…' : 'Re-run this node'}
+                      </button>
+                    )}
+                    {runNode.status === 'completed' && runNode.output_data != null && onPinNode && onUnpinNode && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isPinned ? onUnpinNode(node.id) : onPinNode(node.id, runNode.output_data)
+                        }
+                        className="btn-secondary text-xs py-1.5 px-3"
+                        data-testid="inspector-pin-node"
+                      >
+                        {isPinned ? 'Unpin output' : 'Pin output'}
+                      </button>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <p className="text-xs text-surface-500">This node did not run in that execution.</p>
+              )}
+            </div>
+          )
+        })()}
     </div>
   )
 }

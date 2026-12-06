@@ -218,7 +218,7 @@ export type CanvasExecutionQueryVariables = Exact<{
 }>;
 
 
-export type CanvasExecutionQuery = { workflowExecution: { id: string, status: Types.WorkflowExecutionStatus, isTest: boolean, rerunOf: string | null, fromNode: string | null, totalTokens: number | null, totalCostUsd: number | null, startedAt: string | null, completedAt: string | null, nodes: Array<{ id: string, nodeId: string, nodeType: string, nodeName: string | null, status: string, inputData: unknown, outputData: unknown, errorMessage: string | null, startedAt: string | null, completedAt: string | null, durationMs: number | null, modelProvider: string | null, modelName: string | null, promptTokens: number | null, completionTokens: number | null, costUsd: number | null }> } };
+export type CanvasExecutionQuery = { workflowExecution: { id: string, status: Types.WorkflowExecutionStatus, isTest: boolean, rerunOf: string | null, fromNode: string | null, inputData: unknown, totalTokens: number | null, totalCostUsd: number | null, startedAt: string | null, completedAt: string | null, nodes: Array<{ id: string, nodeId: string, nodeType: string, nodeName: string | null, status: string, inputData: unknown, outputData: unknown, errorMessage: string | null, startedAt: string | null, completedAt: string | null, durationMs: number | null, modelProvider: string | null, modelName: string | null, promptTokens: number | null, completionTokens: number | null, costUsd: number | null }> } };
 
 export type CanvasTraceQueryVariables = Exact<{
   executionId: string | number;
@@ -232,10 +232,20 @@ export type ExecuteCanvasWorkflowMutationVariables = Exact<{
   id: string | number;
   inputData?: unknown;
   isTest?: boolean | null | undefined;
+  deliverForReal?: boolean | null | undefined;
+  deliverEmailTo?: string | null | undefined;
 }>;
 
 
 export type ExecuteCanvasWorkflowMutation = { executeWorkflow: { id: string, status: Types.WorkflowExecutionStatus, isTest: boolean, totalTokens: number | null, totalCostUsd: number | null } };
+
+export type StartCanvasWorkflowMutationVariables = Exact<{
+  workspaceId: string | number;
+  id: string | number;
+}>;
+
+
+export type StartCanvasWorkflowMutation = { startWorkflowExecution: { id: string, status: Types.WorkflowExecutionStatus } };
 
 export type RunCanvasSingleNodeMutationVariables = Exact<{
   workspaceId: string | number;

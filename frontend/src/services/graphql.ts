@@ -47,6 +47,8 @@ import type {
   PublicToolsQuery,
   RunCanvasSingleNodeMutation,
   RunCanvasSingleNodeMutationVariables,
+  StartCanvasWorkflowMutation,
+  StartCanvasWorkflowMutationVariables,
   StorageSettingsQuery,
   TeamsQuery,
   TeamsQueryVariables,
@@ -88,9 +90,24 @@ import { getApiBaseUrl } from '@/utils/runtimeEnv'
 // REST prefix off the API base URL, so a split-origin deploy
 // (VITE_API_URL=http://host:8000/api/v1) and the same-origin default
 // (/api/v1) both resolve to <root>/graphql.
+//
+// graphql-request 7 builds `new URL(url)` for every request, and a
+// relative URL throws "Failed to construct 'URL': Invalid URL" before
+// any request leaves the browser. The same-origin default is relative,
+// so resolve it against the page origin; an absolute VITE_API_URL
+// passes through untouched.
 export function getGraphQLUrl(): string {
   const base = getApiBaseUrl().replace(/\/$/, '')
-  return `${base.replace(/\/api\/v1$/, '')}/graphql`
+  const path = `${base.replace(/\/api\/v1$/, '')}/graphql`
+  if (
+    path.startsWith('/') &&
+    typeof window !== 'undefined' &&
+    window.location?.origin &&
+    window.location.origin !== 'null'
+  ) {
+    return `${window.location.origin}${path}`
+  }
+  return path
 }
 
 function authHeaders(): Record<string, string> {
@@ -1833,7 +1850,9 @@ export async function fetchCanvasRuns(
     const n = e.node
     return {
       id: n.id,
-      status: n.status,
+      // GraphQL statuses are SCREAMING_CASE enums; the canvas speaks
+      // the REST lowercase form everywhere else.
+      status: n.status.toLowerCase(),
       is_test: n.isTest,
       total_tokens: n.totalTokens ?? undefined,
       total_cost_usd: n.totalCostUsd ?? undefined,
@@ -1865,6 +1884,7 @@ export interface CanvasExecutionNode {
 export interface CanvasExecution extends CanvasRun {
   rerun_of?: string | null
   from_node?: string | null
+  input_data?: unknown
   nodes: CanvasExecutionNode[]
 }
 
@@ -1884,6 +1904,7 @@ export const CANVAS_EXECUTION_QUERY = gql`
       isTest
       rerunOf
       fromNode
+      inputData
       totalTokens
       totalCostUsd
       startedAt
@@ -1921,10 +1942,13 @@ export async function fetchCanvasExecution(
   const n = data.workflowExecution
   return {
     id: n.id,
-    status: n.status,
+    // GraphQL statuses are SCREAMING_CASE enums; the canvas speaks
+    // the REST lowercase form everywhere else.
+    status: n.status.toLowerCase(),
     is_test: n.isTest,
     rerun_of: n.rerunOf ?? undefined,
     from_node: n.fromNode ?? undefined,
+    input_data: n.inputData,
     total_tokens: n.totalTokens ?? undefined,
     total_cost_usd: n.totalCostUsd ?? undefined,
     started_at: n.startedAt ?? undefined,
@@ -1934,7 +1958,7 @@ export async function fetchCanvasExecution(
       node_id: node.nodeId,
       node_type: node.nodeType,
       node_name: node.nodeName ?? undefined,
-      status: node.status,
+      status: node.status.toLowerCase(),
       input_data: node.inputData,
       output_data: node.outputData,
       error_message: node.errorMessage ?? undefined,
@@ -1987,12 +2011,16 @@ export const EXECUTE_CANVAS_WORKFLOW_MUTATION = gql`
     $id: ID!
     $inputData: JSON
     $isTest: Boolean = false
+    $deliverForReal: Boolean = false
+    $deliverEmailTo: String = null
   ) {
     executeWorkflow(
       workspaceId: $workspaceId
       id: $id
       inputData: $inputData
       isTest: $isTest
+      deliverForReal: $deliverForReal
+      deliverEmailTo: $deliverEmailTo
     ) {
       id
       status
@@ -2012,6 +2040,32 @@ export async function executeCanvasWorkflow(
     variables,
   )
   return data.executeWorkflow
+}
+
+export const START_CANVAS_WORKFLOW_MUTATION = gql`
+  mutation StartCanvasWorkflow($workspaceId: ID!, $id: ID!) {
+    startWorkflowExecution(workspaceId: $workspaceId, id: $id) {
+      id
+      status
+    }
+  }
+`
+
+/**
+ * Start a pending execution, which schedules the engine run in the
+ * background (autoRun defaults true). executeWorkflow only creates
+ * the PENDING row, so a canvas Run is execute + start; without this
+ * the run sits pending forever. REST twin:
+ * POST .../workflows/{id}/executions/{eid}/start.
+ */
+export async function startCanvasWorkflow(
+  variables: StartCanvasWorkflowMutationVariables,
+): Promise<StartCanvasWorkflowMutation['startWorkflowExecution']> {
+  const data = await requestGraphQL<StartCanvasWorkflowMutation>(
+    START_CANVAS_WORKFLOW_MUTATION,
+    variables,
+  )
+  return data.startWorkflowExecution
 }
 
 export const RUN_CANVAS_SINGLE_NODE_MUTATION = gql`

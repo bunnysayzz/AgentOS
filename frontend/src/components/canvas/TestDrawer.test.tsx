@@ -1,0 +1,132 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import TestDrawer from './TestDrawer'
+import type { WF } from '@/pages/WorkflowDetail'
+
+vi.mock('@/services/api', () => ({
+  default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+}))
+
+vi.mock('@/services/graphql', () => ({
+  executeCanvasWorkflow: vi.fn(),
+  startCanvasWorkflow: vi.fn(),
+}))
+
+import api from '@/services/api'
+
+const workflow = {
+  id: 'wf-1',
+  name: 'Test WF',
+  status: 'draft',
+  trigger_type: 'manual',
+  trigger_config: null,
+} as unknown as WF
+
+function preflight(overrides: Record<string, unknown> = {}) {
+  return {
+    write_nodes: [],
+    estimate_usd: 0.0016,
+    budget: {
+      monthly_limit_usd: 25,
+      monthly_spent_usd: 1.5,
+      monthly_remaining_usd: 23.5,
+      daily_limit_usd: 5,
+      daily_spent_usd: 0.2,
+      daily_remaining_usd: 4.8,
+      hard_limit: true,
+      blocked: false,
+    },
+    blocked: false,
+    block_reason: null,
+    ...overrides,
+  }
+}
+
+function renderDrawer(props: Record<string, unknown> = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <TestDrawer
+        wsId="ws-1"
+        workflow={workflow}
+        lastInput={null}
+        debug={null}
+        onClose={() => {}}
+        onRunStarted={() => {}}
+        onClearDebug={() => {}}
+        {...props}
+      />
+    </QueryClientProvider>,
+  )
+}
+
+describe('TestDrawer', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
+      if (url.includes('test-preflight')) return Promise.resolve({ data: preflight() })
+      return Promise.resolve({ data: { fields: [] } })
+    })
+  })
+
+  it('shows the pre-flight estimate and remaining budget', async () => {
+    renderDrawer()
+    await waitFor(() => expect(screen.getByTestId('test-drawer-preflight')).toBeInTheDocument())
+    expect(screen.getByTestId('test-drawer-preflight')).toHaveTextContent('Estimated cost: $0.0016')
+    expect(screen.getByTestId('test-drawer-preflight')).toHaveTextContent('Daily remaining: $4.8000')
+    expect(screen.getByTestId('test-drawer-preflight')).toHaveTextContent('Monthly remaining: $23.5000')
+  })
+
+  it('lists write nodes and keeps Run disabled until they are confirmed', async () => {
+    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
+      if (url.includes('test-preflight')) {
+        return Promise.resolve({
+          data: preflight({
+            write_nodes: [{ node_id: 'd1', node_type: 'deliver', name: 'Notify', channel: 'slack' }],
+          }),
+        })
+      }
+      return Promise.resolve({ data: { fields: [] } })
+    })
+    renderDrawer()
+    await waitFor(() => expect(screen.getByTestId('test-drawer-write-nodes')).toBeInTheDocument())
+    expect(screen.getByTestId('test-drawer-write-nodes')).toHaveTextContent('Notify')
+    const run = screen.getByTestId('test-drawer-run')
+    expect(run).toBeDisabled()
+    await userEvent.click(screen.getByTestId('test-drawer-confirm-writes'))
+    expect(run).toBeEnabled()
+  })
+
+  it('disables Run with the block reason when the preflight is blocked', async () => {
+    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
+      if (url.includes('test-preflight')) {
+        return Promise.resolve({
+          data: preflight({
+            blocked: true,
+            block_reason: 'This test run would exceed the daily budget ($5.00).',
+          }),
+        })
+      }
+      return Promise.resolve({ data: { fields: [] } })
+    })
+    renderDrawer()
+    await waitFor(() => expect(screen.getByTestId('test-drawer-preflight')).toBeInTheDocument())
+    expect(screen.getByTestId('test-drawer-preflight')).toHaveTextContent(
+      'This test run would exceed the daily budget ($5.00).',
+    )
+    expect(screen.getByTestId('test-drawer-run')).toBeDisabled()
+  })
+
+  it('shows the debug banner and pins the failed input when debugging', async () => {
+    renderDrawer({
+      debug: { executionId: 'exec-abcdef123456', input: { topic: 'c7 debug' } },
+    })
+    await waitFor(() => expect(screen.getByTestId('test-drawer-debug-banner')).toBeInTheDocument())
+    expect(screen.getByTestId('test-drawer-debug-banner')).toHaveTextContent('Debugging failed run')
+    expect(screen.getByTestId('test-drawer-input')).toHaveValue(
+      JSON.stringify({ topic: 'c7 debug' }, null, 2),
+    )
+  })
+})

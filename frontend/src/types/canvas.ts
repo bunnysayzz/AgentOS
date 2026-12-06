@@ -43,6 +43,10 @@ export interface DagDefinition {
   nodes?: DagNode[]
   edges?: DagEdge[]
   notes?: DagNote[]
+  /** Pinned node outputs (plan 7.5): node id -> output a test run reuses. */
+  pinData?: Record<string, unknown>
+  /** Declared flow-state keys (plan 6.2, C8). */
+  state_keys?: string[]
 }
 
 /** One registry entry from GET /workflows/node-types. */
@@ -102,6 +106,14 @@ export interface CanvasNodeData extends Record<string, unknown> {
   isTrigger?: boolean
   triggerType?: string
   disabled?: boolean
+  /** Live run state for this node while a test run is watched (C7). */
+  run?: {
+    status: string
+    tokens?: number | null
+    cost?: number | null
+    error?: string | null
+    durationMs?: number | null
+  }
 }
 
 export type CanvasNode = Node<CanvasNodeData, 'canvas' | 'trigger'>

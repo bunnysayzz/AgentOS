@@ -119,6 +119,8 @@ class WorkflowExecuteRequest(BaseModel):
 
     input_data: dict | None = None
     is_test: bool = False
+    deliver_for_real: bool = False
+    deliver_email_to: str | None = None
 
 
 @router.post("/{workflow_id}/execute", response_model=WorkflowExecutionResponse)
@@ -135,12 +137,31 @@ async def execute_workflow(
             workflow,
             input_data=body.input_data if body else None,
             triggered_by=str(current_user.id),
-            trigger_source="manual",
+            trigger_source="test" if (body and body.is_test) else "manual",
             is_test=body.is_test if body else False,
+            deliver_for_real=body.deliver_for_real if body else False,
+            deliver_email_to=body.deliver_email_to if body else None,
         )
         return WorkflowExecutionResponse.model_validate(execution)
     except workflow_service.WorkflowError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
+
+
+@router.get("/{workflow_id}/test-preflight")
+async def test_preflight(
+    workflow: Workflow = Depends(get_workflow_or_404),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: FirestoreDB = Depends(get_db),
+):
+    """Pre-flight numbers for a canvas test run (C7, plan section 7.1).
+
+    The write-node list, the cost estimate for the agent nodes, and
+    the workspace budget with remaining amounts. The drawer shows
+    these before the run; the execute endpoint enforces them.
+    """
+    return await workflow_service.compute_test_preflight(
+        db, str(workspace["id"]), workflow
+    )
 
 
 @router.get("/{workflow_id}/executions", response_model=list[WorkflowExecutionResponse])

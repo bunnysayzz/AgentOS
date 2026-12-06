@@ -143,6 +143,8 @@ async def resolve_execute_workflow(
     id: str,
     input_data: strawberry.scalars.JSON | None = None,
     is_test: bool = False,
+    deliver_for_real: bool = False,
+    deliver_email_to: str | None = None,
 ) -> WorkflowExecution:
     """Run a workflow once. REST twin: POST .../workflows/{id}/execute.
 
@@ -150,6 +152,8 @@ async def resolve_execute_workflow(
     starts when the execution is started, not here. ``is_test``
     (canvas C6) marks a test run: it may start from a DRAFT
     workflow and its deliver nodes stub their deliveries.
+    ``deliver_for_real`` / ``deliver_email_to`` (canvas C7) are the
+    per-run delivery override from the test drawer.
     """
     ctx = info.context
     require_signed_in(ctx)
@@ -161,8 +165,10 @@ async def resolve_execute_workflow(
             workflow,
             input_data=input_data,
             triggered_by=str(ctx.user.get("id") or ""),
-            trigger_source="manual",
+            trigger_source="test" if is_test else "manual",
             is_test=is_test,
+            deliver_for_real=deliver_for_real,
+            deliver_email_to=deliver_email_to,
         )
     except (WorkflowError, InvalidDAGError) as exc:
         raise map_service_error(exc)
