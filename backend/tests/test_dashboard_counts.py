@@ -236,3 +236,37 @@ async def test_demo_reset_never_leaves_partial_counts(db_session):
         if not r.get("deleted_at")
     ]
     assert len(demos) == 1
+
+
+async def test_stats_concurrent_calls_agree(db_session, test_user, test_workspace):
+    """Parallel stats reads return identical payloads.
+
+    The stats endpoints overlap their Firestore reads in worker threads;
+    concurrent calls must never mix up rows or raise from shared state.
+    """
+    import asyncio
+
+    from app.services import telemetry_service
+
+    ws_id = test_workspace["id"]
+    await _make_agent(db_session, ws_id)
+
+    results = await asyncio.gather(
+        *[
+            dashboard_service.get_dashboard_stats(db_session, user=test_user, days=7)
+            for _ in range(8)
+        ]
+    )
+    first = results[0]
+    assert first["workspace"]["agent_count"] == 1
+    for other in results[1:]:
+        assert other == first
+
+    tele = await asyncio.gather(
+        *[
+            telemetry_service.get_workspace_stats(db_session, ws_id, days=7)
+            for _ in range(8)
+        ]
+    )
+    for other in tele[1:]:
+        assert other == tele[0]

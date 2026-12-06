@@ -10,7 +10,6 @@ import {
 import api from '@/services/api'
 import {
   fetchDashboardStats,
-  fetchWorkspaceStats,
   isGraphQLUnauthenticatedError,
 } from '@/services/graphql'
 import type { DashboardStatsQuery } from '@/graphql/generated'
@@ -368,24 +367,12 @@ export default function Dashboard() {
 
   const stats = globalStatsQuery.data
 
-  // These queries must live above the `if (!stats)` early return below:
-  // hooks cannot run conditionally.
-  const earlyWsId = selectedWorkspaceId || stats?.firstWs || ''
-  // Per-workspace resource counts, the second GraphQL query: the same
-  // counts the workspace block above carries, from the endpoint the
-  // WorkspaceDetail page reads. The merge below prefers these numbers
-  // for the resource cards; usage, telemetry and recent runs still
-  // come from the dashboardStats workspace block, which is the only
-  // place they exist. A stale selection 404s here while dashboardStats
-  // heals to the default workspace, so a missing answer falls back
-  // to the dashboardStats numbers instead of breaking the page.
-  const { data: workspaceStats } = useQuery({
-    queryKey: ['workspace-stats', earlyWsId],
-    queryFn: () => fetchWorkspaceStats({ workspaceId: earlyWsId }),
-    enabled: !!earlyWsId,
-    retry: 1,
-    staleTime: 30_000,
-  })
+  // The resource counts in the workspace block below already come from
+  // the same backend function the standalone workspaceStats query
+  // reads, so a second query for them was pure duplicate work: an
+  // extra GraphQL round trip and a second set of Firestore reads on
+  // every dashboard load, for numbers identical to the ones already
+  // in hand. The page reads stats.ws directly now.
 
   // If nothing is selected yet (fresh login, direct deep link) but the user
   // has workspaces, adopt the default own workspace so dashboard + sidebar
@@ -418,20 +405,6 @@ export default function Dashboard() {
   }
 
   const wsStats = stats.ws
-    ? {
-        ...stats.ws,
-        ...(workspaceStats
-          ? {
-              agentCount: workspaceStats.agentCount,
-              workflowCount: workspaceStats.workflowCount,
-              promptCount: workspaceStats.promptCount,
-              toolCount: workspaceStats.toolCount,
-              secretCount: workspaceStats.secretCount,
-              artifactCount: workspaceStats.artifactCount,
-            }
-          : {}),
-      }
-    : null
   const wsId = selectedWorkspaceId || stats.firstWs || ''
   const isLoading = globalStatsQuery.isLoading
   // The card and the greeting count every workspace the switcher
