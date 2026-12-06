@@ -304,3 +304,212 @@ class TestWorkspacesParity:
         assert [e["node"]["id"] for e in nested["edges"]] == [
             a["id"] for a in rest
         ]
+
+
+DASHBOARD_STATS_QUERY = """
+query DashboardStats($workspaceId: ID, $days: Int) {
+  dashboardStats(workspaceId: $workspaceId, days: $days) {
+    workspaceCount modelCount callCount totalTokens totalCostUsd keyCount
+    configuredProviders firstWs isGuest isDemo demoAvailable
+    demoWorkspace { id name }
+    workspaces { id name role createdAt }
+    workspace {
+      agentCount workflowCount promptCount toolCount teamCount secretCount
+      artifactCount telemetryEvents telemetryErrors callCount totalTokens
+      totalCostUsd runCount
+      recentRuns { runId agentId agentName status model totalTokens costUsd createdAt }
+    }
+  }
+}
+"""
+
+WORKSPACE_STATS_QUERY = """
+query WorkspaceStats($workspaceId: ID!) {
+  workspaceStats(workspaceId: $workspaceId) {
+    agentCount workflowCount promptCount toolCount artifactCount secretCount memberCount
+  }
+}
+"""
+
+
+async def _rest_dashboard_stats(client, headers, ws_id, days=7):
+    params = {"days": days}
+    if ws_id:
+        params["workspace_id"] = ws_id
+    resp = await client.get(
+        "/api/v1/dashboard/stats", params=params, headers=headers
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+async def _gql_dashboard_stats(client, headers, ws_id, days=7):
+    resp = await client.post(
+        "/graphql",
+        json={
+            "query": DASHBOARD_STATS_QUERY,
+            "variables": {"workspaceId": ws_id, "days": days},
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "errors" not in body, body
+    return body["data"]["dashboardStats"]
+
+
+def _assert_dashboard_matches(rest: dict, gql: dict) -> None:
+    """Same rows, same order, same totals: REST vs GraphQL."""
+    assert gql["workspaceCount"] == rest["workspace_count"]
+    assert gql["modelCount"] == rest["model_count"]
+    assert gql["callCount"] == rest["call_count"]
+    assert gql["totalTokens"] == rest["total_tokens"]
+    assert gql["totalCostUsd"] == rest["total_cost_usd"]
+    assert gql["keyCount"] == rest["key_count"]
+    assert gql["configuredProviders"] == rest["configured_providers"]
+    assert gql["firstWs"] == rest["first_ws"]
+    assert gql["isGuest"] == rest.get("is_guest", False)
+    assert gql["isDemo"] == rest.get("is_demo", False)
+    assert gql["demoAvailable"] == rest.get("demo_available", False)
+    rest_demo = rest.get("demo_workspace")
+    if rest_demo is None:
+        assert gql["demoWorkspace"] is None
+    else:
+        assert gql["demoWorkspace"]["id"] == rest_demo["id"]
+        assert gql["demoWorkspace"]["name"] == rest_demo["name"]
+    assert [w["id"] for w in gql["workspaces"]] == [
+        w["id"] for w in rest["workspaces"]
+    ]
+    for gql_w, rest_w in zip(gql["workspaces"], rest["workspaces"]):
+        assert gql_w["name"] == rest_w["name"]
+        assert gql_w["role"] == rest_w.get("role")
+    rest_ws = rest.get("workspace")
+    if rest_ws is None:
+        assert gql["workspace"] is None
+        return
+    ws = gql["workspace"]
+    assert ws["agentCount"] == rest_ws["agent_count"]
+    assert ws["workflowCount"] == rest_ws["workflow_count"]
+    assert ws["promptCount"] == rest_ws["prompt_count"]
+    assert ws["toolCount"] == rest_ws["tool_count"]
+    assert ws["teamCount"] == rest_ws["team_count"]
+    assert ws["secretCount"] == rest_ws["secret_count"]
+    assert ws["artifactCount"] == rest_ws["artifact_count"]
+    assert ws["telemetryEvents"] == rest_ws["telemetry_events"]
+    assert ws["telemetryErrors"] == rest_ws["telemetry_errors"]
+    assert ws["callCount"] == rest_ws["call_count"]
+    assert ws["totalTokens"] == rest_ws["total_tokens"]
+    assert ws["totalCostUsd"] == rest_ws["total_cost_usd"]
+    assert ws["runCount"] == rest_ws["run_count"]
+    assert [r["runId"] for r in ws["recentRuns"]] == [
+        r["run_id"] for r in rest_ws["recent_runs"]
+    ]
+    for gql_r, rest_r in zip(ws["recentRuns"], rest_ws["recent_runs"]):
+        assert gql_r["agentId"] == rest_r["agent_id"]
+        assert gql_r["agentName"] == rest_r["agent_name"]
+        assert gql_r["status"] == rest_r["status"]
+        assert gql_r["model"] == rest_r["model"]
+        assert gql_r["totalTokens"] == rest_r["total_tokens"]
+        assert gql_r["costUsd"] == rest_r["cost_usd"]
+
+
+class TestDashboardParity:
+    async def test_dashboard_stats_matches_rest_with_agents(
+        self, client, auth_headers, test_workspace
+    ):
+        ws_id = test_workspace["id"]
+        await _create_agent(client, auth_headers, ws_id, name="Dash One")
+        await _create_agent(client, auth_headers, ws_id, name="Dash Two")
+        rest = await _rest_dashboard_stats(client, auth_headers, ws_id)
+        gql = await _gql_dashboard_stats(client, auth_headers, ws_id)
+        _assert_dashboard_matches(rest, gql)
+        assert gql["workspaceCount"] == 1
+        assert gql["workspace"]["agentCount"] == 2
+
+    async def test_dashboard_stats_no_workspace_arg_matches_rest(
+        self, client, auth_headers, test_workspace
+    ):
+        rest = await _rest_dashboard_stats(client, auth_headers, None)
+        gql = await _gql_dashboard_stats(client, auth_headers, None)
+        _assert_dashboard_matches(rest, gql)
+        assert gql["firstWs"] == test_workspace["id"]
+
+    async def test_dashboard_stats_stale_workspace_falls_back_like_rest(
+        self, client, auth_headers, test_workspace
+    ):
+        # A persisted selection pointing at a deleted workspace heals to
+        # the default on both surfaces, never a FORBIDDEN.
+        phantom = "00000000-0000-0000-0000-000000000000"
+        rest = await _rest_dashboard_stats(client, auth_headers, phantom)
+        gql = await _gql_dashboard_stats(client, auth_headers, phantom)
+        _assert_dashboard_matches(rest, gql)
+        assert gql["firstWs"] == test_workspace["id"]
+
+    async def test_dashboard_stats_guest_matches_rest(self, client, test_workspace):
+        # No demo workspace is seeded in the fake Firestore, so both
+        # surfaces answer the zeroed guest payload with demo_available
+        # false. The point is they agree, not that demo numbers exist.
+        rest = await _rest_dashboard_stats(client, {}, None)
+        gql = await _gql_dashboard_stats(client, {}, None)
+        _assert_dashboard_matches(rest, gql)
+        assert gql["isGuest"] is True
+        assert gql["demoAvailable"] is False
+
+    async def test_workspace_stats_matches_rest(
+        self, client, auth_headers, test_workspace
+    ):
+        ws_id = test_workspace["id"]
+        await _create_agent(client, auth_headers, ws_id, name="WS One")
+        resp = await client.get(
+            f"/api/v1/workspaces/{ws_id}/stats", headers=auth_headers
+        )
+        assert resp.status_code == 200, resp.text
+        rest = resp.json()
+        resp = await client.post(
+            "/graphql",
+            json={
+                "query": WORKSPACE_STATS_QUERY,
+                "variables": {"workspaceId": ws_id},
+            },
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert "errors" not in body, body
+        gql = body["data"]["workspaceStats"]
+        assert gql["agentCount"] == rest["agent_count"] == 1
+        assert gql["workflowCount"] == rest["workflow_count"]
+        assert gql["promptCount"] == rest["prompt_count"]
+        assert gql["toolCount"] == rest["tool_count"]
+        assert gql["artifactCount"] == rest["artifact_count"]
+        assert gql["secretCount"] == rest["secret_count"]
+        assert gql["memberCount"] == rest["member_count"] == 1
+
+    async def test_workspace_stats_other_owner_is_forbidden(
+        self, client, auth_headers, second_user, test_workspace
+    ):
+        wb = await client.post(
+            "/api/v1/workspaces/",
+            json={"name": "Other Workspace"},
+            headers=second_user["auth_headers"],
+        )
+        assert wb.status_code == 201, wb.text
+        other_id = wb.json()["id"]
+        body = await _gql(
+            client,
+            f'{{ workspaceStats(workspaceId: "{other_id}") {{ agentCount }} }}',
+            auth_headers,
+        )
+        assert body.get("errors"), body
+        assert body["errors"][0]["extensions"]["code"] == "FORBIDDEN"
+
+    async def test_workspace_stats_missing_workspace_is_not_found(
+        self, client, auth_headers, test_workspace
+    ):
+        body = await _gql(
+            client,
+            '{ workspaceStats(workspaceId: "00000000-0000-0000-0000-000000000000") { agentCount } }',
+            auth_headers,
+        )
+        assert body.get("errors"), body
+        assert body["errors"][0]["extensions"]["code"] == "NOT_FOUND"

@@ -1,9 +1,10 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import api from '@/services/api'
 import { apiErrorMessage } from '@/types/api'
 import { apiErrorStatus } from '@/utils/apiError'
 import { toast } from '@/components/Toast'
-import { CheckIcon, MailIcon, XIcon } from '@/components/Icons'
+import { CheckIcon, MailIcon, UsersIcon, XIcon } from '@/components/Icons'
 
 export interface MyInvite {
   id: string
@@ -20,9 +21,14 @@ interface MyInvitesProps {
   // On the /invites page an empty list gets a plain empty state. On the
   // dashboard the section stays hidden until there is something to show.
   emptyText?: string
+  // Dashboard use: render the section panel (heading + See all) around
+  // the list. The panel only renders when invites exist, so the
+  // Dashboard needs no query of its own to gate the section: this
+  // component already fetches the same ['my-invites'] key.
+  panel?: boolean
 }
 
-export default function MyInvites({ emptyText }: MyInvitesProps) {
+export default function MyInvites({ emptyText, panel }: MyInvitesProps) {
   const qc = useQueryClient()
   const { data, isLoading, error } = useQuery({
     queryKey: ['my-invites'],
@@ -70,7 +76,7 @@ export default function MyInvites({ emptyText }: MyInvitesProps) {
     return <p className="text-sm text-surface-500">{emptyText}</p>
   }
 
-  return (
+  const list = (
     <div className="space-y-2">
       {invites.map((inv) => (
         <div key={inv.id} className="flex items-center justify-between gap-3 py-3 px-4 rounded-xl bg-surface-800/50">
@@ -105,6 +111,18 @@ export default function MyInvites({ emptyText }: MyInvitesProps) {
       <p className="text-xs text-surface-500 flex items-center gap-1.5 pt-1">
         <MailIcon size={13} /> Invites are addressed to your signed-in email. A link sent to a different address cannot be accepted here.
       </p>
+    </div>
+  )
+
+  if (!panel) return list
+  return (
+    <div className="glass-panel p-6">
+      <div className="flex items-center gap-2 mb-4">
+        <UsersIcon size={16} className="text-primary-400" />
+        <h2 className="microlabel">Invites for you</h2>
+        <Link to="/invites" className="ml-auto text-xs text-primary-400 hover:text-primary-300">See all</Link>
+      </div>
+      {list}
     </div>
   )
 }

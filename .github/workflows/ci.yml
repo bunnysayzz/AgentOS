@@ -116,6 +116,11 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
+      - name: GraphQL codegen check
+        # The generated frontend types must match the committed backend
+        # schema snapshot: a stale src/graphql/generated.ts fails here
+        # instead of failing at runtime.
+        run: npm run codegen:check
       - name: Typecheck
         run: npm run typecheck
       - name: Lint
