@@ -29,6 +29,8 @@ class OrchestratorMember:
     role: str
     order: int
     description: str | None
+    agent_name: str | None
+    tool_name: str | None
 
     @strawberry.field
     async def agent(
@@ -50,6 +52,8 @@ class OrchestratorMember:
             role=str(row.get("role") or ""),
             order=int(order),
             description=row.get("description"),
+            agent_name=row.get("agent_name"),
+            tool_name=row.get("tool_name"),
         )
 
 

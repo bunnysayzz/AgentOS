@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import api from '@/services/api'
+import { fetchMyInvites } from '@/services/graphql'
 import { apiErrorMessage } from '@/types/api'
 import { apiErrorStatus } from '@/utils/apiError'
 import { toast } from '@/components/Toast'
@@ -32,7 +33,7 @@ export default function MyInvites({ emptyText, panel }: MyInvitesProps) {
   const qc = useQueryClient()
   const { data, isLoading, error } = useQuery({
     queryKey: ['my-invites'],
-    queryFn: () => api.get<MyInvite[]>('/invites/mine').then((r) => r.data),
+    queryFn: () => fetchMyInvites(),
     retry: false,
   })
 

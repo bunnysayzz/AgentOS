@@ -7,6 +7,7 @@ import {
 import { useIsGuest } from '@/utils/guest'
 import { fetchSetupStatus } from '@/services/demo'
 import api from '@/services/api'
+import { fetchAgents } from '@/services/graphql'
 import { apiErrorMessage, AgentConfig, ModelListResponse, PromptVersion } from '@/types/api'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
@@ -127,7 +128,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
 
   const { data: agents, isLoading } = useQuery({
     queryKey: ['agents', wsId],
-    queryFn: () => api.get(`/workspaces/${wsId}/agents/`).then((r) => r.data),
+    queryFn: () => fetchAgents({ workspaceId: wsId }),
     enabled: !!wsId,
   })
 

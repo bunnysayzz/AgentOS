@@ -11,7 +11,14 @@ vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn(), patch: vi.fn() },
 }))
 
+vi.mock('@/services/graphql', () => ({
+  fetchTools: vi.fn(),
+  fetchPublicTools: vi.fn(),
+  fetchMcpTools: vi.fn(),
+}))
+
 import api from '@/services/api'
+import { fetchMcpTools, fetchTools } from '@/services/graphql'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
@@ -40,9 +47,9 @@ describe('Tools - MCP section', () => {
     useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never })
     queryClient.clear()
     vi.clearAllMocks()
+    ;(fetchTools as any).mockResolvedValue(registeredTools)
+    ;(fetchMcpTools as any).mockResolvedValue(mcpTools)
     ;(api.get as any).mockImplementation((url: string) => {
-      if (url === '/workspaces/ws1/tools') return Promise.resolve({ data: registeredTools })
-      if (url === '/workspaces/ws1/mcp-tools') return Promise.resolve({ data: mcpTools })
       if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
       return Promise.resolve({ data: [] })
     })
