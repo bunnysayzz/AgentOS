@@ -99,6 +99,19 @@ async def get_secret_value(db: FirestoreDB, secret_id: str) -> str | None:
         return None
 
 
+async def secret_exists(db: FirestoreDB, workspace_id: str, slug: str) -> bool:
+    """True when a live (not deleted) secret with this slug exists.
+
+    Bind-time validation (T16/G29) uses existence, not value lookup:
+    a secret whose stored value cannot decrypt still counts as present,
+    so a bind is refused only when the secret is really gone.
+    """
+    for row in db.query(SECRETS, "workspace_id", str(workspace_id)):
+        if row.get("slug") == slug and not row.get("deleted_at"):
+            return True
+    return False
+
+
 async def get_secret_value_by_slug(db: FirestoreDB, workspace_id: str, slug: str) -> str | None:
     """Decrypted value of a workspace secret by slug, or None when missing."""
     for row in db.query(SECRETS, "workspace_id", str(workspace_id)):
