@@ -85,6 +85,17 @@ async def get_workspace_membership(
     return None
 
 
+async def get_user_workspace_ids(db: FirestoreDB, user_id: str) -> list[str]:
+    """Workspace ids the user is a member of.
+
+    The public demo workspace is never a membership, so it is not in
+    this list: its costs stay out of every user's own-workspace totals.
+    Used to scope cost reads to the caller (T1).
+    """
+    rows = db.query(MEMBERS, "user_id", str(user_id))
+    return [str(r["workspace_id"]) for r in rows if r.get("workspace_id")]
+
+
 # ─── CRUD Operations ─────────────────────────────────
 
 

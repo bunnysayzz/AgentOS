@@ -111,7 +111,7 @@ class TestChatCompletions:
 
 
 class TestCostTracking:
-    async def test_cost_dashboard_reflects_calls(self, client, auth_headers, openai_provider, monkeypatch):
+    async def test_cost_dashboard_reflects_calls(self, client, auth_headers, test_workspace, openai_provider, monkeypatch):
         async def _fake(api_key, messages, model, temperature, max_tokens, base_url="https://api.openai.com/v1", **kwargs):
             return {
                 "choices": [{"message": {"role": "assistant", "content": "x"}, "finish_reason": "stop"}],
@@ -119,8 +119,11 @@ class TestCostTracking:
             }
 
         monkeypatch.setattr(mcp_service, "_call_openai_compatible", _fake)
+        # The chat call is scoped to the test workspace, so the cost
+        # dashboard (scoped to the caller's own workspaces since T1)
+        # still sees it.
         await client.post(
-            "/api/v1/mcp/chat/completions",
+            f"/api/v1/mcp/chat/completions?workspace_id={test_workspace['id']}",
             json={"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "Hi"}]},
             headers=auth_headers,
         )

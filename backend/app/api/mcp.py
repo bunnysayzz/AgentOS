@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 
 from app.core.db import FirestoreDB
 from app.core.database import get_db
-from app.api.deps import get_current_active_user, get_optional_user, require_superuser
+from app.api.deps import get_current_active_user, require_superuser
 from app.schemas.mcp import (
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -235,17 +235,45 @@ async def seed_models(
 # ─── Cost Dashboard ─────────────────────────────────
 
 
+async def _resolve_cost_scope(
+    db: FirestoreDB, current_user: dict, workspace_id: UUID | None
+) -> list[str] | None:
+    """Workspace ids the caller may read costs for, or None for global.
+
+    A workspace_id narrows to that one workspace after the same
+    membership check the chat endpoints use. Without one, the caller
+    sees only their own memberships; superusers see the global total.
+    """
+    from app.services import workspace_service
+
+    user_id = str(current_user.get("id") or "")
+    if workspace_id is not None:
+        membership = await workspace_service.get_workspace_membership(db, user_id, workspace_id)
+        if membership is None and not current_user.get("is_superuser"):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to workspace")
+        return [str(workspace_id)]
+    if current_user.get("is_superuser"):
+        return None
+    return await workspace_service.get_user_workspace_ids(db, user_id)
+
+
 @router.get("/mcp/costs", response_model=CostDashboardResponse)
 async def get_cost_dashboard(
     workspace_id: UUID | None = Query(None),
     days: int = Query(30, ge=1, le=365),
     db: FirestoreDB = Depends(get_db),
-    current_user: dict | None = Depends(get_optional_user),
+    current_user: dict = Depends(get_current_active_user),
 ):
-    """Get LLM cost dashboard with breakdowns by provider and model."""
-    summary = await mcp_service.get_cost_summary(db, workspace_id=workspace_id, days=days)
-    by_provider = await mcp_service.get_cost_by_provider(db, workspace_id=workspace_id, days=days)
-    by_model = await mcp_service.get_cost_by_model(db, workspace_id=workspace_id, days=days)
+    """Get LLM cost dashboard with breakdowns by provider and model.
+
+    Sign-in required. A workspace_id shows that workspace only when
+    the caller is a member (or a superuser). Without one, the caller
+    sees only their own workspaces; superusers see the global total.
+    """
+    workspace_ids = await _resolve_cost_scope(db, current_user, workspace_id)
+    summary = await mcp_service.get_cost_summary(db, workspace_ids=workspace_ids, days=days)
+    by_provider = await mcp_service.get_cost_by_provider(db, workspace_ids=workspace_ids, days=days)
+    by_model = await mcp_service.get_cost_by_model(db, workspace_ids=workspace_ids, days=days)
 
     return CostDashboardResponse(
         summary=CostSummary(**summary),
@@ -260,11 +288,18 @@ async def list_recent_calls(
     execution_id: UUID | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
     db: FirestoreDB = Depends(get_db),
-    current_user: dict | None = Depends(get_optional_user),
+    current_user: dict = Depends(get_current_active_user),
 ):
-    """List recent LLM calls for observability."""
+    """List recent LLM calls for observability.
+
+    Sign-in required, scoped like the cost dashboard: one workspace
+    after a membership check, or the caller's own workspaces, or the
+    global list for superusers. An execution_id narrows to one run
+    inside that scope.
+    """
+    workspace_ids = await _resolve_cost_scope(db, current_user, workspace_id)
     calls = await mcp_service.get_recent_calls(
-        db, workspace_id=workspace_id, limit=limit, execution_id=execution_id
+        db, limit=limit, execution_id=execution_id, workspace_ids=workspace_ids
     )
     return [
         {
