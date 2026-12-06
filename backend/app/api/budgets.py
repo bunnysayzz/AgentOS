@@ -34,14 +34,10 @@ async def get_budget(
 ):
     """Get budget settings and current usage for a workspace.
 
-    Signed-in non-members can read the public demo workspace's budget,
-    the same guest-readable rule the other read endpoints use for the
-    demo: the demo workspace has no real members (its only member is
-    the synthetic demo owner), so the strict membership check 403d
-    everyone and the Budget page showed "No budget configured" for a
-    workspace that carries a $25/$5 hard cap. Unauthenticated callers
-    still get 401 here, and PATCH keeps the strict membership plus
-    owner/admin check below.
+    The public demo workspace is guest-only, so a signed-in caller
+    asking for its budget gets 404, as if it did not exist; PATCH
+    keeps the strict membership plus owner/admin check below.
+    Unauthenticated callers still get 401 here.
     """
     workspace = await require_workspace_access(
         db, current_user, workspace_id, allow_demo_read=True, required_scope="read"

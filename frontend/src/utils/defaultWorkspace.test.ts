@@ -30,9 +30,14 @@ describe('pickDefaultWorkspace', () => {
     expect(pickDefaultWorkspace(list)?.id).toBe('personal')
   })
 
-  it('falls back to the first workspace when everything is a demo', () => {
+  it('returns null when everything is a demo, never the demo', () => {
+    // A signed-in user with no own workspace yet has no default here:
+    // the demo is guest-only and is never a fallback. The caller lands
+    // on Personal once the backend creates it on first access.
     const list = [{ id: 'copy', name: 'Demo Workspace' }]
-    expect(pickDefaultWorkspace(list)?.id).toBe('copy')
+    expect(pickDefaultWorkspace(list)).toBeNull()
+    const publicDemo = [{ id: 'demo', name: 'Demo Workspace', is_demo: true }]
+    expect(pickDefaultWorkspace(publicDemo)).toBeNull()
   })
 
   it('returns null for an empty or missing list', () => {

@@ -1,15 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
 import { fetchDemoWorkspace, type DemoWorkspace } from '@/services/demo'
+import { useIsGuest } from '@/utils/guest'
 
-/** The public demo workspace, for guests and signed-in users alike.
+/** The public demo workspace, for guests only.
  *
- * Guests have no workspace list, so this is their only workspace.
- * Signed-in users have their own workspaces, but the demo workspace is
- * still the one public, read-only workspace anyone can open - the
- * Workspaces page, both workspace switchers and CmdK all merge it in
- * from here. One cached query (key ['demo-workspace']) serves every
- * surface. When demo mode is off the endpoint 403s and the query fails
- * quiet (see shouldRetryDemoWorkspace) so no demo entry renders.
+ * Guests have no workspace list, so this is their only workspace. A
+ * signed-in user never sees the demo: not as default, not as
+ * selected, not in any list. The query only fires for guests, so a
+ * signed-in render never even fetches it. One cached query (key
+ * ['demo-workspace']) serves every surface. When demo mode is off the
+ * endpoint 403s and the query fails quiet (see
+ * shouldRetryDemoWorkspace) so no demo entry renders.
  */
 /**
  * Retry a failed demo fetch once - but never when demo mode is off (403).
@@ -28,11 +29,13 @@ export function shouldRetryDemoWorkspace(failureCount: number, error: unknown): 
 }
 
 export function useDemoWorkspace(enabled = true) {
+  const isGuest = useIsGuest()
   return useQuery<DemoWorkspace>({
     queryKey: ['demo-workspace'],
     queryFn: fetchDemoWorkspace,
     staleTime: 5 * 60_000,
     retry: shouldRetryDemoWorkspace,
-    enabled,
+    // Never fetch for a signed-in user: the demo is guest-only.
+    enabled: enabled && isGuest,
   })
 }

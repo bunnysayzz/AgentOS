@@ -24,14 +24,17 @@ export default function WorkspaceSelector() {
   })
 
   // The public demo workspace is not a membership, so GET /workspaces
-  // never lists it - merge it in here so signed-in users can switch to
-  // it from the top bar, read-only as designed. Copy first: the query
-  // data array is shared cache, and pushing into it would make the demo
-  // look like a membership to every reader (Layout's heal check uses
-  // membership to tell a stale selection apart from a real one).
+  // never lists it. Guests have no workspace list, so for them the
+  // demo is merged in here as their only workspace. A signed-in user
+  // never sees it: the merge is guest-only, and the hook only fetches
+  // for guests, so a stale cached demo entry cannot leak into a
+  // signed-in list either. Copy first: the query data array is shared
+  // cache, and pushing into it would make the demo look like a
+  // membership to every reader (Layout's heal check uses membership
+  // to tell a stale selection apart from a real one).
   const { data: demoWorkspace } = useDemoWorkspace()
   const list: { id: string; name: string; is_demo?: boolean }[] = [...(Array.isArray(workspaces) ? workspaces : [])]
-  if (demoWorkspace?.id && !list.some((ws) => ws.id === demoWorkspace.id)) {
+  if (isGuest && demoWorkspace?.id && !list.some((ws) => ws.id === demoWorkspace.id)) {
     list.push({ id: demoWorkspace.id, name: demoWorkspace.name, is_demo: true })
   }
 

@@ -1,13 +1,10 @@
 """Prompts detail page interconnection tests (repro for the Dec 6 browser find).
 
-The signed-in browser re-test found the Prompts detail page broken for the
-demo workspace prompt "Code Review Notes": Version History empty, the prompt
-body nowhere visible, and Render producing nothing. The prompt list itself
-loads (it uses workspace_access(allow_demo_read=True), which lets signed-in users read
-the public demo workspace), but every per-prompt endpoint goes through
-get_prompt_or_404, which only grants demo-workspace access to guests and
-403s signed-in non-members. The frontend swallows those failures, so the
-page looks structurally fine with empty sections.
+The demo workspace is guest-only now: guests read its prompts (versions,
+body, render), a signed-in caller gets 404 on every per-prompt call, as
+if the prompt did not exist. The guest half below proves the detail page
+still works for the only readers it has left; the signed-in half proves
+the demo never leaks to a logged-in user.
 """
 
 import pytest
@@ -20,59 +17,72 @@ async def _demo_workspace(client: AsyncClient) -> dict:
     return resp.json()
 
 
-async def _demo_prompt_id(client: AsyncClient, auth_headers: dict) -> str:
+async def _demo_prompt_id(client: AsyncClient) -> str:
+    # Guest listing: the per-prompt endpoints are guest-readable on the
+    # demo, and the list endpoint is too, so no auth headers here.
     demo = await _demo_workspace(client)
-    listing = await client.get(
-        f"/api/v1/workspaces/{demo['id']}/prompts", headers=auth_headers
-    )
+    listing = await client.get(f"/api/v1/workspaces/{demo['id']}/prompts")
     assert listing.status_code == 200, listing.text
     prompts = [p for p in listing.json() if p["slug"] == "code-review-notes"]
     assert prompts, "demo seed has no Code Review Notes prompt"
     return prompts[0]["id"]
 
 
-class TestSignedInDemoPromptDetail:
-    async def test_signed_in_user_can_list_demo_prompt_versions(
+class TestDemoPromptDetailGuestOnly:
+    async def test_guest_can_list_demo_prompt_versions(
         self, client: AsyncClient, auth_headers: dict
     ):
-        pid = await _demo_prompt_id(client, auth_headers)
-        resp = await client.get(f"/api/v1/prompts/{pid}/versions", headers=auth_headers)
+        pid = await _demo_prompt_id(client)
+        resp = await client.get(f"/api/v1/prompts/{pid}/versions")
         assert resp.status_code == 200, resp.text
         versions = [v["version"] for v in resp.json()]
         assert 1 in versions
 
-    async def test_signed_in_user_can_get_demo_prompt_version_body(
+        signed_in = await client.get(f"/api/v1/prompts/{pid}/versions", headers=auth_headers)
+        assert signed_in.status_code == 404, signed_in.text
+
+    async def test_guest_can_get_demo_prompt_version_body(
         self, client: AsyncClient, auth_headers: dict
     ):
-        pid = await _demo_prompt_id(client, auth_headers)
-        resp = await client.get(f"/api/v1/prompts/{pid}/versions/1", headers=auth_headers)
+        pid = await _demo_prompt_id(client)
+        resp = await client.get(f"/api/v1/prompts/{pid}/versions/1")
         assert resp.status_code == 200, resp.text
         assert "{{diff}}" in resp.json()["content"]
 
-    async def test_signed_in_user_can_render_demo_prompt(
+        signed_in = await client.get(f"/api/v1/prompts/{pid}/versions/1", headers=auth_headers)
+        assert signed_in.status_code == 404, signed_in.text
+
+    async def test_guest_can_render_demo_prompt(
         self, client: AsyncClient, auth_headers: dict
     ):
-        pid = await _demo_prompt_id(client, auth_headers)
+        pid = await _demo_prompt_id(client)
         resp = await client.post(
             f"/api/v1/prompts/{pid}/render",
             json={"diff": "fix the null check"},
-            headers=auth_headers,
         )
         assert resp.status_code == 200, resp.text
         assert "fix the null check" in resp.json()["content"]
         assert "{{diff}}" not in resp.json()["content"]
 
-    async def test_signed_in_user_still_cannot_mutate_demo_prompt(
+        signed_in = await client.post(
+            f"/api/v1/prompts/{pid}/render",
+            json={"diff": "fix the null check"},
+            headers=auth_headers,
+        )
+        assert signed_in.status_code == 404, signed_in.text
+
+    async def test_signed_in_user_cannot_mutate_demo_prompt(
         self, client: AsyncClient, auth_headers: dict
     ):
-        # Reads are open on the demo workspace, writes still need a membership.
-        pid = await _demo_prompt_id(client, auth_headers)
+        # The demo workspace does not exist for a signed-in caller, so
+        # a mutation 404s rather than 403ing as a non-member write.
+        pid = await _demo_prompt_id(client)
         resp = await client.post(
             f"/api/v1/prompts/{pid}/versions",
             json={"content": "should not land"},
             headers=auth_headers,
         )
-        assert resp.status_code == 403, resp.text
+        assert resp.status_code == 404, resp.text
 
 
 class TestPromptDetailInterconnection:

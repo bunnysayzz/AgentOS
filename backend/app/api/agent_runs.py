@@ -197,7 +197,7 @@ async def _run_background(
 async def create_run(
     body: RunCreate,
     agent_id: UUID,
-    workspace: Workspace = Depends(workspace_access(allow_demo_run=True)),
+    workspace: Workspace = Depends(workspace_access()),
     current_user: dict = Depends(get_current_user),
     db: FirestoreDB = Depends(get_db),
 ):
@@ -393,7 +393,7 @@ async def stream_run(
 async def cancel_run(
     run_id: UUID,
     agent_id: UUID,
-    workspace: Workspace = Depends(workspace_access(allow_demo_run=True)),
+    workspace: Workspace = Depends(workspace_access()),
     db: FirestoreDB = Depends(get_db),
 ):
     """Cancel a run. A pending run is cancelled at once; a running run is
@@ -418,7 +418,7 @@ async def continue_run_endpoint(
     run_id: UUID,
     agent_id: UUID,
     body: ContinueRun | None = None,
-    workspace: Workspace = Depends(workspace_access(allow_demo_run=True)),
+    workspace: Workspace = Depends(workspace_access()),
     current_user: dict = Depends(get_current_user),
     db: FirestoreDB = Depends(get_db),
 ):

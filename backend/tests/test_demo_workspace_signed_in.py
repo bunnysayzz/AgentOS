@@ -1,17 +1,10 @@
 """Signed-in access to the demo workspace + tool counts that agree with lists.
 
-Covers the two follow-up defects from the Dec 4 browser verification:
-- A signed-in user could not reach the demo workspace at all: the
-  Workspaces page, the switcher and CmdK only list memberships, and the
-  read endpoints 403d non-members even on the public demo workspace.
-  The demo workspace is now readable by signed-in users (read-only:
-  mutations still need a membership) and the detail response flags it
-  with is_demo.
-- Tool counts disagreed with the Tools page in both contexts: the demo
-  summary said 6 while the page listed 5, and a signed-in dashboard
-  said 3 while the page listed 2. One legacy invalid public tool doc
-  was counted by the raw count but dropped from the list by validation.
-  Counts now skip rows that fail ToolResponse validation, same as lists.
+The demo workspace is guest-only: a signed-in user never sees it, not
+as a readable workspace, not as a runnable one, not in any list. Direct
+reads 404 (as if it did not exist), runs 404 before any model call, and
+mutations still 403. Guests read it as before. The tool-count tests
+below read the demo as a guest, which is the only read path left.
 """
 
 import pytest
@@ -47,22 +40,21 @@ def _insert_invalid_public_tool(db: FirestoreDB) -> None:
     })
 
 
-async def test_signed_in_user_can_read_demo_workspace(client: AsyncClient, auth_headers: dict):
+async def test_signed_in_user_cannot_read_demo_workspace(client: AsyncClient, auth_headers: dict):
+    """A signed-in user hitting the public demo gets 404, as if it did
+    not exist: demo is guest-only, never a readable workspace for a
+    signed-in caller. The detail, agents and stats reads all 404."""
     demo = await _demo_workspace(client)
     demo_id = demo["id"]
 
     detail = await client.get(f"/api/v1/workspaces/{demo_id}", headers=auth_headers)
-    assert detail.status_code == 200, detail.text
-    assert detail.json()["is_demo"] is True
-    assert detail.json()["role"] is None
+    assert detail.status_code == 404, detail.text
 
     agents = await client.get(f"/api/v1/workspaces/{demo_id}/agents", headers=auth_headers)
-    assert agents.status_code == 200, agents.text
-    assert len(agents.json()) == 4
+    assert agents.status_code == 404, agents.text
 
     stats = await client.get(f"/api/v1/workspaces/{demo_id}/stats", headers=auth_headers)
-    assert stats.status_code == 200, stats.text
-    assert stats.json()["agent_count"] == 4
+    assert stats.status_code == 404, stats.text
 
 
 async def test_signed_in_user_still_cannot_read_other_workspaces(
@@ -79,6 +71,8 @@ async def test_signed_in_user_still_cannot_read_other_workspaces(
 
 
 async def test_signed_in_user_cannot_mutate_demo_workspace(client: AsyncClient, auth_headers: dict):
+    # The demo is invisible to signed-in callers on every path, so a
+    # mutation 404s rather than 403ing as a non-member write.
     demo = await _demo_workspace(client)
     demo_id = demo["id"]
 
@@ -87,55 +81,39 @@ async def test_signed_in_user_cannot_mutate_demo_workspace(client: AsyncClient, 
         headers=auth_headers,
         json={"name": "Sneaky agent", "model_provider": "openai", "model_name": "gpt-4o"},
     )
-    assert create.status_code == 403, create.text
+    assert create.status_code == 404, create.text
 
 
-async def test_signed_in_user_can_run_demo_agent(client: AsyncClient, auth_headers: dict, monkeypatch):
-    """Regression for the Dec 5 signed-in UI test: chatting with Brief
-    Writer in the demo workspace answered 403 Access denied. The runs
-    API required a workspace membership, and nobody is a member of the
-    public demo workspace. Signed-in users may run demo agents; only
-    mutations still need a membership."""
-    from datetime import datetime, timezone
-
-    from app.models.mcp import LLMProvider
-    from app.schemas.mcp import ChatCompletionResponse
+async def test_signed_in_user_cannot_run_demo_agent(client: AsyncClient, auth_headers: dict, monkeypatch):
+    """A signed-in user running a demo agent gets 404 before any model
+    call: the demo is guest-only, and the workspace check rejects the
+    run before the agent runtime is reached. The fake completion raises
+    if it is ever called, so a pass proves no model spend happened."""
     from app.services import agent_runtime
 
     async def fake_completion(db, request, **kwargs):
-        return ChatCompletionResponse(
-            id="chatcmpl-test",
-            model="deepseek/deepseek-v4-flash",
-            provider=LLMProvider.AGENTROUTER,
-            choices=[{"index": 0, "message": {"role": "assistant", "content": "A tight brief."}, "finish_reason": "stop"}],
-            usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
-            cost_usd=0.0001,
-            created=datetime.now(timezone.utc),
-        )
+        raise AssertionError("model must not be called for a blocked demo run")
 
     monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion", fake_completion)
 
     demo = await _demo_workspace(client)
     demo_id = demo["id"]
-    agents = await client.get(f"/api/v1/workspaces/{demo_id}/agents", headers=auth_headers)
-    assert agents.status_code == 200, agents.text
-    brief = next(a for a in agents.json() if a["name"] == "Brief Writer")
+    brief = next(a for a in demo["published_agents"] if a["name"] == "Brief Writer")
 
     resp = await client.post(
         f"/api/v1/workspaces/{demo_id}/agents/{brief['id']}/runs",
         json={"input": "hi", "mode": "sync"},
         headers=auth_headers,
     )
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["status"] == "completed"
-    assert "tight brief" in resp.json()["output"]
+    assert resp.status_code == 404, resp.text
 
 
 async def test_signed_in_user_still_cannot_run_in_other_workspace(
     client: AsyncClient, auth_headers: dict, second_user: dict, monkeypatch
 ):
-    """The demo exception is narrow: a signed-in user still gets 403
-    running an agent in someone else's private workspace."""
+    """A signed-in user still gets 403 running an agent in someone
+    else's private workspace. (The demo is 404 for the same reason:
+    nobody is a member of it, and it is guest-only.)"""
     from datetime import datetime, timezone
 
     from app.models.mcp import LLMProvider
@@ -170,54 +148,17 @@ async def test_signed_in_user_still_cannot_run_in_other_workspace(
     assert resp.status_code == 403, resp.text
 
 
-async def test_signed_in_user_can_run_demo_agent(client: AsyncClient, auth_headers: dict, monkeypatch):
-    """Regression for the Dec 5 signed-in UI test: chatting with Brief
-    Writer in the demo workspace answered 403 Access denied. The runs
-    API required a workspace membership, and nobody is a member of the
-    public demo workspace. Signed-in users may run demo agents; only
-    mutations still need a membership."""
-    from datetime import datetime, timezone
-
-    from app.models.mcp import LLMProvider
-    from app.schemas.mcp import ChatCompletionResponse
-    from app.services import agent_runtime
-
-    async def fake_completion(db, request, **kwargs):
-        return ChatCompletionResponse(
-            id="chatcmpl-test",
-            model="deepseek/deepseek-v4-flash",
-            provider=LLMProvider.AGENTROUTER,
-            choices=[{"index": 0, "message": {"role": "assistant", "content": "A tight brief."}, "finish_reason": "stop"}],
-            usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
-            cost_usd=0.0001,
-            created=datetime.now(timezone.utc),
-        )
-
-    monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion", fake_completion)
-
-    demo = await _demo_workspace(client)
-    demo_id = demo["id"]
-    agents = await client.get(f"/api/v1/workspaces/{demo_id}/agents", headers=auth_headers)
-    assert agents.status_code == 200, agents.text
-    brief = next(a for a in agents.json() if a["name"] == "Brief Writer")
-
-    resp = await client.post(
-        f"/api/v1/workspaces/{demo_id}/agents/{brief['id']}/runs",
-        json={"input": "hi", "mode": "sync"},
-        headers=auth_headers,
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["status"] == "completed"
-    assert "tight brief" in resp.json()["output"]
 
 
 async def test_demo_tool_count_skips_invalid_row(
     client: AsyncClient, auth_headers: dict, db_session: FirestoreDB
 ):
+    # Demo tools are read as a guest now: signed-in callers 404 on the
+    # public demo. The count invariant (summary == list) is the same.
     demo = await _demo_workspace(client)
     demo_id = demo["id"]
 
-    before = await client.get(f"/api/v1/workspaces/{demo_id}/tools", headers=auth_headers)
+    before = await client.get(f"/api/v1/workspaces/{demo_id}/tools")
     assert before.status_code == 200, before.text
     valid_count = len(before.json())
     # The seed writes 8 public tools + 3 demo-workspace tools; the exact
@@ -233,7 +174,7 @@ async def test_demo_tool_count_skips_invalid_row(
     assert summary.status_code == 200, summary.text
     assert summary.json()["counts"]["tools"] == valid_count
 
-    after = await client.get(f"/api/v1/workspaces/{demo_id}/tools", headers=auth_headers)
+    after = await client.get(f"/api/v1/workspaces/{demo_id}/tools")
     assert after.status_code == 200, after.text
     assert len(after.json()) == valid_count
 

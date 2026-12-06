@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.api.workspaces import workspace_access
+from app.api.deps import get_current_user_or_guest
 from app.schemas.execution_graph import (
     ExecutionGraphNodeResponse,
     ExecutionGraphResponse,
@@ -47,6 +48,7 @@ async def get_execution_trace(
     execution_id: UUID,
     workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     db: FirestoreDB = Depends(get_db),
+    current_user: dict = Depends(get_current_user_or_guest),
 ):
     """One trace for one run: execution, graph nodes, linked runs and
     steps, ledger calls, and telemetry events, with the totals from
@@ -57,14 +59,20 @@ async def get_execution_trace(
     workspace. Runs from another workspace are never returned: the
     trace is checked against the workspace the execution belongs to.
     """
+    from app.api.deps import is_guest_user
+
     trace = await execution_graph_service.get_execution_trace(db, execution_id)
     if trace is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
     trace_ws = trace.get("workspace_id")
     if trace_ws and str(trace_ws) != str(workspace.id):
-        # The demo workspace is readable by guests; a signed-in user
-        # asking for a trace there passes the same check as the graph
-        # endpoint, which allows the demo workspace through.
+        # The demo workspace is readable by guests only. A guest
+        # asking with a stale demo id (rotated by the hourly reset)
+        # still gets the current demo's trace; a signed-in user
+        # asking for a trace in the demo workspace gets 404, the
+        # same answer as the graph endpoint gives them there.
+        if not is_guest_user(current_user):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
         from app.services import demo_service
 
         demo = await demo_service.get_demo_workspace(db)

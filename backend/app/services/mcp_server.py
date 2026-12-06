@@ -71,9 +71,9 @@ async def _require_membership(
 ) -> bool:
     """True when the caller may touch this workspace.
 
-    Runs the one workspace access check: a member, a superuser, or the
-    demo carve-out when the caller asked for it (``allow_demo_read`` /
-    ``allow_demo_run``). No user id (shared-token calls) never passes.
+    Runs the one workspace access check: a member or a superuser. The
+    demo read carve-out is guest-only, so it never applies to an MCP
+    caller. No user id (shared-token calls) never passes.
     A 404/403 from the check is False here, matching the old behaviour
     of answering "no access" instead of raising.
     """
@@ -167,7 +167,7 @@ async def run_agent(workspace_id: str, agent_name: str, input: str) -> dict:
     """
     db = make_db()
     if not await _require_membership(
-        db, _current_user_id(), workspace_id, allow_demo_run=True, required_scope="write"
+        db, _current_user_id(), workspace_id, required_scope="write"
     ):
         return _no_access(workspace_id)
     agents, _ = await agent_service.list_workspace_agents(db, workspace_id)

@@ -30,7 +30,7 @@ async def _can_read_workspace(db: AnyDB, user: dict, workspace_id: str) -> bool:
     """Read access for one workspace, without raising.
 
     Same rules as the ``read`` path of ``require_workspace``: the
-    public demo workspace is readable by anyone, members and
+    public demo workspace is readable by guests only, members and
     superusers read their own workspaces, everyone else reads
     nothing. A loader returns ``None`` for unreadable rows instead
     of raising, so this is the non-raising form of the check.
@@ -39,7 +39,7 @@ async def _can_read_workspace(db: AnyDB, user: dict, workspace_id: str) -> bool:
     if workspace is None:
         return False
     if workspace.get("is_demo"):
-        return True
+        return bool(user.get("is_guest"))
     if user.get("is_superuser"):
         return True
     membership = await workspace_service.get_workspace_membership(
