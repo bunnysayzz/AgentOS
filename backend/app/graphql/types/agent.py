@@ -1,0 +1,73 @@
+"""Agent GraphQL type (PR 3).
+
+Mirrors ``schemas/agent.py`` ``AgentResponse`` field for field.
+UUIDs are GraphQL ID, datetimes use the DateTime scalar, and the
+status enum comes from the same ``AgentStatus`` Python enum REST
+uses, so a new status value breaks the schema build instead of
+passing through silently.
+"""
+
+from datetime import datetime, timezone
+
+import strawberry
+from strawberry.scalars import JSON
+
+from app.graphql.types.common import parse_datetime
+from app.models.agent import AgentStatus as AgentStatusModel
+
+AgentStatus = strawberry.enum(AgentStatusModel)
+
+
+@strawberry.type
+class Agent:
+    """One agent in a workspace."""
+
+    id: strawberry.ID
+    workspace_id: strawberry.ID
+    name: str
+    description: str | None
+    system_prompt: str | None
+    prompt_id: str | None
+    prompt_version: int | None
+    model_provider: str
+    model_name: str
+    temperature: float
+    max_tokens: int
+    config: JSON | None
+    status: AgentStatus
+    version: int
+    created_at: datetime
+    updated_at: datetime | None
+    published: bool
+    published_at: datetime | None
+    warnings: list[str]
+
+    @staticmethod
+    def from_row(row: dict) -> "Agent":
+        """Build an Agent from a service row dict, as REST does."""
+        try:
+            status = AgentStatusModel(str(row.get("status") or "draft"))
+        except ValueError:
+            status = AgentStatusModel.DRAFT
+        return Agent(
+            id=strawberry.ID(str(row.get("id") or "")),
+            workspace_id=strawberry.ID(str(row.get("workspace_id") or "")),
+            name=str(row.get("name") or ""),
+            description=row.get("description"),
+            system_prompt=row.get("system_prompt"),
+            prompt_id=row.get("prompt_id"),
+            prompt_version=row.get("prompt_version"),
+            model_provider=str(row.get("model_provider") or "openai"),
+            model_name=str(row.get("model_name") or "gpt-4o"),
+            temperature=float(row.get("temperature") or 0.7),
+            max_tokens=int(row.get("max_tokens") or 4096),
+            config=row.get("config"),
+            status=status,
+            version=int(row.get("version") or 1),
+            created_at=parse_datetime(row.get("created_at"))
+            or datetime.now(timezone.utc),
+            updated_at=parse_datetime(row.get("updated_at")),
+            published=bool(row.get("published", False)),
+            published_at=parse_datetime(row.get("published_at")),
+            warnings=list(row.get("warnings") or []),
+        )
