@@ -3,6 +3,8 @@ that ``app.core.db.FirestoreDB`` uses. Keeps tests fast, deterministic and
 credential-free (no emulator / Java required).
 """
 
+import copy
+
 
 class _FakeSnapshot:
     def __init__(self, ref, data):
@@ -15,7 +17,13 @@ class _FakeSnapshot:
         return self._ref.id
 
     def to_dict(self):
-        return dict(self._data) if self._data else {}
+        # Deep copy, like the real client deserializing from the wire: a
+        # fetched doc must never alias the stored one, or a mutation of a
+        # fetched nested dict silently rewrites the stored row. (That
+        # aliasing once masked a real bug: the public demo seed wrote its
+        # budget, then a stale in-memory workspace dict overwrote the row
+        # and wiped it, while the fake still showed the budget.)
+        return copy.deepcopy(self._data) if self._data else {}
 
 
 class _FakeDocumentRef:
@@ -27,12 +35,15 @@ class _FakeDocumentRef:
         return _FakeSnapshot(self, self._coll._store.get(self.id))
 
     def set(self, payload):
-        self._coll._store[self.id] = dict(payload)
+        # Deep copy, like the wire: the stored doc must never alias the
+        # caller's dict, or later mutations of the caller's dict silently
+        # rewrite the stored row.
+        self._coll._store[self.id] = copy.deepcopy(payload)
 
     def create(self, payload):
         if self.id in self._coll._store:
             raise ValueError(f"document {self.id} already exists")
-        self._coll._store[self.id] = dict(payload)
+        self._coll._store[self.id] = copy.deepcopy(payload)
 
     def delete(self):
         self._coll._store.pop(self.id, None)
