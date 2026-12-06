@@ -143,6 +143,92 @@ class DetectedProvider:
 
 
 @strawberry.type
+class ProviderModels:
+    """Live model list fetched from a provider (PR 8)."""
+
+    provider: str
+    models: list[str]
+
+    @staticmethod
+    def from_row(provider: str, models: list[str]) -> "ProviderModels":
+        return ProviderModels(
+            provider=str(provider), models=[str(m) for m in (models or [])]
+        )
+
+
+@strawberry.type
+class ProviderTestResult:
+    """Result of testing a provider connection (PR 8)."""
+
+    provider: str
+    success: bool
+    message: str
+
+    @staticmethod
+    def from_row(provider: str, success: bool, message: str) -> "ProviderTestResult":
+        return ProviderTestResult(
+            provider=str(provider), success=bool(success), message=str(message)
+        )
+
+
+@strawberry.type
+class McpServerTestResult:
+    """Result of verifying or testing an MCP server (PR 8).
+
+    Mirrors ``schemas/mcp.py`` ``CustomMCPServerTestResult``: the
+    discovered tools ride along as JSON, same as REST.
+    """
+
+    server_id: str
+    success: bool
+    message: str
+    tools: JSON | None
+
+    @staticmethod
+    def from_row(row: dict) -> "McpServerTestResult":
+        return McpServerTestResult(
+            server_id=str(row.get("server_id") or ""),
+            success=bool(row.get("success", False)),
+            message=str(row.get("message") or ""),
+            tools=row.get("tools"),
+        )
+
+
+@strawberry.type
+class McpServerRefreshResult:
+    """Result of re-listing an MCP server's tools (PR 8)."""
+
+    server_id: str
+    added: list[str]
+    removed: list[str]
+    changed: list[str]
+    tools: JSON | None
+    error: str | None
+    refreshed: bool
+
+    @staticmethod
+    def from_row(row: dict) -> "McpServerRefreshResult":
+        def _names(value) -> list[str]:
+            names = []
+            for item in value or []:
+                if isinstance(item, dict):
+                    names.append(str(item.get("name") or ""))
+                else:
+                    names.append(str(item))
+            return [n for n in names if n]
+
+        return McpServerRefreshResult(
+            server_id=str(row.get("server_id") or ""),
+            added=_names(row.get("added")),
+            removed=_names(row.get("removed")),
+            changed=_names(row.get("changed")),
+            tools=row.get("tools"),
+            error=row.get("error"),
+            refreshed=bool(row.get("refreshed", False)),
+        )
+
+
+@strawberry.type
 class ModelInfo:
     """One LLM model in the registry, with pricing and capabilities."""
 

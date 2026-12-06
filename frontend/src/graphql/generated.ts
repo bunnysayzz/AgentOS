@@ -35,12 +35,43 @@ export type AbTestCountedConnection = {
   totalCount: Scalars['Int']['output'];
 };
 
+export type AbTestCreateInput = {
+  description?: InputMaybe<Scalars['String']['input']>;
+  name: Scalars['String']['input'];
+  promptId?: InputMaybe<Scalars['String']['input']>;
+  trafficSplit?: InputMaybe<Scalars['Int']['input']>;
+  variants?: InputMaybe<Scalars['JSON']['input']>;
+};
+
 /** An edge in a connection. */
 export type AbTestEdge = {
   /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
   /** The item at the end of the edge */
   node: AbTest;
+};
+
+export type AbTestResult = {
+  createdAt?: Maybe<Scalars['DateTime']['output']>;
+  id: Scalars['ID']['output'];
+  input: Scalars['String']['output'];
+  latencyMs?: Maybe<Scalars['Int']['output']>;
+  output: Scalars['String']['output'];
+  score?: Maybe<Scalars['Float']['output']>;
+  testId: Scalars['ID']['output'];
+  tokensUsed?: Maybe<Scalars['Int']['output']>;
+  userFeedback?: Maybe<Scalars['String']['output']>;
+  variantId: Scalars['String']['output'];
+};
+
+export type AbTestResultInput = {
+  input: Scalars['String']['input'];
+  latencyMs?: InputMaybe<Scalars['Int']['input']>;
+  output: Scalars['String']['input'];
+  score?: InputMaybe<Scalars['Float']['input']>;
+  tokensUsed?: InputMaybe<Scalars['Int']['input']>;
+  userFeedback?: InputMaybe<Scalars['String']['input']>;
+  variantId: Scalars['String']['input'];
 };
 
 export type AbTestResults = {
@@ -86,6 +117,12 @@ export type AbTestVariantResult = {
   variant: AbTestVariant;
 };
 
+export type AbTestVariantUpdateInput = {
+  content?: InputMaybe<Scalars['String']['input']>;
+  isControl?: InputMaybe<Scalars['Boolean']['input']>;
+  name?: InputMaybe<Scalars['String']['input']>;
+};
+
 export type AdminAuditEntry = {
   action?: Maybe<Scalars['String']['output']>;
   actor?: Maybe<Scalars['String']['output']>;
@@ -104,6 +141,35 @@ export type AdminSettings = {
   settings?: Maybe<Scalars['JSON']['output']>;
   setupCompleted: Scalars['Boolean']['output'];
   storageBackend: Scalars['String']['output'];
+};
+
+export type AdminSettingsInput = {
+  allowUserProviderKeys?: InputMaybe<Scalars['Boolean']['input']>;
+  artifactMaxSizeMb?: InputMaybe<Scalars['Int']['input']>;
+  auditRetentionDays?: InputMaybe<Scalars['Int']['input']>;
+  defaultModel?: InputMaybe<Scalars['String']['input']>;
+  defaultProvider?: InputMaybe<Scalars['String']['input']>;
+  demoBudgetDailyUsd?: InputMaybe<Scalars['Float']['input']>;
+  demoBudgetMonthlyUsd?: InputMaybe<Scalars['Float']['input']>;
+  demoEnabled?: InputMaybe<Scalars['Boolean']['input']>;
+  demoResetEnabled?: InputMaybe<Scalars['Boolean']['input']>;
+  galleryPublic?: InputMaybe<Scalars['Boolean']['input']>;
+  guestChatPerHour?: InputMaybe<Scalars['Int']['input']>;
+  guestChatPerMinute?: InputMaybe<Scalars['Int']['input']>;
+  guestEnabled?: InputMaybe<Scalars['Boolean']['input']>;
+  instanceName?: InputMaybe<Scalars['String']['input']>;
+  instanceTagline?: InputMaybe<Scalars['String']['input']>;
+  maxSessionsPerUser?: InputMaybe<Scalars['Int']['input']>;
+  passwordMinLength?: InputMaybe<Scalars['Int']['input']>;
+  registrationOpen?: InputMaybe<Scalars['Boolean']['input']>;
+  require2fa?: InputMaybe<Scalars['Boolean']['input']>;
+  sessionTimeoutHours?: InputMaybe<Scalars['Int']['input']>;
+  ssoClientId?: InputMaybe<Scalars['String']['input']>;
+  ssoDisplayName?: InputMaybe<Scalars['String']['input']>;
+  ssoEnabled?: InputMaybe<Scalars['Boolean']['input']>;
+  ssoIssuerUrl?: InputMaybe<Scalars['String']['input']>;
+  ssoScopes?: InputMaybe<Scalars['String']['input']>;
+  telemetryRetentionDays?: InputMaybe<Scalars['Int']['input']>;
 };
 
 export type Agent = {
@@ -172,6 +238,29 @@ export type AgentEdge = {
   cursor: Scalars['String']['output'];
   /** The item at the end of the edge */
   node: Agent;
+};
+
+export type AgentExecution = {
+  agentId: Scalars['ID']['output'];
+  completedAt?: Maybe<Scalars['DateTime']['output']>;
+  completionTokens?: Maybe<Scalars['Int']['output']>;
+  costUsd?: Maybe<Scalars['Float']['output']>;
+  createdAt: Scalars['DateTime']['output'];
+  durationMs?: Maybe<Scalars['Int']['output']>;
+  errorMessage?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  inputData?: Maybe<Scalars['JSON']['output']>;
+  outputData?: Maybe<Scalars['JSON']['output']>;
+  promptTokens?: Maybe<Scalars['Int']['output']>;
+  sessionId?: Maybe<Scalars['String']['output']>;
+  startedAt?: Maybe<Scalars['DateTime']['output']>;
+  status: ExecutionStatus;
+  totalTokens?: Maybe<Scalars['Int']['output']>;
+};
+
+export type AgentExecutionCreateInput = {
+  inputData?: InputMaybe<Scalars['JSON']['input']>;
+  sessionId?: InputMaybe<Scalars['String']['input']>;
 };
 
 export enum AgentStatus {
@@ -252,12 +341,23 @@ export type ArtifactCountedConnection = {
   totalCount: Scalars['Int']['output'];
 };
 
+export type ArtifactCreateInput = {
+  contentType: Scalars['String']['input'];
+  metadata?: InputMaybe<Scalars['JSON']['input']>;
+  name: Scalars['String']['input'];
+};
+
 /** An edge in a connection. */
 export type ArtifactEdge = {
   /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
   /** The item at the end of the edge */
   node: Artifact;
+};
+
+export type ArtifactUpdateInput = {
+  metadata?: InputMaybe<Scalars['JSON']['input']>;
+  name?: InputMaybe<Scalars['String']['input']>;
 };
 
 export enum AuditAction {
@@ -331,6 +431,53 @@ export type BudgetSettings = {
   perUserLimits?: Maybe<Scalars['JSON']['output']>;
 };
 
+export type BudgetUpdateInput = {
+  alertThresholdPct?: InputMaybe<Scalars['Int']['input']>;
+  alertWebhook?: InputMaybe<Scalars['String']['input']>;
+  dailyLimitUsd?: InputMaybe<Scalars['Float']['input']>;
+  hardLimit?: InputMaybe<Scalars['Boolean']['input']>;
+  monthlyLimitUsd?: InputMaybe<Scalars['Float']['input']>;
+  perAgentLimits?: InputMaybe<Scalars['JSON']['input']>;
+  perUserLimits?: InputMaybe<Scalars['JSON']['input']>;
+};
+
+export type CancelInvitePayload = {
+  invite: Invite;
+  success: Scalars['Boolean']['output'];
+};
+
+export type ClearSessionMemoryPayload = {
+  deleted: Scalars['Int']['output'];
+  sessionId: Scalars['String']['output'];
+  success: Scalars['Boolean']['output'];
+};
+
+export type ConsolidateMemoryPayload = {
+  deleted: Scalars['Int']['output'];
+  success: Scalars['Boolean']['output'];
+  summarized: Scalars['Int']['output'];
+  summaryEntryId?: Maybe<Scalars['String']['output']>;
+};
+
+export type ContinueRunInput = {
+  decision?: InputMaybe<Scalars['String']['input']>;
+  editedArgs?: InputMaybe<Scalars['JSON']['input']>;
+  note?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type ContinueRunPayload = {
+  error?: Maybe<Scalars['String']['output']>;
+  model?: Maybe<Scalars['String']['output']>;
+  output?: Maybe<Scalars['String']['output']>;
+  pendingApproval?: Maybe<Scalars['JSON']['output']>;
+  provider?: Maybe<Scalars['String']['output']>;
+  runId: Scalars['String']['output'];
+  sessionId?: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+  toolCalls?: Maybe<Scalars['JSON']['output']>;
+  usage?: Maybe<Scalars['JSON']['output']>;
+};
+
 export type CostBreakdown = {
   byAgent: Array<AgentCostEntry>;
   byUser: Array<UserCostEntry>;
@@ -345,6 +492,24 @@ export type CreateApiKeyPayload = {
   apiKey: ApiKey;
   fullKey: Scalars['String']['output'];
   success: Scalars['Boolean']['output'];
+};
+
+export type CreateInvitePayload = {
+  invite: Invite;
+  inviteToken: Scalars['String']['output'];
+  success: Scalars['Boolean']['output'];
+};
+
+export type CreateWebhookSubscriptionPayload = {
+  secret: Scalars['String']['output'];
+  subscription: WebhookSubscription;
+  success: Scalars['Boolean']['output'];
+};
+
+export type CreateWorkflowWebhookTokenPayload = {
+  success: Scalars['Boolean']['output'];
+  token: Scalars['String']['output'];
+  workflowId: Scalars['String']['output'];
 };
 
 export type DashboardDemoWorkspace = {
@@ -386,8 +551,42 @@ export type DeleteApiKeyPayload = {
   success: Scalars['Boolean']['output'];
 };
 
+export type DeleteArtifactPayload = {
+  artifact: Artifact;
+  success: Scalars['Boolean']['output'];
+};
+
+export type DeleteMcpMarketplaceEntryPayload = {
+  success: Scalars['Boolean']['output'];
+};
+
+export type DeleteMcpServerPayload = {
+  mcpServer: McpServer;
+  success: Scalars['Boolean']['output'];
+};
+
+export type DeleteMemoryEntryPayload = {
+  memoryEntry: MemoryEntry;
+  success: Scalars['Boolean']['output'];
+};
+
+export type DeleteOrchestratorPayload = {
+  orchestrator: Orchestrator;
+  success: Scalars['Boolean']['output'];
+};
+
 export type DeletePromptPayload = {
   prompt: Prompt;
+  success: Scalars['Boolean']['output'];
+};
+
+export type DeleteProviderConfigPayload = {
+  provider: Scalars['String']['output'];
+  success: Scalars['Boolean']['output'];
+};
+
+export type DeleteRunSchedulePayload = {
+  schedule: RunSchedule;
   success: Scalars['Boolean']['output'];
 };
 
@@ -396,14 +595,39 @@ export type DeleteSecretPayload = {
   success: Scalars['Boolean']['output'];
 };
 
+export type DeleteTeamPayload = {
+  success: Scalars['Boolean']['output'];
+  team: Team;
+};
+
 export type DeleteToolPayload = {
   success: Scalars['Boolean']['output'];
   tool: Tool;
 };
 
+export type DeleteUserPayload = {
+  success: Scalars['Boolean']['output'];
+  userId: Scalars['String']['output'];
+};
+
+export type DeleteWebhookSubscriptionPayload = {
+  subscription: WebhookSubscription;
+  success: Scalars['Boolean']['output'];
+};
+
+export type DeleteWorkflowPayload = {
+  success: Scalars['Boolean']['output'];
+  workflow: Workflow;
+};
+
 export type DeleteWorkspacePayload = {
   success: Scalars['Boolean']['output'];
   workspace: Workspace;
+};
+
+export type DeleteWorkspaceProviderOverridePayload = {
+  provider: Scalars['String']['output'];
+  success: Scalars['Boolean']['output'];
 };
 
 export type DemoPublishedAgent = {
@@ -449,6 +673,27 @@ export type EvaluationRegression = {
   threshold?: Maybe<Scalars['Float']['output']>;
 };
 
+export type EvaluationResult = {
+  actualOutput: Scalars['String']['output'];
+  createdAt?: Maybe<Scalars['DateTime']['output']>;
+  id: Scalars['ID']['output'];
+  input: Scalars['String']['output'];
+  judgeReasoning?: Maybe<Scalars['String']['output']>;
+  passed: Scalars['Boolean']['output'];
+  runId: Scalars['ID']['output'];
+  score: Scalars['Float']['output'];
+  testCaseId?: Maybe<Scalars['String']['output']>;
+};
+
+export type EvaluationResultInput = {
+  actualOutput: Scalars['String']['input'];
+  input: Scalars['String']['input'];
+  judgeReasoning?: InputMaybe<Scalars['String']['input']>;
+  passed?: InputMaybe<Scalars['Boolean']['input']>;
+  score: Scalars['Float']['input'];
+  testCaseId: Scalars['String']['input'];
+};
+
 export type EvaluationRun = {
   agentId?: Maybe<Scalars['String']['output']>;
   completedAt?: Maybe<Scalars['DateTime']['output']>;
@@ -468,6 +713,12 @@ export type EvaluationRunCountedConnection = {
   /** Pagination data for this connection */
   pageInfo: PageInfo;
   totalCount: Scalars['Int']['output'];
+};
+
+export type EvaluationRunCreateInput = {
+  agentId?: InputMaybe<Scalars['String']['input']>;
+  modelName?: InputMaybe<Scalars['String']['input']>;
+  suiteId: Scalars['String']['input'];
 };
 
 /** An edge in a connection. */
@@ -496,6 +747,12 @@ export type EvaluationSuiteCountedConnection = {
   totalCount: Scalars['Int']['output'];
 };
 
+export type EvaluationSuiteCreateInput = {
+  description?: InputMaybe<Scalars['String']['input']>;
+  name: Scalars['String']['input'];
+  testCases?: InputMaybe<Scalars['JSON']['input']>;
+};
+
 /** An edge in a connection. */
 export type EvaluationSuiteEdge = {
   /** A cursor for use in pagination */
@@ -504,12 +761,37 @@ export type EvaluationSuiteEdge = {
   node: EvaluationSuite;
 };
 
+export type EvaluationTestCase = {
+  createdAt?: Maybe<Scalars['DateTime']['output']>;
+  criteria?: Maybe<Scalars['String']['output']>;
+  expectedOutput?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  input: Scalars['String']['output'];
+  tags: Array<Scalars['String']['output']>;
+};
+
+export type EvaluationTestCaseInput = {
+  criteria?: InputMaybe<Scalars['String']['input']>;
+  expectedOutput?: InputMaybe<Scalars['String']['input']>;
+  input: Scalars['String']['input'];
+  tags?: InputMaybe<Array<Scalars['String']['input']>>;
+};
+
 export enum EventSeverity {
   Critical = 'CRITICAL',
   Debug = 'DEBUG',
   Error = 'ERROR',
   Info = 'INFO',
   Warning = 'WARNING'
+}
+
+export enum ExecutionStatus {
+  Cancelled = 'CANCELLED',
+  Completed = 'COMPLETED',
+  Failed = 'FAILED',
+  Paused = 'PAUSED',
+  Pending = 'PENDING',
+  Running = 'RUNNING'
 }
 
 export type ExecutionTrace = {
@@ -536,6 +818,11 @@ export type ExecutionTraceTotals = {
   telemetryEventCostUsd: Scalars['Float']['output'];
   tokens: Scalars['Int']['output'];
   totalsAgree: Scalars['Boolean']['output'];
+};
+
+export type FetchModelsInput = {
+  apiKey?: InputMaybe<Scalars['String']['input']>;
+  baseUrl?: InputMaybe<Scalars['String']['input']>;
 };
 
 export type GalleryAgent = {
@@ -591,6 +878,11 @@ export type InviteCountedConnection = {
   /** Pagination data for this connection */
   pageInfo: PageInfo;
   totalCount: Scalars['Int']['output'];
+};
+
+export type InviteCreateInput = {
+  email: Scalars['String']['input'];
+  role?: InputMaybe<Scalars['String']['input']>;
 };
 
 /** An edge in a connection. */
@@ -727,12 +1019,56 @@ export type McpServerCountedConnection = {
   totalCount: Scalars['Int']['output'];
 };
 
+export type McpServerCreateInput = {
+  args?: InputMaybe<Array<Scalars['String']['input']>>;
+  authToken?: InputMaybe<Scalars['String']['input']>;
+  authType?: InputMaybe<Scalars['String']['input']>;
+  command?: InputMaybe<Scalars['String']['input']>;
+  env?: InputMaybe<Scalars['JSON']['input']>;
+  headers?: InputMaybe<Scalars['JSON']['input']>;
+  name: Scalars['String']['input'];
+  timeoutSeconds?: InputMaybe<Scalars['Int']['input']>;
+  transport?: InputMaybe<Scalars['String']['input']>;
+  url?: InputMaybe<Scalars['String']['input']>;
+};
+
 /** An edge in a connection. */
 export type McpServerEdge = {
   /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
   /** The item at the end of the edge */
   node: McpServer;
+};
+
+export type McpServerRefreshResult = {
+  added: Array<Scalars['String']['output']>;
+  changed: Array<Scalars['String']['output']>;
+  error?: Maybe<Scalars['String']['output']>;
+  refreshed: Scalars['Boolean']['output'];
+  removed: Array<Scalars['String']['output']>;
+  serverId: Scalars['String']['output'];
+  tools?: Maybe<Scalars['JSON']['output']>;
+};
+
+export type McpServerTestResult = {
+  message: Scalars['String']['output'];
+  serverId: Scalars['String']['output'];
+  success: Scalars['Boolean']['output'];
+  tools?: Maybe<Scalars['JSON']['output']>;
+};
+
+export type McpServerUpdateInput = {
+  args?: InputMaybe<Array<Scalars['String']['input']>>;
+  authToken?: InputMaybe<Scalars['String']['input']>;
+  authType?: InputMaybe<Scalars['String']['input']>;
+  command?: InputMaybe<Scalars['String']['input']>;
+  enabled?: InputMaybe<Scalars['Boolean']['input']>;
+  env?: InputMaybe<Scalars['JSON']['input']>;
+  headers?: InputMaybe<Scalars['JSON']['input']>;
+  name?: InputMaybe<Scalars['String']['input']>;
+  timeoutSeconds?: InputMaybe<Scalars['Int']['input']>;
+  transport?: InputMaybe<Scalars['String']['input']>;
+  url?: InputMaybe<Scalars['String']['input']>;
 };
 
 export type McpTool = {
@@ -783,6 +1119,12 @@ export type McpToolInfoEdge = {
   node: McpToolInfo;
 };
 
+export type MemberInput = {
+  agentId: Scalars['String']['input'];
+  description?: InputMaybe<Scalars['String']['input']>;
+  role: Scalars['String']['input'];
+};
+
 export type MemberPermissions = {
   createAgents: Scalars['Boolean']['output'];
   deleteAgents: Scalars['Boolean']['output'];
@@ -820,6 +1162,14 @@ export type MemoryEntryCountedConnection = {
   /** Pagination data for this connection */
   pageInfo: PageInfo;
   totalCount: Scalars['Int']['output'];
+};
+
+export type MemoryEntryCreateInput = {
+  content: Scalars['String']['input'];
+  memoryType?: InputMaybe<Scalars['String']['input']>;
+  metadata?: InputMaybe<Scalars['JSON']['input']>;
+  role?: InputMaybe<Scalars['String']['input']>;
+  sessionId?: InputMaybe<Scalars['String']['input']>;
 };
 
 /** An edge in a connection. */
@@ -895,28 +1245,203 @@ export type ModelInfoEdge = {
 };
 
 export type Mutation = {
+  acceptInvite: MemberRole;
+  addEvaluationResult: EvaluationResult;
+  addEvaluationTestCase: EvaluationTestCase;
+  approveWorkflowExecution: WorkflowExecution;
+  cancelAgentExecution: AgentExecution;
+  cancelInvite: CancelInvitePayload;
+  cancelRun: Run;
+  cancelWorkflowExecution: WorkflowExecution;
+  clearSessionMemory: ClearSessionMemoryPayload;
+  cloneGalleryAgent: Agent;
+  completeEvaluationRun: EvaluationRun;
+  consolidateMemory: ConsolidateMemoryPayload;
+  continueRun: ContinueRunPayload;
+  createAbTest: AbTest;
   createAgent: Agent;
+  createAgentExecution: AgentExecution;
   createApiKey: CreateApiKeyPayload;
+  createArtifact: Artifact;
+  createEvaluationRun: EvaluationRun;
+  createEvaluationSuite: EvaluationSuite;
+  createInvite: CreateInvitePayload;
+  createMcpServer: McpServer;
+  createOrchestrator: Orchestrator;
   createPrompt: Prompt;
   createPromptVersion: PromptVersion;
+  createRunSchedule: RunSchedule;
   createSecret: Secret;
+  createTeam: Team;
   createTool: Tool;
+  createWebhookSubscription: CreateWebhookSubscriptionPayload;
+  createWorkflow: Workflow;
+  createWorkflowWebhookToken: CreateWorkflowWebhookTokenPayload;
   createWorkspace: Workspace;
+  declineInvite: Invite;
   deleteAgent: DeleteAgentPayload;
   deleteApiKey: DeleteApiKeyPayload;
+  deleteArtifact: DeleteArtifactPayload;
+  deleteCurrentUser: DeleteUserPayload;
+  deleteMcpMarketplaceEntry: DeleteMcpMarketplaceEntryPayload;
+  deleteMcpServer: DeleteMcpServerPayload;
+  deleteMemoryEntry: DeleteMemoryEntryPayload;
+  deleteOrchestrator: DeleteOrchestratorPayload;
   deletePrompt: DeletePromptPayload;
+  deleteProviderConfig: DeleteProviderConfigPayload;
+  deleteRunSchedule: DeleteRunSchedulePayload;
   deleteSecret: DeleteSecretPayload;
+  deleteTeam: DeleteTeamPayload;
   deleteTool: DeleteToolPayload;
+  deleteUser: DeleteUserPayload;
+  deleteWebhookSubscription: DeleteWebhookSubscriptionPayload;
+  deleteWorkflow: DeleteWorkflowPayload;
   deleteWorkspace: DeleteWorkspacePayload;
+  deleteWorkspaceProviderOverride: DeleteWorkspaceProviderOverridePayload;
+  disableMcpServer: McpServer;
+  enableMcpServer: McpServer;
+  executeEvaluationRun: EvaluationRun;
   executeTool: ToolExecuteResult;
+  executeWorkflow: WorkflowExecution;
+  fetchProviderModels: ProviderModels;
+  fetchWorkspaceProviderModels: ProviderModels;
+  pauseAgentExecution: AgentExecution;
+  pauseWorkflowExecution: WorkflowExecution;
   publishAgent: Agent;
+  putProviderConfig: ProviderConfig;
+  putWorkspaceProviderOverride: WorkspaceProviderOverride;
+  recordAbTestResult: AbTestResult;
+  recordTelemetryEvent: TelemetryEvent;
+  refreshMcpServer: McpServerRefreshResult;
+  resetUserTwoFactor: ResetUserTwoFactorPayload;
+  resumeAgentExecution: AgentExecution;
+  resumeWorkflowExecution: WorkflowExecution;
+  retryFailedWebhookDeliveries: Array<WebhookDelivery>;
+  retryWebhookDelivery: WebhookDelivery;
+  retryWebhookLog: WebhookLog;
   rollbackPromptVersion: PromptVersion;
+  rotateWebhookSecret: RotateWebhookSecretPayload;
+  runScheduleNow: RunScheduleNowPayload;
+  seedMcpModels: SeedMcpModelsPayload;
+  startAbTest: AbTest;
+  startAgentExecution: AgentExecution;
+  startWorkflowExecution: WorkflowExecution;
+  stopAbTest: AbTest;
+  storeMemory: MemoryEntry;
+  testMcpServer: McpServerTestResult;
+  testProvider: ProviderTestResult;
+  testStorageSettings: StorageTestResult;
+  testWebhookDebugger: WebhookLog;
+  testWorkspaceProvider: ProviderTestResult;
   unpublishAgent: Agent;
+  updateAbTestVariant: AbTestVariant;
+  updateAdminSettings: AdminSettings;
   updateAgent: Agent;
+  updateArtifact: Artifact;
+  updateBudget: Budget;
+  updateMcpServer: McpServer;
+  updateMemberRole: MemberRole;
+  updateOrchestrator: Orchestrator;
   updatePrompt: Prompt;
+  updateRunSchedule: RunSchedule;
   updateSecret: Secret;
+  updateStorageSettings: StorageSettings;
+  updateTeam: Team;
   updateTool: Tool;
+  updateUser: User;
+  updateWorkflow: Workflow;
   updateWorkspace: Workspace;
+  verifyMcpServer: McpServerTestResult;
+};
+
+
+export type MutationAcceptInviteArgs = {
+  inviteId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationAddEvaluationResultArgs = {
+  input: EvaluationResultInput;
+  runId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationAddEvaluationTestCaseArgs = {
+  input: EvaluationTestCaseInput;
+  suiteId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationApproveWorkflowExecutionArgs = {
+  autoRun?: Scalars['Boolean']['input'];
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationCancelAgentExecutionArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationCancelInviteArgs = {
+  inviteId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationCancelRunArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationCancelWorkflowExecutionArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationClearSessionMemoryArgs = {
+  sessionId: Scalars['String']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationCloneGalleryAgentArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId?: InputMaybe<Scalars['ID']['input']>;
+};
+
+
+export type MutationCompleteEvaluationRunArgs = {
+  runId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationConsolidateMemoryArgs = {
+  agentId?: InputMaybe<Scalars['ID']['input']>;
+  maxEntries?: Scalars['Int']['input'];
+  sessionId?: InputMaybe<Scalars['String']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationContinueRunArgs = {
+  id: Scalars['ID']['input'];
+  input: ContinueRunInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationCreateAbTestArgs = {
+  input: AbTestCreateInput;
+  workspaceId: Scalars['ID']['input'];
 };
 
 
@@ -926,8 +1451,52 @@ export type MutationCreateAgentArgs = {
 };
 
 
+export type MutationCreateAgentExecutionArgs = {
+  agentId: Scalars['ID']['input'];
+  autoStart?: Scalars['Boolean']['input'];
+  input?: InputMaybe<AgentExecutionCreateInput>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type MutationCreateApiKeyArgs = {
   input: ApiKeyCreateInput;
+};
+
+
+export type MutationCreateArtifactArgs = {
+  input: ArtifactCreateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationCreateEvaluationRunArgs = {
+  input: EvaluationRunCreateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationCreateEvaluationSuiteArgs = {
+  input: EvaluationSuiteCreateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationCreateInviteArgs = {
+  input: InviteCreateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationCreateMcpServerArgs = {
+  input: McpServerCreateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationCreateOrchestratorArgs = {
+  input: OrchestratorCreateInput;
+  workspaceId: Scalars['ID']['input'];
 };
 
 
@@ -944,8 +1513,20 @@ export type MutationCreatePromptVersionArgs = {
 };
 
 
+export type MutationCreateRunScheduleArgs = {
+  input: ScheduleCreateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type MutationCreateSecretArgs = {
   input: SecretCreateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationCreateTeamArgs = {
+  input: TeamCreateInput;
   workspaceId: Scalars['ID']['input'];
 };
 
@@ -956,8 +1537,31 @@ export type MutationCreateToolArgs = {
 };
 
 
+export type MutationCreateWebhookSubscriptionArgs = {
+  input: WebhookSubscriptionCreateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationCreateWorkflowArgs = {
+  input: WorkflowCreateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationCreateWorkflowWebhookTokenArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type MutationCreateWorkspaceArgs = {
   input: WorkspaceCreateInput;
+};
+
+
+export type MutationDeclineInviteArgs = {
+  inviteId: Scalars['ID']['input'];
 };
 
 
@@ -972,7 +1576,46 @@ export type MutationDeleteApiKeyArgs = {
 };
 
 
+export type MutationDeleteArtifactArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationDeleteMcpMarketplaceEntryArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type MutationDeleteMcpServerArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationDeleteMemoryEntryArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type MutationDeleteOrchestratorArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type MutationDeletePromptArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationDeleteProviderConfigArgs = {
+  provider: Scalars['String']['input'];
+};
+
+
+export type MutationDeleteRunScheduleArgs = {
   id: Scalars['ID']['input'];
   workspaceId: Scalars['ID']['input'];
 };
@@ -984,7 +1627,30 @@ export type MutationDeleteSecretArgs = {
 };
 
 
+export type MutationDeleteTeamArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type MutationDeleteToolArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationDeleteUserArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type MutationDeleteWebhookSubscriptionArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationDeleteWorkflowArgs = {
   id: Scalars['ID']['input'];
   workspaceId: Scalars['ID']['input'];
 };
@@ -995,6 +1661,30 @@ export type MutationDeleteWorkspaceArgs = {
 };
 
 
+export type MutationDeleteWorkspaceProviderOverrideArgs = {
+  provider: Scalars['String']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationDisableMcpServerArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationEnableMcpServerArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationExecuteEvaluationRunArgs = {
+  runId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type MutationExecuteToolArgs = {
   args?: InputMaybe<Scalars['JSON']['input']>;
   id: Scalars['ID']['input'];
@@ -1002,7 +1692,108 @@ export type MutationExecuteToolArgs = {
 };
 
 
+export type MutationExecuteWorkflowArgs = {
+  id: Scalars['ID']['input'];
+  inputData?: InputMaybe<Scalars['JSON']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationFetchProviderModelsArgs = {
+  input?: InputMaybe<FetchModelsInput>;
+  provider: Scalars['String']['input'];
+};
+
+
+export type MutationFetchWorkspaceProviderModelsArgs = {
+  input?: InputMaybe<FetchModelsInput>;
+  provider: Scalars['String']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationPauseAgentExecutionArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationPauseWorkflowExecutionArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type MutationPublishAgentArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationPutProviderConfigArgs = {
+  input: ProviderConfigInput;
+  provider: Scalars['String']['input'];
+};
+
+
+export type MutationPutWorkspaceProviderOverrideArgs = {
+  input: ProviderConfigInput;
+  provider: Scalars['String']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationRecordAbTestResultArgs = {
+  input: AbTestResultInput;
+  testId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationRecordTelemetryEventArgs = {
+  executionId?: InputMaybe<Scalars['ID']['input']>;
+  input: TelemetryEventCreateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationRefreshMcpServerArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationResetUserTwoFactorArgs = {
+  userId: Scalars['ID']['input'];
+};
+
+
+export type MutationResumeAgentExecutionArgs = {
+  autoRun?: Scalars['Boolean']['input'];
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationResumeWorkflowExecutionArgs = {
+  autoRun?: Scalars['Boolean']['input'];
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationRetryFailedWebhookDeliveriesArgs = {
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationRetryWebhookDeliveryArgs = {
+  deliveryId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationRetryWebhookLogArgs = {
   id: Scalars['ID']['input'];
   workspaceId: Scalars['ID']['input'];
 };
@@ -1015,15 +1806,130 @@ export type MutationRollbackPromptVersionArgs = {
 };
 
 
+export type MutationRotateWebhookSecretArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationRunScheduleNowArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationStartAbTestArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationStartAgentExecutionArgs = {
+  autoRun?: Scalars['Boolean']['input'];
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationStartWorkflowExecutionArgs = {
+  autoRun?: Scalars['Boolean']['input'];
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationStopAbTestArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationStoreMemoryArgs = {
+  agentId?: InputMaybe<Scalars['ID']['input']>;
+  input: MemoryEntryCreateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationTestMcpServerArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationTestProviderArgs = {
+  provider: Scalars['String']['input'];
+};
+
+
+export type MutationTestWebhookDebuggerArgs = {
+  input: WebhookTestInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationTestWorkspaceProviderArgs = {
+  provider: Scalars['String']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type MutationUnpublishAgentArgs = {
   id: Scalars['ID']['input'];
   workspaceId: Scalars['ID']['input'];
 };
 
 
+export type MutationUpdateAbTestVariantArgs = {
+  input: AbTestVariantUpdateInput;
+  testId: Scalars['ID']['input'];
+  variantId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationUpdateAdminSettingsArgs = {
+  input: AdminSettingsInput;
+};
+
+
 export type MutationUpdateAgentArgs = {
   id: Scalars['ID']['input'];
   input: AgentUpdateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationUpdateArtifactArgs = {
+  id: Scalars['ID']['input'];
+  input: ArtifactUpdateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationUpdateBudgetArgs = {
+  input: BudgetUpdateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationUpdateMcpServerArgs = {
+  id: Scalars['ID']['input'];
+  input: McpServerUpdateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationUpdateMemberRoleArgs = {
+  role: Scalars['String']['input'];
+  userId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationUpdateOrchestratorArgs = {
+  id: Scalars['ID']['input'];
+  input: OrchestratorUpdateInput;
   workspaceId: Scalars['ID']['input'];
 };
 
@@ -1035,9 +1941,28 @@ export type MutationUpdatePromptArgs = {
 };
 
 
+export type MutationUpdateRunScheduleArgs = {
+  id: Scalars['ID']['input'];
+  input: ScheduleUpdateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type MutationUpdateSecretArgs = {
   id: Scalars['ID']['input'];
   input: SecretUpdateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationUpdateStorageSettingsArgs = {
+  input: StorageSettingsInput;
+};
+
+
+export type MutationUpdateTeamArgs = {
+  id: Scalars['ID']['input'];
+  input: TeamUpdateInput;
   workspaceId: Scalars['ID']['input'];
 };
 
@@ -1049,9 +1974,28 @@ export type MutationUpdateToolArgs = {
 };
 
 
+export type MutationUpdateUserArgs = {
+  id: Scalars['ID']['input'];
+  input: UserUpdateInput;
+};
+
+
+export type MutationUpdateWorkflowArgs = {
+  id: Scalars['ID']['input'];
+  input: WorkflowUpdateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type MutationUpdateWorkspaceArgs = {
   id: Scalars['ID']['input'];
   input: WorkspaceUpdateInput;
+};
+
+
+export type MutationVerifyMcpServerArgs = {
+  input: McpServerCreateInput;
+  workspaceId: Scalars['ID']['input'];
 };
 
 export type Orchestrator = {
@@ -1078,6 +2022,16 @@ export type OrchestratorCountedConnection = {
   totalCount: Scalars['Int']['output'];
 };
 
+export type OrchestratorCreateInput = {
+  description?: InputMaybe<Scalars['String']['input']>;
+  maxHandoffs?: InputMaybe<Scalars['Int']['input']>;
+  maxRetriesPerMember?: InputMaybe<Scalars['Int']['input']>;
+  members: Array<MemberInput>;
+  name: Scalars['String']['input'];
+  strategy?: InputMaybe<Scalars['String']['input']>;
+  supervisorAgentId?: InputMaybe<Scalars['String']['input']>;
+};
+
 /** An edge in a connection. */
 export type OrchestratorEdge = {
   /** A cursor for use in pagination */
@@ -1092,6 +2046,16 @@ export type OrchestratorMember = {
   description?: Maybe<Scalars['String']['output']>;
   order: Scalars['Int']['output'];
   role: Scalars['String']['output'];
+};
+
+export type OrchestratorUpdateInput = {
+  description?: InputMaybe<Scalars['String']['input']>;
+  maxHandoffs?: InputMaybe<Scalars['Int']['input']>;
+  maxRetriesPerMember?: InputMaybe<Scalars['Int']['input']>;
+  members?: InputMaybe<Array<MemberInput>>;
+  name?: InputMaybe<Scalars['String']['input']>;
+  strategy?: InputMaybe<Scalars['String']['input']>;
+  supervisorAgentId?: InputMaybe<Scalars['String']['input']>;
 };
 
 /** Information to aid in pagination. */
@@ -1251,6 +2215,25 @@ export type ProviderConfigEdge = {
   cursor: Scalars['String']['output'];
   /** The item at the end of the edge */
   node: ProviderConfig;
+};
+
+export type ProviderConfigInput = {
+  apiKey: Scalars['String']['input'];
+  baseUrl?: InputMaybe<Scalars['String']['input']>;
+  config?: InputMaybe<Scalars['JSON']['input']>;
+  defaultModel?: InputMaybe<Scalars['String']['input']>;
+  displayName?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type ProviderModels = {
+  models: Array<Scalars['String']['output']>;
+  provider: Scalars['String']['output'];
+};
+
+export type ProviderTestResult = {
+  message: Scalars['String']['output'];
+  provider: Scalars['String']['output'];
+  success: Scalars['Boolean']['output'];
 };
 
 export type Query = {
@@ -2028,6 +3011,17 @@ export type RenderedPrompt = {
   version: Scalars['Int']['output'];
 };
 
+export type ResetUserTwoFactorPayload = {
+  success: Scalars['Boolean']['output'];
+  userId: Scalars['String']['output'];
+};
+
+export type RotateWebhookSecretPayload = {
+  secret: Scalars['String']['output'];
+  subscription: WebhookSubscription;
+  success: Scalars['Boolean']['output'];
+};
+
 export type Run = {
   agent?: Maybe<Agent>;
   agentId: Scalars['ID']['output'];
@@ -2139,6 +3133,12 @@ export type RunScheduleEdge = {
   node: RunSchedule;
 };
 
+export type RunScheduleNowPayload = {
+  run: Run;
+  status: Scalars['String']['output'];
+  success: Scalars['Boolean']['output'];
+};
+
 export type RunStep = {
   attempts: Scalars['Int']['output'];
   completionTokens: Scalars['Int']['output'];
@@ -2176,6 +3176,25 @@ export type RunStepEdge = {
   cursor: Scalars['String']['output'];
   /** The item at the end of the edge */
   node: RunStep;
+};
+
+export type ScheduleCreateInput = {
+  cron?: InputMaybe<Scalars['String']['input']>;
+  input: Scalars['String']['input'];
+  runAt?: InputMaybe<Scalars['String']['input']>;
+  scheduleType: Scalars['String']['input'];
+  targetId: Scalars['String']['input'];
+  targetType: Scalars['String']['input'];
+  timezone?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type ScheduleUpdateInput = {
+  cron?: InputMaybe<Scalars['String']['input']>;
+  enabled?: InputMaybe<Scalars['Boolean']['input']>;
+  input?: InputMaybe<Scalars['String']['input']>;
+  runAt?: InputMaybe<Scalars['String']['input']>;
+  scheduleType?: InputMaybe<Scalars['String']['input']>;
+  timezone?: InputMaybe<Scalars['String']['input']>;
 };
 
 export type Secret = {
@@ -2230,6 +3249,11 @@ export type SecretUpdateInput = {
   value?: InputMaybe<Scalars['String']['input']>;
 };
 
+export type SeedMcpModelsPayload = {
+  message: Scalars['String']['output'];
+  seeded: Scalars['Int']['output'];
+};
+
 export type SetupStatus = {
   authMode: Scalars['String']['output'];
   defaultModel?: Maybe<Scalars['String']['output']>;
@@ -2275,6 +3299,23 @@ export type StorageSettings = {
   secretConfigured: Scalars['Boolean']['output'];
   secretSource: Scalars['String']['output'];
   sources?: Maybe<Scalars['JSON']['output']>;
+};
+
+export type StorageSettingsInput = {
+  accessKeyId?: InputMaybe<Scalars['String']['input']>;
+  addressingStyle?: InputMaybe<Scalars['String']['input']>;
+  bucket?: InputMaybe<Scalars['String']['input']>;
+  endpointUrl?: InputMaybe<Scalars['String']['input']>;
+  keyPrefix?: InputMaybe<Scalars['String']['input']>;
+  provider?: InputMaybe<Scalars['String']['input']>;
+  region?: InputMaybe<Scalars['String']['input']>;
+  secret?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type StorageTestResult = {
+  backend: Scalars['String']['output'];
+  detail?: Maybe<Scalars['String']['output']>;
+  ok: Scalars['Boolean']['output'];
 };
 
 export type Team = {
@@ -2330,12 +3371,32 @@ export type TeamCountedConnection = {
   totalCount: Scalars['Int']['output'];
 };
 
+export type TeamCreateInput = {
+  description?: InputMaybe<Scalars['String']['input']>;
+  maxHandoffs?: InputMaybe<Scalars['Int']['input']>;
+  maxRetriesPerMember?: InputMaybe<Scalars['Int']['input']>;
+  members: Array<MemberInput>;
+  name: Scalars['String']['input'];
+  routingMode?: InputMaybe<Scalars['String']['input']>;
+  supervisorAgentId: Scalars['String']['input'];
+};
+
 /** An edge in a connection. */
 export type TeamEdge = {
   /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
   /** The item at the end of the edge */
   node: Team;
+};
+
+export type TeamUpdateInput = {
+  description?: InputMaybe<Scalars['String']['input']>;
+  maxHandoffs?: InputMaybe<Scalars['Int']['input']>;
+  maxRetriesPerMember?: InputMaybe<Scalars['Int']['input']>;
+  members?: InputMaybe<Array<MemberInput>>;
+  name?: InputMaybe<Scalars['String']['input']>;
+  routingMode?: InputMaybe<Scalars['String']['input']>;
+  supervisorAgentId?: InputMaybe<Scalars['String']['input']>;
 };
 
 export type TelemetryEvent = {
@@ -2358,6 +3419,19 @@ export type TelemetryEventCountedConnection = {
   /** Pagination data for this connection */
   pageInfo: PageInfo;
   totalCount: Scalars['Int']['output'];
+};
+
+export type TelemetryEventCreateInput = {
+  attributes?: InputMaybe<Scalars['JSON']['input']>;
+  body?: InputMaybe<Scalars['String']['input']>;
+  costUsd?: InputMaybe<Scalars['Float']['input']>;
+  durationMs?: InputMaybe<Scalars['Int']['input']>;
+  errorMessage?: InputMaybe<Scalars['String']['input']>;
+  eventName: Scalars['String']['input'];
+  eventType: Scalars['String']['input'];
+  severity?: InputMaybe<EventSeverity>;
+  spanId?: InputMaybe<Scalars['String']['input']>;
+  traceId?: InputMaybe<Scalars['String']['input']>;
 };
 
 /** An edge in a connection. */
@@ -2549,6 +3623,12 @@ export type UserEdge = {
   node: User;
 };
 
+export type UserUpdateInput = {
+  avatarUrl?: InputMaybe<Scalars['String']['input']>;
+  email?: InputMaybe<Scalars['String']['input']>;
+  fullName?: InputMaybe<Scalars['String']['input']>;
+};
+
 export type WebhookDelivery = {
   attempts: Scalars['Int']['output'];
   createdAt: Scalars['DateTime']['output'];
@@ -2632,12 +3712,24 @@ export type WebhookSubscriptionCountedConnection = {
   totalCount: Scalars['Int']['output'];
 };
 
+export type WebhookSubscriptionCreateInput = {
+  events: Array<Scalars['String']['input']>;
+  url: Scalars['String']['input'];
+};
+
 /** An edge in a connection. */
 export type WebhookSubscriptionEdge = {
   /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
   /** The item at the end of the edge */
   node: WebhookSubscription;
+};
+
+export type WebhookTestInput = {
+  body?: InputMaybe<Scalars['String']['input']>;
+  headers?: InputMaybe<Scalars['JSON']['input']>;
+  method?: InputMaybe<Scalars['String']['input']>;
+  url: Scalars['String']['input'];
 };
 
 export type Workflow = {
@@ -2672,6 +3764,17 @@ export type WorkflowCountedConnection = {
   /** Pagination data for this connection */
   pageInfo: PageInfo;
   totalCount: Scalars['Int']['output'];
+};
+
+export type WorkflowCreateInput = {
+  dagDefinition?: InputMaybe<Scalars['JSON']['input']>;
+  description?: InputMaybe<Scalars['String']['input']>;
+  name: Scalars['String']['input'];
+  scheduleCron?: InputMaybe<Scalars['String']['input']>;
+  scheduleTimezone?: InputMaybe<Scalars['String']['input']>;
+  timeoutSeconds?: InputMaybe<Scalars['Int']['input']>;
+  triggerConfig?: InputMaybe<Scalars['JSON']['input']>;
+  triggerType?: InputMaybe<Scalars['String']['input']>;
 };
 
 /** An edge in a connection. */
@@ -2732,6 +3835,18 @@ export enum WorkflowStatus {
   Disabled = 'DISABLED',
   Draft = 'DRAFT'
 }
+
+export type WorkflowUpdateInput = {
+  dagDefinition?: InputMaybe<Scalars['JSON']['input']>;
+  description?: InputMaybe<Scalars['String']['input']>;
+  name?: InputMaybe<Scalars['String']['input']>;
+  scheduleCron?: InputMaybe<Scalars['String']['input']>;
+  scheduleTimezone?: InputMaybe<Scalars['String']['input']>;
+  status?: InputMaybe<WorkflowStatus>;
+  timeoutSeconds?: InputMaybe<Scalars['Int']['input']>;
+  triggerConfig?: InputMaybe<Scalars['JSON']['input']>;
+  triggerType?: InputMaybe<Scalars['String']['input']>;
+};
 
 export type Workspace = {
   agents: AgentCountedConnection;

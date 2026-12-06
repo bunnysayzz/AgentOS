@@ -302,6 +302,58 @@ EvaluationRunConnection = CountedConnection[EvaluationRun]
 
 
 @strawberry.type
+class EvaluationTestCase:
+    """One test case inside an evaluation suite (PR 8)."""
+
+    id: strawberry.ID
+    input: str
+    expected_output: str | None
+    criteria: str | None
+    tags: list[str]
+    created_at: datetime | None
+
+    @staticmethod
+    def from_row(row: dict) -> "EvaluationTestCase":
+        return EvaluationTestCase(
+            id=strawberry.ID(str(row.get("id") or "")),
+            input=str(row.get("input") or ""),
+            expected_output=row.get("expected_output"),
+            criteria=row.get("criteria"),
+            tags=list(row.get("tags") or []),
+            created_at=parse_datetime(row.get("created_at")),
+        )
+
+
+@strawberry.type
+class EvaluationResult:
+    """One recorded result for an evaluation run (PR 8)."""
+
+    id: strawberry.ID
+    run_id: strawberry.ID
+    test_case_id: str | None
+    input: str
+    actual_output: str
+    score: float
+    judge_reasoning: str | None
+    passed: bool
+    created_at: datetime | None
+
+    @staticmethod
+    def from_row(row: dict) -> "EvaluationResult":
+        return EvaluationResult(
+            id=strawberry.ID(str(row.get("id") or "")),
+            run_id=strawberry.ID(str(row.get("run_id") or "")),
+            test_case_id=row.get("test_case_id"),
+            input=str(row.get("input") or ""),
+            actual_output=str(row.get("actual_output") or ""),
+            score=float(row.get("score") or 0.0),
+            judge_reasoning=row.get("judge_reasoning"),
+            passed=bool(row.get("passed", False)),
+            created_at=parse_datetime(row.get("created_at")),
+        )
+
+
+@strawberry.type
 class EvaluationRegression:
     """Regression check for one eval run against its predecessors."""
 
@@ -439,6 +491,37 @@ class AbTestResults:
             test_id=strawberry.ID(str(row.get("test_id") or "")),
             variants=results,
             winner=strawberry.ID(str(winner)) if winner else None,
+        )
+
+
+@strawberry.type
+class AbTestResult:
+    """One recorded result for an A/B test variant (PR 8)."""
+
+    id: strawberry.ID
+    test_id: strawberry.ID
+    variant_id: str
+    input: str
+    output: str
+    score: float | None
+    latency_ms: int | None
+    tokens_used: int | None
+    user_feedback: str | None
+    created_at: datetime | None
+
+    @staticmethod
+    def from_row(row: dict) -> "AbTestResult":
+        return AbTestResult(
+            id=strawberry.ID(str(row.get("id") or "")),
+            test_id=strawberry.ID(str(row.get("test_id") or "")),
+            variant_id=str(row.get("variant_id") or ""),
+            input=str(row.get("input") or ""),
+            output=str(row.get("output") or ""),
+            score=row.get("score"),
+            latency_ms=row.get("latency_ms"),
+            tokens_used=row.get("tokens_used"),
+            user_feedback=row.get("user_feedback"),
+            created_at=parse_datetime(row.get("created_at")),
         )
 
 
