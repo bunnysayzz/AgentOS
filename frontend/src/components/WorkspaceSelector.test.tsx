@@ -151,6 +151,28 @@ describe('WorkspaceSelector', () => {
     expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Demo Workspace')
   })
 
+  it('hides New workspace for a guest, but keeps View all workspaces', async () => {
+    // Guests see demo only: no workspace creation anywhere.
+    useAuthStore.setState({
+      accessToken: null, refreshToken: null, user: null,
+      isAuthenticated: false, justSignedIn: false, signedInAt: null,
+    })
+    const demo = {
+      id: 'demo-1', name: 'Demo Workspace', slug: 'demo', is_demo: true,
+      counts: { agents: 4, workflows: 3, prompts: 3, tools: 5, memory_entries: 3, artifacts: 1 },
+      published_agents: [],
+    }
+    queryClient.setQueryData(['demo-workspace'], demo)
+    ;(api.get as any).mockResolvedValue({ data: demo })
+    const user = userEvent.setup()
+    renderSelector()
+
+    await user.click(await screen.findByRole('button', { name: /select workspace/i }))
+    expect(await screen.findByText('Demo Workspace')).toBeInTheDocument()
+    expect(screen.queryByText('New workspace')).not.toBeInTheDocument()
+    expect(screen.getByText('View all workspaces')).toBeInTheDocument()
+  })
+
   it('lands on the dashboard when switching from another page', async () => {
     ;(api.get as any).mockResolvedValue({
       data: [
