@@ -43,7 +43,24 @@ function authHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
 
-function isUnauthenticatedError(error: unknown): boolean {
+// graphql-request ships no request timeout: a hung /graphql call used to
+// hang the Dashboard on its skeleton forever, with no error and no retry.
+// Abort at 30s, the same limit the axios client uses, so a stuck request
+// fails fast and the caller can fall back or show an error instead.
+export const GRAPHQL_TIMEOUT_MS = 30_000
+
+function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), GRAPHQL_TIMEOUT_MS)
+  return fetch(input, { ...init, signal: controller.signal }).finally(() =>
+    clearTimeout(timer),
+  )
+}
+
+export function isGraphQLUnauthenticatedError(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false
   const response = (error as { response?: unknown }).response
   if (typeof response !== 'object' || response === null) return false
@@ -82,10 +99,10 @@ async function requestGraphQL<T>(
   variables?: Record<string, unknown>,
 ): Promise<T> {
   const run = () =>
-    new GraphQLClient(getGraphQLUrl(), { headers: authHeaders() }).request<T>(
-      document,
-      variables,
-    )
+    new GraphQLClient(getGraphQLUrl(), {
+      headers: authHeaders(),
+      fetch: fetchWithTimeout,
+    }).request<T>(document, variables)
   try {
     const result = await run()
     // A success means the session is alive again (fresh login after
@@ -93,7 +110,7 @@ async function requestGraphQL<T>(
     logoutStarted = false
     return result
   } catch (error) {
-    if (!isUnauthenticatedError(error)) throw error
+    if (!isGraphQLUnauthenticatedError(error)) throw error
     // Local mode has no session to refresh and no login page; guests
     // browsing without a token render guest states. Same pass-through
     // as the axios interceptor.
