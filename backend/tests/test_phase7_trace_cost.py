@@ -48,6 +48,7 @@ from app.services import (
     workflow_service,
 )
 from app.services.model_pricing import calculate_cost
+from tests.gateway_fake import record_ledger_row
 
 
 async def _make_ws(db_session, test_user, name="Phase7 WS"):
@@ -171,6 +172,11 @@ class TestRunAgreesEverywhere:
         # pinned tool version, and the same totals.
         agent_row = await agent_service.get_agent_by_id(db_session, agent["id"])
         run = await run_store.create_run(db_session, agent_row, "hi", execution_id=eid)
+        # The ledger rows belong to this run: join them by trace id,
+        # so the run totals read from the ledger are the seeded ones.
+        for call in (call1, call2):
+            call["trace_id"] = str(run["id"])
+            db_session.set(mcp_service.LLM_CALLS, call["id"], call)
         run["tool_versions"] = [{"name": "calculator", "version": 3}]
         await run_store.add_step(db_session, run, {
             "kind": "model", "name": "model call", "status": "completed",
@@ -729,7 +735,9 @@ class TestTeamTrace:
 
         async def fake_raw(db, request, **kwargs):
             raw_calls["n"] += 1
-            return raw_script[raw_calls["n"] - 1]
+            resp = raw_script[raw_calls["n"] - 1]
+            record_ledger_row(db, request, resp, kwargs)
+            return resp
 
         monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion_raw", fake_raw)
 
@@ -756,7 +764,9 @@ class TestTeamTrace:
 
         async def fake_plain(db, request, **kwargs):
             plain_calls["n"] += 1
-            return plain_script[plain_calls["n"] - 1]
+            resp = plain_script[plain_calls["n"] - 1]
+            record_ledger_row(db, request, resp, kwargs)
+            return resp
 
         monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion", fake_plain)
 
@@ -1261,19 +1271,23 @@ class TestStandaloneRunLedger:
         agent = await _make_agent(db_session, ws, model_name="gpt-4o-mini")
         agent_row = await agent_service.get_agent_by_id(db_session, agent["id"])
         run = await run_store.create_run(db_session, agent_row, "hi", execution_id=None)
-        # The run row totals come from the steps, so give it a step.
+        # The run row totals come from the ledger, so give it a
+        # step carrying the same spend as its ledger row.
         await run_store.add_step(db_session, run, {
             "kind": "model", "name": "model call", "status": "completed",
             "model": "gpt-4o-mini", "prompt_tokens": 100, "completion_tokens": 50,
             "cost_usd": calculate_cost("gpt-4o-mini", 100, 50),
         })
         # The legacy call happened while the run was still running, as a
-        # real call would: after start, before completion.
+        # real call would: after start, before completion. Its
+        # execution id stays None (that is the legacy part); it joins
+        # the run by trace id, so the run totals read from the ledger.
         inside = mcp_service._record_call(
             db_session, ws["id"], agent["id"], None, LLMProvider.OPENAI,
             "gpt-4o-mini", None, [{"role": "user", "content": "hi"}],
             0.7, None, "hello", "stop", 100, 50,
             calculate_cost("gpt-4o-mini", 100, 50), 90, False, None, False,
+            trace_id=str(run["id"]),
         )
         run = run_store.finish_run(db_session, run, status="completed", output="hello")
         run = await run_store.get_run(db_session, str(run["id"]))

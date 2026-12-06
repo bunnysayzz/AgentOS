@@ -34,6 +34,8 @@ from app.services import (
     workflow_service,
 )
 
+from tests.gateway_fake import record_ledger_row
+
 
 # ─── Scripted gateway ─────────────────────────────────────────
 
@@ -796,11 +798,16 @@ class TestAcceptanceWorkflow:
         async def fake_raw(db, request, **kwargs):
             calls.append(request)
             if len(calls) == 1:
-                return _raw_response(tool_calls=[_tool_call("calculator", {"expression": "2+3"})])
-            return _raw_response(content="The total is 5.")
+                resp = _raw_response(tool_calls=[_tool_call("calculator", {"expression": "2+3"})])
+            else:
+                resp = _raw_response(content="The total is 5.")
+            record_ledger_row(db, request, resp, kwargs)
+            return resp
 
         async def fake_plain(db, request, **kwargs):
-            return _plain_response("noted")
+            resp = _plain_response("noted")
+            record_ledger_row(db, request, resp, kwargs)
+            return resp
 
         monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion_raw", fake_raw)
         monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion", fake_plain)

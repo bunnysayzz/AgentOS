@@ -15,6 +15,7 @@ from app.models.tool import ToolAuthType, ToolType
 from app.schemas.agent import AgentCreate
 from app.schemas.tool import ToolCreate
 from app.services import agent_runtime, agent_service, tool_service
+from tests.gateway_fake import record_ledger_row
 
 
 def _raw_response(content="", tool_calls=None, prompt=10, completion=5, cost=0.0001):
@@ -84,11 +85,14 @@ class TestSyncRun:
         async def fake_raw(db, request, **kwargs):
             calls.append(1)
             if len(calls) == 1:
-                return _raw_response(tool_calls=[{
+                resp = _raw_response(tool_calls=[{
                     "id": "call-1", "type": "function",
                     "function": {"name": "calculator", "arguments": json.dumps({"expression": "2+3"})},
                 }])
-            return _raw_response(content="The answer is 5.")
+            else:
+                resp = _raw_response(content="The answer is 5.")
+            record_ledger_row(db, request, resp, kwargs)
+            return resp
 
         monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion_raw", fake_raw)
 

@@ -520,7 +520,7 @@ class TestDashboardParity:
 from app.core.db import now_iso
 from app.models.telemetry import AuditAction
 from app.schemas.telemetry import TelemetryEventCreate
-from app.services import run_store, telemetry_service
+from app.services import mcp_service, run_store, telemetry_service
 
 
 async def _seed_run(db, agent_row, session_id="sess-1", **overrides):
@@ -528,7 +528,10 @@ async def _seed_run(db, agent_row, session_id="sess-1", **overrides):
 
     No LLM call: the row is built with ``run_store`` exactly as the
     runtime builds it, then finished so tokens, cost and duration
-    are set the same way REST sees them.
+    are set the same way REST sees them. The model step's spend is
+    backed by one ledger row joined by trace id: since T8 the run
+    totals are read from the ledger, so a step with no row behind it
+    would leave the run at zero.
     """
     run = await run_store.create_run(
         db,
@@ -540,6 +543,15 @@ async def _seed_run(db, agent_row, session_id="sess-1", **overrides):
         **overrides,
     )
     run["started_at"] = now_iso()
+    from app.models.mcp import LLMProvider
+
+    mcp_service._record_call(
+        db, run.get("workspace_id"), run.get("agent_id"),
+        run.get("execution_id"), LLMProvider.OPENAI,
+        "gpt-4o", None, [{"role": "user", "content": "hello"}],
+        0.7, None, "hi", "stop", 10, 5, 0.001, 0,
+        False, None, False, trace_id=str(run["id"]),
+    )
     await run_store.add_step(
         db,
         run,

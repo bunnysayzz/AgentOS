@@ -28,6 +28,8 @@ from app.services import (
     workflow_service,
 )
 
+from tests.gateway_fake import record_ledger_row
+
 
 def _raw_response(content="", tool_calls=None, prompt=10, completion=5, cost=0.0001):
     return {
@@ -105,12 +107,16 @@ def _install_gateway(monkeypatch, raw_script, plain_script):
     async def fake_raw(db, request, **kwargs):
         raw_calls["n"] += 1
         assert raw_calls["n"] <= len(raw_script), f"unexpected raw call {raw_calls['n']}"
-        return raw_script[raw_calls["n"] - 1]
+        resp = raw_script[raw_calls["n"] - 1]
+        record_ledger_row(db, request, resp, kwargs)
+        return resp
 
     async def fake_plain(db, request, **kwargs):
         plain_calls["n"] += 1
         assert plain_calls["n"] <= len(plain_script), f"unexpected plain call {plain_calls['n']}"
-        return plain_script[plain_calls["n"] - 1]
+        resp = plain_script[plain_calls["n"] - 1]
+        record_ledger_row(db, request, resp, kwargs)
+        return resp
 
     monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion_raw", fake_raw)
     monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion", fake_plain)
@@ -155,7 +161,9 @@ class TestT7OneRunRow:
         from app.services import execution_engine
 
         async def fake_plain(db, request, **kwargs):
-            return _plain_response("Hello from fake LLM")
+            resp = _plain_response("Hello from fake LLM")
+            record_ledger_row(db, request, resp, kwargs)
+            return resp
 
         monkeypatch.setattr(execution_engine.mcp_service, "route_chat_completion", fake_plain)
         execution = await agent_service.create_execution(db_session, setup["agent"]["id"], None)

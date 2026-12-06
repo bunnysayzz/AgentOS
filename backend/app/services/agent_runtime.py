@@ -20,9 +20,10 @@ Agents SDK ``Runner``:
   consecutive failures per tool
 - stop with an error after 3 identical tool calls, never loop silently
 - check the run budget (max steps, max tokens, max cost, max wall time)
-  before every LLM call, and reserve the estimated max cost of the next
-  call against the run budget and the workspace hard limit first
-  (``guardrails.check_reservation``)
+  before every LLM call; the gateway reserves the estimated max cost
+  of the next call against the run budget and the workspace hard limit
+  (``mcp_service.route`` is the one enforcement point), and a refused
+  call fails the run with a blocked guardrail step and zero spend
 - run the input rail (prompt-injection + PII) before the first model
   call: a hit ends the run with zero model spend
 - pause before a destructive tool executes, checkpoint the state, and
@@ -432,6 +433,7 @@ async def _call_model(
     user_id: str | None = None,
     run: dict | None = None,
     eval_run_id: str | None = None,
+    budget: dict | None = None,
 ) -> dict:
     """One LLM call with tools when bound, plain completion otherwise.
 
@@ -441,6 +443,8 @@ async def _call_model(
     so tool calls come back. ``run`` is the owning run row: passing it
     tells the gateway the call already has a run, so it records only
     the ledger row instead of creating a second run for the same call.
+    ``budget`` is the loop's resolved run budget: the gateway enforces
+    it (the one reservation point), the loop never reserves itself.
     """
     preferred = _preferred_provider(agent)
     request = ChatCompletionRequest(
@@ -459,6 +463,12 @@ async def _call_model(
     # case, so non-eval callers and their stand-ins see no new kwarg.
     if eval_run_id is not None:
         extra["eval_run_id"] = eval_run_id
+    # Same rule for budget: only pass it when the run actually has a
+    # max cost cap. The gateway reads the workspace limits itself, so
+    # a budget without a run cap changes nothing, and gateway
+    # stand-ins in tests (and older callers) do not accept the kwarg.
+    if budget is not None and budget.get("max_cost_usd") is not None:
+        extra["budget"] = budget
     if tool_schemas:
         return await mcp_service.route_chat_completion_raw(
             db,
@@ -1136,18 +1146,6 @@ async def run_agent_stream(
         for turn in range(budget["max_turns"]):
             try:
                 _check_budget(budget, run, started_mono)
-                # Pre-call reservation (LiteLLM pattern): the estimated
-                # max cost of the next call is reserved against the run
-                # budget and the workspace hard limit before the provider
-                # is called, so parallel calls cannot overshoot the cap.
-                guardrails.check_reservation(
-                    db, agent.get("workspace_id"), budget,
-                    run.get("cost_usd") or 0.0,
-                    agent.get("model_name") or "gpt-4o",
-                    messages, agent.get("max_tokens"),
-                    agent_id=str(agent["id"]),
-                    user_id=run.get("user_id"),
-                )
             except BudgetExceededError as exc:
                 await run_store.add_step(db, run, {
                     "kind": "guardrail",
@@ -1172,7 +1170,20 @@ async def run_agent_stream(
 
             model_started = time.monotonic()
             try:
-                raw = await _call_model(db, agent, messages, tool_schemas, execution_id, api_key_override, run.get("user_id"), run=run, eval_run_id=eval_run_id)
+                # The gateway reserves this call (the one enforcement
+                # point): a refused call raises BudgetExceededError
+                # here, and the loop records the block the same way
+                # its own pre-call check used to.
+                raw = await _call_model(db, agent, messages, tool_schemas, execution_id, api_key_override, run.get("user_id"), run=run, eval_run_id=eval_run_id, budget=budget)
+            except BudgetExceededError as exc:
+                await run_store.add_step(db, run, {
+                    "kind": "guardrail",
+                    "name": "budget reservation",
+                    "status": "blocked",
+                    "input": "next model call",
+                    "error_message": str(exc),
+                })
+                raise
             except Exception as exc:
                 raise RunError(str(exc))
             provider_used = raw.get("provider") or provider_used
