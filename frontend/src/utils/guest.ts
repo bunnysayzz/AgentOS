@@ -13,6 +13,3 @@ export function useIsGuest(): boolean {
 export function isGuestNow(): boolean {
   return !useAuthStore.getState().isAuthenticated && !isLocalMode()
 }
-
-export const GUEST_BANNER_TEXT =
-  'Guest demo - read-only, data resets hourly. Sign up / Log in to save your work'
