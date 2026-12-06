@@ -8,33 +8,23 @@ The guest user is a real context user with ``is_guest=True`` and no
 workspace memberships.
 
 Workspace scoping is enforced by one helper, ``require_workspace``,
-used by every resolver that takes a workspace id. It mirrors the
-three REST dependencies in ``backend/app/api/workspaces.py`` exactly,
-and errors surface as GraphQL errors with ``extensions.code``
-``FORBIDDEN`` / ``NOT_FOUND`` matching REST 403 / 404.
+used by every resolver that takes a workspace id. It calls the one
+REST check in ``backend/app/api/workspaces.py`` directly (T3), and
+errors surface as GraphQL errors with ``extensions.code`` ``FORBIDDEN``
+/ ``NOT_FOUND`` matching REST 403 / 404.
 """
 
 from dataclasses import dataclass, field
 
-from fastapi import Depends
+from fastapi import Depends, HTTPException
 from graphql import GraphQLError
 from strawberry.fastapi import BaseContext
 
 from app.api.deps import get_current_user_or_guest, is_guest_user
 from app.core.database import get_db
 from app.core.db import AnyDB
-from app.core.config import settings
 from app.graphql.loaders import Loaders
 from app.models.workspace import MembershipRole
-from app.services import workspace_service
-
-ROLE_HIERARCHY = {
-    MembershipRole.VIEWER: 0,
-    MembershipRole.MEMBER: 1,
-    MembershipRole.ADMIN: 2,
-    MembershipRole.OWNER: 3,
-}
-
 
 @dataclass
 class GraphQLContext(BaseContext):
@@ -80,80 +70,39 @@ def _not_found(detail: str = "Workspace not found") -> GraphQLError:
     return GraphQLError(detail, extensions={"code": "NOT_FOUND"})
 
 
-def _role_level(role) -> int:
-    """Numeric level for a stored membership role, -1 when unknown."""
-    if isinstance(role, MembershipRole):
-        return ROLE_HIERARCHY[role]
-    try:
-        return ROLE_HIERARCHY[MembershipRole(str(role))]
-    except ValueError:
-        return -1
-
-
-def _membership_role(membership) -> object:
-    if membership is None:
-        return None
-    if isinstance(membership, dict):
-        return membership.get("role")
-    return getattr(membership, "role", None)
-
-
-async def _load_workspace(ctx: GraphQLContext, workspace_id: str) -> dict:
-    """Fetch the workspace row, or raise NOT_FOUND.
-
-    Mirrors the lookup at the top of the REST workspace dependencies:
-    a missing workspace 404s, except in local mode where any lookup
-    resolves to the default workspace.
-    """
-    workspace = await workspace_service.get_workspace_by_id(ctx.db, str(workspace_id))
-    if workspace is None:
-        if settings.is_local_mode:
-            return await workspace_service.get_or_create_default_workspace(
-                ctx.db, ctx.user
-            )
-        raise _not_found()
-    return workspace
+# ─── Workspace access: the one REST helper ────────────────
+# GraphQL used to mirror the three REST dependencies line by line
+# (its own loader, membership fetch, and role hierarchy). That copy
+# drifted once already; it now calls ``require_workspace_access``
+# from ``app.api.workspaces`` directly, and only translates the
+# HTTPException it raises into a GraphQLError with ``extensions.code``
+# ``FORBIDDEN`` / ``NOT_FOUND``, matching REST 403 / 404.
 
 
 async def require_workspace_strict(
     ctx: GraphQLContext, workspace_id: str
 ) -> dict:
-    """Strict membership check, mirroring ``get_workspace_or_404``.
+    """Strict membership check: the one helper, no demo carve-out.
 
     The workspace must exist and the caller must be a member or a
     superuser. Sensitive surfaces (secrets, budgets, evaluations,
     A/B tests) use this, never the guest-readable ``read`` path.
     Guests never pass it: they hold no membership anywhere.
     """
-    workspace = await _load_workspace(ctx, workspace_id)
-    membership = await workspace_service.get_workspace_membership(
-        ctx.db, str(ctx.user.get("id") or ""), str(workspace_id)
-    )
-    if membership is None and not ctx.user.get("is_superuser"):
-        raise _forbidden()
-    return workspace
+    return await require_workspace(ctx, workspace_id, "strict")
 
 
 async def _require_workspace_role(
     ctx: GraphQLContext, workspace_id: str, minimum: MembershipRole
 ) -> dict:
-    """Mirror ``require_workspace_role`` for one minimum role.
+    """Role check through the one helper, for one minimum role.
 
     Superusers bypass, exactly as REST does. A guest has no role in
     any workspace, so a guest calling a write or admin path gets
     FORBIDDEN, the same answer REST gives a caller with no membership.
     """
-    workspace = await require_workspace_strict(ctx, workspace_id)
-    if ctx.user.get("is_superuser"):
-        return workspace
-    membership = await workspace_service.get_workspace_membership(
-        ctx.db, str(ctx.user.get("id") or ""), str(workspace_id)
-    )
-    if membership is None:
-        raise _forbidden()
-    if _role_level(_membership_role(membership)) < ROLE_HIERARCHY[minimum]:
-        raise _forbidden(f"Requires at least {minimum.value} role")
-    return workspace
+    access = "admin" if minimum == MembershipRole.ADMIN else "write"
+    return await require_workspace(ctx, workspace_id, access)
 
 
 async def require_workspace(
@@ -161,41 +110,40 @@ async def require_workspace(
 ) -> dict:
     """Check workspace access for a resolver, then return the row.
 
-    ``access`` is ``read``, ``write``, ``admin``, or ``strict``:
+    ``access`` is ``read``, ``write``, ``admin``, ``owner``, or ``strict``:
 
-    - ``read`` mirrors ``get_workspace_for_guest_read``: members read
-      their own workspaces, guests and signed-in non-members read the
-      public demo workspace only, anything else is 403. Every read
-      query uses this.
-    - ``write`` mirrors ``require_workspace_role(MEMBER)``.
-    - ``admin`` mirrors ``require_workspace_role(ADMIN)``.
-    - ``owner`` mirrors ``require_workspace_role(OWNER)``.
-    - ``strict`` mirrors ``get_workspace_or_404``: membership only,
-      no demo carve-out, for sensitive surfaces.
+    - ``read`` mirrors the guest-readable path: members read their own
+      workspaces, guests and signed-in non-members read the public demo
+      workspace only, anything else is 403. Every read query uses this.
+    - ``write`` mirrors a MEMBER role check.
+    - ``admin`` mirrors an ADMIN role check.
+    - ``owner`` mirrors an OWNER role check.
+    - ``strict`` mirrors membership-only access, no demo carve-out,
+      for sensitive surfaces.
 
     The check happens before any data is loaded: a resolver never
-    trusts a client-supplied workspace id on its own.
+    trusts a client-supplied workspace id on its own. API key scopes
+    apply here exactly as on REST (``read`` / ``write`` / ``admin``),
+    because the context user came through the same verifier.
     """
+    from app.api.workspaces import require_workspace_access
+
     if access == "read":
-        workspace = await _load_workspace(ctx, workspace_id)
-        if workspace.get("is_demo"):
-            return workspace
-        if ctx.is_guest:
-            raise _forbidden(
-                "This workspace is not public. Sign in to access your workspaces."
-            )
-        membership = await workspace_service.get_workspace_membership(
-            ctx.db, str(ctx.user.get("id") or ""), str(workspace_id)
-        )
-        if membership is None and not ctx.user.get("is_superuser"):
-            raise _forbidden()
-        return workspace
-    if access == "write":
-        return await _require_workspace_role(ctx, workspace_id, MembershipRole.MEMBER)
-    if access == "admin":
-        return await _require_workspace_role(ctx, workspace_id, MembershipRole.ADMIN)
-    if access == "owner":
-        return await _require_workspace_role(ctx, workspace_id, MembershipRole.OWNER)
-    if access == "strict":
-        return await require_workspace_strict(ctx, workspace_id)
-    raise ValueError(f"Unknown workspace access level: {access!r}")
+        kwargs = {"allow_demo_read": True, "required_scope": "read"}
+    elif access == "write":
+        kwargs = {"minimum_role": MembershipRole.MEMBER, "required_scope": "write"}
+    elif access == "admin":
+        kwargs = {"minimum_role": MembershipRole.ADMIN, "required_scope": "admin"}
+    elif access == "owner":
+        kwargs = {"minimum_role": MembershipRole.OWNER, "required_scope": "admin"}
+    elif access == "strict":
+        kwargs = {"required_scope": "read"}
+    else:
+        raise ValueError(f"Unknown workspace access level: {access!r}")
+
+    try:
+        return await require_workspace_access(ctx.db, ctx.user, workspace_id, **kwargs)
+    except HTTPException as e:
+        if e.status_code == 404:
+            raise _not_found()
+        raise _forbidden(str(e.detail) if e.detail else "Access denied")

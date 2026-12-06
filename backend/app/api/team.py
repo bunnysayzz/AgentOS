@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, EmailStr
 
 from app.api.deps import get_current_active_user
-from app.api.workspaces import get_workspace_or_404
+from app.api.workspaces import require_workspace_access
 from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.services import team_service
@@ -13,7 +13,7 @@ from app.services.workspace_service import WorkspaceError
 router = APIRouter(prefix="/workspaces/{workspace_id}/team", tags=["team"])
 
 # Token routes live outside the workspace prefix: the invitee is not a
-# member yet, so the workspace membership check in get_workspace_or_404
+# member yet, so the workspace membership check in require_workspace_access
 # would 403 every accept. These only need a signed-in user.
 invites_router = APIRouter(prefix="/invites", tags=["invites"])
 
@@ -54,7 +54,7 @@ async def list_invites(
     current_user: dict = Depends(get_current_active_user),
 ):
     """List pending invitations for a workspace."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     return team_service.list_invites(db, workspace["id"])
 
 
@@ -71,7 +71,7 @@ async def create_invite(
     mail transport, so nothing is emailed: the caller copies the invite
     link and sends it themselves. The token is shown once, never stored.
     """
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     await _require_admin_async(db, workspace["id"], current_user)
 
     return team_service.create_invite(
@@ -91,7 +91,7 @@ async def cancel_invite(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Cancel a pending invitation (Admin+ only, scoped to this workspace)."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     await _require_admin_async(db, workspace["id"], current_user)
     try:
         team_service.cancel_invite(db, workspace["id"], invite_id)
@@ -202,7 +202,7 @@ async def get_member_permissions(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Get permissions for a member."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
 
     from app.services.workspace_service import get_workspace_membership
     membership = await get_workspace_membership(db, user_id, workspace["id"])
@@ -225,7 +225,7 @@ async def update_member_role(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Update a member's role (Admin+ only)."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
 
     from app.services.workspace_service import get_workspace_membership
     membership = await get_workspace_membership(db, current_user["id"], workspace["id"])
@@ -247,7 +247,7 @@ async def get_activity_feed(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Get recent activity for a workspace."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     return team_service.get_activity_feed(db, workspace["id"], limit)
 
 
@@ -258,5 +258,5 @@ async def get_activity_stats(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Get activity statistics for a workspace."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     return team_service.get_activity_stats(db, workspace["id"])

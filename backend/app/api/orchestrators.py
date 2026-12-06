@@ -29,7 +29,7 @@ from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.api.agent_runs import _post_webhook
 from app.api.deps import get_current_user
-from app.api.workspaces import get_workspace_for_guest_read, require_workspace_role
+from app.api.workspaces import workspace_access
 from app.models.workspace import MembershipRole, Workspace
 from app.services import agent_service, orchestrator_runner, orchestrator_service, run_store, supervisor_service
 from app.services.orchestrator_service import OrchestratorValidationError
@@ -107,7 +107,7 @@ def _budget_overrides(body: OrchestratorRunCreate) -> dict:
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_orchestrator(
     body: OrchestratorCreate,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     current_user: dict = Depends(get_current_user),
     db: FirestoreDB = Depends(get_db),
 ):
@@ -130,7 +130,7 @@ async def create_orchestrator(
 
 @router.get("")
 async def list_orchestrators(
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: FirestoreDB = Depends(get_db),
@@ -150,7 +150,7 @@ async def list_orchestrators(
 @router.get("/{orchestrator_id}")
 async def get_orchestrator(
     orchestrator_id: UUID,
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     db: FirestoreDB = Depends(get_db),
 ):
     orchestrator = await _get_orchestrator_or_404(db, workspace, orchestrator_id)
@@ -161,7 +161,7 @@ async def get_orchestrator(
 async def update_orchestrator(
     orchestrator_id: UUID,
     body: OrchestratorUpdate,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
 ):
     orchestrator = await _get_orchestrator_or_404(db, workspace, orchestrator_id)
@@ -177,7 +177,7 @@ async def update_orchestrator(
 @router.delete("/{orchestrator_id}")
 async def delete_orchestrator(
     orchestrator_id: UUID,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
 ):
     orchestrator = await _get_orchestrator_or_404(db, workspace, orchestrator_id)
@@ -289,7 +289,7 @@ async def _orchestrator_run_events(db: FirestoreDB, run: dict):
 async def run_orchestrator_endpoint(
     orchestrator_id: UUID,
     body: OrchestratorRunCreate,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     current_user: dict = Depends(get_current_user),
     db: FirestoreDB = Depends(get_db),
 ):
@@ -364,7 +364,7 @@ async def _get_run_agent(db: FirestoreDB, orchestrator: dict) -> dict:
 @router.get("/{orchestrator_id}/runs")
 async def list_orchestrator_runs(
     orchestrator_id: UUID,
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     status_filter: str | None = Query(None, alias="status"),
     trigger_source: str | None = Query(None, description="manual, api, schedule, webhook"),
     page: int = Query(1, ge=1),
@@ -390,7 +390,7 @@ async def list_orchestrator_runs(
 async def stream_orchestrator_run(
     orchestrator_id: UUID,
     run_id: UUID,
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Re-attach to an orchestrator run's event stream (same events as POST stream)."""
@@ -409,7 +409,7 @@ async def stream_orchestrator_run(
 async def get_orchestrator_run(
     orchestrator_id: UUID,
     run_id: UUID,
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Parent trace for an orchestrator run, with each child run expanded."""

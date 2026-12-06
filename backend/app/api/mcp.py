@@ -8,7 +8,8 @@ from fastapi.responses import StreamingResponse
 
 from app.core.db import FirestoreDB
 from app.core.database import get_db
-from app.api.deps import get_current_active_user, require_superuser
+from app.api.deps import get_current_active_user, require_api_key_scope, require_superuser
+from app.api.workspaces import require_workspace_access
 from app.schemas.mcp import (
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -90,6 +91,7 @@ async def chat_completions(
     workspace_id: UUID | None = Query(None),
     db: FirestoreDB = Depends(get_db),
     current_user: dict = Depends(get_current_active_user),
+    _scope: None = Depends(require_api_key_scope("write")),
 ):
     """Send a chat completion request to an LLM model.
 
@@ -98,21 +100,14 @@ async def chat_completions(
     POST /demo/chat with a published demo agent instead.
 
     If workspace_id is provided, the call is scoped to that workspace
-    and the user must have access.
+    and the user must have access. A chat spends provider budget, so an
+    API key caller needs the ``write`` scope for it, scoped or not.
     """
     # Verify workspace access if specified
     if workspace_id:
-        if not current_user:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Authentication required for workspace-scoped chat",
-            )
-        from app.services import workspace_service
-        membership = await workspace_service.get_workspace_membership(
-            db, current_user.id, workspace_id
+        await require_workspace_access(
+            db, current_user, workspace_id, required_scope="write"
         )
-        if membership is None and not current_user.is_superuser:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to workspace")
 
     try:
         # request.prompt_id / request.ab_test_id ride along on the request:
@@ -133,6 +128,7 @@ async def chat_stream(
     workspace_id: UUID | None = Query(None),
     db: FirestoreDB = Depends(get_db),
     current_user: dict = Depends(get_current_active_user),
+    _scope: None = Depends(require_api_key_scope("write")),
 ):
     """Stream a chat completion to an LLM model (Server-Sent Events).
 
@@ -141,17 +137,9 @@ async def chat_stream(
     ``{"type":"error",...}``. Same workspace auth as the non-streaming route.
     """
     if workspace_id:
-        if not current_user:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Authentication required for workspace-scoped chat",
-            )
-        from app.services import workspace_service
-        membership = await workspace_service.get_workspace_membership(
-            db, current_user.id, workspace_id
+        await require_workspace_access(
+            db, current_user, workspace_id, required_scope="write"
         )
-        if membership is None and not current_user.is_superuser:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to workspace")
 
     async def event_stream():
         async for evt in mcp_service.stream_chat_completion(
@@ -226,6 +214,7 @@ async def list_models(
 async def seed_models(
     db: FirestoreDB = Depends(get_db),
     current_user: dict = Depends(get_current_active_user),
+    _scope: None = Depends(require_api_key_scope("write")),
 ):
     """Seed default model pricing into the registry (idempotent)."""
     count = await mcp_service.seed_default_models(db)
@@ -248,9 +237,9 @@ async def _resolve_cost_scope(
 
     user_id = str(current_user.get("id") or "")
     if workspace_id is not None:
-        membership = await workspace_service.get_workspace_membership(db, user_id, workspace_id)
-        if membership is None and not current_user.get("is_superuser"):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to workspace")
+        await require_workspace_access(
+            db, current_user, workspace_id, required_scope="read"
+        )
         return [str(workspace_id)]
     if current_user.get("is_superuser"):
         return None

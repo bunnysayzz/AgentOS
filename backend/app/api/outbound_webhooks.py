@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.api.deps import get_current_active_user
-from app.api.workspaces import get_workspace_or_404
+from app.api.workspaces import require_workspace_access
 from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.services import outbound_webhooks
@@ -32,7 +32,7 @@ async def create_subscription(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Subscribe a URL to run events. The signing secret is returned once, here only."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     await _require_admin(db, workspace["id"], current_user)
     try:
         sub = outbound_webhooks.create_subscription(
@@ -50,7 +50,7 @@ async def list_subscriptions(
     current_user: dict = Depends(get_current_active_user),
 ):
     """List subscriptions. Secrets are never returned after creation."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     return outbound_webhooks.list_subscriptions(db, workspace["id"])
 
 
@@ -62,7 +62,7 @@ async def get_subscription(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Get one subscription. The secret is never returned after creation."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     sub = outbound_webhooks.get_subscription(db, subscription_id)
     if sub is None or sub.get("workspace_id") != workspace["id"]:
         raise HTTPException(status_code=404, detail="Subscription not found")
@@ -77,7 +77,7 @@ async def delete_subscription(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Delete a subscription. Its deliveries stay in the log."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     await _require_admin(db, workspace["id"], current_user)
     sub = outbound_webhooks.get_subscription(db, subscription_id)
     if sub is None or sub.get("workspace_id") != workspace["id"]:
@@ -94,7 +94,7 @@ async def rotate_secret(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Issue a new signing secret. Returned once, here only."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     await _require_admin(db, workspace["id"], current_user)
     sub = outbound_webhooks.get_subscription(db, subscription_id)
     if sub is None or sub.get("workspace_id") != workspace["id"]:
@@ -112,7 +112,7 @@ async def list_deliveries(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Delivery log for the workspace, newest first."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     return outbound_webhooks.list_deliveries(db, workspace["id"], subscription_id, status, limit)
 
 
@@ -124,7 +124,7 @@ async def retry_delivery(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Retry one failed delivery now."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     await _require_admin(db, workspace["id"], current_user)
     delivery = db.get(outbound_webhooks.DELIVERIES, delivery_id)
     if delivery is None or delivery.get("workspace_id") != workspace["id"]:
@@ -139,6 +139,6 @@ async def retry_failed(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Retry every failed delivery in the workspace whose backoff has elapsed."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     await _require_admin(db, workspace["id"], current_user)
     return await outbound_webhooks.retry_failed_deliveries(db, workspace["id"])

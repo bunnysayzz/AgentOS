@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.api.deps import get_current_active_user
-from app.api.workspaces import get_workspace_or_404
+from app.api.workspaces import require_workspace_access
 from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.services import ab_testing
@@ -47,7 +47,7 @@ async def list_tests(
     current_user: dict = Depends(get_current_active_user),
 ):
     """List all A/B tests for a workspace."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     return ab_testing.list_ab_tests(db, workspace["id"])
 
 
@@ -59,7 +59,7 @@ async def create_test(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Create a new A/B test."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     return ab_testing.create_ab_test(
         db, workspace["id"],
         name=test_in.name,
@@ -78,7 +78,7 @@ async def get_test(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Get an A/B test by ID."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     test = ab_testing.get_ab_test(db, test_id)
     if not test or test.get("workspace_id") != workspace["id"]:
         raise HTTPException(status_code=404, detail="Test not found")
@@ -93,7 +93,7 @@ async def start_test(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Start an A/B test."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     return ab_testing.start_ab_test(db, test_id)
 
 
@@ -105,7 +105,7 @@ async def stop_test(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Stop an A/B test."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     return ab_testing.stop_ab_test(db, test_id)
 
 
@@ -117,7 +117,7 @@ async def get_results(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Get aggregated results for an A/B test."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     return ab_testing.get_test_results(db, test_id)
 
 
@@ -130,7 +130,7 @@ async def record_result(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Record a result for an A/B test variant."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     return ab_testing.record_ab_result(
         db, test_id,
         variant_id=result_in.variant_id,
@@ -153,7 +153,7 @@ async def list_variants(
     current_user: dict = Depends(get_current_active_user),
 ):
     """List all variants for an A/B test."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     return ab_testing.list_variants(db, test_id)
 
 
@@ -167,7 +167,7 @@ async def update_variant(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Update a variant."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     return ab_testing.update_variant(
         db, variant_id,
         update_in.model_dump(exclude_unset=True),

@@ -73,7 +73,7 @@ async def resolve_workspace(
 
     Membership or the demo carve-out, through ``require_workspace``
     with ``read`` access, exactly as REST's
-    ``get_workspace_for_guest_read``.
+    ``workspace_access(allow_demo_read=True)``.
     """
     ctx = info.context
     row = await require_workspace(ctx, str(workspace_id), "read")

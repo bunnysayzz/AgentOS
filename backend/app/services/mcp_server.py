@@ -15,13 +15,16 @@ state leaks between calls.
 
 from contextvars import ContextVar
 
+from fastapi import HTTPException
 from mcp.server.mcpserver import MCPServer
 
+from app.api.workspaces import require_workspace_access
 from app.core.db import make_db
 from app.schemas.mcp import ChatCompletionRequest, ChatMessage
 from app.schemas.memory import MemoryEntryCreate
 from app.services import (
     agent_service,
+    api_key_service,
     auth_service,
     custom_mcp_service,
     mcp_service,
@@ -32,12 +35,17 @@ from app.services import (
 
 mcp = MCPServer("agentos")
 
-# The MCP auth middleware in app.main sets this per request from the
-# verified ``agos_`` API key, so tools know which user is calling.
-# The shared MCP_ACCESS_TOKEN path has no user, so it gets no
-# workspace access (documented in the PR): only agos_ keys are scoped.
+# The MCP auth middleware in app.main sets these per request from the
+# verified ``agos_`` API key, so tools know which user is calling and
+# which scopes the key grants. The shared MCP_ACCESS_TOKEN path has no
+# user and no key, so it gets no workspace access (documented in the
+# PR): only agos_ keys are scoped. Tests set the user id directly and
+# leave the key record unset, which means "no key, no scope cap".
 current_mcp_user_id: ContextVar[str | None] = ContextVar(
     "agentos_mcp_user_id", default=None
+)
+current_mcp_key_scopes: ContextVar[dict | None] = ContextVar(
+    "agentos_mcp_key", default=None
 )
 
 
@@ -45,18 +53,40 @@ def _current_user_id() -> str | None:
     return current_mcp_user_id.get()
 
 
-async def _require_membership(db, user_id: str | None, workspace_id: str) -> bool:
-    """True when the caller may touch this workspace: a member, or a
-    superuser. No user id (shared-token calls) never passes."""
+def _key_scope_ok(*scopes: str) -> bool:
+    """True when the caller's key grants the scopes, or no key is in play.
+
+    Shared-token calls and direct test calls carry no key record, so
+    they are not scope-checked here; the workspace check below still
+    applies to them (shared-token calls have no user, so they fail it).
+    """
+    record = current_mcp_key_scopes.get()
+    if record is None:
+        return True
+    return api_key_service.key_has_scope(record, *scopes)
+
+
+async def _require_membership(
+    db, user_id: str | None, workspace_id: str, **kwargs
+) -> bool:
+    """True when the caller may touch this workspace.
+
+    Runs the one workspace access check: a member, a superuser, or the
+    demo carve-out when the caller asked for it (``allow_demo_read`` /
+    ``allow_demo_run``). No user id (shared-token calls) never passes.
+    A 404/403 from the check is False here, matching the old behaviour
+    of answering "no access" instead of raising.
+    """
     if not user_id:
         return False
-    membership = await workspace_service.get_workspace_membership(
-        db, user_id, workspace_id
-    )
-    if membership is not None:
-        return True
     user = auth_service.get_user_by_id(db, user_id)
-    return bool(user and user.get("is_superuser"))
+    if user is None:
+        return False
+    try:
+        await require_workspace_access(db, user, workspace_id, **kwargs)
+    except HTTPException:
+        return False
+    return True
 
 
 def _no_access(workspace_id: str) -> dict:
@@ -76,6 +106,8 @@ async def list_workspaces() -> list[dict]:
     """
     db = make_db()
     user_id = _current_user_id()
+    if not _key_scope_ok("read"):
+        return []
     rows = db.query(workspace_service.WORKSPACES)
     out = []
     for w in rows:
@@ -101,7 +133,9 @@ async def list_workspaces() -> list[dict]:
 async def list_agents(workspace_id: str) -> list[dict]:
     """List agents in a workspace (id, name, model, status)."""
     db = make_db()
-    if not await _require_membership(db, _current_user_id(), workspace_id):
+    if not await _require_membership(
+        db, _current_user_id(), workspace_id, allow_demo_read=True, required_scope="read"
+    ):
         raise ValueError(f"no access to workspace '{workspace_id}'")
     agents, _ = await agent_service.list_workspace_agents(db, workspace_id)
     return [
@@ -125,7 +159,9 @@ async def run_agent(workspace_id: str, agent_name: str, input: str) -> dict:
     Returns the completed execution: status, response, tokens, cost.
     """
     db = make_db()
-    if not await _require_membership(db, _current_user_id(), workspace_id):
+    if not await _require_membership(
+        db, _current_user_id(), workspace_id, allow_demo_run=True, required_scope="write"
+    ):
         return _no_access(workspace_id)
     agents, _ = await agent_service.list_workspace_agents(db, workspace_id)
     agent = next(
@@ -170,7 +206,9 @@ async def list_tools(workspace_id: str | None = None) -> list[dict]:
     """
     db = make_db()
     if workspace_id:
-        if not await _require_membership(db, _current_user_id(), workspace_id):
+        if not await _require_membership(
+            db, _current_user_id(), workspace_id, allow_demo_read=True, required_scope="read"
+        ):
             raise ValueError(f"no access to workspace '{workspace_id}'")
         tools, _ = await tool_service.list_workspace_tools(db, workspace_id)
         mcp_tools, _unavailable = await custom_mcp_service.list_enabled_mcp_tools(
@@ -201,7 +239,9 @@ async def execute_tool(workspace_id: str, tool_name: str, params: dict) -> dict:
     ask first.
     """
     db = make_db()
-    if not await _require_membership(db, _current_user_id(), workspace_id):
+    if not await _require_membership(
+        db, _current_user_id(), workspace_id, required_scope="write"
+    ):
         return _no_access(workspace_id)
     tools, _ = await tool_service.list_workspace_tools(db, workspace_id)
     tool = next(
@@ -249,6 +289,8 @@ async def execute_tool(workspace_id: str, tool_name: str, params: dict) -> dict:
 async def chat(message: str, model: str = "gpt-4o-mini", system_prompt: str | None = None) -> dict:
     """Send a chat message through the LLM gateway (provider fallback included)."""
     db = make_db()
+    if not _key_scope_ok("write"):
+        return {"ok": False, "error": "API key lacks the 'write' scope"}
     messages = []
     if system_prompt:
         messages.append(ChatMessage(role="system", content=system_prompt))
@@ -275,7 +317,9 @@ async def chat(message: str, model: str = "gpt-4o-mini", system_prompt: str | No
 async def memory_search(workspace_id: str, query: str, limit: int = 10) -> list[dict]:
     """Search a workspace's memory by keyword."""
     db = make_db()
-    if not await _require_membership(db, _current_user_id(), workspace_id):
+    if not await _require_membership(
+        db, _current_user_id(), workspace_id, allow_demo_read=True, required_scope="read"
+    ):
         raise ValueError(f"no access to workspace '{workspace_id}'")
     return await memory_service.search_memory(
         db, query, workspace_id=workspace_id, limit=min(limit, 50)
@@ -291,7 +335,9 @@ async def memory_store(
 ) -> dict:
     """Store a memory entry in a workspace."""
     db = make_db()
-    if not await _require_membership(db, _current_user_id(), workspace_id):
+    if not await _require_membership(
+        db, _current_user_id(), workspace_id, required_scope="write"
+    ):
         return _no_access(workspace_id)
     entry = await memory_service.create_entry(
         db,
