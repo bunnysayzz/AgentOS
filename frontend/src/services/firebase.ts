@@ -671,6 +671,23 @@ export async function deleteAvatar(): Promise<void> {
 }
 
 /**
+ * Whether the signed-in Firebase user has an email/password credential.
+ * A Google-only (or SSO-only) account has no password to change here:
+ * the change form would always fail re-authentication, so the Security
+ * tab hides it and explains why instead. Returns null when unknown
+ * (local mode, Firebase not configured, or no signed-in user) - callers
+ * fail open to showing the form, as today.
+ */
+export function firebaseHasPasswordProvider(): boolean | null {
+  // Local mode: no Firebase user exists to inspect.
+  if (isLocalMode()) return null
+
+  const user = auth?.currentUser
+  if (!user) return null
+  return (user.providerData ?? []).some((p) => p.providerId === 'password')
+}
+
+/**
  * Change the user's password. Passwords are owned by Firebase Auth - the
  * backend no longer stores them. Requires the current password to re-auth.
  */
