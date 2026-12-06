@@ -432,3 +432,39 @@ class TestTriggerSource:
         assert resp.status_code == 200, resp.text
         trace = await client.get(f"{url}/{resp.json()['run_id']}", headers=auth_headers)
         assert trace.json()["trigger_source"] == "manual"
+
+
+class TestWorkflowCronTriggerSource:
+    async def test_workflow_cron_fires_execution_with_schedule_trigger_source(
+        self, db_session: FirestoreDB, test_user: dict, monkeypatch
+    ):
+        """C5: a workflow cron fires an execution with trigger_source='schedule'."""
+        from app.core import scheduler as sched
+        from app.models.workflow import WorkflowStatus
+        from app.schemas.workflow import WorkflowCreate
+        from app.schemas.workspace import WorkspaceCreate
+        from app.services import workflow_service, workspace_service
+
+        ws = await workspace_service.create_workspace(
+            db_session, WorkspaceCreate(name="WF Cron WS"), owner=test_user
+        )
+        wf = await workflow_service.create_workflow(
+            db_session,
+            ws["id"],
+            WorkflowCreate(
+                name="Cron WF",
+                trigger_type="schedule",
+                schedule_cron="* * * * *",
+                dag_definition={"nodes": [{"id": "a1", "type": "agent", "name": "Nope"}], "edges": []},
+            ),
+        )
+        wf["status"] = WorkflowStatus.ACTIVE.value
+        db_session.set(workflow_service.WORKFLOWS, wf["id"], wf)
+
+        monkeypatch.setattr(sched, "_schedule", lambda db, fn: None)
+
+        assert await sched.scheduler_tick(db_session) == 1
+        execs, total = await workflow_service.list_executions(db_session, wf["id"])
+        assert total == 1
+        assert execs[0]["trigger_source"] == "schedule"
+        assert execs[0]["triggered_by"] == "scheduler"

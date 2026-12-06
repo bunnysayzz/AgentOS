@@ -17,6 +17,7 @@ import { useCanvasStore } from '@/stores/canvas'
 import { apiErrorMessage, type WorkflowExecution } from '@/types/api'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
+import { getApiBaseUrl } from '@/utils/runtimeEnv'
 import Palette from '@/components/canvas/Palette'
 import NodeInspector from '@/components/canvas/NodeInspector'
 import TestDrawer from '@/components/canvas/TestDrawer'
@@ -27,6 +28,97 @@ import type { WF } from './WorkflowDetail'
 
 const nodeTypes = { canvas: NodeCard, trigger: TriggerNode }
 const edgeTypes = { canvas: CanvasEdge }
+
+/** Per-trigger summary next to the badge: the URL to copy, or the curl. */
+function TriggerDetails({ wsId, workflow }: { wsId: string; workflow: WF }) {
+  const [copied, setCopied] = useState<string | null>(null)
+  const [webhookPath, setWebhookPath] = useState<string | null>(null)
+  const type = (workflow.trigger_type || 'manual').toLowerCase()
+
+  const getToken = useMutation({
+    mutationFn: () =>
+      api
+        .get<{ webhook_path?: string }>(`/workspaces/${wsId}/workflows/${workflow.id}/webhook-token`)
+        .then((r) => r.data),
+    onSuccess: (data) => setWebhookPath(data.webhook_path || ''),
+    onError: (err: unknown) => toast.error('Webhook URL', apiErrorMessage(err, 'Could not load webhook URL (Admin role required)')),
+  })
+
+  const copy = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(key)
+      setTimeout(() => setCopied(null), 1500)
+    } catch {
+      /* clipboard unavailable */
+    }
+  }
+
+  if (type === 'webhook') {
+    const url = webhookPath ? `${window.location.origin}${webhookPath}` : ''
+    return (
+      <>
+        {webhookPath ? (
+          <>
+            <code className="font-mono text-xs text-surface-300 truncate max-w-xs" title={url}>
+              {url}
+            </code>
+            <button type="button" onClick={() => copy('webhook', url)} className="btn-secondary text-xs py-1 px-2">
+              {copied === 'webhook' ? '✓ Copied' : 'Copy URL'}
+            </button>
+            <button
+              type="button"
+              onClick={() => copy('webhook-test', `${url}?test=1`)}
+              className="btn-secondary text-xs py-1 px-2"
+              title="Test URL: fires a test execution, works for drafts too"
+            >
+              {copied === 'webhook-test' ? '✓ Copied' : 'Copy test URL'}
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            onClick={() => getToken.mutate()}
+            disabled={getToken.isPending}
+            className="btn-secondary text-xs py-1 px-2"
+          >
+            {getToken.isPending ? 'Generating…' : 'Get webhook URL'}
+          </button>
+        )}
+      </>
+    )
+  }
+  if (type === 'form') {
+    const url = `${window.location.origin}/workflows/${workflow.id}/form`
+    return (
+      <>
+        <code className="font-mono text-xs text-surface-300 truncate max-w-xs" title={url}>
+          {url}
+        </code>
+        <button type="button" onClick={() => copy('form', url)} className="btn-secondary text-xs py-1 px-2">
+          {copied === 'form' ? '✓ Copied' : 'Copy form URL'}
+        </button>
+        <a href={url} target="_blank" rel="noreferrer" className="btn-secondary text-xs py-1 px-2">
+          Open form
+        </a>
+      </>
+    )
+  }
+  if (type === 'schedule') {
+    return (
+      <code className="font-mono text-xs text-primary-400">
+        {workflow.schedule_cron}
+        {workflow.schedule_timezone ? ` (${workflow.schedule_timezone})` : ''}
+      </code>
+    )
+  }
+  const curl = `curl -X POST ${getApiBaseUrl()}/workspaces/${wsId}/workflows/${workflow.id}/execute -H "Authorization: Bearer $AGENTOS_API_KEY" -H "Content-Type: application/json" -d '{"input_data": {}}'`
+  return (
+    <button type="button" onClick={() => copy('curl', curl)} className="btn-secondary text-xs py-1 px-2" title={curl}>
+      {copied === 'curl' ? '✓ Copied' : 'Copy curl'}
+    </button>
+  )
+}
 
 export default function WorkflowCanvas({ wsId, workflow }: { wsId: string; workflow: WF }) {
   return (
@@ -211,9 +303,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         <span className="text-[10px] font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-full px-2 py-0.5 uppercase">
           {workflow.trigger_type || 'manual'} trigger
         </span>
-        {workflow.trigger_type === 'schedule' && workflow.schedule_cron && (
-          <code className="font-mono text-xs text-primary-400">{workflow.schedule_cron}</code>
-        )}
+        <TriggerDetails wsId={wsId} workflow={workflow} />
         <span className={cn('text-xs', dirty ? 'text-amber-400' : 'text-surface-500')}>
           {dirty ? '● Unsaved changes' : 'Saved'}
         </span>
@@ -317,7 +407,16 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         <NodeInspector
           wsId={wsId}
           nodeTypes={registry || []}
-          workflow={{ name: workflow.name, status: workflow.status, trigger_type: workflow.trigger_type }}
+          workflow={{
+            id: workflow.id,
+            name: workflow.name,
+            status: workflow.status,
+            trigger_type: workflow.trigger_type,
+            trigger_config: workflow.trigger_config,
+            schedule_cron: workflow.schedule_cron,
+            schedule_timezone: workflow.schedule_timezone,
+            version: workflow.version,
+          }}
         />
       </div>
       <p className="text-[11px] text-surface-500">

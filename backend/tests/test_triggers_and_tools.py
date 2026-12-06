@@ -15,7 +15,7 @@ from app.core import scheduler as sched
 from app.core.db import FirestoreDB
 from app.models.agent import AgentStatus, ExecutionStatus
 from app.models.tool import ToolAuthType, ToolType
-from app.models.workflow import WorkflowStatus
+from app.models.workflow import WorkflowExecutionStatus, WorkflowStatus
 from app.schemas.agent import AgentCreate
 from app.schemas.tool import ToolCreate
 from app.schemas.workflow import WorkflowCreate
@@ -82,6 +82,7 @@ class TestSchedulerTick:
         execs, total = await workflow_service.list_executions(db_session, wf["id"])
         assert total == 1
         assert execs[0]["triggered_by"] == "scheduler"
+        assert execs[0]["trigger_source"] == "schedule"
         assert execs[0]["status"] == "running"
 
     async def test_tick_skips_non_schedule_and_inactive(
@@ -436,3 +437,325 @@ class TestMcpTools:
         assert result["ok"] is True
         assert result["response"] == "MCP answer"
         assert result["status"] == "completed"
+
+
+# ─── Form trigger (C5) ──────────────────────────────────
+
+
+FORM_FIELDS = [
+    {"name": "email", "type": "email", "required": True},
+    {"name": "topic", "type": "text", "required": False},
+    {"name": "count", "type": "number", "required": False},
+]
+
+
+async def _make_form_workflow(client, test_workspace, auth_headers, activate=True):
+    r = await client.post(
+        f"/api/v1/workspaces/{test_workspace['id']}/workflows/",
+        json={
+            "name": "Form WF",
+            "trigger_type": "form",
+            "trigger_config": {"fields": FORM_FIELDS},
+            "dag_definition": {
+                "nodes": [{"id": "a1", "type": "agent", "name": "Nope"}],
+                "edges": [],
+            },
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    wf = r.json()
+    if activate:
+        r2 = await client.patch(
+            f"/api/v1/workspaces/{test_workspace['id']}/workflows/{wf['id']}",
+            json={"status": "active"},
+            headers=auth_headers,
+        )
+        assert r2.status_code == 200, r2.text
+    return wf
+
+
+class TestFormTrigger:
+    async def test_form_full_flow(self, client, auth_headers, test_workspace):
+        from app.core.rate_limit import reset_rate_limits
+
+        reset_rate_limits()
+        wf = await _make_form_workflow(client, test_workspace, auth_headers)
+
+        # Public form page: fields only, never the DAG or the token.
+        r = await client.get(f"/api/v1/workflows/{wf['id']}/form")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["workflow_name"] == "Form WF"
+        assert [f["name"] for f in body["fields"]] == ["email", "topic", "count"]
+        assert "dag_definition" not in body
+        assert "trigger_config" not in body
+        assert "webhook_token" not in body
+
+        # Missing a required field -> 400.
+        r = await client.post(
+            f"/api/v1/workflows/{wf['id']}/form/submit",
+            json={"values": {"topic": "hi"}},
+        )
+        assert r.status_code == 400
+        # Bad email -> 400.
+        r = await client.post(
+            f"/api/v1/workflows/{wf['id']}/form/submit",
+            json={"values": {"email": "not-an-email"}},
+        )
+        assert r.status_code == 400
+
+        # Good submit -> 202, execution with trigger.<field> input.
+        r = await client.post(
+            f"/api/v1/workflows/{wf['id']}/form/submit",
+            json={"values": {"email": "a@b.com", "topic": "hi", "count": 3}},
+        )
+        assert r.status_code == 202, r.text
+        exec_id = r.json()["execution_id"]
+        r = await client.get(
+            f"/api/v1/workspaces/{test_workspace['id']}/workflows/{wf['id']}/executions",
+            headers=auth_headers,
+        )
+        execs = r.json()
+        assert len(execs) == 1
+        assert execs[0]["id"] == exec_id
+        assert execs[0]["trigger_source"] == "form"
+        assert execs[0]["triggered_by"] == "form"
+        assert execs[0]["input_data"] == {"trigger": {"email": "a@b.com", "topic": "hi", "count": 3}}
+
+    async def test_form_submit_rate_limited(self, client, auth_headers, test_workspace):
+        from app.core.rate_limit import reset_rate_limits
+
+        reset_rate_limits()
+        wf = await _make_form_workflow(client, test_workspace, auth_headers)
+        for _ in range(10):
+            r = await client.post(
+                f"/api/v1/workflows/{wf['id']}/form/submit",
+                json={"values": {"email": "a@b.com"}},
+            )
+            assert r.status_code == 202, r.text
+        r = await client.post(
+            f"/api/v1/workflows/{wf['id']}/form/submit",
+            json={"values": {"email": "a@b.com"}},
+        )
+        assert r.status_code == 429
+
+    async def test_form_draft_submit_404(self, client, auth_headers, test_workspace):
+        wf = await _make_form_workflow(client, test_workspace, auth_headers, activate=False)
+        # The form page renders for a draft (owner preview)...
+        r = await client.get(f"/api/v1/workflows/{wf['id']}/form")
+        assert r.status_code == 200
+        # ...but submissions need a published workflow.
+        r = await client.post(
+            f"/api/v1/workflows/{wf['id']}/form/submit",
+            json={"values": {"email": "a@b.com"}},
+        )
+        assert r.status_code == 404
+
+    async def test_form_get_404_for_non_form_workflow(self, client, auth_headers, test_workspace):
+        r = await client.post(
+            f"/api/v1/workspaces/{test_workspace['id']}/workflows/",
+            json={
+                "name": "Manual WF",
+                "trigger_type": "manual",
+                "dag_definition": {
+                    "nodes": [{"id": "a1", "type": "agent", "name": "Nope"}],
+                    "edges": [],
+                },
+            },
+            headers=auth_headers,
+        )
+        assert r.status_code == 201, r.text
+        r = await client.get(f"/api/v1/workflows/{r.json()['id']}/form")
+        assert r.status_code == 404
+
+    async def test_form_field_validation_on_create(self, client, auth_headers, test_workspace):
+        r = await client.post(
+            f"/api/v1/workspaces/{test_workspace['id']}/workflows/",
+            json={
+                "name": "Bad Form",
+                "trigger_type": "form",
+                "trigger_config": {"fields": [{"name": "x", "type": "bogus"}]},
+                "dag_definition": {
+                    "nodes": [{"id": "a1", "type": "agent", "name": "Nope"}],
+                    "edges": [],
+                },
+            },
+            headers=auth_headers,
+        )
+        assert r.status_code == 400
+
+
+# ─── Webhook test vs production (C5) ────────────────────
+
+
+async def _make_webhook_workflow(client, test_workspace, auth_headers, activate=True):
+    r = await client.post(
+        f"/api/v1/workspaces/{test_workspace['id']}/workflows/",
+        json={
+            "name": "Webhook WF",
+            "trigger_type": "webhook",
+            "dag_definition": {
+                "nodes": [{"id": "a1", "type": "agent", "name": "Nope"}],
+                "edges": [],
+            },
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    wf = r.json()
+    if activate:
+        r2 = await client.patch(
+            f"/api/v1/workspaces/{test_workspace['id']}/workflows/{wf['id']}",
+            json={"status": "active"},
+            headers=auth_headers,
+        )
+        assert r2.status_code == 200, r2.text
+    r3 = await client.get(
+        f"/api/v1/workspaces/{test_workspace['id']}/workflows/{wf['id']}/webhook-token",
+        headers=auth_headers,
+    )
+    assert r3.status_code == 200, r3.text
+    return wf, r3.json()["token"]
+
+
+class TestWebhookTestPath:
+    async def test_webhook_test_path_on_draft(self, client, auth_headers, test_workspace):
+        wf, token = await _make_webhook_workflow(
+            client, test_workspace, auth_headers, activate=False
+        )
+        r = await client.post(f"/api/v1/webhooks/{token}?test=1", json={"x": 1})
+        assert r.status_code == 202, r.text
+        assert r.json()["is_test"] is True
+        r = await client.get(
+            f"/api/v1/workspaces/{test_workspace['id']}/workflows/{wf['id']}/executions",
+            headers=auth_headers,
+        )
+        execs = r.json()
+        assert len(execs) == 1
+        assert execs[0]["is_test"] is True
+        assert execs[0]["trigger_source"] == "webhook"
+
+    async def test_webhook_production_path_draft_404(self, client, auth_headers, test_workspace):
+        _, token = await _make_webhook_workflow(
+            client, test_workspace, auth_headers, activate=False
+        )
+        r = await client.post(f"/api/v1/webhooks/{token}", json={})
+        assert r.status_code == 404
+
+    async def test_webhook_test_path_on_active(self, client, auth_headers, test_workspace):
+        wf, token = await _make_webhook_workflow(
+            client, test_workspace, auth_headers, activate=True
+        )
+        r = await client.post(f"/api/v1/webhooks/{token}?test=1", json={})
+        assert r.status_code == 202, r.text
+        assert r.json()["is_test"] is True
+
+
+# ─── Deliveries stubbed in test runs (C5, plan 7.3) ─────
+
+
+class TestDeliverStubbedInTestRun:
+    async def _deliver_workflow(self, db_session, test_user, channel, target, extra=None):
+        from app.schemas.workspace import WorkspaceCreate
+        from app.services import workspace_service
+
+        ws = await workspace_service.create_workspace(
+            db_session, WorkspaceCreate(name="Deliver WS"), owner=test_user
+        )
+        config = {"channel": channel, "target": target, "message": "hello"}
+        if extra:
+            config.update(extra)
+        wf = await workflow_service.create_workflow(
+            db_session,
+            ws["id"],
+            WorkflowCreate(
+                name="Deliver Flow",
+                dag_definition={
+                    "nodes": [{"id": "d1", "type": "deliver", "name": "Deliver", "config": config}],
+                    "edges": [],
+                },
+            ),
+        )
+        wf["status"] = WorkflowStatus.ACTIVE.value
+        db_session.set(workflow_service.WORKFLOWS, wf["id"], wf)
+        return wf
+
+    async def test_deliver_slack_skipped_in_test_run(
+        self, db_session: FirestoreDB, test_user: dict, monkeypatch
+    ):
+        from app.services import execution_engine as ee
+        from app.services import execution_graph_service
+
+        wf = await self._deliver_workflow(
+            db_session, test_user, "slack", "https://hooks.slack.com/services/T/B/X"
+        )
+        # If the engine tried to deliver for real, this blows up.
+        monkeypatch.setattr(
+            "httpx.AsyncClient",
+            lambda *a, **kw: (_ for _ in ()).throw(AssertionError("deliver must not call HTTP in a test run")),
+        )
+        execution = await workflow_service.create_execution(
+            db_session, wf, is_test=True, trigger_source="webhook"
+        )
+        execution = await workflow_service.start_execution(db_session, execution)
+        await ee.run_workflow_execution(db_session, execution["id"])
+        done = await workflow_service.get_execution(db_session, execution["id"])
+        assert done["status"] == WorkflowExecutionStatus.COMPLETED.value
+        nodes = await execution_graph_service.list_execution_nodes(db_session, execution["id"])
+        assert len(nodes) == 1
+        assert nodes[0]["output_data"]["delivered"] is False
+        assert nodes[0]["output_data"]["skipped_in_test"] is True
+
+    async def test_deliver_slack_uses_test_target_in_test_run(
+        self, db_session: FirestoreDB, test_user: dict, monkeypatch
+    ):
+        from app.services import execution_engine as ee
+        from app.services import execution_graph_service
+
+        wf = await self._deliver_workflow(
+            db_session, test_user, "slack", "https://hooks.slack.com/services/T/B/REAL",
+            extra={"test_target": "https://hooks.slack.com/services/T/B/TEST"},
+        )
+
+        seen_urls: list[str] = []
+
+        class FakeResp:
+            status_code = 200
+
+            def json(self):
+                return {"ok": True}
+
+        class FakeClient:
+            def __init__(self, timeout=60):
+                self.timeout = timeout
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def request(self, *a, **kw):
+                url = kw.get("url") or (a[1] if len(a) > 1 else "")
+                seen_urls.append(str(url))
+                return FakeResp()
+
+            async def post(self, url, *a, **kw):
+                seen_urls.append(str(url))
+                return FakeResp()
+
+        monkeypatch.setattr("httpx.AsyncClient", FakeClient)
+        execution = await workflow_service.create_execution(
+            db_session, wf, is_test=True, trigger_source="webhook"
+        )
+        execution = await workflow_service.start_execution(db_session, execution)
+        await ee.run_workflow_execution(db_session, execution["id"])
+        done = await workflow_service.get_execution(db_session, execution["id"])
+        assert done["status"] == WorkflowExecutionStatus.COMPLETED.value
+        nodes = await execution_graph_service.list_execution_nodes(db_session, execution["id"])
+        assert len(nodes) == 1
+        assert nodes[0]["output_data"]["delivered"] is True
+        assert nodes[0]["output_data"]["delivered_via_test_target"] is True
+        assert nodes[0]["output_data"]["target"].endswith("/TEST")
+        assert all("/REAL" not in u for u in seen_urls)

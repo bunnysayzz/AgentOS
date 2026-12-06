@@ -1571,6 +1571,7 @@ async def _run_workflow_deliver(
     message = _render_template(
         str(config.get("message") or ""), context, execution.get("input_data")
     )
+    is_test = bool(execution.get("is_test"))
     gnode = await execution_graph_service.create_node(
         db,
         execution["id"],
@@ -1584,7 +1585,27 @@ async def _run_workflow_deliver(
     started = time.monotonic()
     try:
         ws_id = str(workflow.get("workspace_id") or "")
-        if channel == "slack":
+        # Test runs (plan 7.3): a delivery goes to the node's test_target
+        # when one is set; otherwise the node is skipped and marked so -
+        # a test run never delivers to the real target.
+        via_test_target = False
+        skipped = None
+        if is_test and channel in ("slack", "webhook", "email"):
+            test_target = str(config.get("test_target") or "").strip()
+            if test_target:
+                target = test_target
+                via_test_target = True
+            else:
+                skipped = {
+                    "channel": channel,
+                    "target": target,
+                    "delivered": False,
+                    "skipped_in_test": True,
+                    "reason": "No test target set on this node; skipped in test run",
+                }
+        if skipped is not None:
+            output = skipped
+        elif channel == "slack":
             if not _is_safe_url(target):
                 raise ValueError(f"Deliver target URL is not safe: {target}")
             result = await builtin_tools.execute_builtin(
@@ -1641,6 +1662,7 @@ async def _run_workflow_deliver(
                         "execution_id": str(execution["id"]),
                         "node_id": str(node.get("id") or ""),
                         "workflow_id": str(workflow.get("id") or ""),
+                        "test": bool(is_test),
                     },
                 ),
                 data=message.encode(),
@@ -1650,6 +1672,8 @@ async def _run_workflow_deliver(
             output = {"channel": "reply", "reply": message, "delivered": True}
         else:
             raise ValueError(f"Unknown deliver channel '{channel}'")
+        if via_test_target:
+            output["delivered_via_test_target"] = True
     except Exception as exc:
         await execution_graph_service.update_node_status(
             db, gnode, NodeStatus.FAILED, error_message=str(exc),
@@ -1883,6 +1907,10 @@ async def _run_workflow_sub_workflow(
     child_execution = await workflow_service.create_execution(
         db, child, input_data=node_input or execution.get("input_data"),
         triggered_by=f"sub-workflow:{execution['id']}",
+        # The child inherits the parent's trigger: a test parent's
+        # sub-workflow is a test run too, so its deliveries stay stubbed.
+        trigger_source=execution.get("trigger_source") or "manual",
+        is_test=bool(execution.get("is_test")),
     )
     try:
         child_execution = await workflow_service.start_execution(db, child_execution)
