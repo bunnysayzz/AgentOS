@@ -303,3 +303,37 @@ class TestAgentByIdLoader:
         assert rows[0] is None
         assert rows[1] is not None
         assert rows[1]["id"] == own["id"]
+
+
+class TestGuestDemoWorkspace:
+    """PR 6 guest contract, deferred from PR 2: the demo workspace is
+    the only guest-readable workspace query."""
+
+    async def test_guest_demo_workspace_works_other_workspace_forbidden(
+        self, client, auth_headers, test_workspace
+    ):
+        body = await _gql(
+            client,
+            """{ demoWorkspace {
+              id name isDemo
+              counts { agents prompts }
+              publishedAgents { id name }
+            } }""",
+        )
+        assert "errors" not in body, body
+        demo = body["data"]["demoWorkspace"]
+        assert demo["id"]
+        assert demo["isDemo"] is True
+        assert demo["counts"]["agents"] == 4
+        assert len(demo["publishedAgents"]) >= 2
+
+        body = await _gql(
+            client,
+            f'{{ workspace(id: "{test_workspace["id"]}") {{ id }} }}',
+        )
+        assert body.get("errors"), body
+        assert body["errors"][0]["extensions"]["code"] == "FORBIDDEN"
+
+        body = await _gql(client, "{ galleryAgents(first: 5) { totalCount } }")
+        assert "errors" not in body, body
+        assert body["data"]["galleryAgents"]["totalCount"] >= 2
