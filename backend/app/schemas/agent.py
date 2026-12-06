@@ -4,6 +4,7 @@ from datetime import datetime
 from uuid import UUID
 from pydantic import BaseModel, Field
 
+from app.core.deployment import DEFAULT_MODEL
 from app.models.agent import AgentStatus, ExecutionStatus
 
 
@@ -21,7 +22,7 @@ class AgentBase(BaseModel):
     prompt_id: str | None = Field(None, max_length=64)
     prompt_version: int | None = Field(None, ge=1)
     model_provider: str = Field("openai", max_length=64)
-    model_name: str = Field("gpt-4o", max_length=128)
+    model_name: str = Field(DEFAULT_MODEL, max_length=128)
     temperature: float = Field(0.7, ge=0.0, le=2.0)
     max_tokens: int = Field(4096, ge=1, le=128000)
     config: dict | None = None
@@ -46,7 +47,7 @@ class AgentTemplate(BaseModel):
     description: str | None = None
     system_prompt: str | None = None
     model_provider: str = "openai"
-    model_name: str = "gpt-4o"
+    model_name: str = DEFAULT_MODEL
 
 
 class AgentUpdate(BaseModel):

@@ -1,7 +1,7 @@
 """Deployment config precedence + setup token + validation tests.
 
-Precedence (highest first): explicit env var > Admin UI (DB, saved) >
-agentos.yaml (file) > built-in mode default. Local mode forces
+Precedence (highest first): explicit env var > agentos.yaml (file) >
+Admin UI (DB, saved) > built-in mode default. Local mode forces
 guest/demo/registration off regardless of the other layers.
 """
 

@@ -1,5 +1,6 @@
 """Infrastructure as Code service - YAML export/import for agents, workflows, prompts."""
 
+from app.core import deployment
 from app.core.db import FirestoreDB, now_iso, stamp
 from app.services.tool_service import is_valid_tool_row
 
@@ -243,7 +244,7 @@ def import_iac_to_workspace(
                 "prompt_id": agent_data.get("prompt_id"),
                 "prompt_version": agent_data.get("prompt_version"),
                 "model_provider": agent_data.get("model_provider") or "openai",
-                "model_name": agent_data.get("model_name") or "gpt-4o",
+                "model_name": agent_data.get("model_name") or deployment.resolve_default_model(db),
                 "temperature": agent_data.get("temperature", 0.7),
                 "max_tokens": agent_data.get("max_tokens", 4096),
                 "config": None,

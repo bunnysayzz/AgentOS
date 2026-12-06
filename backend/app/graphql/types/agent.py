@@ -13,6 +13,7 @@ import strawberry
 from strawberry.scalars import JSON
 from strawberry.types import Info
 
+from app.core import deployment
 from app.graphql.context import GraphQLContext
 from app.graphql.pagination import build_connection
 from app.graphql.types.common import parse_datetime
@@ -124,7 +125,7 @@ class Agent:
             prompt_id=row.get("prompt_id"),
             prompt_version=row.get("prompt_version"),
             model_provider=str(row.get("model_provider") or "openai"),
-            model_name=str(row.get("model_name") or "gpt-4o"),
+            model_name=str(row.get("model_name") or deployment.resolve_default_model()),
             temperature=float(row.get("temperature") or 0.7),
             max_tokens=int(row.get("max_tokens") or 4096),
             config=row.get("config"),

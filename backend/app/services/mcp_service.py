@@ -276,6 +276,7 @@ from app.services.model_pricing import (
 _CONTEXT_WINDOWS = {
     "claude-3-5-sonnet": 200000, "claude-3-haiku": 200000, "claude-3-opus": 200000,
     "gemini-1.5-pro": 1000000, "gemini-1.5-flash": 1000000,
+    "gpt-oss-120b": 131072,
 }
 DEFAULT_MODEL_PRICING: dict[str, dict] = {
     name: {"input": p["input"], "output": p["output"], "context": _CONTEXT_WINDOWS.get(name, 128000)}
@@ -284,6 +285,7 @@ DEFAULT_MODEL_PRICING: dict[str, dict] = {
         "gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-3.5-turbo",
         "o1", "o1-mini", "claude-3-5-sonnet", "claude-3-haiku",
         "claude-3-opus", "gemini-1.5-pro", "gemini-1.5-flash",
+        "gpt-oss-120b",
     )
 }
 
@@ -466,6 +468,8 @@ async def seed_default_models(db: FirestoreDB) -> int:
             provider = LLMProvider.ANTHROPIC
         elif model_key.startswith("gemini"):
             provider = LLMProvider.GOOGLE
+        elif model_key.startswith("gpt-oss"):
+            provider = LLMProvider.GROQ
 
         model = stamp({
             "provider": provider.value,
@@ -483,29 +487,6 @@ async def seed_default_models(db: FirestoreDB) -> int:
         db.add(MODEL_REGISTRY, model)
         count += 1
     return count
-
-
-def _registry_price(db: FirestoreDB, model_name: str) -> dict | None:
-    """Registry price override for a model, if an admin set one.
-
-    The model registry row carries ``input_price_per_1k`` /
-    ``output_price_per_1k``; when set they beat the built-in table.
-    Matches the plain name and the provider-prefixed name.
-    """
-    try:
-        rows = db.query(MODEL_REGISTRY, "model_name", model_name)
-        if not rows and "/" in (model_name or ""):
-            rows = db.query(MODEL_REGISTRY, "model_name", model_name.rsplit("/", 1)[-1])
-        if not rows and "/" not in (model_name or ""):
-            rows = [r for r in db.query(MODEL_REGISTRY) if (r.get("model_name") or "").endswith("/" + model_name)]
-        if not rows:
-            return None
-        row = rows[0]
-        if row.get("input_price_per_1k") is None and row.get("output_price_per_1k") is None:
-            return None
-        return row
-    except Exception:
-        return None
 
 
 def _record_call(
@@ -1614,7 +1595,7 @@ async def route(
             priced = price_call(
                 actual_model, prompt_tokens, completion_tokens,
                 usage=result.get("usage") if isinstance(result, dict) else None,
-                overrides=_registry_price(db, actual_model),
+                db=db,
             )
             cost_usd = priced["cost_usd"]
 
@@ -2102,7 +2083,7 @@ async def stream_chat_completion(
             # always table-priced (and flagged unknown when unpriced).
             priced = calculate_cost_detailed(
                 actual_model, prompt_tokens, completion_tokens,
-                overrides=_registry_price(db, actual_model),
+                db=db,
             )
             cost_usd = priced["cost_usd"]
 

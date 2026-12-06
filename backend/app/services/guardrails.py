@@ -18,6 +18,8 @@ import json
 import logging
 import re
 
+from app.core import deployment
+
 logger = logging.getLogger(__name__)
 
 
@@ -305,12 +307,14 @@ DEFAULT_MAX_OUTPUT_TOKENS = 1024
 _CHARS_PER_TOKEN = 4
 
 
-def estimate_call_cost_usd(model: str, messages, max_tokens: int | None) -> float:
+def estimate_call_cost_usd(model: str, messages, max_tokens: int | None, db=None) -> float:
     """Max cost of the next model call, in USD.
 
     Input tokens are estimated from message text length; output tokens
     are the agent's max_tokens (or the default above). Priced from the
     same table recorded costs use, so the estimate and the bill agree.
+    With ``db`` the registry price is read first, same as the recorded
+    cost; without it the built-in table prices the call.
     """
     from app.services.mcp_service import estimate_cost
 
@@ -328,7 +332,9 @@ def estimate_call_cost_usd(model: str, messages, max_tokens: int | None) -> floa
     # before the call (the recorded cost still says unknown, never
     # the estimate), so the reservation cannot be gamed by renaming
     # a model.
-    return estimate_cost(model or "gpt-4o", input_tokens, output_tokens)
+    return estimate_cost(
+        model or deployment.resolve_default_model(), input_tokens, output_tokens, db=db
+    )
 
 
 def check_reservation(
@@ -347,7 +353,7 @@ def check_reservation(
     check reads that scope's spend from the same llm_calls ledger and
     never touches other agents' or users' runs.
     """
-    estimate = estimate_call_cost_usd(model, messages, max_tokens)
+    estimate = estimate_call_cost_usd(model, messages, max_tokens, db=db)
     max_cost = budget.get("max_cost_usd")
     if max_cost is not None and (run_cost_usd or 0.0) + estimate > float(max_cost):
         raise BudgetExceededError(

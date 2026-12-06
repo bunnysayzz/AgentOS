@@ -4,6 +4,7 @@ from datetime import datetime
 from uuid import UUID
 from pydantic import BaseModel, Field
 
+from app.core.deployment import DEFAULT_MODEL
 from app.models.mcp import LLMProvider
 
 
@@ -18,7 +19,7 @@ class ChatMessage(BaseModel):
 
 
 class ChatCompletionRequest(BaseModel):
-    model: str = Field(default="gpt-4o", max_length=128)
+    model: str = Field(default=DEFAULT_MODEL, max_length=128)
     messages: list[ChatMessage]
     temperature: float | None = Field(None, ge=0.0, le=2.0)
     max_tokens: int | None = Field(None, ge=1, le=128000)

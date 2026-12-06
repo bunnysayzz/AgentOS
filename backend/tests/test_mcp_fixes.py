@@ -89,7 +89,7 @@ class TestProviderRouting:
 
         costs = {}
 
-        def fake_price(model_name, prompt_tokens, completion_tokens, usage=None, overrides=None):
+        def fake_price(model_name, prompt_tokens, completion_tokens, usage=None, overrides=None, db=None):
             costs["model"] = model_name
             return {
                 "cost_usd": 0.42, "pricing_known": True, "cost_source": "table",
