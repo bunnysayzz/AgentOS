@@ -143,7 +143,7 @@ export default function Layout() {
       {/* Mobile menu button */}
       <button
         onClick={() => setMobileSidebarOpen(true)}
-        className="fixed top-4 left-4 z-20 md:hidden w-9 h-9 rounded-xl bg-surface-900/90 backdrop-blur-xl border border-surface-700/30 flex items-center justify-center text-surface-400 hover:text-surface-200 hover:bg-surface-800 transition-all duration-200"
+        className="fixed top-4 left-4 z-20 md:hidden w-9 h-9 rounded-xl bg-surface-900 border border-surface-700/30 flex items-center justify-center text-surface-400 hover:text-surface-200 hover:bg-surface-800 transition-all duration-200"
         aria-label="Open sidebar"
       >
         <MenuIcon size={18} />
@@ -179,7 +179,7 @@ export default function Layout() {
       {/* Floating theme toggle - bottom-right corner */}
       <button
         onClick={toggleTheme}
-        className="fixed bottom-6 right-6 z-50 w-11 h-11 rounded-full bg-surface-800/90 backdrop-blur-xl border border-surface-700/30 flex items-center justify-center text-surface-400 hover:text-surface-200 hover:bg-surface-700 shadow-lg hover:shadow-xl transition-all duration-200 active:scale-95"
+        className="fixed bottom-6 right-6 z-50 w-11 h-11 rounded-full bg-surface-800 border border-surface-700/30 flex items-center justify-center text-surface-400 hover:text-surface-200 hover:bg-surface-700 shadow-lg hover:shadow-xl transition-all duration-200 active:scale-95"
         aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
         title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
       >

@@ -53,10 +53,13 @@ const iconMap: Record<ToastType, React.FC<{ size?: number; className?: string }>
 }
 
 const colorMap: Record<ToastType, string> = {
-  success: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400',
-  error: 'border-red-500/30 bg-red-500/10 text-red-400',
-  warning: 'border-amber-500/30 bg-amber-500/10 text-amber-400',
-  info: 'border-blue-500/30 bg-blue-500/10 text-blue-400',
+  // Solid base: the old 10% tint + backdrop-blur let page content show
+  // through the toast in dark mode. bg-surface-900 is opaque in both
+  // themes; the type color stays on the border and text.
+  success: 'border-emerald-500/30 bg-surface-900 text-emerald-400',
+  error: 'border-red-500/30 bg-surface-900 text-red-400',
+  warning: 'border-amber-500/30 bg-surface-900 text-amber-400',
+  info: 'border-blue-500/30 bg-surface-900 text-blue-400',
 }
 
 const iconColorMap: Record<ToastType, string> = {
@@ -84,7 +87,7 @@ function ToastItem({ toast: t, onRemove }: { toast: Toast; onRemove: (id: string
       exit={{ opacity: 0, x: 50, scale: 0.95, transition: { duration: 0.2 } }}
       transition={{ type: "spring", stiffness: 400, damping: 30 }}
       className={cn(
-        'flex items-start gap-3 px-4 py-3 rounded-xl border shadow-xl backdrop-blur-xl',
+        'flex items-start gap-3 px-4 py-3 rounded-xl border shadow-xl',
         colorMap[t.type],
       )}
     >
