@@ -50,6 +50,8 @@ class WorkflowExecutionResponse(BaseModel):
     workflow_id: UUID
     status: WorkflowExecutionStatus
     triggered_by: str | None
+    trigger_source: str | None = None
+    is_test: bool = False
     trigger_event: dict | None
     input_data: dict | None
     output_data: dict | None

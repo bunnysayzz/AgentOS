@@ -232,6 +232,7 @@ async def scheduler_tick(db: FirestoreDB, now: datetime | None = None) -> int:
                 wf,
                 input_data={"trigger": "schedule", "cron": cron, "fired_at": now.isoformat()},
                 triggered_by="scheduler",
+                trigger_source="schedule",
             )
             execution = await workflow_service.start_execution(db, execution)
             _schedule(db, lambda: run_workflow_execution(db, str(execution["id"])))
@@ -271,6 +272,8 @@ def _record_missed_firing(db: FirestoreDB, wf: dict, cron: str, now: datetime, e
             "status": WorkflowExecutionStatus.FAILED.value,
             "input_data": {"trigger": "schedule", "cron": cron, "fired_at": now.isoformat()},
             "triggered_by": "scheduler",
+            "trigger_source": "schedule",
+            "is_test": False,
             "trigger_event": None,
             "output_data": None,
             "error_message": f"scheduled run failed to start: {error}"[:500],

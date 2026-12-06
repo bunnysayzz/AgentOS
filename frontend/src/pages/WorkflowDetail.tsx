@@ -25,7 +25,12 @@ export interface WF {
   description?: string
   status: string
   trigger_type?: string
+  trigger_config?: {
+    fields?: { name: string; type?: string; required?: boolean; options?: string[] }[]
+  } | null
   schedule_cron?: string
+  schedule_timezone?: string
+  version?: number
   dag_definition?: { nodes?: { id?: string; type?: string; name?: string; config?: unknown }[]; edges?: { source?: string; target?: string }[] }
   created_at: string
 }

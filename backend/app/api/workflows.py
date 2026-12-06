@@ -65,7 +65,7 @@ async def create_workflow(
     try:
         wf = await workflow_service.create_workflow(db, workspace.id, wf_in)
         return WorkflowResponse.model_validate(wf)
-    except workflow_service.InvalidDAGError as e:
+    except workflow_service.WorkflowError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
 
 
@@ -97,7 +97,7 @@ async def update_workflow(
     try:
         wf = await workflow_service.update_workflow(db, workflow, wf_in)
         return WorkflowResponse.model_validate(wf)
-    except workflow_service.InvalidDAGError as e:
+    except workflow_service.WorkflowError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
 
 
@@ -134,6 +134,7 @@ async def execute_workflow(
             workflow,
             input_data=body.input_data if body else None,
             triggered_by=str(current_user.id),
+            trigger_source="manual",
         )
         return WorkflowExecutionResponse.model_validate(execution)
     except workflow_service.WorkflowError as e:
