@@ -1,16 +1,20 @@
-"""Per-request DataLoaders for GraphQL (PR 3: first loader).
+"""Per-request DataLoaders for GraphQL (PR 5: runs, steps, events).
 
 The Loaders object is built fresh inside ``get_graphql_context``
 for every request. Never module-level, never shared across
 requests: a shared loader cache would leak rows between users.
 
 ``agent_by_id`` is the first loader (used by ``Orchestrator.members``,
-``Team.members`` and ``Run.agent`` from PR 5 on). Its batch function
-calls the existing ``agent_service.get_agent_by_id``, filters by the
-requesting user's workspace access, and returns results in the
-requested key order with ``None`` for missing or unreadable rows.
-Loads that must happen together use ``asyncio.gather``; a loop of
-sequential ``await loader.load(id)`` defeats batching.
+``Team.members`` and ``Run.agent``). PR 5 adds ``run_by_id`` (used by
+``TelemetryEvent.run``, ``Run.parentRun`` and ``Run.childRuns``),
+``runs_by_agent_id`` (used by ``Agent.runs``), ``steps_by_run_id``
+(used by ``Run.steps``) and ``events_by_run_id`` (used by
+``Run.telemetryEvents``). Each batch function calls the existing
+service list or get function, filters by the requesting user's
+workspace access, and returns results in the requested key order
+with ``None`` (or an empty list) for missing rows. Loads that must
+happen together use ``asyncio.gather``; a loop of sequential
+``await loader.load(id)`` defeats batching.
 """
 
 import asyncio
@@ -19,7 +23,7 @@ from dataclasses import dataclass, field
 from strawberry.dataloader import DataLoader
 
 from app.core.db import AnyDB
-from app.services import agent_service, workspace_service
+from app.services import agent_service, run_store, telemetry_service, workspace_service
 
 
 async def _can_read_workspace(db: AnyDB, user: dict, workspace_id: str) -> bool:
@@ -55,9 +59,17 @@ class Loaders:
     db: AnyDB | None = None
     user: dict | None = None
     agent_by_id: DataLoader[str, dict | None] = field(init=False)
+    run_by_id: DataLoader[str, dict | None] = field(init=False)
+    runs_by_agent_id: DataLoader[str, list[dict]] = field(init=False)
+    steps_by_run_id: DataLoader[str, list[dict]] = field(init=False)
+    events_by_run_id: DataLoader[str, list[dict]] = field(init=False)
 
     def __post_init__(self) -> None:
         self.agent_by_id = DataLoader(load_fn=self._batch_agent_by_id)
+        self.run_by_id = DataLoader(load_fn=self._batch_run_by_id)
+        self.runs_by_agent_id = DataLoader(load_fn=self._batch_runs_by_agent_id)
+        self.steps_by_run_id = DataLoader(load_fn=self._batch_steps_by_run_id)
+        self.events_by_run_id = DataLoader(load_fn=self._batch_events_by_run_id)
 
     async def _load_one_agent(self, agent_id: str) -> dict | None:
         if self.db is None or self.user is None:
@@ -75,4 +87,96 @@ class Loaders:
         """Batch load agents, in key order, None for missing rows."""
         return await asyncio.gather(
             *[self._load_one_agent(key) for key in keys]
+        )
+
+    async def _load_one_run(self, run_id: str) -> dict | None:
+        if self.db is None or self.user is None:
+            return None
+        row = await run_store.get_run(self.db, str(run_id))
+        if row is None:
+            return None
+        if not await _can_read_workspace(
+            self.db, self.user, str(row.get("workspace_id") or "")
+        ):
+            return None
+        return row
+
+    async def _batch_run_by_id(self, keys: list[str]) -> list[dict | None]:
+        """Batch load runs, in key order, None for missing rows."""
+        return await asyncio.gather(*[self._load_one_run(key) for key in keys])
+
+    async def _load_runs_for_agent(self, agent_id: str) -> list[dict]:
+        if self.db is None or self.user is None:
+            return []
+        rows, total = await run_store.list_runs(
+            self.db, agent_id=str(agent_id), page=1, page_size=1
+        )
+        if total == 0:
+            return []
+        if len(rows) < total:
+            rows, _ = await run_store.list_runs(
+                self.db, agent_id=str(agent_id), page=1, page_size=total
+            )
+        allowed = await asyncio.gather(
+            *[
+                _can_read_workspace(
+                    self.db, self.user, str(row.get("workspace_id") or "")
+                )
+                for row in rows
+            ]
+        )
+        return [row for row, ok in zip(rows, allowed) if ok]
+
+    async def _batch_runs_by_agent_id(
+        self, keys: list[str]
+    ) -> list[list[dict]]:
+        """Batch load run lists per agent, in key order."""
+        return await asyncio.gather(
+            *[self._load_runs_for_agent(key) for key in keys]
+        )
+
+    async def _load_steps_for_run(self, run_id: str) -> list[dict]:
+        if self.db is None or self.user is None:
+            return []
+        rows = await run_store.list_steps(self.db, str(run_id))
+        allowed = await asyncio.gather(
+            *[
+                _can_read_workspace(
+                    self.db, self.user, str(row.get("workspace_id") or "")
+                )
+                for row in rows
+            ]
+        )
+        return [row for row, ok in zip(rows, allowed) if ok]
+
+    async def _batch_steps_by_run_id(
+        self, keys: list[str]
+    ) -> list[list[dict]]:
+        """Batch load step lists per run, in key order, steps in order."""
+        return await asyncio.gather(
+            *[self._load_steps_for_run(key) for key in keys]
+        )
+
+    async def _load_events_for_run(self, run_id: str) -> list[dict]:
+        if self.db is None or self.user is None:
+            return []
+        rows, _ = await telemetry_service.list_events(
+            self.db, workspace_id=None, execution_id=str(run_id), limit=500
+        )
+        allowed = await asyncio.gather(
+            *[
+                _can_read_workspace(
+                    self.db, self.user, str(row.get("workspace_id") or "")
+                )
+                for row in rows
+            ]
+        )
+        return [row for row, ok in zip(rows, allowed) if ok]
+
+    async def _batch_events_by_run_id(
+        self, keys: list[str]
+    ) -> list[list[dict]]:
+        """Batch load event lists per run, in key order."""
+        return await asyncio.gather(
+            *[self._load_events_for_run(key) for key in keys]
         )
