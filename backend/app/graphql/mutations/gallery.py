@@ -45,18 +45,7 @@ async def resolve_clone_gallery_agent(
                 WorkspaceCreate(name="Personal"),
                 ctx.user,
             )
-    existing = next(
-        (
-            row
-            for row in ctx.db.query(
-                agent_service.AGENTS, "workspace_id", str(target["id"])
-            )
-            if str(row.get("cloned_from") or "") == str(id)
-            and not row.get("deleted_at")
-        ),
-        None,
+    row, _created = await agent_service.clone_agent_idempotent(
+        ctx.db, source, str(target["id"])
     )
-    if existing is not None:
-        return Agent.from_row(existing)
-    row = await agent_service.clone_agent(ctx.db, source, str(target["id"]))
     return Agent.from_row(row)

@@ -1,5 +1,6 @@
 """Agent service - CRUD, execution lifecycle, state machine (Firestore-backed)."""
 
+import asyncio
 import uuid
 from datetime import datetime, timezone
 
@@ -424,6 +425,88 @@ async def clone_agent(db: FirestoreDB, source: dict, target_workspace_id: str) -
     })
     db.add(AGENTS, agent)
     return agent
+
+
+# One lock per (workspace, source agent): the check-then-create in
+# clone_agent_idempotent must be atomic, otherwise two clone requests
+# racing each other both pass the "already cloned" check and both write
+# a draft. The app runs as a single uvicorn process, so a process-level
+# lock is enough (same pattern as the demo seed lock).
+_clone_locks: dict[str, asyncio.Lock] = {}
+
+
+def _clone_lock_key(target_workspace_id: str, source_id: str) -> str:
+    return f"{target_workspace_id}:{source_id}"
+
+
+def _get_clone_lock(key: str) -> asyncio.Lock:
+    lock = _clone_locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _clone_locks[key] = lock
+    return lock
+
+
+def _find_clone(db: FirestoreDB, source_id: str, target_workspace_id: str) -> dict | None:
+    """Return the live clone of a gallery agent in a workspace, if any."""
+    return next(
+        (
+            row
+            for row in db.query(AGENTS, "workspace_id", str(target_workspace_id))
+            if str(row.get("cloned_from") or "") == str(source_id)
+            and not row.get("deleted_at")
+        ),
+        None,
+    )
+
+
+async def clone_agent_idempotent(
+    db: FirestoreDB, source: dict, target_workspace_id: str
+) -> tuple[dict, bool]:
+    """Clone a gallery agent, returning the existing draft when one exists.
+
+    Returns (agent, created): created is False when the workspace already
+    had a live clone of this gallery agent, so cloning twice (double
+    click, retry after a slow response, REST and GraphQL fired together)
+    stacks one draft instead of several identical ones.
+    """
+    key = _clone_lock_key(str(target_workspace_id), str(source.get("id")))
+    async with _get_clone_lock(key):
+        existing = _find_clone(db, str(source.get("id")), str(target_workspace_id))
+        if existing is not None:
+            return existing, False
+        return await clone_agent(db, source, str(target_workspace_id)), True
+
+
+def dedupe_cloned_agents(db: FirestoreDB) -> dict:
+    """Soft-delete extra clones of the same gallery agent in a workspace.
+
+    One-time repair for clones created before cloning was idempotent (or
+    through the old check-then-create race): per (workspace, cloned_from)
+    group, keep the oldest live clone and soft-delete the rest with the
+    same semantics as delete_agent (deleted_at, archived, unpublished).
+    Idempotent: a second run finds nothing to remove.
+    """
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for row in db.query(AGENTS):
+        cloned_from = str(row.get("cloned_from") or "")
+        if not cloned_from or row.get("deleted_at"):
+            continue
+        groups.setdefault((str(row.get("workspace_id") or ""), cloned_from), []).append(row)
+
+    removed = 0
+    for rows in groups.values():
+        if len(rows) < 2:
+            continue
+        rows.sort(key=lambda r: (r.get("created_at") or "", str(r.get("id") or "")))
+        for extra in rows[1:]:
+            extra["deleted_at"] = now_iso()
+            extra["status"] = AgentStatus.ARCHIVED.value
+            extra["published"] = False
+            extra["published_at"] = None
+            db.set(AGENTS, str(extra["id"]), extra)
+            removed += 1
+    return {"groups": len(groups), "removed": removed}
 
 
 # ─── Execution Lifecycle ────────────────────────────
