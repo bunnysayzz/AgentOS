@@ -1,9 +1,80 @@
+type Agent {
+  id: ID!
+  workspaceId: ID!
+  name: String!
+  description: String
+  systemPrompt: String
+  promptId: String
+  promptVersion: Int
+  modelProvider: String!
+  modelName: String!
+  temperature: Float!
+  maxTokens: Int!
+  config: JSON
+  status: AgentStatus!
+  version: Int!
+  createdAt: DateTime!
+  updatedAt: DateTime
+  published: Boolean!
+  publishedAt: DateTime
+  warnings: [String!]!
+}
+
+type AgentCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [AgentEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type AgentEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: Agent!
+}
+
+enum AgentStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  ARCHIVED
+}
+
 """Date with time (isoformat)"""
 scalar DateTime
+
+"""
+The `JSON` scalar type represents JSON values as specified by [ECMA-404](https://ecma-international.org/wp-content/uploads/ECMA-404_2nd_edition_december_2017.pdf).
+"""
+scalar JSON @specifiedBy(url: "https://ecma-international.org/wp-content/uploads/ECMA-404_2nd_edition_december_2017.pdf")
+
+"""Information to aid in pagination."""
+type PageInfo {
+  """When paginating forwards, are there more items?"""
+  hasNextPage: Boolean!
+
+  """When paginating backwards, are there more items?"""
+  hasPreviousPage: Boolean!
+
+  """When paginating backwards, the cursor to continue."""
+  startCursor: String
+
+  """When paginating forwards, the cursor to continue."""
+  endCursor: String
+}
 
 type Query {
   ping: String!
   viewer: User!
+  workspaces(first: Int = null, after: String = null, last: Int = null, before: String = null): WorkspaceCountedConnection!
+  workspace(id: ID!): Workspace!
+  agents(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): AgentCountedConnection!
+  agent(workspaceId: ID!, id: ID!): Agent!
 }
 
 type User {
@@ -19,4 +90,36 @@ type User {
   lastLoginAt: DateTime
   createdAt: DateTime!
   updatedAt: DateTime
+}
+
+type Workspace {
+  id: ID!
+  name: String!
+  description: String
+  slug: String!
+  ownerId: String!
+  memberCount: Int!
+  role: String
+  isDemo: Boolean!
+  createdAt: DateTime!
+  updatedAt: DateTime
+  agents(first: Int = null, after: String = null, last: Int = null, before: String = null): AgentCountedConnection!
+}
+
+type WorkspaceCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [WorkspaceEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type WorkspaceEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: Workspace!
 }

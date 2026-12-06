@@ -1,9 +1,10 @@
 """GraphQL schema for AgentOS.
 
-PR 2 adds the ``viewer`` query on top of the PR 1 ``ping`` probe, so
-the context from ``app/graphql/context.py`` is proven end to end.
-Real domain fields land field by field from PR 3 on. No business
-logic lives in resolvers: they call the same services REST calls.
+PR 3 adds the core reads on top of PR 2: ``Workspace`` and ``Agent``
+types with the ``workspaces``, ``workspace``, ``agents`` and ``agent``
+queries, Relay connections with offset cursors, and the first
+DataLoader (``agent_by_id``). No business logic lives in resolvers:
+they call the same services REST calls.
 """
 
 from datetime import datetime, timezone
@@ -15,6 +16,15 @@ from strawberry.types import Info
 
 from app.core.config import settings
 from app.graphql.context import GraphQLContext
+from app.graphql.queries import (
+    resolve_agent,
+    resolve_agents,
+    resolve_workspace,
+    resolve_workspaces,
+)
+from app.graphql.types.agent import Agent
+from app.graphql.types.common import parse_datetime as _as_datetime
+from app.graphql.types.workspace import AgentConnection, Workspace, WorkspaceConnection
 
 
 @strawberry.type
@@ -38,20 +48,6 @@ class User:
     last_login_at: datetime | None
     created_at: datetime
     updated_at: datetime | None
-
-
-def _as_datetime(value) -> datetime | None:
-    """Parse the ISO strings the user dict stores into datetimes."""
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        return value
-    if isinstance(value, str):
-        try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return None
-    return None
 
 
 def _user_from_dict(user: dict) -> User:
@@ -86,6 +82,57 @@ class Query:
         Guests get the synthetic guest user (id ``guest``).
         """
         return _user_from_dict(info.context.user)
+
+    @strawberry.field
+    async def workspaces(
+        self,
+        info: Info[GraphQLContext, None],
+        first: int | None = None,
+        after: str | None = None,
+        last: int | None = None,
+        before: str | None = None,
+    ) -> WorkspaceConnection:
+        """Own workspaces only. REST twin: GET /api/v1/workspaces."""
+        return await resolve_workspaces(
+            info, first=first, after=after, last=last, before=before
+        )
+
+    @strawberry.field
+    async def workspace(
+        self, info: Info[GraphQLContext, None], id: strawberry.ID
+    ) -> Workspace:
+        """One workspace. REST twin: GET /api/v1/workspaces/{id}."""
+        return await resolve_workspace(info, str(id))
+
+    @strawberry.field
+    async def agents(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        first: int | None = None,
+        after: str | None = None,
+        last: int | None = None,
+        before: str | None = None,
+    ) -> AgentConnection:
+        """Agents in a workspace. REST twin: GET /workspaces/{id}/agents."""
+        return await resolve_agents(
+            info,
+            str(workspace_id),
+            first=first,
+            after=after,
+            last=last,
+            before=before,
+        )
+
+    @strawberry.field
+    async def agent(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> Agent:
+        """One agent. REST twin: GET /workspaces/{id}/agents/{aid}."""
+        return await resolve_agent(info, str(workspace_id), str(id))
 
 
 def _build_schema() -> strawberry.Schema:
