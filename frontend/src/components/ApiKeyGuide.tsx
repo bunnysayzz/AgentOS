@@ -92,7 +92,7 @@ function Snippet({ title, hint, text }: { title: string; hint?: string; text: st
         <CopyButton text={text} label={title} />
       </div>
       {hint && <p className="text-xs text-surface-500 mb-2">{hint}</p>}
-      <pre className="bg-surface-950 rounded-xl p-4 border border-surface-700/50 text-xs font-mono text-surface-300 whitespace-pre-wrap break-all">
+      <pre className="bg-surface-950 rounded-xl p-4 border border-surface-700/50 text-xs font-mono text-surface-300 whitespace-pre-wrap break-words">
         {text}
       </pre>
     </div>
@@ -264,11 +264,11 @@ asyncio.run(main())`,
             <div className="grid sm:grid-cols-2 gap-3 text-xs">
               <div>
                 <span className="text-surface-500">URL</span>
-                <code className="block mt-1 bg-surface-950 rounded-lg px-3 py-2 border border-surface-700/50 font-mono break-all text-surface-300">{`${origin}/mcp`}</code>
+                <code className="block mt-1 bg-surface-950 rounded-lg px-3 py-2 border border-surface-700/50 font-mono break-words text-surface-300">{`${origin}/mcp`}</code>
               </div>
               <div>
                 <span className="text-surface-500">Header</span>
-                <code className="block mt-1 bg-surface-950 rounded-lg px-3 py-2 border border-surface-700/50 font-mono break-all text-surface-300">Authorization: Bearer {key}</code>
+                <code className="block mt-1 bg-surface-950 rounded-lg px-3 py-2 border border-surface-700/50 font-mono break-words text-surface-300">Authorization: Bearer {key}</code>
               </div>
             </div>
           </div>
@@ -313,8 +313,8 @@ asyncio.run(main())`,
         ) : (
           <ul className="space-y-1">
             {toolList.map((t) => (
-              <li key={t.name} className="flex items-baseline gap-2 text-xs">
-                <code className="font-mono text-surface-300 flex-shrink-0">{t.name}</code>
+              <li key={t.name} className="grid grid-cols-[11rem_minmax(0,1fr)] gap-2 text-xs">
+                <code className="font-mono text-surface-300 break-words">{t.name}</code>
                 <span className="text-surface-500">{t.description}</span>
               </li>
             ))}
@@ -336,8 +336,8 @@ asyncio.run(main())`,
           ) : (
             <ul className="space-y-1">
               {serverList.map((s) => (
-                <li key={s.id} className="flex items-baseline gap-2 text-xs flex-wrap">
-                  <code className="font-mono text-surface-300 flex-shrink-0">{s.name}</code>
+                <li key={s.id} className="grid grid-cols-[11rem_minmax(0,1fr)] gap-2 text-xs">
+                  <code className="font-mono text-surface-300 break-words">{s.name}</code>
                   <span className="text-surface-500">
                     {s.transport}
                     {s.enabled ? '' : ' · disabled'}

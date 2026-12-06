@@ -224,6 +224,7 @@ export default function ApiKeysTab() {
       <ApiKeyGuide createdKey={createdKey?.full_key ?? null} />
 
       {/* Keys List */}
+      <h3 className="text-sm font-semibold text-surface-200">Your API keys</h3>
       <div className="glass-panel overflow-hidden">
         {isLoading ? (
           <div className="p-5">

@@ -116,6 +116,31 @@ describe('API key scopes', () => {
     await waitFor(() => expect(screen.getByText('Scopes: Read, Write')).toBeInTheDocument())
     expect(screen.getByText('Scopes: Full access')).toBeInTheDocument()
   })
+
+  it('shows a "Your API keys" heading above the key list, including revoked keys', async () => {
+    ;(fetchApiKeys as any).mockResolvedValue([
+      {
+        id: '1',
+        name: 'test',
+        key_prefix: 'agos_9999',
+        is_active: false,
+        scopes: 'read',
+        last_used_at: null,
+        expires_at: null,
+        created_at: '2026-12-06T00:00:00Z',
+      },
+    ])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('test')).toBeInTheDocument())
+    expect(screen.getByText('Revoked')).toBeInTheDocument()
+    const heading = screen.getByRole('heading', { name: 'Your API keys' })
+    expect(heading).toBeInTheDocument()
+    // The heading sits above the key card in the document.
+    expect(
+      heading.compareDocumentPosition(screen.getByText('test')) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
 })
 
 describe('ApiKeys connect guide', () => {
@@ -204,5 +229,26 @@ describe('ApiKeys connect guide', () => {
         expect.stringContaining('/mcp'),
       ),
     )
+  })
+
+  it('snippets wrap at word boundaries instead of breaking words mid-word', async () => {
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Connect an AI agent')).toBeInTheDocument())
+
+    // "Tell your agent" is prose: it must wrap on word boundaries, so
+    // "workspace" never splits across lines.
+    const pre = screen.getByText(/Connect to my AgentOS MCP server/).closest('pre')
+    expect(pre).not.toBeNull()
+    expect(pre!.className).toContain('break-words')
+    expect(pre!.className).not.toContain('break-all')
+  })
+
+  it('tool names sit in a fixed column so descriptions align', async () => {
+    renderPage()
+    await waitFor(() => expect(screen.getByText('list_workspaces')).toBeInTheDocument())
+
+    const row = screen.getByText('list_workspaces').closest('li')
+    expect(row).not.toBeNull()
+    expect(row!.className).toContain('grid-cols-[11rem_minmax(0,1fr)]')
   })
 })
