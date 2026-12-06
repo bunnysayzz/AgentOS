@@ -90,7 +90,7 @@ export default function WorkspaceSelector() {
       {open && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div className="absolute top-full left-0 mt-1 w-56 max-h-60 overflow-y-auto z-20 glass-panel p-1 shadow-xl">
+          <div className="absolute top-full left-0 mt-1 w-56 max-h-60 overflow-y-auto z-20 solid-panel p-1 shadow-xl">
             {list.map((ws) => (
               <button
                 key={ws.id}

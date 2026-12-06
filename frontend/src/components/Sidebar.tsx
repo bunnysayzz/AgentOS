@@ -186,7 +186,7 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
       {open && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div className="absolute left-2 right-2 top-full mt-1 z-20 glass-panel p-1 shadow-xl max-h-60 overflow-y-auto">
+          <div className="absolute left-2 right-2 top-full mt-1 z-20 solid-panel p-1 shadow-xl max-h-60 overflow-y-auto">
             {list.map((ws) => (
               <button
                 key={ws.id}

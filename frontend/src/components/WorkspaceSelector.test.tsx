@@ -200,4 +200,25 @@ describe('WorkspaceSelector', () => {
       expect(screen.getByTestId('location')).toHaveTextContent('/workspaces/ws-1')
     })
   })
+
+  it('dropdown is a solid panel, not glass', async () => {
+    // Regression: the dropdown used glass-panel, 50% transparent in
+    // dark mode, so page content showed through it. Floating surfaces
+    // must be opaque in both themes.
+    // The earlier test selected a workspace and the store persists it,
+    // so reset the selection or the switcher button is named after it
+    // instead of 'Select workspace'.
+    useWorkspaceStore.getState().clearSelectedWorkspace()
+    ;(api.get as any).mockResolvedValue({
+      data: [{ id: 'ws-1', name: 'Alpha' }],
+    })
+    const user = userEvent.setup()
+    renderSelector()
+
+    await user.click(await screen.findByRole('button', { name: /select workspace/i }))
+    const menu = await screen.findByText('New workspace')
+    const panel = menu.closest('div[class*="solid-panel"]')
+    expect(panel).not.toBeNull()
+    expect(panel!.className).not.toContain('glass-panel')
+  })
 })

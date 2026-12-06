@@ -38,7 +38,7 @@ export default function CreateModal({ title, subtitle, onClose, children, footer
       aria-label={title}
     >
       <div
-        className={cn('w-full glass-panel p-6 max-h-[90vh] overflow-y-auto', wide ? 'max-w-lg' : 'max-w-md')}
+        className={cn('w-full solid-panel p-6 max-h-[90vh] overflow-y-auto', wide ? 'max-w-lg' : 'max-w-md')}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3 mb-4">
