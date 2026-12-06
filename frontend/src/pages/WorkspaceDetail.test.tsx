@@ -287,6 +287,35 @@ describe('WorkspaceDetail - overview stats', () => {
   })
 })
 
+describe('WorkspaceDetail - domain tabs', () => {
+  beforeEach(() => {
+    queryClient.clear()
+    vi.clearAllMocks()
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true,
+      user: { id: 'u-owner', email: 'o@b.com', username: 'owner', fullName: 'Owner' },
+    })
+    mockBackend({ members: [] })
+  })
+
+  it('links the six scoped twins: teams, orchestrators, evaluations, ab-testing, iac, graphs', async () => {
+    renderDetail()
+
+    await screen.findByText('My Workspace')
+    const tabs: [string, string][] = [
+      ['Teams', '/workspaces/ws-1/teams'],
+      ['Orchestrators', '/workspaces/ws-1/orchestrators'],
+      ['Evaluations', '/workspaces/ws-1/evaluations'],
+      ['A/B Testing', '/workspaces/ws-1/ab-testing'],
+      ['Infrastructure', '/workspaces/ws-1/iac'],
+      ['Graphs', '/workspaces/ws-1/graphs'],
+    ]
+    for (const [label, href] of tabs) {
+      expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', href)
+    }
+  })
+})
+
 describe('WorkspaceDetail - team invites', () => {
   beforeEach(() => {
     queryClient.clear()

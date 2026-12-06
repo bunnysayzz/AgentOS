@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { GitBranchIcon } from '@/components/Icons'
+import { ArrowLeftIcon, GitBranchIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import RequireWorkspace from '@/components/RequireWorkspace'
@@ -81,9 +81,25 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
     enabled: !!wsId && !!loadedExec,
   })
 
+  // The loaded execution's source workflow, for the back link below.
+  const loadedExecution = loadedExec ? recent.find((ex) => ex.id === loadedExec) : undefined
+
   return (
     <div className="space-y-6">
       <PageHeader title="Execution Graphs" subtitle="Node-level execution tracing" workspacePicker />
+
+      {/* Back to the workflow this execution came from: the execution
+          row carries its workflow_id. Shown once an execution is
+          loaded; with nothing loaded there is no source to go back to. */}
+      {loadedExecution?.workflow_id && (
+        <Link
+          to={`/workspaces/${wsId}/workflows/${loadedExecution.workflow_id}`}
+          className="inline-flex items-center gap-1.5 text-sm text-surface-400 hover:text-surface-200 transition-colors"
+        >
+          <ArrowLeftIcon size={14} />
+          Back to workflow
+        </Link>
+      )}
 
       {/* Recent executions picker - the list the page was missing. */}
       <div className="glass-panel p-5">

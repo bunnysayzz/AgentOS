@@ -37,7 +37,7 @@ function useMediaQuery(query: string): boolean {
   return matches
 }
 
-const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon: React.FC<IconProps> }[] }[] = [
+const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon: React.FC<IconProps>; signedInOnly?: boolean }[] }[] = [
   {
     label: 'Overview',
     items: [
@@ -70,11 +70,13 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     label: 'Test & Ship',
     items: [
       { label: 'Playground', path: '/playground', icon: PlayIcon },
-      { label: 'Evaluations', path: '/evaluations', icon: BarChart3Icon },
-      { label: 'A/B Testing', path: '/ab-testing', icon: TrendingUpIcon },
-      { label: 'Infrastructure', path: '/iac', icon: ServerIcon },
-      { label: 'Webhook Debugger', path: '/webhook-debugger', icon: WebhookIcon },
-      { label: 'Budget', path: '/budget', icon: WalletIcon },
+      // Sign-in-only pages: guests would only bounce to login after the
+      // click, so the entries stay hidden for them instead.
+      { label: 'Evaluations', path: '/evaluations', icon: BarChart3Icon, signedInOnly: true },
+      { label: 'A/B Testing', path: '/ab-testing', icon: TrendingUpIcon, signedInOnly: true },
+      { label: 'Infrastructure', path: '/iac', icon: ServerIcon, signedInOnly: true },
+      { label: 'Webhook Debugger', path: '/webhook-debugger', icon: WebhookIcon, signedInOnly: true },
+      { label: 'Budget', path: '/budget', icon: WalletIcon, signedInOnly: true },
     ],
   },
   {
@@ -83,8 +85,8 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     // here: they are their own surfaces, not settings sections.
     label: 'Access',
     items: [
-      { label: 'Providers', path: '/providers', icon: GlobeIcon },
-      { label: 'Secrets', path: '/secrets', icon: KeyIcon },
+      { label: 'Providers', path: '/providers', icon: GlobeIcon, signedInOnly: true },
+      { label: 'Secrets', path: '/secrets', icon: KeyIcon, signedInOnly: true },
     ],
   },
 ]
@@ -252,6 +254,13 @@ export default function Sidebar() {
   const tagline = (setupStatus?.instance_tagline || '').trim()
   const location = useLocation()
   const navigate = useNavigate()
+  // Sign-in-only entries stay hidden for guests: a dead click that only
+  // bounces to login is worse than a missing entry.
+  const isGuest = useIsGuest()
+  const visibleSections = NAV_SECTIONS.map((section) => ({
+    ...section,
+    items: section.items.filter((item) => !item.signedInOnly || !isGuest),
+  })).filter((section) => section.items.length > 0)
 
   // Active-state matching that understands both URL forms of a page:
   // the global route (/agents) and the workspace-scoped twin
@@ -368,7 +377,7 @@ export default function Sidebar() {
 
         {/* Navigation */}
         <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-4">
-          {NAV_SECTIONS.map((section) => (
+          {visibleSections.map((section) => (
             <div key={section.label}>
               {!collapsed && (
                 <p className="microlabel px-3 mb-1.5">

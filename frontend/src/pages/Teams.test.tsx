@@ -70,6 +70,16 @@ describe('Teams', () => {
     expect(screen.getByText(/Researcher \(researcher\)/)).toBeInTheDocument()
   })
 
+  it('links the selected team to the Playground with ?type=team&teamId=', async () => {
+    const user = userEvent.setup()
+    renderTeams()
+
+    await user.click(await screen.findByText('Brief Team'))
+
+    const link = await screen.findByRole('link', { name: /open in playground/i })
+    expect(link).toHaveAttribute('href', '/playground?type=team&teamId=team-1')
+  })
+
   it('creates a team with supervisor, members and roles', async () => {
     const user = userEvent.setup()
     ;(api.post as any).mockResolvedValue({ data: { ...teamList[0], id: 'team-2', name: 'New Team' } })

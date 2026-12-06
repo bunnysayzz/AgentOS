@@ -1,6 +1,7 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { BotIcon, PlusIcon } from '@/components/Icons'
+import { BotIcon, PlayIcon, PlusIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { fetchTeams } from '@/services/graphql'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
@@ -233,6 +234,12 @@ function TeamsContent({ wsId }: { wsId: string }) {
               >
                 {running ? 'Running...' : 'Run team'}
               </button>
+              <Link
+                to={`/playground?type=team&teamId=${encodeURIComponent(selected.id)}`}
+                className="btn-secondary flex items-center gap-2 text-sm"
+              >
+                <PlayIcon size={14} /> Open in Playground
+              </Link>
               {runResult && (
                 <div className="space-y-3">
                   <p className="text-sm">

@@ -856,8 +856,8 @@ export interface ListTelemetryEvent {
 }
 
 export const TELEMETRY_EVENTS_QUERY = gql`
-  query TelemetryEvents($workspaceId: ID!, $severity: EventSeverity) {
-    telemetryEvents(workspaceId: $workspaceId, severity: $severity, first: 50) {
+  query TelemetryEvents($workspaceId: ID!, $severity: EventSeverity, $executionId: ID) {
+    telemetryEvents(workspaceId: $workspaceId, severity: $severity, executionId: $executionId, first: 50) {
       edges {
         node {
           id
@@ -876,11 +876,14 @@ export const TELEMETRY_EVENTS_QUERY = gql`
 /**
  * Telemetry events, newest first. REST twin: GET /workspaces/{id}/events.
  * The page passes the severity filter as a lowercase string; the
- * GraphQL enum is UPPER, so it is converted here.
+ * GraphQL enum is UPPER, so it is converted here. `executionId` is the
+ * per-run deep link (?run= on the Telemetry page): for standalone runs
+ * the event execution_id equals the run id.
  */
 export async function fetchTelemetryEvents(variables: {
   workspaceId: string
   severity?: string | null
+  executionId?: string | null
 }): Promise<ListTelemetryEvent[]> {
   const data = await requestGraphQL<TelemetryEventsQuery>(
     TELEMETRY_EVENTS_QUERY,
@@ -889,6 +892,7 @@ export async function fetchTelemetryEvents(variables: {
       severity: variables.severity
         ? (variables.severity.toUpperCase() as TelemetryEventsQueryVariables['severity'])
         : null,
+      executionId: variables.executionId ?? null,
     },
   )
   return (data.telemetryEvents?.edges ?? []).map((e) => {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ActivityIcon, ArchiveIcon, ArrowLeftIcon, BotIcon, BrainIcon, CheckIcon, EditIcon, FileTextIcon, KeyIcon, MailIcon, PlusIcon, SettingsIcon, Trash2Icon, UserCogIcon, UserMinusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon } from '@/components/Icons'
+import { ActivityIcon, ArchiveIcon, ArrowLeftIcon, BarChart3Icon, BotIcon, BrainIcon, CheckIcon, EditIcon, FileTextIcon, GitBranchIcon, KeyIcon, MailIcon, PlusIcon, ServerIcon, SettingsIcon, Trash2Icon, TrendingUpIcon, UserCogIcon, UserMinusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { apiErrorMessage, isApiError } from '@/types/api'
 import { confirm } from '@/components/ConfirmDialog'
@@ -20,6 +20,8 @@ interface TeamInvite { id: string; email: string; role: string; status: string; 
 const tabs = [
   { label: 'Overview', key: 'overview', icon: SettingsIcon },
   { label: 'Agents', key: 'agents', icon: BotIcon, path: '/agents' },
+  { label: 'Teams', key: 'teams', icon: UsersIcon, path: '/teams' },
+  { label: 'Orchestrators', key: 'orchestrators', icon: GitBranchIcon, path: '/orchestrators' },
   { label: 'Workflows', key: 'workflows', icon: WorkflowIcon, path: '/workflows' },
   { label: 'Memory', key: 'memory', icon: BrainIcon, path: '/memory' },
   { label: 'Tools', key: 'tools', icon: WrenchIcon, path: '/tools' },
@@ -27,6 +29,10 @@ const tabs = [
   { label: 'Secrets', key: 'secrets', icon: KeyIcon, path: '/secrets' },
   { label: 'Artifacts', key: 'artifacts', icon: ArchiveIcon, path: '/artifacts' },
   { label: 'Telemetry', key: 'telemetry', icon: ActivityIcon, path: '/telemetry' },
+  { label: 'Graphs', key: 'graphs', icon: GitBranchIcon, path: '/graphs' },
+  { label: 'Evaluations', key: 'evaluations', icon: BarChart3Icon, path: '/evaluations' },
+  { label: 'A/B Testing', key: 'ab-testing', icon: TrendingUpIcon, path: '/ab-testing' },
+  { label: 'Infrastructure', key: 'iac', icon: ServerIcon, path: '/iac' },
   { label: 'Members', key: 'members', icon: UsersIcon },
 ]
 

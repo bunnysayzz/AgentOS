@@ -168,9 +168,9 @@ export default function RunInspector({
           >
             {copied ? <CheckIcon size={12} className="text-emerald-400" /> : <CopyIcon size={12} />}
           </button>
-          {/* Telemetry has no per-run deep link (events carry no run id),
-              so this lands on the events tab, where the run's events land. */}
-          <Link to="/telemetry?tab=events" className="text-primary-400 hover:text-primary-300 underline underline-offset-2">
+          {/* Per-run deep link: the Telemetry page reads ?run= and
+              filters its events list to this run id. */}
+          <Link to={`/telemetry?tab=events&run=${encodeURIComponent(runId)}`} className="text-primary-400 hover:text-primary-300 underline underline-offset-2">
             View in Telemetry
           </Link>
         </div>
