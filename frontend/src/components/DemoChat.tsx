@@ -76,7 +76,7 @@ export default function DemoChat({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={onClose}>
       <div
-        className="w-full max-w-lg glass-panel p-5 flex flex-col max-h-[80vh]"
+        className="w-full max-w-lg solid-panel p-5 flex flex-col max-h-[80vh]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3 mb-1">
