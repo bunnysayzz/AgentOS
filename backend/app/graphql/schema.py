@@ -24,16 +24,29 @@ users. completeSetup is left out on purpose: the setup gate
 returns 409 on /graphql until first-admin setup completes, so
 a completeSetup mutation over GraphQL would be unreachable
 exactly when it is needed. REST setup remains the path.
+
+PR 10 hardens the endpoint and closes the program: a depth cap
+(``QueryDepthLimiter``, max depth 10) and a complexity budget
+(``QueryComplexityLimiter``, max cost 5000, both in
+``app/graphql/limits.py``), a ``graphql`` scope in the rate limiter,
+and ``docs/GRAPHQL.md``. No fields change, so the schema snapshot
+is frozen, not regenerated.
 """
 
 import strawberry
-from strawberry.extensions import DisableIntrospection
+from strawberry.extensions import DisableIntrospection, QueryDepthLimiter
 from strawberry.scalars import JSON
 from strawberry.schema.config import StrawberryConfig
 from strawberry.types import Info
 
 from app.core.config import settings
 from app.graphql.context import GraphQLContext
+from app.graphql.limits import (
+    MAX_QUERY_COMPLEXITY,
+    MAX_QUERY_DEPTH,
+    QueryComplexityLimiter,
+    log_query_depths,
+)
 from app.graphql.mutations import (
     resolve_accept_invite,
     resolve_add_evaluation_result,
@@ -3034,7 +3047,18 @@ def _build_schema() -> strawberry.Schema:
     # DisableIntrospection extension (graphql-core's
     # NoSchemaIntrospectionCustomRule underneath). In DEBUG the
     # extension is off, so GraphiQL can introspect locally.
-    extensions = [] if settings.DEBUG else [DisableIntrospection]
+    # The query limits (PR 10) apply in both modes: depth cap via
+    # Strawberry's QueryDepthLimiter, complexity budget via
+    # QueryComplexityLimiter (app/graphql/limits.py). Both reject
+    # during validation, before any resolver runs. Extensions are
+    # passed as factories (not instances): Strawberry builds a fresh
+    # extension per request, and passing instances is deprecated.
+    extensions = [
+        lambda: QueryDepthLimiter(max_depth=MAX_QUERY_DEPTH, callback=log_query_depths),
+        lambda: QueryComplexityLimiter(max_complexity=MAX_QUERY_COMPLEXITY),
+    ]
+    if not settings.DEBUG:
+        extensions.append(DisableIntrospection)
     return strawberry.Schema(
         query=Query,
         mutation=Mutation,
