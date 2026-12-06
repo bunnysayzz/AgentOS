@@ -322,6 +322,7 @@ class Settings(BaseSettings):
     RATE_LIMIT_AUTH_PER_MIN: int = 20
     RATE_LIMIT_CHAT_PER_MIN: int = 60
     RATE_LIMIT_DEFAULT_PER_MIN: int = 300
+    RATE_LIMIT_GRAPHQL_PER_MIN: int = 300
 
     # Workflow scheduler (cron triggers, runs in-process while the service is up)
     SCHEDULER_ENABLED: bool = True
