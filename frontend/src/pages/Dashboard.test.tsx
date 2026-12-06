@@ -18,13 +18,12 @@ vi.mock('@/services/api', () => ({
 // transport failure (REST retry).
 vi.mock('@/services/graphql', () => ({
   fetchDashboardStats: vi.fn(),
-  fetchWorkspaceStats: vi.fn(),
   isGraphQLUnauthenticatedError: (err: unknown) =>
     (err as { response?: { status?: number } })?.response?.status === 401,
 }))
 
 import api from '@/services/api'
-import { fetchDashboardStats, fetchWorkspaceStats } from '@/services/graphql'
+import { fetchDashboardStats } from '@/services/graphql'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
@@ -63,31 +62,10 @@ const EMPTY_STATS = {
   demoAvailable: false,
 }
 
-const EMPTY_WORKSPACE_STATS = {
-  agentCount: 0,
-  workflowCount: 0,
-  promptCount: 0,
-  toolCount: 0,
-  artifactCount: 0,
-  secretCount: 0,
-  memberCount: 0,
-}
-
-// Resolve both GraphQL fetchers from one fixture: the workspaceStats
-// counts are the fixture workspace block's resource counts, the way
-// the real endpoints agree (same service function on both).
+// One GraphQL fetcher serves the dashboard: the workspace block's
+// resource counts come from the dashboard stats payload itself.
 function mockGraphQLStats(stats: Record<string, any>) {
   ;(fetchDashboardStats as any).mockResolvedValue(stats)
-  const ws = stats.workspace ?? {}
-  ;(fetchWorkspaceStats as any).mockResolvedValue({
-    agentCount: ws.agentCount ?? 0,
-    workflowCount: ws.workflowCount ?? 0,
-    promptCount: ws.promptCount ?? 0,
-    toolCount: ws.toolCount ?? 0,
-    artifactCount: ws.artifactCount ?? 0,
-    secretCount: ws.secretCount ?? 0,
-    memberCount: 1,
-  })
 }
 
 describe('Dashboard - guest mode', () => {
@@ -101,7 +79,6 @@ describe('Dashboard - guest mode', () => {
     vi.clearAllMocks()
     mockEmptyBackend()
     ;(fetchDashboardStats as any).mockResolvedValue(EMPTY_STATS)
-    ;(fetchWorkspaceStats as any).mockResolvedValue(EMPTY_WORKSPACE_STATS)
   })
 
   it('shows the demo workspace to guests, not the landing hero', async () => {
@@ -159,7 +136,6 @@ describe('Dashboard - authenticated', () => {
     vi.clearAllMocks()
     mockEmptyBackend()
     ;(fetchDashboardStats as any).mockResolvedValue(EMPTY_STATS)
-    ;(fetchWorkspaceStats as any).mockResolvedValue(EMPTY_WORKSPACE_STATS)
   })
 
   it('shows the getting-started checklist, not broken zero-stats, when the user has no workspace yet', async () => {
@@ -387,7 +363,6 @@ describe('Dashboard - stats fallback', () => {
     queryClient.clear()
     vi.clearAllMocks()
     ;(fetchDashboardStats as any).mockResolvedValue(EMPTY_STATS)
-    ;(fetchWorkspaceStats as any).mockResolvedValue(EMPTY_WORKSPACE_STATS)
   })
 
   it('falls back to the REST twin when the GraphQL request fails, and renders the demo stats', async () => {
