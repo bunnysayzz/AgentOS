@@ -7,7 +7,6 @@ import ToastContainer from './Toast'
 import ConfirmDialog from './ConfirmDialog'
 import ErrorBoundary from './ErrorBoundary'
 import CommandPalette from './CommandPalette'
-import GuestBanner from './GuestBanner'
 import { SkeletonPage } from './Skeleton'
 import { useUIStore } from '@/stores/uiStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
@@ -164,8 +163,6 @@ export default function Layout() {
       )}>
         {/* Content caps at 1280px and stays centered. */}
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8">
-          {/* One persistent banner on every guest-readable page. */}
-          {isGuest && <GuestBanner />}
           {/* Page transitions - enter fade only, no exit animation.
               The old AnimatePresence mode="popLayout" popped the leaving
               page out of flow with a frozen position snapshot: any layout
