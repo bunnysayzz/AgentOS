@@ -23,7 +23,7 @@ from app.schemas.tool import (
 from app.models.user import User
 from app.models.workspace import Workspace, MembershipRole
 from app.models.tool import Tool
-from app.services import agent_runtime, circuit_breaker, custom_mcp_service, tool_service
+from app.services import agent_runtime, circuit_breaker, custom_mcp_service, tool_registry, tool_service
 
 router = APIRouter(tags=["Tools"], redirect_slashes=False)
 
@@ -226,25 +226,14 @@ async def execute_tool_endpoint(
 ):
     """Execute one tool directly (Member+), without an agent run.
 
-    Resolves a registered tool by id, or an MCP synthetic id
-    (``mcp:{server}:{name}``). Arguments are validated against the
-    tool schema first (400 lists the problems). The call goes through
-    the tool runner's retry + circuit breaker, so the response carries
-    the attempts it took. cost_usd is 0: tools carry no price, only
-    model calls do.
+    Resolves through the one registry: a registered tool id, or an
+    MCP synthetic id (``mcp:{server}:{name}``). Arguments are validated
+    against the tool schema first (400 lists the problems). The call
+    goes through the tool runner's retry + circuit breaker, so the
+    response carries the attempts it took. cost_usd is 0: tools carry
+    no price, only model calls do.
     """
-    tool = await tool_service.get_tool_by_id(db, tool_id)
-    if tool is not None and not tool.get("deleted_at"):
-        if not (
-            str(tool.get("workspace_id") or "") == str(workspace.id)
-            or tool.get("is_public")
-        ):
-            tool = None
-    if tool is None and tool_id.startswith("mcp:"):
-        mcp_tools, _unavailable = await custom_mcp_service.list_enabled_mcp_tools(
-            db, str(workspace.id)
-        )
-        tool = next((t for t in mcp_tools if str(t.get("id")) == tool_id), None)
+    tool = await tool_registry.resolve_tool(db, str(workspace.id), tool_id)
     if tool is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tool not found")
     problems = agent_runtime.validate_tool_args(tool, body.args or {})

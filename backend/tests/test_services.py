@@ -81,7 +81,10 @@ class TestAgentStateMachine:
 class TestDAGValidation:
     def test_valid_dag_passes(self):
         dag = {
-            "nodes": [{"id": "a", "type": "agent"}, {"id": "b", "type": "tool"}],
+            "nodes": [
+                {"id": "a", "type": "agent"},
+                {"id": "b", "type": "tool", "config": {"tool_id": "00000000-0000-0000-0000-000000000001"}},
+            ],
             "edges": [{"source": "a", "target": "b"}],
         }
         assert workflow_service.validate_dag(dag) == []
