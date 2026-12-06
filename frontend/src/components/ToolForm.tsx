@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import api from '@/services/api'
+import { truncateAtWord } from '@/utils/truncate'
 import CreateModal from '@/components/CreateModal'
 
 export type ToolKind = 'http' | 'mcp'
@@ -421,7 +422,7 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
                 <select id="mcp-tool-select" value={mcpToolName} onChange={(e) => pickMcpTool(e.target.value)} className="input-field">
                   <option value="">Select a tool…</option>
                   {(selectedServer.tools || []).map((t) => (
-                    <option key={t.name} value={t.name}>{t.name}{t.description ? ` — ${t.description.slice(0, 60)}` : ''}</option>
+                    <option key={t.name} value={t.name}>{t.name}{t.description ? ` — ${truncateAtWord(t.description, 60)}` : ''}</option>
                   ))}
                 </select>
                 {selectedMcpTool?.inputSchema && (
