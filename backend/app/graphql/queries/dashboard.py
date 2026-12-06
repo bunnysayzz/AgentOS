@@ -10,7 +10,7 @@ back to the default workspace for a stale selection. Putting a
 FORBIDDEN error on the Dashboard. ``workspaceStats`` mirrors
 ``GET /api/v1/workspaces/{id}/stats`` and goes through
 ``require_workspace`` with ``read`` access, exactly as REST's
-``get_workspace_for_guest_read``. No business logic in resolvers.
+``workspace_access(allow_demo_read=True)``. No business logic in resolvers.
 """
 
 from strawberry.types import Info

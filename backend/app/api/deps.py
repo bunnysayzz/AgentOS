@@ -16,6 +16,7 @@ on installs that have both.
 """
 
 import logging
+from contextvars import ContextVar
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
@@ -32,6 +33,49 @@ bearer_scheme = HTTPBearer(auto_error=False)
 api_key_scheme = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 logger = logging.getLogger(__name__)
+
+# The verified API key record for this request, or None when auth did
+# not come via an ``agos_`` key (JWT, Firebase, local mode, guest).
+# Set by ``_get_user_from_api_key``; the workspace access layer reads
+# it to enforce key scopes. Scopes cap the KEY, never the user: a
+# JWT/Firebase caller has no record here and is never scope-checked.
+current_api_key: ContextVar[dict | None] = ContextVar(
+    "agentos_api_key", default=None
+)
+
+
+def check_api_key_scope(*scopes: str) -> None:
+    """Enforce API key scopes for one operation.
+
+    No-op unless this request authed via an ``agos_`` key: JWT, Firebase,
+    and local-mode callers are not scope-checked, and neither are guests
+    (they hold no key). A key that lacks any required scope gets a 403.
+    A key owned by a superuser is capped exactly the same way.
+    """
+    record = current_api_key.get()
+    if record is None:
+        return
+    try:
+        api_key_service.require_key_scopes(record, *scopes)
+    except api_key_service.ApiKeyInsufficientScopeError as e:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=e.message
+        )
+
+
+def require_api_key_scope(*scopes: str):
+    """Dependency factory: the operation needs these key scopes.
+
+    Use on endpoints that take no workspace id (key creation, unscoped
+    chat, admin actions): workspace-scoped endpoints get their scope
+    from the workspace access dependency instead. JWT callers pass
+    through untouched; only ``agos_`` keys are capped.
+    """
+
+    async def _check_scope() -> None:
+        check_api_key_scope(*scopes)
+
+    return _check_scope
 
 # Local mode: the single synthetic user. Not a UUID on purpose - it is a
 # fixed well-known id, so response schemas carry user ids as plain strings
@@ -251,6 +295,11 @@ def _get_user_from_api_key(api_key: str, db: AnyDB) -> dict:
             detail="Invalid API key",
         )
 
+    # Stash the verified record for this request so the operation layer
+    # can enforce the key's scopes. Reset by the request task ending;
+    # a later auth path in the same request overwrites it with its own.
+    current_api_key.set(key)
+
     user = auth_service.get_user_by_id(db, key["user_id"])
     if user is None or not user.get("is_active"):
         raise HTTPException(
@@ -265,12 +314,18 @@ def _get_user_from_api_key(api_key: str, db: AnyDB) -> dict:
 
 
 async def require_superuser(current_user: dict = Depends(get_current_user)) -> dict:
-    """Require the current user to be a superuser."""
+    """Require the current user to be a superuser.
+
+    A superuser-owned API key still needs the ``admin`` scope: scopes
+    cap the key, never the user, so a read-only key cannot do admin
+    things just because its owner is a superuser.
+    """
     if not current_user.get("is_superuser"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Superuser privileges required",
         )
+    check_api_key_scope("admin")
     return current_user
 
 

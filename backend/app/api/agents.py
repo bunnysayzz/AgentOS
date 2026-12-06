@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from app.api.deps import get_current_user
 from app.core.db import FirestoreDB
 from app.core.database import get_db
-from app.api.workspaces import get_workspace_for_guest_read, get_workspace_or_404, require_workspace_role
+from app.api.workspaces import require_workspace_access, workspace_access
 from app.schemas.agent import (
     AgentCreate,
     AgentUpdate,
@@ -40,7 +40,7 @@ async def list_agent_templates() -> list[dict]:
 
 async def get_agent_or_404(
     agent_id: UUID,
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     db: FirestoreDB = Depends(get_db),
 ) -> Agent:
     """Get an agent and verify it belongs to the workspace."""
@@ -56,7 +56,7 @@ async def get_agent_or_404(
 @router.get("", response_model=list[AgentResponse])
 @router.get("/", response_model=list[AgentResponse])
 async def list_agents(
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: FirestoreDB = Depends(get_db),
@@ -72,7 +72,7 @@ async def list_agents(
 @router.post("/", response_model=AgentResponse, status_code=status.HTTP_201_CREATED)
 async def create_agent(
     agent_in: AgentCreate,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Create a new agent (Member+ required)."""
@@ -93,7 +93,7 @@ async def create_agent(
 )
 async def create_agent_from_template(
     body: AgentFromTemplateCreate,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Create a new agent from a curated template (Member+ required)."""
@@ -129,7 +129,7 @@ async def get_agent(
 async def update_agent(
     agent_in: AgentUpdate,
     agent: Agent = Depends(get_agent_or_404),
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Update an agent (Member+)."""
@@ -146,7 +146,7 @@ async def update_agent(
 @router.delete("/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_agent(
     agent: Agent = Depends(get_agent_or_404),
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.ADMIN)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Delete an agent (Admin+)."""
@@ -160,7 +160,7 @@ async def delete_agent(
 @router.post("/{agent_id}/publish", response_model=AgentResponse)
 async def publish_agent(
     agent: Agent = Depends(get_agent_or_404),
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Publish an agent to the public community gallery (Member+)."""
@@ -174,7 +174,7 @@ async def publish_agent(
 @router.delete("/{agent_id}/publish", response_model=AgentResponse)
 async def unpublish_agent(
     agent: Agent = Depends(get_agent_or_404),
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Remove an agent from the public community gallery (Member+)."""
@@ -189,7 +189,7 @@ async def unpublish_agent(
 async def execute_agent(
     exec_in: AgentExecutionCreate | None = None,
     agent: Agent = Depends(get_agent_or_404),
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     current_user: dict = Depends(get_current_user),
     db: FirestoreDB = Depends(get_db),
     auto_start: bool = Query(True, description="Start the run right away (default). Pass false for the two-step create-then-start path."),
@@ -253,7 +253,7 @@ async def get_execution(
 async def start_execution(
     execution_id: UUID,
     agent: Agent = Depends(get_agent_or_404),
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
     auto_run: bool = Query(True, description="Run the agent immediately in the background"),
 ):
@@ -275,7 +275,7 @@ async def start_execution(
 async def cancel_execution(
     execution_id: UUID,
     agent: Agent = Depends(get_agent_or_404),
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Cancel a running/paused execution.
@@ -306,7 +306,7 @@ async def cancel_execution(
 async def pause_execution(
     execution_id: UUID,
     agent: Agent = Depends(get_agent_or_404),
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Pause a running execution.
@@ -334,7 +334,7 @@ async def pause_execution(
 async def resume_execution(
     execution_id: UUID,
     agent: Agent = Depends(get_agent_or_404),
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
     auto_run: bool = Query(True, description="Re-run the agent from its checkpoint right away"),
 ):
@@ -363,7 +363,7 @@ async def resume_execution(
 @router.get("/sessions/{session_id}/executions", response_model=list[AgentExecutionResponse])
 async def list_session_executions(
     session_id: str,
-    workspace: Workspace = Depends(get_workspace_or_404),
+    workspace: Workspace = Depends(workspace_access()),
     db: FirestoreDB = Depends(get_db),
 ):
     """List all executions in a session (scoped to workspace)."""

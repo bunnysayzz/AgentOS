@@ -629,6 +629,13 @@ def _mcp_auth_middleware(mcp_app):
     page explaining the endpoint, other GETs get a 405 per the MCP spec
     (a server MUST answer 405 when it offers no GET SSE stream), and
     protocol calls without auth get a 401 that says how to get a key.
+
+    Auth tries the shared token first; when it does not match, it falls
+    back to ``agos_`` verification through the one verifier, whether or
+    not the shared secret is set. A deploy that sets MCP_ACCESS_TOKEN
+    no longer silently breaks API-key MCP access. A verified key stashes
+    its owner id (and scopes) in contextvars so the tools scope to that
+    user; the shared-token path has no user and gets no workspace access.
     """
     import hmac
 
@@ -677,9 +684,13 @@ def _mcp_auth_middleware(mcp_app):
 
         shared = (settings.MCP_ACCESS_TOKEN or "").strip()
         key_user_id = None
-        if shared:
-            # Constant-time compare - never leak the shared secret via timing.
-            valid = bool(token) and hmac.compare_digest(token, shared)
+        key_record = None
+        # Shared token first (constant-time compare, never leak the
+        # secret via timing), then the API key verifier. No branch on
+        # whether the secret is set: a wrong shared token falls back
+        # to the key, and no shared token at all still takes the key.
+        if token and shared and hmac.compare_digest(token, shared):
+            valid = True
         elif token.startswith("agos_"):  # cheap pre-check before touching the store
             from app.services import api_key_service
 
@@ -687,11 +698,8 @@ def _mcp_auth_middleware(mcp_app):
             record = api_key_service.verify_api_key(db, token)
             valid = record is not None
             if valid:
-                # Stash the key owner in a contextvar so the MCP tools
-                # can scope every workspace call to this user (T-4/T-6).
-                # The shared-token path has no user and gets no
-                # workspace access by default.
                 key_user_id = record.get("user_id")
+                key_record = record
         else:
             valid = False
 
@@ -704,13 +712,18 @@ def _mcp_auth_middleware(mcp_app):
             await response(scope, receive, send)
             return
         if key_user_id:
-            from app.services.mcp_server import current_mcp_user_id
+            from app.api.deps import current_api_key
+            from app.services.mcp_server import current_mcp_key_scopes, current_mcp_user_id
 
-            reset = current_mcp_user_id.set(str(key_user_id))
+            user_reset = current_mcp_user_id.set(str(key_user_id))
+            scopes_reset = current_mcp_key_scopes.set(key_record)
+            api_key_reset = current_api_key.set(key_record)
             try:
                 await mcp_app(scope, receive, send)
             finally:
-                current_mcp_user_id.reset(reset)
+                current_mcp_user_id.reset(user_reset)
+                current_mcp_key_scopes.reset(scopes_reset)
+                current_api_key.reset(api_key_reset)
             return
         await mcp_app(scope, receive, send)
 

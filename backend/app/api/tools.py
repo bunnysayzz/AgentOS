@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from app.core.db import FirestoreDB, new_id
 from app.core.database import get_db
 from app.api.deps import get_current_active_user, get_current_user_or_guest, require_superuser
-from app.api.workspaces import get_workspace_for_guest_read, get_workspace_or_404, require_workspace_role
+from app.api.workspaces import require_workspace_access, workspace_access
 from app.schemas.tool import (
     MCPToolSummary,
     ToolCreate,
@@ -104,7 +104,7 @@ async def get_tool_for_read(
 
     Same as :func:`get_tool_or_404`, except the public demo workspace is
     readable by everyone, signed-in or not. The list endpoint already works
-    that way through ``get_workspace_for_guest_read``; this dependency did
+    that way through ``workspace_access(allow_demo_read=True)``; this dependency did
     not, so a signed-in user who is not a demo member could list the demo
     tools but got 403 on every detail call. Mutations keep using
     :func:`get_tool_or_404` (via ``require_tool_edit_permission``), which
@@ -157,7 +157,7 @@ async def _check_tool_access(db, tool, current_user) -> Tool:
     response_model=list[ToolResponse],
 )
 async def list_tools(
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     include_inactive: bool = Query(False),
@@ -179,7 +179,7 @@ async def list_tools(
     response_model=list[MCPToolSummary],
 )
 async def list_mcp_tools(
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Tools from the workspace's enabled custom MCP servers.
@@ -220,7 +220,7 @@ async def list_mcp_tools(
 async def execute_tool_endpoint(
     tool_id: str,
     body: ToolExecuteRequest,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.MEMBER)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: FirestoreDB = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -284,7 +284,7 @@ async def execute_tool_endpoint(
 )
 async def create_tool(
     tool_in: ToolCreate,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.ADMIN)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Create a new tool in a workspace (Admin+)."""
