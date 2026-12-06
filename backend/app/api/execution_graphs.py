@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.db import FirestoreDB
 from app.core.database import get_db
-from app.api.workspaces import get_workspace_for_guest_read
+from app.api.workspaces import workspace_access
 from app.schemas.execution_graph import (
     ExecutionGraphNodeResponse,
     ExecutionGraphResponse,
@@ -30,7 +30,7 @@ recent_router = APIRouter(
 @recent_router.get("", response_model=list[WorkspaceExecutionResponse])
 @recent_router.get("/", response_model=list[WorkspaceExecutionResponse])
 async def list_recent_executions(
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     db: FirestoreDB = Depends(get_db),
@@ -45,7 +45,7 @@ async def list_recent_executions(
 @router.get("/trace")
 async def get_execution_trace(
     execution_id: UUID,
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     db: FirestoreDB = Depends(get_db),
 ):
     """One trace for one run: execution, graph nodes, linked runs and
@@ -76,7 +76,7 @@ async def get_execution_trace(
 @router.get("/graph", response_model=ExecutionGraphResponse)
 async def get_execution_graph(
     execution_id: UUID,
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Get the full execution graph with all nodes and summary stats."""
@@ -92,7 +92,7 @@ async def get_execution_graph(
 @router.get("/graph/nodes", response_model=list[ExecutionGraphNodeResponse])
 async def list_execution_nodes(
     execution_id: UUID,
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     db: FirestoreDB = Depends(get_db),
 ):
     """List all nodes in an execution graph."""
@@ -104,7 +104,7 @@ async def list_execution_nodes(
 async def get_execution_node(
     execution_id: UUID,
     node_id: UUID,
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Get a specific execution graph node."""

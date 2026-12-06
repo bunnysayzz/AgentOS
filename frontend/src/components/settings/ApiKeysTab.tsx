@@ -25,10 +25,34 @@ interface ApiKeyCreated extends ApiKey {
   full_key: string
 }
 
+// The same three scopes the backend enforces, in plain language.
+// Read lets a key look at things, Write lets it create and run things,
+// Admin covers workspace members, budgets, and other keys. Admin
+// implies Write, Write implies Read, exactly as the backend checks.
+const SCOPE_OPTIONS: Array<{ value: string; label: string; hint: string }> = [
+  { value: 'read', label: 'Read', hint: 'View workspaces, agents, runs, and costs' },
+  { value: 'write', label: 'Write', hint: 'Create and run things, including agent runs and chats' },
+  { value: 'admin', label: 'Admin', hint: 'Manage members, budgets, and other API keys' },
+]
+
+const SCOPE_LABELS: Record<string, string> = {
+  read: 'Read',
+  write: 'Write',
+  admin: 'Admin',
+}
+
+function scopeNames(scopes: string | null): string {
+  if (scopes === null || scopes === undefined) return 'Full access'
+  const parts = scopes.split(',').map((s) => s.trim()).filter(Boolean)
+  if (parts.length === 0) return 'No scopes'
+  return parts.map((s) => SCOPE_LABELS[s] ?? s).join(', ')
+}
+
 export default function ApiKeysTab() {
   const qc = useQueryClient()
   const [showCreate, setShowCreate] = useState(false)
   const [keyName, setKeyName] = useState('')
+  const [selectedScopes, setSelectedScopes] = useState<string[]>(['read', 'write', 'admin'])
   const [createdKey, setCreatedKey] = useState<ApiKeyCreated | null>(null)
   const [copied, setCopied] = useState(false)
   const [showKey, setShowKey] = useState(false)
@@ -39,19 +63,27 @@ export default function ApiKeysTab() {
   })
 
   const createMutation = useMutation({
-    mutationFn: (name: string) => api.post<ApiKeyCreated>('/api-keys/', { name }),
+    mutationFn: (input: { name: string; scopes: string[] }) =>
+      api.post<ApiKeyCreated>('/api-keys/', input),
     onSuccess: (res) => {
       setCreatedKey(res.data)
       toast.success('API key created', 'Copy your key now. It won\'t be shown again.')
       qc.invalidateQueries({ queryKey: ['api-keys'] })
       qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
       setKeyName('')
+      setSelectedScopes(['read', 'write', 'admin'])
       setShowCreate(false)
     },
     onError: (err: unknown) => {
       toast.error('Failed to create key', apiErrorDetail(err))
     },
   })
+
+  const toggleScope = (value: string) => {
+    setSelectedScopes((prev) =>
+      prev.includes(value) ? prev.filter((s) => s !== value) : [...prev, value],
+    )
+  }
 
   const revokeMutation = useMutation({
     mutationFn: (id: string) => api.delete(`/api-keys/${id}`),
@@ -107,14 +139,14 @@ export default function ApiKeysTab() {
               className="input-field flex-1"
               autoFocus
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && keyName.trim()) {
-                  createMutation.mutate(keyName.trim())
+                if (e.key === 'Enter' && keyName.trim() && selectedScopes.length > 0) {
+                  createMutation.mutate({ name: keyName.trim(), scopes: selectedScopes })
                 }
               }}
             />
             <button
-              onClick={() => createMutation.mutate(keyName.trim())}
-              disabled={!keyName.trim() || createMutation.isPending}
+              onClick={() => createMutation.mutate({ name: keyName.trim(), scopes: selectedScopes })}
+              disabled={!keyName.trim() || selectedScopes.length === 0 || createMutation.isPending}
               className="btn-primary"
             >
               {createMutation.isPending ? 'Creating...' : 'Create'}
@@ -122,6 +154,25 @@ export default function ApiKeysTab() {
             <button onClick={() => setShowCreate(false)} className="btn-secondary">
               Cancel
             </button>
+          </div>
+          <div className="space-y-2">
+            <p className="text-xs text-surface-500">
+              Scopes limit what this key can do. A key without a scope gets a 403 when it tries that kind of action.
+            </p>
+            {SCOPE_OPTIONS.map((option) => (
+              <label key={option.value} className="flex items-start gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={selectedScopes.includes(option.value)}
+                  onChange={() => toggleScope(option.value)}
+                  className="mt-0.5 accent-primary-500"
+                />
+                <span>
+                  <span className="text-sm text-surface-200">{option.label}</span>
+                  <span className="text-xs text-surface-500"> — {option.hint}</span>
+                </span>
+              </label>
+            ))}
           </div>
         </div>
       )}
@@ -161,6 +212,9 @@ export default function ApiKeysTab() {
           </div>
           <p className="text-xs text-amber-400/80 flex items-center gap-1">
             ⚠️ This key will not be shown again. Copy it now.
+          </p>
+          <p className="text-xs text-surface-500">
+            Scopes granted: {scopeNames(createdKey.scopes)}
           </p>
         </div>
       )}
@@ -210,6 +264,10 @@ export default function ApiKeysTab() {
                   </div>
                   <div className="flex items-center gap-3 mt-1">
                     <code className="text-xs text-surface-500 font-mono">{key.key_prefix}...</code>
+                    <span className="text-surface-700">·</span>
+                    <span className="text-xs text-surface-500">
+                      Scopes: {scopeNames(key.scopes)}
+                    </span>
                     <span className="text-surface-700">·</span>
                     <span className="text-xs text-surface-500">
                       Created {new Date(key.created_at).toLocaleDateString()}

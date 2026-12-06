@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.api.deps import get_current_active_user, get_current_user_or_guest
-from app.api.workspaces import get_workspace_for_guest_read, get_workspace_or_404, require_workspace_role
+from app.api.workspaces import require_workspace_access, workspace_access
 from app.schemas.prompt import (
     PromptCreate,
     PromptUpdate,
@@ -90,7 +90,7 @@ async def get_prompt_for_read(
 
     Same as :func:`get_prompt_or_404`, except the public demo workspace is
     readable by everyone, signed-in or not. The list endpoint already works
-    that way through ``get_workspace_for_guest_read``; this dependency did
+    that way through ``workspace_access(allow_demo_read=True)``; this dependency did
     not, so a signed-in user who is not a demo member could list the demo
     prompts but got 403 on every detail call (versions, single version,
     render) and the detail page showed empty sections with no error.
@@ -143,7 +143,7 @@ async def _check_prompt_access(db, prompt, current_user) -> Prompt:
     response_model=list[PromptResponse],
 )
 async def list_prompts(
-    workspace: Workspace = Depends(get_workspace_for_guest_read),
+    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     db: FirestoreDB = Depends(get_db),
@@ -167,7 +167,7 @@ async def list_prompts(
 )
 async def create_prompt(
     prompt_in: PromptCreate,
-    workspace: Workspace = Depends(require_workspace_role(MembershipRole.ADMIN)),
+    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: FirestoreDB = Depends(get_db),
 ):
     """Create a prompt in a workspace (Admin+)."""

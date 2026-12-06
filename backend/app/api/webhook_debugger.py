@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.api.deps import get_current_active_user
-from app.api.workspaces import get_workspace_or_404
+from app.api.workspaces import require_workspace_access
 from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.services import webhook_debugger
@@ -28,7 +28,7 @@ async def list_logs(
     current_user: dict = Depends(get_current_active_user),
 ):
     """List webhook logs for a workspace."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     return webhook_debugger.list_webhook_logs(db, workspace["id"], webhook_id, limit)
 
 
@@ -40,7 +40,7 @@ async def get_log(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Get a specific webhook log entry."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     log = webhook_debugger.get_webhook_log(db, log_id)
     if not log or log.get("workspace_id") != workspace["id"]:
         raise HTTPException(status_code=404, detail="Log not found")
@@ -55,7 +55,7 @@ async def test_webhook(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Send a test webhook and log the result."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     return webhook_debugger.test_webhook(
         db, workspace["id"],
         url=test_in.url,
@@ -73,5 +73,5 @@ async def retry_webhook(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Retry a webhook from a previous log entry."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     return webhook_debugger.retry_webhook(db, log_id)

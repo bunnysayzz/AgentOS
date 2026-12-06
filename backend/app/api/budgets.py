@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.api.deps import get_current_active_user
-from app.api.workspaces import get_workspace_for_guest_read, get_workspace_or_404
+from app.api.workspaces import require_workspace_access
 from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.services import budget_service
@@ -43,7 +43,9 @@ async def get_budget(
     still get 401 here, and PATCH keeps the strict membership plus
     owner/admin check below.
     """
-    workspace = await get_workspace_for_guest_read(workspace_id, db, current_user)
+    workspace = await require_workspace_access(
+        db, current_user, workspace_id, allow_demo_read=True, required_scope="read"
+    )
     return await budget_service.check_budget_and_notify(db, workspace["id"])
 
 
@@ -55,7 +57,7 @@ async def update_budget(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Update budget settings for a workspace."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     # Only owner/admin can change budget
     from app.services.workspace_service import get_workspace_membership
     membership = await get_workspace_membership(db, current_user["id"], workspace["id"])
@@ -74,7 +76,7 @@ async def get_costs(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Get cost breakdown for a workspace by period (monthly/daily/30d)."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     return budget_service.get_period_costs(db, workspace["id"], period)
 
 
@@ -86,5 +88,5 @@ async def get_cost_breakdown(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Cost breakdown by agent and by user, from the llm_calls ledger."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     return budget_service.get_cost_breakdown(db, workspace["id"], period)

@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 import yaml
 
 from app.api.deps import get_current_active_user
-from app.api.workspaces import get_workspace_or_404
+from app.api.workspaces import require_workspace_access
 from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.services import iac_service
@@ -27,7 +27,7 @@ async def export_iac(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Export workspace resources as IaC manifest."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     manifest = iac_service.export_workspace_as_iac(db, workspace["id"])
     
     if format == "json":
@@ -49,7 +49,7 @@ async def export_iac_json(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Export workspace resources as JSON IaC manifest."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
     return iac_service.export_workspace_as_iac(db, workspace["id"])
 
 
@@ -61,7 +61,7 @@ async def import_iac(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Import an IaC manifest into a workspace."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     return iac_service.import_iac_to_workspace(
         db, workspace["id"],
         manifest=import_in.manifest,
@@ -77,7 +77,7 @@ async def import_iac_yaml(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Import a YAML IaC manifest into a workspace."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     try:
         manifest = yaml.safe_load(body)
     except yaml.YAMLError as e:
