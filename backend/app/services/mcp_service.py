@@ -514,6 +514,7 @@ def _record_call(
     eval_run_id: str | None = None,
     trace_id: str | None = None,
     user_id: str | None = None,
+    ab_variant_id: str | None = None,
 ) -> dict:
     """Persist an LLM call record to Firestore.
 
@@ -524,6 +525,8 @@ def _record_call(
     eval spend can be separated from user spend (telemetry S7).
     ``user_id`` tags the call with the user who ran it, so per-user
     budgets and the by-user cost breakdown read the same ledger.
+    ``ab_variant_id`` tags the call with the A/B variant it served,
+    so the ledger records which variant each run's spend belongs to.
     """
     call = stamp({
         "workspace_id": str(workspace_id) if workspace_id else None,
@@ -546,6 +549,7 @@ def _record_call(
         "cost_source": cost_source,
         "eval_run_id": str(eval_run_id) if eval_run_id else None,
         "trace_id": str(trace_id) if trace_id else None,
+        "ab_variant_id": str(ab_variant_id) if ab_variant_id else None,
         "duration_ms": duration_ms,
         "is_cached": False,
         "is_error": is_error,
@@ -1263,6 +1267,7 @@ async def _finish_gateway_run(
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "cost_usd": cost_usd,
+            "ab_variant_id": run.get("ab_variant_id"),
         })
         run_store.finish_run(db, run, "completed", output=output)
     else:
@@ -1398,6 +1403,7 @@ async def route(
     run: dict | None = None,
     budget: dict | None = None,
     simulate_on_failure: bool = False,
+    ab_variant_id: str | None = None,
 ) -> dict:
     """One internal gateway: every non-streaming model call runs here.
 
@@ -1415,10 +1421,15 @@ async def route(
     honored); the normal model-prefix detection plus fallback chain
     still applies afterwards.
 
-    A/B routing: when the request names a ``prompt_id`` or
-    ``ab_test_id`` and a running test matches, one variant is picked
-    per the test's traffic_split, its content replaces the system
-    prompt, and the result is recorded against that variant.
+    A/B routing: when the caller already resolved a variant (the
+    agent runtime resolves it once at run start and passes
+    ``ab_variant_id``), that variant is trusted and recorded, never
+    re-picked, so a run cannot flip variants between turns. Otherwise,
+    when the request names a ``prompt_id`` or ``ab_test_id`` and a
+    running test matches, one variant is picked through the one shared
+    function ``ab_testing.resolve_variant`` (the same one the runtime
+    calls), its content replaces the system prompt, and the result is
+    recorded against that variant.
     ``api_key_override`` (guest session-only BYOK) replaces the
     stored key for the primary provider on this request only; it is
     never stored.
@@ -1456,21 +1467,34 @@ async def route(
     messages = list(request.messages)
 
     # ─── A/B test routing ────────────────────────────────────────
+    # One shared resolution for both paths: the runtime resolves at
+    # run start and passes the variant id in, the gateway resolves
+    # here only for calls that arrive without one (raw chat, MCP
+    # chat). Both call ab_testing.resolve_variant, so they agree.
     ab_test = None
     ab_variant = None
-    if workspace_id and (request.prompt_id or request.ab_test_id):
+    if ab_variant_id:
         from app.services import ab_testing as ab_service
 
-        if request.ab_test_id:
-            ab_test = ab_service.get_running_test(db, request.ab_test_id)
-        else:
-            ab_test = ab_service.get_running_test_for_prompt(
-                db, str(workspace_id), request.prompt_id
-            )
-        if ab_test is not None:
-            ab_variant = ab_service.pick_variant(db, ab_test)
-            content = (ab_variant or {}).get("content")
-            if ab_variant is not None and content:
+        # Trust the caller's pick: the runtime already swapped the
+        # system text, so no content replacement here. An id that no
+        # longer resolves (variant deleted mid-run) records nothing
+        # instead of picking a different variant behind the caller's
+        # back.
+        ab_variant = ab_service.get_variant(db, str(ab_variant_id))
+        if ab_variant is not None:
+            ab_test = ab_service.get_ab_test(db, str(ab_variant.get("test_id") or ""))
+    elif workspace_id and (request.prompt_id or request.ab_test_id):
+        from app.services import ab_testing as ab_service
+
+        ab_variant = ab_service.resolve_variant(
+            db, request.prompt_id, request.ab_test_id,
+            run_id=str(run["id"]), workspace_id=str(workspace_id),
+        )
+        if ab_variant is not None:
+            ab_test = ab_service.get_ab_test(db, str(ab_variant.get("test_id") or ""))
+            content = ab_variant.get("content")
+            if content:
                 replaced = False
                 routed: list[ChatMessage] = []
                 for m in messages:
@@ -1482,6 +1506,12 @@ async def route(
                 if not replaced:
                     routed.insert(0, ChatMessage(role="system", content=content))
                 messages = routed
+    if standalone and ab_variant is not None:
+        # A standalone gateway call records the variant it served on
+        # its run row, same as an agent run does; finish_run persists
+        # the row, so no separate write is needed.
+        run["ab_variant_id"] = str(ab_variant["id"])
+        run["ab_test_id"] = str(ab_variant.get("test_id") or "")
 
     system_prompt = _build_system_message(messages)
     temperature = request.temperature if request.temperature is not None else 0.7
@@ -1612,6 +1642,7 @@ async def route(
                 eval_run_id=eval_run_id,
                 trace_id=trace_id,
                 user_id=user_id,
+                ab_variant_id=ab_variant["id"] if ab_variant is not None else None,
             )
 
             # A/B routing: record which variant served this request, so
@@ -1680,6 +1711,7 @@ async def route(
                 True, f"Fallback from {provider.value}: {error_str}", request.stream,
                 trace_id=trace_id,
                 user_id=user_id,
+                ab_variant_id=ab_variant["id"] if ab_variant is not None else None,
             )
 
             if is_fallback or (is_rate_limit_error(error_str) and len(providers_to_try) > 1):
@@ -1727,6 +1759,7 @@ async def route(
         cost_known=True, cost_source="no_call",
         trace_id=trace_id,
         user_id=user_id,
+        ab_variant_id=ab_variant["id"] if ab_variant is not None else None,
     )
 
     if standalone:
@@ -1753,7 +1786,7 @@ async def route(
         "finish_reason": "stop",
         "llm_call_id": str(llm_call["id"]),
         "run_id": str(run["id"]),
-        "ab_variant_id": None,
+        "ab_variant_id": str(ab_variant["id"]) if ab_variant is not None else None,
         "simulated": True,
     }
 
@@ -1771,6 +1804,7 @@ async def route_chat_completion(
     api_key_override: str | None = None,
     run: dict | None = None,
     budget: dict | None = None,
+    ab_variant_id: str | None = None,
 ) -> ChatCompletionResponse:
     """Route a chat completion request to the appropriate LLM provider.
 
@@ -1780,6 +1814,9 @@ async def route_chat_completion(
     as before. ``run`` is the owning run row when the caller has one
     (the agent runtime passes its run, so the gateway does not create
     a second run for a call the run loop already records).
+    ``ab_variant_id`` is a variant the caller already resolved (the
+    agent runtime resolves at run start): the gateway records it
+    instead of picking a second one.
     """
     result = await route(
         db, request,
@@ -1790,6 +1827,7 @@ async def route_chat_completion(
         api_key_override=api_key_override,
         run=run,
         budget=budget,
+        ab_variant_id=ab_variant_id,
         simulate_on_failure=True,
     )
     return ChatCompletionResponse(
@@ -1821,6 +1859,7 @@ async def route_chat_completion_raw(
     api_key_override: str | None = None,
     run: dict | None = None,
     budget: dict | None = None,
+    ab_variant_id: str | None = None,
 ) -> dict:
     """Like ``route_chat_completion`` but returns the raw first-choice message
     (content **and** ``tool_calls``) so callers can run a tool-calling loop.
@@ -1835,7 +1874,9 @@ async def route_chat_completion_raw(
     fails. ``run`` is the owning run row when the caller has one (the
     agent runtime and the team supervisor pass theirs, so the gateway
     does not create a second run for a call the run loop already
-    records).
+    records). ``ab_variant_id`` is a variant the caller already
+    resolved (the agent runtime resolves at run start): the gateway
+    records it instead of picking a second one.
     """
     result = await route(
         db, request,
@@ -1847,6 +1888,7 @@ async def route_chat_completion_raw(
         tools=tools,
         run=run,
         budget=budget,
+        ab_variant_id=ab_variant_id,
         simulate_on_failure=False,
     )
     return {
@@ -1856,6 +1898,7 @@ async def route_chat_completion_raw(
         "usage": result["usage"],
         "cost_usd": result["cost_usd"],
         "tool_warnings": result["tool_warnings"],
+        "ab_variant_id": result["ab_variant_id"],
     }
 
 
