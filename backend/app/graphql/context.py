@@ -113,8 +113,9 @@ async def require_workspace(
     ``access`` is ``read``, ``write``, ``admin``, ``owner``, or ``strict``:
 
     - ``read`` mirrors the guest-readable path: members read their own
-      workspaces, guests and signed-in non-members read the public demo
-      workspace only, anything else is 403. Every read query uses this.
+      workspaces, guests read the public demo workspace only, and a
+      signed-in non-member gets 404 on it, anything else is 403.
+      Every read query uses this.
     - ``write`` mirrors a MEMBER role check.
     - ``admin`` mirrors an ADMIN role check.
     - ``owner`` mirrors an OWNER role check.

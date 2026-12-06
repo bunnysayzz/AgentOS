@@ -72,7 +72,6 @@ async def require_workspace_access(
     workspace_id,
     *,
     allow_demo_read: bool = False,
-    allow_demo_run: bool = False,
     minimum_role: MembershipRole | None = None,
     required_scope: str | None = None,
 ):
@@ -85,10 +84,13 @@ async def require_workspace_access(
     - The workspace must exist. Local mode keeps its old rule: any
       lookup resolves to the auto-created default workspace instead
       of 404ing. Shared mode 404s.
-    - The public demo workspace (``is_demo``) is readable by everyone
-      when ``allow_demo_read`` is set, and runnable by any signed-in
-      user when ``allow_demo_run`` is set. Guests never run: they have
-      no token and the runs API never lets them in.
+    - The public demo workspace (``is_demo``) is guest-only: when
+      ``allow_demo_read`` is set, a guest may read it; a signed-in
+      caller gets 404 on every path (read, run, mutate), as if it did
+      not exist. Demo is never shown to a signed-in user, not as a
+      readable workspace, not as a runnable one, not in any list.
+      Guests never run: they have no token and the runs API never
+      lets them in.
     - Otherwise the caller must be a member or a superuser. A guest
       (``is_guest``) is never a member: on a non-demo workspace a
       guest gets 403, with the sign-in hint on the read path.
@@ -125,16 +127,21 @@ async def require_workspace_access(
         check_api_key_scope(required_scope)
 
     if workspace.get("is_demo"):
-        if allow_demo_read:
-            # The public demo workspace is readable by everyone,
-            # signed-in or not. Nobody is a member of it, so a
-            # membership check would deny exactly the people it is
-            # meant for.
-            return workspace
-        if allow_demo_run and not is_guest:
-            return workspace
-        # Otherwise the demo workspace is just another workspace the
-        # caller is not a member of: fall through to the checks below.
+        if is_guest:
+            if allow_demo_read:
+                # The public demo workspace is readable by guests only.
+                # Nobody is a member of it, so a membership check would
+                # deny exactly the people it is meant for.
+                return workspace
+            # Guests on a non-read path fall through to the guest 403
+            # below: they never run or mutate.
+        else:
+            # Demo is invisible to signed-in callers: 404, as if it
+            # did not exist, on every path (read, run, mutate), so no
+            # signed-in surface can ever show or select it (and
+            # WorkspaceDetail's heal redirects a stale demo id to the
+            # user's own default).
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
 
     if is_guest:
         raise HTTPException(
@@ -168,7 +175,6 @@ async def require_workspace_access(
 def workspace_access(
     *,
     allow_demo_read: bool = False,
-    allow_demo_run: bool = False,
     minimum_role: MembershipRole | None = None,
 ):
     """FastAPI adapter over :func:`require_workspace_access`.
@@ -182,9 +188,8 @@ def workspace_access(
 
     - ``allow_demo_read=True``: the guest-readable read path (agents,
       workflows, tools, prompts, memory, artifacts, telemetry,
-      graphs, workspace detail).
-    - ``allow_demo_run=True``: starting a run; any signed-in user may
-      run a demo agent.
+      graphs, workspace detail). Guests only: a signed-in caller
+      gets 404 on the public demo.
     - ``minimum_role``: mutations that need a real membership role.
     - no flags: strict membership, for sensitive surfaces (secrets,
       budgets, evaluations, A/B, IaC).
@@ -199,7 +204,7 @@ def workspace_access(
     ):
         if minimum_role in (MembershipRole.ADMIN, MembershipRole.OWNER):
             required_scope = "admin"
-        elif request.method in ("GET", "HEAD") and not allow_demo_run:
+        elif request.method in ("GET", "HEAD"):
             required_scope = "read"
         else:
             required_scope = "write"
@@ -208,7 +213,6 @@ def workspace_access(
             current_user,
             workspace_id,
             allow_demo_read=allow_demo_read,
-            allow_demo_run=allow_demo_run,
             minimum_role=minimum_role,
             required_scope=required_scope,
         )

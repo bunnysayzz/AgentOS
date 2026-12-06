@@ -100,20 +100,15 @@ async def get_dashboard_stats(
     configured_providers = sum(1 for c in provider_configs if c.get("is_active"))
 
     # ─── Workspace-scoped stats (first/selected workspace) ───────────────
-    # A requested id that is neither the user's nor the public demo
-    # workspace is a stale persisted selection (a deleted workspace, or
-    # the demo workspace after its hourly reset rotated its id): counting
-    # it returns zeros for every card, and the dashboard shows a
-    # confident 0 that only "corrects" itself once the user re-selects
-    # a real workspace. Fall back to the first real workspace instead.
-    # The demo id is allowed through: a signed-in user viewing the demo
-    # workspace passes it here, and it is never in the membership list.
+    # A requested id that is not the user's is a stale persisted
+    # selection (a deleted workspace, or the demo workspace after
+    # sign-in): counting it returns zeros for every card, and the
+    # dashboard shows a confident 0 that only "corrects" itself once
+    # the user re-selects a real workspace. Fall back to the first
+    # real workspace instead. The demo id is never allowed through:
+    # a signed-in user has no business on the demo workspace.
     if workspace_id and str(workspace_id) not in {str(w["id"]) for w in workspaces}:
-        from app.services import demo_service
-
-        demo = await demo_service.get_demo_workspace(db)
-        if demo is None or str(demo["id"]) != str(workspace_id):
-            workspace_id = None
+        workspace_id = None
     # The default is the oldest own workspace, never the first row of a
     # list sorted by updated_at: that row changes whenever any workspace
     # is touched, so the dashboard showed a different workspace's numbers
@@ -125,20 +120,9 @@ async def get_dashboard_stats(
 
     # The public demo workspace is not a membership, so workspace_count
     # (and the workspaces list above) only counts the user's own. The
-    # switcher lists the demo workspace too, so the dashboard card said
-    # "1 Workspaces" while the switcher showed 2. Report the demo
-    # workspace separately: the card adds it to the total, while the
-    # onboarding logic keeps using the membership count (a user who only
-    # has the demo workspace has still not created one of their own).
-    from app.services import demo_service
-
-    demo_ws = await demo_service.get_demo_workspace(db)
-    demo_workspace = (
-        {"id": str(demo_ws["id"]), "name": demo_ws.get("name")}
-        if demo_ws is not None
-        else None
-    )
-
+    # demo is never reported to a signed-in user at all: no demo entry
+    # in this payload, so the dashboard card never adds it to the
+    # total and the onboarding logic never sees it.
     return {
         "workspaces": [
             {
@@ -153,7 +137,7 @@ async def get_dashboard_stats(
             for w in workspaces
         ],
         "workspace_count": workspace_count,
-        "demo_workspace": demo_workspace,
+        "demo_workspace": None,
         "model_count": model_count,
         "call_count": call_count,
         "total_tokens": total_tokens,

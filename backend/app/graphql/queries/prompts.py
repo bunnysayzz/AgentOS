@@ -113,11 +113,14 @@ async def resolve_public_prompts(
 async def _prompt_for_read(ctx: GraphQLContext, prompt_id: str) -> dict:
     """Load a prompt the caller may read, mirroring get_prompt_for_read.
 
-    Public prompts and demo workspace prompts are readable by
-    everyone; anything else needs a membership in the prompt's
-    workspace. A prompt in a workspace the caller cannot read 404s
-    here, not 403s, so the prompt does not leak its existence.
+    Public prompts and demo workspace prompts are readable by guests;
+    a signed-in caller never reads the demo workspace. Anything else
+    needs a membership in the prompt's workspace. A prompt in a
+    workspace the caller cannot read 404s here, not 403s, so the
+    prompt does not leak its existence.
     """
+    from app.api.deps import is_guest_user
+
     row = await prompt_service.get_prompt_by_id(ctx.db, str(prompt_id))
     if row is None:
         raise _not_found()
@@ -125,7 +128,9 @@ async def _prompt_for_read(ctx: GraphQLContext, prompt_id: str) -> dict:
         return row
     demo = await demo_service.get_demo_workspace(ctx.db)
     if demo is not None and str(row.get("workspace_id")) == str(demo["id"]):
-        return row
+        if is_guest_user(ctx.user):
+            return row
+        raise _not_found()
     try:
         await require_workspace(ctx, str(row.get("workspace_id")), "read")
     except GraphQLError:

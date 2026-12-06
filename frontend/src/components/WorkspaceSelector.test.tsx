@@ -106,18 +106,39 @@ describe('WorkspaceSelector', () => {
     expect(screen.queryByText('Beta')).not.toBeInTheDocument()
   })
 
-  it('lists the read-only demo workspace alongside the user workspaces', async () => {
-    // Regression: the demo workspace was unreachable once signed in -
-    // the membership list never contained it, so neither switcher
-    // showed it. The demo summary is seeded straight into the cache:
-    // the shared query client keeps ['demo-workspace'] from earlier
-    // tests (staleTime 5m), so a mock would never be consulted.
+  it('never lists the demo workspace for a signed-in user, even with a stale cached demo entry', async () => {
+    // The demo is guest-only: a signed-in user must not see it in the
+    // switcher, even when a demo summary sits in the shared cache from
+    // an earlier guest session. The hook never fetches it for them,
+    // and the merge is guest-gated, so the cached entry cannot leak in.
     queryClient.setQueryData(['demo-workspace'], {
       id: 'demo-1', name: 'Demo Workspace', slug: 'demo', is_demo: true,
       counts: { agents: 4, workflows: 3, prompts: 3, tools: 5, memory_entries: 3, artifacts: 1 },
       published_agents: [],
     })
     ;(api.get as any).mockResolvedValue({ data: [{ id: 'ws-1', name: 'Alpha' }] })
+    const user = userEvent.setup()
+    renderSelector()
+
+    await user.click(await screen.findByRole('button', { name: /select workspace/i }))
+    expect(await screen.findByText('Alpha')).toBeInTheDocument()
+    expect(screen.queryByText('Demo Workspace')).not.toBeInTheDocument()
+  })
+
+  it('lists the demo workspace for a guest', async () => {
+    // Guests have no workspace list: the demo is their only workspace,
+    // merged in from the cached demo summary.
+    useAuthStore.setState({
+      accessToken: null, refreshToken: null, user: null,
+      isAuthenticated: false, justSignedIn: false, signedInAt: null,
+    })
+    const demo = {
+      id: 'demo-1', name: 'Demo Workspace', slug: 'demo', is_demo: true,
+      counts: { agents: 4, workflows: 3, prompts: 3, tools: 5, memory_entries: 3, artifacts: 1 },
+      published_agents: [],
+    }
+    queryClient.setQueryData(['demo-workspace'], demo)
+    ;(api.get as any).mockResolvedValue({ data: demo })
     const user = userEvent.setup()
     renderSelector()
 
