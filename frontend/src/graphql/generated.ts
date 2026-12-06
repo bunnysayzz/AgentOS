@@ -152,6 +152,20 @@ export type AgentCountedConnection = {
   totalCount: Scalars['Int']['output'];
 };
 
+export type AgentCreateInput = {
+  config?: InputMaybe<Scalars['JSON']['input']>;
+  description?: InputMaybe<Scalars['String']['input']>;
+  maxTokens?: InputMaybe<Scalars['Int']['input']>;
+  modelName?: InputMaybe<Scalars['String']['input']>;
+  modelProvider?: InputMaybe<Scalars['String']['input']>;
+  name: Scalars['String']['input'];
+  promptId?: InputMaybe<Scalars['String']['input']>;
+  promptVersion?: InputMaybe<Scalars['Int']['input']>;
+  systemPrompt?: InputMaybe<Scalars['String']['input']>;
+  temperature?: InputMaybe<Scalars['Float']['input']>;
+  toolIds?: InputMaybe<Array<Scalars['String']['input']>>;
+};
+
 /** An edge in a connection. */
 export type AgentEdge = {
   /** A cursor for use in pagination */
@@ -166,6 +180,21 @@ export enum AgentStatus {
   Draft = 'DRAFT',
   Paused = 'PAUSED'
 }
+
+export type AgentUpdateInput = {
+  config?: InputMaybe<Scalars['JSON']['input']>;
+  description?: InputMaybe<Scalars['String']['input']>;
+  maxTokens?: InputMaybe<Scalars['Int']['input']>;
+  modelName?: InputMaybe<Scalars['String']['input']>;
+  modelProvider?: InputMaybe<Scalars['String']['input']>;
+  name?: InputMaybe<Scalars['String']['input']>;
+  promptId?: InputMaybe<Scalars['String']['input']>;
+  promptVersion?: InputMaybe<Scalars['Int']['input']>;
+  status?: InputMaybe<AgentStatus>;
+  systemPrompt?: InputMaybe<Scalars['String']['input']>;
+  temperature?: InputMaybe<Scalars['Float']['input']>;
+  toolIds?: InputMaybe<Array<Scalars['String']['input']>>;
+};
 
 export type ApiKey = {
   createdAt: Scalars['DateTime']['output'];
@@ -184,6 +213,12 @@ export type ApiKeyCountedConnection = {
   /** Pagination data for this connection */
   pageInfo: PageInfo;
   totalCount: Scalars['Int']['output'];
+};
+
+export type ApiKeyCreateInput = {
+  expiresAt?: InputMaybe<Scalars['DateTime']['input']>;
+  name: Scalars['String']['input'];
+  scopes?: InputMaybe<Array<Scalars['String']['input']>>;
 };
 
 /** An edge in a connection. */
@@ -306,6 +341,12 @@ export type CostBreakdown = {
   totalCostUsd: Scalars['Float']['output'];
 };
 
+export type CreateApiKeyPayload = {
+  apiKey: ApiKey;
+  fullKey: Scalars['String']['output'];
+  success: Scalars['Boolean']['output'];
+};
+
 export type DashboardDemoWorkspace = {
   id: Scalars['ID']['output'];
   name: Scalars['String']['output'];
@@ -333,6 +374,36 @@ export type DashboardWorkspaceSummary = {
   id: Scalars['ID']['output'];
   name: Scalars['String']['output'];
   role?: Maybe<Scalars['String']['output']>;
+};
+
+export type DeleteAgentPayload = {
+  agent: Agent;
+  success: Scalars['Boolean']['output'];
+};
+
+export type DeleteApiKeyPayload = {
+  apiKey: ApiKey;
+  success: Scalars['Boolean']['output'];
+};
+
+export type DeletePromptPayload = {
+  prompt: Prompt;
+  success: Scalars['Boolean']['output'];
+};
+
+export type DeleteSecretPayload = {
+  secret: Secret;
+  success: Scalars['Boolean']['output'];
+};
+
+export type DeleteToolPayload = {
+  success: Scalars['Boolean']['output'];
+  tool: Tool;
+};
+
+export type DeleteWorkspacePayload = {
+  success: Scalars['Boolean']['output'];
+  workspace: Workspace;
 };
 
 export type DemoPublishedAgent = {
@@ -823,6 +894,166 @@ export type ModelInfoEdge = {
   node: ModelInfo;
 };
 
+export type Mutation = {
+  createAgent: Agent;
+  createApiKey: CreateApiKeyPayload;
+  createPrompt: Prompt;
+  createPromptVersion: PromptVersion;
+  createSecret: Secret;
+  createTool: Tool;
+  createWorkspace: Workspace;
+  deleteAgent: DeleteAgentPayload;
+  deleteApiKey: DeleteApiKeyPayload;
+  deletePrompt: DeletePromptPayload;
+  deleteSecret: DeleteSecretPayload;
+  deleteTool: DeleteToolPayload;
+  deleteWorkspace: DeleteWorkspacePayload;
+  executeTool: ToolExecuteResult;
+  publishAgent: Agent;
+  rollbackPromptVersion: PromptVersion;
+  unpublishAgent: Agent;
+  updateAgent: Agent;
+  updatePrompt: Prompt;
+  updateSecret: Secret;
+  updateTool: Tool;
+  updateWorkspace: Workspace;
+};
+
+
+export type MutationCreateAgentArgs = {
+  input: AgentCreateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationCreateApiKeyArgs = {
+  input: ApiKeyCreateInput;
+};
+
+
+export type MutationCreatePromptArgs = {
+  input: PromptCreateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationCreatePromptVersionArgs = {
+  input: PromptVersionCreateInput;
+  promptId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationCreateSecretArgs = {
+  input: SecretCreateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationCreateToolArgs = {
+  input: ToolCreateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationCreateWorkspaceArgs = {
+  input: WorkspaceCreateInput;
+};
+
+
+export type MutationDeleteAgentArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationDeleteApiKeyArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type MutationDeletePromptArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationDeleteSecretArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationDeleteToolArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationDeleteWorkspaceArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type MutationExecuteToolArgs = {
+  args?: InputMaybe<Scalars['JSON']['input']>;
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationPublishAgentArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationRollbackPromptVersionArgs = {
+  promptId: Scalars['ID']['input'];
+  version: Scalars['Int']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationUnpublishAgentArgs = {
+  id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationUpdateAgentArgs = {
+  id: Scalars['ID']['input'];
+  input: AgentUpdateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationUpdatePromptArgs = {
+  id: Scalars['ID']['input'];
+  input: PromptUpdateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationUpdateSecretArgs = {
+  id: Scalars['ID']['input'];
+  input: SecretUpdateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationUpdateToolArgs = {
+  id: Scalars['ID']['input'];
+  input: ToolUpdateInput;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationUpdateWorkspaceArgs = {
+  id: Scalars['ID']['input'];
+  input: WorkspaceUpdateInput;
+};
+
 export type Orchestrator = {
   createdAt: Scalars['DateTime']['output'];
   createdBy?: Maybe<Scalars['String']['output']>;
@@ -930,12 +1161,36 @@ export type PromptCountedConnection = {
   totalCount: Scalars['Int']['output'];
 };
 
+export type PromptCreateInput = {
+  description?: InputMaybe<Scalars['String']['input']>;
+  initialContent?: InputMaybe<Scalars['String']['input']>;
+  isPublic?: InputMaybe<Scalars['Boolean']['input']>;
+  name: Scalars['String']['input'];
+  promptType?: InputMaybe<PromptType>;
+  slug?: InputMaybe<Scalars['String']['input']>;
+  tags?: InputMaybe<Array<Scalars['String']['input']>>;
+};
+
 /** An edge in a connection. */
 export type PromptEdge = {
   /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
   /** The item at the end of the edge */
   node: Prompt;
+};
+
+export enum PromptType {
+  Assistant = 'ASSISTANT',
+  System = 'SYSTEM',
+  Template = 'TEMPLATE',
+  User = 'USER'
+}
+
+export type PromptUpdateInput = {
+  description?: InputMaybe<Scalars['String']['input']>;
+  isPublic?: InputMaybe<Scalars['Boolean']['input']>;
+  name?: InputMaybe<Scalars['String']['input']>;
+  tags?: InputMaybe<Array<Scalars['String']['input']>>;
 };
 
 export type PromptVersion = {
@@ -956,6 +1211,12 @@ export type PromptVersionCountedConnection = {
   /** Pagination data for this connection */
   pageInfo: PageInfo;
   totalCount: Scalars['Int']['output'];
+};
+
+export type PromptVersionCreateInput = {
+  commitMessage?: InputMaybe<Scalars['String']['input']>;
+  content: Scalars['String']['input'];
+  templateVariables?: InputMaybe<Array<Scalars['String']['input']>>;
 };
 
 /** An edge in a connection. */
@@ -1938,12 +2199,35 @@ export type SecretCountedConnection = {
   totalCount: Scalars['Int']['output'];
 };
 
+export type SecretCreateInput = {
+  description?: InputMaybe<Scalars['String']['input']>;
+  environment?: InputMaybe<Scalars['String']['input']>;
+  name: Scalars['String']['input'];
+  provider?: InputMaybe<SecretProvider>;
+  slug?: InputMaybe<Scalars['String']['input']>;
+  value: Scalars['String']['input'];
+};
+
 /** An edge in a connection. */
 export type SecretEdge = {
   /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
   /** The item at the end of the edge */
   node: Secret;
+};
+
+export enum SecretProvider {
+  AwsSecrets = 'AWS_SECRETS',
+  Builtin = 'BUILTIN',
+  GcpSecrets = 'GCP_SECRETS',
+  Vault = 'VAULT'
+}
+
+export type SecretUpdateInput = {
+  description?: InputMaybe<Scalars['String']['input']>;
+  isActive?: InputMaybe<Scalars['Boolean']['input']>;
+  name?: InputMaybe<Scalars['String']['input']>;
+  value?: InputMaybe<Scalars['String']['input']>;
 };
 
 export type SetupStatus = {
@@ -2121,6 +2405,13 @@ export type Tool = {
   workspaceId?: Maybe<Scalars['ID']['output']>;
 };
 
+export enum ToolAuthType {
+  ApiKey = 'API_KEY',
+  Bearer = 'BEARER',
+  None = 'NONE',
+  Oauth2 = 'OAUTH2'
+}
+
 export type ToolCountedConnection = {
   /** Contains the nodes in this connection */
   edges: Array<ToolEdge>;
@@ -2129,12 +2420,37 @@ export type ToolCountedConnection = {
   totalCount: Scalars['Int']['output'];
 };
 
+export type ToolCreateInput = {
+  authConfig?: InputMaybe<Scalars['JSON']['input']>;
+  authType?: InputMaybe<ToolAuthType>;
+  description?: InputMaybe<Scalars['String']['input']>;
+  isPublic?: InputMaybe<Scalars['Boolean']['input']>;
+  name: Scalars['String']['input'];
+  parameters?: InputMaybe<Scalars['JSON']['input']>;
+  retryConfig?: InputMaybe<Scalars['JSON']['input']>;
+  schemaDefinition?: InputMaybe<Scalars['JSON']['input']>;
+  slug?: InputMaybe<Scalars['String']['input']>;
+  source?: InputMaybe<Scalars['String']['input']>;
+  tags?: InputMaybe<Array<Scalars['String']['input']>>;
+  toolType?: InputMaybe<ToolType>;
+};
+
 /** An edge in a connection. */
 export type ToolEdge = {
   /** A cursor for use in pagination */
   cursor: Scalars['String']['output'];
   /** The item at the end of the edge */
   node: Tool;
+};
+
+export type ToolExecuteResult = {
+  attempts: Scalars['Int']['output'];
+  costUsd: Scalars['Float']['output'];
+  durationMs: Scalars['Int']['output'];
+  executionId?: Maybe<Scalars['ID']['output']>;
+  ok: Scalars['Boolean']['output'];
+  result?: Maybe<Scalars['JSON']['output']>;
+  toolId: Scalars['ID']['output'];
 };
 
 export type ToolExecution = {
@@ -2165,6 +2481,27 @@ export type ToolExecutionEdge = {
   cursor: Scalars['String']['output'];
   /** The item at the end of the edge */
   node: ToolExecution;
+};
+
+export enum ToolType {
+  Builtin = 'BUILTIN',
+  Custom = 'CUSTOM',
+  Http = 'HTTP',
+  Mcp = 'MCP',
+  Webhook = 'WEBHOOK'
+}
+
+export type ToolUpdateInput = {
+  authConfig?: InputMaybe<Scalars['JSON']['input']>;
+  authType?: InputMaybe<ToolAuthType>;
+  description?: InputMaybe<Scalars['String']['input']>;
+  isActive?: InputMaybe<Scalars['Boolean']['input']>;
+  name?: InputMaybe<Scalars['String']['input']>;
+  parameters?: InputMaybe<Scalars['JSON']['input']>;
+  retryConfig?: InputMaybe<Scalars['JSON']['input']>;
+  schemaDefinition?: InputMaybe<Scalars['JSON']['input']>;
+  source?: InputMaybe<Scalars['String']['input']>;
+  tags?: InputMaybe<Array<Scalars['String']['input']>>;
 };
 
 export type TwoFactorStatus = {
@@ -2462,6 +2799,12 @@ export type WorkspaceCountedConnection = {
   totalCount: Scalars['Int']['output'];
 };
 
+export type WorkspaceCreateInput = {
+  description?: InputMaybe<Scalars['String']['input']>;
+  name: Scalars['String']['input'];
+  slug?: InputMaybe<Scalars['String']['input']>;
+};
+
 export type WorkspaceDashboardStats = {
   agentCount: Scalars['Int']['output'];
   artifactCount: Scalars['Int']['output'];
@@ -2525,6 +2868,12 @@ export type WorkspaceStats = {
   secretCount: Scalars['Int']['output'];
   toolCount: Scalars['Int']['output'];
   workflowCount: Scalars['Int']['output'];
+};
+
+export type WorkspaceUpdateInput = {
+  description?: InputMaybe<Scalars['String']['input']>;
+  name?: InputMaybe<Scalars['String']['input']>;
+  settings?: InputMaybe<Scalars['JSON']['input']>;
 };
 
 /** Internal type. DO NOT USE DIRECTLY. */

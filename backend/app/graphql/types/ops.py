@@ -497,12 +497,20 @@ class ApiKey:
 
     @staticmethod
     def from_row(row: dict) -> "ApiKey":
+        scopes = row.get("scopes")
+        if isinstance(scopes, str):
+            # Stored as one comma-joined string, not a list.
+            scopes = [s for s in scopes.split(",") if s]
+        elif scopes is None:
+            scopes = []
+        else:
+            scopes = list(scopes)
         return ApiKey(
             id=strawberry.ID(str(row.get("id") or "")),
             name=str(row.get("name") or ""),
             key_prefix=str(row.get("key_prefix") or ""),
             is_active=bool(row.get("is_active", True)),
-            scopes=list(row.get("scopes") or []),
+            scopes=scopes,
             last_used_at=parse_datetime(row.get("last_used_at")),
             expires_at=parse_datetime(row.get("expires_at")),
             created_at=parse_datetime(row.get("created_at"))
