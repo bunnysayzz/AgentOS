@@ -5,10 +5,9 @@ REST twins: create and edit are admin-only, delete and execute
 are member or above. Delete returns a payload with the tool plus
 a success flag, because REST answers 204 there. Execute runs the
 tool, so it is a mutation with side effects, and it follows the
-REST execute endpoint step for step: registered tool in this
-workspace or public, else an ``mcp:`` synthetic id, args validated
-against the schema first, then through the tool runner's retry
-and circuit breaker.
+REST execute endpoint step for step: the tool resolves through the
+one registry, args validated against the schema first, then through
+the tool runner's retry and circuit breaker.
 """
 
 import time
@@ -30,7 +29,7 @@ from app.graphql.mutations.common import (
 from app.graphql.mutations.inputs import ToolCreateInput, ToolUpdateInput
 from app.graphql.types.tool import Tool, ToolExecuteResult
 from app.schemas.tool import ToolCreate, ToolUpdate
-from app.services import agent_runtime, custom_mcp_service, tool_service
+from app.services import agent_runtime, tool_registry, tool_service
 
 
 @strawberry.type
@@ -120,21 +119,7 @@ async def resolve_execute_tool(
     ctx = info.context
     require_signed_in(ctx)
     workspace = await require_workspace(ctx, str(workspace_id), "write")
-    tool = await tool_service.get_tool_by_id(ctx.db, tool_id)
-    if (
-        tool is not None
-        and not tool.get("deleted_at")
-        and not (
-            str(tool.get("workspace_id") or "") == str(workspace["id"])
-            or tool.get("is_public")
-        )
-    ):
-        tool = None
-    if tool is None and tool_id.startswith("mcp:"):
-        mcp_tools, _unavailable = await custom_mcp_service.list_enabled_mcp_tools(
-            ctx.db, str(workspace["id"])
-        )
-        tool = next((t for t in mcp_tools if str(t.get("id")) == tool_id), None)
+    tool = await tool_registry.resolve_tool(ctx.db, str(workspace["id"]), tool_id)
     if tool is None:
         raise _not_found("Tool not found")
     problems = agent_runtime.validate_tool_args(tool, args or {})

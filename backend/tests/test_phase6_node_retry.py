@@ -138,7 +138,7 @@ class TestToolRetry:
             "Flaky Tool Flow",
             {
                 "nodes": [
-                    _tool_node("t1", "Echo Tool", {"retry": {"max_attempts": 3, "backoff_ms": 0}})
+                    _tool_node("t1", "Echo Tool", {"tool_id": echo_tool["id"], "retry": {"max_attempts": 3, "backoff_ms": 0}})
                 ],
                 "edges": [],
             },
@@ -168,7 +168,7 @@ class TestToolRetry:
             "Always Failing Tool Flow",
             {
                 "nodes": [
-                    _tool_node("t1", "Echo Tool", {"retry": {"max_attempts": 2, "backoff_ms": 0}})
+                    _tool_node("t1", "Echo Tool", {"tool_id": echo_tool["id"], "retry": {"max_attempts": 2, "backoff_ms": 0}})
                 ],
                 "edges": [],
             },
@@ -186,7 +186,7 @@ class TestToolRetry:
             db_session,
             ws,
             "No Retry Tool Flow",
-            {"nodes": [_tool_node("t1", "Echo Tool")], "edges": []},
+            {"nodes": [_tool_node("t1", "Echo Tool", {"tool_id": echo_tool["id"]})], "edges": []},
         )
         done = await _run(db_session, wf)
         assert done["status"] == WorkflowExecutionStatus.FAILED.value
@@ -204,7 +204,7 @@ class TestOnErrorPolicy:
             "Continue Flow",
             {
                 "nodes": [
-                    _tool_node("t1", "Echo Tool", {"on_error": "continue"}),
+                    _tool_node("t1", "Echo Tool", {"tool_id": echo_tool["id"], "on_error": "continue"}),
                     {"id": "a1", "type": "agent", "name": "Retry Agent"},
                 ],
                 "edges": [{"source": "t1", "target": "a1"}],
@@ -235,6 +235,7 @@ class TestOnErrorPolicy:
                         "t1",
                         "Echo Tool",
                         {
+                            "tool_id": echo_tool["id"],
                             "on_error": "continue_with_default",
                             "default_output": {"data": {"value": 42}},
                         },

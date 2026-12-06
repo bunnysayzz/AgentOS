@@ -51,9 +51,8 @@ from app.services import (
 )
 from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed
 
-# Tool resolution lives in agent_runtime now (single copy). These names
-# stay available here so existing imports keep working.
-_load_agent_tools = agent_runtime.load_agent_tools
+# Tool resolution lives in agent_runtime and tool_registry now (single
+# copy). These names stay available here so existing imports keep working.
 _resolve_tool_secret_refs = agent_runtime.resolve_tool_secret_refs
 _find_tool_by_name = agent_runtime.find_tool_by_name
 _tool_to_openai_schema = agent_runtime.tool_to_openai_schema
@@ -849,49 +848,25 @@ async def _resolve_agent(
     return None
 
 
-def _tool_matches(tool: dict, name: str) -> bool:
-    """Match a tool row by id, slug, then name (case-insensitive names)."""
-    wanted = (name or "").lower()
-    return (
-        str(tool.get("id") or "") == name
-        or (tool.get("slug") or "").lower() == wanted
-        or (tool.get("name") or "").lower() == wanted
-    )
-
-
-async def _resolve_tool_by_name(db: FirestoreDB, workspace_id: str, name: str) -> dict | None:
-    """Resolve a tool by id, slug, or name across registered tools AND
-    enabled MCP server tools (T-3).
-
-    The old resolver only searched registered workspace tools, so a
-    workflow tool node naming an MCP tool always failed with "not
-    found" even though the same tool worked inside an agent run. MCP
-    synthetic rows carry ids like ``mcp:{server}:{name}``.
-    """
-    tools, _ = await tool_service.list_workspace_tools(db, workspace_id)
-    hit = next((t for t in tools if _tool_matches(t, name)), None)
-    if hit is not None:
-        return hit
-    mcp_tools, _unavailable = await custom_mcp_service.list_enabled_mcp_tools(db, workspace_id)
-    return next((t for t in mcp_tools if _tool_matches(t, name)), None)
-
-
 async def _resolve_tool(
     db: FirestoreDB, workspace_id: str, name: str | None = None, tool_id: str | None = None
 ) -> dict | None:
-    """Resolve a workflow tool node: id binding first, name fallback."""
+    """Resolve a workflow tool node through the one registry.
+
+    ``tool_id`` first, then the node name as the migration fallback
+    for workflows saved before nodes carried a ``tool_id``. Both refs
+    go through ``tool_registry.resolve_tool``, so a renamed tool
+    resolves by id and stops resolving by its old name, and a deleted
+    tool resolves nowhere, identically in chat, workflow, and MCP.
+    """
+    from app.services import tool_registry
+
     if tool_id:
-        tool = await tool_service.get_tool_by_id(db, str(tool_id))
-        if tool is not None and (
-            str(tool.get("workspace_id") or "") == str(workspace_id) or tool.get("is_public")
-        ):
+        tool = await tool_registry.resolve_tool(db, workspace_id, str(tool_id))
+        if tool is not None:
             return tool
-        mcp_tools, _unavailable = await custom_mcp_service.list_enabled_mcp_tools(db, workspace_id)
-        hit = next((t for t in mcp_tools if str(t.get("id")) == str(tool_id)), None)
-        if hit is not None:
-            return hit
     if name:
-        return await _resolve_tool_by_name(db, workspace_id, name)
+        return await tool_registry.resolve_tool(db, workspace_id, name)
     return None
 
 

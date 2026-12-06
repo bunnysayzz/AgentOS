@@ -49,13 +49,11 @@ from app.core.db import FirestoreDB, now_iso
 from app.models.mcp import LLMProvider
 from app.schemas.mcp import ChatCompletionRequest, ChatMessage
 from app.services import (
-    custom_mcp_service,
     guardrails,
     mcp_service,
     run_store,
     secret_service,
     telemetry_service,
-    tool_service,
 )
 from app.services.guardrails import BudgetExceededError, InputBlockedError
 from app.models.telemetry import EventSeverity
@@ -90,12 +88,15 @@ class ToolUnavailableError(RunError):
 async def load_agent_tools(db: FirestoreDB, agent: dict) -> list[dict]:
     """Resolve an agent's configured tools (active, not deleted).
 
-    Enabled custom MCP servers in the workspace add their tools too:
-    a server an admin enabled is available to every agent in that
-    workspace, with schemas from the stored tools/list result. That is
-    the default, but an agent that binds specific ``mcp:`` tool ids
-    gets only those: a binding is a choice, not a hint, so a second
-    enabled server's tools do not leak into the run.
+    Every ref goes through the one resolver in
+    ``services.tool_registry``: a stored id, a synthetic ``mcp:`` id,
+    a slug, or a name all resolve the same way here as in a workflow
+    node and over MCP. Enabled custom MCP servers in the workspace add
+    their tools too: a server an admin enabled is available to every
+    agent in that workspace, with schemas from the stored tools/list
+    result. That is the default, but an agent that binds specific
+    ``mcp:`` tool ids gets only those: a binding is a choice, not a
+    hint, so a second enabled server's tools do not leak into the run.
 
     One dead MCP server never fails the run: its tools are skipped
     with a warning, and the rest still resolve (T-10). The only
@@ -104,22 +105,33 @@ async def load_agent_tools(db: FirestoreDB, agent: dict) -> list[dict]:
     not exist right now, and the run says so by name instead of
     answering without it.
     """
-    tools: list[dict] = []
-    for tool_id in agent.get("tool_ids") or []:
-        tool = await tool_service.get_tool_by_id(db, tool_id)
-        if tool and tool.get("is_active") and not tool.get("deleted_at"):
-            tools.append(tool)
+    from app.services import tool_registry
+
+    workspace_id = str(agent.get("workspace_id") or "")
+    registry_tools, unavailable = await tool_registry.list_registry_tools(
+        db, workspace_id
+    )
+    mcp_tools = [
+        t for t in registry_tools if str(t.get("id") or "").startswith("mcp:")
+    ]
     bound_mcp_ids = {
         str(tool_id)
         for tool_id in agent.get("tool_ids") or []
         if str(tool_id).startswith("mcp:")
     }
-    mcp_tools, unavailable = await custom_mcp_service.list_enabled_mcp_tools(
-        db, agent.get("workspace_id")
-    )
+    tools: list[dict] = []
+    for tool_id in agent.get("tool_ids") or []:
+        tool = await tool_registry.resolve_tool(
+            db, workspace_id, str(tool_id), mcp_tools=mcp_tools
+        )
+        if tool is not None:
+            tools.append(tool)
     if bound_mcp_ids:
-        mcp_tools = [t for t in mcp_tools if str(t.get("id")) in bound_mcp_ids]
-    tools.extend(mcp_tools)
+        sweep = [t for t in mcp_tools if str(t.get("id")) in bound_mcp_ids]
+    else:
+        sweep = mcp_tools
+    seen = {str(t.get("id")) for t in tools}
+    tools.extend(t for t in sweep if str(t.get("id")) not in seen)
     if unavailable:
         bound_dead = []
         for tool_id in agent.get("tool_ids") or []:

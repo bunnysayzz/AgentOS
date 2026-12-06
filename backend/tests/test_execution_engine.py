@@ -108,7 +108,7 @@ async def tool(db_session: FirestoreDB, ws: dict):
 
 
 @pytest.fixture
-async def workflow(db_session: FirestoreDB, ws: dict):
+async def workflow(db_session: FirestoreDB, ws: dict, tool: dict):
     created = await workflow_service.create_workflow(
         db_session,
         ws["id"],
@@ -119,7 +119,7 @@ async def workflow(db_session: FirestoreDB, ws: dict):
             dag_definition={
                 "nodes": [
                     {"id": "a1", "type": "agent", "name": "Engine Agent"},
-                    {"id": "t1", "type": "tool", "name": "Echo Tool"},
+                    {"id": "t1", "type": "tool", "name": "Echo Tool", "config": {"tool_id": tool["id"]}},
                 ],
                 "edges": [{"source": "a1", "target": "t1"}],
             },
