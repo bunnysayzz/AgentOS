@@ -221,3 +221,78 @@ class TestWorkflowExecution:
         )
         assert listing.status_code == 200
         assert listing.json() == []
+
+
+class TestCanvasDAGValidation:
+    """C1: positions, trigger edges, and registry membership in validate_dag."""
+
+    async def test_create_with_positions_validates_and_stores(self, client, auth_headers, test_workspace):
+        dag = {
+            "nodes": [
+                {"id": "n1", "type": "agent", "position": {"x": 320, "y": 120}},
+                {"id": "n2", "type": "tool", "position": {"x": 640, "y": 120},
+                 "config": {"tool_id": "00000000-0000-0000-0000-000000000001"}},
+            ],
+            "edges": [{"source": "n1", "target": "n2"}],
+            "notes": [{"id": "note1", "text": "canvas note", "position": {"x": 640, "y": 40}}],
+        }
+        wf = await _create_workflow(client, auth_headers, test_workspace["id"], dag_definition=dag)
+        assert wf["dag_definition"] == dag
+
+    async def test_create_with_invalid_position_rejected(self, client, auth_headers, test_workspace):
+        dag = {
+            "nodes": [{"id": "n1", "type": "agent", "position": {"x": "left", "y": 120}}],
+            "edges": [],
+        }
+        resp = await client.post(
+            f"/api/v1/workspaces/{test_workspace['id']}/workflows/",
+            json={"name": "Bad Position", "dag_definition": dag},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 400
+        assert "position" in resp.json()["detail"].lower()
+
+    async def test_create_with_trigger_edge_validates(self, client, auth_headers, test_workspace):
+        dag = {
+            "nodes": [{"id": "n1", "type": "agent"}],
+            "edges": [{"source": "trigger", "target": "n1"}],
+        }
+        wf = await _create_workflow(client, auth_headers, test_workspace["id"], dag_definition=dag)
+        assert wf["dag_definition"] == dag
+
+    async def test_create_with_trigger_as_target_rejected(self, client, auth_headers, test_workspace):
+        dag = {
+            "nodes": [{"id": "n1", "type": "agent"}],
+            "edges": [{"source": "n1", "target": "trigger"}],
+        }
+        resp = await client.post(
+            f"/api/v1/workspaces/{test_workspace['id']}/workflows/",
+            json={"name": "Trigger Target", "dag_definition": dag},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 400
+
+    async def test_create_with_unknown_node_type_rejected(self, client, auth_headers, test_workspace):
+        dag = {
+            "nodes": [{"id": "n1", "type": "teleport"}],
+            "edges": [],
+        }
+        resp = await client.post(
+            f"/api/v1/workspaces/{test_workspace['id']}/workflows/",
+            json={"name": "Unknown Type", "dag_definition": dag},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 400
+        assert "teleport" in resp.json()["detail"]
+
+    async def test_create_with_legacy_alias_type_validates(self, client, auth_headers, test_workspace):
+        # tool_call is the pre-registry alias for tool; old DAGs keep validating.
+        dag = {
+            "nodes": [
+                {"id": "n1", "type": "tool_call",
+                 "config": {"tool_id": "00000000-0000-0000-0000-000000000001"}},
+            ],
+            "edges": [],
+        }
+        wf = await _create_workflow(client, auth_headers, test_workspace["id"], dag_definition=dag)
+        assert wf["dag_definition"] == dag
