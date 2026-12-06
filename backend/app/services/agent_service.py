@@ -170,12 +170,50 @@ async def _validate_prompt_binding(
             )
 
 
+async def _validate_tool_secret_refs(
+    db: FirestoreDB, workspace_id: str, tool_ids: list | None
+) -> None:
+    """Bind-time check (T16/G29): a bound tool's {{secrets.NAME}} refs
+    must name live secrets in this workspace, or the bind is a 400
+    naming the secret. MCP synthetic ids carry no stored config, so
+    they are skipped; a tool id that resolves nowhere is left alone
+    (binding an unknown tool is a separate concern, handled at run
+    time). A secret deleted after the bind still fails gracefully at
+    run time, as before.
+    """
+    if not tool_ids:
+        return
+    from app.services import secret_service, tool_registry, tool_service
+
+    seen: list[str] = []
+    for tool_id in tool_ids:
+        ref = str(tool_id or "")
+        if not ref or ref.startswith("mcp:"):
+            continue
+        tool = await tool_registry.resolve_tool(db, str(workspace_id), ref)
+        if tool is None:
+            continue
+        for slug in tool_service.collect_secret_refs(
+            tool.get("parameters")
+        ) + tool_service.collect_secret_refs(tool.get("auth_config")):
+            if slug not in seen:
+                seen.append(slug)
+    for slug in seen:
+        if not await secret_service.secret_exists(db, str(workspace_id), slug):
+            raise AgentError(
+                f"Secret '{slug}' not found in this workspace. Add it on the "
+                "Secrets page, or remove the reference.",
+                status_code=400,
+            )
+
+
 async def create_agent(db: FirestoreDB, workspace_id: str, agent_in: AgentCreate) -> dict:
     """Create a new agent within a workspace."""
     _validate_model_provider(agent_in.model_provider)
     await _validate_prompt_binding(
         db, str(workspace_id), agent_in.prompt_id, agent_in.prompt_version
     )
+    await _validate_tool_secret_refs(db, str(workspace_id), agent_in.tool_ids)
     agent = stamp({
         "workspace_id": str(workspace_id),
         "name": agent_in.name,
@@ -235,6 +273,12 @@ async def update_agent(db: FirestoreDB, agent: dict, agent_in: AgentUpdate) -> d
             update_data["prompt_version"] = None
         await _validate_prompt_binding(
             db, str(agent.get("workspace_id") or ""), prompt_id, prompt_version
+        )
+    if "tool_ids" in update_data:
+        # The new list replaces the old one, so the new bindings are
+        # what get checked, not the union.
+        await _validate_tool_secret_refs(
+            db, str(agent.get("workspace_id") or ""), update_data.get("tool_ids")
         )
 
     config_fields = {"system_prompt", "prompt_id", "prompt_version", "model_provider", "model_name", "temperature", "max_tokens", "config", "tool_ids"}

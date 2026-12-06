@@ -1,11 +1,29 @@
-"""Tool Registry service - tool CRUD, execution tracking (Firestore-backed)."""
+"""Tool Registry service - tool CRUD, execution tracking (Firestore-backed).
 
+T16 (G28): a tool's ``auth_config`` is Fernet-encrypted at rest with
+the same key and the same ``secret_service`` encrypt/decrypt helpers
+the custom-MCP path uses, so there is one key resolution story and
+one rotation story. Stored rows carry ``encrypted_auth_config`` and
+no plaintext ``auth_config``; every read returns a copy with the
+config decrypted for use. Rows written before T16 still carry a
+plain ``auth_config``: the first read re-encrypts the row in the
+store and logs once, so there is no migration downtime. The vault
+key provider stays a seam: it replaces the Fernet key source inside
+``key_provider``/``secret_service`` only, never here.
+"""
+
+import copy
+import json
+import logging
 import uuid
 
 from pydantic import ValidationError
 
 from app.core.db import FirestoreDB, now_iso, stamp
 from app.schemas.tool import ToolCreate, ToolResponse, ToolUpdate
+from app.services import secret_service
+
+logger = logging.getLogger(__name__)
 
 TOOLS = "tools"
 TOOL_EXECUTIONS = "tool_executions"
@@ -47,6 +65,139 @@ class ToolSlugTakenError(ToolError):
         super().__init__("A tool with this slug already exists", status_code=409)
 
 
+# ─── auth_config encryption (T16/G28) ─────────────────────────────
+# Same Fernet key and helpers as the custom-MCP path
+# (custom_mcp_service._encrypt_blob): secret_service.encrypt_value /
+# decrypt_value, which resolve the key through key_provider. The day
+# the vault provider is implemented it replaces the key source in one
+# place and both paths follow.
+
+
+def _encrypt_auth_config(auth_config: dict | None) -> str | None:
+    if not auth_config:
+        return None
+    return secret_service.encrypt_value(json.dumps(auth_config))
+
+
+def _decrypt_auth_config(blob: str | None) -> dict | None:
+    if not blob:
+        return None
+    try:
+        parsed = json.loads(secret_service.decrypt_value(blob))
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        logger.warning(
+            "Stored tool auth_config could not be decrypted; treating as empty"
+        )
+        return {}
+
+
+def _stored_auth_config(row: dict) -> dict | None:
+    """Decrypted auth_config for a stored row, either shape.
+
+    Encrypted rows carry ``encrypted_auth_config``; legacy rows written
+    before T16 carry a plain ``auth_config`` dict.
+    """
+    if row.get("encrypted_auth_config"):
+        return _decrypt_auth_config(row.get("encrypted_auth_config"))
+    value = row.get("auth_config")
+    return dict(value) if isinstance(value, dict) else None
+
+
+def _with_decrypted_auth_config(row: dict) -> dict:
+    """Copy of a stored row with auth_config decrypted for use.
+
+    The copy keeps the row's class (``AttrDict``): the API layer uses
+    attribute access (``tool.workspace_id``) on these rows, and a plain
+    ``dict(row)`` copy would break that. The stored row itself is
+    never mutated by a read.
+    """
+    out = copy.copy(row)
+    out["auth_config"] = _stored_auth_config(row)
+    out.pop("encrypted_auth_config", None)
+    return out
+
+
+def _prepare_row_for_storage(row: dict) -> dict:
+    """Rewrite a tool row into its stored shape, in place.
+
+    Any plaintext ``auth_config`` on the row is encrypted into
+    ``encrypted_auth_config`` and removed, so no write path in this
+    module can persist a secret in the clear. Call before every
+    ``db.set``/``db.add`` of a tool row.
+    """
+    if "auth_config" in row:
+        value = row.pop("auth_config")
+        row["encrypted_auth_config"] = _encrypt_auth_config(value)
+    return row
+
+
+def _maybe_migrate_plain_auth_config(db: FirestoreDB, row: dict) -> None:
+    """Re-encrypt a legacy plain auth_config row on first read.
+
+    Read plain, write encrypted, log once: after the write the row no
+    longer carries a plain config, so a later read has nothing to do.
+    """
+    if not isinstance(row.get("auth_config"), dict):
+        return
+    if row.get("encrypted_auth_config"):
+        return
+    stored = _prepare_row_for_storage(dict(row))
+    db.set(TOOLS, str(row["id"]), stored)
+    logger.info(
+        "Re-encrypted plain auth_config for tool %s on first read",
+        row.get("slug") or row.get("id"),
+    )
+
+
+# ─── Secret-ref validation at bind time (T16/G29) ─────────────────
+
+
+def collect_secret_refs(value) -> list[str]:
+    """Slugs referenced as {{secrets.NAME}} anywhere in a value.
+
+    Walks dicts and lists, so refs in ``parameters``, nested
+    ``parameters.headers``, and ``auth_config`` are all found.
+    """
+    refs: list[str] = []
+    if isinstance(value, str):
+        refs.extend(secret_service.find_secret_refs(value))
+    elif isinstance(value, dict):
+        for item in value.values():
+            refs.extend(collect_secret_refs(item))
+    elif isinstance(value, list):
+        for item in value:
+            refs.extend(collect_secret_refs(item))
+    return refs
+
+
+async def validate_secret_refs(
+    db: FirestoreDB,
+    workspace_id: str | None,
+    parameters: dict | None,
+    auth_config: dict | None,
+) -> None:
+    """Refuse a bind whose {{secrets.NAME}} names a missing secret.
+
+    A global tool has no workspace to check against, so its refs are
+    left for run-time resolution, as before. At run time the existing
+    graceful failure stays: a deleted secret fails the tool call, not
+    the run.
+    """
+    if not workspace_id:
+        return
+    seen: list[str] = []
+    for slug in collect_secret_refs(parameters) + collect_secret_refs(auth_config):
+        if slug not in seen:
+            seen.append(slug)
+    for slug in seen:
+        if not await secret_service.secret_exists(db, str(workspace_id), slug):
+            raise ToolError(
+                f"Secret '{slug}' not found in this workspace. Add it on the "
+                "Secrets page, or remove the reference."
+            )
+
+
 def _duration_ms(started_iso: str | None) -> int | None:
     if not started_iso:
         return None
@@ -75,6 +226,11 @@ async def create_tool(
     schema_problems = validate_tool_schema({"schema_definition": tool_in.schema_definition})
     if schema_problems:
         raise ToolError("Invalid tool schema: " + "; ".join(schema_problems))
+    # Bind-time secret check (G29): a ref to a missing secret is a 400
+    # now, not a failed tool call at run time.
+    await validate_secret_refs(
+        db, workspace_id, tool_in.parameters, tool_in.auth_config
+    )
     slug = tool_in.slug
     if slug is None:
         slug = tool_in.name.lower().replace(" ", "-").replace("_", "-")
@@ -105,29 +261,35 @@ async def create_tool(
         "parameters": tool_in.parameters,
         "retry_config": tool_in.retry_config,
         "auth_type": tool_in.auth_type.value,
-        "auth_config": tool_in.auth_config,
+        "encrypted_auth_config": _encrypt_auth_config(tool_in.auth_config),
         "is_public": tool_in.is_public,
         "is_active": True,
         "version": 1,
         "tags": tool_in.tags,
     })
     db.add(TOOLS, tool)
-    return tool
+    return _with_decrypted_auth_config(tool)
 
 
 async def get_tool_by_id(db: FirestoreDB, tool_id: str) -> dict | None:
-    """Get a tool by ID."""
+    """Get a tool by ID.
+
+    Returns a copy with auth_config decrypted for use; a legacy plain
+    row is re-encrypted in the store on this first read.
+    """
     tool = db.get(TOOLS, str(tool_id))
     if tool is None or tool.get("deleted_at"):
         return None
-    return tool
+    _maybe_migrate_plain_auth_config(db, tool)
+    return _with_decrypted_auth_config(tool)
 
 
 async def get_tool_by_slug(db: FirestoreDB, slug: str) -> dict | None:
     """Get a tool by slug."""
     for row in db.query(TOOLS, "slug", slug):
         if not row.get("deleted_at"):
-            return row
+            _maybe_migrate_plain_auth_config(db, row)
+            return _with_decrypted_auth_config(row)
     return None
 
 
@@ -153,7 +315,10 @@ async def list_workspace_tools(
     rows.sort(key=lambda r: (r.get("tool_type") or "", r.get("name") or ""))
     total = len(rows)
     start = (page - 1) * page_size
-    return rows[start : start + page_size], total
+    page_rows = rows[start : start + page_size]
+    for row in page_rows:
+        _maybe_migrate_plain_auth_config(db, row)
+    return [_with_decrypted_auth_config(r) for r in page_rows], total
 
 
 async def count_workspace_tools(db: FirestoreDB, workspace_id: str) -> int:
@@ -187,7 +352,10 @@ async def list_public_tools(
     rows.sort(key=lambda r: r.get("name") or "")
     total = len(rows)
     start = (page - 1) * page_size
-    return rows[start : start + page_size], total
+    page_rows = rows[start : start + page_size]
+    for row in page_rows:
+        _maybe_migrate_plain_auth_config(db, row)
+    return [_with_decrypted_auth_config(r) for r in page_rows], total
 
 
 async def update_tool(db: FirestoreDB, tool: dict, tool_in: ToolUpdate) -> dict:
@@ -201,6 +369,14 @@ async def update_tool(db: FirestoreDB, tool: dict, tool_in: ToolUpdate) -> dict:
         if schema_problems:
             raise ToolError("Invalid tool schema: " + "; ".join(schema_problems))
 
+    if "parameters" in update_data or "auth_config" in update_data:
+        # Validate the merged config, not just the patch: a ref added
+        # in this update, or an old ref whose secret has since been
+        # deleted, is a 400 now (G29).
+        merged_parameters = update_data.get("parameters", tool.get("parameters"))
+        merged_auth = update_data.get("auth_config", tool.get("auth_config"))
+        await validate_secret_refs(db, tool.get("workspace_id"), merged_parameters, merged_auth)
+
     config_fields = {"schema_definition", "parameters", "auth_config", "retry_config"}
     if config_fields & set(update_data.keys()):
         tool["version"] = (tool.get("version") or 1) + 1
@@ -210,15 +386,17 @@ async def update_tool(db: FirestoreDB, tool: dict, tool_in: ToolUpdate) -> dict:
             value = value.value if hasattr(value, "value") else value
         tool[field] = value
 
-    db.set(TOOLS, tool["id"], tool)
-    return tool
+    stored = _prepare_row_for_storage(dict(tool))
+    db.set(TOOLS, tool["id"], stored)
+    return _with_decrypted_auth_config(tool)
 
 
 async def delete_tool(db: FirestoreDB, tool: dict) -> None:
     """Soft-delete a tool."""
     tool["deleted_at"] = now_iso()
     tool["is_active"] = False
-    db.set(TOOLS, tool["id"], tool)
+    stored = _prepare_row_for_storage(dict(tool))
+    db.set(TOOLS, tool["id"], stored)
 
 
 # ─── Legacy row repair ──────────────────────────────────────────────
@@ -308,7 +486,7 @@ def repair_public_tool_rows(db: FirestoreDB, dry_run: bool = True) -> dict:
             if not dry_run:
                 row["is_active"] = False
                 row["deleted_at"] = now_iso()
-                db.set(TOOLS, row["id"], row)
+                db.set(TOOLS, row["id"], _prepare_row_for_storage(row))
             report["deactivated"] += 1
         else:
             entry["action"] = "repaired"
@@ -316,7 +494,7 @@ def repair_public_tool_rows(db: FirestoreDB, dry_run: bool = True) -> dict:
             if not dry_run:
                 if fixed["id"] != row.get("id"):
                     db.delete(TOOLS, str(row.get("id")))
-                db.set(TOOLS, fixed["id"], fixed)
+                db.set(TOOLS, fixed["id"], _prepare_row_for_storage(fixed))
             report["repaired"] += 1
         report["rows"].append(entry)
     return report
