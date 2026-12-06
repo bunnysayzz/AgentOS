@@ -9,6 +9,11 @@ invites and members, schedules, webhook subscriptions and logs,
 settings reads, the guest-readable demoWorkspace, and the read
 side of auth (ssoConfig, twoFactorStatus, users). No business
 logic lives in resolvers: they call the same services REST calls.
+
+PR 7 adds the first mutations: workspace and agent CRUD, publish
+and unpublish, prompt create/update/version/rollback, tool
+create/update/delete/execute, secret create/update/delete, and
+API key create/delete.
 """
 
 import strawberry
@@ -19,6 +24,53 @@ from strawberry.types import Info
 
 from app.core.config import settings
 from app.graphql.context import GraphQLContext
+from app.graphql.mutations import (
+    resolve_create_agent,
+    resolve_create_api_key,
+    resolve_create_prompt,
+    resolve_create_prompt_version,
+    resolve_create_secret,
+    resolve_create_tool,
+    resolve_create_workspace,
+    resolve_delete_agent,
+    resolve_delete_api_key,
+    resolve_delete_prompt,
+    resolve_delete_secret,
+    resolve_delete_tool,
+    resolve_delete_workspace,
+    resolve_execute_tool,
+    resolve_publish_agent,
+    resolve_rollback_prompt_version,
+    resolve_unpublish_agent,
+    resolve_update_agent,
+    resolve_update_prompt,
+    resolve_update_secret,
+    resolve_update_tool,
+    resolve_update_workspace,
+)
+from app.graphql.mutations.agents import DeleteAgentPayload
+from app.graphql.mutations.inputs import (
+    AgentCreateInput,
+    AgentUpdateInput,
+    ApiKeyCreateInput,
+    PromptCreateInput,
+    PromptUpdateInput,
+    PromptVersionCreateInput,
+    SecretCreateInput,
+    SecretUpdateInput,
+    ToolCreateInput,
+    ToolUpdateInput,
+    WorkspaceCreateInput,
+    WorkspaceUpdateInput,
+)
+from app.graphql.mutations.prompts import DeletePromptPayload
+from app.graphql.mutations.secrets import (
+    CreateApiKeyPayload,
+    DeleteApiKeyPayload,
+    DeleteSecretPayload,
+)
+from app.graphql.mutations.tools import DeleteToolPayload
+from app.graphql.mutations.workspaces import DeleteWorkspacePayload
 from app.graphql.queries import (
     resolve_ab_test,
     resolve_ab_test_results,
@@ -199,6 +251,7 @@ from app.graphql.types.tool import (
     McpToolConnection,
     Tool,
     ToolConnection,
+    ToolExecuteResult,
     ToolExecutionConnection,
 )
 from app.graphql.types.workflow import (
@@ -1595,6 +1648,255 @@ class Query:
         return await resolve_user_lookup(info, email)
 
 
+@strawberry.type
+class Mutation:
+    """PR 7: first mutations.
+
+    Every mutation mirrors its REST write one for one: same service
+    function, same workspace check, same minimum role from
+    ARCHITECTURE.md section 5. Mutations run serially in document
+    order, so a mutation that creates an agent and then binds it to
+    a prompt can be two fields in one document. Deletes return a
+    payload with the object plus a success flag, because REST
+    answers 204 there.
+    """
+
+    # ─── Workspaces ───────────────────────────────────────
+
+    @strawberry.field
+    async def create_workspace(
+        self, info: Info[GraphQLContext, None], input: WorkspaceCreateInput
+    ) -> Workspace:
+        """Create a workspace. REST twin: POST /api/v1/workspaces."""
+        return await resolve_create_workspace(info, input)
+
+    @strawberry.field
+    async def update_workspace(
+        self,
+        info: Info[GraphQLContext, None],
+        id: strawberry.ID,
+        input: WorkspaceUpdateInput,
+    ) -> Workspace:
+        """Update a workspace. REST twin: PATCH /workspaces/{id} (Admin+)."""
+        return await resolve_update_workspace(info, str(id), input)
+
+    @strawberry.field
+    async def delete_workspace(
+        self, info: Info[GraphQLContext, None], id: strawberry.ID
+    ) -> DeleteWorkspacePayload:
+        """Delete a workspace. REST twin: DELETE /workspaces/{id} (Owner)."""
+        return await resolve_delete_workspace(info, str(id))
+
+    # ─── Agents ───────────────────────────────────────────
+
+    @strawberry.field
+    async def create_agent(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: AgentCreateInput,
+    ) -> Agent:
+        """Create an agent. REST twin: POST /workspaces/{id}/agents."""
+        return await resolve_create_agent(info, str(workspace_id), input)
+
+    @strawberry.field
+    async def update_agent(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+        input: AgentUpdateInput,
+    ) -> Agent:
+        """Update an agent. REST twin: PATCH .../agents/{aid}."""
+        return await resolve_update_agent(info, str(workspace_id), str(id), input)
+
+    @strawberry.field
+    async def delete_agent(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> DeleteAgentPayload:
+        """Delete an agent. REST twin: DELETE .../agents/{aid}."""
+        return await resolve_delete_agent(info, str(workspace_id), str(id))
+
+    @strawberry.field
+    async def publish_agent(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> Agent:
+        """Publish an agent to the gallery. REST twin: POST .../agents/{aid}/publish."""
+        return await resolve_publish_agent(info, str(workspace_id), str(id))
+
+    @strawberry.field
+    async def unpublish_agent(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> Agent:
+        """Remove an agent from the gallery. REST twin: DELETE .../agents/{aid}/publish."""
+        return await resolve_unpublish_agent(info, str(workspace_id), str(id))
+
+    # ─── Prompts ──────────────────────────────────────────
+
+    @strawberry.field
+    async def create_prompt(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: PromptCreateInput,
+    ) -> Prompt:
+        """Create a prompt. REST twin: POST /workspaces/{id}/prompts."""
+        return await resolve_create_prompt(info, str(workspace_id), input)
+
+    @strawberry.field
+    async def update_prompt(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+        input: PromptUpdateInput,
+    ) -> Prompt:
+        """Update a prompt. REST twin: PATCH /prompts/{id}."""
+        return await resolve_update_prompt(info, str(workspace_id), str(id), input)
+
+    @strawberry.field
+    async def delete_prompt(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> DeletePromptPayload:
+        """Delete a prompt. REST twin: DELETE /prompts/{id}."""
+        return await resolve_delete_prompt(info, str(workspace_id), str(id))
+
+    @strawberry.field
+    async def create_prompt_version(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        prompt_id: strawberry.ID,
+        input: PromptVersionCreateInput,
+    ) -> PromptVersion:
+        """Add a version to a prompt. REST twin: POST /prompts/{id}/versions."""
+        return await resolve_create_prompt_version(
+            info, str(workspace_id), str(prompt_id), input
+        )
+
+    @strawberry.field
+    async def rollback_prompt_version(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        prompt_id: strawberry.ID,
+        version: int,
+    ) -> PromptVersion:
+        """Roll back to an older version. REST twin: POST /prompts/{id}/rollback/{v}."""
+        return await resolve_rollback_prompt_version(
+            info, str(workspace_id), str(prompt_id), version
+        )
+
+    # ─── Tools ────────────────────────────────────────────
+
+    @strawberry.field
+    async def create_tool(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: ToolCreateInput,
+    ) -> Tool:
+        """Create a tool. REST twin: POST /workspaces/{id}/tools (Admin+)."""
+        return await resolve_create_tool(info, str(workspace_id), input)
+
+    @strawberry.field
+    async def update_tool(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+        input: ToolUpdateInput,
+    ) -> Tool:
+        """Update a tool. REST twin: PATCH /tools/{id} (Admin+)."""
+        return await resolve_update_tool(info, str(workspace_id), str(id), input)
+
+    @strawberry.field
+    async def delete_tool(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> DeleteToolPayload:
+        """Delete a tool. REST twin: DELETE /tools/{id}."""
+        return await resolve_delete_tool(info, str(workspace_id), str(id))
+
+    @strawberry.field
+    async def execute_tool(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+        args: JSON | None = None,
+    ) -> ToolExecuteResult:
+        """Execute one tool directly. REST twin: POST .../tools/{id}/execute."""
+        return await resolve_execute_tool(
+            info, str(workspace_id), str(id), args=args
+        )
+
+    # ─── Secrets and API keys ─────────────────────────────
+
+    @strawberry.field
+    async def create_secret(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        input: SecretCreateInput,
+    ) -> Secret:
+        """Create a secret. REST twin: POST /workspaces/{id}/secrets (Admin+)."""
+        return await resolve_create_secret(info, str(workspace_id), input)
+
+    @strawberry.field
+    async def update_secret(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+        input: SecretUpdateInput,
+    ) -> Secret:
+        """Update a secret. REST twin: PATCH .../secrets/{id} (Admin+)."""
+        return await resolve_update_secret(info, str(workspace_id), str(id), input)
+
+    @strawberry.field
+    async def delete_secret(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        id: strawberry.ID,
+    ) -> DeleteSecretPayload:
+        """Delete a secret. REST twin: DELETE .../secrets/{id} (Admin+)."""
+        return await resolve_delete_secret(info, str(workspace_id), str(id))
+
+    @strawberry.field
+    async def create_api_key(
+        self, info: Info[GraphQLContext, None], input: ApiKeyCreateInput
+    ) -> CreateApiKeyPayload:
+        """Create an API key. REST twin: POST /api-keys.
+
+        The full key is returned once, in this payload, and never
+        again.
+        """
+        return await resolve_create_api_key(info, input)
+
+    @strawberry.field
+    async def delete_api_key(
+        self, info: Info[GraphQLContext, None], id: strawberry.ID
+    ) -> DeleteApiKeyPayload:
+        """Revoke an API key. REST twin: DELETE /api-keys/{id}."""
+        return await resolve_delete_api_key(info, str(id))
+
+
 def _build_schema() -> strawberry.Schema:
     # Introspection is blocked in production with Strawberry's own
     # DisableIntrospection extension (graphql-core's
@@ -1603,6 +1905,7 @@ def _build_schema() -> strawberry.Schema:
     extensions = [] if settings.DEBUG else [DisableIntrospection]
     return strawberry.Schema(
         query=Query,
+        mutation=Mutation,
         config=StrawberryConfig(auto_camel_case=True, relay_max_results=100),
         extensions=extensions,
     )

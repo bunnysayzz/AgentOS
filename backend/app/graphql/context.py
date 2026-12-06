@@ -169,6 +169,7 @@ async def require_workspace(
       query uses this.
     - ``write`` mirrors ``require_workspace_role(MEMBER)``.
     - ``admin`` mirrors ``require_workspace_role(ADMIN)``.
+    - ``owner`` mirrors ``require_workspace_role(OWNER)``.
     - ``strict`` mirrors ``get_workspace_or_404``: membership only,
       no demo carve-out, for sensitive surfaces.
 
@@ -193,6 +194,8 @@ async def require_workspace(
         return await _require_workspace_role(ctx, workspace_id, MembershipRole.MEMBER)
     if access == "admin":
         return await _require_workspace_role(ctx, workspace_id, MembershipRole.ADMIN)
+    if access == "owner":
+        return await _require_workspace_role(ctx, workspace_id, MembershipRole.OWNER)
     if access == "strict":
         return await require_workspace_strict(ctx, workspace_id)
     raise ValueError(f"Unknown workspace access level: {access!r}")
