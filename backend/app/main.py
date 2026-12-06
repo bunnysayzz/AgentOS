@@ -513,6 +513,8 @@ app.add_middleware(SecurityHeadersMiddleware)
 # redirects to /setup on this status. Local/demo/shared modes are
 # unaffected. The check is cached 60s and fails OPEN on a DB error: a
 # Firebase outage must not brick the app, it only delays the gate.
+# /graphql is gated the same way as /api/v1, so an unconfigured
+# deployment answers 409 there too.
 import time as _time
 
 _setup_gate_cache: dict = {"ts": 0.0, "required": False}
@@ -539,7 +541,8 @@ def _setup_gate_required() -> bool:
 @app.middleware("http")
 async def setup_gate(request: Request, call_next):
     path = request.url.path
-    if path.startswith(settings.API_V1_PREFIX + "/") and path not in (
+    gated = path.startswith((settings.API_V1_PREFIX + "/", "/graphql"))
+    if gated and path not in (
         f"{settings.API_V1_PREFIX}/admin/setup/status",
         f"{settings.API_V1_PREFIX}/admin/setup",
     ):
@@ -741,6 +744,25 @@ if settings.MCP_ENABLED:
         )
     except Exception as e:
         print(f"⚠️  MCP server mount skipped: {e}")
+
+# ─── GraphQL API (additive surface next to REST) ──────────────────────
+# One endpoint, POST /graphql, mounted right after the MCP mount and
+# before the REST router include. REST stays untouched. GraphiQL only
+# when DEBUG; introspection is blocked in production by the
+# DisableIntrospection extension on the schema (app/graphql/schema.py).
+# No subscriptions in v1: no subscription_protocols, no Subscription
+# type, run streaming stays on REST SSE. multipart uploads stay off.
+from strawberry.fastapi import GraphQLRouter
+
+from app.graphql.schema import get_graphql_context, schema
+
+graphql_router = GraphQLRouter(
+    schema,
+    context_getter=get_graphql_context,
+    graphql_ide="graphiql" if settings.DEBUG else None,
+    allow_queries_via_get=True,
+)
+app.include_router(graphql_router, prefix="/graphql")
 
 # ─── Firebase auth-helper proxy (same-origin Google sign-in) ──────────────
 # Transparently serves /__/auth and /__/firebase from <project>.firebaseapp.com
