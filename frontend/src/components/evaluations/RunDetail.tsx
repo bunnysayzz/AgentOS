@@ -73,10 +73,15 @@ export default function RunDetail({
 
       {/* Summary */}
       {run.summary && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           <div className="p-3 rounded-xl bg-surface-800/50 border border-surface-700/30">
             <p className="text-[11px] text-surface-500">Pass rate</p>
             <p className="text-lg font-bold text-emerald-400">{run.summary.pass_rate}%</p>
+          </div>
+          <div className="p-3 rounded-xl bg-surface-800/50 border border-surface-700/30">
+            <p className="text-[11px] text-surface-500">Spend</p>
+            <p className="text-lg font-bold text-surface-100">${(run.summary.total_cost_usd ?? 0).toFixed(4)}</p>
+            <p className="text-[11px] text-surface-500">{(run.summary.total_tokens ?? 0).toLocaleString()} tokens</p>
           </div>
           <div className="p-3 rounded-xl bg-surface-800/50 border border-surface-700/30">
             <p className="text-[11px] text-surface-500">Avg score</p>

@@ -90,4 +90,55 @@ describe('Evaluations', () => {
     expect((await screen.findAllByText('0.9')).length).toBeGreaterThan(0)
     expect(api.post).toHaveBeenCalledWith('/workspaces/ws-1/evaluations/runs/run-1/execute')
   })
+
+  it('shows the run spend next to the pass rate', async () => {
+    const suite = {
+      id: 'suite-1', name: 'Quality', description: null,
+      test_cases: [{ id: 'tc-1', input: 'hi', expected_output: 'hello', criteria: null, tags: [], created_at: '2026-01-01' }],
+      created_at: '2026-01-01', updated_at: '2026-01-01',
+    }
+    const run: any = {
+      id: 'run-1', suite_id: 'suite-1', agent_id: null, model_name: 'gpt-4o',
+      status: 'completed',
+      results: [{ id: 'r1', test_case_id: 'tc-1', input: 'hi', actual_output: 'hello', score: 0.9, judge_reasoning: 'ok', passed: true, created_at: '2026-01-01' }],
+      summary: { total: 1, passed: 1, failed: 0, pass_rate: 100, avg_score: 0.9, min_score: 0.9, max_score: 0.9, total_cost_usd: 0.0023, total_tokens: 1234 },
+      created_at: '2026-01-01', completed_at: '2026-01-01',
+    }
+    ;(fetchEvalSuites as any).mockResolvedValue([suite])
+    ;(fetchEvalRuns as any).mockResolvedValue([run])
+
+    renderPage()
+    fireEvent.click(await screen.findByText('Quality'))
+    fireEvent.click(await screen.findByText('run-1'))
+
+    expect(await screen.findByText('Pass rate')).toBeInTheDocument()
+    expect(await screen.findByText('Spend')).toBeInTheDocument()
+    expect(await screen.findByText('$0.0023')).toBeInTheDocument()
+    expect(await screen.findByText('1,234 tokens')).toBeInTheDocument()
+  })
+
+  it('shows zero spend for a completed run with no spend fields', async () => {
+    const suite = {
+      id: 'suite-1', name: 'Quality', description: null,
+      test_cases: [{ id: 'tc-1', input: 'hi', expected_output: 'hello', criteria: null, tags: [], created_at: '2026-01-01' }],
+      created_at: '2026-01-01', updated_at: '2026-01-01',
+    }
+    const run: any = {
+      id: 'run-1', suite_id: 'suite-1', agent_id: null, model_name: 'gpt-4o',
+      status: 'completed',
+      results: [],
+      summary: { total: 1, passed: 1, failed: 0, pass_rate: 100, avg_score: 0.9, min_score: 0.9, max_score: 0.9 },
+      created_at: '2026-01-01', completed_at: '2026-01-01',
+    }
+    ;(fetchEvalSuites as any).mockResolvedValue([suite])
+    ;(fetchEvalRuns as any).mockResolvedValue([run])
+
+    renderPage()
+    fireEvent.click(await screen.findByText('Quality'))
+    fireEvent.click(await screen.findByText('run-1'))
+
+    expect(await screen.findByText('Spend')).toBeInTheDocument()
+    expect(await screen.findByText('$0.0000')).toBeInTheDocument()
+    expect(await screen.findByText('0 tokens')).toBeInTheDocument()
+  })
 })
