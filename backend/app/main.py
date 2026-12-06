@@ -788,6 +788,30 @@ async def cache_control_headers(request: Request, call_next):
 app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 
 
+# ─── Bare demo aliases ───────────────────────────────────────────────────
+# The demo API lives at /api/v1/demo/*, but /demo/workspace and /demo/chat
+# are the URLs people try first. Without these, the SPA catch-all below
+# serves index.html and the React router renders its 404 page for them.
+# Redirect to the real endpoints instead (307 keeps the method, so a POSTed
+# chat body still arrives). Must sit before the SPA /{full_path:path}
+# catch-all below, or the catch-all swallows these paths.
+@app.api_route("/demo/workspace", methods=["GET", "HEAD"], include_in_schema=False)
+async def demo_workspace_alias():
+    return RedirectResponse(url="/api/v1/demo/workspace", status_code=307)
+
+
+@app.api_route("/demo/chat", methods=["POST"], include_in_schema=False)
+async def demo_chat_alias():
+    return RedirectResponse(url="/api/v1/demo/chat", status_code=307)
+
+
+@app.api_route("/demo/chat", methods=["GET", "HEAD"], include_in_schema=False)
+async def demo_chat_page_alias():
+    """A browser opening /demo/chat wants the chat page, not the API. The
+    guest demo chat lives on the dashboard, so send them there."""
+    return RedirectResponse(url="/", status_code=302)
+
+
 @app.api_route("/health", methods=["GET", "HEAD"])
 async def health_check():
     """Liveness probe: the process is up. No dependencies checked.
