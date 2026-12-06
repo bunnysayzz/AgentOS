@@ -754,7 +754,8 @@ if settings.MCP_ENABLED:
 # type, run streaming stays on REST SSE. multipart uploads stay off.
 from strawberry.fastapi import GraphQLRouter
 
-from app.graphql.schema import get_graphql_context, schema
+from app.graphql.context import get_graphql_context
+from app.graphql.schema import schema
 
 graphql_router = GraphQLRouter(
     schema,
