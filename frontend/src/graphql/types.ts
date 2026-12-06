@@ -1693,6 +1693,8 @@ export type MutationExecuteToolArgs = {
 
 
 export type MutationExecuteWorkflowArgs = {
+  deliverEmailTo?: InputMaybe<Scalars['String']['input']>;
+  deliverForReal?: Scalars['Boolean']['input'];
   id: Scalars['ID']['input'];
   inputData?: InputMaybe<Scalars['JSON']['input']>;
   isTest?: Scalars['Boolean']['input'];

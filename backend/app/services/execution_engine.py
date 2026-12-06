@@ -61,6 +61,26 @@ logger = logging.getLogger(__name__)
 # Default HTTP timeout for a single tool call (overridable per tool config).
 TOOL_TIMEOUT_SECONDS = 60
 
+# DAG node type string -> graph NodeType, for pinned-output rows
+# (canvas C7, plan section 7.5). A pinned node gets a completed graph
+# row so the canvas shows the reuse; unknown types fall back to
+# FUNCTION.
+_PINNED_NODE_TYPE = {
+    "agent": NodeType.AGENT_CALL,
+    "agent_call": NodeType.AGENT_CALL,
+    "tool": NodeType.TOOL_CALL,
+    "prompt": NodeType.PROMPT,
+    "condition": NodeType.CONDITION,
+    "switch": NodeType.SWITCH,
+    "merge": NodeType.MERGE,
+    "loop": NodeType.LOOP,
+    "orchestrator": NodeType.ORCHESTRATOR,
+    "guardrail": NodeType.GUARDRAIL,
+    "transform": NodeType.TRANSFORM,
+    "wait": NodeType.WAIT,
+    "deliver": NodeType.DELIVER,
+}
+
 
 async def _record_telemetry(
     db: FirestoreDB,
@@ -972,6 +992,26 @@ async def _execute_workflow_node(
     node_input = _node_input(node, context)
     config = node.get("config") or {}
 
+    async def _fail_unresolved(node_type: NodeType, message: str) -> None:
+        """A node whose agent/team/tool cannot be resolved still gets a
+        graph row, marked failed with the reason, so the canvas and the
+        trace show WHICH node failed instead of a run with no nodes.
+        Without the row the run fails with an empty graph and the debug
+        flow has nothing to point at (canvas C7)."""
+        gnode = await execution_graph_service.create_node(
+            db,
+            execution["id"],
+            node_type,
+            node_name=nname,
+            node_id=node.get("id"),
+            parent_node_id=parent_node_id,
+            input_data=node_input,
+        )
+        graph_nodes[node.get("id")] = gnode
+        await execution_graph_service.update_node_status(
+            db, gnode, NodeStatus.FAILED, error_message=message
+        )
+
     if ntype in ("agent", "agent_call"):
         snap = ((execution.get("run_definition") or {}).get("agents") or {}).get(node.get("id"))
         if snap:
@@ -981,7 +1021,9 @@ async def _execute_workflow_node(
         else:
             agent = await _resolve_agent(db, ws_id, name=nname, agent_id=config.get("agent_id"))
         if agent is None:
-            raise ValueError(f"Agent '{nname}' not found in workspace")
+            message = f"Agent '{nname}' not found in workspace"
+            await _fail_unresolved(NodeType.AGENT_CALL, message)
+            raise ValueError(message)
         return await _run_workflow_agent(
             db, workflow, execution, node, agent, node_input, graph_nodes,
             context=context, parent_node_id=parent_node_id, edges=edges,
@@ -999,7 +1041,9 @@ async def _execute_workflow_node(
 
             team = await agent_team_service.get_team_by_name(db, ws_id, nname)
         if team is None:
-            raise ValueError(f"Team '{nname}' not found in workspace")
+            message = f"Team '{nname}' not found in workspace"
+            await _fail_unresolved(NodeType.AGENT_CALL, message)
+            raise ValueError(message)
         return await _run_workflow_team(
             db, workflow, execution, node, team, node_input, graph_nodes,
             parent_node_id=parent_node_id,
@@ -1008,7 +1052,9 @@ async def _execute_workflow_node(
     if ntype in ("tool", "tool_call", "webhook"):
         tool = await _resolve_tool(db, ws_id, name=nname, tool_id=config.get("tool_id"))
         if tool is None:
-            raise ValueError(f"Tool '{nname}' not found in workspace")
+            message = f"Tool '{nname}' not found in workspace"
+            await _fail_unresolved(NodeType.TOOL_CALL, message)
+            raise ValueError(message)
         return await _run_workflow_tool(
             db, workflow, execution, node, tool, node_input, graph_nodes,
             parent_node_id=parent_node_id, context=context,
@@ -1596,22 +1642,39 @@ async def _run_workflow_deliver(
         ws_id = str(workflow.get("workspace_id") or "")
         # Test runs (plan 7.3): a delivery goes to the node's test_target
         # when one is set; otherwise the node is skipped and marked so -
-        # a test run never delivers to the real target.
+        # a test run never delivers to the real target. The one exception
+        # is the per-run override from the test drawer (canvas C7):
+        # deliver_for_real sends slack/webhook to the real target, and
+        # email only to the address the user typed in the drawer.
         via_test_target = False
         skipped = None
         if is_test and channel in ("slack", "webhook", "email"):
-            test_target = str(config.get("test_target") or "").strip()
-            if test_target:
-                target = test_target
-                via_test_target = True
+            if bool(execution.get("deliver_for_real")):
+                if channel == "email":
+                    override_to = str(execution.get("deliver_email_to") or "").strip()
+                    if override_to:
+                        target = override_to
+                    else:
+                        skipped = {
+                            "channel": channel,
+                            "target": target,
+                            "delivered": False,
+                            "skipped_in_test": True,
+                            "reason": "No override address typed in the test drawer; skipped in test run",
+                        }
             else:
-                skipped = {
-                    "channel": channel,
-                    "target": target,
-                    "delivered": False,
-                    "skipped_in_test": True,
-                    "reason": "No test target set on this node; skipped in test run",
-                }
+                test_target = str(config.get("test_target") or "").strip()
+                if test_target:
+                    target = test_target
+                    via_test_target = True
+                else:
+                    skipped = {
+                        "channel": channel,
+                        "target": target,
+                        "delivered": False,
+                        "skipped_in_test": True,
+                        "reason": "No test target set on this node; skipped in test run",
+                    }
         if skipped is not None:
             output = skipped
         elif channel == "slack":
@@ -2810,6 +2873,45 @@ async def run_workflow_execution(
         if input_override is not None:
             execution["input_data"] = input_override
             db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
+
+    # Pinned node outputs (canvas C7, plan section 7.5): a test run
+    # reuses the pinned output for a node instead of running it. The
+    # pinned value is seeded into the context, the node is marked
+    # completed, and a graph row records it as completed with the
+    # pinned output, so the canvas shows the reuse. Pinned data never
+    # runs in production: only test executions read pinData.
+    if execution.get("is_test"):
+        pin_data = dag.get("pinData") or {}
+        if isinstance(pin_data, dict) and pin_data:
+            node_types = {n.get("id"): (n.get("type") or "").lower() for n in nodes if n.get("id")}
+            used_pinned: list[str] = []
+            for nid, value in pin_data.items():
+                nid = str(nid)
+                if nid not in node_types or nid in completed_nodes:
+                    continue
+                context[nid] = value
+                completed_nodes.add(nid)
+                used_pinned.append(nid)
+                gnode = await execution_graph_service.create_node(
+                    db,
+                    execution["id"],
+                    _PINNED_NODE_TYPE.get(node_types[nid], NodeType.FUNCTION),
+                    node_name=next(
+                        (n.get("name") or nid for n in nodes if n.get("id") == nid), nid
+                    ),
+                    node_id=nid,
+                )
+                graph_nodes[nid] = gnode
+                await execution_graph_service.update_node_status(
+                    db,
+                    gnode,
+                    NodeStatus.COMPLETED,
+                    output_data=value if isinstance(value, dict) else {"value": value},
+                    duration_ms=0,
+                )
+            if used_pinned:
+                execution["used_pinned_nodes"] = used_pinned
+                db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
 
     # On resume after an approval gate, skip everything up to and including
     # the parked gate (its upstream nodes already ran; context is preserved).

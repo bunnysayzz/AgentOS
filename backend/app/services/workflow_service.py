@@ -781,6 +781,8 @@ async def create_execution(
     is_test: bool = False,
     rerun_of: str | None = None,
     from_node: str | None = None,
+    deliver_for_real: bool = False,
+    deliver_email_to: str | None = None,
 ) -> dict:
     """Create a PENDING execution row.
 
@@ -792,6 +794,10 @@ async def create_execution(
     ``rerun_of`` / ``from_node`` mark a single-node re-run (canvas
     C6, plan section 7.2): the new run replays the stored outputs of
     ``rerun_of`` up to ``from_node`` and only runs that node onward.
+    ``deliver_for_real`` is the per-run override from the test drawer:
+    a test run delivers to the real target only when the user confirmed
+    it for that run; ``deliver_email_to`` is the address the user typed
+    in the drawer, the only address a test run ever emails.
     """
     status = workflow.get("status")
     if is_test:
@@ -799,6 +805,17 @@ async def create_execution(
             raise WorkflowError(f"Cannot execute workflow in '{status}' status")
     elif status != WorkflowStatus.ACTIVE.value:
         raise WorkflowError(f"Cannot execute workflow in '{status}' status")
+
+    # A test run that would exceed the hard limit is refused before it
+    # starts (canvas C7, plan section 7.4): the drawer shows the same
+    # pre-flight numbers, but the server is the one that enforces them.
+    # Reruns estimate only the nodes from from_node onward.
+    if is_test:
+        preflight = await compute_test_preflight(
+            db, str(workflow.get("workspace_id") or ""), workflow, from_node=from_node
+        )
+        if preflight["blocked"]:
+            raise WorkflowError(preflight["block_reason"] or "Test run would exceed the budget")
 
     execution = stamp({
         "workflow_id": workflow["id"],
@@ -809,6 +826,8 @@ async def create_execution(
         "is_test": bool(is_test),
         "rerun_of": str(rerun_of) if rerun_of else None,
         "from_node": str(from_node) if from_node else None,
+        "deliver_for_real": bool(deliver_for_real),
+        "deliver_email_to": (str(deliver_email_to).strip() or None) if deliver_email_to else None,
         "trigger_event": None,
         "output_data": None,
         "error_message": None,
@@ -822,6 +841,195 @@ async def create_execution(
     })
     db.add(WORKFLOW_EXECUTIONS, execution)
     return execution
+
+
+# ─── Test-run pre-flight (canvas C7, plan section 7.1) ──────────
+
+
+# Builtin tools that only read (plan section 7.3). Every other tool
+# writes outside AgentOS, so the drawer asks for confirmation before
+# a test run calls it. Unknown or missing tools count as writes: the
+# safe default is to ask.
+READ_ONLY_BUILTIN_TOOL_SLUGS = frozenset({
+    "web-search",
+    "calculator",
+    "current-datetime",
+    "uuid-generator",
+    "json-formatter",
+    "word-counter",
+    "github-search",
+    "knowledge-base",
+    "order-status",
+})
+
+
+def _downstream_node_ids(nodes: list[dict], edges: list[dict], start: str) -> set[str]:
+    """``start`` plus every node reachable from it, following edges."""
+    children: dict[str, list[str]] = {}
+    for edge in edges or []:
+        source = str(edge.get("source") or "")
+        target = str(edge.get("target") or "")
+        if source and target:
+            children.setdefault(source, []).append(target)
+    seen = {start}
+    queue = [start]
+    while queue:
+        current = queue.pop()
+        for child in children.get(current, []):
+            if child not in seen:
+                seen.add(child)
+                queue.append(child)
+    return seen
+
+
+async def _node_is_write_tool(db: FirestoreDB, node: dict) -> bool:
+    """True when a tool node writes outside AgentOS."""
+    from app.services import tool_service
+
+    config = node.get("config") or {}
+    tool_id = str(config.get("tool_id") or "").strip()
+    if not tool_id:
+        return True
+    tool = await tool_service.get_tool_by_id(db, tool_id)
+    if tool is None:
+        return True
+    return str(tool.get("slug") or "").strip().lower() not in READ_ONLY_BUILTIN_TOOL_SLUGS
+
+
+async def _write_nodes(db: FirestoreDB, nodes: list[dict]) -> list[dict]:
+    """Nodes whose run writes outside AgentOS, in DAG order.
+
+    Deliver nodes (slack/webhook/email) and tool nodes that are not
+    read-only. A loop counts as a write when any node in its body
+    writes: one confirmation covers all iterations (plan section 7.3).
+    """
+    found: list[dict] = []
+    for node in nodes or []:
+        ntype = (node.get("type") or "").lower()
+        config = node.get("config") or {}
+        if ntype == "deliver":
+            channel = str(config.get("channel") or "").lower()
+            if channel in ("slack", "webhook", "email"):
+                found.append(node)
+        elif ntype == "tool":
+            if await _node_is_write_tool(db, node):
+                found.append(node)
+        elif ntype == "loop":
+            body = config.get("nodes") or []
+            if isinstance(body, list) and await _write_nodes(db, body):
+                found.append(node)
+    return found
+
+
+async def compute_test_preflight(
+    db: FirestoreDB, workspace_id: str, workflow: dict, from_node: str | None = None
+) -> dict:
+    """Pre-flight numbers for a test run (canvas C7, plan 7.1).
+
+    Returns the write-node list (tool nodes that are not read-only
+    plus deliver nodes), the cost estimate for the agent nodes in
+    scope, and the workspace budget with remaining daily/monthly
+    amounts. ``blocked`` is True when the estimate would exceed the
+    remaining budget under a hard limit, or the limit is already hit.
+    ``from_node`` scopes the estimate to a single-node re-run.
+    """
+    from app.services import budget_service
+    from app.services.guardrails import estimate_call_cost_usd
+
+    dag = workflow.get("dag_definition") or {}
+    nodes = dag.get("nodes") or []
+    edges = dag.get("edges") or []
+    scope = set(_downstream_node_ids(nodes, edges, str(from_node))) if from_node else None
+    in_scope = [n for n in nodes if scope is None or n.get("id") in scope]
+
+    write_nodes = await _write_nodes(db, in_scope)
+    estimate = 0.0
+    for node in in_scope:
+        if (node.get("type") or "").lower() not in ("agent", "agent_call"):
+            continue
+        config = node.get("config") or {}
+        model = "gpt-4o"
+        max_tokens = config.get("max_tokens")
+        prompt_text = ""
+        agent_id = str(config.get("agent_id") or "").strip()
+        if agent_id:
+            agent = await agent_service.get_agent_by_id(db, agent_id)
+            if agent is not None:
+                model = str(agent.get("model_name") or model)
+                if max_tokens is None:
+                    max_tokens = (agent.get("config") or {}).get("max_tokens")
+                prompt_text = str(agent.get("system_prompt") or "")
+        override = config.get("model_override") or {}
+        if isinstance(override, dict):
+            if override.get("model"):
+                model = str(override["model"])
+        if config.get("prompt"):
+            prompt_text = str(config.get("prompt"))
+        elif config.get("instructions"):
+            prompt_text = str(config.get("instructions"))
+        messages = [{"content": prompt_text}] if prompt_text else []
+        try:
+            estimate += estimate_call_cost_usd(model, messages, max_tokens)
+        except Exception:
+            # An unpriced model must not block the drawer: the ledger
+            # still bills the real cost after the run.
+            estimate += 0.0
+
+    budget = budget_service.check_budget(db, workspace_id)
+    budget_row = budget.get("budget") or {}
+    monthly = budget.get("monthly") or {}
+    daily = budget.get("daily") or {}
+    monthly_limit = budget_row.get("monthly_limit_usd")
+    daily_limit = budget_row.get("daily_limit_usd")
+    monthly_spent = float(monthly.get("total_cost_usd") or 0.0)
+    daily_spent = float(daily.get("total_cost_usd") or 0.0)
+    monthly_remaining = (float(monthly_limit) - monthly_spent) if monthly_limit is not None else None
+    daily_remaining = (float(daily_limit) - daily_spent) if daily_limit is not None else None
+    hard_limit = bool(budget_row.get("hard_limit"))
+    blocked = False
+    block_reason = None
+    if hard_limit and bool(budget.get("blocked")):
+        blocked = True
+        block_reason = "The workspace budget hard limit is already hit, so no test run can start."
+    elif hard_limit and monthly_remaining is not None and estimate > monthly_remaining:
+        blocked = True
+        block_reason = (
+            f"This test run would cost about ${estimate:.4f}, but only "
+            f"${monthly_remaining:.4f} is left of the monthly budget."
+        )
+    elif hard_limit and daily_remaining is not None and estimate > daily_remaining:
+        blocked = True
+        block_reason = (
+            f"This test run would cost about ${estimate:.4f}, but only "
+            f"${daily_remaining:.4f} is left of the daily budget."
+        )
+
+    return {
+        "write_nodes": [
+            {
+                "node_id": str(n.get("id")),
+                "node_type": str(n.get("type") or ""),
+                "name": str(n.get("name") or n.get("id")),
+                "channel": str((n.get("config") or {}).get("channel") or "")
+                if str(n.get("type") or "").lower() == "deliver"
+                else None,
+            }
+            for n in write_nodes
+        ],
+        "estimate_usd": round(estimate, 6),
+        "budget": {
+            "monthly_limit_usd": monthly_limit,
+            "monthly_spent_usd": monthly_spent,
+            "monthly_remaining_usd": monthly_remaining,
+            "daily_limit_usd": daily_limit,
+            "daily_spent_usd": daily_spent,
+            "daily_remaining_usd": daily_remaining,
+            "hard_limit": hard_limit,
+            "blocked": bool(budget.get("blocked")),
+        },
+        "blocked": blocked,
+        "block_reason": block_reason,
+    }
 
 
 async def _resolve_agent_by_name(db: FirestoreDB, workspace_id: str, name: str) -> dict | None:

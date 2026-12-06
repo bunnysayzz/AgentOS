@@ -52,6 +52,20 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
   const border = GROUP_BORDER[d.group || ''] || 'border-l-surface-600'
   const status = hasError ? errors[0] : configuredSummary(d)
   const subSlots = isAgent ? agentSubSlots(cfg) : null
+  // C7 live run state: status ring, active-node pulse, per-node
+  // tokens/cost, failed-node error. Set by the canvas page from the
+  // polled execution; absent when no run is watched.
+  const run = d.run
+  const runRing =
+    run?.status === 'running'
+      ? 'ring-2 ring-amber-400 animate-pulse'
+      : run?.status === 'completed'
+        ? 'ring-2 ring-emerald-500/70'
+        : run?.status === 'failed'
+          ? 'ring-2 ring-red-500'
+          : run?.status === 'skipped'
+            ? 'ring-1 ring-surface-600 opacity-70'
+            : ''
 
   return (
     <div className="flex flex-col items-center">
@@ -62,8 +76,10 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
         border,
         selected && 'ring-2 ring-primary-400',
         hasError && 'border-red-500/60',
+        runRing,
       )}
       data-testid={`canvas-node-${id}`}
+      data-run-status={run?.status || undefined}
     >
       <Handle
         type="target"
@@ -93,6 +109,35 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
         <p className="text-[11px] text-surface-500 truncate" title={status}>
           {d.label} · {status}
         </p>
+        {run && (
+          <p
+            className="text-[11px] truncate mt-0.5"
+            data-testid={`node-run-${id}`}
+            title={run.error || undefined}
+          >
+            <span
+              className={
+                run.status === 'failed'
+                  ? 'text-red-400'
+                  : run.status === 'running'
+                    ? 'text-amber-400'
+                    : run.status === 'completed'
+                      ? 'text-emerald-400'
+                      : 'text-surface-500'
+              }
+            >
+              {run.status === 'failed' ? `Failed: ${run.error || 'error'}` : run.status}
+            </span>
+            {(run.tokens != null || run.cost != null) && (
+              <span className="text-surface-400">
+                {' '}
+                · {run.tokens != null ? `${run.tokens} tok` : ''}
+                {run.tokens != null && run.cost != null ? ' · ' : ''}
+                {run.cost != null ? `$${Number(run.cost).toFixed(4)}` : ''}
+              </span>
+            )}
+          </p>
+        )}
       </div>
       {/* Output handles. Condition nodes get one per case, labelled.
           Switch nodes get one per case label plus default. */}

@@ -1,53 +1,182 @@
 import { useState } from 'react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
-import { apiErrorMessage, type WorkflowExecution } from '@/types/api'
+import { apiErrorMessage } from '@/types/api'
 import { toast } from '@/components/Toast'
+import { executeCanvasWorkflow, startCanvasWorkflow } from '@/services/graphql'
+import type { WF } from '@/pages/WorkflowDetail'
+
+interface FormField {
+  name: string
+  type?: string
+  required?: boolean
+  options?: string[]
+}
+
+interface TestPreflight {
+  write_nodes: { node_id: string; node_type: string; name: string; channel?: string | null }[]
+  estimate_usd: number
+  budget: {
+    monthly_limit_usd: number | null
+    monthly_spent_usd: number
+    monthly_remaining_usd: number | null
+    daily_limit_usd: number | null
+    daily_spent_usd: number
+    daily_remaining_usd: number | null
+    hard_limit: boolean
+    blocked: boolean
+  }
+  blocked: boolean
+  block_reason: string | null
+}
+
+function fmtUsd(n: number | null | undefined): string {
+  if (n === null || n === undefined) return 'unlimited'
+  return `$${Number(n).toFixed(4)}`
+}
 
 /**
- * C2 stub: the trigger input JSON editor and the Run button. The live
- * overlay (node lighting, per-node tokens/cost) lands in C7. A run
- * started here is a real run through the existing execute endpoint.
+ * C7 full version: trigger input (JSON editor, or form fields for a
+ * form trigger, or the last payload for a webhook trigger), "Use
+ * sample", pre-flight estimate, write-node list with per-run
+ * confirmation, Run button, test-run banner. A run started here is a
+ * real test execution through the GraphQL execute mutation.
  */
 export default function TestDrawer({
   wsId,
-  workflowId,
+  workflow,
+  lastInput,
+  debug,
   onClose,
+  onRunStarted,
+  onClearDebug,
 }: {
   wsId: string
-  workflowId: string
+  workflow: WF
+  lastInput?: Record<string, unknown> | null
+  debug?: { executionId: string; input: Record<string, unknown> } | null
   onClose: () => void
+  onRunStarted: (executionId: string) => void
+  onClearDebug: () => void
 }) {
-  const [inputJson, setInputJson] = useState('{}')
+  const qc = useQueryClient()
+  const triggerType = (workflow.trigger_type || 'manual').toLowerCase()
+  const sampleInput = (workflow.trigger_config as { sample_input?: Record<string, unknown> } | null)?.sample_input
+
+  const initialJson = () => {
+    if (debug) return JSON.stringify(debug.input ?? {}, null, 2)
+    if (sampleInput) return JSON.stringify(sampleInput, null, 2)
+    if (triggerType === 'webhook' && lastInput) return JSON.stringify(lastInput, null, 2)
+    return '{}'
+  }
+
+  const [inputJson, setInputJson] = useState(initialJson)
   const [jsonError, setJsonError] = useState<string | null>(null)
-  const [lastRun, setLastRun] = useState<WorkflowExecution | null>(null)
+  const [formValues, setFormValues] = useState<Record<string, unknown>>({})
+  const [confirmed, setConfirmed] = useState(false)
+  const [deliverForReal, setDeliverForReal] = useState(false)
+  const [deliverEmailTo, setDeliverEmailTo] = useState('')
+  const [lastRunId, setLastRunId] = useState<string | null>(null)
+
+  const { data: preflight, isError: preflightError } = useQuery({
+    queryKey: ['test-preflight', wsId, workflow.id],
+    queryFn: () =>
+      api
+        .get<TestPreflight>(`/workspaces/${wsId}/workflows/${workflow.id}/test-preflight`)
+        .then((r) => r.data),
+    enabled: !!wsId && !!workflow.id,
+    staleTime: 30_000,
+  })
+
+  const { data: formDef } = useQuery({
+    queryKey: ['workflow-form-def', workflow.id],
+    queryFn: () =>
+      api.get<{ fields: FormField[] }>(`/workflows/${workflow.id}/form`).then((r) => r.data),
+    enabled: triggerType === 'form',
+    staleTime: 5 * 60_000,
+  })
+
+  const formFields: FormField[] = Array.isArray(formDef?.fields) ? formDef.fields : []
+  const writeNodes = preflight?.write_nodes ?? []
+  const deliverNodes = writeNodes.filter((n) => n.node_type === 'deliver')
+  const emailDeliverNodes = deliverNodes.filter((n) => (n.channel || '').toLowerCase() === 'email')
+  const blocked = !!preflight?.blocked
+  const needsConfirmation = writeNodes.length > 0 && !confirmed
+  const needsEmail = deliverForReal && emailDeliverNodes.length > 0 && !deliverEmailTo.trim()
 
   const run = useMutation({
-    mutationFn: (inputData: Record<string, unknown>) =>
-      api
-        .post<WorkflowExecution>(`/workspaces/${wsId}/workflows/${workflowId}/execute`, { input_data: inputData })
-        .then((r) => r.data),
+    mutationFn: async (inputData: Record<string, unknown>) => {
+      // executeWorkflow only creates the PENDING row; the run does not
+      // move until it is started, so start it right away. If the start
+      // fails the execution stays pending and can be started from the
+      // Executions tab instead.
+      const execution = await executeCanvasWorkflow({
+        workspaceId: wsId,
+        id: workflow.id,
+        inputData,
+        isTest: true,
+        deliverForReal,
+        deliverEmailTo: deliverEmailTo.trim() || undefined,
+      })
+      await startCanvasWorkflow({ workspaceId: wsId, id: execution.id })
+      return execution
+    },
     onSuccess: (execution) => {
-      setLastRun(execution)
-      toast.success('Test run started', 'This is a real run; watch it on the Executions tab.')
+      setLastRunId(execution.id)
+      toast.success('Test run started', 'Watch the nodes light up on the canvas.')
+      onRunStarted(execution.id)
     },
     onError: (err: unknown) => toast.error('Test run failed', apiErrorMessage(err)),
   })
 
-  const startRun = () => {
-    let parsed: Record<string, unknown>
+  const saveSample = useMutation({
+    mutationFn: (sample: Record<string, unknown>) =>
+      api
+        .patch(`/workspaces/${wsId}/workflows/${workflow.id}`, {
+          trigger_config: { ...(workflow.trigger_config || {}), sample_input: sample },
+        })
+        .then((r) => r.data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['workflows', wsId] })
+      toast.success('Sample saved', 'The current input is now the sample payload.')
+    },
+    onError: (err: unknown) => toast.error('Could not save sample', apiErrorMessage(err)),
+  })
+
+  const parseInput = (): Record<string, unknown> | null => {
+    if (triggerType === 'form') return { ...formValues }
     try {
-      parsed = JSON.parse(inputJson || '{}')
+      const parsed = JSON.parse(inputJson || '{}')
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('must be a JSON object')
       }
+      return parsed
     } catch (e) {
       setJsonError(e instanceof Error ? e.message : 'Invalid JSON')
-      return
+      return null
     }
-    setJsonError(null)
-    run.mutate(parsed)
   }
+
+  const startRun = () => {
+    const inputData = parseInput()
+    if (inputData === null) return
+    setJsonError(null)
+    run.mutate(inputData)
+  }
+
+  const useSample = () => {
+    if (!sampleInput) return
+    setInputJson(JSON.stringify(sampleInput, null, 2))
+    setJsonError(null)
+  }
+
+  const saveCurrentAsSample = () => {
+    const parsed = parseInput()
+    if (parsed === null) return
+    saveSample.mutate(parsed)
+  }
+
+  const missingRequired = triggerType === 'form' && formFields.some((f) => f.required && (formValues[f.name] === undefined || formValues[f.name] === '' || formValues[f.name] === null))
 
   return (
     <div
@@ -65,35 +194,218 @@ export default function TestDrawer({
           ✕
         </button>
       </div>
+
+      {debug && (
+        <div className="rounded-lg border border-violet-500/40 bg-violet-500/10 px-3 py-2 text-xs" data-testid="test-drawer-debug-banner">
+          <p className="text-violet-300">
+            Debugging failed run <span className="font-mono">{debug.executionId.slice(0, 8)}…</span> — the input below is
+            pinned from that run. Fix the node, then re-run against the original input.
+          </p>
+          <button type="button" onClick={onClearDebug} className="text-violet-300 underline mt-1">
+            Unpin input
+          </button>
+        </div>
+      )}
+
       <p className="text-xs text-surface-500">
-        This starts a real run with the input below. It spends real budget and writes a real run record.
+        This starts a real test run with the input below. It spends real budget and writes a real run record marked as a
+        test.
       </p>
-      <label className="block">
-        <span className="text-xs font-medium text-surface-300">Trigger input (JSON)</span>
-        <textarea
-          value={inputJson}
-          onChange={(e) => setInputJson(e.target.value)}
-          rows={8}
-          className="input-field w-full mt-1 py-1.5 text-sm font-mono"
-          data-testid="test-drawer-input"
-        />
-      </label>
+
+      {triggerType === 'form' ? (
+        <div className="space-y-3">
+          {formFields.length === 0 && (
+            <p className="text-xs text-surface-500">This form has no fields — run it with an empty input.</p>
+          )}
+          {formFields.map((field) => (
+            <label key={field.name} className="block">
+              <span className="text-xs font-medium text-surface-300">
+                {field.name}
+                {field.required && <span className="text-red-400"> *</span>}
+              </span>
+              {field.type === 'textarea' ? (
+                <textarea
+                  value={String(formValues[field.name] ?? '')}
+                  onChange={(e) => setFormValues((v) => ({ ...v, [field.name]: e.target.value }))}
+                  rows={3}
+                  className="input-field w-full mt-1 py-1.5 text-sm"
+                  data-testid={`test-drawer-field-${field.name}`}
+                />
+              ) : field.type === 'select' ? (
+                <select
+                  value={String(formValues[field.name] ?? '')}
+                  onChange={(e) => setFormValues((v) => ({ ...v, [field.name]: e.target.value }))}
+                  className="input-field w-full mt-1 py-1.5 text-sm"
+                  data-testid={`test-drawer-field-${field.name}`}
+                >
+                  <option value="">Select…</option>
+                  {(field.options || []).map((o) => (
+                    <option key={o} value={o}>
+                      {o}
+                    </option>
+                  ))}
+                </select>
+              ) : field.type === 'checkbox' ? (
+                <span className="flex items-center gap-2 mt-1">
+                  <input
+                    type="checkbox"
+                    checked={!!formValues[field.name]}
+                    onChange={(e) => setFormValues((v) => ({ ...v, [field.name]: e.target.checked }))}
+                    className="h-4 w-4"
+                    data-testid={`test-drawer-field-${field.name}`}
+                  />
+                </span>
+              ) : (
+                <input
+                  type={field.type === 'number' ? 'number' : field.type === 'email' ? 'email' : 'text'}
+                  value={String(formValues[field.name] ?? '')}
+                  onChange={(e) =>
+                    setFormValues((v) => ({
+                      ...v,
+                      [field.name]: field.type === 'number' ? (e.target.value === '' ? '' : Number(e.target.value)) : e.target.value,
+                    }))
+                  }
+                  className="input-field w-full mt-1 py-1.5 text-sm"
+                  data-testid={`test-drawer-field-${field.name}`}
+                />
+              )}
+            </label>
+          ))}
+        </div>
+      ) : (
+        <label className="block">
+          <span className="text-xs font-medium text-surface-300">
+            Trigger input (JSON){triggerType === 'webhook' ? ' — last received payload' : ''}
+          </span>
+          <textarea
+            value={inputJson}
+            onChange={(e) => setInputJson(e.target.value)}
+            rows={8}
+            className="input-field w-full mt-1 py-1.5 text-sm font-mono"
+            data-testid="test-drawer-input"
+          />
+        </label>
+      )}
       {jsonError && <p className="text-xs text-red-400">{jsonError}</p>}
+
+      <div className="flex gap-2">
+        {sampleInput && triggerType !== 'form' && (
+          <button type="button" onClick={useSample} className="btn-secondary text-xs py-1.5 px-3" data-testid="test-drawer-use-sample">
+            Use sample
+          </button>
+        )}
+        {triggerType !== 'form' && (
+          <button
+            type="button"
+            onClick={saveCurrentAsSample}
+            disabled={saveSample.isPending}
+            className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
+            data-testid="test-drawer-save-sample"
+          >
+            {saveSample.isPending ? 'Saving…' : 'Save as sample'}
+          </button>
+        )}
+      </div>
+
+      {preflightError && (
+        <p className="text-xs text-amber-400">
+          Could not load the pre-flight estimate; the server still enforces the budget.
+        </p>
+      )}
+      {preflight && (
+        <div className="rounded-lg border border-surface-700/50 bg-surface-800/50 px-3 py-2 text-xs space-y-1" data-testid="test-drawer-preflight">
+          <p className="text-surface-300">
+            Estimated cost: <span className="font-medium text-white">{fmtUsd(preflight.estimate_usd)}</span>
+          </p>
+          <p className="text-surface-500">
+            Daily remaining: {fmtUsd(preflight.budget.daily_remaining_usd)} · Monthly remaining:{' '}
+            {fmtUsd(preflight.budget.monthly_remaining_usd)}
+          </p>
+          {preflight.budget.hard_limit && <p className="text-surface-500">Hard limit is on for this workspace.</p>}
+          {blocked && (
+            <p className="text-red-400" role="alert">
+              {preflight.block_reason}
+            </p>
+          )}
+        </div>
+      )}
+
+      {writeNodes.length > 0 && (
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs space-y-2" data-testid="test-drawer-write-nodes">
+          <p className="text-amber-300 font-medium">This run will write outside AgentOS:</p>
+          <ul className="list-disc list-inside text-surface-300 space-y-0.5">
+            {writeNodes.map((n) => (
+              <li key={n.node_id}>
+                {n.name} <span className="text-surface-500">({n.node_type})</span>
+              </li>
+            ))}
+          </ul>
+          <label className="flex items-start gap-2 text-surface-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={confirmed}
+              onChange={(e) => setConfirmed(e.target.checked)}
+              className="h-4 w-4 mt-0.5"
+              data-testid="test-drawer-confirm-writes"
+            />
+            <span>I understand — this run will call {writeNodes.map((n) => n.name).join(', ')}.</span>
+          </label>
+          {deliverNodes.length > 0 && (
+            <label className="flex items-start gap-2 text-surface-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={deliverForReal}
+                onChange={(e) => setDeliverForReal(e.target.checked)}
+                className="h-4 w-4 mt-0.5"
+                data-testid="test-drawer-deliver-for-real"
+              />
+              <span>Send for real in this test run (otherwise deliveries go to the test target or are skipped).</span>
+            </label>
+          )}
+          {deliverForReal && emailDeliverNodes.length > 0 && (
+            <label className="block">
+              <span className="text-surface-300">Email address for this test run</span>
+              <input
+                type="email"
+                value={deliverEmailTo}
+                onChange={(e) => setDeliverEmailTo(e.target.value)}
+                placeholder="test inbox — email never goes to a real address without this"
+                className="input-field w-full mt-1 py-1.5 text-sm"
+                data-testid="test-drawer-deliver-email"
+              />
+            </label>
+          )}
+        </div>
+      )}
+
       <button
         type="button"
         onClick={startRun}
-        disabled={run.isPending}
-        className="btn-primary w-full"
+        disabled={run.isPending || blocked || needsConfirmation || !!needsEmail || missingRequired}
+        className="btn-primary w-full disabled:opacity-40"
         data-testid="test-drawer-run"
+        title={
+          blocked
+            ? preflight?.block_reason || 'Blocked by budget'
+            : needsConfirmation
+              ? 'Confirm the write nodes first'
+              : needsEmail
+                ? 'Type the email address for the test delivery'
+                : missingRequired
+                  ? 'Fill in the required fields'
+                  : 'Run this workflow with test input'
+        }
       >
         {run.isPending ? 'Starting…' : 'Run'}
       </button>
-      {lastRun && (
-        <div className="rounded-lg border border-surface-700/50 bg-surface-800/50 px-3 py-2 text-xs">
-          <p className="text-surface-300">
-            Run started: <span className="font-mono">{lastRun.id.slice(0, 12)}…</span>
+      {lastRunId && (
+        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs" data-testid="test-drawer-run-banner">
+          <p className="text-emerald-300">
+            Test run started: <span className="font-mono">{lastRunId.slice(0, 12)}…</span>
           </p>
-          <p className="text-surface-500 mt-1">Status: {lastRun.status} — see the Executions tab for the live graph.</p>
+          <p className="text-surface-500 mt-1">
+            Deliveries were stubbed unless you confirmed them for this run. Watch the nodes light up on the canvas.
+          </p>
         </div>
       )}
     </div>

@@ -465,6 +465,173 @@ class TestWorkflowExecution:
         assert nodes[0]["status"] == NodeStatus.FAILED.value
         assert "exploded" in (nodes[0].get("error_message") or "")
 
+    async def test_single_node_rerun_reuses_upstream_outputs(
+        self, db_session: FirestoreDB, ws: dict, agent: dict
+    ):
+        """C7 (plan 7.2): re-running from the middle node replays the
+        stored outputs of the upstream nodes and only runs that node
+        onward. The new execution records rerun_of, and the upstream
+        agent node gets no new graph row: it never re-ran."""
+        from app.services.execution_engine import run_workflow_execution
+
+        wf = await workflow_service.create_workflow(
+            db_session,
+            ws["id"],
+            WorkflowCreate(
+                name="Rerun Flow",
+                dag_definition={
+                    "nodes": [
+                        {"id": "a1", "type": "agent", "name": "Engine Agent"},
+                        {
+                            "id": "t1",
+                            "type": "transform",
+                            "name": "Shout",
+                            "config": {"fields": [{"key": "shout", "value": "loud"}]},
+                        },
+                        {"id": "a2", "type": "agent", "name": "Engine Agent"},
+                    ],
+                    "edges": [
+                        {"source": "a1", "target": "t1"},
+                        {"source": "t1", "target": "a2"},
+                    ],
+                },
+            ),
+        )
+        wf["status"] = WorkflowStatus.ACTIVE.value
+        db_session.set(workflow_service.WORKFLOWS, wf["id"], wf)
+
+        execution = await workflow_service.create_execution(
+            db_session, wf, input_data={"input": "go"}
+        )
+        execution = await workflow_service.start_execution(db_session, execution)
+        await run_workflow_execution(db_session, execution["id"])
+        original = await workflow_service.get_execution(db_session, execution["id"])
+        assert original["status"] == WorkflowExecutionStatus.COMPLETED.value
+
+        rerun = await workflow_service.rerun_execution_node(
+            db_session, wf, original, "t1"
+        )
+        assert rerun["is_test"] is True
+        assert rerun["rerun_of"] == str(original["id"])
+        assert rerun["from_node"] == "t1"
+        # The re-run is scheduled as a background task; poll until it
+        # reaches a terminal status.
+        done = rerun
+        for _ in range(100):
+            done = await workflow_service.get_execution(db_session, rerun["id"])
+            if done["status"] in (
+                WorkflowExecutionStatus.COMPLETED.value,
+                WorkflowExecutionStatus.FAILED.value,
+            ):
+                break
+            await asyncio.sleep(0.1)
+        assert done["status"] == WorkflowExecutionStatus.COMPLETED.value
+
+        results = done["output_data"]["results"]
+        assert results["a1"] == original["output_data"]["results"]["a1"]
+        assert "t1" in results and "a2" in results
+        nodes = await execution_graph_service.list_execution_nodes(
+            db_session, done["id"]
+        )
+        node_ids = {n["node_id"] for n in nodes}
+        assert "a1" not in node_ids
+        assert {"t1", "a2"} <= node_ids
+
+    async def test_test_run_with_pinned_output_reuses_it(
+        self, db_session: FirestoreDB, ws: dict, agent: dict
+    ):
+        """C7 (plan 7.5): a test run reuses a pinned node output instead
+        of running the node, and records which nodes were pinned."""
+        from app.services.execution_engine import run_workflow_execution
+
+        wf = await workflow_service.create_workflow(
+            db_session,
+            ws["id"],
+            WorkflowCreate(
+                name="Pinned Flow",
+                dag_definition={
+                    "pinData": {"a1": {"reply": "pinned hello"}},
+                    "nodes": [
+                        {"id": "a1", "type": "agent", "name": "Engine Agent"},
+                        {
+                            "id": "t1",
+                            "type": "transform",
+                            "name": "Shout",
+                            "config": {"fields": [{"key": "shout", "value": "loud"}]},
+                        },
+                    ],
+                    "edges": [{"source": "a1", "target": "t1"}],
+                },
+            ),
+        )
+        wf["status"] = WorkflowStatus.ACTIVE.value
+        db_session.set(workflow_service.WORKFLOWS, wf["id"], wf)
+
+        execution = await workflow_service.create_execution(
+            db_session, wf, input_data={"input": "go"}, is_test=True
+        )
+        execution = await workflow_service.start_execution(db_session, execution)
+        await run_workflow_execution(db_session, execution["id"])
+        done = await workflow_service.get_execution(db_session, execution["id"])
+        assert done["status"] == WorkflowExecutionStatus.COMPLETED.value
+        assert done.get("used_pinned_nodes") == ["a1"]
+        assert done["output_data"]["results"]["a1"] == {"reply": "pinned hello"}
+        nodes = await execution_graph_service.list_execution_nodes(
+            db_session, done["id"]
+        )
+        pinned = [n for n in nodes if n["node_id"] == "a1"]
+        assert len(pinned) == 1
+        assert pinned[0]["status"] == NodeStatus.COMPLETED.value
+        assert pinned[0]["output_data"] == {"reply": "pinned hello"}
+
+    async def test_failed_node_gets_a_graph_row(
+        self, db_session: FirestoreDB, ws: dict
+    ):
+        """C7 debug flow: a node whose agent cannot be resolved still
+        gets a failed graph row with the reason, so the canvas can show
+        WHICH node failed instead of a run with an empty graph."""
+        from app.services.execution_engine import run_workflow_execution
+
+        wf = await workflow_service.create_workflow(
+            db_session,
+            ws["id"],
+            WorkflowCreate(
+                name="Broken Flow",
+                dag_definition={
+                    "nodes": [
+                        {
+                            "id": "a1",
+                            "type": "agent",
+                            "name": "Ghost Agent",
+                            "config": {
+                                "agent_id": "00000000-0000-0000-0000-000000000000",
+                                "prompt": "Research: {{input}}",
+                            },
+                        },
+                    ],
+                },
+            ),
+        )
+        wf["status"] = WorkflowStatus.ACTIVE.value
+        db_session.set(workflow_service.WORKFLOWS, wf["id"], wf)
+
+        execution = await workflow_service.create_execution(
+            db_session, wf, input_data={"input": "go"}, is_test=True
+        )
+        execution = await workflow_service.start_execution(db_session, execution)
+        await run_workflow_execution(db_session, execution["id"])
+
+        done = await workflow_service.get_execution(db_session, execution["id"])
+        assert done["status"] == WorkflowExecutionStatus.FAILED.value
+        assert "not found in workspace" in (done.get("error_message") or "")
+        nodes = await execution_graph_service.list_execution_nodes(
+            db_session, done["id"]
+        )
+        failed = [n for n in nodes if n["node_id"] == "a1"]
+        assert len(failed) == 1
+        assert failed[0]["status"] == NodeStatus.FAILED.value
+        assert "not found in workspace" in (failed[0].get("error_message") or "")
+
 
 # ─── Provider encryption + test connection ────────────
 

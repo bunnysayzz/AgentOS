@@ -151,6 +151,110 @@ class TestHardLimitEnforcement:
         )
         assert chat.status_code == 403
 
+    async def test_test_run_refused_when_it_would_exceed_hard_limit(
+        self, client, auth_headers, test_workspace, db_session
+    ):
+        """C7 (plan 7.4): a test run whose pre-flight estimate exceeds
+        the remaining hard-limited budget is refused before it starts,
+        and no execution row is created."""
+        from app.models.agent import AgentStatus
+        from app.models.workflow import WorkflowStatus
+        from app.schemas.agent import AgentCreate
+        from app.schemas.workflow import WorkflowCreate
+        from app.services import agent_service, workflow_service
+
+        ws_id = test_workspace["id"]
+        await _set_budget(
+            client, ws_id, auth_headers,
+            monthly_limit_usd=0.0, daily_limit_usd=0.0, hard_limit=True,
+        )
+        agent = await agent_service.create_agent(
+            db_session,
+            ws_id,
+            AgentCreate(
+                name="Budget Agent",
+                system_prompt="You are a test agent.",
+                model_provider="groq",
+                model_name="llama-3.3-70b-versatile",
+            ),
+        )
+        agent["status"] = AgentStatus.ACTIVE.value
+        db_session.set(agent_service.AGENTS, agent["id"], agent)
+        wf = await workflow_service.create_workflow(
+            db_session,
+            ws_id,
+            WorkflowCreate(
+                name="Budget Flow",
+                dag_definition={
+                    "nodes": [{"id": "a1", "type": "agent", "name": "Budget Agent"}],
+                    "edges": [],
+                },
+            ),
+        )
+        wf["status"] = WorkflowStatus.ACTIVE.value
+        db_session.set(workflow_service.WORKFLOWS, wf["id"], wf)
+
+        resp = await client.post(
+            f"/api/v1/workspaces/{ws_id}/workflows/{wf['id']}/execute",
+            json={"is_test": True},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 400, resp.text
+        assert "budget" in resp.json()["detail"].lower()
+        rows = db_session.query(
+            workflow_service.WORKFLOW_EXECUTIONS, "workflow_id", str(wf["id"])
+        )
+        assert rows == []
+
+    async def test_test_run_allowed_when_estimate_fits_budget(
+        self, client, auth_headers, test_workspace, db_session
+    ):
+        """Same setup with room in the budget: the test run starts."""
+        from app.models.agent import AgentStatus
+        from app.models.workflow import WorkflowStatus
+        from app.schemas.agent import AgentCreate
+        from app.schemas.workflow import WorkflowCreate
+        from app.services import agent_service, workflow_service
+
+        ws_id = test_workspace["id"]
+        await _set_budget(
+            client, ws_id, auth_headers,
+            monthly_limit_usd=25.0, daily_limit_usd=5.0, hard_limit=True,
+        )
+        agent = await agent_service.create_agent(
+            db_session,
+            ws_id,
+            AgentCreate(
+                name="Budget Agent",
+                system_prompt="You are a test agent.",
+                model_provider="groq",
+                model_name="llama-3.3-70b-versatile",
+            ),
+        )
+        agent["status"] = AgentStatus.ACTIVE.value
+        db_session.set(agent_service.AGENTS, agent["id"], agent)
+        wf = await workflow_service.create_workflow(
+            db_session,
+            ws_id,
+            WorkflowCreate(
+                name="Budget Flow",
+                dag_definition={
+                    "nodes": [{"id": "a1", "type": "agent", "name": "Budget Agent"}],
+                    "edges": [],
+                },
+            ),
+        )
+        wf["status"] = WorkflowStatus.ACTIVE.value
+        db_session.set(workflow_service.WORKFLOWS, wf["id"], wf)
+
+        resp = await client.post(
+            f"/api/v1/workspaces/{ws_id}/workflows/{wf['id']}/execute",
+            json={"is_test": True},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["is_test"] is True
+
 
 class TestWebhookAlerts:
     async def test_webhook_fires_once_per_threshold(
