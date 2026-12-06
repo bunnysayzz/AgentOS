@@ -23,6 +23,7 @@ def log_webhook(
     response_body: str | None = None,
     duration_ms: int | None = None,
     error: str | None = None,
+    dedupe_key: str | None = None,
 ) -> dict:
     """Log a webhook request/response for debugging."""
     entry = {
@@ -38,6 +39,10 @@ def log_webhook(
         "response_body": response_body[:4000] if response_body else None,
         "duration_ms": duration_ms,
         "error": error,
+        # Inbound deliveries carry this so a replayed delivery (same
+        # token plus payload hash) can be answered from the first
+        # record instead of running the target again.
+        "dedupe_key": dedupe_key,
         "created_at": now_iso(),
     }
     db.add(WEBHOOK_LOGS, entry)
