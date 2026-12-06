@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import { toast } from '@/components/Toast'
-import { changeFirebasePassword } from '@/services/firebase'
+import { changeFirebasePassword, firebaseHasPasswordProvider } from '@/services/firebase'
 import { fetchSetupStatus } from '@/services/demo'
 import { passwordMinLength } from '@/utils/setupFlags'
 import { apiErrorMessage, errorCode } from '@/types/api'
+import { KeyIcon } from '@/components/Icons'
 import PasswordForm from '@/components/profile/PasswordForm'
 import TwoFactorSection from '@/components/TwoFactorSection'
 
@@ -16,6 +17,11 @@ export default function SecurityTab() {
   const [confirmPassword, setConfirmPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [showNewPassword, setShowNewPassword] = useState(false)
+
+  // A Google-only (or SSO-only) account has no password credential, so
+  // the change form could never work for it. Read once on mount; null
+  // means unknown (no Firebase user yet), which fails open to the form.
+  const [hasPasswordProvider] = useState<boolean | null>(() => firebaseHasPasswordProvider())
 
   // Minimum password length from Admin Settings (default 8, Firebase floor 6).
   const { data: setupStatus } = useQuery({
@@ -63,21 +69,40 @@ export default function SecurityTab() {
 
   return (
     <div className="space-y-8">
-      <PasswordForm
-        currentPassword={currentPassword}
-        newPassword={newPassword}
-        confirmPassword={confirmPassword}
-        onCurrentPasswordChange={setCurrentPassword}
-        onNewPasswordChange={setNewPassword}
-        onConfirmPasswordChange={setConfirmPassword}
-        showPassword={showPassword}
-        showNewPassword={showNewPassword}
-        onToggleShowPassword={() => setShowPassword(!showPassword)}
-        onToggleShowNewPassword={() => setShowNewPassword(!showNewPassword)}
-        pending={passwordMutation.isPending}
-        onSubmit={handlePasswordSubmit}
-        minPasswordLength={minPasswordLength}
-      />
+      {hasPasswordProvider === false ? (
+        <div className="glass-panel p-6 space-y-5">
+          <div className="flex items-center gap-3 pb-4 border-b border-surface-700/30">
+            <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center">
+              <KeyIcon size={20} className="text-amber-400" />
+            </div>
+            <div>
+              <h2 className="text-lg font-semibold text-surface-100">Password</h2>
+              <p className="text-xs text-surface-500">Update your account password (managed by Firebase)</p>
+            </div>
+          </div>
+          <p className="text-sm text-surface-300">
+            You signed in with Google or another external provider, so this account
+            has no password stored here to change. To change how you sign in,
+            update your password with that provider instead.
+          </p>
+        </div>
+      ) : (
+        <PasswordForm
+          currentPassword={currentPassword}
+          newPassword={newPassword}
+          confirmPassword={confirmPassword}
+          onCurrentPasswordChange={setCurrentPassword}
+          onNewPasswordChange={setNewPassword}
+          onConfirmPasswordChange={setConfirmPassword}
+          showPassword={showPassword}
+          showNewPassword={showNewPassword}
+          onToggleShowPassword={() => setShowPassword(!showPassword)}
+          onToggleShowNewPassword={() => setShowNewPassword(!showNewPassword)}
+          pending={passwordMutation.isPending}
+          onSubmit={handlePasswordSubmit}
+          minPasswordLength={minPasswordLength}
+        />
+      )}
 
       <TwoFactorSection />
     </div>
