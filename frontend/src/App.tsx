@@ -215,6 +215,9 @@ function App() {
         <Route path="/terms" element={<Terms />} />
         <Route path="/privacy" element={<Privacy />} />
         <Route path="/workflows/:id/form" element={<WorkflowForm />} />
+        {/* The demo is the guest dashboard at /; bare /demo used to hit the
+            React 404 page because no such route existed. */}
+        <Route path="/demo" element={<Navigate to="/" replace />} />
 
         {/* Protected routes */}
         <Route element={<ProtectedRoute />}>
