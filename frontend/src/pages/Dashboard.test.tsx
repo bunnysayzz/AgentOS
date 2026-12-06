@@ -108,6 +108,16 @@ describe('Dashboard - guest mode', () => {
     expect(screen.getByText('MCP', { exact: true })).toBeInTheDocument()
   }, 15_000)
 
+  it('hides the New Workspace quick action for guests', async () => {
+    // Guests see demo only: no workspace creation anywhere.
+    renderDashboard()
+    const heading = await screen.findByRole('heading', { level: 1 }, { timeout: 10_000 })
+    expect(heading.textContent).toMatch(/Try the demo workspace/i)
+
+    expect(screen.queryByText('New Workspace')).not.toBeInTheDocument()
+    expect(screen.getByText('New Agent')).toBeInTheDocument()
+  }, 15_000)
+
   it('links the domain cards to the right pages', async () => {
     renderDashboard()
     const heading = await screen.findByRole('heading', { level: 1 }, { timeout: 10_000 })
