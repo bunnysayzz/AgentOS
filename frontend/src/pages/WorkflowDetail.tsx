@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   ActivityIcon, AlertTriangleIcon, ArrowLeftIcon, CheckIcon, ChevronRightIcon,
-  EyeIcon, PauseIcon, PlayIcon, RefreshCwIcon, StopIcon, WorkflowIcon,
+  EyeIcon, LayersIcon, PauseIcon, PlayIcon, RefreshCwIcon, StopIcon, WorkflowIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
@@ -13,8 +13,8 @@ import EmptyState from '@/components/EmptyState'
 import TabBar, { type TabItem } from '@/components/TabBar'
 import { SkeletonCard } from '@/components/Skeleton'
 import ExecutionGraphView from '@/components/ExecutionGraphView'
-import WorkflowStepsEditor, { dagToSteps, stepsToDag, type WorkflowStep } from '@/components/WorkflowStepsEditor'
-import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
+import WorkflowCanvas from '@/pages/WorkflowCanvas'
+import WorkflowStepsEditor, { dagToSteps } from '@/components/WorkflowStepsEditor'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
 import { apiErrorMessage, type ExecutionGraph, type WorkflowExecution } from '@/types/api'
@@ -88,12 +88,13 @@ function WebhookPanel({ wsId, workflowId }: { wsId: string; workflowId: string }
   )
 }
 
-type WorkflowTab = 'overview' | 'executions'
+type WorkflowTab = 'overview' | 'canvas' | 'executions'
 const WORKFLOW_TABS: TabItem<WorkflowTab>[] = [
   { id: 'overview', label: 'Overview', icon: WorkflowIcon },
+  { id: 'canvas', label: 'Canvas', icon: LayersIcon },
   { id: 'executions', label: 'Executions', icon: ActivityIcon },
 ]
-const VALID_TABS: WorkflowTab[] = ['overview', 'executions']
+const VALID_TABS: WorkflowTab[] = ['overview', 'canvas', 'executions']
 
 export default function WorkflowDetail() {
   const wsId = useWorkspaceId()
@@ -109,14 +110,23 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
   const navigate = useNavigate()
   const { id: workflowId, workspaceId: paramWsId } = useParams<{ id?: string; workspaceId?: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
-  const { canWrite } = useWorkspaceRole(wsId)
-  const [editingSteps, setEditingSteps] = useState(false)
-  const [steps, setSteps] = useState<WorkflowStep[]>([])
+  const { data: workflows, isLoading } = useQuery({
+    queryKey: ['workflows', wsId],
+    queryFn: () => api.get<WF[]>(`/workspaces/${wsId}/workflows/`).then((r) => r.data),
+    enabled: !!wsId,
+  })
+
+  const list: WF[] = Array.isArray(workflows) ? workflows : []
+  const wf = list.find((w) => w.id === workflowId)
+  // A workflow with no nodes yet opens on the canvas, so the first thing
+  // the user sees is the editor. Anything with steps keeps Overview.
+  const isNewWorkflow = !!wf && (wf.dag_definition?.nodes?.length || 0) === 0
+  const defaultTab: WorkflowTab = isNewWorkflow ? 'canvas' : 'overview'
   const tabParam = searchParams.get('tab')
-  const tab: WorkflowTab = VALID_TABS.includes(tabParam as WorkflowTab) ? (tabParam as WorkflowTab) : 'overview'
+  const tab: WorkflowTab = VALID_TABS.includes(tabParam as WorkflowTab) ? (tabParam as WorkflowTab) : defaultTab
   const setTab = (t: WorkflowTab) => {
     const next = new URLSearchParams(searchParams)
-    if (t === 'overview') next.delete('tab')
+    if (t === defaultTab) next.delete('tab')
     else next.set('tab', t)
     setSearchParams(next, { replace: true })
   }
@@ -128,12 +138,6 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
     setSearchParams(next, { replace: true })
   }
   const backPath = paramWsId ? `/workspaces/${paramWsId}/workflows` : '/workflows'
-
-  const { data: workflows, isLoading } = useQuery({
-    queryKey: ['workflows', wsId],
-    queryFn: () => api.get<WF[]>(`/workspaces/${wsId}/workflows/`).then((r) => r.data),
-    enabled: !!wsId,
-  })
 
   const { data: execs } = useQuery({
     queryKey: ['wf-executions', workflowId],
@@ -179,16 +183,6 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
     onError: (err: unknown) => toast.error('Execute failed', apiErrorMessage(err)),
   })
 
-  const { mutate: saveSteps, isPending: savingSteps } = useMutation({
-    mutationFn: (dag: ReturnType<typeof stepsToDag>) => api.patch<WF>(`/workspaces/${wsId}/workflows/${workflowId}`, { dag_definition: dag }).then((r) => r.data),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['workflows', wsId] })
-      setEditingSteps(false)
-      toast.success('Steps saved', 'The workflow DAG is updated.')
-    },
-    onError: (err: unknown) => toast.error('Could not save steps', apiErrorMessage(err)),
-  })
-
   const execMutations = {
     start: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/workflows/${workflowId}/executions/${id}/start`).then((r) => r.data), onSuccess: invalidateExecs }),
     pause: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/workflows/${workflowId}/executions/${id}/pause`).then((r) => r.data), onSuccess: invalidateExecs }),
@@ -197,7 +191,6 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
     approve: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/workflows/${workflowId}/executions/${id}/approve`).then((r) => r.data), onSuccess: invalidateExecs }),
   }
 
-  const list: WF[] = Array.isArray(workflows) ? workflows : []
   const execList: WorkflowExecution[] = Array.isArray(execs) ? execs : []
 
   if (isLoading) {
@@ -210,7 +203,6 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
     )
   }
 
-  const wf = list.find((w) => w.id === workflowId)
   if (!wf) {
     return (
       <div className="space-y-4">
@@ -308,44 +300,14 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
           <div className="glass-panel p-5">
             <div className="flex items-center justify-between mb-3">
               <h3 className="font-medium">Steps</h3>
-              {canWrite && !editingSteps && (
-                <button
-                  onClick={() => { setSteps(dagToSteps(wf.dag_definition)); setEditingSteps(true) }}
-                  className="btn-secondary text-xs py-1.5 px-3"
-                >
-                  Edit steps
-                </button>
-              )}
+              <span className="text-xs text-surface-500">Read-only — edit on the Canvas tab</span>
             </div>
-            {editingSteps ? (
-              <div className="space-y-4">
-                <WorkflowStepsEditor steps={steps} onChange={setSteps} wsId={wsId || undefined} />
-                <div className="flex gap-2">
-                  <button onClick={() => setEditingSteps(false)} className="btn-secondary flex-1">Cancel</button>
-                  <button onClick={() => saveSteps(stepsToDag(steps))} disabled={savingSteps} className="btn-primary flex-1">
-                    {savingSteps ? 'Saving…' : 'Save steps'}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              (() => {
-                const shown = dagToSteps(wf.dag_definition)
-                if (shown.length === 0) {
-                  return <p className="text-sm text-surface-500">No steps yet. {canWrite ? 'Use Edit steps to add the first one.' : ''}</p>
-                }
-                return (
-                  <ol className="space-y-2">
-                    {shown.map((s, i) => (
-                      <li key={s.id} className="flex items-center gap-3 py-2 px-3 rounded-xl bg-surface-800/50">
-                        <span className="text-xs font-semibold text-surface-500 w-5 flex-shrink-0">{i + 1}.</span>
-                        <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full border border-surface-600/50 text-surface-400 flex-shrink-0">{s.type}</span>
-                        <span className="text-sm font-medium truncate">{s.name}</span>
-                      </li>
-                    ))}
-                  </ol>
-                )
-              })()
-            )}
+            <WorkflowStepsEditor
+              steps={dagToSteps(wf.dag_definition)}
+              onChange={() => undefined}
+              wsId={wsId || undefined}
+              readOnly
+            />
           </div>
           {execList.length > 0 && (
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -357,6 +319,8 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
           )}
         </div>
       )}
+
+      {tab === 'canvas' && <WorkflowCanvas wsId={wsId} workflow={wf} />}
 
       {tab === 'executions' && (
         <div className="glass-panel p-5">
