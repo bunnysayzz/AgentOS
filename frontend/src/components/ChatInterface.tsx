@@ -376,12 +376,15 @@ export default function ChatInterface({
       // Agent, team, and orchestrator chat stream from the runs APIs; the
       // plain chat keeps the MCP gateway stream. Same URL/body shape on
       // all of them, so the read loop below only branches on the event names.
+      // API_BASE already ends in /api/v1 (getApiBaseUrl), so the run paths
+      // are relative to it: adding /api/v1 here again doubled the prefix
+      // and every run chat 404d, silently falling back to sync (T2).
       const streamUrl = isAgentChat
-        ? `${API_BASE}/api/v1/workspaces/${workspaceId}/agents/${agentId}/runs`
+        ? `${API_BASE}/workspaces/${workspaceId}/agents/${agentId}/runs`
         : isTeamChat
-        ? `${API_BASE}/api/v1/workspaces/${workspaceId}/teams/${teamId}/runs`
+        ? `${API_BASE}/workspaces/${workspaceId}/teams/${teamId}/runs`
         : isOrchestratorChat
-        ? `${API_BASE}/api/v1/workspaces/${workspaceId}/orchestrators/${orchestratorId}/runs`
+        ? `${API_BASE}/workspaces/${workspaceId}/orchestrators/${orchestratorId}/runs`
         : `${API_BASE}/mcp/chat/stream`
       const streamBody = isRunChat
         ? { input: content, mode: 'stream', ...(sessionIdRef.current ? { session_id: sessionIdRef.current } : {}) }
