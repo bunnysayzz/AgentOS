@@ -258,10 +258,16 @@ describe('ChatInterface', () => {
     await user.type(input, 'hi{enter}')
 
     expect(await screen.findByText('Hello back!')).toBeInTheDocument()
+    // Regression test for T2: the stream URL must contain /api/v1 exactly
+    // once. The old code built ${API_BASE}/api/v1/... while API_BASE
+    // already ends in /api/v1, so the URL doubled the prefix, 404d, and
+    // every run chat silently fell back to sync. The old assertion only
+    // checked stringContaining, which the doubled URL also satisfied.
     expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining('/workspaces/ws-1/agents/agent-1/runs'),
+      'http://localhost:8000/api/v1/workspaces/ws-1/agents/agent-1/runs',
       expect.objectContaining({ method: 'POST' }),
     )
+    expect(fetchMock.mock.calls[0][0]).not.toContain('/api/v1/api/v1')
     vi.unstubAllGlobals()
   })
 })
