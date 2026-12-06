@@ -127,6 +127,7 @@ import {
   sendPasswordResetEmailWrapper,
   resendVerificationEmail,
   reloadFirebaseUser,
+  firebaseHasPasswordProvider,
   firebaseAuth,
 } from '@/services/firebase'
 import { useAuthStore } from '@/stores/authStore'
@@ -607,5 +608,43 @@ describe('verification & password-reset wrappers', () => {
     ;(firebaseAuth as { currentUser: unknown }).currentUser = null
 
     expect(await reloadFirebaseUser()).toBeNull()
+  })
+})
+
+describe('firebaseHasPasswordProvider', () => {
+  // The reloadFirebaseUser test above leaves currentUser null without
+  // restoring it; put the shared mock user back before each test here.
+  beforeEach(() => {
+    ;(firebaseAuth as { currentUser: unknown }).currentUser = mocks.currentUser
+  })
+
+  const setProviders = (ids: string[] | null) => {
+    // The module reads auth.currentUser.providerData live, and the mock's
+    // currentUser object is shared, so flip it per test.
+    ;(mocks.currentUser as Record<string, unknown>).providerData = ids?.map((id) => ({
+      providerId: id,
+    }))
+  }
+
+  it('is false for a Google-only account', () => {
+    setProviders(['google.com'])
+    expect(firebaseHasPasswordProvider()).toBe(false)
+  })
+
+  it('is true when the password provider is linked', () => {
+    setProviders(['google.com', 'password'])
+    expect(firebaseHasPasswordProvider()).toBe(true)
+  })
+
+  it('is false when no providers are linked', () => {
+    setProviders([])
+    expect(firebaseHasPasswordProvider()).toBe(false)
+  })
+
+  it('is null when no user is signed in', () => {
+    ;(firebaseAuth as { currentUser: unknown }).currentUser = null
+    expect(firebaseHasPasswordProvider()).toBeNull()
+    // Restore the shared mock user for the tests after this one.
+    ;(firebaseAuth as { currentUser: unknown }).currentUser = mocks.currentUser
   })
 })
