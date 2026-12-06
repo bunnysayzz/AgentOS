@@ -100,6 +100,42 @@ def validate_dag(dag: dict | None) -> list[str]:
                         f"Edge {i}: condition label only makes sense from a "
                         f"condition node, but '{source}' is a '{source_node.get('type')}' node"
                     )
+        # Switch and router-agent edges carry `label` (the case label or
+        # the scenario label). Every other edge has no label.
+        edge_label = edge.get("label")
+        if edge_label is not None:
+            source_node = next((n for n in nodes if n.get("id") == source), None)
+            if source_node is None:
+                pass  # missing source is reported above
+            else:
+                stype = (source_node.get("type") or "").lower()
+                sconfig = source_node.get("config") or {}
+                if stype == "switch":
+                    case_labels = {
+                        str(c.get("label"))
+                        for c in (sconfig.get("cases") or [])
+                        if isinstance(c, dict) and c.get("label") is not None
+                    }
+                    allowed = case_labels | {"default"}
+                    if str(edge_label) not in allowed:
+                        errors.append(
+                            f"Edge {i}: label '{edge_label}' is not a case of "
+                            f"switch node '{source}'"
+                        )
+                elif stype in ("agent", "agent_call") and sconfig.get("router"):
+                    scenarios = {
+                        str(s) for s in (sconfig.get("scenarios") or []) if s
+                    }
+                    if str(edge_label) not in scenarios:
+                        errors.append(
+                            f"Edge {i}: label '{edge_label}' is not a scenario of "
+                            f"router agent node '{source}'"
+                        )
+                else:
+                    errors.append(
+                        f"Edge {i}: label only makes sense from a switch node or "
+                        f"a router agent node, but '{source}' is a '{stype}' node"
+                    )
 
     _validate_workflow_node_configs(nodes, errors)
 
@@ -161,6 +197,38 @@ async def _validate_agent_subslots(
     await check(nodes)
 
 
+async def _validate_orchestrator_nodes(
+    db: FirestoreDB, workspace_id: str, nodes: list[dict], errors: list[str]
+) -> None:
+    """Resolve orchestrator-node bindings (plan rule 5).
+
+    An orchestrator id that resolves nowhere (deleted, or from another
+    workspace) is a save-time error naming the id, not a mid-run
+    surprise. Loop bodies are checked too, same as the sync validator.
+    """
+    from app.services import orchestrator_service
+
+    async def check(nodes_to_check: list[dict]) -> None:
+        for node in nodes_to_check:
+            nid = node.get("id") or "?"
+            ntype = (node.get("type") or "").lower()
+            config = node.get("config") or {}
+            if ntype == "orchestrator" and config.get("orchestrator_id"):
+                orch = await orchestrator_service.get_orchestrator_by_id(
+                    db, str(config["orchestrator_id"])
+                )
+                if orch is None or str(orch.get("workspace_id") or "") != str(workspace_id):
+                    errors.append(
+                        f"Node '{nid}' ({node.get('name') or nid}): orchestrator "
+                        f"'{config['orchestrator_id']}' does not exist in this "
+                        "workspace (deleted or from another workspace)"
+                    )
+            elif ntype in ("loop", "iteration"):
+                await check(config.get("nodes") or [])
+
+    await check(nodes)
+
+
 async def validate_dag_with_workspace(
     db: FirestoreDB, workspace_id: str, dag: dict | None
 ) -> list[str]:
@@ -173,6 +241,7 @@ async def validate_dag_with_workspace(
     if errors:
         return errors
     await _validate_agent_subslots(db, workspace_id, (dag or {}).get("nodes") or [], errors)
+    await _validate_orchestrator_nodes(db, workspace_id, (dag or {}).get("nodes") or [], errors)
     return errors
 
 
@@ -272,6 +341,144 @@ def _validate_workflow_node_configs(nodes: list[dict], errors: list[str]) -> Non
                     not isinstance(t, str) for t in tool_ids
                 ):
                     errors.append(f"Node '{nid}': tool_ids must be a list of tool ids")
+            # C4 router mode: the agent returns one scenario label.
+            if config.get("router"):
+                scenarios = config.get("scenarios")
+                if not isinstance(scenarios, list) or not scenarios:
+                    errors.append(
+                        f"Node '{nid}': router mode needs config.scenarios with at "
+                        "least one scenario label"
+                    )
+                elif any(not isinstance(s, str) or not s.strip() for s in scenarios):
+                    errors.append(f"Node '{nid}': scenarios must be non-empty labels")
+                elif len(set(scenarios)) != len(scenarios):
+                    errors.append(f"Node '{nid}': scenario labels must be unique")
+            gated = config.get("tools_requiring_approval")
+            if gated is not None and (
+                not isinstance(gated, list)
+                or any(not isinstance(t, str) for t in gated)
+            ):
+                errors.append(
+                    f"Node '{nid}': tools_requiring_approval must be a list of tool ids"
+                )
+        if ntype == "orchestrator":
+            if not config.get("orchestrator_id"):
+                errors.append(f"Node '{nid}': orchestrator node needs config.orchestrator_id")
+            max_handoffs = config.get("max_handoffs")
+            if max_handoffs is not None and (
+                not isinstance(max_handoffs, int)
+                or isinstance(max_handoffs, bool)
+                or not 1 <= max_handoffs <= 25
+            ):
+                errors.append(f"Node '{nid}': max_handoffs must be between 1 and 25")
+        if ntype == "switch":
+            cases = config.get("cases")
+            if not isinstance(cases, list) or not cases:
+                errors.append(f"Node '{nid}': switch node needs at least one case")
+            else:
+                labels = []
+                for case in cases:
+                    if not isinstance(case, dict) or not str(case.get("label") or "").strip():
+                        errors.append(f"Node '{nid}': every switch case needs a label")
+                    else:
+                        labels.append(str(case["label"]))
+                    if "expression" not in case:
+                        errors.append(
+                            f"Node '{nid}': switch case '{case.get('label')}' needs an expression"
+                        )
+                if len(set(labels)) != len(labels):
+                    errors.append(f"Node '{nid}': switch case labels must be unique")
+        elif ntype == "merge":
+            mode = str(config.get("mode") or "append").lower()
+            if mode not in ("append", "zip", "join"):
+                errors.append(
+                    f"Node '{nid}': merge mode must be append, zip or join, got '{mode}'"
+                )
+            elif mode == "join" and not str(config.get("join_key") or "").strip():
+                errors.append(f"Node '{nid}': merge mode join needs config.join_key")
+            wait_for_all = config.get("wait_for_all")
+            if wait_for_all is not None and not isinstance(wait_for_all, bool):
+                errors.append(f"Node '{nid}': wait_for_all must be true or false")
+        elif ntype == "guardrail":
+            max_cost = config.get("max_cost_usd")
+            if max_cost is not None and (
+                not _is_number(max_cost) or max_cost <= 0
+            ):
+                errors.append(f"Node '{nid}': max_cost_usd must be greater than 0")
+            max_tokens = config.get("max_tokens")
+            if max_tokens is not None and (
+                not isinstance(max_tokens, int)
+                or isinstance(max_tokens, bool)
+                or max_tokens <= 0
+            ):
+                errors.append(f"Node '{nid}': max_tokens must be greater than 0")
+            block_on_pii = config.get("block_on_pii")
+            if block_on_pii is not None and not isinstance(block_on_pii, bool):
+                errors.append(f"Node '{nid}': block_on_pii must be true or false")
+        elif ntype == "transform":
+            fields = config.get("fields")
+            if not isinstance(fields, list) or not fields:
+                errors.append(f"Node '{nid}': transform node needs at least one field")
+            else:
+                for field in fields:
+                    if not isinstance(field, dict) or not str(field.get("key") or "").strip():
+                        errors.append(f"Node '{nid}': every transform field needs a key")
+                    elif "value" not in field:
+                        errors.append(
+                            f"Node '{nid}': transform field '{field.get('key')}' needs a value"
+                        )
+            drop_others = config.get("drop_others")
+            if drop_others is not None and not isinstance(drop_others, bool):
+                errors.append(f"Node '{nid}': drop_others must be true or false")
+        elif ntype == "wait":
+            seconds = config.get("seconds")
+            until = config.get("until")
+            if seconds is None and until is None:
+                errors.append(f"Node '{nid}': wait node needs config.seconds or config.until")
+            if seconds is not None and (
+                not isinstance(seconds, int)
+                or isinstance(seconds, bool)
+                or not 1 <= seconds <= 3600
+            ):
+                errors.append(f"Node '{nid}': wait seconds must be between 1 and 3600")
+            if until is not None:
+                from datetime import datetime
+
+                try:
+                    datetime.fromisoformat(str(until).replace("Z", "+00:00"))
+                except ValueError:
+                    errors.append(f"Node '{nid}': wait until must be an ISO time")
+        elif ntype == "deliver":
+            channel = str(config.get("channel") or "").lower()
+            if channel not in ("slack", "email", "webhook", "artifact", "reply"):
+                errors.append(
+                    f"Node '{nid}': deliver channel must be slack, email, webhook, "
+                    f"artifact or reply, got '{config.get('channel')}'"
+                )
+            else:
+                target = str(config.get("target") or "").strip()
+                if channel in ("slack", "webhook"):
+                    if not target:
+                        errors.append(f"Node '{nid}': deliver channel {channel} needs a target URL")
+                    elif not target.startswith(("http://", "https://")):
+                        errors.append(
+                            f"Node '{nid}': deliver target for {channel} must be an http(s) URL"
+                        )
+                elif channel == "email":
+                    if not target:
+                        errors.append(f"Node '{nid}': deliver channel email needs a target address")
+                    elif "@" not in target:
+                        errors.append(f"Node '{nid}': deliver target for email must be an address")
+                    else:
+                        from app.core.config import settings
+
+                        if not settings.smtp_configured:
+                            errors.append(
+                                f"Node '{nid}': deliver channel email needs SMTP "
+                                "configured in Settings (SMTP_HOST) before it can send"
+                            )
+                elif channel == "artifact" and not target:
+                    errors.append(f"Node '{nid}': deliver channel artifact needs a target name")
         if ntype == "condition":
             expr = config.get("expression", config.get("condition"))
             if expr is None or expr == "":
@@ -754,12 +961,33 @@ async def request_approval(db: FirestoreDB, execution: dict) -> dict:
     return execution
 
 
-async def approve_execution(db: FirestoreDB, execution: dict) -> dict:
+async def approve_execution(
+    db: FirestoreDB, execution: dict, decision: dict | None = None
+) -> dict:
     if execution.get("status") != WorkflowExecutionStatus.AWAITING_APPROVAL.value:
         raise WorkflowError(f"Cannot approve execution in '{execution.get('status')}' status")
     wf = await get_workflow_by_id(db, execution["workflow_id"])
     if wf and wf.get("status") != WorkflowStatus.ACTIVE.value:
         raise WorkflowError(f"Cannot approve - workflow is '{wf.get('status')}', must be 'active'")
+    # Tool-level approval: the parked agent run carries the decision,
+    # so the resumed node continues it instead of starting over.
+    # Approve is the default (plain approval gates pass no decision).
+    pending_run_id = (execution.get("snapshot") or {}).get("pending_agent_run_id")
+    if pending_run_id:
+        from app.services import run_store
+
+        parked_run = await run_store.get_run(db, str(pending_run_id))
+        if parked_run is not None and parked_run.get("status") in (
+            "paused", "awaiting_approval",
+        ):
+            choice = (decision or {}).get("decision") or "approve"
+            if choice not in ("approve", "reject"):
+                raise WorkflowError(f"Unknown approval decision '{choice}'")
+            parked_run["approval_decision"] = {
+                "decision": choice,
+                "note": (decision or {}).get("note") or "",
+            }
+            run_store.save_run(db, parked_run)
     execution["status"] = WorkflowExecutionStatus.RUNNING.value
     db.set(WORKFLOW_EXECUTIONS, execution["id"], execution)
     return execution

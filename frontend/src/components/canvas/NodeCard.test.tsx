@@ -146,4 +146,36 @@ describe('NodeCard', () => {
     expect(screen.getAllByText('true').length).toBeGreaterThan(0)
     expect(screen.getAllByText('false').length).toBeGreaterThan(0)
   })
+
+  it('renders one labelled output handle per switch case plus default', () => {
+    renderFlow([
+      node('s1', 'switch', 'Size switch', {
+        cases: [
+          { label: 'big', expression: { operator: 'equals', left: '{{input.size}}', right: 'big' } },
+          { label: 'small', expression: { operator: 'equals', left: '{{input.size}}', right: 'small' } },
+        ],
+      }),
+    ])
+    expect(screen.getByTestId('source-s1-big')).toBeInTheDocument()
+    expect(screen.getByTestId('source-s1-small')).toBeInTheDocument()
+    expect(screen.getByTestId('source-s1-default')).toBeInTheDocument()
+    expect(screen.getByTitle('cases: big, small')).toBeInTheDocument()
+  })
+
+  it('shows the configured summary for each new C4 node type', () => {
+    renderFlow([
+      node('o1', 'orchestrator', 'Fusion Flow', { orchestrator_id: 'o1' }),
+      node('m1', 'merge', 'Join branches', { mode: 'zip' }),
+      node('t1', 'transform', 'Set fields', { fields: [{ key: 'greeting', value: 'hi' }] }),
+      node('w1', 'wait', 'Pause', { seconds: 60 }),
+      node('d1', 'deliver', 'Notify', { channel: 'slack', target: 'https://hooks.slack.com/x' }),
+      node('g1', 'guardrail', 'Spend cap', { max_cost_usd: 0.5, max_tokens: 1000 }),
+    ])
+    expect(screen.getByTitle('orchestrator bound')).toBeInTheDocument()
+    expect(screen.getByTitle('mode: zip')).toBeInTheDocument()
+    expect(screen.getByTitle('sets greeting')).toBeInTheDocument()
+    expect(screen.getByTitle('wait 60s')).toBeInTheDocument()
+    expect(screen.getByTitle('channel: slack')).toBeInTheDocument()
+    expect(screen.getByTitle('$0.5 cap, 1000 tokens')).toBeInTheDocument()
+  })
 })
