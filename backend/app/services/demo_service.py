@@ -72,10 +72,21 @@ async def get_demo_workspace(db: FirestoreDB) -> dict | None:
     Found by the ``is_demo`` flag (a suffixed slug is still the demo
     workspace); falls back to slug + demo owner for rows seeded before the
     flag existed.
+
+    When several ``is_demo`` rows exist (concurrent seeds, or a reset
+    that deleted only one stale row), return the NEWEST by ``created_at``:
+    the first row of an unordered query used to win, so a stale
+    pre-fix row kept answering for the demo long after newer, correctly
+    budgeted rows were seeded. No Firestore composite index is needed:
+    the row count here is tiny and the max is taken in Python.
     """
-    for row in db.query("workspaces", "is_demo", True):
-        if not row.get("deleted_at"):
-            return row
+    demo_rows = [
+        row
+        for row in db.query("workspaces", "is_demo", True)
+        if not row.get("deleted_at")
+    ]
+    if demo_rows:
+        return max(demo_rows, key=lambda r: str(r.get("created_at") or ""))
     for row in db.query("workspaces", "slug", DEMO_SLUG):
         if (
             str(row.get("owner_id") or "") == DEMO_OWNER_ID
@@ -133,13 +144,17 @@ async def ensure_demo_workspace(db: FirestoreDB) -> dict:
 async def demo_workspace_summary(db: FirestoreDB) -> dict | None:
     """Public summary of the demo workspace (counts + published agents).
 
-    Returns None when no demo workspace is seeded yet. Never includes
-    secrets, keys or budget settings - guests must not see those.
+    Returns None when no demo workspace is seeded yet. Includes the
+    public budget limits only (monthly cap, daily cap, hard limit):
+    the Budget page and guests need the caps to render, and limits are
+    not sensitive. Never includes secrets, keys, the alert webhook, or
+    per-agent/per-user limits.
     """
     ws = await get_demo_workspace(db)
     if ws is None:
         return None
     ws_id = str(ws["id"])
+    budget = budget_service.get_budget_settings(db, ws_id)
     agents = db.query("agents", "workspace_id", ws_id)
     published = [
         {
@@ -158,6 +173,11 @@ async def demo_workspace_summary(db: FirestoreDB) -> dict | None:
         "slug": ws.get("slug"),
         "description": ws.get("description"),
         "is_demo": True,
+        "budget": {
+            "monthly_limit_usd": budget.get("monthly_limit_usd"),
+            "daily_limit_usd": budget.get("daily_limit_usd"),
+            "hard_limit": budget.get("hard_limit"),
+        },
         "counts": {
             "agents": len(agents),
             "workflows": len(db.query("workflows", "workspace_id", ws_id)),
@@ -187,54 +207,83 @@ def seconds_until_next_hour(now: datetime | None = None) -> float:
     return max(0.0, (next_hour - now).total_seconds())
 
 
+async def _delete_demo_workspace(db: FirestoreDB, ws_id: str) -> None:
+    """Delete one demo workspace doc, its membership rows and every doc
+    the seeder owns in it (agents, workflows, prompts, tools, memory,
+    artifacts, eval suites/runs/results, A/B tests/variants/results).
+    Budget settings live on the workspace doc, so they go with it.
+    Public tools/prompts (workspace_id None) are shared content and
+    are left alone."""
+    for coll in (
+        "agents",
+        "agent_executions",
+        "agent_runs",
+        "agent_run_steps",
+        "workflows",
+        "workflow_executions",
+        "prompts",
+        "prompt_versions",
+        "tools",
+        "tool_executions",
+        "memory_entries",
+        "orders",
+        "artifacts",
+        "eval_suites",
+        "eval_runs",
+        "eval_results",
+        "ab_tests",
+        "ab_variants",
+        "ab_results",
+    ):
+        for row in db.query(coll, "workspace_id", ws_id):
+            db.delete(coll, str(row["id"]))
+    for row in db.query("workspace_members", "workspace_id", ws_id):
+        db.delete("workspace_members", str(row["id"]))
+    db.delete("workspaces", ws_id)
+    logger.info("Reset public demo workspace %s", ws_id)
+
+
 async def reset_demo_workspace(db: FirestoreDB) -> dict:
     """Delete the public demo workspace and re-seed it from scratch.
 
     Seed-first: the replacement workspace is fully seeded before the old
     one is deleted, so a dashboard load during the reset sees a complete
     demo workspace (old or new), never a half-deleted, half-seeded one
-    with wrong counts. The old workspace doc, its membership rows and
-    every doc the seeder owns in it (agents, workflows, prompts, tools,
-    memory, artifacts, eval suites/runs/results, A/B tests/variants/
-    results) are removed after the replacement exists. Budget settings
-    live on the workspace doc, so they go with it. Public tools/prompts
-    (workspace_id None) are shared content and are left alone. The demo
-    workspace is read-only for guests and unlisted for everyone else, so
-    in practice this only repairs operator drift - but the hourly reset
-    job calls it, so the banner's "data resets hourly" is literally true.
+    with wrong counts. The demo workspace is read-only for guests and
+    unlisted for everyone else, so in practice this only repairs
+    operator drift - but the hourly reset job calls it, so the banner's
+    "data resets hourly" is literally true.
+
+    The whole reset holds the demo seed lock: without it two resets (or
+    a reset racing a first-visit seed) could each seed a replacement
+    and each delete only one old row, leaving duplicates behind.
+
+    Every stale demo row is deleted, not just the one
+    ``get_demo_workspace`` used to return: live, three ``is_demo`` rows
+    accumulated because each reset deleted a single row while a
+    concurrent seed created a second one. Deleting only one never
+    converges. The replacement is seeded first and excluded; pre-flag
+    demo rows (slug + demo owner, no ``is_demo`` flag) are the same
+    stale class and go too.
     """
-    old = await get_demo_workspace(db)
-    new = await seed_public_demo_workspace(db, force_new=True)
-    if old is not None and str(old["id"]) != str(new["id"]):
-        ws_id = str(old["id"])
-        for coll in (
-            "agents",
-            "agent_executions",
-            "agent_runs",
-            "agent_run_steps",
-            "workflows",
-            "workflow_executions",
-            "prompts",
-            "prompt_versions",
-            "tools",
-            "tool_executions",
-            "memory_entries",
-            "orders",
-            "artifacts",
-            "eval_suites",
-            "eval_runs",
-            "eval_results",
-            "ab_tests",
-            "ab_variants",
-            "ab_results",
-        ):
-            for row in db.query(coll, "workspace_id", ws_id):
-                db.delete(coll, str(row["id"]))
-        for row in db.query("workspace_members", "workspace_id", ws_id):
-            db.delete("workspace_members", str(row["id"]))
-        db.delete("workspaces", ws_id)
-        logger.info("Reset public demo workspace %s", ws_id)
-    return new
+    async with _get_demo_seed_lock():
+        new = await seed_public_demo_workspace(db, force_new=True)
+        new_id = str(new["id"])
+        stale_ids = {
+            str(row["id"])
+            for row in db.query("workspaces", "is_demo", True)
+            if str(row["id"]) != new_id and not row.get("deleted_at")
+        }
+        for row in db.query("workspaces", "slug", DEMO_SLUG):
+            if (
+                str(row.get("owner_id") or "") == DEMO_OWNER_ID
+                and str(row["id"]) != new_id
+                and not row.get("deleted_at")
+            ):
+                stale_ids.add(str(row["id"]))
+        for ws_id in sorted(stale_ids):
+            await _delete_demo_workspace(db, ws_id)
+        return new
 
 
 # ─── Demo orders ────────────────────────────────────────────────────
