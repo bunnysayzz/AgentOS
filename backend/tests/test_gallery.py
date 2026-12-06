@@ -218,6 +218,126 @@ async def test_clone_concurrent_requests_create_one(client, auth_headers, second
     assert len(clones) == 1
 
 
+async def test_clone_twice_after_source_id_rotates_returns_same_draft(client, auth_headers, second_user, test_workspace):
+    """A second clone after the demo reset rotated the source id.
+
+    The hourly demo reset deletes the public demo workspace and re-seeds
+    it, so the published gallery agent gets a brand-new id. A clone made
+    before the reset carries a ``cloned_from`` that will never match
+    again, so the second clone must match by name among gallery clones
+    instead of stacking a second identical draft.
+    """
+    agent = await _create_agent(client, auth_headers, test_workspace["id"])
+    await _publish_active_agent(client, auth_headers, test_workspace["id"], agent["id"])
+
+    first = await client.post(
+        f"/api/v1/gallery/{agent['id']}/clone",
+        headers=second_user["auth_headers"],
+    )
+    assert first.status_code == 201
+
+    # Simulate the reset: the same gallery agent, re-seeded under a new id.
+    rotated = await _create_agent(client, auth_headers, test_workspace["id"])
+    await _publish_active_agent(client, auth_headers, test_workspace["id"], rotated["id"])
+    assert rotated["id"] != agent["id"]
+
+    second = await client.post(
+        f"/api/v1/gallery/{rotated['id']}/clone",
+        headers=second_user["auth_headers"],
+    )
+    assert second.status_code == 200
+    assert second.json()["id"] == first.json()["id"]
+
+    ws_id = first.json()["workspace_id"]
+    rows = await client.get(
+        f"/api/v1/workspaces/{ws_id}/agents/",
+        headers=second_user["auth_headers"],
+    )
+    clones = [r for r in rows.json() if r["name"] == agent["name"]]
+    assert len(clones) == 1
+
+
+async def test_clone_does_not_return_handmade_agent_with_same_name(client, auth_headers, second_user, test_workspace):
+    """The name match only applies among gallery clones.
+
+    A hand-made agent that happens to share the gallery agent's name is
+    not a clone (no ``cloned_from``), so cloning must create a new draft
+    instead of returning the user's own agent.
+    """
+    agent = await _create_agent(client, auth_headers, test_workspace["id"])
+    await _publish_active_agent(client, auth_headers, test_workspace["id"], agent["id"])
+
+    resp = await client.post(
+        "/api/v1/workspaces/",
+        json={"name": "Personal"},
+        headers=second_user["auth_headers"],
+    )
+    assert resp.status_code == 201
+    own_ws = resp.json()["id"]
+    handmade = await _create_agent(
+        client, second_user["auth_headers"], own_ws, name="Gallery Agent"
+    )
+
+    clone = await client.post(
+        f"/api/v1/gallery/{agent['id']}/clone",
+        headers=second_user["auth_headers"],
+    )
+    assert clone.status_code == 201
+    assert clone.json()["id"] != handmade["id"]
+
+    rows = await client.get(
+        f"/api/v1/workspaces/{own_ws}/agents/",
+        headers=second_user["auth_headers"],
+    )
+    same_name = [r for r in rows.json() if r["name"] == "Gallery Agent"]
+    assert len(same_name) == 2
+
+
+async def test_dedupe_cloned_agents_groups_by_name_across_rotated_source_ids(client, auth_headers, second_user, test_workspace, db_session):
+    """Startup dedupe groups by (workspace, name) among clones.
+
+    The pre-fix state for issue #1: three clones of Research Analyst
+    made across demo resets, each carrying a different ``cloned_from``.
+    Grouping by ``cloned_from`` saw three groups of one and removed
+    nothing; grouping by name removes two and keeps the oldest.
+    """
+    from app.services import agent_service
+
+    sources = []
+    for _ in range(3):
+        agent = await _create_agent(client, auth_headers, test_workspace["id"])
+        await _publish_active_agent(client, auth_headers, test_workspace["id"], agent["id"])
+        sources.append(agent)
+
+    first = await client.post(
+        f"/api/v1/gallery/{sources[0]['id']}/clone",
+        headers=second_user["auth_headers"],
+    )
+    assert first.status_code == 201
+    ws_id = first.json()["workspace_id"]
+
+    extras = []
+    for source in sources[1:]:
+        row = await agent_service.get_published_agent_by_id(db_session, source["id"])
+        extras.append(await agent_service.clone_agent(db_session, row, ws_id))
+    assert len({c["id"] for c in extras}) == 2
+    # The direct clones sort after the API clone so "oldest" is the API one.
+    for clone, day in zip(extras, ("07", "08")):
+        clone["created_at"] = f"2026-12-{day}T00:00:00+00:00"
+        db_session.set(agent_service.AGENTS, clone["id"], clone)
+
+    result = agent_service.dedupe_cloned_agents(db_session)
+    assert result["removed"] == 2
+
+    live, _ = await agent_service.list_workspace_agents(db_session, ws_id)
+    kept = [r for r in live if r["name"] == sources[0]["name"]]
+    assert len(kept) == 1
+    assert kept[0]["id"] == first.json()["id"]
+
+    # Idempotent: a second run removes nothing.
+    assert agent_service.dedupe_cloned_agents(db_session)["removed"] == 0
+
+
 async def test_dedupe_cloned_agents_keeps_oldest(client, auth_headers, second_user, test_workspace, db_session):
     """Startup dedupe keeps the oldest clone and soft-deletes the extras."""
     from app.services import agent_service
