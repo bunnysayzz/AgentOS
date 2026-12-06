@@ -134,6 +134,20 @@ type AgentCountedConnection {
   totalCount: Int!
 }
 
+input AgentCreateInput {
+  name: String!
+  description: String
+  systemPrompt: String
+  promptId: String
+  promptVersion: Int
+  modelProvider: String
+  modelName: String
+  temperature: Float
+  maxTokens: Int
+  config: JSON
+  toolIds: [String!]
+}
+
 """An edge in a connection."""
 type AgentEdge {
   """A cursor for use in pagination"""
@@ -148,6 +162,21 @@ enum AgentStatus {
   ACTIVE
   PAUSED
   ARCHIVED
+}
+
+input AgentUpdateInput {
+  name: String
+  description: String
+  systemPrompt: String
+  promptId: String
+  promptVersion: Int
+  modelProvider: String
+  modelName: String
+  temperature: Float
+  maxTokens: Int
+  config: JSON
+  toolIds: [String!]
+  status: AgentStatus
 }
 
 type ApiKey {
@@ -168,6 +197,12 @@ type ApiKeyCountedConnection {
   """Contains the nodes in this connection"""
   edges: [ApiKeyEdge!]!
   totalCount: Int!
+}
+
+input ApiKeyCreateInput {
+  name: String!
+  scopes: [String!]
+  expiresAt: DateTime
 }
 
 """An edge in a connection."""
@@ -295,6 +330,12 @@ type CostBreakdown {
   byUser: [UserCostEntry!]!
 }
 
+type CreateApiKeyPayload {
+  success: Boolean!
+  apiKey: ApiKey!
+  fullKey: String!
+}
+
 type DashboardDemoWorkspace {
   id: ID!
   name: String!
@@ -326,6 +367,36 @@ type DashboardWorkspaceSummary {
 
 """Date with time (isoformat)"""
 scalar DateTime
+
+type DeleteAgentPayload {
+  success: Boolean!
+  agent: Agent!
+}
+
+type DeleteApiKeyPayload {
+  success: Boolean!
+  apiKey: ApiKey!
+}
+
+type DeletePromptPayload {
+  success: Boolean!
+  prompt: Prompt!
+}
+
+type DeleteSecretPayload {
+  success: Boolean!
+  secret: Secret!
+}
+
+type DeleteToolPayload {
+  success: Boolean!
+  tool: Tool!
+}
+
+type DeleteWorkspacePayload {
+  success: Boolean!
+  workspace: Workspace!
+}
 
 type DemoPublishedAgent {
   id: ID!
@@ -836,6 +907,31 @@ type ModelInfoEdge {
   node: ModelInfo!
 }
 
+type Mutation {
+  createWorkspace(input: WorkspaceCreateInput!): Workspace!
+  updateWorkspace(id: ID!, input: WorkspaceUpdateInput!): Workspace!
+  deleteWorkspace(id: ID!): DeleteWorkspacePayload!
+  createAgent(workspaceId: ID!, input: AgentCreateInput!): Agent!
+  updateAgent(workspaceId: ID!, id: ID!, input: AgentUpdateInput!): Agent!
+  deleteAgent(workspaceId: ID!, id: ID!): DeleteAgentPayload!
+  publishAgent(workspaceId: ID!, id: ID!): Agent!
+  unpublishAgent(workspaceId: ID!, id: ID!): Agent!
+  createPrompt(workspaceId: ID!, input: PromptCreateInput!): Prompt!
+  updatePrompt(workspaceId: ID!, id: ID!, input: PromptUpdateInput!): Prompt!
+  deletePrompt(workspaceId: ID!, id: ID!): DeletePromptPayload!
+  createPromptVersion(workspaceId: ID!, promptId: ID!, input: PromptVersionCreateInput!): PromptVersion!
+  rollbackPromptVersion(workspaceId: ID!, promptId: ID!, version: Int!): PromptVersion!
+  createTool(workspaceId: ID!, input: ToolCreateInput!): Tool!
+  updateTool(workspaceId: ID!, id: ID!, input: ToolUpdateInput!): Tool!
+  deleteTool(workspaceId: ID!, id: ID!): DeleteToolPayload!
+  executeTool(workspaceId: ID!, id: ID!, args: JSON = null): ToolExecuteResult!
+  createSecret(workspaceId: ID!, input: SecretCreateInput!): Secret!
+  updateSecret(workspaceId: ID!, id: ID!, input: SecretUpdateInput!): Secret!
+  deleteSecret(workspaceId: ID!, id: ID!): DeleteSecretPayload!
+  createApiKey(input: ApiKeyCreateInput!): CreateApiKeyPayload!
+  deleteApiKey(id: ID!): DeleteApiKeyPayload!
+}
+
 type Orchestrator {
   id: ID!
   workspaceId: ID!
@@ -941,6 +1037,16 @@ type PromptCountedConnection {
   totalCount: Int!
 }
 
+input PromptCreateInput {
+  name: String!
+  slug: String
+  description: String
+  promptType: PromptType
+  isPublic: Boolean
+  tags: [String!]
+  initialContent: String
+}
+
 """An edge in a connection."""
 type PromptEdge {
   """A cursor for use in pagination"""
@@ -948,6 +1054,20 @@ type PromptEdge {
 
   """The item at the end of the edge"""
   node: Prompt!
+}
+
+enum PromptType {
+  SYSTEM
+  USER
+  ASSISTANT
+  TEMPLATE
+}
+
+input PromptUpdateInput {
+  name: String
+  description: String
+  isPublic: Boolean
+  tags: [String!]
 }
 
 type PromptVersion {
@@ -969,6 +1089,12 @@ type PromptVersionCountedConnection {
   """Contains the nodes in this connection"""
   edges: [PromptVersionEdge!]!
   totalCount: Int!
+}
+
+input PromptVersionCreateInput {
+  content: String!
+  templateVariables: [String!]
+  commitMessage: String
 }
 
 """An edge in a connection."""
@@ -1276,6 +1402,15 @@ type SecretCountedConnection {
   totalCount: Int!
 }
 
+input SecretCreateInput {
+  name: String!
+  slug: String
+  description: String
+  value: String!
+  provider: SecretProvider
+  environment: String
+}
+
 """An edge in a connection."""
 type SecretEdge {
   """A cursor for use in pagination"""
@@ -1283,6 +1418,20 @@ type SecretEdge {
 
   """The item at the end of the edge"""
   node: Secret!
+}
+
+enum SecretProvider {
+  BUILTIN
+  VAULT
+  AWS_SECRETS
+  GCP_SECRETS
+}
+
+input SecretUpdateInput {
+  name: String
+  description: String
+  value: String
+  isActive: Boolean
 }
 
 type SetupStatus {
@@ -1466,6 +1615,13 @@ type Tool {
   updatedAt: DateTime
 }
 
+enum ToolAuthType {
+  NONE
+  API_KEY
+  OAUTH2
+  BEARER
+}
+
 type ToolCountedConnection {
   """Pagination data for this connection"""
   pageInfo: PageInfo!
@@ -1475,6 +1631,21 @@ type ToolCountedConnection {
   totalCount: Int!
 }
 
+input ToolCreateInput {
+  name: String!
+  slug: String
+  description: String
+  toolType: ToolType
+  schemaDefinition: JSON
+  parameters: JSON
+  retryConfig: JSON
+  authType: ToolAuthType
+  authConfig: JSON
+  isPublic: Boolean
+  tags: [String!]
+  source: String
+}
+
 """An edge in a connection."""
 type ToolEdge {
   """A cursor for use in pagination"""
@@ -1482,6 +1653,16 @@ type ToolEdge {
 
   """The item at the end of the edge"""
   node: Tool!
+}
+
+type ToolExecuteResult {
+  toolId: ID!
+  ok: Boolean!
+  result: JSON
+  durationMs: Int!
+  attempts: Int!
+  costUsd: Float!
+  executionId: ID
 }
 
 type ToolExecution {
@@ -1514,6 +1695,27 @@ type ToolExecutionEdge {
 
   """The item at the end of the edge"""
   node: ToolExecution!
+}
+
+enum ToolType {
+  BUILTIN
+  CUSTOM
+  MCP
+  WEBHOOK
+  HTTP
+}
+
+input ToolUpdateInput {
+  name: String
+  description: String
+  source: String
+  schemaDefinition: JSON
+  parameters: JSON
+  retryConfig: JSON
+  authType: ToolAuthType
+  authConfig: JSON
+  isActive: Boolean
+  tags: [String!]
 }
 
 type TwoFactorStatus {
@@ -1776,6 +1978,12 @@ type WorkspaceCountedConnection {
   totalCount: Int!
 }
 
+input WorkspaceCreateInput {
+  name: String!
+  description: String
+  slug: String
+}
+
 type WorkspaceDashboardStats {
   agentCount: Int!
   workflowCount: Int!
@@ -1842,4 +2050,10 @@ type WorkspaceStats {
   artifactCount: Int!
   secretCount: Int!
   memberCount: Int!
+}
+
+input WorkspaceUpdateInput {
+  name: String
+  description: String
+  settings: JSON
 }

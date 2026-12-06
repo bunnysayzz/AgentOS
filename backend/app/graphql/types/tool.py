@@ -145,3 +145,20 @@ class ToolExecution:
 
 
 ToolExecutionConnection = CountedConnection[ToolExecution]
+
+
+@strawberry.type
+class ToolExecuteResult:
+    """One direct tool execution: the result plus how it ran.
+
+    Mirrors ``schemas/tool.py`` ``ToolExecuteResponse``. cost_usd is
+    always 0: tools carry no price, only model calls do.
+    """
+
+    tool_id: strawberry.ID
+    ok: bool
+    result: JSON | None
+    duration_ms: int
+    attempts: int
+    cost_usd: float
+    execution_id: strawberry.ID | None

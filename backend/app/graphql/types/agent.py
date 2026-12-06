@@ -50,10 +50,17 @@ class Agent:
     @staticmethod
     def from_row(row: dict) -> "Agent":
         """Build an Agent from a service row dict, as REST does."""
-        try:
-            status = AgentStatusModel(str(row.get("status") or "draft"))
-        except ValueError:
-            status = AgentStatusModel.DRAFT
+        raw_status = row.get("status") or "draft"
+        if isinstance(raw_status, AgentStatusModel):
+            # update_agent stores the raw model_dump enum member, not
+            # its value, and str() on a str-mixin enum gives
+            # "AgentStatus.ACTIVE", which is not a valid value.
+            status = raw_status
+        else:
+            try:
+                status = AgentStatusModel(str(raw_status))
+            except ValueError:
+                status = AgentStatusModel.DRAFT
         return Agent(
             id=strawberry.ID(str(row.get("id") or "")),
             workspace_id=strawberry.ID(str(row.get("workspace_id") or "")),
