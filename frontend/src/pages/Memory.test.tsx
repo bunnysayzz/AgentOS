@@ -70,6 +70,8 @@ describe('Memory', () => {
     expect(screen.getByText('sess-aaaa1111')).toBeInTheDocument()
     expect(screen.getByText('sess-bbbb2222')).toBeInTheDocument()
     expect(screen.getByLabelText('Copy session ID sess-aaaa1111')).toBeInTheDocument()
+    // Sessions exist, so the hint may point at the list above.
+    expect(screen.getByText(/Pick a session above/)).toBeInTheDocument()
   })
 
   it('opens a session by clicking its row and shows importance stars', async () => {
@@ -103,5 +105,9 @@ describe('Memory', () => {
     expect(await screen.findByText(/No sessions yet/)).toBeInTheDocument()
     expect(screen.getByPlaceholderText(/Jump to a session by ID/)).toBeInTheDocument()
     expect(screen.getByText(/Session IDs are created by agent chats/)).toBeInTheDocument()
+    // No session list exists in the empty state, so the hint must not
+    // tell the user to pick a session above.
+    expect(screen.queryByText(/Pick a session above/)).not.toBeInTheDocument()
+    expect(screen.getByText(/No sessions here yet/)).toBeInTheDocument()
   })
 })
