@@ -1,4 +1,7 @@
-"""Tests for the startup orphan-execution reaper (app.main._reap_orphaned_executions)."""
+"""Tests for the startup orphan-execution reaper (app.main._reap_orphaned_executions).
+
+T7: the reaper works on run rows now; the execution is the run.
+"""
 
 from datetime import datetime, timedelta, timezone
 
@@ -7,7 +10,7 @@ import pytest
 from app.main import _reap_orphaned_executions
 from app.models.agent import ExecutionStatus
 from app.models.workflow import WorkflowExecutionStatus
-from app.services import agent_service, workflow_service
+from app.services import run_store, workflow_service
 
 
 def _iso(minutes_ago: int) -> str:
@@ -40,19 +43,19 @@ class TestReaper:
             "started_at": None,
         }
         for row in (recent, stale, queued):
-            db_session.set(agent_service.EXECUTIONS, row["id"], row)
+            db_session.set(run_store.RUNS, row["id"], row)
 
         await _reap_orphaned_executions(db_session)
 
         assert (
-            db_session.get(agent_service.EXECUTIONS, "exec-recent")["status"]
+            db_session.get(run_store.RUNS, "exec-recent")["status"]
             == ExecutionStatus.RUNNING.value
         )
-        reaped = db_session.get(agent_service.EXECUTIONS, "exec-stale")
+        reaped = db_session.get(run_store.RUNS, "exec-stale")
         assert reaped["status"] == ExecutionStatus.FAILED.value
         assert "restart" in reaped["error_message"]
         assert (
-            db_session.get(agent_service.EXECUTIONS, "exec-queued")["status"]
+            db_session.get(run_store.RUNS, "exec-queued")["status"]
             == ExecutionStatus.FAILED.value
         )
 

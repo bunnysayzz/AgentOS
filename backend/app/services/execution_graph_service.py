@@ -175,45 +175,50 @@ async def get_execution_trace(db: FirestoreDB, execution_id: str) -> dict | None
     kind = "workflow"
     known_ws_id = None
     if execution is None:
-        agent_execution = await agent_service.get_execution_by_id(db, str(execution_id))
-        if agent_execution is not None:
-            kind = "agent"
-            agent = await agent_service.get_agent_by_id(db, str(agent_execution.get("agent_id") or ""))
-            known_ws_id = (agent or {}).get("workspace_id")
-            execution = {
-                "id": agent_execution["id"],
-                "workflow_id": None,
-                "agent_id": agent_execution.get("agent_id"),
-                "status": agent_execution.get("status"),
-                "triggered_by": None,
-                "input_data": agent_execution.get("input_data"),
-                "output_data": agent_execution.get("output_data"),
-                "error_message": agent_execution.get("error_message"),
-                "started_at": agent_execution.get("started_at"),
-                "completed_at": agent_execution.get("completed_at"),
-                "duration_ms": agent_execution.get("duration_ms"),
-                "total_tokens": agent_execution.get("total_tokens"),
-                "total_cost_usd": agent_execution.get("cost_usd"),
-            }
-    if execution is None:
+        # T7: the execution id is the run id, so the run row answers
+        # first. Its kind (team vs plain agent run) and its own
+        # totals come from the row, not the legacy projection.
         run = await run_store.get_run(db, str(execution_id))
-        if run is None:
-            return None
-        kind = "team" if run.get("team_id") else "agent_run"
-        execution = {
-            "id": run["id"],
-            "workflow_id": None,
-            "status": run.get("status"),
-            "triggered_by": run.get("trigger_source"),
-            "input_data": {"input": run.get("input")},
-            "output_data": {"response": run.get("output")},
-            "error_message": run.get("error_message"),
-            "started_at": run.get("started_at"),
-            "completed_at": run.get("completed_at"),
-            "duration_ms": run.get("duration_ms"),
-            "total_tokens": run.get("total_tokens"),
-            "total_cost_usd": run.get("cost_usd"),
-        }
+        if run is not None:
+            kind = "team" if run.get("team_id") else "agent_run"
+            execution = {
+                "id": run["id"],
+                "workflow_id": None,
+                "status": run.get("status"),
+                "triggered_by": run.get("trigger_source"),
+                "input_data": {"input": run.get("input")},
+                "output_data": {"response": run.get("output")},
+                "error_message": run.get("error_message"),
+                "started_at": run.get("started_at"),
+                "completed_at": run.get("completed_at"),
+                "duration_ms": run.get("duration_ms"),
+                "total_tokens": run.get("total_tokens"),
+                "total_cost_usd": run.get("cost_usd"),
+            }
+        else:
+            # No run row: a pre-T7 legacy execution row, if one exists.
+            agent_execution = await agent_service.get_execution_by_id(db, str(execution_id))
+            if agent_execution is not None:
+                kind = "agent"
+                agent = await agent_service.get_agent_by_id(db, str(agent_execution.get("agent_id") or ""))
+                known_ws_id = (agent or {}).get("workspace_id")
+                execution = {
+                    "id": agent_execution["id"],
+                    "workflow_id": None,
+                    "agent_id": agent_execution.get("agent_id"),
+                    "status": agent_execution.get("status"),
+                    "triggered_by": None,
+                    "input_data": agent_execution.get("input_data"),
+                    "output_data": agent_execution.get("output_data"),
+                    "error_message": agent_execution.get("error_message"),
+                    "started_at": agent_execution.get("started_at"),
+                    "completed_at": agent_execution.get("completed_at"),
+                    "duration_ms": agent_execution.get("duration_ms"),
+                    "total_tokens": agent_execution.get("total_tokens"),
+                    "total_cost_usd": agent_execution.get("cost_usd"),
+                }
+    if execution is None:
+        return None
 
     nodes, graph_stats = await get_execution_graph(db, str(execution_id))
 

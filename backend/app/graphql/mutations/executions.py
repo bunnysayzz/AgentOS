@@ -166,15 +166,10 @@ async def resolve_cancel_agent_execution(
     workspace = await require_workspace(ctx, str(workspace_id), "write")
     row = await _execution_in_workspace(ctx, workspace, id)
     try:
-        run = await run_store.get_run_by_execution(ctx.db, str(id))
+        run = await run_store.get_run(ctx.db, str(id))
         if run is not None and run.get("status") in ("pending", "running"):
             run["cancel_requested"] = True
-            if run.get("status") == "pending":
-                run_store.finish_run(
-                    ctx.db, run, "cancelled", error_message="Run cancelled."
-                )
-            else:
-                run_store.save_run(ctx.db, run)
+            run_store.save_run(ctx.db, run)
         row = await agent_service.cancel_execution(ctx.db, row)
     except agent_service.AgentError as exc:
         raise map_service_error(exc)

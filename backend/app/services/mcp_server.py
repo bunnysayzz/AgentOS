@@ -178,25 +178,21 @@ async def run_agent(workspace_id: str, agent_name: str, input: str) -> dict:
     if agent is None:
         return {"ok": False, "error": f"Agent '{agent_name}' not found in workspace"}
 
-    from app.schemas.agent import AgentExecutionCreate
-    from app.services.execution_engine import run_agent_execution
+    from app.services import agent_runtime
 
-    execution = await agent_service.create_execution(
-        db, agent["id"], AgentExecutionCreate(input_data={"input": input})
-    )
-    execution = await agent_service.start_execution(db, execution)
-    await run_agent_execution(db, execution["id"])
-
-    done = await agent_service.get_execution_by_id(db, execution["id"])
+    # T7: one run row, written by the shared runtime. The result
+    # envelope carries the same fields the old execution row did.
+    result = await agent_runtime.run_agent(db, agent, input)
+    usage = result.get("usage") or {}
     return {
-        "ok": done.get("status") == "completed",
-        "status": done.get("status"),
-        "response": (done.get("output_data") or {}).get("response"),
-        "tool_steps": (done.get("output_data") or {}).get("tool_steps"),
-        "error": done.get("error_message"),
-        "prompt_tokens": done.get("prompt_tokens"),
-        "completion_tokens": done.get("completion_tokens"),
-        "cost_usd": done.get("cost_usd"),
+        "ok": result.get("status") == "completed",
+        "status": result.get("status"),
+        "response": result.get("output"),
+        "tool_steps": result.get("tool_calls") or None,
+        "error": result.get("error"),
+        "prompt_tokens": usage.get("prompt_tokens"),
+        "completion_tokens": usage.get("completion_tokens"),
+        "cost_usd": usage.get("cost_usd"),
     }
 
 

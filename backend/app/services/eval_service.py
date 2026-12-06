@@ -206,8 +206,8 @@ def _build_summary(results: list[dict]) -> dict:
 async def execute_eval_run(db: FirestoreDB, run_id: str) -> dict:
     """Execute every test case in a run's suite and judge the outputs.
 
-    Each case runs through the run's agent (full tool loop via the execution
-    engine) or the run's bare model, then an LLM judge scores it. If the judge
+    Each case runs through the run's agent (full tool loop via the runs
+    API) or the run's bare model, then an LLM judge scores it. If the judge
     is unreachable or returns unparseable JSON, a deterministic heuristic
     scores the case instead. The run ends ``completed`` with the same summary
     shape as a manually-recorded run.
@@ -240,10 +240,12 @@ async def execute_eval_run(db: FirestoreDB, run_id: str) -> dict:
             "score": 0.0,
             "passed": False,
             "judge_reasoning": "",
+            "agent_run_id": None,
             "created_at": now_iso(),
         }
         try:
-            actual = await _execute_case(db, run, tc)
+            actual, agent_run_id = await _execute_case(db, run, tc)
+            result["agent_run_id"] = agent_run_id
             if _is_all_providers_error(actual):
                 raise RuntimeError("No LLM provider available to run this evaluation")
             result["actual_output"] = actual
@@ -265,28 +267,31 @@ async def execute_eval_run(db: FirestoreDB, run_id: str) -> dict:
     return run
 
 
-async def _execute_case(db: FirestoreDB, run: dict, tc: dict) -> str:
-    """Run one test case through the run's agent or model; return the output."""
-    from app.schemas.agent import AgentExecutionCreate
+async def _execute_case(db: FirestoreDB, run: dict, tc: dict) -> tuple[str, str | None]:
+    """Run one test case through the run's agent or model; return (output, run id).
+
+    T7 (G16): the case runs on the runs API, not on a legacy execution
+    row. The case run is one ``agent_runs`` row whose ``parent_run_id``
+    is this eval run and whose ledger rows carry ``eval_run_id``, so
+    the eval spend separates from user spend and the trace, telemetry
+    and dashboard all read the same row.
+    """
     from app.schemas.mcp import ChatCompletionRequest, ChatMessage
-    from app.services import agent_service, execution_engine, mcp_service
+    from app.services import agent_runtime, agent_service, mcp_service
 
     agent_id = run.get("agent_id")
     if agent_id:
         agent = await agent_service.get_agent_by_id(db, agent_id)
         if agent is None:
             raise RuntimeError("Agent not found")
-        execution = await agent_service.create_execution(
-            db,
-            agent_id,
-            AgentExecutionCreate(input_data={"input": tc.get("input", "")}),
+        result = await agent_runtime.run_agent(
+            db, agent, tc.get("input", ""),
+            parent_run_id=str(run["id"]),
+            eval_run_id=str(run["id"]),
         )
-        await agent_service.start_execution(db, execution)
-        await execution_engine.run_agent_execution(db, execution["id"])
-        finished = await agent_service.get_execution_by_id(db, execution["id"])
-        if not finished or finished.get("status") != "completed":
-            raise RuntimeError(finished.get("error_message") or "Agent execution failed")
-        return str((finished.get("output_data") or {}).get("response") or "")
+        if result.get("status") != "completed":
+            raise RuntimeError(result.get("error") or "Agent execution failed")
+        return str(result.get("output") or ""), result.get("run_id")
 
     response = await mcp_service.route_chat_completion(
         db,
@@ -295,15 +300,17 @@ async def _execute_case(db: FirestoreDB, run: dict, tc: dict) -> str:
             messages=[ChatMessage(role="user", content=tc.get("input", ""))],
         ),
         workspace_id=run.get("workspace_id"),
+        eval_run_id=str(run["id"]),
     )
-    return response.choices[0]["message"]["content"] if response.choices else ""
+    return (response.choices[0]["message"]["content"] if response.choices else ""), None
 
 
 async def _judge_case(db: FirestoreDB, run: dict, tc: dict, actual: str) -> dict:
     """Score an output with an LLM judge, falling back to heuristics."""
     try:
         verdict = await _llm_judge(
-            db, run.get("workspace_id"), run.get("model_name") or "gpt-4o", tc, actual
+            db, run.get("workspace_id"), run.get("model_name") or "gpt-4o", tc, actual,
+            eval_run_id=str(run.get("id") or "") if run.get("id") else None,
         )
         if verdict:
             return verdict
@@ -318,6 +325,7 @@ async def _llm_judge(
     model_name: str,
     tc: dict,
     actual: str,
+    eval_run_id: str | None = None,
 ) -> dict | None:
     """Ask the LLM to score a case; returns None if the verdict can't be parsed."""
     from app.schemas.mcp import ChatCompletionRequest, ChatMessage
@@ -333,6 +341,7 @@ async def _llm_judge(
         db,
         ChatCompletionRequest(model=model_name, messages=[ChatMessage(role="user", content=prompt)]),
         workspace_id=workspace_id,
+        eval_run_id=eval_run_id,
     )
     content = response.choices[0]["message"]["content"] if response.choices else ""
     parsed = _parse_judge_json(content)

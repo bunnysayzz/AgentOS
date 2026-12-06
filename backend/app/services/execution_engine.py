@@ -2,10 +2,9 @@
 
 This is the runtime that turns execution *records* into real work:
 
-- ``run_agent_execution`` loads the agent, calls the LLM through the MCP
-  gateway (honoring the agent's configured provider + model), records an
-  execution-graph node with tokens/cost, records a telemetry event, and
-  completes/fails the execution.
+- ``run_agent_execution`` loads the agent, runs it through the shared
+  runtime (which owns the run row), and records one execution-graph
+  node with tokens/cost for the run.
 - ``run_tool`` invokes a tool's HTTP endpoint with resolved params and auth,
   with per-tool retry and a circuit breaker, so chat, workflow nodes, MCP,
   and test-execute all get the same behaviour.
@@ -137,79 +136,22 @@ def _user_text_from_input(input_data: dict | None) -> str:
 # ─── Agent execution (driven by the shared runtime) ────────────
 
 
-async def _run_agent_with_tools(
-    db: FirestoreDB,
-    agent: dict,
-    messages: list[ChatMessage],
-    execution_id: str,
-    tool_schemas: list[dict],
-    tools: list[dict],
-    preferred,
-) -> tuple[str, str, str, int, int, float, list[dict]]:
-    """Back-compat wrapper around the runtime loop.
-
-    Kept so older callers keep the old tuple shape; new code calls
-    ``agent_runtime.run_agent`` directly. Returns (content, provider,
-    model, prompt_tokens, completion_tokens, cost, tool_steps).
-    """
-    user_text = next(
-        (m.content for m in messages if m.role == "user"), "Run the agent."
-    )
-    result = await agent_runtime.run_agent(
-        db, agent, user_text,
-        session_id=None, execution_id=execution_id,
-    )
-    usage = result.get("usage") or {}
-    if result.get("status") != "completed":
-        raise RuntimeError(result.get("error") or "agent run failed")
-    return (
-        result.get("output") or "",
-        result.get("provider") or "",
-        result.get("model") or "",
-        usage.get("prompt_tokens") or 0,
-        usage.get("completion_tokens") or 0,
-        usage.get("cost_usd") or 0.0,
-        result.get("tool_calls") or [],
-    )
-
-
-async def _transition_execution_best_effort(db: FirestoreDB, execution: dict, target: str) -> dict | None:
-    """Reload an execution and move it to ``target`` when the move is legal.
-
-    Pause/cancel can land while the background task is still running, so
-    the row the task holds may be stale. Reload first, and skip the move
-    when the state machine no longer allows it instead of raising.
-    """
-    fresh = await agent_service.get_execution_by_id(db, execution["id"])
-    if fresh is None:
-        return None
-    try:
-        if target == "completed":
-            return fresh
-        if target == "failed":
-            return await agent_service.fail_execution(db, fresh, execution.get("_error") or "run failed")
-        if target == "paused":
-            return await agent_service.pause_execution(db, fresh)
-        if target == "cancelled":
-            return await agent_service.cancel_execution(db, fresh)
-    except Exception as exc:  # noqa: BLE001 - stale transitions are skipped, not fatal
-        logger.warning("execution transition to %s skipped: %s", target, exc)
-    return fresh
-
-
 async def run_agent_execution(db: FirestoreDB, execution_id: str) -> None:
-    """Execute a single agent through the shared runtime, record graph node, finish.
+    """Execute a single agent run through the shared runtime.
 
-    The runtime records the run + trace + telemetry; this function only
-    maps the run result onto the execution row and its graph node.
+    T7: the execution id is the run id, so there is no second record
+    to map onto. The runtime owns the run row (status, tokens, cost,
+    output, telemetry); this function only records the graph node for
+    it. A run that is not RUNNING yet (pending, cancelled, already
+    finished) is left alone, as before.
     """
-    execution = await agent_service.get_execution_by_id(db, execution_id)
-    if execution is None or execution.get("status") != ExecutionStatus.RUNNING.value:
+    run = await run_store.get_run(db, str(execution_id))
+    if run is None or run.get("status") != ExecutionStatus.RUNNING.value:
         return
 
-    agent = await agent_service.get_agent_by_id(db, execution["agent_id"])
+    agent = await agent_service.get_agent_by_id(db, run["agent_id"])
     if agent is None:
-        await agent_service.fail_execution(db, execution, "Agent not found")
+        run_store.finish_run(db, run, "failed", error_message="Agent not found")
         return
 
     node = await execution_graph_service.create_node(
@@ -224,21 +166,21 @@ async def run_agent_execution(db: FirestoreDB, execution_id: str) -> None:
     started = time.monotonic()
 
     try:
-        existing_run = await run_store.get_run_by_execution(db, execution_id)
         result = await agent_runtime.run_agent(
             db,
             agent,
-            _user_text_from_input(execution.get("input_data")),
-            session_id=execution.get("session_id"),
-            execution_id=execution_id,
-            user_id=execution.get("user_id"),
-            existing_run=existing_run,
+            run.get("input") or "Run the agent.",
+            session_id=run.get("session_id"),
+            execution_id=str(execution_id),
+            user_id=run.get("user_id"),
+            existing_run=run,
         )
         usage = result.get("usage") or {}
         prompt_tokens = usage.get("prompt_tokens") or 0
         completion_tokens = usage.get("completion_tokens") or 0
         cost_usd = usage.get("cost_usd") or 0.0
         status = result.get("status")
+        duration_ms = int((time.monotonic() - started) * 1000)
 
         if status == "completed":
             output_data: dict = {
@@ -249,60 +191,60 @@ async def run_agent_execution(db: FirestoreDB, execution_id: str) -> None:
             }
             if result.get("tool_calls"):
                 output_data["tool_steps"] = result["tool_calls"]
-            await agent_service.complete_execution(
-                db,
-                execution,
-                output_data=output_data,
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
-                cost_usd=cost_usd,
-            )
             await execution_graph_service.update_node_status(
                 db,
                 node,
                 NodeStatus.COMPLETED,
                 output_data=output_data,
-                duration_ms=int((time.monotonic() - started) * 1000),
+                duration_ms=duration_ms,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                cost_usd=cost_usd,
+            )
+        elif status == "awaiting_approval":
+            await execution_graph_service.update_node_status(
+                db,
+                node,
+                NodeStatus.AWAITING_INPUT,
+                output_data={"run_id": result.get("run_id"), "status": "awaiting_approval"},
+                duration_ms=duration_ms,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 cost_usd=cost_usd,
             )
         elif status == "paused":
-            await _transition_execution_best_effort(db, execution, "paused")
             await execution_graph_service.update_node_status(
                 db,
                 node,
                 NodeStatus.AWAITING_INPUT,
                 output_data={"run_id": result.get("run_id"), "status": "paused"},
-                duration_ms=int((time.monotonic() - started) * 1000),
+                duration_ms=duration_ms,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
                 cost_usd=cost_usd,
             )
         elif status == "cancelled":
-            await _transition_execution_best_effort(db, execution, "cancelled")
             await execution_graph_service.update_node_status(
                 db,
                 node,
                 NodeStatus.CANCELLED,
                 output_data={"run_id": result.get("run_id"), "status": "cancelled"},
-                duration_ms=int((time.monotonic() - started) * 1000),
+                duration_ms=duration_ms,
             )
         else:
             error = result.get("error") or "agent run failed"
-            execution["_error"] = error
-            await _transition_execution_best_effort(db, execution, "failed")
             await execution_graph_service.update_node_status(
                 db,
                 node,
                 NodeStatus.FAILED,
                 error_message=error,
-                duration_ms=int((time.monotonic() - started) * 1000),
+                duration_ms=duration_ms,
             )
     except Exception as exc:
         error = str(exc)
-        execution["_error"] = error
-        await _transition_execution_best_effort(db, execution, "failed")
+        fresh = await run_store.get_run(db, str(execution_id))
+        if fresh is not None and fresh.get("status") == ExecutionStatus.RUNNING.value:
+            run_store.finish_run(db, fresh, "failed", error_message=error)
         await execution_graph_service.update_node_status(
             db,
             node,
