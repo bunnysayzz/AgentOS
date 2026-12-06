@@ -3,6 +3,7 @@ import { useAuthStore } from '@/stores/authStore'
 import { firebaseAuth, firebaseSignOut, getCurrentIdToken } from '@/services/firebase'
 import { isLocalMode } from '@/utils/localMode'
 import { getApiBaseUrl } from '@/utils/runtimeEnv'
+import type { NodeTypeEntry } from '@/types/canvas'
 
 const API_BASE = getApiBaseUrl()
 
@@ -258,5 +259,9 @@ export const putApi = <T>(url: string, data?: unknown) =>
 
 export const deleteApi = <T>(url: string) =>
   api.delete<T>(url)
+
+/** Node type registry for the canvas palette (GET /workflows/node-types). */
+export const getWorkflowNodeTypes = (wsId: string) =>
+  api.get<NodeTypeEntry[]>(`/workspaces/${wsId}/workflows/node-types`).then((r) => r.data)
 
 export default api
