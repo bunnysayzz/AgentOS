@@ -22,6 +22,7 @@ import { cn } from '@/utils/cn'
 
 interface Agent {
   id: string; name: string; description?: string; system_prompt?: string;
+  prompt_id?: string | null; prompt_version?: number | null;
   status: string; model_name: string; model_provider?: string;
   tool_ids?: string[]; config?: AgentConfig; created_at: string;
   published?: boolean; published_at?: string | null
@@ -236,6 +237,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
           {agent.model_provider && <span className="chip">{agent.model_provider}</span>}
           <span className="chip">{agent.model_name}</span>
           {memoryMode !== 'off' && <span className="chip">memory: {memoryMode}</span>}
+          {agent.prompt_id && <span className="chip" title="Runs the bound prompt version, not the raw system prompt text">Prompt v{agent.prompt_version ?? 'latest'}</span>}
         </div>
       </div>
 

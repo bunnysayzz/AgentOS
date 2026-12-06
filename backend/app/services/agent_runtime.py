@@ -601,6 +601,43 @@ def _is_all_providers_error(content: str) -> bool:
     return bool(content) and content.startswith("⚠️ All providers unavailable")
 
 
+async def resolve_agent_system_prompt(
+    db: FirestoreDB, agent: dict
+) -> tuple[str | None, str | None, int | None]:
+    """Resolve the system prompt text an agent runs with.
+
+    A bound agent (prompt_id set) runs the bound prompt version's
+    content: the pinned version when prompt_version is set, otherwise
+    the prompt's current version. An unbound agent runs its raw
+    system_prompt string, as before. Returns (content, prompt_id,
+    version_used); the version is None for unbound agents.
+
+    A binding to a deleted prompt, or to a version that does not
+    exist, is a RunError: the run fails with a trace instead of
+    silently running the wrong words.
+    """
+    from app.services import prompt_service
+
+    prompt_id = agent.get("prompt_id")
+    if not prompt_id:
+        return agent.get("system_prompt"), None, None
+    prompt = await prompt_service.get_prompt_by_id(db, str(prompt_id))
+    if prompt is None:
+        raise RunError(
+            f"prompt '{prompt_id}' bound to agent '{agent.get('name')}' "
+            "was deleted or does not exist. Remove the binding or restore "
+            "the prompt before running."
+        )
+    version = agent.get("prompt_version") or prompt.get("current_version") or 0
+    row = await prompt_service.get_version(db, str(prompt_id), int(version))
+    if row is None:
+        raise RunError(
+            f"prompt '{prompt_id}' has no version {version}. "
+            "Rebind the agent to an existing version before running."
+        )
+    return row.get("content") or "", str(prompt_id), int(version)
+
+
 async def run_agent_stream(
     db: FirestoreDB,
     agent: dict,
@@ -697,9 +734,17 @@ async def run_agent_stream(
             messages = [ChatMessage(**m) for m in run["checkpoint"]["messages"]]
             tool_calls_out = []
         else:
-            if agent.get("system_prompt"):
+            system_text, bound_prompt_id, bound_prompt_version = await resolve_agent_system_prompt(db, agent)
+            if bound_prompt_id:
+                # The trace records the prompt version that actually
+                # ran, not the agent's own version number.
+                run["prompt_id"] = bound_prompt_id
+                run["prompt_version"] = bound_prompt_version
+                run["system_prompt_version"] = bound_prompt_version
+                run_store.save_run(db, run)
+            if system_text:
                 system = await secret_service.resolve_secret_refs(
-                    db, agent.get("workspace_id"), agent["system_prompt"]
+                    db, agent.get("workspace_id"), system_text
                 )
                 messages.append(ChatMessage(role="system", content=system))
             # Memory mode is the agent's own setting: off means this run

@@ -166,6 +166,7 @@ export interface SecretSummary {
 export interface PromptVersion {
   version?: number
   content?: string
+  commit_message?: string | null
 }
 
 export interface ModelInfo {

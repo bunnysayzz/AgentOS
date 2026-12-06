@@ -13,6 +13,13 @@ class AgentBase(BaseModel):
     name: str = Field(..., max_length=256)
     description: str | None = Field(None, max_length=4096)
     system_prompt: str | None = None
+    # Optional binding to a Prompt Registry prompt. When set, the
+    # runtime runs the bound prompt version's content instead of the
+    # raw system_prompt string, and the trace records which prompt
+    # version actually ran. prompt_version None means follow the
+    # prompt's current version; a number pins that exact version.
+    prompt_id: str | None = Field(None, max_length=64)
+    prompt_version: int | None = Field(None, ge=1)
     model_provider: str = Field("openai", max_length=64)
     model_name: str = Field("gpt-4o", max_length=128)
     temperature: float = Field(0.7, ge=0.0, le=2.0)
@@ -46,6 +53,8 @@ class AgentUpdate(BaseModel):
     name: str | None = Field(None, max_length=256)
     description: str | None = Field(None, max_length=4096)
     system_prompt: str | None = None
+    prompt_id: str | None = Field(None, max_length=64)
+    prompt_version: int | None = Field(None, ge=1)
     model_provider: str | None = Field(None, max_length=64)
     model_name: str | None = Field(None, max_length=128)
     temperature: float | None = Field(None, ge=0.0, le=2.0)

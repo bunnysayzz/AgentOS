@@ -112,14 +112,47 @@ async def agent_provider_warnings(
     return []
 
 
+async def _validate_prompt_binding(
+    db: FirestoreDB, workspace_id: str, prompt_id: str | None, prompt_version: int | None
+) -> None:
+    """Check a prompt binding points at a real prompt + version.
+
+    Prompts are workspace-scoped, so the prompt must live in this
+    workspace. A missing prompt or a missing pinned version is a 400
+    at write time, not a failed run later.
+    """
+    if not prompt_id:
+        return
+    from app.services import prompt_service
+
+    prompt = await prompt_service.get_prompt_by_id(db, str(prompt_id))
+    if prompt is None or str(prompt.get("workspace_id") or "") != str(workspace_id):
+        raise AgentError(
+            f"prompt '{prompt_id}' does not exist in this workspace",
+            status_code=400,
+        )
+    if prompt_version is not None:
+        version = await prompt_service.get_version(db, str(prompt_id), int(prompt_version))
+        if version is None:
+            raise AgentError(
+                f"prompt '{prompt_id}' has no version {prompt_version}",
+                status_code=400,
+            )
+
+
 async def create_agent(db: FirestoreDB, workspace_id: str, agent_in: AgentCreate) -> dict:
     """Create a new agent within a workspace."""
     _validate_model_provider(agent_in.model_provider)
+    await _validate_prompt_binding(
+        db, str(workspace_id), agent_in.prompt_id, agent_in.prompt_version
+    )
     agent = stamp({
         "workspace_id": str(workspace_id),
         "name": agent_in.name,
         "description": agent_in.description,
         "system_prompt": agent_in.system_prompt,
+        "prompt_id": agent_in.prompt_id,
+        "prompt_version": agent_in.prompt_version,
         "model_provider": agent_in.model_provider,
         "model_name": agent_in.model_name,
         "temperature": agent_in.temperature,
@@ -161,8 +194,20 @@ async def update_agent(db: FirestoreDB, agent: dict, agent_in: AgentUpdate) -> d
     update_data = agent_in.model_dump(exclude_unset=True)
     if "model_provider" in update_data and update_data.get("model_provider"):
         _validate_model_provider(update_data["model_provider"])
+    if "prompt_id" in update_data or "prompt_version" in update_data:
+        # Validate the binding as a whole: the prompt id may come
+        # from this update or from the stored agent, same for the
+        # pinned version. Clearing the prompt id clears the pin too.
+        prompt_id = update_data.get("prompt_id", agent.get("prompt_id"))
+        prompt_version = update_data.get("prompt_version", agent.get("prompt_version"))
+        if prompt_id is None:
+            prompt_version = None
+            update_data["prompt_version"] = None
+        await _validate_prompt_binding(
+            db, str(agent.get("workspace_id") or ""), prompt_id, prompt_version
+        )
 
-    config_fields = {"system_prompt", "model_provider", "model_name", "temperature", "max_tokens", "config", "tool_ids"}
+    config_fields = {"system_prompt", "prompt_id", "prompt_version", "model_provider", "model_name", "temperature", "max_tokens", "config", "tool_ids"}
     if config_fields & set(update_data.keys()):
         agent["version"] = (agent.get("version") or 1) + 1
 
@@ -324,6 +369,33 @@ async def clone_agent(db: FirestoreDB, source: dict, target_workspace_id: str) -
                 "does not exist in the target workspace"
             )
 
+    # Prompt binding: prompts are workspace-scoped, so the binding
+    # only survives when the target workspace has the same prompt.
+    # Otherwise it is dropped with a warning, never silently, and the
+    # clone falls back to its copied system prompt text.
+    from app.services import prompt_service
+
+    prompt_id = source.get("prompt_id")
+    prompt_version = source.get("prompt_version")
+    if prompt_id:
+        target_prompt = await prompt_service.get_prompt_by_id(db, str(prompt_id))
+        if target_prompt is None or str(target_prompt.get("workspace_id") or "") != str(target_workspace_id):
+            clone_warnings.append(
+                f"prompt binding '{prompt_id}' was not copied: "
+                "that prompt does not exist in the target workspace"
+            )
+            prompt_id = None
+            prompt_version = None
+        elif prompt_version is not None:
+            version = await prompt_service.get_version(db, str(prompt_id), int(prompt_version))
+            if version is None:
+                clone_warnings.append(
+                    f"prompt binding '{prompt_id}' was not copied: "
+                    f"version {prompt_version} does not exist in the target workspace"
+                )
+                prompt_id = None
+                prompt_version = None
+
     source_desc = (source.get("description") or "").strip()
     description = source_desc + (
         "\n\nCloned from the AgentOS community gallery." if source_desc
@@ -335,6 +407,8 @@ async def clone_agent(db: FirestoreDB, source: dict, target_workspace_id: str) -
         "name": source.get("name", "Untitled agent"),
         "description": description,
         "system_prompt": source.get("system_prompt"),
+        "prompt_id": prompt_id,
+        "prompt_version": prompt_version,
         "model_provider": source.get("model_provider", "openai"),
         "model_name": source.get("model_name", "gpt-4o"),
         "temperature": source.get("temperature", 0.7),
