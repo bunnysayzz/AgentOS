@@ -6,6 +6,7 @@ import {
   RocketIcon, SearchIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
+import { fetchGalleryAgents } from '@/services/graphql'
 import { apiErrorMessage } from '@/types/api'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
@@ -48,7 +49,7 @@ export default function Gallery() {
 
   const { data: agents, isLoading, isError, refetch } = useQuery({
     queryKey: ['gallery'],
-    queryFn: () => api.get('/gallery/').then((r) => r.data),
+    queryFn: () => fetchGalleryAgents(),
   })
 
   const { mutate: clone, isPending: cloning } = useMutation({

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { PlusIcon, XIcon } from '@/components/Icons'
 import api from '@/services/api'
+import { fetchEvalRuns, fetchEvalSuites } from '@/services/graphql'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import PageHeader from '@/components/PageHeader'
@@ -35,7 +36,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
 
   const { data: suites } = useQuery({
     queryKey: ['eval-suites', wsId],
-    queryFn: () => api.get<EvalSuite[]>(`/workspaces/${wsId}/evaluations/suites`).then((r) => r.data),
+    queryFn: () => fetchEvalSuites({ workspaceId: wsId }),
     enabled: !!wsId,
   })
 
@@ -47,7 +48,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
 
   const { data: runs } = useQuery({
     queryKey: ['eval-runs', wsId, selectedSuiteId],
-    queryFn: () => api.get<EvalRun[]>(`/workspaces/${wsId}/evaluations/runs`, { params: { suite_id: selectedSuiteId ?? undefined } }).then((r) => r.data),
+    queryFn: () => fetchEvalRuns({ workspaceId: wsId, suiteId: selectedSuiteId ?? null }),
     enabled: !!wsId && !!selectedSuiteId,
   })
 

@@ -9,7 +9,12 @@ vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
 }))
 
+vi.mock('@/services/graphql', () => ({
+  fetchApiKeys: vi.fn(),
+}))
+
 import api from '@/services/api'
+import { fetchApiKeys } from '@/services/graphql'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
@@ -85,35 +90,28 @@ describe('API key scopes', () => {
   })
 
   it('lists each key with its scopes', async () => {
-    ;(api.get as any).mockImplementation((url: string) => {
-      if (url === '/api-keys/') {
-        return Promise.resolve({
-          data: [
-            {
-              id: '1',
-              name: 'Read key',
-              key_prefix: 'agos_1111',
-              is_active: true,
-              scopes: 'read,write',
-              last_used_at: null,
-              expires_at: null,
-              created_at: '2026-12-06T00:00:00Z',
-            },
-            {
-              id: '2',
-              name: 'Legacy key',
-              key_prefix: 'agos_2222',
-              is_active: true,
-              scopes: null,
-              last_used_at: null,
-              expires_at: null,
-              created_at: '2026-12-06T00:00:00Z',
-            },
-          ],
-        })
-      }
-      return Promise.resolve({ data: [] })
-    })
+    ;(fetchApiKeys as any).mockResolvedValue([
+      {
+        id: '1',
+        name: 'Read key',
+        key_prefix: 'agos_1111',
+        is_active: true,
+        scopes: 'read,write',
+        last_used_at: null,
+        expires_at: null,
+        created_at: '2026-12-06T00:00:00Z',
+      },
+      {
+        id: '2',
+        name: 'Legacy key',
+        key_prefix: 'agos_2222',
+        is_active: true,
+        scopes: null,
+        last_used_at: null,
+        expires_at: null,
+        created_at: '2026-12-06T00:00:00Z',
+      },
+    ])
     renderPage()
     await waitFor(() => expect(screen.getByText('Scopes: Read, Write')).toBeInTheDocument())
     expect(screen.getByText('Scopes: Full access')).toBeInTheDocument()

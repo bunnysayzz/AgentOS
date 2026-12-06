@@ -11,7 +11,12 @@ vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn(), put: vi.fn() },
 }))
 
+vi.mock('@/services/graphql', () => ({
+  fetchPrompts: vi.fn(),
+}))
+
 import api from '@/services/api'
+import { fetchPrompts } from '@/services/graphql'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
@@ -37,9 +42,9 @@ describe('Prompts new version', () => {
     useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: false, is_superuser: false, email_verified: true } as never })
     queryClient.clear()
     vi.clearAllMocks()
+    ;(fetchPrompts as any).mockResolvedValue(promptList)
     ;(api.get as any).mockImplementation((url: string) => {
       if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
-      if (url === '/workspaces/ws1/prompts') return Promise.resolve({ data: promptList })
       if (url === '/prompts/p1/versions') return Promise.resolve({ data: [{ id: 'v1', version: 1, content: 'Review this diff: {{diff}}', commit_message: 'Initial version', created_at: '2026-08-02T10:00:00Z' }] })
       if (url === '/prompts/p1/versions/1') return Promise.resolve({ data: { id: 'v1', version: 1, content: 'Review this diff: {{diff}}', commit_message: 'Initial version', created_at: '2026-08-02T10:00:00Z' } })
       return Promise.resolve({ data: [] })
@@ -94,9 +99,9 @@ describe('Prompts detail page', () => {
     useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: false, is_superuser: false, email_verified: true } as never })
     queryClient.clear()
     vi.clearAllMocks()
+    ;(fetchPrompts as any).mockResolvedValue(promptList)
     ;(api.get as any).mockImplementation((url: string) => {
       if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
-      if (url === '/workspaces/ws1/prompts') return Promise.resolve({ data: promptList })
       if (url === '/prompts/p1/versions') return Promise.resolve({ data: [{ id: 'v1', version: 1, content: 'Review this diff: {{diff}}', commit_message: 'Initial version', created_at: '2026-08-02T10:00:00Z' }] })
       if (url === '/prompts/p1/versions/1') return Promise.resolve({ data: { id: 'v1', version: 1, content: 'Review this diff: {{diff}}', commit_message: 'Initial version', created_at: '2026-08-02T10:00:00Z' } })
       return Promise.resolve({ data: [] })

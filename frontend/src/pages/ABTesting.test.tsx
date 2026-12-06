@@ -11,7 +11,13 @@ vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
 }))
 
+vi.mock('@/services/graphql', () => ({
+  fetchAbTests: vi.fn(),
+  fetchAbTestResults: vi.fn(),
+}))
+
 import api from '@/services/api'
+import { fetchAbTests } from '@/services/graphql'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
@@ -33,6 +39,7 @@ describe('ABTesting', () => {
     useToastStore.getState().clearToasts()
     queryClient.clear()
     vi.clearAllMocks()
+    ;(fetchAbTests as any).mockResolvedValue([])
     ;(api.get as any).mockImplementation((url: string) => {
       if (url.includes('/prompts')) return Promise.resolve({ data: [] })
       return Promise.resolve({ data: [] })

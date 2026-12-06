@@ -42,13 +42,15 @@ async def resolve_tools(
     after: str | None = None,
     last: int | None = None,
     before: str | None = None,
+    include_inactive: bool | None = None,
 ) -> ToolConnection:
     """Tools in a workspace (own plus public). REST twin: GET .../tools."""
     ctx = info.context
     workspace = await require_workspace(ctx, str(workspace_id), "read")
     rows, total = await fetch_all(
         lambda page, page_size: tool_service.list_workspace_tools(
-            ctx.db, str(workspace["id"]), page=page, page_size=page_size
+            ctx.db, str(workspace["id"]), page=page, page_size=page_size,
+            include_inactive=bool(include_inactive),
         )
     )
     await _fill_circuit_breakers(rows)

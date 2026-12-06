@@ -11,7 +11,12 @@ vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn(), put: vi.fn() },
 }))
 
+vi.mock('@/services/graphql', () => ({
+  fetchOrchestrators: vi.fn(),
+}))
+
 import api from '@/services/api'
+import { fetchOrchestrators } from '@/services/graphql'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
@@ -50,9 +55,9 @@ describe('Orchestrators', () => {
     useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A' } as never })
     queryClient.clear()
     vi.clearAllMocks()
+    ;(fetchOrchestrators as any).mockResolvedValue(orchestratorList)
     ;(api.get as any).mockImplementation((url: string) => {
       if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
-      if (url === '/workspaces/ws1/orchestrators') return Promise.resolve({ data: { orchestrators: orchestratorList, total: 1 } })
       if (url === '/workspaces/ws1/agents/') return Promise.resolve({ data: agentList })
       return Promise.resolve({ data: [] })
     })

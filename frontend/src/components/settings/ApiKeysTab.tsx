@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
+import { fetchApiKeys } from '@/services/graphql'
 import { apiErrorDetail } from '@/types/api'
 import { toast } from '@/components/Toast'
 import { confirm } from '@/components/ConfirmDialog'
@@ -59,7 +60,7 @@ export default function ApiKeysTab() {
 
   const { data: keys, isLoading } = useQuery({
     queryKey: ['api-keys'],
-    queryFn: () => api.get<ApiKey[]>('/api-keys/').then((r) => r.data),
+    queryFn: () => fetchApiKeys(),
   })
 
   const createMutation = useMutation({

@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ActivityIcon, AlertTriangleIcon, BarChart3Icon, ClockIcon, DollarSignIcon, ListOrderedIcon, PhoneIcon, PlusIcon, SendIcon } from '@/components/Icons'
 import api from '@/services/api'
+import { fetchAuditLogs, fetchTelemetryEvents, fetchTelemetryStats } from '@/services/graphql'
 import PageHeader from '@/components/PageHeader'
 import CreateModal from '@/components/CreateModal'
 import RequireWorkspace from '@/components/RequireWorkspace'
@@ -87,19 +88,19 @@ function TelemetryContent({ wsId }: { wsId: string }) {
 
   const { data: stats } = useQuery({
     queryKey: ['telemetry-stats', wsId],
-    queryFn: () => api.get(`/workspaces/${wsId}/events/stats`, { params: { days: 7 } }).then((r) => r.data),
+    queryFn: () => fetchTelemetryStats({ workspaceId: wsId }),
     enabled: !!wsId,
   })
 
   const { data: events } = useQuery({
     queryKey: ['telemetry-events', wsId, sevFilter],
-    queryFn: () => api.get(`/workspaces/${wsId}/events`, { params: { severity: sevFilter || undefined, limit: 50 } }).then((r) => r.data),
+    queryFn: () => fetchTelemetryEvents({ workspaceId: wsId, severity: sevFilter || null }),
     enabled: !!wsId,
   })
 
   const { data: auditLogs } = useQuery({
     queryKey: ['audit-logs', wsId],
-    queryFn: () => api.get(`/workspaces/${wsId}/audit-logs`, { params: { limit: 50 } }).then((r) => r.data),
+    queryFn: () => fetchAuditLogs({ workspaceId: wsId }),
     enabled: !!wsId,
   })
 

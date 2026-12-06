@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ChevronRightIcon, PlusIcon, WorkflowIcon } from '@/components/Icons'
 import api from '@/services/api'
+import { fetchWorkflows } from '@/services/graphql'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import PageHeader from '@/components/PageHeader'
@@ -51,7 +52,7 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
 
   const { data: workflows, isLoading } = useQuery({
     queryKey: ['workflows', wsId],
-    queryFn: () => api.get<WF[]>(`/workspaces/${wsId}/workflows/`).then((r) => r.data),
+    queryFn: () => fetchWorkflows({ workspaceId: wsId }),
     enabled: !!wsId,
   })
 

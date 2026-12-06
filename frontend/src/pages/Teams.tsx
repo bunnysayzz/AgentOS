@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { BotIcon, PlusIcon } from '@/components/Icons'
 import api from '@/services/api'
+import { fetchTeams } from '@/services/graphql'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import PageHeader from '@/components/PageHeader'
@@ -90,7 +91,7 @@ function TeamsContent({ wsId }: { wsId: string }) {
 
   const { data: teamsData, isLoading } = useQuery({
     queryKey: ['teams', wsId],
-    queryFn: () => api.get(`/workspaces/${wsId}/teams`).then((r) => r.data),
+    queryFn: () => fetchTeams({ workspaceId: wsId }),
     enabled: !!wsId,
   })
   const { data: agentsData } = useQuery({
@@ -99,7 +100,9 @@ function TeamsContent({ wsId }: { wsId: string }) {
     enabled: !!wsId,
   })
 
-  const teams: Team[] = Array.isArray(teamsData) ? teamsData : (teamsData?.teams ?? [])
+  // The GraphQL fetcher returns a plain array (the old REST envelope
+  // { teams: [...] } is gone with the migration).
+  const teams: Team[] = teamsData ?? []
   const agents: Agent[] = Array.isArray(agentsData) ? agentsData : (agentsData?.agents ?? [])
   const selected = teams.find((t) => t.id === selectedId) ?? null
   const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? id
