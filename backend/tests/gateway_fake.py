@@ -62,4 +62,5 @@ def record_ledger_row(db, request, response, kwargs):
         trace_id=str(run["id"]),
         eval_run_id=(kwargs or {}).get("eval_run_id"),
         user_id=(kwargs or {}).get("user_id"),
+        ab_variant_id=(kwargs or {}).get("ab_variant_id"),
     )

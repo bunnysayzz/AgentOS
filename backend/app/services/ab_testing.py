@@ -89,6 +89,50 @@ def get_running_test(db: FirestoreDB, test_id: str) -> dict | None:
     return test
 
 
+def resolve_variant(
+    db: FirestoreDB,
+    prompt_id: str | None,
+    test_id: str | None = None,
+    run_id: str | None = None,
+    workspace_id: str | None = None,
+    rng: object = None,
+) -> dict | None:
+    """One shared variant resolution for the runtime and the gateway.
+
+    Finds the running test (the named test when ``test_id`` is given,
+    else the running test for ``prompt_id``) and picks one variant
+    per its traffic_split. Returns the variant row, or None when no
+    running test matches or the test has no variants.
+
+    ``run_id`` seeds the pick, so every call for the same run resolves
+    the same variant: a multi-turn run never flips mid-run, and the
+    runtime and the gateway agree for that run without sharing state.
+    Without a run id the pick uses the global random, as before.
+    ``rng`` is an injectable ``random`` module (tests pass a seeded one).
+    """
+    import random as _random
+
+    test = None
+    if test_id:
+        test = get_running_test(db, str(test_id))
+    elif prompt_id:
+        if workspace_id:
+            test = get_running_test_for_prompt(db, str(workspace_id), str(prompt_id))
+        else:
+            running = [
+                t for t in db.query(AB_TESTS, "prompt_id", str(prompt_id))
+                if t.get("status") == "running"
+            ]
+            if running:
+                running.sort(key=lambda t: t.get("started_at") or "", reverse=True)
+                test = running[0]
+    if test is None:
+        return None
+    if rng is None and run_id is not None:
+        rng = _random.Random(str(run_id))
+    return pick_variant(db, test, rng=rng)
+
+
 def pick_variant(db: FirestoreDB, test: dict, rng: object = None) -> dict | None:
     """Pick one variant of a running test, weighted by ``traffic_split``.
 

@@ -89,6 +89,8 @@ async def create_run(
     prompt_id: str | None = None,
     prompt_version: int | None = None,
     eval_run_id: str | None = None,
+    ab_variant_id: str | None = None,
+    ab_test_id: str | None = None,
 ) -> dict:
     """Create a run row in pending status. The caller flips it to running."""
     import uuid
@@ -112,6 +114,11 @@ async def create_run(
         "system_prompt_version": bound_prompt_version or (agent.get("version") or 1),
         "prompt_id": str(bound_prompt_id) if bound_prompt_id else None,
         "prompt_version": bound_prompt_version,
+        # A/B test variant served by this run, resolved at run start
+        # (see agent_runtime): the variant id plus its test, so the
+        # trace says which variant served without a second lookup.
+        "ab_variant_id": str(ab_variant_id) if ab_variant_id else None,
+        "ab_test_id": str(ab_test_id) if ab_test_id else None,
         "workspace_id": str(agent.get("workspace_id") or ""),
         "session_id": session_id or str(uuid.uuid4()),
         "user_id": str(user_id) if user_id else None,
@@ -186,6 +193,10 @@ async def create_gateway_run(
         "system_prompt_version": 1,
         "prompt_id": None,
         "prompt_version": None,
+        # A/B variant served by this gateway call, resolved in route()
+        # through the same shared function the runtime uses.
+        "ab_variant_id": None,
+        "ab_test_id": None,
         "workspace_id": str(workspace_id) if workspace_id else "",
         "session_id": str(uuid.uuid4()),
         "user_id": str(user_id) if user_id else None,
@@ -492,6 +503,7 @@ async def add_step(db: FirestoreDB, run: dict, step: dict) -> dict:
         "tool_name": step.get("tool_name"),
         "tool_version": step.get("tool_version"),
         "tool_args": step.get("tool_args"),
+        "ab_variant_id": step.get("ab_variant_id"),
         "duration_ms": step.get("duration_ms"),
         "prompt_tokens": step.get("prompt_tokens") or 0,
         "completion_tokens": step.get("completion_tokens") or 0,
@@ -577,6 +589,8 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
         "prompt_id": run.get("prompt_id"),
         "prompt_version": run.get("prompt_version"),
         "system_prompt_version": run.get("system_prompt_version"),
+        "ab_variant_id": run.get("ab_variant_id"),
+        "ab_test_id": run.get("ab_test_id"),
         "workspace_id": str(run.get("workspace_id") or ""),
         "session_id": run.get("session_id"),
         "user_id": run.get("user_id"),
@@ -623,6 +637,7 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
                 "tool_name": s.get("tool_name"),
                 "tool_version": s.get("tool_version"),
                 "tool_args": s.get("tool_args"),
+                "ab_variant_id": s.get("ab_variant_id"),
                 "duration_ms": s.get("duration_ms"),
                 "prompt_tokens": s.get("prompt_tokens") or 0,
                 "completion_tokens": s.get("completion_tokens") or 0,

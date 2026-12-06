@@ -51,6 +51,7 @@ from app.core.db import FirestoreDB, now_iso
 from app.models.mcp import LLMProvider
 from app.schemas.mcp import ChatCompletionRequest, ChatMessage
 from app.services import (
+    ab_testing,
     guardrails,
     mcp_service,
     run_store,
@@ -435,6 +436,7 @@ async def _call_model(
     run: dict | None = None,
     eval_run_id: str | None = None,
     budget: dict | None = None,
+    ab_variant_id: str | None = None,
 ) -> dict:
     """One LLM call with tools when bound, plain completion otherwise.
 
@@ -446,6 +448,9 @@ async def _call_model(
     the ledger row instead of creating a second run for the same call.
     ``budget`` is the loop's resolved run budget: the gateway enforces
     it (the one reservation point), the loop never reserves itself.
+    ``ab_variant_id`` is the variant this run serves (resolved once at
+    run start): the gateway records it on the ledger row instead of
+    picking a second variant, so a run never flips mid-run.
     """
     preferred = _preferred_provider(agent)
     request = ChatCompletionRequest(
@@ -470,6 +475,11 @@ async def _call_model(
     # stand-ins in tests (and older callers) do not accept the kwarg.
     if budget is not None and budget.get("max_cost_usd") is not None:
         extra["budget"] = budget
+    # Same rule for the served variant: only pass it when this run
+    # serves one, so non-A/B callers and their stand-ins see no new
+    # kwarg.
+    if ab_variant_id is not None:
+        extra["ab_variant_id"] = ab_variant_id
     if tool_schemas:
         return await mcp_service.route_chat_completion_raw(
             db,
@@ -835,6 +845,23 @@ async def run_agent_stream(
                 run["prompt_id"] = bound_prompt_id
                 run["prompt_version"] = bound_prompt_version
                 run["system_prompt_version"] = bound_prompt_version
+                # A/B: the variant is a property of the prompt binding,
+                # so it is resolved here at run start, once per run,
+                # not in the gateway. A bound prompt under a running
+                # test serves the picked variant's content instead of
+                # the bound version's; every turn of this run serves
+                # the same variant, and the gateway is told which one
+                # so it records it instead of picking a second.
+                variant = ab_testing.resolve_variant(
+                    db, bound_prompt_id,
+                    run_id=str(run["id"]),
+                    workspace_id=agent.get("workspace_id"),
+                )
+                if variant is not None:
+                    run["ab_variant_id"] = str(variant["id"])
+                    run["ab_test_id"] = str(variant.get("test_id") or "")
+                    if variant.get("content"):
+                        system_text = variant["content"]
                 run_store.save_run(db, run)
             if system_text:
                 system = await secret_service.resolve_secret_refs(
@@ -1175,7 +1202,7 @@ async def run_agent_stream(
                 # point): a refused call raises BudgetExceededError
                 # here, and the loop records the block the same way
                 # its own pre-call check used to.
-                raw = await _call_model(db, agent, messages, tool_schemas, execution_id, api_key_override, run.get("user_id"), run=run, eval_run_id=eval_run_id, budget=budget)
+                raw = await _call_model(db, agent, messages, tool_schemas, execution_id, api_key_override, run.get("user_id"), run=run, eval_run_id=eval_run_id, budget=budget, ab_variant_id=run.get("ab_variant_id"))
             except BudgetExceededError as exc:
                 await run_store.add_step(db, run, {
                     "kind": "guardrail",
@@ -1211,6 +1238,7 @@ async def run_agent_stream(
                 "prompt_tokens": prompt_tokens,
                 "completion_tokens": completion_tokens,
                 "cost_usd": cost,
+                "ab_variant_id": run.get("ab_variant_id"),
             })
             tool_warnings = raw.get("tool_warnings") or []
             if tool_warnings:
@@ -1298,6 +1326,7 @@ async def run_agent_stream(
             "status": "completed",
             "output": final_content,
             "tool_calls": tool_calls_out,
+            "ab_variant_id": run.get("ab_variant_id"),
             "usage": {
                 "prompt_tokens": run.get("prompt_tokens") or 0,
                 "completion_tokens": run.get("completion_tokens") or 0,
@@ -1390,6 +1419,7 @@ async def run_agent(
         "usage": usage,
         "provider": (run or {}).get("_provider") or "",
         "model": (run or {}).get("_model") or "",
+        "ab_variant_id": (run or {}).get("ab_variant_id"),
         "pending_approval": final.get("pending_approval") or (run or {}).get("pending_approval"),
         "events": events,
     }
