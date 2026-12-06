@@ -10,6 +10,7 @@ Limits (configurable via env):
 - ``RATE_LIMIT_ENABLED`` (default true)
 - ``RATE_LIMIT_AUTH_PER_MIN`` - /auth/* (default 20/min/IP)
 - ``RATE_LIMIT_CHAT_PER_MIN`` - /mcp/chat/* (default 60/min/IP)
+- ``RATE_LIMIT_GRAPHQL_PER_MIN`` - /graphql (default 300/min/IP)
 - ``RATE_LIMIT_DEFAULT_PER_MIN`` - everything else (default 300/min/IP)
 """
 
@@ -88,6 +89,8 @@ def _scope(path: str) -> str:
         return "auth"
     if path.startswith("/api/v1/mcp/chat"):
         return "chat"
+    if path.startswith("/graphql"):
+        return "graphql"
     return "default"
 
 
@@ -96,6 +99,8 @@ def _limit_for(scope: str) -> int:
         return max(getattr(settings, "RATE_LIMIT_AUTH_PER_MIN", 20), 1)
     if scope == "chat":
         return max(getattr(settings, "RATE_LIMIT_CHAT_PER_MIN", 60), 1)
+    if scope == "graphql":
+        return max(getattr(settings, "RATE_LIMIT_GRAPHQL_PER_MIN", 300), 1)
     return max(getattr(settings, "RATE_LIMIT_DEFAULT_PER_MIN", 300), 1)
 
 
@@ -107,7 +112,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self.enabled = bool(getattr(settings, "RATE_LIMIT_ENABLED", True))
 
     async def dispatch(self, request: Request, call_next: Callable):
-        if self.enabled and request.url.path.startswith("/api/v1"):
+        if self.enabled and request.url.path.startswith(("/api/v1", "/graphql")):
             ip = _client_ip(request)
             scope = _scope(request.url.path)
             limit = _limit_for(scope)
