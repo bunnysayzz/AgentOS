@@ -8,7 +8,12 @@ import {
   RocketIcon, SparklesIcon, UsersIcon, WorkflowIcon, WrenchIcon, DollarSignIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
-import { fetchDashboardStats, fetchWorkspaceStats } from '@/services/graphql'
+import {
+  fetchDashboardStats,
+  fetchWorkspaceStats,
+  isGraphQLUnauthenticatedError,
+} from '@/services/graphql'
+import type { DashboardStatsQuery } from '@/graphql/generated'
 import { toast } from '@/components/Toast'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
@@ -20,6 +25,140 @@ import DemoChat from '@/components/DemoChat'
 import MyInvites from '@/components/MyInvites'
 import { cn } from '@/utils/cn'
 import { apiErrorDetail, apiErrorStatus, errorMessage } from '../utils/apiError'
+
+// ─── REST fallback for dashboard stats ───────────────────────────
+// The REST twin GET /api/v1/dashboard/stats returns the same payload
+// in snake_case. It is the pre-GraphQL code path that rendered this
+// page fine for months, and it is what the Dashboard falls back to
+// when the GraphQL request fails or times out, so one stuck query can
+// never brick the page again. The mapper below converts the REST
+// payload into the GraphQL shape, so the render code below never
+// knows which transport answered.
+type RestRecentRun = {
+  run_id: string
+  agent_id: string
+  agent_name?: string | null
+  status?: string | null
+  model?: string | null
+  total_tokens?: number | null
+  cost_usd?: number | null
+  created_at?: string | null
+}
+
+type RestWorkspaceStats = {
+  agent_count?: number | null
+  workflow_count?: number | null
+  prompt_count?: number | null
+  tool_count?: number | null
+  team_count?: number | null
+  secret_count?: number | null
+  artifact_count?: number | null
+  telemetry_events?: number | null
+  telemetry_errors?: number | null
+  call_count?: number | null
+  total_tokens?: number | null
+  total_cost_usd?: number | null
+  run_count?: number | null
+  recent_runs?: RestRecentRun[] | null
+}
+
+type RestDashboardStats = {
+  workspaces?: { id: string; name: string; role?: string | null; created_at?: string | null }[] | null
+  workspace_count?: number | null
+  demo_workspace?: { id: string; name: string } | null
+  model_count?: number | null
+  call_count?: number | null
+  total_tokens?: number | null
+  total_cost_usd?: number | null
+  key_count?: number | null
+  configured_providers?: number | null
+  first_ws?: string | null
+  is_guest?: boolean | null
+  is_demo?: boolean | null
+  demo_available?: boolean | null
+  workspace?: RestWorkspaceStats | null
+}
+
+function restStatsToGraphQL(
+  r: RestDashboardStats,
+): DashboardStatsQuery['dashboardStats'] {
+  const ws = r.workspace ?? null
+  return {
+    workspaces: (r.workspaces ?? []).map((w) => ({
+      id: w.id,
+      name: w.name,
+      role: w.role ?? null,
+      createdAt: w.created_at ?? null,
+    })),
+    workspaceCount: r.workspace_count ?? 0,
+    demoWorkspace: r.demo_workspace
+      ? { id: r.demo_workspace.id, name: r.demo_workspace.name }
+      : null,
+    modelCount: r.model_count ?? 0,
+    callCount: r.call_count ?? 0,
+    totalTokens: r.total_tokens ?? 0,
+    totalCostUsd: r.total_cost_usd ?? 0,
+    keyCount: r.key_count ?? 0,
+    configuredProviders: r.configured_providers ?? 0,
+    firstWs: r.first_ws ?? null,
+    isGuest: r.is_guest ?? false,
+    isDemo: r.is_demo ?? false,
+    demoAvailable: r.demo_available ?? false,
+    workspace: ws
+      ? {
+          agentCount: ws.agent_count ?? 0,
+          workflowCount: ws.workflow_count ?? 0,
+          promptCount: ws.prompt_count ?? 0,
+          toolCount: ws.tool_count ?? 0,
+          teamCount: ws.team_count ?? 0,
+          secretCount: ws.secret_count ?? 0,
+          artifactCount: ws.artifact_count ?? 0,
+          telemetryEvents: ws.telemetry_events ?? 0,
+          telemetryErrors: ws.telemetry_errors ?? 0,
+          callCount: ws.call_count ?? 0,
+          totalTokens: ws.total_tokens ?? 0,
+          totalCostUsd: ws.total_cost_usd ?? 0,
+          runCount: ws.run_count ?? 0,
+          recentRuns: (ws.recent_runs ?? []).map((run) => ({
+            runId: run.run_id,
+            agentId: run.agent_id,
+            agentName: run.agent_name ?? null,
+            status: run.status ?? null,
+            model: run.model ?? '',
+            totalTokens: run.total_tokens ?? 0,
+            costUsd: run.cost_usd ?? 0,
+            createdAt: run.created_at ?? null,
+          })),
+        }
+      : null,
+  }
+}
+
+// The REST endpoint validates workspace_id as a UUID, the GraphQL
+// field does not. A stale persisted selection that is not a UUID
+// would 422 the fallback, so leave it off and let the backend heal
+// to the default workspace instead.
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+// Error state when both transports fail: a Retry button, never an
+// eternal skeleton.
+function DashboardError({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="glass-panel p-6 sm:p-8 text-center space-y-4" role="alert">
+      <h1 className="text-xl font-semibold tracking-tight text-surface-100">
+        Could not load the dashboard
+      </h1>
+      <p className="text-sm text-surface-400 max-w-md mx-auto">
+        The dashboard numbers did not load. Your workspaces and data are
+        fine, this page just could not reach them right now.
+      </p>
+      <button onClick={onRetry} className="btn-primary inline-flex items-center gap-2">
+        Retry
+      </button>
+    </div>
+  )
+}
 
 const QUICK_ACTIONS = [
   { label: 'New Workspace', icon: UsersIcon, color: 'text-primary-400', path: '/workspaces?new=1' },
@@ -150,18 +289,36 @@ export default function Dashboard() {
     seedDemo()
   }
 
-  // ─── Dashboard stats - ONE GraphQL query ────────────────────────
-  // The REST aggregate endpoint is gone from this page: dashboardStats
-  // carries the same payload (global totals plus the selected
-  // workspace block), already camelCase, so the only mapping left is
-  // recentRuns, whose render code reads snake_case keys.
+  // ─── Dashboard stats - ONE GraphQL query, REST fallback ────────
+  // dashboardStats carries the same payload as the old REST aggregate
+  // (global totals plus the selected workspace block), already
+  // camelCase, so the only mapping left is recentRuns, whose render
+  // code reads snake_case keys. If the GraphQL request fails or times
+  // out, the REST twin GET /api/v1/dashboard/stats answers instead:
+  // a single stuck query used to leave this page on its skeleton
+  // forever, with no error and no way back. Auth failures are not
+  // retried over REST: the GraphQL client already refreshed once and
+  // logged out, and a second 401 would only loop that flow.
   const globalStatsQuery = useQuery({
     queryKey: ['dashboard-stats', selectedWorkspaceId],
     queryFn: async () => {
-      const d = await fetchDashboardStats({
-        workspaceId: selectedWorkspaceId ?? null,
-        days: 7,
-      })
+      let d: DashboardStatsQuery['dashboardStats']
+      try {
+        d = await fetchDashboardStats({
+          workspaceId: selectedWorkspaceId ?? null,
+          days: 7,
+        })
+      } catch (err) {
+        if (isGraphQLUnauthenticatedError(err)) throw err
+        const params: Record<string, string | number> = { days: 7 }
+        if (selectedWorkspaceId && UUID_RE.test(selectedWorkspaceId)) {
+          params.workspace_id = selectedWorkspaceId
+        }
+        const res = await api.get<RestDashboardStats>('/dashboard/stats', {
+          params,
+        })
+        d = restStatsToGraphQL(res.data)
+      }
       const workspaces: { id: string; name: string; created_at?: string }[] = (
         d.workspaces ?? []
       ).map((w) => ({
@@ -264,7 +421,12 @@ export default function Dashboard() {
     setSelectedWorkspace(first.id, first.name, 'signed-in')
   }, [stats, isAuthenticated, selectedWorkspaceId, selectedWorkspaceMode, setSelectedWorkspace, demoWorkspace, demoFetched])
 
-  // One layout while loading - no swap, no flash.
+  // One layout while loading - no swap, no flash. Both transports
+  // failed: show the error card with a Retry button, never an
+  // eternal skeleton.
+  if (globalStatsQuery.isError) {
+    return <DashboardError onRetry={() => globalStatsQuery.refetch()} />
+  }
   if (!stats) {
     return <DashboardSkeleton />
   }
