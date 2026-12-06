@@ -586,6 +586,7 @@ async def create_workflow(db: FirestoreDB, workspace_id: str, wf_in: WorkflowCre
             validate_timezone(wf_in.schedule_timezone)
         except ValueError as exc:
             raise WorkflowError(str(exc))
+    _validate_trigger_config(wf_in.trigger_type, wf_in.trigger_config)
 
     workflow = stamp({
         "workspace_id": str(workspace_id),
@@ -648,6 +649,11 @@ async def update_workflow(db: FirestoreDB, workflow: dict, wf_in: WorkflowUpdate
             update_data["schedule_timezone"] = validate_timezone(update_data["schedule_timezone"])
         except ValueError as exc:
             raise WorkflowError(str(exc))
+    if "trigger_type" in update_data or "trigger_config" in update_data:
+        _validate_trigger_config(
+            update_data.get("trigger_type", workflow.get("trigger_type")),
+            update_data.get("trigger_config", workflow.get("trigger_config")),
+        )
 
     for field, value in update_data.items():
         workflow[field] = value
@@ -689,24 +695,80 @@ async def get_or_create_webhook_token(db: FirestoreDB, workflow: dict) -> str:
     return token
 
 
-async def find_workflow_by_webhook_token(db: FirestoreDB, token: str) -> dict | None:
-    """Find an active workflow whose webhook token matches (used by the
+async def find_workflow_by_webhook_token(
+    db: FirestoreDB, token: str, include_draft: bool = False,
+) -> dict | None:
+    """Find a workflow whose webhook token matches (used by the
     unauthenticated inbound webhook route - the token IS the secret).
+
+    Production only matches ACTIVE workflows: a draft's webhook 404s
+    on the production path. The test path (?test=1) passes
+    ``include_draft`` so a draft can be exercised before publishing.
 
     Uses an indexed top-level query; falls back to a scan for legacy rows that
     only carry the token inside ``trigger_config``.
     """
+    statuses = (
+        (WorkflowStatus.ACTIVE.value, WorkflowStatus.DRAFT.value)
+        if include_draft
+        else (WorkflowStatus.ACTIVE.value,)
+    )
     for wf in db.query(WORKFLOWS, "webhook_token", token):
-        if not wf.get("deleted_at") and wf.get("status") == WorkflowStatus.ACTIVE.value:
+        if not wf.get("deleted_at") and wf.get("status") in statuses:
             return wf
     # Legacy fallback: rows created before the top-level field existed.
     for wf in db.query(WORKFLOWS):
-        if wf.get("deleted_at") or wf.get("status") != WorkflowStatus.ACTIVE.value:
+        if wf.get("deleted_at") or wf.get("status") not in statuses:
             continue
         cfg = wf.get("trigger_config") or {}
         if cfg.get("webhook_token") == token and not wf.get("webhook_token"):
             return wf
     return None
+
+
+# ─── Trigger config validation ─────────────────────
+
+FORM_FIELD_TYPES = ("text", "number", "email", "textarea", "select", "checkbox")
+
+
+def _validate_trigger_config(trigger_type: str | None, trigger_config: dict | None) -> None:
+    """Validate the trigger config for the workflow's trigger type.
+
+    Only the form trigger has a config shape today: ``fields`` is a
+    list of ``{name, type, required}`` (type defaults to ``text``).
+    Other trigger types accept any config (or none).
+    """
+    if (trigger_type or "") != "form" or trigger_config is None:
+        return
+    fields = trigger_config.get("fields")
+    if fields is None:
+        return
+    if not isinstance(fields, list):
+        raise WorkflowError("trigger_config.fields must be a list")
+    seen: set[str] = set()
+    for field in fields:
+        if not isinstance(field, dict):
+            raise WorkflowError("each form field must be an object with a name")
+        name = str(field.get("name") or "").strip()
+        if not name:
+            raise WorkflowError("each form field needs a non-empty name")
+        if name in seen:
+            raise WorkflowError(f"duplicate form field name '{name}'")
+        seen.add(name)
+        ftype = str(field.get("type") or "text").lower()
+        if ftype not in FORM_FIELD_TYPES:
+            raise WorkflowError(
+                f"form field '{name}' has unknown type '{ftype}' "
+                f"(one of: {', '.join(FORM_FIELD_TYPES)})"
+            )
+        if "required" in field and not isinstance(field["required"], bool):
+            raise WorkflowError(f"form field '{name}' required must be true or false")
+        if ftype == "select":
+            options = field.get("options")
+            if not isinstance(options, list) or not options or not all(
+                isinstance(o, str) and o for o in options
+            ):
+                raise WorkflowError(f"form field '{name}' is a select and needs non-empty options")
 
 
 # ─── Execution Lifecycle ──────────────────────────
@@ -715,15 +777,31 @@ async def find_workflow_by_webhook_token(db: FirestoreDB, token: str) -> dict | 
 async def create_execution(
     db: FirestoreDB, workflow: dict, input_data: dict | None = None,
     triggered_by: str | None = None,
+    trigger_source: str | None = None,
+    is_test: bool = False,
 ) -> dict:
-    if workflow.get("status") != WorkflowStatus.ACTIVE.value:
-        raise WorkflowError(f"Cannot execute workflow in '{workflow.get('status')}' status")
+    """Create a PENDING execution row.
+
+    ``trigger_source`` records which trigger fired it (manual, webhook,
+    form, schedule, test) so every execution row says how it started.
+    ``is_test`` marks test executions: they run the same DAG, but
+    deliver nodes stub their deliveries (plan section 7.3), and a test
+    run may start from a DRAFT workflow. A live run still needs ACTIVE.
+    """
+    status = workflow.get("status")
+    if is_test:
+        if status not in (WorkflowStatus.ACTIVE.value, WorkflowStatus.DRAFT.value):
+            raise WorkflowError(f"Cannot execute workflow in '{status}' status")
+    elif status != WorkflowStatus.ACTIVE.value:
+        raise WorkflowError(f"Cannot execute workflow in '{status}' status")
 
     execution = stamp({
         "workflow_id": workflow["id"],
         "status": WorkflowExecutionStatus.PENDING.value,
         "input_data": input_data,
         "triggered_by": triggered_by or "user",
+        "trigger_source": trigger_source or "manual",
+        "is_test": bool(is_test),
         "trigger_event": None,
         "output_data": None,
         "error_message": None,

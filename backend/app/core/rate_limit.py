@@ -130,3 +130,13 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 def reset_rate_limits() -> None:
     """Clear all windows (used in tests)."""
     _store._windows.clear()  # noqa: SLF001
+
+
+def check_scoped_limit(key: str, limit: int) -> bool:
+    """Sliding-window check for one endpoint scope (e.g. ``form:<ip>``).
+
+    Public endpoints with their own, tighter limit than the middleware's
+    per-scope default use this directly in the handler. Returns False
+    when the caller is over the limit.
+    """
+    return _store.check_and_bump(key, limit)

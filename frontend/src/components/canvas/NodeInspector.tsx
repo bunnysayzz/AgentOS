@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
+import { apiErrorMessage } from '@/types/api'
+import { toast } from '@/components/Toast'
+import { getApiBaseUrl } from '@/utils/runtimeEnv'
 import { useCanvasStore } from '@/stores/canvas'
 import type { NodeTypeEntry } from '@/types/canvas'
 import { getProviderLabel, type ProviderConfig } from '@/components/providers/types'
@@ -470,11 +473,302 @@ function AgentSubSlots({
     generic schema renderer, on agent nodes. */
 const SUBSLOT_FIELDS = new Set(['model_override', 'memory', 'tool_ids'])
 
+export interface FormField {
+  name: string
+  type?: string
+  required?: boolean
+  options?: string[]
+}
+
 export interface WorkflowSummary {
+  id: string
   name: string
   status: string
   trigger_type?: string
+  trigger_config?: { fields?: FormField[] } | null
+  schedule_cron?: string
+  schedule_timezone?: string
   version?: number
+}
+
+const TRIGGER_TYPES = ['manual', 'webhook', 'schedule', 'form'] as const
+const FORM_FIELD_TYPES = ['text', 'number', 'email', 'textarea', 'select', 'checkbox'] as const
+
+/**
+ * Trigger settings in the workflow panel: type, form field builder,
+ * cron editor with timezone, webhook URL (copy only), API curl.
+ * The rotate button stays hidden until T11 (webhook token rotation)
+ * lands; until then the URL is shown read-only.
+ */
+function TriggerSettings({ wsId, workflow }: { wsId: string; workflow: WorkflowSummary }) {
+  const qc = useQueryClient()
+  const [copied, setCopied] = useState<string | null>(null)
+  const [webhookPath, setWebhookPath] = useState<string | null>(null)
+  const [type, setType] = useState((workflow.trigger_type || 'manual').toLowerCase())
+  const [fields, setFields] = useState<FormField[]>(
+    (workflow.trigger_config?.fields || []).map((f) => ({ ...f, type: f.type || 'text' })),
+  )
+  const [cron, setCron] = useState(workflow.schedule_cron || '')
+  const [timezone, setTimezone] = useState(workflow.schedule_timezone || 'UTC')
+  const [fieldError, setFieldError] = useState<string | null>(null)
+
+  // Reset the editor when a different workflow (or a saved change) lands.
+  const sourceKey = JSON.stringify([
+    workflow.id,
+    workflow.trigger_type,
+    workflow.trigger_config,
+    workflow.schedule_cron,
+    workflow.schedule_timezone,
+  ])
+  const syncedKey = useRef(sourceKey)
+  useEffect(() => {
+    if (syncedKey.current === sourceKey) return
+    syncedKey.current = sourceKey
+    setType((workflow.trigger_type || 'manual').toLowerCase())
+    setFields((workflow.trigger_config?.fields || []).map((f) => ({ ...f, type: f.type || 'text' })))
+    setCron(workflow.schedule_cron || '')
+    setTimezone(workflow.schedule_timezone || 'UTC')
+    setFieldError(null)
+  }, [sourceKey, workflow])
+
+  const getToken = useMutation({
+    mutationFn: () =>
+      api
+        .get<{ webhook_path?: string }>(`/workspaces/${wsId}/workflows/${workflow.id}/webhook-token`)
+        .then((r) => r.data),
+    onSuccess: (data) => setWebhookPath(data.webhook_path || ''),
+    onError: (err: unknown) => toast.error('Webhook URL', apiErrorMessage(err, 'Could not load webhook URL (Admin role required)')),
+  })
+
+  const saveTrigger = useMutation({
+    mutationFn: (patch: Record<string, unknown>) =>
+      api.patch(`/workspaces/${wsId}/workflows/${workflow.id}`, patch).then((r) => r.data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['workflows', wsId] })
+      toast.success('Trigger saved', 'The workflow trigger is updated.')
+    },
+    onError: (err: unknown) => toast.error('Could not save trigger', apiErrorMessage(err)),
+  })
+
+  const copy = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(key)
+      setTimeout(() => setCopied(null), 1500)
+    } catch {
+      /* clipboard unavailable */
+    }
+  }
+
+  const save = () => {
+    const patch: Record<string, unknown> = { trigger_type: type }
+    if (type === 'form') {
+      const clean = fields
+        .map((f) => ({ ...f, name: f.name.trim(), type: f.type || 'text' }))
+        .filter((f) => f.name !== '')
+      const names = clean.map((f) => f.name)
+      if (new Set(names).size !== names.length) {
+        setFieldError('Form field names must be unique.')
+        return
+      }
+      for (const f of clean) {
+        if (f.type === 'select' && !(f.options || []).some((o) => o.trim() !== '')) {
+          setFieldError(`Select field '${f.name}' needs at least one option.`)
+          return
+        }
+      }
+      setFieldError(null)
+      patch.trigger_config = {
+        fields: clean.map((f) => ({
+          name: f.name,
+          type: f.type,
+          required: !!f.required,
+          ...(f.type === 'select'
+            ? { options: (f.options || []).map((o) => o.trim()).filter((o) => o !== '') }
+            : {}),
+        })),
+      }
+    }
+    if (type === 'schedule') {
+      patch.schedule_cron = cron.trim()
+      patch.schedule_timezone = timezone.trim() || 'UTC'
+    }
+    saveTrigger.mutate(patch)
+  }
+
+  const formUrl = `${window.location.origin}/workflows/${workflow.id}/form`
+  const webhookUrl = webhookPath ? `${window.location.origin}${webhookPath}` : ''
+  const curl = `curl -X POST ${getApiBaseUrl()}/workspaces/${wsId}/workflows/${workflow.id}/execute -H "Authorization: Bearer $AGENTOS_API_KEY" -H "Content-Type: application/json" -d '{"input_data": {}}'`
+
+  return (
+    <div className="space-y-3 border-t border-surface-800 pt-3">
+      <h4 className="text-xs font-semibold uppercase tracking-wider text-surface-500">Trigger</h4>
+      <label className="block">
+        <span className="text-xs font-medium text-surface-300">Type</span>
+        <select
+          value={type}
+          onChange={(e) => setType(e.target.value)}
+          className="input-field w-full mt-1 py-1.5 text-sm"
+          data-testid="trigger-type-select"
+        >
+          {TRIGGER_TYPES.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      {type === 'form' && (
+        <div className="space-y-2">
+          <p className="text-xs text-surface-500">
+            Public form at <span className="font-mono text-surface-300 break-all">{formUrl}</span> — no login
+            needed to submit.
+          </p>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => copy('form-url', formUrl)} className="btn-secondary text-xs py-1 px-2">
+              {copied === 'form-url' ? '✓ Copied' : 'Copy form URL'}
+            </button>
+            <a href={formUrl} target="_blank" rel="noreferrer" className="btn-secondary text-xs py-1 px-2">
+              Open form
+            </a>
+          </div>
+          {fields.map((f, i) => (
+            <div key={i} className="rounded-lg border border-surface-700/50 bg-surface-800/50 p-2 space-y-2">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={f.name}
+                  onChange={(e) => setFields(fields.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
+                  placeholder="Field name"
+                  className="input-field flex-1 min-w-0 py-1 text-sm"
+                  aria-label="Field name"
+                />
+                <button
+                  type="button"
+                  onClick={() => setFields(fields.filter((_, j) => j !== i))}
+                  className="text-surface-400 hover:text-red-300 text-sm px-1"
+                  aria-label="Remove field"
+                >
+                  ✕
+                </button>
+              </div>
+              <div className="flex gap-2 items-center">
+                <select
+                  value={f.type}
+                  onChange={(e) => setFields(fields.map((x, j) => (j === i ? { ...x, type: e.target.value } : x)))}
+                  className="input-field flex-1 min-w-0 py-1 text-sm"
+                  aria-label="Field type"
+                >
+                  {FORM_FIELD_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+                <label className="flex items-center gap-1 text-xs text-surface-300 whitespace-nowrap">
+                  <input
+                    type="checkbox"
+                    checked={!!f.required}
+                    onChange={(e) => setFields(fields.map((x, j) => (j === i ? { ...x, required: e.target.checked } : x)))}
+                  />
+                  Required
+                </label>
+              </div>
+              {f.type === 'select' && (
+                <input
+                  type="text"
+                  value={(f.options || []).join(', ')}
+                  onChange={(e) =>
+                    setFields(fields.map((x, j) => (j === i ? { ...x, options: e.target.value.split(',') } : x)))
+                  }
+                  placeholder="Options, comma separated"
+                  className="input-field w-full py-1 text-sm"
+                  aria-label="Select options"
+                />
+              )}
+            </div>
+          ))}
+          <button
+            type="button"
+            onClick={() => setFields([...fields, { name: '', type: 'text', required: false }])}
+            className="btn-secondary text-xs py-1 px-2"
+          >
+            + Add field
+          </button>
+          {fieldError && <p className="text-xs text-red-400">{fieldError}</p>}
+        </div>
+      )}
+
+      {type === 'schedule' && (
+        <div className="space-y-2">
+          <label className="block">
+            <span className="text-xs font-medium text-surface-300">Cron (5 fields)</span>
+            <input
+              type="text"
+              value={cron}
+              onChange={(e) => setCron(e.target.value)}
+              placeholder="0 9 * * *"
+              className="input-field w-full mt-1 py-1.5 text-sm font-mono"
+              aria-label="Cron expression"
+            />
+          </label>
+          <label className="block">
+            <span className="text-xs font-medium text-surface-300">Timezone</span>
+            <input
+              type="text"
+              value={timezone}
+              onChange={(e) => setTimezone(e.target.value)}
+              placeholder="UTC"
+              className="input-field w-full mt-1 py-1.5 text-sm"
+              aria-label="Timezone"
+            />
+          </label>
+        </div>
+      )}
+
+      {type === 'webhook' && (
+        <div className="space-y-2">
+          {webhookUrl ? (
+            <>
+              <p className="text-xs text-surface-500 break-all font-mono">{webhookUrl}</p>
+              <p className="text-xs text-surface-500">
+                Same URL with <code className="font-mono">?test=1</code> fires a test run (works for drafts too).
+              </p>
+              <button type="button" onClick={() => copy('webhook-url', webhookUrl)} className="btn-secondary text-xs py-1 px-2">
+                {copied === 'webhook-url' ? '✓ Copied' : 'Copy URL'}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => getToken.mutate()}
+              disabled={getToken.isPending}
+              className="btn-secondary text-xs py-1 px-2"
+            >
+              {getToken.isPending ? 'Generating…' : 'Get webhook URL'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {type === 'manual' && (
+        <button type="button" onClick={() => copy('curl', curl)} className="btn-secondary text-xs py-1 px-2" title={curl}>
+          {copied === 'curl' ? '✓ Copied' : 'Copy API curl'}
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={save}
+        disabled={saveTrigger.isPending}
+        className="btn-primary text-xs py-1.5 px-3 w-full"
+        data-testid="trigger-save"
+      >
+        {saveTrigger.isPending ? 'Saving…' : 'Save trigger'}
+      </button>
+    </div>
+  )
 }
 
 /**
@@ -531,6 +825,7 @@ export default function NodeInspector({
         <p className="text-xs text-surface-500">
           Select a node on the canvas to edit it. Drag nodes from the palette, connect output dots to input dots.
         </p>
+        <TriggerSettings wsId={wsId} workflow={workflow} />
       </div>
     )
   }

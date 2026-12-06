@@ -134,6 +134,8 @@ export interface WorkflowExecution {
   workflow_id: string
   status: string
   triggered_by?: string | null
+  trigger_source?: string | null
+  is_test?: boolean
   trigger_event?: Record<string, unknown> | null
   input_data?: Record<string, unknown> | null
   output_data?: Record<string, unknown> | null

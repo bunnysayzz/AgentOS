@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime
-from sqlalchemy import String, Text, ForeignKey, Enum as SAEnum, JSON, DateTime, Integer
+from sqlalchemy import String, Text, ForeignKey, Enum as SAEnum, JSON, DateTime, Integer, Boolean
 from sqlalchemy import Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 import enum
@@ -84,6 +84,8 @@ class WorkflowExecution(BaseModel):
 
     # Trigger info
     triggered_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    trigger_source: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    is_test: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     trigger_event: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     # Input/output

@@ -72,6 +72,7 @@ const Agents = lazy(() => import('@/pages/Agents'))
 const AgentDetail = lazy(() => import('@/pages/AgentDetail'))
 const Workflows = lazy(() => import('@/pages/Workflows'))
 const WorkflowDetail = lazy(() => import('@/pages/WorkflowDetail'))
+const WorkflowForm = lazy(() => import('@/pages/WorkflowForm'))
 const Tools = lazy(() => import('@/pages/Tools'))
 const Prompts = lazy(() => import('@/pages/Prompts'))
 const Secrets = lazy(() => import('@/pages/Secrets'))
@@ -212,6 +213,7 @@ function App() {
         )}
         <Route path="/terms" element={<Terms />} />
         <Route path="/privacy" element={<Privacy />} />
+        <Route path="/workflows/:id/form" element={<WorkflowForm />} />
 
         {/* Protected routes */}
         <Route element={<ProtectedRoute />}>
