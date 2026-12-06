@@ -46,6 +46,7 @@ import re
 import time
 from datetime import datetime, timezone
 
+from app.core import deployment
 from app.core.db import FirestoreDB, now_iso
 from app.models.mcp import LLMProvider
 from app.schemas.mcp import ChatCompletionRequest, ChatMessage
@@ -448,7 +449,7 @@ async def _call_model(
     """
     preferred = _preferred_provider(agent)
     request = ChatCompletionRequest(
-        model=agent.get("model_name") or "gpt-4o",
+        model=agent.get("model_name") or deployment.resolve_default_model(db),
         messages=messages,
         temperature=agent.get("temperature"),
         max_tokens=agent.get("max_tokens"),

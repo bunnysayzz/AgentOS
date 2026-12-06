@@ -27,6 +27,24 @@ two rules keep the numbers honest.
 A workspace can override a price for a custom model in the model
 registry (``input_price_per_1k`` / ``output_price_per_1k`` on the model
 row); pass those in as ``overrides`` to ``calculate_cost_detailed``.
+
+Price lookup order (B11), same for ``calculate_cost``,
+``calculate_cost_detailed``, ``estimate_cost`` and ``price_call``:
+
+1. an explicit ``overrides`` row handed to the call (a registry row the
+   caller already fetched);
+2. the ``model_registry`` collection, via the optional ``db`` argument
+   (``lookup_registry_price``): a price changed there changes the cost
+   of the next call, no code change, no redeploy of pricing code;
+3. the built-in table below (``MODEL_PRICING``), which is also the seed
+   the registry is populated from when it is empty (see
+   ``seed_default_models`` in ``mcp_service``) and the fallback when
+   the registry has no row for the model;
+4. unknown: cost 0.0, ``pricing_known`` False.
+
+The table never overrides a registry row. ``calculate_cost`` keeps its
+three positional arguments; ``db`` is keyword-only so existing callers
+keep working and the registry lookup is explicit, not a global.
 """
 
 # Per 1k tokens, USD. Keys are the plain model name; lookups strip a
@@ -73,6 +91,14 @@ MODEL_PRICING: dict[str, dict[str, float]] = {
     "llama-3.1-8b-instant": {"input": 0.00005, "output": 0.00008},
     "mixtral-8x7b-32768": {"input": 0.00027, "output": 0.00027},
     "gemma2-9b-it": {"input": 0.0002, "output": 0.0002},
+    # Groq's default model (served as openai/gpt-oss-120b) and its
+    # smaller sibling. Groq list prices, $0.15/$0.60 and $0.075/$0.30
+    # per 1M tokens. Without these rows every Groq-default call recorded
+    # $0: the registry has no row for them on an install seeded before
+    # they were added, so the table is what prices them. A registry row
+    # beats these numbers when an admin sets one.
+    "gpt-oss-120b": {"input": 0.00015, "output": 0.0006},
+    "gpt-oss-20b": {"input": 0.000075, "output": 0.0003},
     # Mistral
     "mistral-large-latest": {"input": 0.002, "output": 0.006},
     "mistral-small-latest": {"input": 0.0002, "output": 0.0006},
@@ -96,6 +122,52 @@ def _normalize(model_name: str) -> str:
     if "/" in name:
         name = name.rsplit("/", 1)[-1]
     return name
+
+
+# Collection holding the model registry rows (see ModelRegistry in
+# app/models/mcp.py: provider, model_name, input_price_per_1k,
+# output_price_per_1k, context_window, is_active, is_deprecated).
+# Rows are plain dicts from the store (Firestore/SQLite via FirestoreDB);
+# the ORM model is only the schema, the store is the source of truth.
+MODEL_REGISTRY_COLLECTION = "model_registry"
+
+
+def lookup_registry_price(db, model_name: str) -> dict | None:
+    """Registry price row for a model, or None when it has no priced row.
+
+    Matches the exact name first, then the bare name with a provider
+    prefix stripped (``openai/gpt-oss-120b`` finds a ``gpt-oss-120b``
+    row), then a provider-prefixed row for a bare name. A row with
+    neither price set is not a price and returns None, so the caller
+    falls through to the built-in table. A lookup failure (store
+    error) also returns None: pricing must never fail a call because
+    the registry read failed.
+    """
+    if db is None:
+        return None
+    name = (model_name or "").strip()
+    if not name:
+        return None
+    try:
+        rows = db.query(MODEL_REGISTRY_COLLECTION, "model_name", name)
+        base = _normalize(name)
+        if not rows and base != name:
+            rows = db.query(MODEL_REGISTRY_COLLECTION, "model_name", base)
+        if not rows and "/" not in name:
+            rows = [
+                r
+                for r in db.query(MODEL_REGISTRY_COLLECTION)
+                if (r.get("model_name") or "").strip().lower().endswith("/" + base)
+                or _normalize(r.get("model_name") or "") == base
+            ]
+        if not rows:
+            return None
+        row = rows[0]
+        if row.get("input_price_per_1k") is None and row.get("output_price_per_1k") is None:
+            return None
+        return row
+    except Exception:
+        return None
 
 
 def lookup_pricing(model_name: str) -> dict[str, float] | None:
@@ -124,15 +196,18 @@ def calculate_cost_detailed(
     prompt_tokens: int,
     completion_tokens: int,
     overrides: dict | None = None,
+    *,
+    db=None,
 ) -> dict:
     """Price one call. Returns cost, whether the price is known, and how.
 
-    ``overrides`` is a model-registry row (``input_price_per_1k`` /
-    ``output_price_per_1k``); a registry price beats the table. When no
-    price is known the cost is 0.0 and ``pricing_known`` is False: the
-    caller records that flag on the ledger row instead of inventing a
-    price. ``cost_source`` is one of ``registry``, ``table`` or
-    ``unknown``.
+    Lookup order: an explicit ``overrides`` row first, then the model
+    registry (``db``, see ``lookup_registry_price``), then the built-in
+    table. A registry price beats the table even when they disagree.
+    When no price is known the cost is 0.0 and ``pricing_known`` is
+    False: the caller records that flag on the ledger row instead of
+    inventing a price. ``cost_source`` is one of ``registry``,
+    ``table`` or ``unknown``.
     """
     if overrides and (
         overrides.get("input_price_per_1k") is not None
@@ -140,6 +215,22 @@ def calculate_cost_detailed(
     ):
         input_price = float(overrides.get("input_price_per_1k") or 0.0)
         output_price = float(overrides.get("output_price_per_1k") or 0.0)
+        cost = round(
+            (prompt_tokens / 1000) * input_price
+            + (completion_tokens / 1000) * output_price,
+            6,
+        )
+        return {
+            "cost_usd": cost,
+            "pricing_known": True,
+            "cost_source": "registry",
+            "input_price_per_1k": input_price,
+            "output_price_per_1k": output_price,
+        }
+    registry_row = lookup_registry_price(db, model_name)
+    if registry_row is not None:
+        input_price = float(registry_row.get("input_price_per_1k") or 0.0)
+        output_price = float(registry_row.get("output_price_per_1k") or 0.0)
         cost = round(
             (prompt_tokens / 1000) * input_price
             + (completion_tokens / 1000) * output_price,
@@ -175,19 +266,33 @@ def calculate_cost_detailed(
     }
 
 
-def calculate_cost(model_name: str, prompt_tokens: int, completion_tokens: int) -> float:
-    """Recorded cost of one call. 0.0 when the model has no known price."""
-    return calculate_cost_detailed(model_name, prompt_tokens, completion_tokens)["cost_usd"]
+def calculate_cost(
+    model_name: str, prompt_tokens: int, completion_tokens: int, *, db=None
+) -> float:
+    """Recorded cost of one call. 0.0 when the model has no known price.
+
+    With ``db`` the model registry is read first, so a price changed
+    there changes this cost on the next call; without it the built-in
+    table prices the call.
+    """
+    return calculate_cost_detailed(
+        model_name, prompt_tokens, completion_tokens, db=db
+    )["cost_usd"]
 
 
-def estimate_cost(model_name: str, prompt_tokens: int, completion_tokens: int) -> float:
+def estimate_cost(
+    model_name: str, prompt_tokens: int, completion_tokens: int, *, db=None
+) -> float:
     """Conservative pre-call estimate for budget reservation.
 
-    Uses the table price when known, otherwise the old fallback rates,
-    so an unpriced model is assumed expensive before the call, never
-    cheap. This is an estimate only; it is never recorded as spend.
+    Uses the registry price (``db``) when one exists, else the table
+    price when known, otherwise the old fallback rates, so an unpriced
+    model is assumed expensive before the call, never cheap. This is an
+    estimate only; it is never recorded as spend.
     """
-    detailed = calculate_cost_detailed(model_name, prompt_tokens, completion_tokens)
+    detailed = calculate_cost_detailed(
+        model_name, prompt_tokens, completion_tokens, db=db
+    )
     if detailed["pricing_known"]:
         return detailed["cost_usd"]
     return round(
@@ -219,12 +324,15 @@ def price_call(
     completion_tokens: int,
     usage: dict | None = None,
     overrides: dict | None = None,
+    *,
+    db=None,
 ) -> dict:
     """One price decision for a finished call.
 
     Provider-reported cost first, then the registry override, then the
-    table. Returns the same shape as ``calculate_cost_detailed`` with
-    ``cost_source`` ``provider`` when the provider reported it.
+    registry via ``db``, then the table. Returns the same shape as
+    ``calculate_cost_detailed`` with ``cost_source`` ``provider`` when
+    the provider reported it.
     """
     reported = provider_cost_from_usage(usage)
     if reported is not None:
@@ -235,4 +343,6 @@ def price_call(
             "input_price_per_1k": None,
             "output_price_per_1k": None,
         }
-    return calculate_cost_detailed(model_name, prompt_tokens, completion_tokens, overrides)
+    return calculate_cost_detailed(
+        model_name, prompt_tokens, completion_tokens, overrides, db=db
+    )

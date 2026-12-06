@@ -5,6 +5,7 @@ import json
 import uuid
 from datetime import datetime, timezone
 
+from app.core import deployment
 from app.core.db import FirestoreDB, now_iso, stamp
 from app.models.agent import AgentStatus, ExecutionStatus
 from app.schemas.agent import AgentCreate, AgentUpdate, AgentExecutionCreate
@@ -418,7 +419,7 @@ async def clone_agent(db: FirestoreDB, source: dict, target_workspace_id: str) -
         "prompt_id": prompt_id,
         "prompt_version": prompt_version,
         "model_provider": source.get("model_provider", "openai"),
-        "model_name": source.get("model_name", "gpt-4o"),
+        "model_name": source.get("model_name") or deployment.resolve_default_model(db),
         "temperature": source.get("temperature", 0.7),
         "max_tokens": source.get("max_tokens", 4096),
         "config": config,

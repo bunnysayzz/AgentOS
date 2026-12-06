@@ -40,6 +40,25 @@ Auth modes: ``local`` (no login), ``first-admin`` (setup nominates the
 admin), ``shared`` (Firebase). SSO is an extra login path on top of the
 mode (generic OIDC, see app/services/sso.py), configured with
 AGENTOS_SSO_* env vars or the Admin UI - not an auth mode.
+
+One config module (B14): this file is the only place that resolves a
+deployment setting to its effective value. Raw env vars are only
+*declared* in ``app/core/config.py`` (the pydantic ``Settings`` fields,
+which is how env parsing stays typed); nothing else reads an env var
+or a default for a setting in ``SETTING_KEYS`` - callers read the
+resolved value here (``effective_values`` / ``get_effective_settings``)
+or the one default-model resolver below. Precedence, highest first:
+
+1. env var (``AGENTOS_*`` on ``Settings``; an empty string counts as unset)
+2. config file (``agentos.config.yaml``, see ``load_config_file``)
+3. saved admin setting (the ``deployment_settings/deployment`` doc)
+4. mode default (``MODE_DEFAULTS`` for the effective mode)
+
+Local mode forces guest/demo/registration off regardless of the other
+layers. When ``AGENTOS_ENABLE_PERSISTENT_CONFIG=false`` the saved layer
+is skipped entirely. The same order is what ``resolve_default_model``
+uses for the default model: env ``AGENTOS_DEFAULT_MODEL`` beats the
+file beats the saved value beats the mode default.
 """
 
 import logging
@@ -125,6 +144,32 @@ ENV_FOR_KEY = {
     "require_2fa": "AGENTOS_REQUIRE_2FA",
 }
 
+# The one built-in default model. Every other module that needs the
+# default model imports this constant (schema/ORM/template defaults)
+# or calls resolve_default_model below (runtime fallbacks); the literal
+# lives nowhere else.
+DEFAULT_MODEL = "gpt-4o"
+
+
+def resolve_default_model(db=None) -> str:
+    """The instance default model, resolved through the one precedence.
+
+    Env ``AGENTOS_DEFAULT_MODEL`` beats the config file beats the saved
+    admin setting beats the mode default (``MODE_DEFAULTS``). ``db`` is
+    the store handle when the caller has one; without it only the env /
+    file / mode-default layers apply. The provider default is a
+    different question (which model a given provider serves) and is not
+    resolved here.
+    """
+    try:
+        value = effective_values(db).get("default_model")
+    except Exception:
+        value = None
+    if value:
+        return str(value)
+    return DEFAULT_MODEL
+
+
 # Sane per-mode defaults. The public demo (shared/demo) keeps guest
 # and demo on because the Heroku demo is the funnel, but registration
 # is closed in every mode by default: an open signup lets anyone run
@@ -139,7 +184,7 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "registration_open": False,
         "gallery_public": True,
         "default_provider": "openai",
-        "default_model": "gpt-4o",
+        "default_model": DEFAULT_MODEL,
         "demo_budget_monthly_usd": 25.0,
         "demo_budget_daily_usd": 5.0,
         "guest_chat_per_minute": 5,
@@ -167,7 +212,7 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "registration_open": False,
         "gallery_public": True,
         "default_provider": "openai",
-        "default_model": "gpt-4o",
+        "default_model": DEFAULT_MODEL,
         "demo_budget_monthly_usd": 25.0,
         "demo_budget_daily_usd": 5.0,
         "guest_chat_per_minute": 5,
@@ -223,7 +268,7 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "registration_open": False,
         "gallery_public": True,
         "default_provider": "openai",
-        "default_model": "gpt-4o",
+        "default_model": DEFAULT_MODEL,
         "demo_budget_monthly_usd": 25.0,
         "demo_budget_daily_usd": 5.0,
         "guest_chat_per_minute": 5,

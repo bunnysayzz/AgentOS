@@ -5,6 +5,8 @@ a sensible default model, and a description that explains what to attach
 (tools, secrets, memory) once the agent exists.
 """
 
+from app.core.deployment import DEFAULT_MODEL
+
 AGENT_TEMPLATES: list[dict] = [
     {
         "id": "support-agent",
@@ -16,7 +18,7 @@ AGENT_TEMPLATES: list[dict] = [
             "Use any tools you have to look up product information before answering."
         ),
         "model_provider": "openai",
-        "model_name": "gpt-4o",
+        "model_name": DEFAULT_MODEL,
     },
     {
         "id": "data-analyst",
@@ -28,7 +30,7 @@ AGENT_TEMPLATES: list[dict] = [
             "End with a short recommendation when the data supports one."
         ),
         "model_provider": "openai",
-        "model_name": "gpt-4o",
+        "model_name": DEFAULT_MODEL,
     },
     {
         "id": "content-writer",

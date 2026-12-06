@@ -7,6 +7,7 @@ from sqlalchemy import Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 import enum
 
+from app.core.deployment import DEFAULT_MODEL
 from app.models.base import BaseModel
 
 
@@ -47,7 +48,7 @@ class Agent(BaseModel):
     prompt_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     prompt_version: Mapped[int | None] = mapped_column(nullable=True)
     model_provider: Mapped[str] = mapped_column(String(64), default="openai", nullable=False)
-    model_name: Mapped[str] = mapped_column(String(128), default="gpt-4o", nullable=False)
+    model_name: Mapped[str] = mapped_column(String(128), default=DEFAULT_MODEL, nullable=False)
     temperature: Mapped[float] = mapped_column(Float, default=0.7, nullable=False)
     max_tokens: Mapped[int] = mapped_column(default=4096, nullable=False)
 

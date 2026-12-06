@@ -3,6 +3,7 @@
 import difflib
 import json
 
+from app.core import deployment
 from app.core.db import FirestoreDB, new_id, now_iso
 
 EVAL_SUITES = "eval_suites"
@@ -296,7 +297,7 @@ async def _execute_case(db: FirestoreDB, run: dict, tc: dict) -> tuple[str, str 
     response = await mcp_service.route_chat_completion(
         db,
         ChatCompletionRequest(
-            model=run.get("model_name") or "gpt-4o",
+            model=run.get("model_name") or deployment.resolve_default_model(db),
             messages=[ChatMessage(role="user", content=tc.get("input", ""))],
         ),
         workspace_id=run.get("workspace_id"),
@@ -309,7 +310,7 @@ async def _judge_case(db: FirestoreDB, run: dict, tc: dict, actual: str) -> dict
     """Score an output with an LLM judge, falling back to heuristics."""
     try:
         verdict = await _llm_judge(
-            db, run.get("workspace_id"), run.get("model_name") or "gpt-4o", tc, actual,
+            db, run.get("workspace_id"), run.get("model_name") or deployment.resolve_default_model(db), tc, actual,
             eval_run_id=str(run.get("id") or "") if run.get("id") else None,
         )
         if verdict:

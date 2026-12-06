@@ -192,6 +192,8 @@ async def list_models(
                 provider_name = LLMProvider.ANTHROPIC
             elif model_name.startswith("gemini"):
                 provider_name = LLMProvider.GOOGLE
+            elif model_name.startswith("gpt-oss"):
+                provider_name = LLMProvider.GROQ
             model_infos.append(
                 ModelInfo(
                     id=f"{provider_name.value}/{model_name}",

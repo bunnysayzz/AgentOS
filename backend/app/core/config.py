@@ -210,9 +210,12 @@ class Settings(BaseSettings):
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
-    # LLM Provider defaults
+    # LLM Provider defaults. DEFAULT_LLM_PROVIDER is the raw provider
+    # default (owned by the provider work, T18); the default *model* has
+    # no field here on purpose - deployment.resolve_default_model is the
+    # one resolver, reading AGENTOS_DEFAULT_MODEL / file / saved /
+    # mode default in that order. A second default here would drift.
     DEFAULT_LLM_PROVIDER: str = "openai"
-    DEFAULT_LLM_MODEL: str = "gpt-4o"
 
     # AgentRouter (DeepSeek V4 proxy). No hardcoded default: the proxy
     # is the operator's own infrastructure, so a self-hoster must set
