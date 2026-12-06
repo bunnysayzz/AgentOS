@@ -84,3 +84,39 @@ describe('Tools - MCP section', () => {
     expect(screen.queryByText('Calculator')).not.toBeInTheDocument()
   })
 })
+
+describe('Tools - row truncation and actions', () => {
+  beforeEach(() => {
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1', selectedWorkspaceName: 'Core' })
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never })
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(fetchTools as any).mockResolvedValue([
+      { id: 'tool-1', name: 'Write Code', slug: 'write-code', description: 'Write a code file into the workspace as a downloadable artifact', tool_type: 'builtin', source: 'builtin', is_active: true, created_at: '2026-12-06T00:00:00Z' },
+    ])
+    ;(fetchMcpTools as any).mockResolvedValue([])
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
+      return Promise.resolve({ data: [] })
+    })
+  })
+
+  it('truncates a long description at a word boundary with an ellipsis and keeps the full text on hover', async () => {
+    renderTools()
+    await screen.findByText('Write Code')
+    expect(screen.getByText(/write-code · builtin · Write a code file into the workspace as a downloadable…/)).toBeInTheDocument()
+    expect(screen.queryByText(/downloadable artif$/)).not.toBeInTheDocument()
+    const line = screen.getByText(/write-code · builtin ·/)
+    expect(line.getAttribute('title')).toBe('Write a code file into the workspace as a downloadable artifact')
+  })
+
+  it('shows row actions without hovering', async () => {
+    renderTools()
+    await screen.findByText('Write Code')
+    const edit = screen.getByRole('button', { name: 'Edit' })
+    expect(edit).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Disable' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete tool' })).toBeInTheDocument()
+    expect(edit.closest('div')?.className).not.toContain('opacity-0')
+  })
+})
