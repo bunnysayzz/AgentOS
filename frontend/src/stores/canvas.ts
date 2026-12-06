@@ -57,6 +57,9 @@ export interface CanvasStore {
   nodes: CanvasNode[]
   edges: CanvasEdge[]
   selectedNodeId: string | null
+  /** Which sub-slot section the inspector should show (C3): set when a
+      sub-node chip on an agent node is clicked, cleared on selection change. */
+  selectedSubSlot: 'model' | 'memory' | 'tools' | null
   /** DAG-level validation errors (block save/run). */
   validationErrors: string[]
   nodeErrors: Record<string, string[]>
@@ -79,6 +82,7 @@ export interface CanvasStore {
   updateNode: (id: string, patch: { name?: string; config?: Record<string, unknown> }) => void
   connectNodes: (source: string, target: string, sourceHandle?: string | null) => boolean
   selectNode: (id: string | null) => void
+  setSelectedSubSlot: (slot: 'model' | 'memory' | 'tools' | null) => void
   setPendingConnectionFrom: (id: string | null) => void
   applyAutoLayout: () => void
   undo: () => void
@@ -162,6 +166,7 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
     nodes: [],
     edges: [],
     selectedNodeId: null,
+    selectedSubSlot: null,
     validationErrors: [],
     nodeErrors: {},
     dirty: false,
@@ -392,7 +397,9 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
       return true
     },
 
-    selectNode: (id) => set({ selectedNodeId: id }),
+    selectNode: (id) => set({ selectedNodeId: id, selectedSubSlot: null }),
+
+    setSelectedSubSlot: (slot) => set({ selectedSubSlot: slot }),
 
     setPendingConnectionFrom: (id) => set({ pendingConnectionFrom: id }),
 
@@ -459,6 +466,7 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
         nodes: [],
         edges: [],
         selectedNodeId: null,
+        selectedSubSlot: null,
         validationErrors: [],
         nodeErrors: {},
         dirty: false,

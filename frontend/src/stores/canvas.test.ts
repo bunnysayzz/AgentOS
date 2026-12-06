@@ -141,6 +141,31 @@ describe('validateDagClient', () => {
     expect(result.nodeErrors.c).toContain("condition expression needs a 'left' value")
   })
 
+  it('flags bad agent sub-slots before save', () => {
+    const dag: DagDefinition = {
+      nodes: [
+        { id: 'a', type: 'agent', name: 'A', config: { agent_id: 'a1', model_override: { provider: 'bogus', model: 'x' } } },
+        { id: 'b', type: 'agent', name: 'B', config: { agent_id: 'a1', memory: { mode: 'sometimes' } } },
+        { id: 'c', type: 'agent', name: 'C', config: { agent_id: 'a1', memory: { max_turns: 0 } } },
+        { id: 'd', type: 'agent', name: 'D', config: { agent_id: 'a1', tool_ids: 'not-a-list' } },
+        { id: 'e', type: 'agent', name: 'E', config: { agent_id: 'a1', model_override: { provider: 'anthropic', model: 'claude-sonnet-4-5' }, memory: { mode: 'off' }, tool_ids: [] } },
+      ],
+      edges: [
+        { source: 'trigger', target: 'a' },
+        { source: 'a', target: 'b' },
+        { source: 'b', target: 'c' },
+        { source: 'c', target: 'd' },
+        { source: 'd', target: 'e' },
+      ],
+    }
+    const result = validateDagClient(dag, REGISTRY)
+    expect(result.nodeErrors.a).toContain("unknown model provider 'bogus'")
+    expect(result.nodeErrors.b).toContain('memory.mode must be session, workspace or off')
+    expect(result.nodeErrors.c).toContain('memory.max_turns must be between 1 and 50')
+    expect(result.nodeErrors.d).toContain('tool_ids must be a list of tool ids')
+    expect(result.nodeErrors.e).toBeUndefined()
+  })
+
   it('passes a valid seeded DAG', () => {
     const result = validateDagClient(
       { ...SEEDED_DAG, edges: [

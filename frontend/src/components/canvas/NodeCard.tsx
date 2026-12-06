@@ -32,14 +32,20 @@ function GroupIcon({ group, nodeType }: { group: string | null; nodeType: string
 function NodeCardInner({ id, data, selected }: NodeProps) {
   const setPendingConnectionFrom = useCanvasStore((s) => s.setPendingConnectionFrom)
   const removeNode = useCanvasStore((s) => s.removeNode)
+  const selectNode = useCanvasStore((s) => s.selectNode)
+  const setSelectedSubSlot = useCanvasStore((s) => s.setSelectedSubSlot)
   const d = data as unknown as CanvasNodeData
   const errors = d.errors || []
   const hasError = errors.length > 0
   const isCondition = d.nodeType === 'condition'
+  const isAgent = d.nodeType === 'agent'
   const border = GROUP_BORDER[d.group || ''] || 'border-l-surface-600'
   const status = hasError ? errors[0] : configuredSummary(d)
+  const cfg = (d.config || {}) as Record<string, unknown>
+  const subSlots = isAgent ? agentSubSlots(cfg) : null
 
   return (
+    <div className="flex flex-col items-center">
     <div
       className={cn(
         'group relative w-[220px] rounded-xl border border-surface-700/60 bg-surface-900 shadow-lg',
@@ -136,11 +142,62 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
       >
         <TrashIcon size={11} className="mx-auto" />
       </button>
-      <span className="absolute -bottom-5 left-0 right-0 text-center text-[11px] text-surface-500 pointer-events-none">
-        {d.name}
-      </span>
+    </div>
+    {/* C3: agent sub-node slots, attached below the node with dashed
+        connectors, like n8n. Config slots, not graph nodes: clicking
+        one opens its section in the inspector. */}
+    {subSlots && (
+      <div className="flex flex-col items-center" data-testid={`subslots-${id}`}>
+        <div className="h-2 border-l border-dashed border-surface-500" aria-hidden />
+        {subSlots.map((slot, i) => (
+          <div key={slot.key} className="flex flex-col items-center">
+            {i > 0 && <div className="h-1 border-l border-dashed border-surface-500" aria-hidden />}
+            <button
+              type="button"
+              aria-label={`${slot.label} for ${d.name}`}
+              data-testid={`subslot-${slot.key}-${id}`}
+              title={slot.value}
+              onClick={(e) => {
+                e.stopPropagation()
+                selectNode(id)
+                setSelectedSubSlot(slot.key)
+              }}
+              className="flex items-center gap-1.5 rounded-full border border-dashed border-surface-500 bg-surface-800/80 px-2.5 py-0.5 text-[11px] text-surface-300 hover:border-primary-400 hover:text-white"
+            >
+              <span className="font-medium text-surface-400">{slot.label}</span>
+              <span className="truncate max-w-[150px]">{slot.value}</span>
+            </button>
+          </div>
+        ))}
+      </div>
+    )}
+    <span className="text-center text-[11px] text-surface-500 pointer-events-none mt-1">
+      {d.name}
+    </span>
     </div>
   )
+}
+
+/** Sub-slot summaries for an agent node: model, memory, tools. */
+function agentSubSlots(cfg: Record<string, unknown>): { key: 'model' | 'memory' | 'tools'; label: string; value: string }[] {
+  const override = (cfg.model_override || {}) as Record<string, unknown>
+  const memory = (cfg.memory || {}) as Record<string, unknown>
+  const toolIds = cfg.tool_ids
+  const modelValue =
+    override.provider || override.model
+      ? `${String(override.provider || '')}${override.provider && override.model ? ' / ' : ''}${String(override.model || '')}`.trim() || 'set'
+      : 'agent default'
+  const memoryValue = memory.mode ? String(memory.mode) : 'agent default'
+  const toolsValue = Array.isArray(toolIds)
+    ? toolIds.length === 0
+      ? 'none'
+      : `${toolIds.length} selected`
+    : 'agent default'
+  return [
+    { key: 'model', label: 'Model', value: modelValue },
+    { key: 'memory', label: 'Memory', value: memoryValue },
+    { key: 'tools', label: 'Tools', value: toolsValue },
+  ]
 }
 
 /** One-line config summary: what the node is set to, or what is missing. */
