@@ -80,15 +80,31 @@ async def create_run(
     team_id: str | None = None,
     orchestrator_id: str | None = None,
     trigger_source: str | None = None,
+    prompt_id: str | None = None,
+    prompt_version: int | None = None,
 ) -> dict:
     """Create a run row in pending status. The caller flips it to running."""
     import uuid
+
+    # Prompt binding: the row records the binding from the agent when
+    # the caller does not pass a resolved one. prompt_version is the
+    # pinned version (None = follow current); the runtime overwrites
+    # it with the version that actually ran once resolved.
+    bound_prompt_id = prompt_id if prompt_id is not None else agent.get("prompt_id")
+    bound_prompt_version = (
+        prompt_version if prompt_version is not None else agent.get("prompt_version")
+    )
 
     run = stamp({
         "agent_id": str(agent["id"]),
         "agent_version": agent.get("version") or 1,
         "agent_name": agent.get("name"),
-        "system_prompt_version": agent.get("version") or 1,
+        # The version of the system prompt that ran: the prompt
+        # version for a bound agent, the agent's own version for an
+        # unbound one (its system prompt is the agent's own text).
+        "system_prompt_version": bound_prompt_version or (agent.get("version") or 1),
+        "prompt_id": str(bound_prompt_id) if bound_prompt_id else None,
+        "prompt_version": bound_prompt_version,
         "workspace_id": str(agent.get("workspace_id") or ""),
         "session_id": session_id or str(uuid.uuid4()),
         "user_id": str(user_id) if user_id else None,
@@ -343,6 +359,9 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
         "agent_id": str(run.get("agent_id") or ""),
         "agent_name": run.get("agent_name"),
         "agent_version": run.get("agent_version"),
+        "prompt_id": run.get("prompt_id"),
+        "prompt_version": run.get("prompt_version"),
+        "system_prompt_version": run.get("system_prompt_version"),
         "workspace_id": str(run.get("workspace_id") or ""),
         "session_id": run.get("session_id"),
         "user_id": run.get("user_id"),

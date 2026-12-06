@@ -19,6 +19,7 @@ import { cn } from '@/utils/cn'
 
 interface Agent {
   id: string; name: string; description?: string; system_prompt?: string;
+  prompt_id?: string | null; prompt_version?: number | null;
   status: string; model_name: string; model_provider?: string;
   tool_ids?: string[]; config?: AgentConfig; created_at: string;
   published?: boolean
@@ -82,6 +83,9 @@ function AgentsContent({ wsId }: { wsId: string }) {
   const [showCreate, setShowCreate] = useState(false)
   const [form, setForm] = useState(DEFAULT_FORM)
   const [promptId, setPromptId] = useState('')
+  // '' = follow the prompt's current version; a number pins that version.
+  const [promptVersion, setPromptVersion] = useState('')
+  const [promptVersions, setPromptVersions] = useState<PromptVersion[]>([])
   const [promptLoading, setPromptLoading] = useState(false)
   const [searchParams, setSearchParams] = useSearchParams()
 
@@ -178,22 +182,27 @@ function AgentsContent({ wsId }: { wsId: string }) {
     setForm((f) => ({ ...f, model_provider: provider, model_name: def }))
   }
 
-  // Picking a prompt fills the system prompt with its latest version.
+  // Picking a prompt binds the agent to it: the agent runs that
+  // prompt version's content, and the trace records which version
+  // ran. Nothing is copied into the system prompt box.
   const handlePromptChange = async (id: string) => {
     setPromptId(id)
-    if (!id) return
+    setPromptVersion('')
+    if (!id) {
+      setPromptVersions([])
+      return
+    }
     setPromptLoading(true)
     try {
       const { data } = await api.get<PromptVersion[]>(`/prompts/${id}/versions`)
       const versions: PromptVersion[] = Array.isArray(data) ? data : []
-      const latest = versions.sort((a, b) => (b.version ?? 0) - (a.version ?? 0))[0]
-      if (latest?.content) {
-        setForm((f) => ({ ...f, system_prompt: latest.content || '' }))
-      } else {
+      versions.sort((a, b) => (b.version ?? 0) - (a.version ?? 0))
+      setPromptVersions(versions)
+      if (versions.length === 0) {
         toast.error('Prompt has no content', 'That prompt has no saved version yet.')
       }
     } catch (err: unknown) {
-      toast.error('Could not load prompt', apiErrorMessage(err, 'Failed to load the prompt content.'))
+      toast.error('Could not load prompt', apiErrorMessage(err, 'Failed to load the prompt versions.'))
     } finally {
       setPromptLoading(false)
     }
@@ -218,6 +227,8 @@ function AgentsContent({ wsId }: { wsId: string }) {
       name: d.name,
       description: d.description,
       system_prompt: d.system_prompt,
+      prompt_id: promptId || null,
+      prompt_version: promptVersion ? Number(promptVersion) : null,
       model_provider: d.model_provider,
       model_name: d.model_name,
       // Memory mode is stored on the agent config (free-form dict the
@@ -230,6 +241,8 @@ function AgentsContent({ wsId }: { wsId: string }) {
       setShowCreate(false)
       setForm(DEFAULT_FORM)
       setPromptId('')
+      setPromptVersion('')
+      setPromptVersions([])
       // Continue the story: land on the new agent's detail page, ready to chat.
       const newId = data?.id || data?.agent?.id
       if (newId) navigate(`/agents/${newId}`)
@@ -334,6 +347,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
                 </span>
                 <span className="chip text-[11px] font-mono">{agent.model_name}</span>
                 {agent.tool_ids?.length ? <span className="chip text-[11px]">{agent.tool_ids.length} tools</span> : null}
+                {agent.prompt_id ? <span className="chip text-[11px]">Prompt v{agent.prompt_version ?? 'latest'}</span> : null}
                 {agent.published ? <span className="chip text-[11px] text-primary-300 bg-primary-500/10 border-primary-500/20">published</span> : null}
               </div>
             </div>
@@ -344,10 +358,10 @@ function AgentsContent({ wsId }: { wsId: string }) {
         <CreateModal
           title="Create Agent"
           wide
-          onClose={() => { setShowCreate(false); setForm(DEFAULT_FORM); setPromptId('') }}
+          onClose={() => { setShowCreate(false); setForm(DEFAULT_FORM); setPromptId(''); setPromptVersion(''); setPromptVersions([]) }}
           footer={
             <>
-              <button onClick={() => { setShowCreate(false); setForm(DEFAULT_FORM); setPromptId('') }} className="btn-secondary flex-1">Cancel</button>
+              <button onClick={() => { setShowCreate(false); setForm(DEFAULT_FORM); setPromptId(''); setPromptVersion(''); setPromptVersions([]) }} className="btn-secondary flex-1">Cancel</button>
               <button onClick={() => create(form)} disabled={!form.name.trim() || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
                 {creating ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><PlusIcon size={16} />Create</>}
               </button>
@@ -438,9 +452,26 @@ function AgentsContent({ wsId }: { wsId: string }) {
                     <option key={p.id} value={p.id}>{p.name}</option>
                   ))}
                 </select>
-                {promptLoading && <p className="text-[11px] text-surface-500 mt-1">Loading prompt content…</p>}
+                {promptLoading && <p className="text-[11px] text-surface-500 mt-1">Loading prompt versions…</p>}
+                {promptId && promptVersions.length > 0 && (
+                  <div className="mt-2">
+                    <label className="block text-sm font-medium text-surface-300 mb-1.5">Version</label>
+                    <select
+                      value={promptVersion}
+                      onChange={(e) => setPromptVersion(e.target.value)}
+                      className="select-field"
+                    >
+                      <option value="">Latest - follow new versions</option>
+                      {promptVersions.map((v) => (
+                        <option key={v.version} value={String(v.version)}>v{v.version}{v.commit_message ? ` - ${v.commit_message}` : ''}</option>
+                      ))}
+                    </select>
+                    <p className="text-[11px] text-surface-500 mt-1">The agent runs this prompt version. The trace shows which version ran.</p>
+                  </div>
+                )}
               </div>
-              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">System Prompt</label><textarea placeholder="You are a helpful assistant..." value={form.system_prompt} onChange={(e) => setForm({ ...form, system_prompt: e.target.value })} className="input-field min-h-[80px] resize-none font-mono text-sm" rows={3} /></div>
+              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">System Prompt</label><textarea placeholder="You are a helpful assistant..." value={form.system_prompt} onChange={(e) => setForm({ ...form, system_prompt: e.target.value })} className="input-field min-h-[80px] resize-none font-mono text-sm" rows={3} disabled={!!promptId} /></div>
+              {!!promptId && <p className="text-[11px] text-surface-500 -mt-2">Bound to a prompt template - the agent runs that prompt version, not this text.</p>}
               <div>
                 <label className="block text-sm font-medium text-surface-300 mb-1.5">Memory</label>
                 <select
