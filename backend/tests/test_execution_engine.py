@@ -23,6 +23,8 @@ from app.services import (
     workflow_service,
 )
 
+from tests.gateway_fake import record_ledger_row
+
 
 # ─── Fake MCP gateway ─────────────────────────────────
 
@@ -36,7 +38,7 @@ async def fake_route_chat_completion(
     from app.models.mcp import LLMProvider
     from datetime import datetime, timezone
 
-    return ChatCompletionResponse(
+    resp = ChatCompletionResponse(
         id="chatcmpl-fake",
         model=request.model,
         provider=preferred_provider or LLMProvider.GROQ,
@@ -45,6 +47,12 @@ async def fake_route_chat_completion(
         cost_usd=0.0001,
         created=datetime.now(timezone.utc),
     )
+    record_ledger_row(
+        db, request, resp,
+        {"workspace_id": workspace_id, "agent_id": agent_id,
+         "execution_id": execution_id, "user_id": user_id, "run": run},
+    )
+    return resp
 
 
 @pytest.fixture(autouse=True)

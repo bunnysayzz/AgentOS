@@ -237,6 +237,9 @@ async def _workspace_stats(
     stats showed entity counts and zero usage even after real runs.
     ``recent_runs`` is the last 5 runs with model, tokens, cost and
     timestamp, so a run is visible on the Dashboard the moment it lands.
+    The per-run tokens and cost in ``recent_runs`` are read from the
+    ledger too (one ``llm_calls`` sum per run), never from the run
+    row's own totals, so the list agrees with the headline numbers.
     """
     from app.services import run_store
 
@@ -253,6 +256,14 @@ async def _workspace_stats(
         asyncio.to_thread(db.query_since, EVENTS, "workspace_id", str(ws_id), since),
         asyncio.to_thread(db.count, run_store.RUNS, "workspace_id", str(ws_id)),
     )
+
+    # Per-run usage from the ledger, one sum per recent run: the run
+    # row's cached totals are the same projection, but the Dashboard
+    # reads the source, not the copy.
+    recent_usage = await asyncio.gather(*[
+        asyncio.to_thread(run_store.ledger_usage, db, str(r["id"]))
+        for r in recent_runs
+    ])
 
     return {
         **counts,
@@ -272,11 +283,11 @@ async def _workspace_stats(
                 "agent_name": r.get("agent_name"),
                 "status": r.get("status"),
                 "model": (r.get("_model") or ""),
-                "total_tokens": r.get("total_tokens") or 0,
-                "cost_usd": r.get("cost_usd") or 0.0,
+                "total_tokens": usage["total_tokens"],
+                "cost_usd": usage["cost_usd"],
                 "created_at": r.get("created_at"),
             }
-            for r in recent_runs
+            for r, usage in zip(recent_runs, recent_usage)
         ],
     }
 

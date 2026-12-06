@@ -25,14 +25,23 @@ from app.services.telemetry_service import EVENTS
 async def fake_route_chat_completion(
     db, request, workspace_id=None, agent_id=None, execution_id=None,
     use_fallback=True, preferred_provider=None, user_id=None, run=None,
+    **kwargs,
 ):
-    """Canned gateway response - no real LLM call."""
+    """Canned gateway response - no real LLM call.
+
+    The real gateway writes one ``llm_calls`` row per call, so this
+    fake records one too, joined to the owning run by trace id: since
+    T8 the run totals (and the telemetry event cost, which reads them)
+    come from the ledger, and a fake that skips the row would leave
+    every run at zero spend. See tests/gateway_fake.py.
+    """
     from datetime import datetime, timezone
 
     from app.models.mcp import LLMProvider
     from app.schemas.mcp import ChatCompletionResponse
+    from tests.gateway_fake import record_ledger_row
 
-    return ChatCompletionResponse(
+    resp = ChatCompletionResponse(
         id="chatcmpl-fake",
         model=request.model,
         provider=preferred_provider or LLMProvider.GROQ,
@@ -41,6 +50,12 @@ async def fake_route_chat_completion(
         cost_usd=0.0001,
         created=datetime.now(timezone.utc),
     )
+    record_ledger_row(
+        db, request, resp,
+        {"workspace_id": workspace_id, "agent_id": agent_id,
+         "execution_id": execution_id, "user_id": user_id, "run": run},
+    )
+    return resp
 
 
 @pytest.fixture(autouse=True)

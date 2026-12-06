@@ -1102,11 +1102,13 @@ def _get_model_for_provider(provider: LLMProvider) -> str | None:
 #
 # A call that arrives with a run row (the agent runtime, the team
 # supervisor) belongs to that run: the caller owns the run record,
-# the trace step and the reservation, and the gateway only records
-# the ledger row. A call with no run (raw chat, MCP chat, memory
+# the trace step and telemetry, and the gateway only records the
+# ledger row. A call with no run (raw chat, MCP chat, memory
 # summaries, eval judge calls) gets a gateway run row here, so every
-# model call is a traced run with one ledger row, and the budget
-# reservation runs before any provider is called.
+# model call is a traced run with one ledger row. The budget
+# reservation runs in ``route()`` itself, exactly once per call, for
+# both kinds (see ``_enforce_reservation``): the run loop used to
+# reserve too, which double-checked every agent turn.
 
 
 def _gateway_input_text(request: ChatCompletionRequest) -> str:
@@ -1178,6 +1180,46 @@ async def _block_gateway_run(db: FirestoreDB, run: dict, error_message: str) -> 
     await _record_gateway_telemetry(db, run, "failed", error_message)
 
 
+async def _enforce_reservation(
+    db: FirestoreDB,
+    run: dict,
+    workspace_id: str | None,
+    budget: dict | None,
+    model: str,
+    messages,
+    max_tokens: int | None,
+    agent_id: str | None = None,
+    user_id: str | None = None,
+    standalone: bool = False,
+) -> None:
+    """The one budget enforcement point, inside the gateway.
+
+    Runs exactly once per model call, before any provider is called.
+    The run's spend so far is read from the ledger, never from the
+    run row's cached totals. A standalone call that fails the check
+    is recorded as blocked on its gateway run and refused with 402,
+    same as before. An owned run (agent loop, supervisor) raises the
+    plain ``BudgetExceededError`` instead: the loop records the
+    blocked guardrail step and fails the run, it never sees a 402.
+    """
+    from app.services import guardrails, run_store
+
+    run_cost = 0.0
+    if not standalone:
+        run_cost = run_store.ledger_usage(db, str(run["id"]))["cost_usd"]
+    try:
+        guardrails.check_reservation(
+            db, workspace_id, budget or {}, run_cost,
+            model, messages, max_tokens,
+            agent_id=agent_id, user_id=user_id,
+        )
+    except guardrails.BudgetExceededError as exc:
+        if standalone:
+            await _block_gateway_run(db, run, str(exc))
+            raise MCPError(str(exc), status_code=402)
+        raise
+
+
 async def _begin_gateway_run(
     db: FirestoreDB,
     request: ChatCompletionRequest,
@@ -1187,28 +1229,18 @@ async def _begin_gateway_run(
     execution_id: str | None = None,
     budget: dict | None = None,
 ) -> dict:
-    """Create the gateway run row and reserve the call against the
-    budget, before any provider is called.
+    """Create the gateway run row for a standalone call.
 
-    Raises ``MCPError`` 402 when the reservation refuses the call,
-    after recording the block on the run row, so the refusal shows
-    in the trace and in telemetry with zero model spend.
+    The budget reservation is not done here: ``route()`` (and the
+    streaming entry point) call ``_enforce_reservation`` once the run
+    row exists, so a call is never reserved twice.
     """
-    from app.services import guardrails, run_store
+    from app.services import run_store
 
     run = await run_store.create_gateway_run(
         db, workspace_id, _gateway_input_text(request),
         user_id=user_id, execution_id=execution_id,
     )
-    try:
-        guardrails.check_reservation(
-            db, workspace_id, budget or {}, 0.0,
-            request.model, request.messages, request.max_tokens,
-            agent_id=agent_id, user_id=user_id,
-        )
-    except guardrails.BudgetExceededError as exc:
-        await _block_gateway_run(db, run, str(exc))
-        raise MCPError(str(exc), status_code=402)
     return run
 
 
@@ -1390,10 +1422,12 @@ async def route(
 
     ``run`` is the owning run row when the caller has one (agent run,
     team supervisor run): the gateway then only records the ledger
-    row, and the caller owns the reservation, the trace step and
-    telemetry. Without ``run`` the call is standalone, so the gateway
-    creates a gateway run row, reserves the call against the budget,
-    and closes the run with a model step and a telemetry event.
+    row, and the caller owns the trace step and telemetry. Without
+    ``run`` the call is standalone, so the gateway creates a gateway
+    run row here and closes it with a model step and a telemetry
+    event. The budget reservation is the gateway's job for every
+    call, owned or not: it runs once here, before any provider is
+    called, reading the run's spend so far from the ledger.
 
     ``preferred_provider`` pins the first provider to try (used by
     agent and workflow execution so an agent's declared provider is
@@ -1415,7 +1449,10 @@ async def route(
     instead of an error). Raises ``MCPError`` when every provider
     fails and ``simulate_on_failure`` is False.
     """
-    # ─── Run row + reservation (standalone calls only) ────────
+    # ─── Run row + the one reservation ─────────────────────────
+    # Every call is reserved exactly once, here, before any provider
+    # is called: standalone calls get a gateway run row first, owned
+    # calls already have one. The run loop no longer reserves.
     standalone = run is None
     if standalone:
         run = await _begin_gateway_run(
@@ -1423,6 +1460,11 @@ async def route(
             user_id=user_id, agent_id=agent_id,
             execution_id=execution_id, budget=budget,
         )
+    await _enforce_reservation(
+        db, run, workspace_id, budget,
+        request.model, request.messages, request.max_tokens,
+        agent_id=agent_id, user_id=user_id, standalone=standalone,
+    )
     # The ledger joins the call to the run: the caller's execution id
     # when one was given, else the gateway run id (same rule the
     # runtime uses when it sets execution_id to its run id).
@@ -1747,6 +1789,7 @@ async def route_chat_completion(
     preferred_provider: LLMProvider | None = None,
     api_key_override: str | None = None,
     run: dict | None = None,
+    budget: dict | None = None,
 ) -> ChatCompletionResponse:
     """Route a chat completion request to the appropriate LLM provider.
 
@@ -1765,6 +1808,7 @@ async def route_chat_completion(
         preferred_provider=preferred_provider,
         api_key_override=api_key_override,
         run=run,
+        budget=budget,
         simulate_on_failure=True,
     )
     return ChatCompletionResponse(
@@ -1795,6 +1839,7 @@ async def route_chat_completion_raw(
     tools: list[dict] | None = None,
     api_key_override: str | None = None,
     run: dict | None = None,
+    budget: dict | None = None,
 ) -> dict:
     """Like ``route_chat_completion`` but returns the raw first-choice message
     (content **and** ``tool_calls``) so callers can run a tool-calling loop.
@@ -1820,6 +1865,7 @@ async def route_chat_completion_raw(
         api_key_override=api_key_override,
         tools=tools,
         run=run,
+        budget=budget,
         simulate_on_failure=False,
     )
     return {
@@ -1942,6 +1988,13 @@ async def stream_chat_completion(
         gateway_run = await _begin_gateway_run(
             db, request, workspace_id,
             user_id=user_id, agent_id=agent_id, execution_id=execution_id,
+        )
+        # The one reservation for this streamed call: _begin only
+        # creates the run row now, so the check lives here, once.
+        await _enforce_reservation(
+            db, gateway_run, workspace_id, None,
+            request.model, request.messages, request.max_tokens,
+            agent_id=agent_id, user_id=user_id, standalone=True,
         )
     except MCPError as e:
         yield {"type": "error", "message": e.message}

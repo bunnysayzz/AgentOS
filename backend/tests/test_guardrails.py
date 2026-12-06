@@ -339,17 +339,52 @@ class TestInputRailInRun:
 
 
 class TestBudgetReservation:
+    async def _real_gateway(self, db_session, monkeypatch, script):
+        """The real gateway with a scripted provider transport: the
+        reservation lives inside the gateway since T8, so stubbing
+        the gateway itself would stub the enforcement under test."""
+        from app.models.mcp import LLMProvider
+        from app.schemas.mcp import ProviderConfigCreate
+        from app.services import mcp_service, provider_service
+
+        await provider_service.upsert_provider_config(
+            db_session,
+            ProviderConfigCreate(
+                provider=LLMProvider.GROQ, api_key="x",
+                # The provider serves the requested model: without
+                # this the gateway falls back to groq's default
+                # (openai/gpt-oss-120b), which has no table price, so
+                # every call would record $0 and no budget could trip.
+                default_model="gpt-4o-mini",
+            ),
+        )
+
+        calls = {"n": 0}
+
+        async def fake_transport(api_key, messages, model, temperature, max_tokens, base_url="https://api.groq.com/openai/v1", **kwargs):
+            calls["n"] += 1
+            content, tool_calls, prompt, completion = script[calls["n"] - 1]
+            return {
+                "choices": [{"message": {"role": "assistant", "content": content, "tool_calls": tool_calls or []}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion},
+            }
+
+        monkeypatch.setattr(mcp_service, "_call_openai_compatible", fake_transport)
+        return calls
+
     async def test_run_budget_blocks_before_second_call(
         self, db_session, agent, monkeypatch
     ):
-        """$0.0002 run budget: call 1 fits, the reservation for call 2 does not."""
-        calls = []
+        """$0.0002 run budget: call 1 fits, the reservation for call 2 does not.
 
-        async def fake_raw(db, request, **kwargs):
-            calls.append(1)
-            return _raw_response(tool_calls=[_tool_call("calculator", {"expression": "1+1"})])
-
-        monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion_raw", fake_raw)
+        Each scripted turn costs $0.00009 at the table price (200 in,
+        100 out), so the second reservation (spent + estimate) clears
+        the cap while the run itself is still under it.
+        """
+        calls = await self._real_gateway(
+            db_session, monkeypatch,
+            script=[("", [_tool_call("calculator", {"expression": "1+1"})], 200, 100)],
+        )
 
         result = await agent_runtime.run_agent(
             db_session, agent, "Add 1+1 forever.",
@@ -357,7 +392,7 @@ class TestBudgetReservation:
         )
         assert result["status"] == "failed"
         assert "budget" in (result["error"] or "").lower()
-        assert len(calls) == 1, "reservation must stop the run before the second model call"
+        assert calls["n"] == 1, "reservation must stop the run before the second model call"
         steps = await run_store.list_steps(db_session, result["run_id"])
         assert any(
             s["kind"] == "guardrail" and s["name"] == "budget reservation"
@@ -396,18 +431,15 @@ class TestBudgetReservation:
         ws["settings"] = {"budget": {"monthly_limit_usd": 0.001, "hard_limit": True}}
         db_session.set(budget_service.WORKSPACES, ws["id"], ws)
 
-        calls = []
-
-        async def fake_raw(db, request, **kwargs):
-            calls.append(1)
-            return _raw_response(content="should not happen")
-
-        monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion_raw", fake_raw)
+        calls = await self._real_gateway(
+            db_session, monkeypatch,
+            script=[("should not happen", None, 10, 5)],
+        )
 
         result = await agent_runtime.run_agent(db_session, agent, "Hi")
         assert result["status"] == "failed"
         assert "budget" in (result["error"] or "").lower()
-        assert calls == [], "workspace cap must block before the first model call"
+        assert calls["n"] == 0, "workspace cap must block before the first model call"
 
 
 # ─── Approval pause ───────────────────────────────────────────
