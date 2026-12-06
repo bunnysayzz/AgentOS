@@ -11,9 +11,14 @@ from datetime import datetime, timezone
 
 import strawberry
 from strawberry.scalars import JSON
+from strawberry.types import Info
 
+from app.graphql.context import GraphQLContext
+from app.graphql.pagination import build_connection
 from app.graphql.types.common import parse_datetime
+from app.graphql.types.run import Run, RunConnection
 from app.models.agent import AgentStatus as AgentStatusModel
+from app.services import agent_service
 
 AgentStatus = strawberry.enum(AgentStatusModel)
 
@@ -70,4 +75,33 @@ class Agent:
             published=bool(row.get("published", False)),
             published_at=parse_datetime(row.get("published_at")),
             warnings=list(row.get("warnings") or []),
+        )
+
+    @strawberry.field
+    async def runs(
+        self,
+        info: Info[GraphQLContext, None],
+        first: int | None = None,
+        after: str | None = None,
+        last: int | None = None,
+        before: str | None = None,
+    ) -> RunConnection:
+        """Runs for this agent, newest first, via the loader.
+
+        The parent resolver already ran ``require_workspace`` on
+        this agent's workspace, so no second check here. Rows come
+        from the same service the top-level ``agentRuns`` query
+        calls, batched per agent by ``runs_by_agent_id``.
+        """
+        ctx = info.context
+        rows = await ctx.loaders.runs_by_agent_id.load(str(self.id))
+        return build_connection(
+            RunConnection,
+            [Run.from_row(row) for row in rows],
+            len(rows),
+            info,
+            before=before,
+            after=after,
+            first=first,
+            last=last,
         )

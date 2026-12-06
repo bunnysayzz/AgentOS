@@ -18,6 +18,7 @@ type Agent {
   published: Boolean!
   publishedAt: DateTime
   warnings: [String!]!
+  runs(first: Int = null, after: String = null, last: Int = null, before: String = null): RunCountedConnection!
 }
 
 type AgentCountedConnection {
@@ -43,6 +44,50 @@ enum AgentStatus {
   ACTIVE
   PAUSED
   ARCHIVED
+}
+
+enum AuditAction {
+  CREATE
+  READ
+  UPDATE
+  DELETE
+  LOGIN
+  LOGOUT
+  EXPORT
+  EXECUTE
+  APPROVE
+  REJECT
+  ROLE_CHANGE
+}
+
+type AuditLog {
+  id: ID!
+  workspaceId: ID
+  userId: String
+  action: AuditAction!
+  resourceType: String!
+  resourceId: String
+  details: JSON
+  ipAddress: String
+  createdAt: DateTime!
+}
+
+type AuditLogCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [AuditLogEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type AuditLogEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: AuditLog!
 }
 
 type DashboardDemoWorkspace {
@@ -77,6 +122,40 @@ type DashboardWorkspaceSummary {
 """Date with time (isoformat)"""
 scalar DateTime
 
+enum EventSeverity {
+  DEBUG
+  INFO
+  WARNING
+  ERROR
+  CRITICAL
+}
+
+type ExecutionTrace {
+  executionId: ID!
+  kind: String!
+  workspaceId: ID
+  execution: JSON
+  graph: JSON
+  runs: [Run!]!
+  steps: [RunStep!]!
+  llmCalls: JSON
+  telemetryEvents: [TelemetryEvent!]!
+  totals: ExecutionTraceTotals
+}
+
+type ExecutionTraceTotals {
+  ledgerTokens: Int!
+  ledgerCostUsd: Float!
+  graphTokens: Int!
+  graphCostUsd: Float!
+  runTokens: Int!
+  runCostUsd: Float!
+  telemetryEventCostUsd: Float!
+  tokens: Int!
+  costUsd: Float!
+  totalsAgree: Boolean!
+}
+
 """
 The `JSON` scalar type represents JSON values as specified by [ECMA-404](https://ecma-international.org/wp-content/uploads/ECMA-404_2nd_edition_december_2017.pdf).
 """
@@ -106,6 +185,16 @@ type Query {
   agent(workspaceId: ID!, id: ID!): Agent!
   dashboardStats(workspaceId: ID = null, days: Int! = 30): DashboardStats!
   workspaceStats(workspaceId: ID!): WorkspaceStats!
+  agentRuns(workspaceId: ID!, agentId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): RunCountedConnection!
+  agentRun(workspaceId: ID!, agentId: ID!, runId: ID!): Run!
+  orchestratorRuns(workspaceId: ID!, orchestratorId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): RunCountedConnection!
+  orchestratorRun(workspaceId: ID!, orchestratorId: ID!, runId: ID!): Run!
+  teamRuns(workspaceId: ID!, teamId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): RunCountedConnection!
+  teamRun(workspaceId: ID!, teamId: ID!, runId: ID!): Run!
+  telemetryEvents(workspaceId: ID!, eventType: String = null, severity: EventSeverity = null, executionId: ID = null, first: Int = null, after: String = null, last: Int = null, before: String = null): TelemetryEventCountedConnection!
+  telemetryStats(workspaceId: ID!, days: Int! = 7): TelemetryStats!
+  auditLogs(workspaceId: ID!, action: AuditAction = null, resourceType: String = null, first: Int = null, after: String = null, last: Int = null, before: String = null): AuditLogCountedConnection!
+  executionTrace(executionId: ID!): ExecutionTrace!
 }
 
 type RecentRun {
@@ -117,6 +206,145 @@ type RecentRun {
   totalTokens: Int!
   costUsd: Float!
   createdAt: DateTime
+}
+
+type Run {
+  id: ID!
+  agentId: ID!
+  agentName: String
+  workspaceId: ID!
+  sessionId: String
+  status: WorkflowExecutionStatus!
+  mode: String!
+  triggerSource: String!
+  input: String
+  output: String
+  errorMessage: String
+  promptId: String
+  promptVersion: Int
+  systemPromptVersion: Int
+  promptTokens: Int!
+  completionTokens: Int!
+  totalTokens: Int!
+  costUsd: Float!
+  stepCount: Int!
+  parentRunId: ID
+  childRunIds: [ID!]!
+  startedAt: DateTime
+  completedAt: DateTime
+  durationMs: Int
+  agent: Agent
+  steps(first: Int = null, after: String = null, last: Int = null, before: String = null): RunStepCountedConnection!
+  childRuns(first: Int = null, after: String = null, last: Int = null, before: String = null): RunCountedConnection!
+  parentRun: Run
+  telemetryEvents(first: Int = null, after: String = null, last: Int = null, before: String = null): TelemetryEventCountedConnection!
+  trace: ExecutionTrace
+}
+
+type RunCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [RunEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type RunEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: Run!
+}
+
+type RunStep {
+  seq: Int!
+  kind: String!
+  name: String
+  status: String!
+  userId: String
+  model: String
+  provider: String
+  input: String
+  output: String
+  toolName: String
+  toolVersion: String
+  toolArgs: JSON
+  durationMs: Int
+  promptTokens: Int!
+  completionTokens: Int!
+  costUsd: Float!
+  errorMessage: String
+  attempts: Int!
+  runId: ID
+  createdAt: DateTime
+}
+
+type RunStepCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [RunStepEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type RunStepEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: RunStep!
+}
+
+type TelemetryEvent {
+  id: ID!
+  eventName: String!
+  eventType: String!
+  severity: EventSeverity!
+  attributes: JSON
+  durationMs: Int
+  errorMessage: String
+  costUsd: Float
+  traceId: String
+  createdAt: DateTime!
+  run: Run
+}
+
+type TelemetryEventCountedConnection {
+  """Pagination data for this connection"""
+  pageInfo: PageInfo!
+
+  """Contains the nodes in this connection"""
+  edges: [TelemetryEventEdge!]!
+  totalCount: Int!
+}
+
+"""An edge in a connection."""
+type TelemetryEventEdge {
+  """A cursor for use in pagination"""
+  cursor: String!
+
+  """The item at the end of the edge"""
+  node: TelemetryEvent!
+}
+
+type TelemetryStats {
+  periodDays: Int!
+  totalEvents: Int!
+  errors: Int!
+  totalCostUsd: Float!
+  telemetryEventCostUsd: Float!
+  avgDurationMs: Float!
+  eventsByType: JSON
+  auditByAction: JSON
+  llmCalls: Int!
+  totalTokens: Int!
+  llmCostUsd: Float!
+  agentRuns: Int!
 }
 
 type User {
@@ -132,6 +360,16 @@ type User {
   lastLoginAt: DateTime
   createdAt: DateTime!
   updatedAt: DateTime
+}
+
+enum WorkflowExecutionStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+  PAUSED
+  AWAITING_APPROVAL
 }
 
 type Workspace {
