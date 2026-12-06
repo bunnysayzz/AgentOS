@@ -98,7 +98,7 @@ export default function ConfirmDialog() {
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
         <div
           className={cn(
-            'w-full max-w-md glass-panel p-6 transition-all duration-200',
+            'w-full max-w-md solid-panel p-6 transition-all duration-200',
             animating ? 'scale-100 opacity-100' : 'scale-95 opacity-0',
           )}
         >

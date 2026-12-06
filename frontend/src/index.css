@@ -264,6 +264,18 @@
     border-color: #e5e7eb;
   }
 
+  /* ─── Solid floating panels - dropdowns, menus, popovers ──
+     Anything that floats above page content must be opaque in both
+     themes. .glass-panel is 50% transparent in dark mode (solid only
+     in light), so a dropdown over page content lets the content show
+     through. bg-surface-900 is solid in both themes (near-black dark,
+     white light) because the surface ramp is inverted per theme. */
+  .solid-panel {
+    @apply bg-surface-900 border border-surface-700/40 rounded-2xl;
+    position: relative;
+    overflow: hidden;
+  }
+
   /* ─── Eyebrow label - small grey caps, not micro mono ──── */
   .microlabel {
     font-size: 11px;

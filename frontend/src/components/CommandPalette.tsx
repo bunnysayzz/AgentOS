@@ -259,7 +259,7 @@ export default function CommandPalette() {
 
           {/* Panel */}
           <motion.div
-            className="relative w-full max-w-lg glass-strong rounded-2xl overflow-hidden shadow-2xl border-white/15"
+            className="relative w-full max-w-lg solid-panel overflow-hidden shadow-2xl"
             initial={{ opacity: 0, scale: 0.97, y: -8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.97, y: -8 }}
