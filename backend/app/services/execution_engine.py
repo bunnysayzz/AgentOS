@@ -1376,6 +1376,47 @@ async def _trigger_source_for_execution(execution: dict) -> str:
     return "manual"
 
 
+def _effective_agent_for_node(
+    agent: dict, config: dict, subslots: dict | None = None
+) -> tuple[dict, dict]:
+    """Apply a workflow agent node's C3 sub-slots to its agent row.
+
+    Returns ``(effective_agent, memory)``. The override is a per-node
+    pass-through, not an edit of the agent row: the model override
+    replaces provider/model, the tool override replaces the tool list
+    (an empty list means the agent runs with no tools in this node),
+    and the memory slot sets the mode plus history limits on the
+    agent config the runtime reads. ``subslots`` is the frozen snapshot
+    copy; ``config`` is the fallback for rows created before snapshots
+    carried sub-slots.
+    """
+    subslots = subslots or {}
+    effective = dict(agent)
+    override = subslots.get("model_override") or config.get("model_override") or {}
+    if isinstance(override, dict):
+        if override.get("provider"):
+            effective["model_provider"] = override["provider"]
+        if override.get("model"):
+            effective["model_name"] = override["model"]
+    tool_ids = subslots.get("tool_ids", config.get("tool_ids"))
+    if tool_ids is not None:
+        effective["tool_ids"] = [str(t) for t in tool_ids]
+    memory = subslots.get("memory") or config.get("memory") or {}
+    if not isinstance(memory, dict):
+        memory = {}
+    mode = str(memory.get("mode") or "session").strip().lower()
+    if mode not in ("session", "workspace", "off"):
+        mode = "session"
+    cfg = dict(agent.get("config") or {})
+    cfg["memory_mode"] = mode
+    if memory.get("max_turns") is not None:
+        cfg["memory_max_turns"] = memory["max_turns"]
+    if memory.get("use_summaries") is not None:
+        cfg["memory_use_summaries"] = memory["use_summaries"]
+    effective["config"] = cfg
+    return effective, {"mode": mode}
+
+
 async def _run_workflow_agent(
     db: FirestoreDB,
     workflow: dict,
@@ -1387,13 +1428,25 @@ async def _run_workflow_agent(
     context: dict | None = None,
     parent_node_id: str | None = None,
 ) -> dict:
+    config = node.get("config") or {}
+    # Frozen sub-slots first (the snapshot took them at run start), the
+    # node config second. The graph row records the model that actually
+    # runs, so the override is visible on the trace, not just in the
+    # config.
+    subslots = (
+        ((execution.get("run_definition") or {}).get("agent_subslots") or {}).get(
+            node.get("id")
+        )
+        or {}
+    )
+    effective_agent, memory = _effective_agent_for_node(agent, config, subslots)
     gnode = await execution_graph_service.create_node(
         db,
         execution["id"],
         NodeType.AGENT_CALL,
         node_name=agent.get("name"),
-        model_provider=agent.get("model_provider"),
-        model_name=agent.get("model_name"),
+        model_provider=effective_agent.get("model_provider"),
+        model_name=effective_agent.get("model_name"),
         parent_node_id=parent_node_id,
         input_data=node_input,
     )
@@ -1409,7 +1462,6 @@ async def _run_workflow_agent(
         # prompt template (config.prompt, as the demo DAG carries) renders
         # against upstream outputs and the workflow input; without one the
         # node input decides the message, as before.
-        config = node.get("config") or {}
         if config.get("prompt"):
             user_text = _render_template(
                 str(config["prompt"]), context or {}, execution.get("input_data")
@@ -1418,7 +1470,7 @@ async def _run_workflow_agent(
             user_text = _user_text_from_input(node_input)
         result = await agent_runtime.run_agent(
             db,
-            agent,
+            effective_agent,
             user_text,
             session_id=f"workflow-{execution['id']}",
             # The node's LLM calls land in the ledger under the workflow
@@ -1428,6 +1480,10 @@ async def _run_workflow_agent(
             # The traced run carries where the run came from: a schedule
             # firing shows trigger_source schedule, not manual.
             trigger_source=await _trigger_source_for_execution(execution),
+            # C3: memory.mode=off stores no turn, and the node's
+            # max_tokens_per_call caps the call when set.
+            store_memory=memory["mode"] != "off",
+            max_tokens_per_call=config.get("max_tokens_per_call"),
         )
         if result.get("status") != "completed":
             raise RuntimeError(result.get("error") or "agent run failed")

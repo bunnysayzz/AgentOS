@@ -121,6 +121,61 @@ def validate_dag(dag: dict | None) -> list[str]:
     return errors
 
 
+async def _validate_agent_subslots(
+    db: FirestoreDB, workspace_id: str, nodes: list[dict], errors: list[str]
+) -> None:
+    """Resolve agent-node tool overrides through the one registry.
+
+    A tool id that resolves nowhere (deleted, disabled, or from another
+    workspace) is a save-time error naming the id, not a mid-run
+    surprise. MCP tools are listed once and reused for every ref.
+    Loop bodies are checked too, same as the sync validator.
+    """
+    from app.services import tool_registry
+
+    registry_tools, _unavailable = await tool_registry.list_registry_tools(
+        db, str(workspace_id)
+    )
+    mcp_tools = [t for t in registry_tools if str(t.get("id") or "").startswith("mcp:")]
+
+    async def check(nodes_to_check: list[dict]) -> None:
+        for node in nodes_to_check:
+            nid = node.get("id") or "?"
+            ntype = (node.get("type") or "").lower()
+            config = node.get("config") or {}
+            if ntype in ("agent", "agent_call"):
+                for tid in config.get("tool_ids") or []:
+                    tool = await tool_registry.resolve_tool(
+                        db, str(workspace_id), str(tid), mcp_tools=mcp_tools
+                    )
+                    if tool is None:
+                        errors.append(
+                            f"Node '{nid}' ({node.get('name') or nid}): tool "
+                            f"'{tid}' in config.tool_ids does not resolve in "
+                            "this workspace (deleted, disabled, or from "
+                            "another workspace)"
+                        )
+            elif ntype in ("loop", "iteration"):
+                await check(config.get("nodes") or [])
+
+    await check(nodes)
+
+
+async def validate_dag_with_workspace(
+    db: FirestoreDB, workspace_id: str, dag: dict | None
+) -> list[str]:
+    """validate_dag plus the registry check for agent-node tool overrides.
+
+    The sync check runs first and fails fast; the registry check only
+    runs on a structurally valid DAG.
+    """
+    errors = validate_dag(dag)
+    if errors:
+        return errors
+    await _validate_agent_subslots(db, workspace_id, (dag or {}).get("nodes") or [], errors)
+    return errors
+
+
 _CONDITION_OPERATORS = (
     "equals", "not_equals", "contains", "not_contains",
     "starts_with", "ends_with", "greater_than", "less_than",
@@ -170,6 +225,53 @@ def _validate_workflow_node_configs(nodes: list[dict], errors: list[str]) -> Non
         ntype = (node.get("type") or "").lower()
         config = node.get("config") or {}
         _validate_node_retry_policy(nid, config, errors)
+        if ntype in ("agent", "agent_call"):
+            # C3 sub-slots: model override, memory mode, tool override.
+            # Shape only here; tool ids resolve against the registry in
+            # the async check (needs the db), wired into create/update.
+            override = config.get("model_override")
+            if override is not None:
+                if not isinstance(override, dict):
+                    errors.append(f"Node '{nid}': model_override must be an object")
+                else:
+                    provider = str(override.get("provider") or "").strip().lower()
+                    if provider:
+                        from app.models.mcp import LLMProvider
+
+                        if provider not in {p.value for p in LLMProvider}:
+                            errors.append(
+                                f"Node '{nid}': unknown model provider '{override.get('provider')}'"
+                            )
+                    model = override.get("model")
+                    if model is not None and not str(model).strip():
+                        errors.append(f"Node '{nid}': model_override.model must not be empty")
+            memory = config.get("memory")
+            if memory is not None:
+                if not isinstance(memory, dict):
+                    errors.append(f"Node '{nid}': memory must be an object")
+                else:
+                    mode = str(memory.get("mode") or "session").strip().lower()
+                    if mode not in ("session", "workspace", "off"):
+                        errors.append(
+                            f"Node '{nid}': memory.mode must be session, workspace or off, "
+                            f"got '{memory.get('mode')}'"
+                        )
+                    max_turns = memory.get("max_turns")
+                    if max_turns is not None and (
+                        not isinstance(max_turns, int)
+                        or isinstance(max_turns, bool)
+                        or not 1 <= max_turns <= 50
+                    ):
+                        errors.append(f"Node '{nid}': memory.max_turns must be between 1 and 50")
+                    use_summaries = memory.get("use_summaries")
+                    if use_summaries is not None and not isinstance(use_summaries, bool):
+                        errors.append(f"Node '{nid}': memory.use_summaries must be true or false")
+            tool_ids = config.get("tool_ids")
+            if tool_ids is not None:
+                if not isinstance(tool_ids, list) or any(
+                    not isinstance(t, str) for t in tool_ids
+                ):
+                    errors.append(f"Node '{nid}': tool_ids must be a list of tool ids")
         if ntype == "condition":
             expr = config.get("expression", config.get("condition"))
             if expr is None or expr == "":
@@ -263,7 +365,7 @@ def _has_cycle(nodes: list[dict], edges: list[dict]) -> bool:
 async def create_workflow(db: FirestoreDB, workspace_id: str, wf_in: WorkflowCreate) -> dict:
     """Create a new workflow with DAG validation."""
     if wf_in.dag_definition:
-        errors = validate_dag(wf_in.dag_definition)
+        errors = await validate_dag_with_workspace(db, workspace_id, wf_in.dag_definition)
         if errors:
             raise InvalidDAGError("; ".join(errors))
     if wf_in.schedule_cron:
@@ -319,7 +421,9 @@ async def update_workflow(db: FirestoreDB, workflow: dict, wf_in: WorkflowUpdate
     update_data = wf_in.model_dump(exclude_unset=True)
 
     if "dag_definition" in update_data and update_data["dag_definition"]:
-        errors = validate_dag(update_data["dag_definition"])
+        errors = await validate_dag_with_workspace(
+            db, str(workflow.get("workspace_id") or ""), update_data["dag_definition"]
+        )
         if errors:
             raise InvalidDAGError("; ".join(errors))
         workflow["version"] = (workflow.get("version") or 1) + 1
@@ -455,8 +559,16 @@ async def _build_run_definition(db: FirestoreDB, workflow: dict) -> dict:
         "workspace_id": workflow.get("workspace_id"),
         "agents": {},
         "prompts": {},
+        # C3: per-agent-node sub-slots, frozen at run start. The DAG
+        # config is already frozen by the deep copy above; this adds the
+        # resolved tool list, so a mid-run rename or delete of a tool
+        # never changes what the running execution uses. The engine reads
+        # sub-slots first and falls back to the node config for rows
+        # created before sub-slots existed.
+        "agent_subslots": {},
     }
     workspace_id = str(workflow.get("workspace_id") or "")
+    mcp_tools: list[dict] | None = None
     for node in dag.get("nodes") or []:
         node_id = node.get("id")
         if not node_id:
@@ -464,6 +576,34 @@ async def _build_run_definition(db: FirestoreDB, workflow: dict) -> dict:
         config = node.get("config") or {}
         ntype = (node.get("type") or "").lower()
         if ntype in ("agent", "agent_call"):
+            subslots: dict = {}
+            if config.get("model_override") is not None:
+                subslots["model_override"] = copy.deepcopy(config["model_override"])
+            if config.get("memory") is not None:
+                subslots["memory"] = copy.deepcopy(config["memory"])
+            if config.get("tool_ids") is not None:
+                from app.services import tool_registry
+
+                if mcp_tools is None:
+                    _all, _unavailable = await tool_registry.list_registry_tools(
+                        db, workspace_id
+                    )
+                    mcp_tools = [
+                        t for t in _all if str(t.get("id") or "").startswith("mcp:")
+                    ]
+                resolved: list[str] = []
+                for tid in config.get("tool_ids") or []:
+                    tool = await tool_registry.resolve_tool(
+                        db, workspace_id, str(tid), mcp_tools=mcp_tools
+                    )
+                    # Unresolvable here (deleted after save) keeps its raw
+                    # id: the engine's fail-fast tool check then fails the
+                    # run with a trace naming it, instead of the snapshot
+                    # silently dropping a tool the user configured.
+                    resolved.append(str(tool["id"]) if tool else str(tid))
+                subslots["tool_ids"] = resolved
+            if subslots:
+                definition["agent_subslots"][node_id] = subslots
             agent = None
             if config.get("agent_id"):
                 agent = await agent_service.get_agent_by_id(db, str(config["agent_id"]))

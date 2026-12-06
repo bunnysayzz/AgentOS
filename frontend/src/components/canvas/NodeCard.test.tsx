@@ -79,6 +79,29 @@ describe('NodeCard', () => {
     expect(screen.getByTitle('no agent bound')).toBeInTheDocument()
   })
 
+  it('renders model, memory, and tools sub-node chips on an agent node', () => {
+    renderFlow([
+      node('a1', 'agent', 'Research Analyst', { agent_id: 'a1' }),
+      node('a2', 'agent', 'Overridden', {
+        agent_id: 'a2',
+        model_override: { provider: 'anthropic', model: 'claude-sonnet-4-5' },
+        memory: { mode: 'off' },
+        tool_ids: [],
+      }),
+      node('t1', 'tool', 'Slack', { tool_id: 'tool-1' }),
+    ])
+    // Unset slots fall back to the agent row's values.
+    expect(screen.getByTestId('subslot-model-a1')).toHaveTextContent('agent default')
+    expect(screen.getByTestId('subslot-memory-a1')).toHaveTextContent('agent default')
+    expect(screen.getByTestId('subslot-tools-a1')).toHaveTextContent('agent default')
+    // Set slots show their values.
+    expect(screen.getByTestId('subslot-model-a2')).toHaveTextContent('anthropic / claude-sonnet-4-5')
+    expect(screen.getByTestId('subslot-memory-a2')).toHaveTextContent('off')
+    expect(screen.getByTestId('subslot-tools-a2')).toHaveTextContent('none')
+    // Sub-slots are agent-only: a tool node has none.
+    expect(screen.queryByTestId('subslots-t1')).not.toBeInTheDocument()
+  })
+
   it('renders the trigger node with its lightning badge and no error', () => {
     renderFlow([
       {
