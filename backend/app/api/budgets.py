@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.api.deps import get_current_active_user
-from app.api.workspaces import get_workspace_or_404
+from app.api.workspaces import get_workspace_for_guest_read, get_workspace_or_404
 from app.core.db import FirestoreDB
 from app.core.database import get_db
 from app.services import budget_service
@@ -32,8 +32,18 @@ async def get_budget(
     db: FirestoreDB = Depends(get_db),
     current_user: dict = Depends(get_current_active_user),
 ):
-    """Get budget settings and current usage for a workspace."""
-    workspace = await get_workspace_or_404(workspace_id, db, current_user)
+    """Get budget settings and current usage for a workspace.
+
+    Signed-in non-members can read the public demo workspace's budget,
+    the same guest-readable rule the other read endpoints use for the
+    demo: the demo workspace has no real members (its only member is
+    the synthetic demo owner), so the strict membership check 403d
+    everyone and the Budget page showed "No budget configured" for a
+    workspace that carries a $25/$5 hard cap. Unauthenticated callers
+    still get 401 here, and PATCH keeps the strict membership plus
+    owner/admin check below.
+    """
+    workspace = await get_workspace_for_guest_read(workspace_id, db, current_user)
     return await budget_service.check_budget_and_notify(db, workspace["id"])
 
 
