@@ -207,3 +207,55 @@ describe('Layout workspace defaults', () => {
     expect(cached.map((w) => w.id)).toEqual(['ws-personal', 'ws-copy'])
   })
 })
+
+describe('Layout document titles', () => {
+  beforeEach(() => {
+    queryClient.clear()
+    vi.clearAllMocks()
+    mockBackend()
+  })
+
+  function renderLayoutAt(path: string) {
+    return render(
+      <MemoryRouter initialEntries={[path]}>
+        <QueryClientProvider client={queryClient}>
+          <Routes>
+            <Route element={<Layout />}>
+              <Route path="/teams" element={<div>teams</div>} />
+              <Route path="/orchestrators" element={<div>orchestrators</div>} />
+              <Route path="/settings" element={<div>settings</div>} />
+              <Route path="/invites" element={<div>invites</div>} />
+              <Route path="/invite/:token" element={<div>invite</div>} />
+              <Route path="/setup" element={<div>setup</div>} />
+              <Route path="/privacy" element={<div>privacy</div>} />
+              <Route path="/terms" element={<div>terms</div>} />
+              <Route path="/forgot-password" element={<div>forgot</div>} />
+              <Route path="/verify-email" element={<div>verify</div>} />
+            </Route>
+          </Routes>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+  }
+
+  it.each([
+    ['/teams', 'Teams'],
+    ['/orchestrators', 'Orchestrators'],
+    ['/settings', 'Settings'],
+    ['/invites', 'Invites'],
+    ['/invite/abc123', 'Accept invite'],
+    ['/setup', 'Setup'],
+    ['/privacy', 'Privacy'],
+    ['/terms', 'Terms'],
+    ['/forgot-password', 'Reset password'],
+    ['/verify-email', 'Verify email'],
+  ])('names the %s page in the document title', async (path, label) => {
+    asGuest()
+    useWorkspaceStore.setState({ selectedWorkspaceId: null, selectedWorkspaceName: null })
+    renderLayoutAt(path)
+
+    await waitFor(() => {
+      expect(document.title).toBe(`${label} · AgentOS Studio`)
+    })
+  })
+})
