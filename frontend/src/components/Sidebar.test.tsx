@@ -128,6 +128,31 @@ describe('Sidebar brand link', () => {
     expect(screen.getByText('View all workspaces')).toBeInTheDocument()
   })
 
+  it('hides the seven sign-in-only entries for guests', async () => {
+    useAuthStore.setState({
+      accessToken: null, refreshToken: null, user: null,
+      isAuthenticated: false, justSignedIn: false, signedInAt: null,
+    })
+    renderSidebar()
+
+    await screen.findByText('Dashboard')
+    for (const label of ['Evaluations', 'A/B Testing', 'Infrastructure', 'Webhook Debugger', 'Budget', 'Providers', 'Secrets']) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument()
+    }
+    // Guest-visible entries stay: the sidebar is not empty for guests.
+    expect(screen.getByText('Playground')).toBeInTheDocument()
+    expect(screen.getByText('Agents')).toBeInTheDocument()
+  })
+
+  it('shows the seven sign-in-only entries for signed-in users', async () => {
+    renderSidebar()
+
+    await screen.findByText('Dashboard')
+    for (const label of ['Evaluations', 'A/B Testing', 'Infrastructure', 'Webhook Debugger', 'Budget', 'Providers', 'Secrets']) {
+      expect(screen.getByText(label)).toBeInTheDocument()
+    }
+  })
+
   it('switcher dropdown is a solid panel, not glass', async () => {
     // Regression: the dropdown used glass-panel, 50% transparent in
     // dark mode, so page content showed through it. Floating surfaces

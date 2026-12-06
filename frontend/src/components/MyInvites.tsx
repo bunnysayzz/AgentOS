@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import api from '@/services/api'
@@ -31,6 +32,8 @@ interface MyInvitesProps {
 
 export default function MyInvites({ emptyText, panel }: MyInvitesProps) {
   const qc = useQueryClient()
+  // Workspace of the invite just accepted, for the onward link below.
+  const [joinedWorkspace, setJoinedWorkspace] = useState<{ id: string; name: string } | null>(null)
   const { data, isLoading, error } = useQuery({
     queryKey: ['my-invites'],
     queryFn: () => fetchMyInvites(),
@@ -50,8 +53,9 @@ export default function MyInvites({ emptyText, panel }: MyInvitesProps) {
   const { mutate: accept, isPending: accepting } = useMutation({
     mutationFn: (inv: MyInvite) =>
       api.post(`/workspaces/${inv.workspace_id}/team/invites/accept`, { invite_id: inv.id }).then((r) => r.data),
-    onSuccess: () => {
+    onSuccess: (_data, inv) => {
       invalidate()
+      setJoinedWorkspace({ id: inv.workspace_id, name: inv.workspace_name || 'the workspace' })
       toast.success('Invite accepted', 'You are now a member of the workspace.')
     },
     onError: (err: unknown) => toast.error('Could not accept', apiErrorMessage(err, 'Could not accept the invite.')),
@@ -69,16 +73,35 @@ export default function MyInvites({ emptyText, panel }: MyInvitesProps) {
 
   const invites: MyInvite[] = Array.isArray(data) ? data : []
 
+  // Onward link to the workspace just joined. The accepted invite
+  // leaves the list on refresh, so the banner lives outside the
+  // per-invite rows and stays visible after the row is gone.
+  const joinedBanner = joinedWorkspace ? (
+    <div className="flex items-center justify-between gap-3 py-3 px-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
+      <p className="text-sm text-emerald-300">
+        You joined {joinedWorkspace.name}.
+      </p>
+      <Link
+        to={`/workspaces/${joinedWorkspace.id}`}
+        className="text-sm font-medium text-primary-400 hover:text-primary-300 whitespace-nowrap"
+      >
+        Open workspace
+      </Link>
+    </div>
+  ) : null
+
   // Guests and signed-out users have no invites to list.
   if (error && apiErrorStatus(error) === 401) return null
   if (isLoading) return null
   if (invites.length === 0) {
+    if (joinedBanner) return <div className="space-y-2">{joinedBanner}</div>
     if (!emptyText) return null
     return <p className="text-sm text-surface-500">{emptyText}</p>
   }
 
   const list = (
     <div className="space-y-2">
+      {joinedBanner}
       {invites.map((inv) => (
         <div key={inv.id} className="flex items-center justify-between gap-3 py-3 px-4 rounded-xl bg-surface-800/50">
           <div className="min-w-0">

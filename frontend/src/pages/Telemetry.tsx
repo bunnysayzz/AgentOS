@@ -73,6 +73,10 @@ function TelemetryContent({ wsId }: { wsId: string }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const requested = searchParams.get('tab')
   const tab: TelemetryTab = TELEMETRY_TABS.some((t) => t.id === requested) ? (requested as TelemetryTab) : 'stats'
+  // Per-run deep link (?run=<run_id>, e.g. from RunInspector): the events
+  // list is filtered to that run's events (standalone runs carry the run
+  // id as their event execution_id).
+  const runFilter = searchParams.get('run') || ''
   const [sevFilter, setSevFilter] = useState('')
   const [showCreateEvent, setShowCreateEvent] = useState(false)
   const [eventForm, setEventForm] = useState({ event_name: '', event_type: 'custom', severity: 'info', body: '' })
@@ -94,8 +98,8 @@ function TelemetryContent({ wsId }: { wsId: string }) {
   })
 
   const { data: events } = useQuery({
-    queryKey: ['telemetry-events', wsId, sevFilter],
-    queryFn: () => fetchTelemetryEvents({ workspaceId: wsId, severity: sevFilter || null }),
+    queryKey: ['telemetry-events', wsId, sevFilter, runFilter],
+    queryFn: () => fetchTelemetryEvents({ workspaceId: wsId, severity: sevFilter || null, executionId: runFilter || null }),
     enabled: !!wsId,
   })
 
@@ -120,8 +124,23 @@ function TelemetryContent({ wsId }: { wsId: string }) {
       <TabBar
         tabs={TELEMETRY_TABS}
         active={tab}
-        onChange={(t) => setSearchParams({ tab: t })}
+        onChange={(t) => setSearchParams(runFilter ? { tab: t, run: runFilter } : { tab: t })}
       />
+
+      {runFilter && tab === 'events' && (
+        <div className="flex items-center gap-2 text-sm">
+          <span className="chip text-primary-400 bg-primary-500/10 border-primary-500/30">
+            Run <span className="font-mono">{runFilter.slice(0, 8)}</span>
+          </span>
+          <span className="text-surface-500 text-xs">Showing events for this run only.</span>
+          <button
+            onClick={() => setSearchParams({ tab: 'events' })}
+            className="text-xs text-primary-400 hover:text-primary-300 underline underline-offset-2"
+          >
+            Clear run filter
+          </button>
+        </div>
+      )}
 
       {tab === 'calls' && <McpCalls />}
 
@@ -267,7 +286,7 @@ function TelemetryContent({ wsId }: { wsId: string }) {
             title="No audit logs yet"
             description="Every create, update and delete in your workspace is recorded here for a full audit trail."
             action={
-              <button onClick={() => setSearchParams({ tab: 'events' })} className="btn-primary flex items-center gap-1.5">
+              <button onClick={() => setSearchParams(runFilter ? { tab: 'events', run: runFilter } : { tab: 'events' })} className="btn-primary flex items-center gap-1.5">
                 <PlusIcon size={14} />Log your first event
               </button>
             }

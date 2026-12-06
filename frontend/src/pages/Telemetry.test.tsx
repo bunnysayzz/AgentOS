@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Telemetry from './Telemetry'
@@ -80,5 +80,51 @@ describe('Telemetry - stats tab loading', () => {
     renderTelemetry()
 
     expect(await screen.findByText('No stats yet')).toBeInTheDocument()
+  })
+})
+
+describe('Telemetry - per-run deep link', () => {
+  beforeEach(() => {
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1', selectedWorkspaceName: 'Core' })
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(fetchTelemetryStats as any).mockResolvedValue(ZERO_STATS)
+    ;(fetchAuditLogs as any).mockResolvedValue([])
+  })
+
+  function renderTelemetryWithRun() {
+    return render(
+      <MemoryRouter initialEntries={['/telemetry?tab=events&run=run-abc-123']}>
+        <QueryClientProvider client={queryClient}>
+          <Telemetry />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+  }
+
+  it('passes ?run= as the execution_id filter to the events list', async () => {
+    ;(fetchTelemetryEvents as any).mockResolvedValue([
+      { id: 'e-1', event_name: 'run.completed', event_type: 'run', severity: 'info', created_at: '2026-12-01T00:00:00Z' },
+    ])
+    renderTelemetryWithRun()
+
+    expect(await screen.findByText('run.completed')).toBeInTheDocument()
+    expect(fetchTelemetryEvents).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceId: 'ws-1', executionId: 'run-abc-123' }),
+    )
+    // The filter is visible on the page, with a way back to all events.
+    expect(screen.getByText('Showing events for this run only.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Clear run filter' })).toBeInTheDocument()
+  })
+
+  it('asks for all events when no ?run= is present', async () => {
+    ;(fetchTelemetryEvents as any).mockResolvedValue([])
+    renderTelemetry()
+
+    await waitFor(() => {
+      expect(fetchTelemetryEvents).toHaveBeenCalledWith(
+        expect.objectContaining({ workspaceId: 'ws-1', executionId: null }),
+      )
+    })
   })
 })

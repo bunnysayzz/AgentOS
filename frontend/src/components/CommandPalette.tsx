@@ -55,6 +55,8 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
     group: 'Build',
     items: [
       { label: 'Agents', path: '/agents', icon: BotIcon, keywords: 'ai assistant bot' },
+      { label: 'Teams', path: '/teams', icon: UsersIcon, keywords: 'team supervisor multi-agent delegate' },
+      { label: 'Orchestrators', path: '/orchestrators', icon: GitBranchIcon, keywords: 'orchestrator multi-agent strategy supervisor' },
       { label: 'Workflows', path: '/workflows', icon: WorkflowIcon, keywords: 'automation dag pipeline' },
       { label: 'Prompts', path: '/prompts', icon: FileTextIcon, keywords: 'template prompt registry' },
       { label: 'Tools', path: '/tools', icon: WrenchIcon, keywords: 'functions mcp webhook' },

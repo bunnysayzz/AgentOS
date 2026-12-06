@@ -1,0 +1,77 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, useLocation } from 'react-router-dom'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import CommandPalette, { useCommandPalette } from './CommandPalette'
+import { useAuthStore } from '@/stores/authStore'
+
+vi.mock('@/services/api', () => ({
+  default: { get: vi.fn(), post: vi.fn() },
+}))
+
+vi.mock('@/services/demo', () => ({
+  fetchSetupStatus: vi.fn(),
+  fetchDemoWorkspace: vi.fn(),
+}))
+
+import api from '@/services/api'
+
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+function LocationDisplay() {
+  const location = useLocation()
+  return <div data-testid="location">{location.pathname}{location.search}</div>
+}
+
+function renderPalette() {
+  return render(
+    <MemoryRouter initialEntries={['/dashboard']}>
+      <QueryClientProvider client={queryClient}>
+        <LocationDisplay />
+        <CommandPalette />
+      </QueryClientProvider>
+    </MemoryRouter>,
+  )
+}
+
+describe('CommandPalette navigation entries', () => {
+  beforeEach(() => {
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true, justSignedIn: false,
+      user: { id: 'u-1', email: 'u@example.com', username: 'user', fullName: 'User' },
+      signedInAt: Date.now(),
+    })
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(api.get as any).mockResolvedValue({ data: [] })
+    useCommandPalette.getState().open()
+  })
+
+  it('lists Teams and Orchestrators entries', async () => {
+    renderPalette()
+
+    expect(await screen.findByText('Teams')).toBeInTheDocument()
+    expect(screen.getByText('Orchestrators')).toBeInTheDocument()
+  })
+
+  it('navigates to /teams from the Teams entry', async () => {
+    const user = userEvent.setup()
+    renderPalette()
+
+    await user.click(await screen.findByText('Teams'))
+    await waitFor(() => {
+      expect(screen.getByTestId('location')).toHaveTextContent('/teams')
+    })
+  })
+
+  it('navigates to /orchestrators from the Orchestrators entry', async () => {
+    const user = userEvent.setup()
+    renderPalette()
+
+    await user.click(await screen.findByText('Orchestrators'))
+    await waitFor(() => {
+      expect(screen.getByTestId('location')).toHaveTextContent('/orchestrators')
+    })
+  })
+})

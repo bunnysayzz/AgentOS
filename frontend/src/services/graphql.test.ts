@@ -459,9 +459,20 @@ describe('PR 9 list fetchers', () => {
 
     expect(mockRequest).toHaveBeenCalledWith(
       expect.stringContaining('telemetryEvents'),
-      { workspaceId: 'ws-1', severity: 'ERROR' },
+      { workspaceId: 'ws-1', severity: 'ERROR', executionId: null },
     )
     expect(rows[0]).toMatchObject({ severity: 'error', event_name: 'boom' })
+  })
+
+  it('fetchTelemetryEvents passes an executionId filter through', async () => {
+    mockRequest.mockResolvedValue({ telemetryEvents: { edges: [] } })
+
+    await fetchTelemetryEvents({ workspaceId: 'ws-1', executionId: 'run-1' })
+
+    expect(mockRequest).toHaveBeenCalledWith(
+      expect.stringContaining('telemetryEvents'),
+      { workspaceId: 'ws-1', severity: null, executionId: 'run-1' },
+    )
   })
 
   it('fetchTelemetryStats and fetchAuditLogs map their rows', async () => {

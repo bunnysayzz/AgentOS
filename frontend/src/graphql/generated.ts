@@ -93,6 +93,7 @@ export type MemorySearchQuery = { searchMemory: { edges: Array<{ node: { id: str
 export type TelemetryEventsQueryVariables = Exact<{
   workspaceId: string | number;
   severity?: Types.EventSeverity | null | undefined;
+  executionId?: string | number | null | undefined;
 }>;
 
 
