@@ -920,14 +920,15 @@ class TestNodeValidation:
         )
         assert any("condition label only makes sense" in e for e in errors)
 
-    async def test_unknown_node_type_still_skipped(self, db_session, ws):
-        wf = await _make_workflow(
-            db_session,
-            ws,
-            "Unknown Flow",
-            {"nodes": [{"id": "m1", "type": "mystery", "name": "Mystery"}], "edges": []},
-        )
-        done = await _run(db_session, wf)
-        assert done["status"] == WorkflowExecutionStatus.COMPLETED.value
-        nodes = await _nodes(db_session, done["id"])
-        assert nodes["Mystery"]["status"] == NodeStatus.SKIPPED.value
+    async def test_unknown_node_type_fails_at_save(self, db_session, ws):
+        # C1: the node registry is the source of truth. A type that is
+        # not in the registry fails validation at save time with its
+        # name, instead of being saved and skipped at run time.
+        with pytest.raises(workflow_service.InvalidDAGError) as excinfo:
+            await _make_workflow(
+                db_session,
+                ws,
+                "Unknown Flow",
+                {"nodes": [{"id": "m1", "type": "mystery", "name": "Mystery"}], "edges": []},
+            )
+        assert "mystery" in str(excinfo.value)
