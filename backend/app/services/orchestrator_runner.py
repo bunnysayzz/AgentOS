@@ -137,11 +137,9 @@ async def _run_member(
         child_row["team_id"] = None
         run_store.save_run(db, child_row)
         run["child_run_ids"] = list(run.get("child_run_ids") or []) + [str(child_id)]
-        run["child_tokens"] = (run.get("child_tokens") or 0) + (child_row.get("total_tokens") or 0)
-        run["child_cost_usd"] = round(
-            (run.get("child_cost_usd") or 0.0) + (child_row.get("cost_usd") or 0.0), 6,
-        )
-        run_store.save_run(db, run)
+        # Child totals are recomputed from the children's ledger rows,
+        # never accumulated from child row fields.
+        run_store.refresh_child_usage(db, run)
     summary = _child_summary({
         **result,
         "agent_id": member["agent_id"],
@@ -244,11 +242,9 @@ async def _synthesize(
         child_row["team_id"] = None
         run_store.save_run(db, child_row)
         run["child_run_ids"] = list(run.get("child_run_ids") or []) + [str(child_id)]
-        run["child_tokens"] = (run.get("child_tokens") or 0) + (child_row.get("total_tokens") or 0)
-        run["child_cost_usd"] = round(
-            (run.get("child_cost_usd") or 0.0) + (child_row.get("cost_usd") or 0.0), 6,
-        )
-        run_store.save_run(db, run)
+        # Child totals are recomputed from the children's ledger rows,
+        # never accumulated from child row fields.
+        run_store.refresh_child_usage(db, run)
     summary = _child_summary({
         **result,
         "agent_id": supervisor["id"],

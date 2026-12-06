@@ -24,6 +24,12 @@ from app.core.db import AttrDict, FirestoreDB, now_iso, stamp
 
 RUNS = "agent_runs"
 RUN_STEPS = "agent_run_steps"
+# The one cost ledger. Run rows carry prompt/completion/total tokens
+# and cost only as a cached projection of this ledger (see
+# ``ledger_usage``): nothing here ever sums step costs into a second
+# total, so the trace, Dashboard, Telemetry and the budget check can
+# never disagree about what a run spent.
+LLM_CALLS = "llm_calls"
 
 RUN_STATUSES = ("pending", "running", "completed", "failed", "cancelled", "paused", "awaiting_approval")
 
@@ -349,6 +355,73 @@ def clear_control_flags(db: FirestoreDB, run: dict) -> dict:
     return run
 
 
+def ledger_usage(db: FirestoreDB, run_id: str) -> dict:
+    """A run's tokens and cost, summed from the one ledger.
+
+    The join is ``llm_calls.trace_id``: the gateway stamps every
+    ledger row with the run id, so this is the same spend the
+    Dashboard, Telemetry and the budget check read. Error rows carry
+    zero tokens and zero cost, so failed provider attempts change
+    nothing here. A run with no model calls sums to zero.
+    """
+    prompt_tokens = 0
+    completion_tokens = 0
+    total_tokens = 0
+    cost_usd = 0.0
+    for row in db.query(LLM_CALLS, "trace_id", str(run_id)):
+        prompt_tokens += int(row.get("prompt_tokens") or 0)
+        completion_tokens += int(row.get("completion_tokens") or 0)
+        total_tokens += int(
+            row.get("total_tokens")
+            if row.get("total_tokens") is not None
+            else (row.get("prompt_tokens") or 0) + (row.get("completion_tokens") or 0)
+        )
+        cost_usd += float(row.get("cost_usd") or 0.0)
+    return {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": total_tokens,
+        "cost_usd": round(cost_usd, 6),
+    }
+
+
+def refresh_run_usage(db: FirestoreDB, run: dict) -> dict:
+    """Rewrite a run row's usage fields from the ledger and persist it.
+
+    The fields stay on the row (the trace, the legacy execution view
+    and the run envelopes all read them), but they are a projection,
+    never a second bookkeeping path: after any step lands, the row
+    reports exactly what the ledger says the run spent.
+    """
+    usage = ledger_usage(db, str(run["id"]))
+    run["prompt_tokens"] = usage["prompt_tokens"]
+    run["completion_tokens"] = usage["completion_tokens"]
+    run["total_tokens"] = usage["total_tokens"]
+    run["cost_usd"] = usage["cost_usd"]
+    save_run(db, run)
+    return run
+
+
+def refresh_child_usage(db: FirestoreDB, run: dict) -> dict:
+    """Rewrite a parent run's child totals from the children's ledger.
+
+    Same projection rule as :func:`refresh_run_usage`, one level up:
+    each child run's spend is its own ledger sum, so the parent's
+    child totals are recomputed from the ledger every time a child
+    lands instead of accumulated from child row fields.
+    """
+    child_tokens = 0
+    child_cost = 0.0
+    for child_id in run.get("child_run_ids") or []:
+        usage = ledger_usage(db, str(child_id))
+        child_tokens += usage["total_tokens"]
+        child_cost += usage["cost_usd"]
+    run["child_tokens"] = child_tokens
+    run["child_cost_usd"] = round(child_cost, 6)
+    save_run(db, run)
+    return run
+
+
 def checkpoint_run(db: FirestoreDB, run: dict, messages: list[dict]) -> dict:
     """Persist the loop state after a step so a restart can resume.
 
@@ -356,6 +429,9 @@ def checkpoint_run(db: FirestoreDB, run: dict, messages: list[dict]) -> dict:
     and the running totals. It is best-effort: a checkpoint failure is
     logged by the caller, never fatal to the run.
     """
+    # The checkpointed totals are the ledger projection, same as the
+    # row itself, so a resumed run never restarts from a stale sum.
+    refresh_run_usage(db, run)
     run["checkpoint"] = {
         "messages": copy.deepcopy(messages),
         "step_count": run.get("step_count") or 0,
@@ -381,9 +457,9 @@ def finish_run(
     run["error_message"] = error_message
     run["completed_at"] = now_iso()
     run["duration_ms"] = _duration_ms(run.get("started_at"))
-    run["total_tokens"] = (run.get("prompt_tokens") or 0) + (run.get("completion_tokens") or 0)
-    _merge_control_flags(db, run)
-    db.set(RUNS, run["id"], run)
+    # Final totals come from the ledger, not from the step sums the
+    # row used to carry: a finished run reports its ledger spend.
+    refresh_run_usage(db, run)
     return run
 
 
@@ -391,7 +467,13 @@ def finish_run(
 
 
 async def add_step(db: FirestoreDB, run: dict, step: dict) -> dict:
-    """Append one ordered step to the trace and bump the run counters."""
+    """Append one ordered step to the trace and refresh the run usage.
+
+    The step keeps its own tokens and cost (the trace shows what each
+    turn spent), but the run row's totals are NOT summed from the
+    steps: they are refreshed from the ``llm_calls`` ledger, so a step
+    with no ledger row behind it can never invent spend on the run.
+    """
     seq = (run.get("step_count") or 0) + 1
     row = stamp({
         "run_id": str(run["id"]),
@@ -419,12 +501,10 @@ async def add_step(db: FirestoreDB, run: dict, step: dict) -> dict:
     })
     db.add(RUN_STEPS, row)
     run["step_count"] = seq
-    run["prompt_tokens"] = (run.get("prompt_tokens") or 0) + (step.get("prompt_tokens") or 0)
-    run["completion_tokens"] = (run.get("completion_tokens") or 0) + (step.get("completion_tokens") or 0)
-    run["cost_usd"] = round((run.get("cost_usd") or 0.0) + (step.get("cost_usd") or 0.0), 6)
-    run["total_tokens"] = run["prompt_tokens"] + run["completion_tokens"]
-    _merge_control_flags(db, run)
-    db.set(RUNS, run["id"], run)
+    # Usage on the row is the ledger projection (see ledger_usage),
+    # refreshed here so every reader of the row sees the ledger spend
+    # the moment the step lands.
+    refresh_run_usage(db, run)
     return row
 
 

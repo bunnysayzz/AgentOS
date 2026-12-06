@@ -15,6 +15,7 @@ from app.models.tool import ToolAuthType, ToolType
 from app.schemas.agent import AgentCreate
 from app.schemas.tool import ToolCreate
 from app.services import agent_runtime, agent_service, run_store, tool_service
+from tests.gateway_fake import record_ledger_row
 
 
 def _raw_response(content="", tool_calls=None, prompt=10, completion=5, cost=0.0001, model="llama-3.3-70b-versatile"):
@@ -118,8 +119,11 @@ class TestTwoStepToolRun:
         async def fake_raw(db, request, **kwargs):
             calls.append(request)
             if len(calls) == 1:
-                return _raw_response(tool_calls=[_tool_call("calculator", {"expression": "2+3"})])
-            return _raw_response(content="The answer is 5.")
+                resp = _raw_response(tool_calls=[_tool_call("calculator", {"expression": "2+3"})])
+            else:
+                resp = _raw_response(content="The answer is 5.")
+            record_ledger_row(db, request, resp, kwargs)
+            return resp
 
         monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion_raw", fake_raw)
 
@@ -299,7 +303,9 @@ class TestFailFastAndBudget:
 
         async def fake_raw(db, request, **kwargs):
             calls.append(1)
-            return _raw_response(tool_calls=[_tool_call("calculator", {"expression": "1+1"})])
+            resp = _raw_response(tool_calls=[_tool_call("calculator", {"expression": "1+1"})])
+            record_ledger_row(db, request, resp, kwargs)
+            return resp
 
         monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion_raw", fake_raw)
 

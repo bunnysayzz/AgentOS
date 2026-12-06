@@ -84,6 +84,17 @@ async def test_workspace_stats_match_list_pages(
     assert team["id"]
 
     # Two ledger rows + one run row with tokens, all in workspace A.
+    # The ledger rows join the run by trace id, so the run totals the
+    # Dashboard reads from the ledger are the seeded ones.
+    run_row = {
+        "workspace_id": ws_a,
+        "agent_id": str(agent["id"]),
+        "agent_name": "Agent One",
+        "status": "completed",
+        "total_tokens": 291,
+        "cost_usd": 0.013,
+    }
+    db_session.add("agent_runs", stamp(run_row))
     for tokens, cost in ((100, 0.004), (191, 0.009)):
         db_session.add(
             "llm_calls",
@@ -95,19 +106,9 @@ async def test_workspace_stats_match_list_pages(
                 "completion_tokens": tokens - tokens // 2,
                 "total_tokens": tokens,
                 "cost_usd": cost,
+                "trace_id": str(run_row["id"]),
             }),
         )
-    db_session.add(
-        "agent_runs",
-        stamp({
-            "workspace_id": ws_a,
-            "agent_id": str(agent["id"]),
-            "agent_name": "Agent One",
-            "status": "completed",
-            "total_tokens": 291,
-            "cost_usd": 0.013,
-        }),
-    )
     ws_b = await _make_workspace(client, auth_headers, "Empty Workspace")
 
     stats_a = (
