@@ -45,6 +45,35 @@ enum AgentStatus {
   ARCHIVED
 }
 
+type DashboardDemoWorkspace {
+  id: ID!
+  name: String!
+}
+
+type DashboardStats {
+  workspaces: [DashboardWorkspaceSummary!]!
+  workspaceCount: Int!
+  demoWorkspace: DashboardDemoWorkspace
+  modelCount: Int!
+  callCount: Int!
+  totalTokens: Int!
+  totalCostUsd: Float!
+  keyCount: Int!
+  configuredProviders: Int!
+  firstWs: ID
+  workspace: WorkspaceDashboardStats
+  isGuest: Boolean!
+  isDemo: Boolean!
+  demoAvailable: Boolean!
+}
+
+type DashboardWorkspaceSummary {
+  id: ID!
+  name: String!
+  role: String
+  createdAt: DateTime
+}
+
 """Date with time (isoformat)"""
 scalar DateTime
 
@@ -75,6 +104,19 @@ type Query {
   workspace(id: ID!): Workspace!
   agents(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): AgentCountedConnection!
   agent(workspaceId: ID!, id: ID!): Agent!
+  dashboardStats(workspaceId: ID = null, days: Int! = 30): DashboardStats!
+  workspaceStats(workspaceId: ID!): WorkspaceStats!
+}
+
+type RecentRun {
+  runId: ID!
+  agentId: ID!
+  agentName: String
+  status: String
+  model: String!
+  totalTokens: Int!
+  costUsd: Float!
+  createdAt: DateTime
 }
 
 type User {
@@ -115,6 +157,23 @@ type WorkspaceCountedConnection {
   totalCount: Int!
 }
 
+type WorkspaceDashboardStats {
+  agentCount: Int!
+  workflowCount: Int!
+  promptCount: Int!
+  toolCount: Int!
+  teamCount: Int!
+  secretCount: Int!
+  artifactCount: Int!
+  telemetryEvents: Int!
+  telemetryErrors: Int!
+  callCount: Int!
+  totalTokens: Int!
+  totalCostUsd: Float!
+  runCount: Int!
+  recentRuns: [RecentRun!]!
+}
+
 """An edge in a connection."""
 type WorkspaceEdge {
   """A cursor for use in pagination"""
@@ -122,4 +181,14 @@ type WorkspaceEdge {
 
   """The item at the end of the edge"""
   node: Workspace!
+}
+
+type WorkspaceStats {
+  agentCount: Int!
+  workflowCount: Int!
+  promptCount: Int!
+  toolCount: Int!
+  artifactCount: Int!
+  secretCount: Int!
+  memberCount: Int!
 }

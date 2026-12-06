@@ -57,6 +57,83 @@ export async function serverLogout(): Promise<void> {
   }
 }
 
+// ─── Shared session helpers (also used by the GraphQL client) ──────
+
+/**
+ * Session cleanup shared by the axios 401 flow and the GraphQL
+ * UNAUTHENTICATED flow: revoke the server session (best effort),
+ * sign out of Firebase, clear the store and the persisted auth key.
+ * The caller decides where to land afterwards.
+ */
+export async function clearSession(): Promise<void> {
+  await serverLogout()
+  try { await firebaseSignOut(firebaseAuth) } catch { /* ignore */ }
+  const { clearAuth } = useAuthStore.getState()
+  clearAuth()
+  // Only clear our own persisted auth key - never nuke other app data.
+  localStorage.removeItem('agentos-auth')
+}
+
+/**
+ * Log the user out and send them to the login page. The GraphQL
+ * client uses this for UNAUTHENTICATED errors: same cleanup as the
+ * axios 401 flow, but the destination is the login page with a
+ * redirect back, since the caller is a signed-in page that cannot
+ * render without a session.
+ */
+export async function logoutToLogin(redirect = '/dashboard'): Promise<void> {
+  if (isLocalMode()) return
+  await clearSession()
+  window.location.replace(`/login?redirect=${redirect}`)
+}
+
+/**
+ * Mint a fresh access token for the current session, the same way the
+ * axios 401 interceptor does: local JWT sessions refresh through POST
+ * /auth/refresh (server-side session, rotated); Firebase sign-ins
+ * refresh through the Firebase SDK. Returns the new token, or null
+ * when no refresh path worked. The GraphQL client reuses this so a
+ * GraphQL UNAUTHENTICATED error gets the same one-retry treatment
+ * as an axios 401.
+ */
+export async function refreshSessionToken(): Promise<string | null> {
+  const currentState = useAuthStore.getState()
+  // Local JWT session: try the server-side refresh first. A stored
+  // refresh token means a local sign-in (Firebase sign-ins store an
+  // empty refresh token). The bare axios instance is used so a 401
+  // from /auth/refresh never re-enters the interceptor.
+  if (currentState.refreshToken) {
+    try {
+      const resp = await axios.post(`${API_BASE}/auth/refresh`, {
+        refresh_token: currentState.refreshToken,
+      })
+      const data = resp?.data
+      if (data?.access_token) {
+        currentState.setAuth(
+          data.access_token,
+          data.refresh_token ?? '',
+          currentState.user,
+        )
+        return data.access_token
+      }
+      throw new Error('Refresh returned no access token')
+    } catch (localRefreshError) {
+      // The refresh token is dead (logged out elsewhere, session
+      // timed out, cap hit): fall through to the Firebase path,
+      // which fails the same way and logs out.
+      void localRefreshError
+    }
+  }
+
+  // Force the Firebase SDK to mint a fresh ID token (it caches internally)
+  const newToken = await getCurrentIdToken(true)
+  if (!newToken) {
+    return null
+  }
+  currentState.setAuth(newToken, '', currentState.user)
+  return newToken
+}
+
 function debouncedLogout() {
   // Local mode: there is no session to log out of - never clear auth or
   // navigate away. (The local user is constant; see stores/authStore.ts.)
@@ -65,12 +142,7 @@ function debouncedLogout() {
   if (logoutTimer) return // already scheduled
   logoutTimer = setTimeout(async () => {
     logoutTimer = null
-    await serverLogout()
-    try { await firebaseSignOut(firebaseAuth) } catch { /* ignore */ }
-    const { clearAuth } = useAuthStore.getState()
-    clearAuth()
-    // Only clear our own persisted auth key - never nuke other app data.
-    localStorage.removeItem('agentos-auth')
+    await clearSession()
     // Land on the dashboard in guest mode - no login wall.
     window.location.replace('/')
   }, 100)
@@ -148,44 +220,10 @@ export async function responseErrorInterceptor(error: AxiosError) {
   isRefreshing = true
 
   try {
-    // Local JWT session: try the server-side refresh first. A stored
-    // refresh token means a local sign-in (Firebase sign-ins store an
-    // empty refresh token). The bare axios instance is used so a 401
-    // from /auth/refresh never re-enters this interceptor.
-    if (currentState.refreshToken) {
-      try {
-        const resp = await axios.post(`${API_BASE}/auth/refresh`, {
-          refresh_token: currentState.refreshToken,
-        })
-        const data = resp?.data
-        if (data?.access_token) {
-          currentState.setAuth(
-            data.access_token,
-            data.refresh_token ?? '',
-            currentState.user,
-          )
-          processPendingRequests(data.access_token)
-          if (originalRequest.headers) {
-            originalRequest.headers.Authorization = `Bearer ${data.access_token}`
-          }
-          return api(originalRequest)
-        }
-        throw new Error('Refresh returned no access token')
-      } catch (localRefreshError) {
-        // The refresh token is dead (logged out elsewhere, session
-        // timed out, cap hit): fall through to the Firebase path,
-        // which fails the same way and logs out.
-        void localRefreshError
-      }
-    }
-
-    // Force the Firebase SDK to mint a fresh ID token (it caches internally)
-    const newToken = await getCurrentIdToken(true)
+    const newToken = await refreshSessionToken()
     if (!newToken) {
       throw new Error('No active Firebase session')
     }
-
-    currentState.setAuth(newToken, '', currentState.user)
 
     // Retry all queued requests with the new token
     processPendingRequests(newToken)
