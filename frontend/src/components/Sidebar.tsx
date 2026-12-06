@@ -204,18 +204,21 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
               </button>
             ))}
             <div className="border-t border-surface-700/50 mt-1 pt-1">
-              <button
-                onClick={() => {
-                  setOpen(false)
-                  // ?new=1 opens the same CreateModal the /workspaces
-                  // page uses, instead of landing on the list first.
-                  navigate('/workspaces?new=1')
-                }}
-                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-surface-300 hover:bg-surface-800 transition-all duration-150"
-              >
-                <PlusIcon size={14} className="flex-shrink-0" />
-                <span className="flex-1 text-left">New workspace</span>
-              </button>
+              {/* Guests see demo only: no workspace creation anywhere. */}
+              {!isGuest && (
+                <button
+                  onClick={() => {
+                    setOpen(false)
+                    // ?new=1 opens the same CreateModal the /workspaces
+                    // page uses, instead of landing on the list first.
+                    navigate('/workspaces?new=1')
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-surface-300 hover:bg-surface-800 transition-all duration-150"
+                >
+                  <PlusIcon size={14} className="flex-shrink-0" />
+                  <span className="flex-1 text-left">New workspace</span>
+                </button>
+              )}
               <button
                 onClick={() => {
                   setOpen(false)

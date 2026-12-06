@@ -161,7 +161,7 @@ function DashboardError({ onRetry }: { onRetry: () => void }) {
 }
 
 const QUICK_ACTIONS = [
-  { label: 'New Workspace', icon: UsersIcon, color: 'text-primary-400', path: '/workspaces?new=1' },
+  { label: 'New Workspace', icon: UsersIcon, color: 'text-primary-400', path: '/workspaces?new=1', hideForGuest: true },
   { label: 'New Agent', icon: BotIcon, color: 'text-emerald-400', path: '/agents?new=1' },
   { label: 'New Workflow', icon: WorkflowIcon, color: 'text-primary-400', path: '/workflows?new=1' },
   { label: 'New Prompt', icon: FileTextIcon, color: 'text-amber-400', path: '/prompts?new=1' },
@@ -1032,7 +1032,7 @@ export default function Dashboard() {
           <span className="h-px flex-1 bg-white/[0.06]" />
         </div>
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-          {QUICK_ACTIONS.map((action) => (
+          {QUICK_ACTIONS.filter((action) => !(isGuest && action.hideForGuest)).map((action) => (
             <Link
               key={action.label}
               to={action.path}
