@@ -10,6 +10,9 @@ handful of times instead of downloading every document in every collection.
 """
 
 from datetime import datetime, timedelta, timezone
+from typing import Coroutine
+
+import asyncio
 
 from app.core.db import FirestoreDB
 from app.services import (
@@ -19,6 +22,22 @@ from app.services import (
     workspace_service,
 )
 from app.services.telemetry_service import EVENTS
+
+
+async def _run_concurrent(*coros: Coroutine):
+    """Run async service calls that block on sync Firestore I/O in parallel.
+
+    Every call here is an async shell around sync Firestore reads, so
+    awaiting them in sequence costs one round trip each, and the
+    dashboard stats endpoint used to pay six of them in a row before
+    answering. Worker threads let the round trips overlap. The reads
+    are safe across threads: the Firestore client is thread-safe, the
+    SQLite fallback serializes on its own lock, the provider cache uses
+    a threading lock, and none of these paths touches an asyncio lock.
+    """
+    return await asyncio.gather(
+        *(asyncio.to_thread(asyncio.run, coro) for coro in coros)
+    )
 
 
 async def get_dashboard_stats(
@@ -55,19 +74,25 @@ async def get_dashboard_stats(
         demo_call_count = len(demo_calls)
         demo_tokens = sum(r.get("total_tokens") or 0 for r in demo_calls)
         demo_cost = float(sum(r.get("cost_usd") or 0 for r in demo_calls))
-        provider_configs = await provider_service.list_provider_configs(db)
+        # The three remaining reads are independent: overlap them instead
+        # of paying a Firestore round trip each in sequence.
+        provider_configs, models, ws_stats = await _run_concurrent(
+            provider_service.list_provider_configs(db),
+            mcp_service.get_available_models(db),
+            _workspace_stats(db, ws_id, days),
+        )
         demo_providers = sum(1 for c in provider_configs if c.get("is_active"))
         return {
             "workspaces": [{"id": ws_id, "name": demo.get("name"), "role": "guest"}],
             "workspace_count": 1,
-            "model_count": len(await mcp_service.get_available_models(db)),
+            "model_count": len(models),
             "call_count": demo_call_count,
             "total_tokens": demo_tokens,
             "total_cost_usd": round(demo_cost, 6),
             "key_count": 0,
             "configured_providers": demo_providers,
             "first_ws": ws_id,
-            "workspace": await _workspace_stats(db, ws_id, days),
+            "workspace": ws_stats,
             "is_guest": True,
             "is_demo": True,
             "demo_available": True,
@@ -76,8 +101,6 @@ async def get_dashboard_stats(
     # ─── Global stats ────────────────────────────────────────────────────
     workspaces, _total = await workspace_service.list_user_workspaces(db, user)
     workspace_count = len(workspaces)
-
-    model_count = len(await mcp_service.get_available_models(db))
 
     # LLM call usage over the window (date-bounded scan - never the full
     # collection). Scoped to the user's own workspaces: the old code read
@@ -93,11 +116,6 @@ async def get_dashboard_stats(
     call_count = len(calls)
     total_tokens = sum(r.get("total_tokens") or 0 for r in calls)
     total_cost = float(sum(r.get("cost_usd") or 0 for r in calls))
-
-    key_count = len(await api_key_service.list_user_api_keys(db, user["id"]))
-
-    provider_configs = await provider_service.list_provider_configs(db)
-    configured_providers = sum(1 for c in provider_configs if c.get("is_active"))
 
     # ─── Workspace-scoped stats (first/selected workspace) ───────────────
     # A requested id that is not the user's is a stale persisted
@@ -116,7 +134,23 @@ async def get_dashboard_stats(
     # pickDefaultWorkspace, so both ends heal to the same workspace.
     default_ws = workspace_service.pick_default_workspace(workspaces)
     ws_id = workspace_id or (str(default_ws["id"]) if default_ws else None)
-    ws_stats = await _workspace_stats(db, ws_id, days) if ws_id else None
+
+    # The remaining reads are independent of each other: models, keys,
+    # providers, and the workspace block. They used to run one after
+    # another, each paying its own Firestore round trip; overlap them.
+    stats_tasks = [
+        mcp_service.get_available_models(db),
+        api_key_service.list_user_api_keys(db, user["id"]),
+        provider_service.list_provider_configs(db),
+    ]
+    if ws_id:
+        stats_tasks.append(_workspace_stats(db, ws_id, days))
+    models, keys, provider_configs, *ws_results = await _run_concurrent(*stats_tasks)
+    ws_stats = ws_results[0] if ws_results else None
+
+    model_count = len(models)
+    key_count = len(keys)
+    configured_providers = sum(1 for c in provider_configs if c.get("is_active"))
 
     # The public demo workspace is not a membership, so workspace_count
     # (and the workspaces list above) only counts the user's own. The
@@ -167,18 +201,28 @@ async def get_workspace_resource_counts(db: FirestoreDB, ws_id: str) -> dict:
         workflow_service,
     )
 
-    _teams, team_total = await agent_team_service.list_workspace_teams(
-        db, str(ws_id)
+    # The seven counts are independent reads: overlap them instead of
+    # paying one Firestore round trip each in sequence.
+    (_teams, team_total), tool_count, agent_count, workflow_count, prompt_count, secret_count, artifact_count = (
+        await asyncio.gather(
+            asyncio.to_thread(asyncio.run, agent_team_service.list_workspace_teams(db, str(ws_id))),
+            asyncio.to_thread(asyncio.run, tool_service.count_workspace_tools(db, str(ws_id))),
+            asyncio.to_thread(db.count, agent_service.AGENTS, "workspace_id", str(ws_id)),
+            asyncio.to_thread(db.count, workflow_service.WORKFLOWS, "workspace_id", str(ws_id)),
+            asyncio.to_thread(db.count, prompt_service.PROMPTS, "workspace_id", str(ws_id)),
+            asyncio.to_thread(db.count, "secrets", "workspace_id", str(ws_id)),
+            asyncio.to_thread(db.count, artifact_service.ARTIFACTS, "workspace_id", str(ws_id)),
+        )
     )
 
     return {
-        "agent_count": db.count(agent_service.AGENTS, "workspace_id", str(ws_id)),
-        "workflow_count": db.count(workflow_service.WORKFLOWS, "workspace_id", str(ws_id)),
-        "prompt_count": db.count(prompt_service.PROMPTS, "workspace_id", str(ws_id)),
-        "tool_count": await tool_service.count_workspace_tools(db, str(ws_id)),
+        "agent_count": agent_count,
+        "workflow_count": workflow_count,
+        "prompt_count": prompt_count,
+        "tool_count": tool_count,
         "team_count": team_total,
-        "secret_count": db.count("secrets", "workspace_id", str(ws_id)),
-        "artifact_count": db.count(artifact_service.ARTIFACTS, "workspace_id", str(ws_id)),
+        "secret_count": secret_count,
+        "artifact_count": artifact_count,
     }
 
 
@@ -198,22 +242,29 @@ async def _workspace_stats(
 
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
 
-    calls = db.query_since(mcp_service.LLM_CALLS, "workspace_id", str(ws_id), since)
-    recent_runs, _ = await run_store.list_runs(
-        db, workspace_id=str(ws_id), page=1, page_size=5
+    # Six independent reads: the call ledger, the recent runs, the
+    # resource counts, the telemetry totals, the error rows, and the run
+    # count. They used to run one after another; overlap them.
+    calls, (recent_runs, _), counts, telemetry_events, error_rows, run_count = await asyncio.gather(
+        asyncio.to_thread(db.query_since, mcp_service.LLM_CALLS, "workspace_id", str(ws_id), since),
+        asyncio.to_thread(asyncio.run, run_store.list_runs(db, workspace_id=str(ws_id), page=1, page_size=5)),
+        asyncio.to_thread(asyncio.run, get_workspace_resource_counts(db, ws_id)),
+        asyncio.to_thread(db.count_since, EVENTS, "workspace_id", str(ws_id), since),
+        asyncio.to_thread(db.query_since, EVENTS, "workspace_id", str(ws_id), since),
+        asyncio.to_thread(db.count, run_store.RUNS, "workspace_id", str(ws_id)),
     )
 
     return {
-        **await get_workspace_resource_counts(db, ws_id),
-        "telemetry_events": db.count_since(EVENTS, "workspace_id", str(ws_id), since),
+        **counts,
+        "telemetry_events": telemetry_events,
         "telemetry_errors": sum(
-            1 for r in db.query_since(EVENTS, "workspace_id", str(ws_id), since)
+            1 for r in error_rows
             if r.get("severity") in ("error", "critical")
         ),
         "call_count": len(calls),
         "total_tokens": sum(r.get("total_tokens") or 0 for r in calls),
         "total_cost_usd": round(float(sum(r.get("cost_usd") or 0 for r in calls)), 6),
-        "run_count": db.count(run_store.RUNS, "workspace_id", str(ws_id)),
+        "run_count": run_count,
         "recent_runs": [
             {
                 "run_id": str(r["id"]),
