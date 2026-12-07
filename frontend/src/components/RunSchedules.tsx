@@ -7,7 +7,7 @@ import { apiErrorMessage } from '@/types/api'
 
 export interface RunSchedule {
   id: string
-  target_type: 'agent' | 'team'
+  target_type: 'agent' | 'team' | 'orchestrator'
   target_id: string
   target_name?: string | null
   input: string
@@ -61,7 +61,7 @@ export default function RunSchedules({
   targetName,
 }: {
   wsId: string
-  targetType: 'agent' | 'team'
+  targetType: 'agent' | 'team' | 'orchestrator'
   targetId: string
   targetName?: string
 }) {

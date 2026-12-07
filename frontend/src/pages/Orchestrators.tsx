@@ -10,6 +10,7 @@ import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
 import RunList, { type PublicRun } from '@/components/RunList'
+import RunSchedules from '@/components/RunSchedules'
 import { SkeletonCard } from '@/components/Skeleton'
 import { toast } from '@/components/Toast'
 import { apiErrorMessage } from '@/types/api'
@@ -215,6 +216,10 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
         }
       />
 
+      <p className="text-sm text-[var(--hatch-widget-muted)]">
+        Members must be agents. An orchestrator cannot be a member of another orchestrator.
+      </p>
+
       {isLoading ? (
         <div className="grid gap-4 md:grid-cols-2"><SkeletonCard /><SkeletonCard /></div>
       ) : orchestrators.length === 0 ? (
@@ -327,6 +332,15 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                 }
               />
             </div>
+
+            <div className="card space-y-3">
+              <RunSchedules
+                wsId={wsId}
+                targetType="orchestrator"
+                targetId={selected.id}
+                targetName={selected.name}
+              />
+            </div>
             </div>
           )}
         </div>
@@ -408,6 +422,9 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
           </div>
           <div>
             <label className="block text-sm font-medium text-surface-300 mb-1.5">Members (role each)</label>
+            <p className="mb-2 text-xs text-surface-500">
+              Members must be agents. An orchestrator cannot be a member of another orchestrator.
+            </p>
             <div className="space-y-2">
               {agents
                 .filter((a) => a.id !== form.supervisor_agent_id)

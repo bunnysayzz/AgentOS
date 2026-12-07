@@ -1,12 +1,14 @@
-"""Scheduled agent and team runs.
+"""Scheduled agent, team and orchestrator runs.
 
-A user can schedule an agent run or a team run from the UI (one-time at
-a time, or recurring on a cron-style schedule). Scheduled runs execute
-on the same in-process tick as scheduled workflows, through the same
-runner and the same run store, with ``trigger_source="schedule"``.
+A user can schedule an agent run, a team run, or an orchestrator run
+from the UI (one-time at a time, or recurring on a cron-style
+schedule). Scheduled runs execute on the same in-process tick as
+scheduled workflows, through the same runner and the same run store,
+with ``trigger_source="schedule"``.
 
-- POST /workspaces/{wid}/schedules: create (target agent or team,
-  input, once with run_at, or cron with an expression and a timezone).
+- POST /workspaces/{wid}/schedules: create (target agent, team or
+  orchestrator, input, once with run_at, or cron with an expression
+  and a timezone).
 - GET /workspaces/{wid}/schedules: list, filterable by target.
 - GET/PATCH/DELETE /workspaces/{wid}/schedules/{id}: read, change
   (timing re-validated), remove.
@@ -34,7 +36,7 @@ router = APIRouter(
 
 
 class ScheduleCreate(BaseModel):
-    target_type: str = Field(..., pattern="^(agent|team)$")
+    target_type: str = Field(..., pattern="^(agent|team|orchestrator)$")
     target_id: str = Field(..., min_length=1, max_length=128)
     input: str = Field(..., min_length=1, max_length=20000)
     schedule_type: str = Field(..., pattern="^(once|cron)$")
@@ -66,7 +68,7 @@ async def create_schedule_endpoint(
     current_user: dict = Depends(get_current_user),
     db: FirestoreDB = Depends(get_db),
 ):
-    """Create a schedule for an agent run or a team run."""
+    """Create a schedule for an agent run, a team run, or an orchestrator run."""
     try:
         schedule = await run_schedule_service.create_schedule(
             db, str(workspace.id), body.target_type, body.target_id,
@@ -82,7 +84,7 @@ async def create_schedule_endpoint(
 @router.get("")
 async def list_schedules(
     workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
-    target_type: str | None = Query(None, pattern="^(agent|team)$"),
+    target_type: str | None = Query(None, pattern="^(agent|team|orchestrator)$"),
     target_id: str | None = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
