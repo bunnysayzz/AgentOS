@@ -191,3 +191,51 @@ async def test_scheduler_states(db_session):
     )
     assert not_started["scheduler"]["status"] == "stopped"
     assert "boom" in not_started["scheduler"]["detail"]
+
+
+# ─── Store down: the endpoint stays 200 ───────────────────────────────────
+
+
+async def test_features_reports_store_errors_not_500(client, monkeypatch):
+    """Live catch (Dec 7): with the Firestore quota exceeded, GET
+    /health/features 500d because the provider/demo reads raised out of
+    collect_feature_health. The endpoint must stay 200 and report the
+    failure per feature, like /health/db."""
+    from app.services import demo_service
+
+    async def _raise_providers(db):
+        raise RuntimeError("429 Quota exceeded.")
+
+    async def _raise_demo(db):
+        raise RuntimeError("429 Quota exceeded.")
+
+    monkeypatch.setattr(
+        provider_service, "list_provider_configs", _raise_providers
+    )
+    monkeypatch.setattr(demo_service, "get_demo_workspace", _raise_demo)
+    resp = await client.get("/health/features")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "degraded"
+    assert body["providers"]["status"] == "error"
+    assert body["demo"]["status"] == "error"
+
+
+async def test_collect_reports_store_errors_not_raising(db_session, monkeypatch):
+    from app.services import demo_service
+
+    async def _raise_providers(db):
+        raise RuntimeError("429 Quota exceeded.")
+
+    async def _raise_demo(db):
+        raise RuntimeError("429 Quota exceeded.")
+
+    monkeypatch.setattr(
+        provider_service, "list_provider_configs", _raise_providers
+    )
+    monkeypatch.setattr(demo_service, "get_demo_workspace", _raise_demo)
+    report = await health_features.collect_feature_health(db_session)
+    assert report["status"] == "degraded"
+    assert report["providers"]["status"] == "error"
+    assert report["demo"]["status"] == "error"
+    assert report["scheduler"]["status"] == "unknown"
