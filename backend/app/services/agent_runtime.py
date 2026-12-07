@@ -419,8 +419,19 @@ def _check_budget(budget: dict, run: dict, started_mono: float) -> None:
 
 
 def _preferred_provider(agent: dict):
+    """The agent's declared provider, or None when it names none.
+
+    No invented default here: a missing provider falls through to the
+    instance default provider in the gateway's provider chain
+    (``mcp_service._resolve_provider_chain`` reads the
+    ``default_provider`` setting, the one place it is read). An unknown
+    slug also reads as none, same as before.
+    """
+    provider = agent.get("model_provider")
+    if not provider:
+        return None
     try:
-        return LLMProvider(agent.get("model_provider") or "openai")
+        return LLMProvider(provider)
     except ValueError:
         return None
 
