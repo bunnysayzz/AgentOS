@@ -124,8 +124,32 @@ export default function Workspaces() {
   const { mutate: createWorkspace, isPending: creating } = useMutation({
     mutationFn: (data: { name: string; description: string }) =>
       api.post('/workspaces/', data).then((r) => r.data),
-    onSuccess: () => {
+    onSuccess: (data) => {
+      // The list must show the new workspace at once, not when the
+      // refetch happens to land: on a slow dyno the refetch can lag
+      // or fail, and the create used to look like a silent failure
+      // (no toast, no new row) until a manual reload. Append the
+      // created row to the cache now; the invalidate below still
+      // refetches so the server stays the source of truth.
+      if (data?.id) {
+        const created: WorkspaceListItem = {
+          id: String(data.id),
+          name: String(data.name ?? form.name),
+          slug: typeof data.slug === 'string' ? data.slug : '',
+          description: (data.description as string | null) ?? null,
+          is_personal: false,
+          role: 'owner',
+          created_at: typeof data.created_at === 'string' ? data.created_at : undefined,
+          is_demo: false,
+          member_count: 1,
+        }
+        queryClient.setQueryData<WorkspaceListItem[]>(keys.workspaces, (old) => {
+          const list = Array.isArray(old) ? old : []
+          return list.some((ws) => ws.id === created.id) ? list : [...list, created]
+        })
+      }
       queryClient.invalidateQueries({ queryKey: keys.workspaces })
+      toast.success('Workspace created', `"${data?.name ?? form.name}" is ready.`)
       setCreateError(null)
       setShowCreate(false)
       setForm({ name: '', description: '' })

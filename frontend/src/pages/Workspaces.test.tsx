@@ -183,10 +183,13 @@ describe('Workspaces - role chip', () => {
   })
 
   it('creates a workspace and refreshes the list', async () => {
-    ;(api.get as any).mockResolvedValue({ data: [] })
-    ;(api.post as any).mockResolvedValue({
-      data: { id: 'ws-new', name: 'Fresh', slug: 'fresh', role: 'owner' },
+    const fresh = { id: 'ws-new', name: 'Fresh', slug: 'fresh', role: 'owner', is_personal: false, created_at: '2026-01-01T00:00:00Z' }
+    let listCalls = 0
+    ;(api.get as any).mockImplementation(() => {
+      listCalls += 1
+      return Promise.resolve({ data: listCalls === 1 ? [] : [fresh] })
     })
+    ;(api.post as any).mockResolvedValue({ data: fresh })
 
     const user = userEvent.setup()
     renderList()
@@ -199,9 +202,36 @@ describe('Workspaces - role chip', () => {
       expect(api.post).toHaveBeenCalledWith('/workspaces/', { name: 'Fresh', description: '' })
       // List is invalidated so the new workspace appears with an Owner chip.
       // The refresh runs through the REST list fetcher now, not GraphQL.
-      const listCalls = (api.get as any).mock.calls.filter((c: any[]) => c[0] === '/workspaces/')
-      expect(listCalls).toHaveLength(2)
+      expect(screen.getByText('Fresh')).toBeInTheDocument()
+      expect(screen.getByText('Owner')).toBeInTheDocument()
+      expect(listCalls).toBeGreaterThanOrEqual(2)
     })
+  })
+
+  it('shows the new workspace even when the list refetch fails', async () => {
+    // Regression: the list used to depend entirely on the invalidation
+    // refetch, so on a slow dyno it sat stale until a manual reload.
+    // The created row is appended to the cache on success now, and the
+    // refetch still runs so the server stays the source of truth.
+    const fresh = { id: 'ws-new', name: 'Fresh', slug: 'fresh', role: 'owner', is_personal: false, created_at: '2026-01-01T00:00:00Z' }
+    let listCalls = 0
+    ;(api.get as any).mockImplementation(() => {
+      listCalls += 1
+      if (listCalls === 1) return Promise.resolve({ data: [] })
+      return Promise.reject({ response: { status: 500, data: { detail: 'boom' } } })
+    })
+    ;(api.post as any).mockResolvedValue({ data: fresh })
+
+    const user = userEvent.setup()
+    renderList()
+
+    await user.click(screen.getByRole('button', { name: /new workspace/i }))
+    await user.type(screen.getByPlaceholderText('My Workspace'), 'Fresh')
+    await user.click(screen.getByRole('button', { name: /^create$/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText('Fresh')).toBeInTheDocument()
+    }, { timeout: 5000 })
   })
 })
 
