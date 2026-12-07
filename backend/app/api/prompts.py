@@ -6,20 +6,19 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import ValidationError
 
-from app.core.db import FirestoreDB
-from app.core.database import get_db
 from app.api.deps import get_current_active_user, get_current_user_or_guest
 from app.api.workspaces import require_workspace_access, workspace_access
+from app.core.database import get_db
+from app.core.db import AnyDB
+from app.core.enums import MembershipRole
+from app.core.rows import UserRow, WorkspaceRow
 from app.schemas.prompt import (
     PromptCreate,
-    PromptUpdate,
     PromptResponse,
+    PromptUpdate,
     PromptVersionCreate,
     PromptVersionResponse,
 )
-from app.models.user import User
-from app.models.workspace import Workspace, MembershipRole
-from app.models.prompt import Prompt
 from app.services import prompt_service
 
 router = APIRouter(tags=["Prompts"], redirect_slashes=False)
@@ -52,9 +51,9 @@ def _safe_prompt_responses(prompts: list[dict]) -> list[PromptResponse]:
 
 async def get_prompt_or_404(
     prompt_id: UUID,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_user_or_guest),
-) -> Prompt:
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_user_or_guest),
+) -> dict:
     """Get a prompt and verify access.
 
     Guests can read public prompts and prompts in the demo workspace;
@@ -90,9 +89,9 @@ async def get_prompt_or_404(
 
 async def get_prompt_for_read(
     prompt_id: UUID,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_user_or_guest),
-) -> Prompt:
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_user_or_guest),
+) -> dict:
     """Get a prompt for a read-only endpoint.
 
     Same as :func:`get_prompt_or_404`, except the read path used to let
@@ -120,7 +119,7 @@ async def get_prompt_for_read(
     return await _check_prompt_access(db, prompt, current_user)
 
 
-async def _check_prompt_access(db, prompt, current_user) -> Prompt:
+async def _check_prompt_access(db, prompt, current_user) -> dict:
     """Membership check shared by the read and mutation dependencies."""
     from app.api.deps import is_guest_user
 
@@ -150,10 +149,10 @@ async def _check_prompt_access(db, prompt, current_user) -> Prompt:
     response_model=list[PromptResponse],
 )
 async def list_prompts(
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ):
     """List prompts in a workspace."""
     prompts, total = await prompt_service.list_workspace_prompts(
@@ -174,8 +173,8 @@ async def list_prompts(
 )
 async def create_prompt(
     prompt_in: PromptCreate,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Create a prompt in a workspace (Admin+)."""
     try:
@@ -191,8 +190,8 @@ async def create_prompt(
 @router.post("/prompts", response_model=PromptResponse, status_code=status.HTTP_201_CREATED)
 async def create_global_prompt(
     prompt_in: PromptCreate,
-    db: FirestoreDB = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Create a global prompt (no workspace context)."""
     try:
@@ -206,7 +205,7 @@ async def create_global_prompt(
 async def list_public_prompts(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ):
     """List all public prompts."""
     prompts, total = await prompt_service.list_workspace_prompts(
@@ -219,7 +218,7 @@ async def list_public_prompts(
 
 
 @router.get("/prompts/{prompt_id}", response_model=PromptResponse)
-async def get_prompt(prompt: Prompt = Depends(get_prompt_for_read)):
+async def get_prompt(prompt: dict = Depends(get_prompt_for_read)):
     """Get a prompt by ID."""
     return PromptResponse.model_validate(prompt)
 
@@ -227,8 +226,8 @@ async def get_prompt(prompt: Prompt = Depends(get_prompt_for_read)):
 @router.patch("/prompts/{prompt_id}", response_model=PromptResponse)
 async def update_prompt(
     prompt_in: PromptUpdate,
-    prompt: Prompt = Depends(get_prompt_or_404),
-    db: FirestoreDB = Depends(get_db),
+    prompt: dict = Depends(get_prompt_or_404),
+    db: AnyDB = Depends(get_db),
 ):
     """Update prompt metadata."""
     prompt = await prompt_service.update_prompt(db, prompt, prompt_in)
@@ -237,8 +236,8 @@ async def update_prompt(
 
 @router.delete("/prompts/{prompt_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_prompt(
-    prompt: Prompt = Depends(get_prompt_or_404),
-    db: FirestoreDB = Depends(get_db),
+    prompt: dict = Depends(get_prompt_or_404),
+    db: AnyDB = Depends(get_db),
 ):
     """Delete a prompt (soft-delete)."""
     await prompt_service.delete_prompt(db, prompt)
@@ -253,10 +252,10 @@ async def delete_prompt(
     response_model=list[PromptVersionResponse],
 )
 async def list_versions(
-    prompt: Prompt = Depends(get_prompt_for_read),
+    prompt: dict = Depends(get_prompt_for_read),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ):
     """List all versions of a prompt."""
     versions, total = await prompt_service.list_versions(
@@ -272,8 +271,8 @@ async def list_versions(
 )
 async def create_version(
     version_in: PromptVersionCreate,
-    prompt: Prompt = Depends(get_prompt_or_404),
-    db: FirestoreDB = Depends(get_db),
+    prompt: dict = Depends(get_prompt_or_404),
+    db: AnyDB = Depends(get_db),
 ):
     """Create a new version of a prompt."""
     version = await prompt_service.create_version(db, prompt, version_in)
@@ -286,8 +285,8 @@ async def create_version(
 )
 async def get_version(
     version: int,
-    prompt: Prompt = Depends(get_prompt_for_read),
-    db: FirestoreDB = Depends(get_db),
+    prompt: dict = Depends(get_prompt_for_read),
+    db: AnyDB = Depends(get_db),
 ):
     """Get a specific version of a prompt."""
     ver = await prompt_service.get_version(db, prompt.id, version)
@@ -302,8 +301,8 @@ async def get_version(
 )
 async def rollback_version(
     version: int,
-    prompt: Prompt = Depends(get_prompt_or_404),
-    db: FirestoreDB = Depends(get_db),
+    prompt: dict = Depends(get_prompt_or_404),
+    db: AnyDB = Depends(get_db),
 ):
     """Rollback to a previous version (creates a new version with old content)."""
     try:
@@ -323,8 +322,8 @@ async def rollback_version(
 async def render_prompt(
     variables: dict[str, str] | None = None,
     version: int | None = Query(None),
-    prompt: Prompt = Depends(get_prompt_for_read),
-    db: FirestoreDB = Depends(get_db),
+    prompt: dict = Depends(get_prompt_for_read),
+    db: AnyDB = Depends(get_db),
 ):
     """Render a prompt template with variable substitution."""
     try:

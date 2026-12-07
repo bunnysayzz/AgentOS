@@ -1,10 +1,8 @@
 """Execution Graph service - node-level execution tracing (Firestore-backed)."""
 
-from app.core.db import FirestoreDB, now_iso, stamp
-from app.models.execution_graph import NodeStatus
-
-NODES = "execution_graph_nodes"
-
+from app.core.collections import NODES
+from app.core.db import AnyDB, now_iso, stamp
+from app.core.enums import NodeStatus
 
 # ─── Errors ──────────────────────────────────────────
 
@@ -25,7 +23,7 @@ class NodeNotFoundError(ExecutionGraphError):
 
 
 async def create_node(
-    db: FirestoreDB,
+    db: AnyDB,
     execution_id: str,
     node_type,
     node_name: str | None = None,
@@ -67,12 +65,12 @@ async def create_node(
     return node
 
 
-async def get_node_by_id(db: FirestoreDB, node_id: str) -> dict | None:
+async def get_node_by_id(db: AnyDB, node_id: str) -> dict | None:
     return db.get(NODES, str(node_id))
 
 
 async def update_node_status(
-    db: FirestoreDB,
+    db: AnyDB,
     node: dict,
     status,
     output_data: dict | None = None,
@@ -116,14 +114,14 @@ async def update_node_status(
     return node
 
 
-async def list_execution_nodes(db: FirestoreDB, execution_id: str) -> list[dict]:
+async def list_execution_nodes(db: AnyDB, execution_id: str) -> list[dict]:
     """Get all nodes for an execution, ordered by creation."""
     rows = db.query(NODES, "execution_id", str(execution_id))
     rows.sort(key=lambda r: r.get("created_at") or "")
     return rows
 
 
-async def get_execution_graph(db: FirestoreDB, execution_id: str) -> tuple[list[dict], dict]:
+async def get_execution_graph(db: AnyDB, execution_id: str) -> tuple[list[dict], dict]:
     """Get full execution graph with summary stats."""
     nodes = await list_execution_nodes(db, execution_id)
 
@@ -149,7 +147,7 @@ async def get_execution_graph(db: FirestoreDB, execution_id: str) -> tuple[list[
     return nodes, stats
 
 
-async def get_node_children(db: FirestoreDB, parent_node_id: str) -> list[dict]:
+async def get_node_children(db: AnyDB, parent_node_id: str) -> list[dict]:
     """Get child nodes of a given node."""
     rows = db.query(NODES, "parent_node_id", str(parent_node_id))
     rows.sort(key=lambda r: r.get("created_at") or "")
@@ -159,7 +157,7 @@ async def get_node_children(db: FirestoreDB, parent_node_id: str) -> list[dict]:
 # ─── Single trace ────────────────────────────────────────────
 
 
-async def get_execution_trace(db: FirestoreDB, execution_id: str) -> dict | None:
+async def get_execution_trace(db: AnyDB, execution_id: str) -> dict | None:
     """One trace for one run, joining every record that describes it.
 
     A run used to live in four places that had to be stitched by hand:
@@ -177,7 +175,13 @@ async def get_execution_trace(db: FirestoreDB, execution_id: str) -> dict | None
     LLM calls are joined by execution id and by those run ids, because
     a team member's calls carry the member run id, not the workflow id.
     """
-    from app.services import agent_service, mcp_service, run_store, telemetry_service, workflow_service
+    from app.services import (
+        agent_service,
+        mcp_service,
+        run_store,
+        telemetry_service,
+        workflow_service,
+    )
 
     execution = await workflow_service.get_execution(db, str(execution_id))
     run = None

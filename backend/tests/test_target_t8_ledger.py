@@ -13,8 +13,7 @@ about the link at all.
 
 import pytest
 
-from app.models.agent import AgentStatus
-from app.models.mcp import LLMProvider
+from app.core.enums import AgentStatus, LLMProvider
 from app.schemas.agent import AgentCreate
 from app.schemas.mcp import ChatCompletionRequest, ChatMessage, ProviderConfigCreate
 from app.schemas.workspace import WorkspaceCreate

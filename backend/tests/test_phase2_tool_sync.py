@@ -12,25 +12,24 @@ import httpx
 import pytest
 
 from app.core.db import FirestoreDB
-from app.models.agent import AgentStatus
-from app.models.tool import ToolAuthType, ToolType
+from app.core.enums import AgentStatus, ToolAuthType, ToolType
 from app.schemas.agent import AgentCreate
 from app.schemas.mcp import ChatCompletionRequest, ChatMessage, CustomMCPServerCreate
 from app.schemas.tool import ToolCreate, ToolUpdate
+from app.schemas.workspace import WorkspaceCreate
 from app.services import (
     agent_runtime,
     agent_service,
     circuit_breaker,
     custom_mcp_service,
     execution_engine,
-    mcp_service,
     mcp_server,
+    mcp_service,
     tool_service,
     workspace_service,
 )
 from app.services.agent_runtime import ToolUnavailableError
 from app.services.agent_service import AgentError
-from app.schemas.workspace import WorkspaceCreate
 
 MCP_URL = "https://93.184.216.34/mcp"
 
@@ -274,7 +273,7 @@ class TestWorkflowMcpToolNode:
     async def test_workflow_tool_node_calls_mcp_tool(
         self, db_session: FirestoreDB, ws: dict, monkeypatch
     ):
-        from app.models.workflow import WorkflowStatus
+        from app.core.enums import WorkflowStatus
         from app.schemas.workflow import WorkflowCreate
         from app.services import workflow_service
 
@@ -513,7 +512,7 @@ class TestWorkflowToolRetries:
     async def test_workflow_tool_node_retries_transient_failure(
         self, db_session: FirestoreDB, ws: dict, monkeypatch
     ):
-        from app.models.workflow import WorkflowStatus
+        from app.core.enums import WorkflowStatus
         from app.schemas.workflow import WorkflowCreate
         from app.services import workflow_service
 

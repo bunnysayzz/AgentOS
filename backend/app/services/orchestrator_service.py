@@ -29,11 +29,10 @@ with a broken orchestrator:
   anyway for display parity with teams).
 """
 
-from app.core.db import FirestoreDB, now_iso, stamp
+from app.core.collections import ORCHESTRATORS
+from app.core.db import AnyDB, now_iso, stamp
 from app.services import agent_service
 from app.services.agent_team_service import delegate_tool_name
-
-ORCHESTRATORS = "orchestrators"
 
 STRATEGIES = ("supervisor", "sequential", "parallel")
 
@@ -77,7 +76,7 @@ def _validate_strategy(strategy: str | None) -> str:
 
 
 async def _validate_supervisor(
-    db: FirestoreDB, workspace_id: str, supervisor_agent_id: str | None, strategy: str
+    db: AnyDB, workspace_id: str, supervisor_agent_id: str | None, strategy: str
 ) -> dict | None:
     """Load the supervisor agent when one is given (or required)."""
     if not supervisor_agent_id:
@@ -95,7 +94,7 @@ async def _validate_supervisor(
 
 
 async def _validate_members(
-    db: FirestoreDB, workspace_id: str, supervisor_agent_id: str | None, members: list[dict]
+    db: AnyDB, workspace_id: str, supervisor_agent_id: str | None, members: list[dict]
 ) -> list[dict]:
     if not isinstance(members, list) or not members:
         raise OrchestratorValidationError("an orchestrator needs at least one member agent")
@@ -158,7 +157,7 @@ def _validate_caps(max_handoffs, max_retries_per_member) -> tuple[int, int]:
 
 
 async def create_orchestrator(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     name: str,
     members: list[dict],
@@ -193,14 +192,14 @@ async def create_orchestrator(
     return orchestrator
 
 
-async def get_orchestrator_by_id(db: FirestoreDB, orchestrator_id: str) -> dict | None:
+async def get_orchestrator_by_id(db: AnyDB, orchestrator_id: str) -> dict | None:
     orchestrator = db.get(ORCHESTRATORS, str(orchestrator_id))
     if orchestrator is None or orchestrator.get("deleted_at"):
         return None
     return orchestrator
 
 
-async def get_orchestrator_by_name(db: FirestoreDB, workspace_id: str, name: str) -> dict | None:
+async def get_orchestrator_by_name(db: AnyDB, workspace_id: str, name: str) -> dict | None:
     rows = [
         r for r in db.query(ORCHESTRATORS, "workspace_id", str(workspace_id))
         if not r.get("deleted_at") and (r.get("name") or "").lower() == (name or "").lower()
@@ -209,7 +208,7 @@ async def get_orchestrator_by_name(db: FirestoreDB, workspace_id: str, name: str
 
 
 async def list_workspace_orchestrators(
-    db: FirestoreDB, workspace_id: str, page: int = 1, page_size: int = 50
+    db: AnyDB, workspace_id: str, page: int = 1, page_size: int = 50
 ) -> tuple[list[dict], int]:
     rows = [
         r for r in db.query(ORCHESTRATORS, "workspace_id", str(workspace_id))
@@ -221,7 +220,7 @@ async def list_workspace_orchestrators(
     return rows[start : start + page_size], total
 
 
-async def update_orchestrator(db: FirestoreDB, orchestrator: dict, patch: dict) -> dict:
+async def update_orchestrator(db: AnyDB, orchestrator: dict, patch: dict) -> dict:
     """Update an orchestrator. Members, supervisor and strategy are re-validated when given."""
     workspace_id = str(orchestrator.get("workspace_id") or "")
     strategy_value = _validate_strategy(patch.get("strategy", orchestrator.get("strategy")))
@@ -256,6 +255,6 @@ async def update_orchestrator(db: FirestoreDB, orchestrator: dict, patch: dict) 
     return orchestrator
 
 
-async def delete_orchestrator(db: FirestoreDB, orchestrator: dict) -> None:
+async def delete_orchestrator(db: AnyDB, orchestrator: dict) -> None:
     orchestrator["deleted_at"] = now_iso()
     db.set(ORCHESTRATORS, orchestrator["id"], orchestrator)

@@ -33,7 +33,7 @@ Synthetic MCP ids (``mcp:{server}:{name}``) stay the stable identity
 for MCP tools, and they resolve through this module like any id.
 """
 
-from app.core.db import FirestoreDB
+from app.core.db import AnyDB
 from app.services import custom_mcp_service, tool_service
 
 
@@ -64,7 +64,7 @@ def _matches(tool: dict, ref: str) -> bool:
 
 
 async def list_registry_tools(
-    db: FirestoreDB, workspace_id: str
+    db: AnyDB, workspace_id: str
 ) -> tuple[list[dict], list[dict]]:
     """The registry view for one workspace: stored tools plus enabled
     custom MCP server tools, in one list.
@@ -84,7 +84,7 @@ async def list_registry_tools(
 
 
 async def resolve_tool(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     ref: str,
     *,

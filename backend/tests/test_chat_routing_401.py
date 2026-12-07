@@ -17,7 +17,7 @@ Uses the in-memory FakeFirestore; no real LLM/HTTP calls are made.
 import json as json_lib
 
 from app.core.db import FirestoreDB
-from app.models.mcp import LLMProvider
+from app.core.enums import LLMProvider
 from app.schemas.mcp import ChatCompletionRequest, ChatMessage, ProviderConfigCreate
 from app.services import mcp_service, provider_service
 from app.services.provider_metadata import get_provider_metadata

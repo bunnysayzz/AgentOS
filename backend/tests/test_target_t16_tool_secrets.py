@@ -13,8 +13,9 @@ import json
 import httpx
 import pytest
 
+from app.core.collections import TOOLS
 from app.core.db import FirestoreDB, stamp
-from app.models.tool import ToolAuthType, ToolType
+from app.core.enums import ToolAuthType, ToolType
 from app.schemas.agent import AgentCreate, AgentUpdate
 from app.schemas.secret import SecretCreate
 from app.schemas.tool import ToolCreate, ToolUpdate
@@ -26,7 +27,7 @@ from app.services import (
     tool_service,
     workspace_service,
 )
-from app.services.tool_service import TOOLS, ToolError
+from app.services.tool_service import ToolError
 
 # Obviously fake, never a real credential.
 FAKE_TOKEN = "test-secret-value"

@@ -16,11 +16,11 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from httpx import AsyncClient
 
+from app.core.collections import RUN_SCHEDULES
 from app.core.db import FirestoreDB
-from app.models.agent import AgentStatus
+from app.core.enums import AgentStatus, LLMProvider
 from app.schemas.agent import AgentCreate
 from app.schemas.mcp import ChatCompletionResponse
-from app.models.mcp import LLMProvider
 from app.services import (
     agent_runtime,
     agent_service,
@@ -28,7 +28,6 @@ from app.services import (
     run_schedule_service,
 )
 from app.services.orchestrator_service import OrchestratorValidationError
-from app.services.run_schedule_service import RUN_SCHEDULES
 from tests.gateway_fake import record_ledger_row
 
 

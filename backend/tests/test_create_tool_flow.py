@@ -14,8 +14,7 @@ import httpx
 import pytest
 
 from app.core.db import FirestoreDB
-from app.models.agent import AgentStatus
-from app.models.tool import ToolAuthType, ToolType
+from app.core.enums import AgentStatus, ToolAuthType, ToolType
 from app.schemas.agent import AgentCreate
 from app.schemas.secret import SecretCreate
 from app.schemas.tool import ToolCreate, ToolUpdate
@@ -30,7 +29,6 @@ from app.services import (
     tool_service,
     workspace_service,
 )
-
 
 # ─── Fake HTTP client (records what the executor sends) ─────────────
 

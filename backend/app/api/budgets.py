@@ -5,8 +5,9 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import get_current_active_user
 from app.api.workspaces import require_workspace_access
-from app.core.db import FirestoreDB
 from app.core.database import get_db
+from app.core.db import AnyDB
+from app.core.rows import UserRow
 from app.services import budget_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/budget", tags=["budgets"])
@@ -29,8 +30,8 @@ class BudgetUpdate(BaseModel):
 @router.get("")
 async def get_budget(
     workspace_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Get budget settings and current usage for a workspace.
 
@@ -49,8 +50,8 @@ async def get_budget(
 async def update_budget(
     workspace_id: str,
     budget_in: BudgetUpdate,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Update budget settings for a workspace."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
@@ -68,8 +69,8 @@ async def update_budget(
 async def get_costs(
     workspace_id: str,
     period: str = "monthly",
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Get cost breakdown for a workspace by period (monthly/daily/30d)."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
@@ -80,8 +81,8 @@ async def get_costs(
 async def get_cost_breakdown(
     workspace_id: str,
     period: str = "monthly",
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Cost breakdown by agent and by user, from the llm_calls ledger."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")

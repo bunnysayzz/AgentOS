@@ -4,16 +4,16 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.core.db import FirestoreDB
-from app.core.database import get_db
-from app.api.workspaces import workspace_access
 from app.api.deps import get_current_user_or_guest
+from app.api.workspaces import workspace_access
+from app.core.database import get_db
+from app.core.db import AnyDB
+from app.core.rows import UserRow, WorkspaceRow
 from app.schemas.execution_graph import (
     ExecutionGraphNodeResponse,
     ExecutionGraphResponse,
 )
 from app.schemas.workflow import WorkspaceExecutionResponse
-from app.models.workspace import Workspace
 from app.services import execution_graph_service, workflow_service
 
 router = APIRouter(
@@ -31,10 +31,10 @@ recent_router = APIRouter(
 @recent_router.get("", response_model=list[WorkspaceExecutionResponse])
 @recent_router.get("/", response_model=list[WorkspaceExecutionResponse])
 async def list_recent_executions(
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ):
     """Recent executions across every workflow in the workspace, newest first."""
     executions, _ = await workflow_service.list_workspace_executions(
@@ -46,9 +46,9 @@ async def list_recent_executions(
 @router.get("/trace")
 async def get_execution_trace(
     execution_id: UUID,
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_user_or_guest),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_user_or_guest),
 ):
     """One trace for one run: execution, graph nodes, linked runs and
     steps, ledger calls, and telemetry events, with the totals from
@@ -84,8 +84,8 @@ async def get_execution_trace(
 @router.get("/graph", response_model=ExecutionGraphResponse)
 async def get_execution_graph(
     execution_id: UUID,
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    db: AnyDB = Depends(get_db),
 ):
     """Get the full execution graph with all nodes and summary stats."""
     nodes, stats = await execution_graph_service.get_execution_graph(db, execution_id)
@@ -100,8 +100,8 @@ async def get_execution_graph(
 @router.get("/graph/nodes", response_model=list[ExecutionGraphNodeResponse])
 async def list_execution_nodes(
     execution_id: UUID,
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    db: AnyDB = Depends(get_db),
 ):
     """List all nodes in an execution graph."""
     nodes = await execution_graph_service.list_execution_nodes(db, execution_id)
@@ -112,8 +112,8 @@ async def list_execution_nodes(
 async def get_execution_node(
     execution_id: UUID,
     node_id: UUID,
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    db: AnyDB = Depends(get_db),
 ):
     """Get a specific execution graph node."""
     node = await execution_graph_service.get_node_by_id(db, node_id)

@@ -4,11 +4,9 @@ import re
 
 from cryptography.fernet import Fernet
 
-from app.core.db import FirestoreDB, now_iso, stamp
+from app.core.collections import SECRETS
+from app.core.db import AnyDB, now_iso, stamp
 from app.schemas.secret import SecretCreate, SecretUpdate
-
-SECRETS = "secrets"
-
 
 # ─── Encryption ────────────────────────────────────
 
@@ -53,7 +51,7 @@ class SecretSlugTakenError(SecretError):
 # ─── CRUD ──────────────────────────────────────────
 
 
-async def create_secret(db: FirestoreDB, workspace_id: str, secret_in: SecretCreate) -> dict:
+async def create_secret(db: AnyDB, workspace_id: str, secret_in: SecretCreate) -> dict:
     """Create a new secret (value is encrypted before storage)."""
     slug = secret_in.slug
     if slug is None:
@@ -81,14 +79,14 @@ async def create_secret(db: FirestoreDB, workspace_id: str, secret_in: SecretCre
     return secret
 
 
-async def get_secret_by_id(db: FirestoreDB, secret_id: str) -> dict | None:
+async def get_secret_by_id(db: AnyDB, secret_id: str) -> dict | None:
     secret = db.get(SECRETS, str(secret_id))
     if secret is None or secret.get("deleted_at"):
         return None
     return secret
 
 
-async def get_secret_value(db: FirestoreDB, secret_id: str) -> str | None:
+async def get_secret_value(db: AnyDB, secret_id: str) -> str | None:
     """Get a secret's decrypted value (for internal use by other services)."""
     secret = await get_secret_by_id(db, secret_id)
     if secret is None or not secret.get("encrypted_value"):
@@ -99,7 +97,7 @@ async def get_secret_value(db: FirestoreDB, secret_id: str) -> str | None:
         return None
 
 
-async def secret_exists(db: FirestoreDB, workspace_id: str, slug: str) -> bool:
+async def secret_exists(db: AnyDB, workspace_id: str, slug: str) -> bool:
     """True when a live (not deleted) secret with this slug exists.
 
     Bind-time validation (T16/G29) uses existence, not value lookup:
@@ -112,7 +110,7 @@ async def secret_exists(db: FirestoreDB, workspace_id: str, slug: str) -> bool:
     return False
 
 
-async def get_secret_value_by_slug(db: FirestoreDB, workspace_id: str, slug: str) -> str | None:
+async def get_secret_value_by_slug(db: AnyDB, workspace_id: str, slug: str) -> str | None:
     """Decrypted value of a workspace secret by slug, or None when missing."""
     for row in db.query(SECRETS, "workspace_id", str(workspace_id)):
         if row.get("slug") == slug and not row.get("deleted_at"):
@@ -149,7 +147,7 @@ def find_secret_refs(text: str | None) -> list[str]:
     return _SECRET_REF_RE.findall(text)
 
 
-async def resolve_secret_refs(db: FirestoreDB, workspace_id: str | None, text: str | None) -> str | None:
+async def resolve_secret_refs(db: AnyDB, workspace_id: str | None, text: str | None) -> str | None:
     """Replace {{secrets.NAME}} refs with decrypted values, server-side only.
 
     Runs at execution time: agent instructions, tool configs and MCP
@@ -183,7 +181,7 @@ async def resolve_secret_refs(db: FirestoreDB, workspace_id: str | None, text: s
 
 
 async def resolve_secret_refs_in_dict(
-    db: FirestoreDB, workspace_id: str | None, values: dict
+    db: AnyDB, workspace_id: str | None, values: dict
 ) -> dict:
     """Resolve {{secrets.NAME}} refs in every string value of a dict."""
     resolved = {}
@@ -198,7 +196,7 @@ async def resolve_secret_refs_in_dict(
 
 
 async def list_workspace_secrets(
-    db: FirestoreDB, workspace_id: str, page: int = 1, page_size: int = 50
+    db: AnyDB, workspace_id: str, page: int = 1, page_size: int = 50
 ) -> tuple[list[dict], int]:
     rows = [r for r in db.query(SECRETS, "workspace_id", str(workspace_id)) if not r.get("deleted_at")]
     rows.sort(key=lambda r: r.get("name") or "")
@@ -207,7 +205,7 @@ async def list_workspace_secrets(
     return rows[start : start + page_size], total
 
 
-async def update_secret(db: FirestoreDB, secret: dict, secret_in: SecretUpdate) -> dict:
+async def update_secret(db: AnyDB, secret: dict, secret_in: SecretUpdate) -> dict:
     """Update a secret. If value is provided, it's re-encrypted."""
     update_data = secret_in.model_dump(exclude_unset=True)
 
@@ -221,7 +219,7 @@ async def update_secret(db: FirestoreDB, secret: dict, secret_in: SecretUpdate) 
     return secret
 
 
-async def delete_secret(db: FirestoreDB, secret: dict) -> None:
+async def delete_secret(db: AnyDB, secret: dict) -> None:
     secret["deleted_at"] = now_iso()
     secret["is_active"] = False
     db.set(SECRETS, secret["id"], secret)

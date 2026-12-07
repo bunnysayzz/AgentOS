@@ -12,15 +12,19 @@ from datetime import datetime, timezone
 
 import pytest
 
+from app.core.collections import SCHEDULER_CLAIMS
 from app.core.db import FirestoreDB
-from app.models.agent import AgentStatus
-from app.models.tool import ToolAuthType, ToolType
-from app.models.workflow import WorkflowExecutionStatus, WorkflowStatus
+from app.core.enums import (
+    AgentStatus,
+    ToolAuthType,
+    ToolType,
+    WorkflowExecutionStatus,
+    WorkflowStatus,
+)
 from app.schemas.agent import AgentCreate
 from app.schemas.tool import ToolCreate
 from app.schemas.workflow import WorkflowCreate
-from app.services import agent_service, tool_service, workflow_service
-from app.services import execution_engine
+from app.services import agent_service, execution_engine, tool_service, workflow_service
 
 
 async def fake_route_chat_completion(
@@ -29,7 +33,7 @@ async def fake_route_chat_completion(
 ):
     from datetime import datetime, timezone
 
-    from app.models.mcp import LLMProvider
+    from app.core.enums import LLMProvider
     from app.schemas.mcp import ChatCompletionResponse
 
     return ChatCompletionResponse(
@@ -338,7 +342,7 @@ class TestWorkflowCronTimezone:
         assert claims[0]["id"] == f"{wf['id']}:2026-12-06T10:15"
 
     async def test_preexisting_claim_blocks_a_second_firing(self, db_session, ws):
-        from app.core.scheduler import SCHEDULER_CLAIMS, scheduler_tick
+        from app.core.scheduler import scheduler_tick
 
         wf = await self._schedule_workflow(db_session, ws, "* * * * *", "UTC")
         wf["status"] = WorkflowStatus.ACTIVE.value

@@ -1,16 +1,11 @@
 """Telemetry & Observability service - events, audit logs, stats (Firestore)."""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 
-import asyncio
-
-from app.core.db import FirestoreDB, stamp
+from app.core.collections import ADMIN_AUDIT, AUDIT, EVENTS
+from app.core.db import AnyDB, stamp
 from app.schemas.telemetry import TelemetryEventCreate
-
-EVENTS = "telemetry_events"
-AUDIT = "audit_logs"
-ADMIN_AUDIT = "admin_audit"
-
 
 # ─── Retention pruning ────────────────────────────────────────
 
@@ -73,7 +68,7 @@ class TelemetryEventNotFoundError(TelemetryError):
 
 
 async def create_event(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str | None,
     event_in: TelemetryEventCreate,
     execution_id: str | None = None,
@@ -98,12 +93,12 @@ async def create_event(
     return event
 
 
-async def get_event_by_id(db: FirestoreDB, event_id: str) -> dict | None:
+async def get_event_by_id(db: AnyDB, event_id: str) -> dict | None:
     return db.get(EVENTS, str(event_id))
 
 
 async def list_events(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str | None = None,
     event_type: str | None = None,
     severity=None,
@@ -142,7 +137,7 @@ async def list_events(
 
 
 async def create_audit_log(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str | None,
     user_id: str | None,
     action,
@@ -168,7 +163,7 @@ async def create_audit_log(
 
 
 async def list_audit_logs(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str | None = None,
     user_id: str | None = None,
     action=None,
@@ -203,7 +198,7 @@ async def list_audit_logs(
 # ─── Dashboard Stats ─────────────────────────────────
 
 
-async def get_workspace_stats(db: FirestoreDB, workspace_id: str, days: int = 7) -> dict:
+async def get_workspace_stats(db: AnyDB, workspace_id: str, days: int = 7) -> dict:
     """Get workspace dashboard statistics.
 
     Usage totals (LLM calls, tokens, runs) come from the llm_calls

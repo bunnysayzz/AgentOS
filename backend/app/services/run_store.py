@@ -21,18 +21,16 @@ summary (truncated) so a runaway tool cannot blow up the trace.
 import copy
 import logging
 
-from app.core.db import AttrDict, FirestoreDB, now_iso, stamp
+from app.core.collections import LLM_CALLS, RUN_STEPS, RUNS
+from app.core.db import AnyDB, AttrDict, now_iso, stamp
 
 logger = logging.getLogger(__name__)
 
-RUNS = "agent_runs"
-RUN_STEPS = "agent_run_steps"
 # The one cost ledger. Run rows carry prompt/completion/total tokens
 # and cost only as a cached projection of this ledger (see
 # ``ledger_usage``): nothing here ever sums step costs into a second
 # total, so the trace, Dashboard, Telemetry and the budget check can
 # never disagree about what a run spent.
-LLM_CALLS = "llm_calls"
 
 RUN_STATUSES = ("pending", "running", "completed", "failed", "cancelled", "paused", "awaiting_approval")
 
@@ -76,7 +74,7 @@ def summarize(value, max_chars: int = STEP_OUTPUT_MAX_CHARS):
 
 
 async def create_run(
-    db: FirestoreDB,
+    db: AnyDB,
     agent: dict,
     input_text: str,
     session_id: str | None = None,
@@ -169,7 +167,7 @@ async def create_run(
 
 
 async def create_gateway_run(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str | None,
     input_text: str,
     user_id: str | None = None,
@@ -305,12 +303,12 @@ def project_execution(run: dict) -> dict:
     })
 
 
-async def get_run(db: FirestoreDB, run_id: str) -> dict | None:
+async def get_run(db: AnyDB, run_id: str) -> dict | None:
     """Get a run row by id."""
     return db.get(RUNS, str(run_id))
 
 
-async def get_run_by_execution(db: FirestoreDB, execution_id: str) -> dict | None:
+async def get_run_by_execution(db: AnyDB, execution_id: str) -> dict | None:
     """Get the run linked to an agent execution, if any."""
     rows = db.query(RUNS, "execution_id", str(execution_id))
     if not rows:
@@ -331,7 +329,7 @@ def _duration_ms(started_iso: str | None) -> int | None:
         return None
 
 
-def _merge_control_flags(db: FirestoreDB, run: dict) -> None:
+def _merge_control_flags(db: AnyDB, run: dict) -> None:
     """Keep cancel/pause flags set by another request.
 
     The runtime holds the run row in memory and rewrites it after every
@@ -348,14 +346,14 @@ def _merge_control_flags(db: FirestoreDB, run: dict) -> None:
             run["pause_requested"] = True
 
 
-def save_run(db: FirestoreDB, run: dict) -> dict:
+def save_run(db: AnyDB, run: dict) -> dict:
     """Persist a mutated run row."""
     _merge_control_flags(db, run)
     db.set(RUNS, run["id"], run)
     return run
 
 
-def clear_control_flags(db: FirestoreDB, run: dict) -> dict:
+def clear_control_flags(db: AnyDB, run: dict) -> dict:
     """Clear cancel/pause flags with a raw write.
 
     The merge in :func:`save_run` preserves flags set by another
@@ -369,7 +367,7 @@ def clear_control_flags(db: FirestoreDB, run: dict) -> dict:
     return run
 
 
-def ledger_usage(db: FirestoreDB, run_id: str) -> dict:
+def ledger_usage(db: AnyDB, run_id: str) -> dict:
     """A run's tokens and cost, summed from the one ledger.
 
     The join is ``llm_calls.trace_id``: the gateway stamps every
@@ -399,7 +397,7 @@ def ledger_usage(db: FirestoreDB, run_id: str) -> dict:
     }
 
 
-def refresh_run_usage(db: FirestoreDB, run: dict) -> dict:
+def refresh_run_usage(db: AnyDB, run: dict) -> dict:
     """Rewrite a run row's usage fields from the ledger and persist it.
 
     The fields stay on the row (the trace, the legacy execution view
@@ -416,7 +414,7 @@ def refresh_run_usage(db: FirestoreDB, run: dict) -> dict:
     return run
 
 
-def refresh_child_usage(db: FirestoreDB, run: dict) -> dict:
+def refresh_child_usage(db: AnyDB, run: dict) -> dict:
     """Rewrite a parent run's child totals from the children's ledger.
 
     Same projection rule as :func:`refresh_run_usage`, one level up:
@@ -436,7 +434,7 @@ def refresh_child_usage(db: FirestoreDB, run: dict) -> dict:
     return run
 
 
-def checkpoint_run(db: FirestoreDB, run: dict, messages: list[dict]) -> dict:
+def checkpoint_run(db: AnyDB, run: dict, messages: list[dict]) -> dict:
     """Persist the loop state after a step so a restart can resume.
 
     The checkpoint holds the message list (plain dicts), the step count
@@ -459,7 +457,7 @@ def checkpoint_run(db: FirestoreDB, run: dict, messages: list[dict]) -> dict:
 
 
 def finish_run(
-    db: FirestoreDB,
+    db: AnyDB,
     run: dict,
     status: str,
     output: str | None = None,
@@ -490,7 +488,7 @@ def finish_run(
 # ─── Steps ──────────────────────────────────────────────────────────
 
 
-async def add_step(db: FirestoreDB, run: dict, step: dict) -> dict:
+async def add_step(db: AnyDB, run: dict, step: dict) -> dict:
     """Append one ordered step to the trace and refresh the run usage.
 
     The step keeps its own tokens and cost (the trace shows what each
@@ -533,7 +531,7 @@ async def add_step(db: FirestoreDB, run: dict, step: dict) -> dict:
     return row
 
 
-async def list_steps(db: FirestoreDB, run_id: str) -> list[dict]:
+async def list_steps(db: AnyDB, run_id: str) -> list[dict]:
     """All steps for a run, in order."""
     rows = db.query(RUN_STEPS, "run_id", str(run_id))
     rows.sort(key=lambda r: (r.get("seq") or 0, r.get("created_at") or ""))
@@ -544,7 +542,7 @@ async def list_steps(db: FirestoreDB, run_id: str) -> list[dict]:
 
 
 async def list_runs(
-    db: FirestoreDB,
+    db: AnyDB,
     agent_id: str | None = None,
     workspace_id: str | None = None,
     session_id: str | None = None,

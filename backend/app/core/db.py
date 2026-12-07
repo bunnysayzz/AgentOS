@@ -581,6 +581,13 @@ class SQLiteDB:
 
 # ─── SQL backend (Postgres / MySQL / SQLite via SQLAlchemy) ───────────
 
+#: Process-wide SQLAlchemy engine pool, keyed by database URL. One
+#: engine per URL, shared by every per-request ``SQLAlchemyDB`` handle
+#: (T22, B16). ``:memory:`` SQLite URLs are never cached: each handle
+#: owns a private database.
+_ENGINE_CACHE: dict[str, Any] = {}
+_ENGINE_CACHE_LOCK = threading.RLock()
+
 
 class SQLAlchemyDB:
     """SQL backend behind the same interface as :class:`FirestoreDB`.
@@ -598,7 +605,15 @@ class SQLAlchemyDB:
     """
 
     def __init__(self, url: str | None = None):
-        from sqlalchemy import JSON, Column, Integer, MetaData, String, Table, create_engine
+        from sqlalchemy import (
+            JSON,
+            Column,
+            Integer,
+            MetaData,
+            String,
+            Table,
+            create_engine,
+        )
 
         from app.core.config import settings
 
@@ -612,12 +627,33 @@ class SQLAlchemyDB:
         connect_args: dict = {}
         if self._url.startswith("sqlite"):
             connect_args = {"check_same_thread": False}
-        self._engine = create_engine(
-            self._url,
-            pool_pre_ping=True,
-            connect_args=connect_args,
-            json_serializer=lambda obj: json.dumps(obj, default=str),
-        )
+        # Engines are process-wide pools, shared by every per-request
+        # instance for the same URL (T22, B16: ``get_db`` constructs a
+        # fresh handle per request, it must not rebuild the pool each
+        # time). In-memory SQLite URLs are never shared: each instance
+        # owns its own database, and sharing one would leak rows between
+        # tests. ``close()`` only disposes an engine this instance owns.
+        if ":memory:" in self._url:
+            self._engine = create_engine(
+                self._url,
+                pool_pre_ping=True,
+                connect_args=connect_args,
+                json_serializer=lambda obj: json.dumps(obj, default=str),
+            )
+            self._owns_engine = True
+        else:
+            with _ENGINE_CACHE_LOCK:
+                engine = _ENGINE_CACHE.get(self._url)
+                if engine is None:
+                    engine = create_engine(
+                        self._url,
+                        pool_pre_ping=True,
+                        connect_args=connect_args,
+                        json_serializer=lambda obj: json.dumps(obj, default=str),
+                    )
+                    _ENGINE_CACHE[self._url] = engine
+            self._engine = engine
+            self._owns_engine = False
         self._metadata = MetaData()
         self._tables: dict[str, Table] = {}
         self._lock = threading.RLock()
@@ -684,8 +720,14 @@ class SQLAlchemyDB:
         return docs
 
     def close(self) -> None:
-        """Dispose the engine (tests / shutdown)."""
-        self._engine.dispose()
+        """Dispose the engine (tests / shutdown).
+
+        Only when this instance owns the engine: per-request instances
+        share a cached engine, and disposing it out from under a live
+        request would tear down the shared pool.
+        """
+        if getattr(self, "_owns_engine", True):
+            self._engine.dispose()
 
     # ─── Document operations (same semantics as FirestoreDB) ──────
 
@@ -1064,8 +1106,8 @@ class MongoDB:
         return result
 
 
-#: Any storage backend. Services take this type; routers keep the
-#: historical ``FirestoreDB`` annotation (runtime duck typing).
+#: Any storage backend. Services and routers take this type; no caller
+#: names a single backend in an annotation anymore (T22, B17).
 AnyDB = FirestoreDB | SQLiteDB | SQLAlchemyDB | MongoDB
 
 

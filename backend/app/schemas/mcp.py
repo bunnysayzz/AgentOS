@@ -2,11 +2,11 @@
 
 from datetime import datetime
 from uuid import UUID
+
 from pydantic import BaseModel, Field
 
 from app.core.deployment import DEFAULT_MODEL
-from app.models.mcp import LLMProvider
-
+from app.core.enums import LLMProvider
 
 # ─── Chat/Completion ────────────────────────────────
 

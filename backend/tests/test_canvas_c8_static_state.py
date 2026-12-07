@@ -14,8 +14,7 @@ import json
 import pytest
 
 from app.core.db import FirestoreDB
-from app.models.agent import AgentStatus
-from app.models.workflow import WorkflowExecutionStatus, WorkflowStatus
+from app.core.enums import AgentStatus, WorkflowExecutionStatus, WorkflowStatus
 from app.schemas.agent import AgentCreate
 from app.schemas.mcp import ChatCompletionResponse
 from app.schemas.workflow import WorkflowCreate
@@ -30,7 +29,6 @@ from app.services.execution_engine import (
     _node_input,
     _render_template,
 )
-
 
 # ─── Fixtures (same shape as test_phase6_workflow_nodes) ─────────
 
@@ -75,7 +73,7 @@ def capture_gateway(monkeypatch):
     async def fake(db, request, **kwargs):
         from datetime import datetime, timezone
 
-        from app.models.mcp import LLMProvider
+        from app.core.enums import LLMProvider
 
         seen.append(
             [

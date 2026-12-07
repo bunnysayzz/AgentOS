@@ -15,10 +15,14 @@ import pytest
 from httpx import AsyncClient
 
 from app.core.db import FirestoreDB
-from app.models.agent import AgentStatus
-from app.models.execution_graph import NodeStatus
-from app.models.tool import ToolAuthType, ToolType
-from app.models.workflow import WorkflowExecutionStatus, WorkflowStatus
+from app.core.enums import (
+    AgentStatus,
+    NodeStatus,
+    ToolAuthType,
+    ToolType,
+    WorkflowExecutionStatus,
+    WorkflowStatus,
+)
 from app.schemas.agent import AgentCreate
 from app.schemas.prompt import PromptCreate, PromptVersionCreate
 from app.schemas.tool import ToolCreate
@@ -33,9 +37,7 @@ from app.services import (
     tool_service,
     workflow_service,
 )
-
 from tests.gateway_fake import record_ledger_row
-
 
 # ─── Scripted gateway ─────────────────────────────────────────
 
@@ -43,7 +45,7 @@ from tests.gateway_fake import record_ledger_row
 def _plain_response(content, prompt=10, completion=5, cost=0.0001):
     from datetime import datetime, timezone
 
-    from app.models.mcp import LLMProvider
+    from app.core.enums import LLMProvider
     from app.schemas.mcp import ChatCompletionResponse
 
     return ChatCompletionResponse(
@@ -961,7 +963,7 @@ class TestAgentSubSlots:
         """
         from datetime import datetime, timezone
 
-        from app.models.mcp import LLMProvider
+        from app.core.enums import LLMProvider
         from app.schemas.mcp import ChatCompletionResponse
 
         async def fake(db, request, **kwargs):

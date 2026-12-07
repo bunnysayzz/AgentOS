@@ -5,8 +5,9 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import get_current_active_user
 from app.api.workspaces import require_workspace_access
-from app.core.db import FirestoreDB
 from app.core.database import get_db
+from app.core.db import AnyDB
+from app.core.rows import UserRow
 from app.services import outbound_webhooks
 from app.services.workspace_service import get_workspace_membership
 
@@ -18,7 +19,7 @@ class SubscriptionCreate(BaseModel):
     events: list[str] = Field(..., description="Events to subscribe to: run.completed, run.failed, budget_alert")
 
 
-async def _require_admin(db: FirestoreDB, workspace_id: str, current_user: dict) -> None:
+async def _require_admin(db: AnyDB, workspace_id: str, current_user: dict) -> None:
     membership = await get_workspace_membership(db, current_user["id"], workspace_id)
     if not membership or membership.get("role") not in ("owner", "admin"):
         raise HTTPException(status_code=403, detail="Only workspace owners and admins can manage webhook subscriptions")
@@ -28,8 +29,8 @@ async def _require_admin(db: FirestoreDB, workspace_id: str, current_user: dict)
 async def create_subscription(
     workspace_id: str,
     sub_in: SubscriptionCreate,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Subscribe a URL to run events. The signing secret is returned once, here only."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
@@ -46,8 +47,8 @@ async def create_subscription(
 @router.get("")
 async def list_subscriptions(
     workspace_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """List subscriptions. Secrets are never returned after creation."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
@@ -58,8 +59,8 @@ async def list_subscriptions(
 async def get_subscription(
     workspace_id: str,
     subscription_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Get one subscription. The secret is never returned after creation."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
@@ -73,8 +74,8 @@ async def get_subscription(
 async def delete_subscription(
     workspace_id: str,
     subscription_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Delete a subscription. Its deliveries stay in the log."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
@@ -90,8 +91,8 @@ async def delete_subscription(
 async def rotate_secret(
     workspace_id: str,
     subscription_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Issue a new signing secret. Returned once, here only."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
@@ -108,8 +109,8 @@ async def list_deliveries(
     subscription_id: str | None = None,
     status: str | None = None,
     limit: int = 50,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Delivery log for the workspace, newest first."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
@@ -120,8 +121,8 @@ async def list_deliveries(
 async def retry_delivery(
     workspace_id: str,
     delivery_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Retry one failed delivery now."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
@@ -135,8 +136,8 @@ async def retry_delivery(
 @router.post("/deliveries/retry-failed")
 async def retry_failed(
     workspace_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Retry every failed delivery in the workspace whose backoff has elapsed."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")

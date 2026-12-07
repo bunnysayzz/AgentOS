@@ -2,9 +2,10 @@
 
 from datetime import datetime
 from uuid import UUID
+
 from pydantic import BaseModel, Field
 
-from app.models.workflow import WorkflowStatus, WorkflowExecutionStatus
+from app.core.enums import WorkflowExecutionStatus, WorkflowStatus
 
 
 class WorkflowBase(BaseModel):

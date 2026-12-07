@@ -13,13 +13,12 @@ test_execution_engine.py, so no real LLM call is made.
 
 import pytest
 
+from app.core.collections import EVENTS
 from app.core.db import FirestoreDB
-from app.models.agent import AgentStatus, ExecutionStatus
-from app.models.workflow import WorkflowStatus
+from app.core.enums import AgentStatus, ExecutionStatus, WorkflowStatus
 from app.schemas.agent import AgentCreate
 from app.schemas.workflow import WorkflowCreate
 from app.services import agent_service, workflow_service
-from app.services.telemetry_service import EVENTS
 
 
 async def fake_route_chat_completion(
@@ -37,7 +36,7 @@ async def fake_route_chat_completion(
     """
     from datetime import datetime, timezone
 
-    from app.models.mcp import LLMProvider
+    from app.core.enums import LLMProvider
     from app.schemas.mcp import ChatCompletionResponse
     from tests.gateway_fake import record_ledger_row
 

@@ -13,6 +13,7 @@ REST does, so it stops before its next LLM call.
 import strawberry
 from strawberry.types import Info
 
+from app.core.enums import AgentStatus as AgentStatusModel
 from app.graphql.context import GraphQLContext, require_workspace
 from app.graphql.mutations.common import (
     _bad_input,
@@ -24,7 +25,6 @@ from app.graphql.mutations.common import (
 )
 from app.graphql.mutations.inputs import AgentExecutionCreateInput
 from app.graphql.types.agent import AgentExecution
-from app.models.agent import AgentStatus as AgentStatusModel
 from app.schemas.agent import AgentExecutionCreate
 from app.services import agent_service, run_store
 from app.services.execution_engine import run_agent_execution, schedule

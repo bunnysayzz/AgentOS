@@ -25,6 +25,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.db import AnyDB, AttrDict, now_iso
 from app.core.firebase import verify_firebase_token
+from app.core.rows import UserRow
 from app.core.security import decode_token
 from app.services import api_key_service, auth_service
 
@@ -94,7 +95,7 @@ GUEST_USER_ID = "guest"
 GUEST_USER_EMAIL = ""
 
 
-def get_guest_user() -> dict:
+def get_guest_user() -> UserRow:
     """Build the synthetic guest user (never persisted, never a member).
 
     Same dict shape ``auth_service`` returns for real users, so downstream
@@ -123,12 +124,12 @@ def get_guest_user() -> dict:
     )
 
 
-def is_guest_user(user: dict | None) -> bool:
+def is_guest_user(user: UserRow | None) -> bool:
     """True when ``user`` is the synthetic guest (read-only demo access)."""
     return bool(user and user.get("is_guest"))
 
 
-def get_local_user(db: AnyDB | None = None) -> dict:
+def get_local_user(db: AnyDB | None = None) -> UserRow:
     """Build (and best-effort persist) the synthetic local-mode user.
 
     Same dict shape ``auth_service`` returns for Firebase users, so all
@@ -171,7 +172,7 @@ async def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     api_key: str | None = Depends(api_key_scheme),
     db: AnyDB = Depends(get_db),
-) -> dict:
+) -> UserRow:
     """Get the currently authenticated user from a Bearer token or API key.
 
     In local mode this returns the synthetic local user without touching
@@ -194,7 +195,7 @@ async def get_current_user(
     )
 
 
-def _get_user_from_local_token(token: str, db: AnyDB) -> dict | None:
+def _get_user_from_local_token(token: str, db: AnyDB) -> UserRow | None:
     """Resolve a locally-issued JWT, or None when it is not one.
 
     Local JWTs carry ``type: access`` and a ``sub`` user id, signed with
@@ -228,7 +229,7 @@ def _get_user_from_local_token(token: str, db: AnyDB) -> dict | None:
     return user
 
 
-def _get_user_from_token(token: str, db: AnyDB) -> dict:
+def _get_user_from_token(token: str, db: AnyDB) -> UserRow:
     """Validate a Bearer token and resolve/create the user.
 
     Local JWT first (Firebase-less installs), Firebase ID token second.
@@ -279,7 +280,7 @@ def _get_user_from_token(token: str, db: AnyDB) -> dict:
     return user
 
 
-def _get_user_from_api_key(api_key: str, db: AnyDB) -> dict:
+def _get_user_from_api_key(api_key: str, db: AnyDB) -> UserRow:
     """Authenticate using an API key.
 
     One verifier for both entry points: ``api_key_service.verify_api_key``
@@ -313,7 +314,7 @@ def _get_user_from_api_key(api_key: str, db: AnyDB) -> dict:
 # ─── Role-based permission checks ──────────────────────
 
 
-async def require_superuser(current_user: dict = Depends(get_current_user)) -> dict:
+async def require_superuser(current_user: UserRow = Depends(get_current_user)) -> UserRow:
     """Require the current user to be a superuser.
 
     A superuser-owned API key still needs the ``admin`` scope: scopes
@@ -330,8 +331,8 @@ async def require_superuser(current_user: dict = Depends(get_current_user)) -> d
 
 
 async def get_current_active_user(
-    current_user: dict = Depends(get_current_user),
-) -> dict:
+    current_user: UserRow = Depends(get_current_user),
+) -> UserRow:
     """Require the current user to be active.
 
     Passes for the local user (``is_active=True``) with no extra work.
@@ -347,7 +348,7 @@ async def get_current_active_user(
 async def get_optional_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: AnyDB = Depends(get_db),
-) -> dict | None:
+) -> UserRow | None:
     """Get the current user if authenticated, None otherwise.
 
     In local mode always returns the synthetic local user, even with no
@@ -367,7 +368,7 @@ async def get_current_user_or_guest(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     api_key: str | None = Depends(api_key_scheme),
     db: AnyDB = Depends(get_db),
-) -> dict:
+) -> UserRow:
     """Get the current user, or the synthetic guest when unauthenticated.
 
     Never raises for a missing/invalid credential: callers that accept

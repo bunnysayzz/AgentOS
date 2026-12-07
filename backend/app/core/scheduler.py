@@ -12,17 +12,18 @@ import logging
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.core.db import FirestoreDB
-from app.models.workflow import WorkflowStatus
+from app.core.collections import SCHEDULER_CLAIMS, SYSTEM_STATE
+from app.core.db import AnyDB
+from app.core.enums import WorkflowStatus
 from app.services import workflow_service
-from app.services.execution_engine import run_workflow_execution, schedule as _schedule
+from app.services.execution_engine import run_workflow_execution
+from app.services.execution_engine import schedule as _schedule
 
 logger = logging.getLogger(__name__)
 
 # One claim row per workflow firing. The doc id is workflow + local minute,
 # so exactly one scheduler can own a firing: the claim is the atomic
 # guard, the workflow row's last_scheduled_run is only the display value.
-SCHEDULER_CLAIMS = "scheduler_claims"
 
 
 def validate_timezone(name: str | None) -> str:
@@ -163,7 +164,7 @@ def cron_matches(expr: str, dt: datetime | None = None) -> bool:
     )
 
 
-async def scheduler_tick(db: FirestoreDB, now: datetime | None = None) -> int:
+async def scheduler_tick(db: AnyDB, now: datetime | None = None) -> int:
     """Fire scheduled workflows whose cron matches this minute.
 
     Each workflow fires at most once per minute in its own timezone.
@@ -257,7 +258,7 @@ async def scheduler_tick(db: FirestoreDB, now: datetime | None = None) -> int:
     return fired
 
 
-def _record_missed_firing(db: FirestoreDB, wf: dict, cron: str, now: datetime, error: str) -> None:
+def _record_missed_firing(db: AnyDB, wf: dict, cron: str, now: datetime, error: str) -> None:
     """Write a FAILED execution row for a schedule that never started.
 
     Best-effort: the row is the user's only evidence that a firing was
@@ -265,7 +266,7 @@ def _record_missed_firing(db: FirestoreDB, wf: dict, cron: str, now: datetime, e
     """
     try:
         from app.core.db import now_iso, stamp
-        from app.models.workflow import WorkflowExecutionStatus
+        from app.core.enums import WorkflowExecutionStatus
 
         db.add(workflow_service.WORKFLOW_EXECUTIONS, stamp({
             "workflow_id": str(wf["id"]),
@@ -287,7 +288,7 @@ def _record_missed_firing(db: FirestoreDB, wf: dict, cron: str, now: datetime, e
         pass
 
 
-async def run_scheduler(db: FirestoreDB, interval_seconds: int = 60) -> None:
+async def run_scheduler(db: AnyDB, interval_seconds: int = 60) -> None:
     """Long-running scheduler loop; cancels cleanly with the parent task."""
     while True:
         try:
@@ -297,11 +298,10 @@ async def run_scheduler(db: FirestoreDB, interval_seconds: int = 60) -> None:
         await asyncio.sleep(interval_seconds)
 
 
-SYSTEM_STATE = "system_state"
 RETENTION_PRUNER_DOC = "retention_pruner"
 
 
-def maybe_prune_retention(db: FirestoreDB, now: datetime | None = None) -> dict:
+def maybe_prune_retention(db: AnyDB, now: datetime | None = None) -> dict:
     """Prune telemetry/audit rows past retention, at most once a day.
 
     The last run date is stored in a ``system_state`` doc so a restart

@@ -1,0 +1,137 @@
+"""Collection-name registry for AgentOS Studio (T22, B16).
+
+Every document-store collection the app reads or writes is spelled
+exactly once, here. Services, routers, GraphQL resolvers, and scripts
+import the constant instead of spelling the string: a typo in a
+collection string used to silently read/write a different collection
+with no error, and the same name was defined separately in a dozen
+modules (``WORKSPACES`` in three places, ``LLM_CALLS`` in two,
+``MODEL_REGISTRY`` vs ``MODEL_REGISTRY_COLLECTION`` for the same
+collection). The strings are unchanged; only the spelling site moved.
+
+``ALL_COLLECTIONS`` is the closed set of names the app owns. Tests
+assert no string literal collection name survives anywhere else in
+``app/`` (see ``tests/test_target_t22_collections.py``).
+"""
+
+# ─── Identity and workspaces ───────────────────────────────────────
+USERS = "users"
+WORKSPACES = "workspaces"
+WORKSPACE_MEMBERS = "workspace_members"
+# ``workspace_service`` and ``account_service`` both spelled this
+# collection as MEMBERS; one name now.
+MEMBERS = "workspace_members"
+API_KEYS = "api_keys"
+SESSIONS = "sessions"
+SSO_STATES = "sso_states"
+TEAM_INVITES = "team_invites"
+ACTIVITY_LOG = "activity_log"
+
+# ─── Agents, tools, prompts ────────────────────────────────────────
+AGENTS = "agents"
+TOOLS = "tools"
+TOOL_EXECUTIONS = "tool_executions"
+PROMPTS = "prompts"
+PROMPT_VERSIONS = "prompt_versions"
+SECRETS = "secrets"
+ARTIFACTS = "artifacts"
+MEMORY = "memory_entries"
+CUSTOM_MCP_SERVERS = "custom_mcp_servers"
+PROVIDER_CONFIGS = "provider_configs"
+WORKSPACE_PROVIDER_CONFIGS = "workspace_provider_configs"
+MODEL_REGISTRY = "model_registry"
+MCP_MARKETPLACE_COLLECTION = "mcp_marketplace"
+GALLERY_SNAPSHOTS = "gallery_snapshots"
+ORDERS = "orders"
+
+# ─── Runs, costs, telemetry ────────────────────────────────────────
+RUNS = "agent_runs"
+RUN_STEPS = "agent_run_steps"
+LLM_CALLS = "llm_calls"
+EVENTS = "telemetry_events"
+AUDIT = "audit_logs"
+ADMIN_AUDIT = "admin_audit"
+
+# ─── Teams, orchestrators, workflows ───────────────────────────────
+AGENT_TEAMS = "agent_teams"
+ORCHESTRATORS = "orchestrators"
+WORKFLOWS = "workflows"
+WORKFLOW_EXECUTIONS = "workflow_executions"
+WORKFLOW_STATIC = "workflow_static"
+NODES = "execution_graph_nodes"
+RUN_SCHEDULES = "run_schedules"
+
+# ─── Evals and A/B tests ───────────────────────────────────────────
+EVAL_SUITES = "eval_suites"
+EVAL_RUNS = "eval_runs"
+EVAL_RESULTS = "eval_results"
+AB_TESTS = "ab_tests"
+AB_VARIANTS = "ab_variants"
+AB_RESULTS = "ab_results"
+
+# ─── Webhooks ──────────────────────────────────────────────────────
+SUBSCRIPTIONS = "webhook_subscriptions"
+DELIVERIES = "webhook_deliveries"
+TOKENS = "webhook_tokens"
+WEBHOOK_LOGS = "webhook_logs"
+
+# ─── Deployment and scheduler state ────────────────────────────────
+DEPLOYMENT_SETTINGS = "deployment_settings"
+SCHEDULER_CLAIMS = "scheduler_claims"
+SYSTEM_STATE = "system_state"
+
+#: Closed set of collection names the app owns. A name outside this set
+#: is either a typo or a new collection that belongs in this file.
+ALL_COLLECTIONS = frozenset(
+    {
+        USERS,
+        WORKSPACES,
+        WORKSPACE_MEMBERS,
+        API_KEYS,
+        SESSIONS,
+        SSO_STATES,
+        TEAM_INVITES,
+        ACTIVITY_LOG,
+        AGENTS,
+        TOOLS,
+        TOOL_EXECUTIONS,
+        PROMPTS,
+        PROMPT_VERSIONS,
+        SECRETS,
+        ARTIFACTS,
+        MEMORY,
+        CUSTOM_MCP_SERVERS,
+        PROVIDER_CONFIGS,
+        WORKSPACE_PROVIDER_CONFIGS,
+        MODEL_REGISTRY,
+        MCP_MARKETPLACE_COLLECTION,
+        GALLERY_SNAPSHOTS,
+        ORDERS,
+        RUNS,
+        RUN_STEPS,
+        LLM_CALLS,
+        EVENTS,
+        AUDIT,
+        ADMIN_AUDIT,
+        AGENT_TEAMS,
+        ORCHESTRATORS,
+        WORKFLOWS,
+        WORKFLOW_EXECUTIONS,
+        WORKFLOW_STATIC,
+        NODES,
+        RUN_SCHEDULES,
+        EVAL_SUITES,
+        EVAL_RUNS,
+        EVAL_RESULTS,
+        AB_TESTS,
+        AB_VARIANTS,
+        AB_RESULTS,
+        SUBSCRIPTIONS,
+        DELIVERIES,
+        TOKENS,
+        WEBHOOK_LOGS,
+        DEPLOYMENT_SETTINGS,
+        SCHEDULER_CLAIMS,
+        SYSTEM_STATE,
+    }
+)

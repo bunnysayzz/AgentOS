@@ -1,12 +1,13 @@
 """Team management API endpoints."""
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 
 from app.api.deps import get_current_active_user
 from app.api.workspaces import require_workspace_access
-from app.core.db import FirestoreDB
 from app.core.database import get_db
+from app.core.db import AnyDB
+from app.core.rows import UserRow
 from app.services import team_service
 from app.services.workspace_service import WorkspaceError
 
@@ -22,7 +23,7 @@ def _as_http_error(e: WorkspaceError) -> HTTPException:
     return HTTPException(status_code=e.status_code, detail=e.message)
 
 
-async def _require_admin_async(db: FirestoreDB, workspace_id: str, current_user: dict) -> None:
+async def _require_admin_async(db: AnyDB, workspace_id: str, current_user: dict) -> None:
     from app.services.workspace_service import get_workspace_membership
 
     membership = await get_workspace_membership(db, current_user["id"], workspace_id)
@@ -50,8 +51,8 @@ class InviteAccept(BaseModel):
 @router.get("/invites")
 async def list_invites(
     workspace_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """List pending invitations for a workspace."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
@@ -62,8 +63,8 @@ async def list_invites(
 async def create_invite(
     workspace_id: str,
     invite_in: InviteCreate,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Create a team invitation (Admin+ only).
 
@@ -87,8 +88,8 @@ async def create_invite(
 async def cancel_invite(
     workspace_id: str,
     invite_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Cancel a pending invitation (Admin+ only, scoped to this workspace)."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
@@ -104,8 +105,8 @@ async def cancel_invite(
 async def accept_invite(
     workspace_id: str,
     accept_in: InviteAccept,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Accept a team invitation by id (legacy path; prefer the token link).
 
@@ -131,8 +132,8 @@ async def accept_invite(
 
 @invites_router.get("/mine")
 async def list_my_invites(
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Pending invites addressed to the signed-in user's email."""
     return team_service.list_invites_for_user(db, current_user.get("email") or "")
@@ -141,8 +142,8 @@ async def list_my_invites(
 @invites_router.get("/{token}")
 async def get_invite_preview(
     token: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Preview an invite link: workspace, inviter, role, expiry."""
     try:
@@ -154,8 +155,8 @@ async def get_invite_preview(
 @invites_router.post("/{token}/accept")
 async def accept_invite_by_token(
     token: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Accept an invite via its link token. The signed-in account email
     must match the invited email."""
@@ -168,8 +169,8 @@ async def accept_invite_by_token(
 @invites_router.post("/{token}/decline")
 async def decline_invite_by_token(
     token: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Decline an invite via its link token."""
     try:
@@ -181,8 +182,8 @@ async def decline_invite_by_token(
 @invites_router.post("/by-id/{invite_id}/decline")
 async def decline_invite_by_id(
     invite_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Decline an invite by row id (used by the /invites/mine list, which
     never carries the raw token). Same email binding as the token path."""
@@ -198,8 +199,8 @@ async def decline_invite_by_id(
 async def get_member_permissions(
     workspace_id: str,
     user_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Get permissions for a member."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
@@ -221,8 +222,8 @@ async def update_member_role(
     workspace_id: str,
     user_id: str,
     role_in: RoleUpdate,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Update a member's role (Admin+ only)."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
@@ -243,8 +244,8 @@ async def update_member_role(
 async def get_activity_feed(
     workspace_id: str,
     limit: int = Query(50, ge=1, le=200),
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Get recent activity for a workspace."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
@@ -254,8 +255,8 @@ async def get_activity_feed(
 @router.get("/activity/stats")
 async def get_activity_stats(
     workspace_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Get activity statistics for a workspace."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")

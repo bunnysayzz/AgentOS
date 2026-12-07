@@ -12,11 +12,10 @@ Uses the in-memory FakeFirestore; no real LLM/HTTP calls are made.
 import pytest
 
 from app.core.db import FirestoreDB
-from app.models.mcp import LLMProvider
+from app.core.enums import LLMProvider
 from app.schemas.mcp import ChatCompletionRequest, ChatMessage, ProviderConfigCreate
 from app.schemas.memory import MemoryEntryCreate
 from app.services import mcp_service, memory_service, provider_service
-
 
 # ─── Provider routing fixes ─────────────────────────
 

@@ -10,11 +10,11 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.core import deployment
+from app.core import scheduler as sched
+from app.core.collections import ADMIN_AUDIT, AUDIT, EVENTS
 from app.schemas.artifact import ArtifactCreate
 from app.services import artifact_service, telemetry_service
 from app.services.artifact_service import ArtifactError
-from app.core import scheduler as sched
-
 
 ALL_19 = {
     "guest_enabled": True,
@@ -160,12 +160,12 @@ def test_pruner_cutoff(db_session):
     now = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
     old = "2026-01-01T00:00:00+00:00"
     new = "2026-12-01T00:00:00+00:00"
-    for coll in ("telemetry_events", "audit_logs", "admin_audit"):
+    for coll in (EVENTS, AUDIT, ADMIN_AUDIT):
         db_session.add(coll, {"created_at": old, "note": "old"})
         db_session.add(coll, {"created_at": new, "note": "new"})
     counts = telemetry_service.prune_retention(db_session, telemetry_days=90, audit_days=90, now=now)
     assert counts == {"telemetry_events": 1, "audit_logs": 1, "admin_audit": 1, "scheduler_claims": 0}
-    for coll in ("telemetry_events", "audit_logs", "admin_audit"):
+    for coll in (EVENTS, AUDIT, ADMIN_AUDIT):
         rows = db_session.query(coll)
         assert len(rows) == 1, coll
         assert rows[0]["note"] == "new", coll

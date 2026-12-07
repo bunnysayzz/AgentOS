@@ -11,8 +11,9 @@ gallery and public prompts. No business logic lives in resolvers.
 from graphql import GraphQLError
 from strawberry.types import Info
 
-from app.api.admin import ADMIN_AUDIT, _public_flags
+from app.api.admin import _public_flags
 from app.core import deployment
+from app.core.collections import ADMIN_AUDIT
 from app.core.config import settings
 from app.graphql.context import GraphQLContext
 from app.graphql.pagination import build_connection, fetch_all

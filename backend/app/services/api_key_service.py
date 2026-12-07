@@ -1,13 +1,12 @@
 """API Key service - create, list, revoke, and validate API keys (Firestore)."""
 
-import secrets
 import hashlib
+import secrets
 from datetime import datetime, timezone
 
-from app.core.db import FirestoreDB, stamp
+from app.core.collections import API_KEYS
+from app.core.db import AnyDB, stamp
 from app.schemas.user import ApiKeyCreate
-
-API_KEYS = "api_keys"
 
 # ─── Scopes ────────────────────────────────────────────
 # The only three scope values a key can carry. ``admin`` implies the
@@ -110,7 +109,7 @@ def generate_api_key() -> tuple[str, str, str]:
 
 
 async def create_api_key(
-    db: FirestoreDB, user_id: str, key_in: ApiKeyCreate
+    db: AnyDB, user_id: str, key_in: ApiKeyCreate
 ) -> tuple[dict, str]:
     """Create a new API key for a user. Returns (key_record, full_key)."""
     full_key, key_prefix, key_hash = generate_api_key()
@@ -146,14 +145,14 @@ async def create_api_key(
     return api_key, full_key
 
 
-async def list_user_api_keys(db: FirestoreDB, user_id: str) -> list[dict]:
+async def list_user_api_keys(db: AnyDB, user_id: str) -> list[dict]:
     """List all API keys for a user."""
     rows = [r for r in db.query(API_KEYS, "user_id", str(user_id)) if not r.get("deleted_at")]
     rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
     return rows
 
 
-async def get_api_key_by_id(db: FirestoreDB, key_id: str, user_id: str) -> dict | None:
+async def get_api_key_by_id(db: AnyDB, key_id: str, user_id: str) -> dict | None:
     """Get a specific API key by ID (scoped to user)."""
     api_key = db.get(API_KEYS, str(key_id))
     if api_key is None or str(api_key.get("user_id") or "") != str(user_id):
@@ -162,7 +161,7 @@ async def get_api_key_by_id(db: FirestoreDB, key_id: str, user_id: str) -> dict 
 
 
 def verify_api_key(
-    db: FirestoreDB, full_key: str, required_scopes: list[str] | tuple[str, ...] | None = None
+    db: AnyDB, full_key: str, required_scopes: list[str] | tuple[str, ...] | None = None
 ) -> dict | None:
     """Validate a full API key (sync - used by the MCP auth middleware).
 
@@ -202,7 +201,7 @@ def verify_api_key(
     return None
 
 
-async def revoke_api_key(db: FirestoreDB, key_id: str, user_id: str) -> None:
+async def revoke_api_key(db: AnyDB, key_id: str, user_id: str) -> None:
     """Revoke (soft-delete) an API key."""
     api_key = await get_api_key_by_id(db, key_id, user_id)
     if api_key is None:
@@ -211,7 +210,7 @@ async def revoke_api_key(db: FirestoreDB, key_id: str, user_id: str) -> None:
     db.set(API_KEYS, api_key["id"], api_key)
 
 
-async def delete_api_key(db: FirestoreDB, key_id: str, user_id: str) -> None:
+async def delete_api_key(db: AnyDB, key_id: str, user_id: str) -> None:
     """Permanently delete an API key."""
     api_key = await get_api_key_by_id(db, key_id, user_id)
     if api_key is None:

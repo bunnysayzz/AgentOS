@@ -3,7 +3,7 @@
 import uuid
 from uuid import UUID
 
-from app.models.telemetry import AuditAction
+from app.core.enums import AuditAction
 from app.services import telemetry_service
 
 

@@ -5,17 +5,18 @@ from uuid import UUID
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
-from app.core.db import FirestoreDB
-from app.core.database import get_db
 from app.api.deps import get_current_active_user
 from app.api.workspaces import require_workspace_access, workspace_access
+from app.core.database import get_db
+from app.core.db import AnyDB
+from app.core.enums import MembershipRole
+from app.core.rows import UserRow, WorkspaceRow
 from app.schemas.workflow import (
-    WorkflowCreate, WorkflowUpdate, WorkflowResponse,
+    WorkflowCreate,
     WorkflowExecutionResponse,
+    WorkflowResponse,
+    WorkflowUpdate,
 )
-from app.models.user import User
-from app.models.workspace import Workspace, MembershipRole
-from app.models.workflow import Workflow
 from app.services import workflow_node_registry, workflow_service
 
 router = APIRouter(
@@ -29,9 +30,9 @@ router = APIRouter(
 
 async def get_workflow_or_404(
     workflow_id: UUID,
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
-    db: FirestoreDB = Depends(get_db),
-) -> Workflow:
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    db: AnyDB = Depends(get_db),
+) -> dict:
     wf = await workflow_service.get_workflow_by_id(db, workflow_id)
     if wf is None or wf.workspace_id != workspace.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found")
@@ -44,10 +45,10 @@ async def get_workflow_or_404(
 @router.get("", response_model=list[WorkflowResponse])
 @router.get("/", response_model=list[WorkflowResponse])
 async def list_workflows(
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ):
     workflows, total = await workflow_service.list_workspace_workflows(
         db, workspace.id, page=page, page_size=page_size
@@ -59,8 +60,8 @@ async def list_workflows(
 @router.post("/", response_model=WorkflowResponse, status_code=status.HTTP_201_CREATED)
 async def create_workflow(
     wf_in: WorkflowCreate,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
 ):
     try:
         wf = await workflow_service.create_workflow(db, workspace.id, wf_in)
@@ -71,7 +72,7 @@ async def create_workflow(
 
 @router.get("/node-types")
 async def list_node_types(
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
 ):
     """Node type registry for the canvas palette (read-only).
 
@@ -83,16 +84,16 @@ async def list_node_types(
 
 
 @router.get("/{workflow_id}", response_model=WorkflowResponse)
-async def get_workflow(workflow: Workflow = Depends(get_workflow_or_404)):
+async def get_workflow(workflow: dict = Depends(get_workflow_or_404)):
     return WorkflowResponse.model_validate(workflow)
 
 
 @router.patch("/{workflow_id}", response_model=WorkflowResponse)
 async def update_workflow(
     wf_in: WorkflowUpdate,
-    workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    db: FirestoreDB = Depends(get_db),
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
 ):
     try:
         wf = await workflow_service.update_workflow(db, workflow, wf_in)
@@ -103,9 +104,9 @@ async def update_workflow(
 
 @router.delete("/{workflow_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_workflow(
-    workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     await workflow_service.delete_workflow(db, workflow)
     return None
@@ -126,10 +127,10 @@ class WorkflowExecuteRequest(BaseModel):
 @router.post("/{workflow_id}/execute", response_model=WorkflowExecutionResponse)
 async def execute_workflow(
     body: WorkflowExecuteRequest | None = Body(default=None),
-    workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    current_user: User = Depends(get_current_active_user),
-    db: FirestoreDB = Depends(get_db),
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
 ):
     try:
         execution = await workflow_service.create_execution(
@@ -149,9 +150,9 @@ async def execute_workflow(
 
 @router.get("/{workflow_id}/test-preflight")
 async def test_preflight(
-    workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    db: FirestoreDB = Depends(get_db),
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
 ):
     """Pre-flight numbers for a canvas test run (C7, plan section 7.1).
 
@@ -166,10 +167,10 @@ async def test_preflight(
 
 @router.get("/{workflow_id}/executions", response_model=list[WorkflowExecutionResponse])
 async def list_executions(
-    workflow: Workflow = Depends(get_workflow_or_404),
+    workflow: dict = Depends(get_workflow_or_404),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ):
     executions, total = await workflow_service.list_executions(
         db, workflow.id, page=page, page_size=page_size
@@ -180,8 +181,8 @@ async def list_executions(
 @router.get("/{workflow_id}/executions/{execution_id}", response_model=WorkflowExecutionResponse)
 async def get_execution(
     execution_id: UUID,
-    workflow: Workflow = Depends(get_workflow_or_404),
-    db: FirestoreDB = Depends(get_db),
+    workflow: dict = Depends(get_workflow_or_404),
+    db: AnyDB = Depends(get_db),
 ):
     execution = await workflow_service.get_execution(db, execution_id)
     if execution is None or execution.workflow_id != workflow.id:
@@ -192,9 +193,9 @@ async def get_execution(
 @router.post("/{workflow_id}/executions/{execution_id}/start", response_model=WorkflowExecutionResponse)
 async def start_execution(
     execution_id: UUID,
-    workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    db: FirestoreDB = Depends(get_db),
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
     auto_run: bool = Query(True, description="Run the workflow DAG immediately in the background"),
 ):
     execution = await workflow_service.get_execution(db, execution_id)
@@ -213,9 +214,9 @@ async def start_execution(
 @router.post("/{workflow_id}/executions/{execution_id}/pause", response_model=WorkflowExecutionResponse)
 async def pause_execution(
     execution_id: UUID,
-    workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    db: FirestoreDB = Depends(get_db),
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
 ):
     execution = await workflow_service.get_execution(db, execution_id)
     if execution is None or execution.workflow_id != workflow.id:
@@ -230,9 +231,9 @@ async def pause_execution(
 @router.post("/{workflow_id}/executions/{execution_id}/resume", response_model=WorkflowExecutionResponse)
 async def resume_execution(
     execution_id: UUID,
-    workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    db: FirestoreDB = Depends(get_db),
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
     auto_run: bool = Query(True, description="Re-run the workflow DAG from its snapshot right away"),
 ):
     execution = await workflow_service.get_execution(db, execution_id)
@@ -252,9 +253,9 @@ async def resume_execution(
 @router.post("/{workflow_id}/executions/{execution_id}/cancel", response_model=WorkflowExecutionResponse)
 async def cancel_execution(
     execution_id: UUID,
-    workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    db: FirestoreDB = Depends(get_db),
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
 ):
     execution = await workflow_service.get_execution(db, execution_id)
     if execution is None or execution.workflow_id != workflow.id:
@@ -269,9 +270,9 @@ async def cancel_execution(
 @router.get("/{workflow_id}/webhook-token")
 @router.post("/{workflow_id}/webhook-token")
 async def get_webhook_token(
-    workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Get (or lazily generate) the webhook token for a workflow (Admin+).
 
@@ -287,9 +288,9 @@ async def get_webhook_token(
 
 @router.post("/{workflow_id}/webhook-token/rotate")
 async def rotate_webhook_token(
-    workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Issue a new webhook token for a workflow (Admin+).
 
@@ -307,9 +308,9 @@ async def rotate_webhook_token(
 @router.post("/{workflow_id}/executions/{execution_id}/approve", response_model=WorkflowExecutionResponse)
 async def approve_execution(
     execution_id: UUID,
-    workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
     body: dict | None = Body(default=None),
 ):
     """Approve a workflow execution that's waiting for approval (Admin+).
@@ -345,10 +346,10 @@ async def rerun_execution_node(
     execution_id: UUID,
     node_id: str,
     body: WorkflowRerunNodeRequest | None = Body(default=None),
-    workflow: Workflow = Depends(get_workflow_or_404),
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    current_user: User = Depends(get_current_active_user),
-    db: FirestoreDB = Depends(get_db),
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
 ):
     """Re-run one node of a finished execution (canvas C6, plan 7.2).
 

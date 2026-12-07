@@ -10,6 +10,7 @@ below read the demo as a guest, which is the only read path left.
 import pytest
 from httpx import AsyncClient
 
+from app.core.collections import TOOLS
 from app.core.db import FirestoreDB
 from app.services import tool_service
 
@@ -31,7 +32,7 @@ def _insert_invalid_public_tool(db: FirestoreDB) -> None:
     but a non-UUID id and no version/created_at/updated_at (so the list
     validation drops it). Mirrors the seeded public tool that 500d
     /tools/public before PR #49."""
-    db.set("tools", "legacy-broken-tool", {
+    db.set(TOOLS, "legacy-broken-tool", {
         "id": "legacy-broken-tool",
         "slug": "legacy-broken",
         "name": "Legacy broken tool",
@@ -116,7 +117,7 @@ async def test_signed_in_user_still_cannot_run_in_other_workspace(
     nobody is a member of it, and it is guest-only.)"""
     from datetime import datetime, timezone
 
-    from app.models.mcp import LLMProvider
+    from app.core.enums import LLMProvider
     from app.schemas.mcp import ChatCompletionResponse
     from app.services import agent_runtime
 

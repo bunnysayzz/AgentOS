@@ -5,8 +5,9 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import get_current_active_user
 from app.api.workspaces import require_workspace_access
-from app.core.db import FirestoreDB
 from app.core.database import get_db
+from app.core.db import AnyDB
+from app.core.rows import UserRow
 from app.services import webhook_debugger
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/webhook-debugger", tags=["webhook-debugger"])
@@ -24,8 +25,8 @@ async def list_logs(
     workspace_id: str,
     webhook_id: str | None = None,
     limit: int = 50,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """List webhook logs for a workspace."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
@@ -36,8 +37,8 @@ async def list_logs(
 async def get_log(
     workspace_id: str,
     log_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Get a specific webhook log entry."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
@@ -51,8 +52,8 @@ async def get_log(
 async def test_webhook(
     workspace_id: str,
     test_in: WebhookTestRequest,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Send a test webhook and log the result."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
@@ -69,8 +70,8 @@ async def test_webhook(
 async def retry_webhook(
     workspace_id: str,
     log_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Retry a webhook from a previous log entry."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")

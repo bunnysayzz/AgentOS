@@ -9,19 +9,18 @@ queries and date-bounded scans, so a dashboard load touches Firestore a
 handful of times instead of downloading every document in every collection.
 """
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Coroutine
 
-import asyncio
-
-from app.core.db import FirestoreDB
+from app.core.collections import EVENTS
+from app.core.db import AnyDB
 from app.services import (
     api_key_service,
     mcp_service,
     provider_service,
     workspace_service,
 )
-from app.services.telemetry_service import EVENTS
 
 
 async def _run_concurrent(*coros: Coroutine):
@@ -41,7 +40,7 @@ async def _run_concurrent(*coros: Coroutine):
 
 
 async def get_dashboard_stats(
-    db: FirestoreDB,
+    db: AnyDB,
     user: dict | None,
     workspace_id: str | None = None,
     days: int = 30,
@@ -183,7 +182,7 @@ async def get_dashboard_stats(
     }
 
 
-async def get_workspace_resource_counts(db: FirestoreDB, ws_id: str) -> dict:
+async def get_workspace_resource_counts(db: AnyDB, ws_id: str) -> dict:
     """Resource counts for one workspace, matching what the list pages show.
 
     Tool count uses :func:`tool_service.count_workspace_tools` (workspace
@@ -227,7 +226,7 @@ async def get_workspace_resource_counts(db: FirestoreDB, ws_id: str) -> dict:
 
 
 async def _workspace_stats(
-    db: FirestoreDB, ws_id: str, days: int
+    db: AnyDB, ws_id: str, days: int
 ) -> dict | None:
     """Counts for one workspace (aggregate count queries + date-bounded).
 

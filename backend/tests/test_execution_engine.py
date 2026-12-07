@@ -9,22 +9,25 @@ import asyncio
 import pytest
 
 from app.core.db import FirestoreDB
-from app.models.agent import AgentStatus, ExecutionStatus
-from app.models.execution_graph import NodeStatus
-from app.models.workflow import WorkflowStatus, WorkflowExecutionStatus
-from app.models.tool import ToolType, ToolAuthType
+from app.core.enums import (
+    AgentStatus,
+    ExecutionStatus,
+    NodeStatus,
+    ToolAuthType,
+    ToolType,
+    WorkflowExecutionStatus,
+    WorkflowStatus,
+)
 from app.schemas.agent import AgentCreate
-from app.schemas.workflow import WorkflowCreate
 from app.schemas.tool import ToolCreate
+from app.schemas.workflow import WorkflowCreate
 from app.services import (
     agent_service,
     execution_graph_service,
     tool_service,
     workflow_service,
 )
-
 from tests.gateway_fake import record_ledger_row
-
 
 # ─── Fake MCP gateway ─────────────────────────────────
 
@@ -34,9 +37,10 @@ async def fake_route_chat_completion(
     use_fallback=True, preferred_provider=None, user_id=None, run=None,
 ):
     """Canned gateway response - no real LLM call."""
-    from app.schemas.mcp import ChatCompletionResponse
-    from app.models.mcp import LLMProvider
     from datetime import datetime, timezone
+
+    from app.core.enums import LLMProvider
+    from app.schemas.mcp import ChatCompletionResponse
 
     resp = ChatCompletionResponse(
         id="chatcmpl-fake",
@@ -178,7 +182,7 @@ class TestAgentExecution:
 
         # Orphan run via low-level stamping: a run row whose agent is gone.
         from app.core.db import stamp
-        from app.models.agent import ExecutionStatus as ES
+        from app.core.enums import ExecutionStatus as ES
         from app.services import run_store
 
         orphan = stamp({
@@ -355,8 +359,8 @@ class TestWorkflowExecution:
     async def test_workflow_pauses_at_approval_gate(
         self, db_session: FirestoreDB, ws: dict, agent: dict
     ):
-        from app.services.execution_engine import run_workflow_execution
         from app.schemas.workflow import WorkflowCreate
+        from app.services.execution_engine import run_workflow_execution
 
         wf = await workflow_service.create_workflow(
             db_session,
@@ -638,14 +642,14 @@ class TestWorkflowExecution:
 
 class TestProviderService:
     async def test_fernet_roundtrip(self, db_session: FirestoreDB):
+        from app.core.enums import LLMProvider
+        from app.schemas.mcp import ProviderConfigCreate
         from app.services.provider_service import (
             _decrypt_key,
             _encrypt_key,
-            upsert_provider_config,
             get_provider_config,
+            upsert_provider_config,
         )
-        from app.schemas.mcp import ProviderConfigCreate
-        from app.models.mcp import LLMProvider
 
         cfg = await upsert_provider_config(
             db_session,
@@ -679,13 +683,13 @@ class TestProviderService:
     async def test_openai_compatible_test_connection(
         self, db_session: FirestoreDB, monkeypatch
     ):
+        from app.core.enums import LLMProvider
+        from app.schemas.mcp import ProviderConfigCreate
         from app.services.provider_service import (
             get_provider_config,
             test_connection,
             upsert_provider_config,
         )
-        from app.schemas.mcp import ProviderConfigCreate
-        from app.models.mcp import LLMProvider
 
         class FakeResponse:
             status_code = 200

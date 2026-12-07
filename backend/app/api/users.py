@@ -3,19 +3,26 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import JSONResponse
 
-from app.core.db import FirestoreDB
+from app.api.deps import get_current_active_user, get_current_user, require_superuser
 from app.core.database import get_db
-from app.api.deps import get_current_user, get_current_active_user, require_superuser
-from app.schemas.user import UserResponse, UserUpdate, UserListResponse, UserLookupResponse, PasswordChange
-from app.services import auth_service, account_service
+from app.core.db import AnyDB
+from app.core.rows import UserRow
+from app.schemas.user import (
+    PasswordChange,
+    UserListResponse,
+    UserLookupResponse,
+    UserResponse,
+    UserUpdate,
+)
+from app.services import account_service, auth_service
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
 
 @router.get("/me", response_model=UserResponse)
 async def get_current_user_profile(
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Get the current user's profile."""
     return current_user
@@ -23,8 +30,8 @@ async def get_current_user_profile(
 
 @router.get("/me/export")
 async def export_my_data(
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """GDPR data-portability export: JSON snapshot of everything the user
     owns or participates in (workspaces, agents, workflows, secrets…)."""
@@ -41,8 +48,8 @@ async def export_my_data(
 
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_my_account(
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """GDPR right-to-be-forgotten: permanently delete all of the current
     user's data (owned workspaces and their contents, memberships, API keys,
@@ -54,8 +61,8 @@ async def delete_my_account(
 @router.get("/lookup", response_model=UserLookupResponse)
 async def lookup_user_by_email(
     email: str = Query(..., min_length=3),
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Look up a user by email (used by the Add Member flow).
 
@@ -80,8 +87,8 @@ async def lookup_user_by_email(
 async def list_users(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(require_superuser),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
 ):
     """List all users (superuser only)."""
     users, total = auth_service.list_users(db, page=page, page_size=page_size)
@@ -96,8 +103,8 @@ async def list_users(
 @router.get("/{user_id}", response_model=UserResponse)
 async def get_user(
     user_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_user),
 ):
     """Get a user by ID."""
     if current_user["id"] != str(user_id) and not current_user["is_superuser"]:
@@ -113,8 +120,8 @@ async def get_user(
 async def update_user(
     user_id: str,
     user_in: UserUpdate,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_user),
 ):
     """Update a user profile."""
     if current_user["id"] != str(user_id) and not current_user["is_superuser"]:
@@ -140,8 +147,8 @@ async def update_user(
 @router.post("/password", status_code=status.HTTP_400_BAD_REQUEST)
 async def change_password(
     body: PasswordChange,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Password changes go through Firebase Auth (client-side), not the backend."""
     raise HTTPException(
@@ -153,8 +160,8 @@ async def change_password(
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_user(
     user_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(require_superuser),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
 ):
     """Soft-delete a user (superuser only)."""
     user = auth_service.get_user_by_id(db, user_id)

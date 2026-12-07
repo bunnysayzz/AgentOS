@@ -2,14 +2,12 @@
 
 import re
 
+from app.core.collections import MEMBERS, WORKSPACES
 from app.core.config import settings
-from app.core.db import FirestoreDB, SQLiteDB, now_iso, stamp
-from app.models.workspace import MembershipRole
-from app.schemas.workspace import WorkspaceCreate, WorkspaceUpdate, WorkspaceMemberAdd
+from app.core.db import AnyDB, now_iso, stamp
+from app.core.enums import MembershipRole
+from app.schemas.workspace import WorkspaceCreate, WorkspaceMemberAdd, WorkspaceUpdate
 from app.services import auth_service
-
-WORKSPACES = "workspaces"
-MEMBERS = "workspace_members"
 
 # Local mode's single workspace slug. Multi-tenancy is preserved in shared
 # mode; local mode just collapses to this one auto-created workspace.
@@ -57,7 +55,7 @@ def generate_slug(name: str) -> str:
     return slug[:128] or "workspace"
 
 
-def ensure_unique_slug(db: FirestoreDB, slug: str, exclude_id: str | None = None) -> str:
+def ensure_unique_slug(db: AnyDB, slug: str, exclude_id: str | None = None) -> str:
     """Ensure a slug is unique by appending a suffix if needed."""
     original_slug = slug
     counter = 0
@@ -76,7 +74,7 @@ def ensure_unique_slug(db: FirestoreDB, slug: str, exclude_id: str | None = None
 
 
 async def get_workspace_membership(
-    db: FirestoreDB, user_id: str, workspace_id: str
+    db: AnyDB, user_id: str, workspace_id: str
 ) -> dict | None:
     """Get a user's membership in a workspace."""
     for row in db.query(MEMBERS, "workspace_id", str(workspace_id)):
@@ -85,7 +83,7 @@ async def get_workspace_membership(
     return None
 
 
-async def get_user_workspace_ids(db: FirestoreDB, user_id: str) -> list[str]:
+async def get_user_workspace_ids(db: AnyDB, user_id: str) -> list[str]:
     """Workspace ids the user is a member of.
 
     The public demo workspace is never a membership, so it is not in
@@ -100,7 +98,7 @@ async def get_user_workspace_ids(db: FirestoreDB, user_id: str) -> list[str]:
 
 
 async def create_workspace(
-    db: FirestoreDB, workspace_in: WorkspaceCreate, owner: dict
+    db: AnyDB, workspace_in: WorkspaceCreate, owner: dict
 ) -> dict:
     """Create a new workspace and add the owner as an OWNER member.
 
@@ -135,7 +133,7 @@ async def create_workspace(
 
 
 async def get_or_create_default_workspace(
-    db: FirestoreDB | SQLiteDB, owner: dict
+    db: AnyDB, owner: dict
 ) -> dict:
     """Return local mode's single workspace, creating it on first use.
 
@@ -157,7 +155,7 @@ async def get_or_create_default_workspace(
     )
 
 
-async def get_workspace_by_id(db: FirestoreDB | SQLiteDB, workspace_id: str) -> dict | None:
+async def get_workspace_by_id(db: AnyDB, workspace_id: str) -> dict | None:
     """Get a workspace by ID."""
     workspace = db.get(WORKSPACES, str(workspace_id))
     if workspace is None or workspace.get("deleted_at"):
@@ -166,7 +164,7 @@ async def get_workspace_by_id(db: FirestoreDB | SQLiteDB, workspace_id: str) -> 
     return workspace
 
 
-async def get_workspace_by_slug(db: FirestoreDB, slug: str) -> dict | None:
+async def get_workspace_by_slug(db: AnyDB, slug: str) -> dict | None:
     """Get a workspace by slug."""
     for row in db.query(WORKSPACES, "slug", slug):
         if not row.get("deleted_at"):
@@ -175,12 +173,12 @@ async def get_workspace_by_slug(db: FirestoreDB, slug: str) -> dict | None:
     return None
 
 
-def _member_count(db: FirestoreDB, workspace_id: str) -> int:
+def _member_count(db: AnyDB, workspace_id: str) -> int:
     return len(db.query(MEMBERS, "workspace_id", workspace_id))
 
 
 async def list_user_workspaces(
-    db: FirestoreDB | SQLiteDB, user: dict, page: int = 1, page_size: int = 50
+    db: AnyDB, user: dict, page: int = 1, page_size: int = 50
 ) -> tuple[list[dict], int]:
     """List all workspaces the user has access to.
 
@@ -259,7 +257,7 @@ def pick_default_workspace(workspaces: list[dict]) -> dict | None:
 
 
 async def update_workspace(
-    db: FirestoreDB, workspace: dict, workspace_in: WorkspaceUpdate
+    db: AnyDB, workspace: dict, workspace_in: WorkspaceUpdate
 ) -> dict:
     """Update a workspace."""
     update_data = workspace_in.model_dump(exclude_unset=True)
@@ -274,7 +272,7 @@ async def update_workspace(
     return workspace
 
 
-async def delete_workspace(db: FirestoreDB, workspace: dict) -> None:
+async def delete_workspace(db: AnyDB, workspace: dict) -> None:
     """Soft-delete a workspace."""
     workspace["deleted_at"] = now_iso()
     db.set(WORKSPACES, workspace["id"], workspace)
@@ -284,7 +282,7 @@ async def delete_workspace(db: FirestoreDB, workspace: dict) -> None:
 
 
 async def add_member(
-    db: FirestoreDB, workspace: dict, member_in: WorkspaceMemberAdd
+    db: AnyDB, workspace: dict, member_in: WorkspaceMemberAdd
 ) -> dict:
     """Add a member to a workspace."""
     user = auth_service.get_user_by_id(db, member_in.user_id)
@@ -305,7 +303,7 @@ async def add_member(
 
 
 async def update_member_role(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace: dict,
     user_id: str,
     new_role: MembershipRole,
@@ -323,7 +321,7 @@ async def update_member_role(
     return membership
 
 
-async def remove_member(db: FirestoreDB, workspace: dict, user_id: str) -> None:
+async def remove_member(db: AnyDB, workspace: dict, user_id: str) -> None:
     """Remove a member from a workspace."""
     membership = await get_workspace_membership(db, user_id, workspace["id"])
     if membership is None:
@@ -335,7 +333,7 @@ async def remove_member(db: FirestoreDB, workspace: dict, user_id: str) -> None:
     db.delete(MEMBERS, membership["id"])
 
 
-async def list_members(db: FirestoreDB, workspace: dict) -> list[dict]:
+async def list_members(db: AnyDB, workspace: dict) -> list[dict]:
     """List all members of a workspace with user details."""
     rows = db.query(MEMBERS, "workspace_id", workspace["id"])
     rows.sort(key=lambda r: r.get("created_at") or "")
@@ -354,6 +352,6 @@ async def list_members(db: FirestoreDB, workspace: dict) -> list[dict]:
     return members
 
 
-async def get_member_count(db: FirestoreDB, workspace_id: str) -> int:
+async def get_member_count(db: AnyDB, workspace_id: str) -> int:
     """Get the number of members in a workspace."""
     return len(db.query(MEMBERS, "workspace_id", str(workspace_id)))

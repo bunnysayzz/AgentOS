@@ -47,6 +47,8 @@ three positional arguments; ``db`` is keyword-only so existing callers
 keep working and the registry lookup is explicit, not a global.
 """
 
+from app.core.collections import MODEL_REGISTRY
+
 # Per 1k tokens, USD. Keys are the plain model name; lookups strip a
 # ``provider/`` prefix and match dated variants (gpt-4o-mini-2024-07-18
 # prices as gpt-4o-mini) by longest-prefix match.
@@ -129,7 +131,6 @@ def _normalize(model_name: str) -> str:
 # output_price_per_1k, context_window, is_active, is_deprecated).
 # Rows are plain dicts from the store (Firestore/SQLite via FirestoreDB);
 # the ORM model is only the schema, the store is the source of truth.
-MODEL_REGISTRY_COLLECTION = "model_registry"
 
 
 def lookup_registry_price(db, model_name: str) -> dict | None:
@@ -149,14 +150,14 @@ def lookup_registry_price(db, model_name: str) -> dict | None:
     if not name:
         return None
     try:
-        rows = db.query(MODEL_REGISTRY_COLLECTION, "model_name", name)
+        rows = db.query(MODEL_REGISTRY, "model_name", name)
         base = _normalize(name)
         if not rows and base != name:
-            rows = db.query(MODEL_REGISTRY_COLLECTION, "model_name", base)
+            rows = db.query(MODEL_REGISTRY, "model_name", base)
         if not rows and "/" not in name:
             rows = [
                 r
-                for r in db.query(MODEL_REGISTRY_COLLECTION)
+                for r in db.query(MODEL_REGISTRY)
                 if (r.get("model_name") or "").strip().lower().endswith("/" + base)
                 or _normalize(r.get("model_name") or "") == base
             ]

@@ -21,7 +21,7 @@ from httpx import AsyncClient
 
 from app.core import deployment
 from app.core.db import FirestoreDB
-from app.models.mcp import LLMProvider
+from app.core.enums import LLMProvider
 from app.schemas.artifact import ArtifactCreate
 from app.schemas.mcp import ChatCompletionRequest, ChatMessage, ProviderConfigCreate
 from app.services import (
@@ -31,9 +31,11 @@ from app.services import (
     mcp_service,
     provider_service,
     session_service,
-    sso as sso_service,
     telemetry_service,
     two_factor,
+)
+from app.services import (
+    sso as sso_service,
 )
 from app.services.artifact_service import ArtifactError
 from app.services.auth_service import AuthError, validate_local_password

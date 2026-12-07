@@ -33,8 +33,14 @@ import asyncio
 import logging
 import time
 
-from app.core.db import FirestoreDB, now_iso
-from app.services import agent_runtime, agent_service, guardrails, run_store, supervisor_service
+from app.core.db import AnyDB, now_iso
+from app.services import (
+    agent_runtime,
+    agent_service,
+    guardrails,
+    run_store,
+    supervisor_service,
+)
 from app.services.guardrails import BudgetExceededError, InputBlockedError
 
 logger = logging.getLogger(__name__)
@@ -67,7 +73,7 @@ def _child_summary(result: dict) -> dict:
 
 
 async def _load_orchestrator_agents(
-    db: FirestoreDB, orchestrator: dict
+    db: AnyDB, orchestrator: dict
 ) -> tuple[dict | None, list[dict]]:
     """Load the supervisor (when set) and member agents fresh.
 
@@ -105,7 +111,7 @@ async def _load_orchestrator_agents(
 
 
 async def _run_member(
-    db: FirestoreDB,
+    db: AnyDB,
     run: dict,
     orchestrator: dict,
     member: dict,
@@ -165,7 +171,7 @@ async def _run_member(
 
 
 async def _run_member_with_retry(
-    db: FirestoreDB,
+    db: AnyDB,
     run: dict,
     orchestrator: dict,
     member: dict,
@@ -204,7 +210,7 @@ def _member_task(member: dict, input_text: str, previous: str | None = None) -> 
 
 
 async def _synthesize(
-    db: FirestoreDB,
+    db: AnyDB,
     run: dict,
     orchestrator: dict,
     supervisor: dict,
@@ -265,7 +271,7 @@ async def _synthesize(
 
 
 async def _run_sequential(
-    db: FirestoreDB,
+    db: AnyDB,
     run: dict,
     orchestrator: dict,
     supervisor: dict | None,
@@ -325,7 +331,7 @@ async def _run_sequential(
 
 
 async def _run_parallel(
-    db: FirestoreDB,
+    db: AnyDB,
     run: dict,
     orchestrator: dict,
     supervisor: dict | None,
@@ -390,7 +396,7 @@ async def _run_parallel(
 
 
 async def run_orchestrator(
-    db: FirestoreDB,
+    db: AnyDB,
     orchestrator: dict,
     input_text: str,
     session_id: str | None = None,

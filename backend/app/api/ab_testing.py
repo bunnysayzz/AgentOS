@@ -5,8 +5,9 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import get_current_active_user
 from app.api.workspaces import require_workspace_access
-from app.core.db import FirestoreDB
 from app.core.database import get_db
+from app.core.db import AnyDB
+from app.core.rows import UserRow
 from app.services import ab_testing
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/ab-tests", tags=["ab-testing"])
@@ -43,8 +44,8 @@ class ABResultCreate(BaseModel):
 @router.get("")
 async def list_tests(
     workspace_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """List all A/B tests for a workspace."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
@@ -55,8 +56,8 @@ async def list_tests(
 async def create_test(
     workspace_id: str,
     test_in: ABTestCreate,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Create a new A/B test."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
@@ -74,8 +75,8 @@ async def create_test(
 async def get_test(
     workspace_id: str,
     test_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Get an A/B test by ID."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
@@ -89,8 +90,8 @@ async def get_test(
 async def start_test(
     workspace_id: str,
     test_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Start an A/B test."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
@@ -101,8 +102,8 @@ async def start_test(
 async def stop_test(
     workspace_id: str,
     test_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Stop an A/B test."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
@@ -113,8 +114,8 @@ async def stop_test(
 async def get_results(
     workspace_id: str,
     test_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Get aggregated results for an A/B test."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
@@ -126,8 +127,8 @@ async def record_result(
     workspace_id: str,
     test_id: str,
     result_in: ABResultCreate,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Record a result for an A/B test variant."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
@@ -149,8 +150,8 @@ async def record_result(
 async def list_variants(
     workspace_id: str,
     test_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """List all variants for an A/B test."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
@@ -163,8 +164,8 @@ async def update_variant(
     test_id: str,
     variant_id: str,
     update_in: VariantUpdate,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Update a variant."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")

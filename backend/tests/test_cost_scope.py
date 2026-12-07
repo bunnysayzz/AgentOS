@@ -8,7 +8,7 @@ workspace_id is checked for membership, and without one the caller
 sees only their own workspaces (superusers see the global total).
 """
 
-from app.models.mcp import LLMProvider
+from app.core.enums import LLMProvider
 from app.services import auth_service, mcp_service
 from app.services.model_pricing import calculate_cost
 

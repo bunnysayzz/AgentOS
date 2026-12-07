@@ -1,14 +1,15 @@
 """Infrastructure as Code API endpoints."""
 
+import yaml
 from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-import yaml
 
 from app.api.deps import get_current_active_user
 from app.api.workspaces import require_workspace_access
-from app.core.db import FirestoreDB
 from app.core.database import get_db
+from app.core.db import AnyDB
+from app.core.rows import UserRow
 from app.services import iac_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/iac", tags=["iac"])
@@ -23,8 +24,8 @@ class IaCImport(BaseModel):
 async def export_iac(
     workspace_id: str,
     format: str = "yaml",
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Export workspace resources as IaC manifest."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
@@ -45,8 +46,8 @@ async def export_iac(
 @router.get("/export/json")
 async def export_iac_json(
     workspace_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Export workspace resources as JSON IaC manifest."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
@@ -57,8 +58,8 @@ async def export_iac_json(
 async def import_iac(
     workspace_id: str,
     import_in: IaCImport,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Import an IaC manifest into a workspace."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
@@ -73,8 +74,8 @@ async def import_iac(
 async def import_iac_yaml(
     workspace_id: str,
     body: str = Body(..., media_type="text/plain", description="Raw YAML IaC manifest"),
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Import a YAML IaC manifest into a workspace."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")

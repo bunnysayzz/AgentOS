@@ -17,13 +17,11 @@ import strawberry
 from strawberry.scalars import JSON
 from strawberry.types import Info
 
+from app.core.enums import WorkflowExecutionStatus as WorkflowExecutionStatusModel
+from app.core.enums import WorkflowStatus as WorkflowStatusModel
 from app.graphql.context import GraphQLContext
 from app.graphql.pagination import CountedConnection, build_connection, fetch_all
 from app.graphql.types.common import parse_datetime
-from app.models.workflow import (
-    WorkflowExecutionStatus as WorkflowExecutionStatusModel,
-    WorkflowStatus as WorkflowStatusModel,
-)
 from app.services import workflow_service
 
 WorkflowStatus = strawberry.enum(WorkflowStatusModel)

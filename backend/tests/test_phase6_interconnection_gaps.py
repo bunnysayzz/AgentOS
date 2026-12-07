@@ -27,9 +27,13 @@ from datetime import datetime, timezone
 import pytest
 
 from app.core.db import FirestoreDB
-from app.models.agent import AgentStatus
-from app.models.tool import ToolAuthType, ToolType
-from app.models.workflow import WorkflowExecutionStatus, WorkflowStatus
+from app.core.enums import (
+    AgentStatus,
+    ToolAuthType,
+    ToolType,
+    WorkflowExecutionStatus,
+    WorkflowStatus,
+)
 from app.schemas.agent import AgentCreate
 from app.schemas.tool import ToolCreate
 from app.schemas.workflow import WorkflowCreate

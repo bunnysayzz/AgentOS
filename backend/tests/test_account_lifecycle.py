@@ -5,8 +5,9 @@ import uuid
 import pytest
 from httpx import AsyncClient
 
-from app.core.db import FirestoreDB
+from app.core.collections import AGENTS, API_KEYS, MEMBERS, USERS, WORKSPACES
 from app.core.database import get_db
+from app.core.db import FirestoreDB
 from app.services import workspace_service
 
 
@@ -105,14 +106,14 @@ async def test_delete_account_removes_owned_workspace_and_contents(
 
     db = _get_db()
     # Workspace gone entirely (hard delete).
-    assert db.get("workspaces", test_workspace["id"]) is None
+    assert db.get(WORKSPACES, test_workspace["id"]) is None
     # Its agents + memberships gone.
-    assert db.query("agents", "workspace_id", test_workspace["id"]) == []
-    assert db.query("workspace_members", "workspace_id", test_workspace["id"]) == []
+    assert db.query(AGENTS, "workspace_id", test_workspace["id"]) == []
+    assert db.query(MEMBERS, "workspace_id", test_workspace["id"]) == []
     # API key gone.
-    assert db.query("api_keys") == []
+    assert db.query(API_KEYS) == []
     # User soft-deleted (deleted_at set, is_active False).
-    user_doc = db.get("users", _find_test_user_id(db))
+    user_doc = db.get(USERS, _find_test_user_id(db))
     assert user_doc is not None
     assert user_doc.get("deleted_at")
     assert user_doc.get("is_active") is False
@@ -134,8 +135,8 @@ async def test_delete_account_keeps_shared_workspace_intact(
     assert resp.status_code == 204
 
     # Workspace survives; only the second user's membership row is gone.
-    assert db.get("workspaces", test_workspace["id"]) is not None
-    members = db.query("workspace_members", "workspace_id", test_workspace["id"])
+    assert db.get(WORKSPACES, test_workspace["id"]) is not None
+    members = db.query(MEMBERS, "workspace_id", test_workspace["id"])
     assert len(members) == 1
     assert members[0]["user_id"] == _find_test_user_id(db)
     assert all(m["user_id"] != second_user["id"] for m in members)
@@ -151,7 +152,7 @@ async def test_delete_account_requires_auth(client: AsyncClient):
 
 
 def _find_test_user_id(db: FirestoreDB) -> str | None:
-    for row in db.query("users"):
+    for row in db.query(USERS):
         if row.get("email") == "test@example.com":
             return row["id"]
     return None

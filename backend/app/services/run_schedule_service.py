@@ -25,13 +25,20 @@ import logging
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.core.db import FirestoreDB, now_iso, stamp
+from app.core.collections import RUN_SCHEDULES
+from app.core.db import AnyDB, now_iso, stamp
 from app.core.scheduler import cron_matches, parse_cron_field, validate_cron
-from app.services import agent_runtime, agent_service, agent_team_service, orchestrator_service, run_store, supervisor_service
+from app.services import (
+    agent_runtime,
+    agent_service,
+    agent_team_service,
+    orchestrator_service,
+    run_store,
+    supervisor_service,
+)
 
 logger = logging.getLogger(__name__)
 
-RUN_SCHEDULES = "run_schedules"
 
 TARGET_TYPES = ("agent", "team", "orchestrator")
 SCHEDULE_TYPES = ("once", "cron")
@@ -102,7 +109,7 @@ def _compute_next_run(schedule: dict, after: datetime | None = None) -> str | No
     return _next_cron_run(cron, schedule.get("timezone") or "UTC", after)
 
 
-async def _load_target(db: FirestoreDB, workspace_id: str, target_type: str, target_id: str) -> dict:
+async def _load_target(db: AnyDB, workspace_id: str, target_type: str, target_id: str) -> dict:
     """Load the agent, team or orchestrator a schedule points at. Fail fast when gone."""
     if target_type == "agent":
         target = await agent_service.get_agent_by_id(db, str(target_id))
@@ -148,7 +155,7 @@ def public_schedule(schedule: dict) -> dict:
 
 
 async def create_schedule(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     target_type: str,
     target_id: str,
@@ -212,7 +219,7 @@ async def create_schedule(
     return schedule
 
 
-async def get_schedule_by_id(db: FirestoreDB, schedule_id: str) -> dict | None:
+async def get_schedule_by_id(db: AnyDB, schedule_id: str) -> dict | None:
     schedule = db.get(RUN_SCHEDULES, str(schedule_id))
     if schedule is None or schedule.get("deleted_at"):
         return None
@@ -220,7 +227,7 @@ async def get_schedule_by_id(db: FirestoreDB, schedule_id: str) -> dict | None:
 
 
 async def list_workspace_schedules(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     target_type: str | None = None,
     target_id: str | None = None,
@@ -241,7 +248,7 @@ async def list_workspace_schedules(
     return rows[start : start + page_size], total
 
 
-async def update_schedule(db: FirestoreDB, schedule: dict, patch: dict) -> dict:
+async def update_schedule(db: AnyDB, schedule: dict, patch: dict) -> dict:
     """Update a schedule. Timing fields are re-validated when given."""
     now = datetime.now(timezone.utc)
     if "input" in patch:
@@ -279,12 +286,12 @@ async def update_schedule(db: FirestoreDB, schedule: dict, patch: dict) -> dict:
     return schedule
 
 
-async def delete_schedule(db: FirestoreDB, schedule: dict) -> None:
+async def delete_schedule(db: AnyDB, schedule: dict) -> None:
     schedule["deleted_at"] = now_iso()
     db.set(RUN_SCHEDULES, schedule["id"], schedule)
 
 
-async def _get_orchestrator_run_agent(db: FirestoreDB, orchestrator: dict) -> dict:
+async def _get_orchestrator_run_agent(db: AnyDB, orchestrator: dict) -> dict:
     """Agent the parent run row belongs to: supervisor, else first member.
 
     Same pick as the runs endpoint; a missing one means the
@@ -303,7 +310,7 @@ async def _get_orchestrator_run_agent(db: FirestoreDB, orchestrator: dict) -> di
     raise ScheduleValidationError("orchestrator has no usable agent for the run")
 
 
-async def _start_run(db: FirestoreDB, schedule: dict, trigger_source: str) -> dict:
+async def _start_run(db: AnyDB, schedule: dict, trigger_source: str) -> dict:
     """Create the run row for a firing schedule and start it in the background.
 
     The run row is created first so the schedule can record last_run_id
@@ -330,7 +337,10 @@ async def _start_run(db: FirestoreDB, schedule: dict, trigger_source: str) -> di
         # Same start as the orchestrator runs endpoint in background
         # mode: the parent run row first, then the endpoint's own
         # background worker, with trigger_source carried through.
-        from app.api.orchestrators import OrchestratorRunCreate, _run_orchestrator_background
+        from app.api.orchestrators import (
+            OrchestratorRunCreate,
+            _run_orchestrator_background,
+        )
 
         orchestrator = await _load_target(db, workspace_id, target_type, str(schedule["target_id"]))
         run_agent = await _get_orchestrator_run_agent(db, orchestrator)
@@ -358,7 +368,7 @@ async def _start_run(db: FirestoreDB, schedule: dict, trigger_source: str) -> di
     return run
 
 
-async def fire_schedule_now(db: FirestoreDB, schedule: dict, user_id: str | None) -> dict:
+async def fire_schedule_now(db: AnyDB, schedule: dict, user_id: str | None) -> dict:
     """Run a schedule once right now, from the Run now button.
 
     The schedule's timing is untouched; only the last-run bookkeeping
@@ -374,7 +384,7 @@ async def fire_schedule_now(db: FirestoreDB, schedule: dict, user_id: str | None
     return run
 
 
-async def fire_due_schedules(db: FirestoreDB, now: datetime | None = None) -> int:
+async def fire_due_schedules(db: AnyDB, now: datetime | None = None) -> int:
     """Fire every due run schedule. Returns how many runs started.
 
     Due means: enabled, and (once and run_at reached and not fired yet)

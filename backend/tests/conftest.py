@@ -13,11 +13,10 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
-from app.core.db import FirestoreDB
 from app.core.database import get_db
+from app.core.db import FirestoreDB
 from app.main import app
 from tests.fake_firestore import FakeFirestoreClient
-
 
 # ─── Local mode ───────────────────────────────────────
 # Contract (see README "Run locally with no Firebase / no account"):
@@ -129,10 +128,9 @@ def fake_verify_firebase_token(token: str) -> dict:
 @pytest.fixture(autouse=True)
 def fake_firebase_token_auth(monkeypatch, firestore_client):
     """Wire the fake Firestore + fake token verifier into the app."""
-    from app.api import deps as deps_module
     from app.api import auth as auth_module
+    from app.api import deps as deps_module
     from app.core import firebase as firebase_core
-    from app.core import database as database_module
 
     # Rate limiting is in-memory and global - reset windows so a fast test
     # run doesn't trip the per-minute caps (each test starts fresh).
@@ -170,7 +168,9 @@ def fake_firebase_token_auth(monkeypatch, firestore_client):
     def _override_get_db():
         yield FirestoreDB(client=firestore_client)
 
-    monkeypatch.setattr(database_module, "_db", FirestoreDB(client=firestore_client))
+    # ``get_db`` builds a fresh handle per request (T22, B16), so there
+    # is no module singleton to patch anymore: the dependency override
+    # below is the only wiring.
     app.dependency_overrides[get_db] = _override_get_db
     yield
     app.dependency_overrides.clear()

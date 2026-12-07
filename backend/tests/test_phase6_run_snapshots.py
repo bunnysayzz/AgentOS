@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 import pytest
 
 from app.core.db import FirestoreDB
-from app.models.workflow import WorkflowExecutionStatus, WorkflowStatus
+from app.core.enums import WorkflowExecutionStatus, WorkflowStatus
 from app.schemas.prompt import PromptCreate, PromptVersionCreate
 from app.schemas.workflow import WorkflowCreate
 from app.services import (

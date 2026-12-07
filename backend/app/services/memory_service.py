@@ -1,10 +1,8 @@
 """Memory Engine service - CRUD, keyword search, session management (Firestore)."""
 
-from app.core.db import FirestoreDB, stamp
+from app.core.collections import MEMORY
+from app.core.db import AnyDB, stamp
 from app.schemas.memory import MemoryEntryCreate
-
-MEMORY = "memory_entries"
-
 
 # ─── Errors ──────────────────────────────────────────
 
@@ -20,7 +18,7 @@ class MemoryError(Exception):
 
 
 async def create_entry(
-    db: FirestoreDB,
+    db: AnyDB,
     entry_in: MemoryEntryCreate,
     workspace_id: str | None = None,
     agent_id: str | None = None,
@@ -41,12 +39,12 @@ async def create_entry(
     return entry
 
 
-async def get_entry(db: FirestoreDB, entry_id: str) -> dict | None:
+async def get_entry(db: AnyDB, entry_id: str) -> dict | None:
     return db.get(MEMORY, str(entry_id))
 
 
 async def list_session_memory(
-    db: FirestoreDB,
+    db: AnyDB,
     session_id: str,
     agent_id: str | None = None,
     limit: int = 100,
@@ -60,7 +58,7 @@ async def list_session_memory(
 
 
 async def list_agent_memory(
-    db: FirestoreDB,
+    db: AnyDB,
     agent_id: str,
     memory_type: str | None = None,
     page: int = 1,
@@ -78,7 +76,7 @@ async def list_agent_memory(
 
 
 async def list_workspace_memory(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     agent_id: str | None = None,
     memory_type: str | None = None,
@@ -95,7 +93,7 @@ async def list_workspace_memory(
 
 
 async def list_workspace_sessions(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     limit: int = 50,
 ) -> list[dict]:
@@ -146,11 +144,11 @@ async def list_workspace_sessions(
     return summaries[:limit]
 
 
-async def delete_entry(db: FirestoreDB, entry: dict) -> None:
+async def delete_entry(db: AnyDB, entry: dict) -> None:
     db.delete(MEMORY, entry["id"])
 
 
-async def clear_session(db: FirestoreDB, session_id: str) -> int:
+async def clear_session(db: AnyDB, session_id: str) -> int:
     """Clear all memory for a session. Returns count of deleted entries."""
     entries = [r for r in db.query(MEMORY, "session_id", session_id)]
     for entry in entries:
@@ -162,7 +160,7 @@ async def clear_session(db: FirestoreDB, session_id: str) -> int:
 
 
 async def search_memory(
-    db: FirestoreDB,
+    db: AnyDB,
     query: str,
     workspace_id: str | None = None,
     agent_id: str | None = None,
@@ -212,7 +210,7 @@ _FAILED_SUMMARY_PREFIX = "⚠️ All providers unavailable"
 
 
 async def _summarise_entries(
-    db: FirestoreDB,
+    db: AnyDB,
     entries: list[dict],
     workspace_id: str | None,
 ) -> str | None:
@@ -291,7 +289,7 @@ async def _summarise_entries(
 
 
 async def _consolidate(
-    db: FirestoreDB,
+    db: AnyDB,
     rows: list[dict],
     workspace_id: str | None,
     session_id: str | None,
@@ -334,7 +332,7 @@ async def _consolidate(
 
 
 async def consolidate_session_memory(
-    db: FirestoreDB,
+    db: AnyDB,
     session_id: str,
     agent_id: str | None = None,
     max_entries: int = 50,
@@ -348,7 +346,7 @@ async def consolidate_session_memory(
 
 
 async def consolidate_workspace_memory(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     max_entries: int = 50,
 ) -> dict:
@@ -395,7 +393,7 @@ async def consolidate_workspace_memory(
 
 
 async def update_importance(
-    db: FirestoreDB,
+    db: AnyDB,
     entry_id: str,
     score: float,
 ) -> dict | None:

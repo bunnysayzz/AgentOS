@@ -29,13 +29,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.core.db import FirestoreDB
-from app.core.database import get_db
 from app.api.deps import get_current_user
 from app.api.workspaces import workspace_access
-from app.services import budget_service, outbound_webhooks
-from app.models.workspace import Workspace
-from app.services import agent_runtime, agent_service, run_store
+from app.core.database import get_db
+from app.core.db import AnyDB
+from app.core.rows import UserRow, WorkspaceRow
+from app.services import (
+    agent_runtime,
+    agent_service,
+    budget_service,
+    outbound_webhooks,
+    run_store,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -89,14 +94,14 @@ class ContinueRun(BaseModel):
     note: str | None = Field(None, max_length=1000)
 
 
-async def _get_agent_or_404(db: FirestoreDB, workspace: Workspace, agent_id: UUID) -> dict:
+async def _get_agent_or_404(db: AnyDB, workspace: dict, agent_id: UUID) -> dict:
     agent = await agent_service.get_agent_by_id(db, str(agent_id))
     if agent is None or str(agent.get("workspace_id") or "") != str(workspace.id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
     return agent
 
 
-async def _get_run_or_404(db: FirestoreDB, agent: dict, run_id: UUID) -> dict:
+async def _get_run_or_404(db: AnyDB, agent: dict, run_id: UUID) -> dict:
     run = await run_store.get_run(db, str(run_id))
     if run is None or str(run.get("agent_id") or "") != str(agent["id"]):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
@@ -139,7 +144,7 @@ async def _post_webhook(url: str, payload: dict) -> None:
         logger.warning("run webhook POST to %s failed: %s", url, exc)
 
 
-async def _notify_run_finished(db: FirestoreDB, agent: dict, result: dict) -> None:
+async def _notify_run_finished(db: AnyDB, agent: dict, result: dict) -> None:
     """Fan a finished run out to webhook subscriptions and re-check budget.
 
     Best-effort: a dead subscriber never fails the run. The budget
@@ -165,7 +170,7 @@ async def _notify_run_finished(db: FirestoreDB, agent: dict, result: dict) -> No
 
 
 async def _run_background(
-    db: FirestoreDB, agent: dict, run: dict, body: RunCreate, user_id: str | None
+    db: AnyDB, agent: dict, run: dict, body: RunCreate, user_id: str | None
 ) -> None:
     """Background-mode worker: run to completion, then notify the webhook."""
     try:
@@ -192,9 +197,9 @@ async def _run_background(
 async def create_run(
     body: RunCreate,
     agent_id: UUID,
-    workspace: Workspace = Depends(workspace_access()),
-    current_user: dict = Depends(get_current_user),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
 ):
     """Start an agent run: sync, stream, or background."""
     agent = await _get_agent_or_404(db, workspace, agent_id)
@@ -251,14 +256,14 @@ async def create_run(
 @router.get("")
 async def list_runs(
     agent_id: UUID,
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     session_id: str | None = Query(None),
     status_filter: str | None = Query(None, alias="status"),
     trigger_source: str | None = Query(None, description="manual, api, schedule, webhook"),
     since: str | None = Query(None, description="ISO date, e.g. 2026-12-01"),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ):
     """List runs for an agent, newest first, with filters."""
     agent = await _get_agent_or_404(db, workspace, agent_id)
@@ -289,8 +294,8 @@ async def list_runs(
 async def get_run(
     run_id: UUID,
     agent_id: UUID,
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    db: AnyDB = Depends(get_db),
 ):
     """The full trace for a run: every step in order, tokens, cost, output."""
     agent = await _get_agent_or_404(db, workspace, agent_id)
@@ -306,8 +311,8 @@ async def get_run(
 async def stream_run(
     run_id: UUID,
     agent_id: UUID,
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    db: AnyDB = Depends(get_db),
 ):
     """Replay a run's stored steps as SSE, then wait for it to finish.
 
@@ -388,8 +393,8 @@ async def stream_run(
 async def cancel_run(
     run_id: UUID,
     agent_id: UUID,
-    workspace: Workspace = Depends(workspace_access()),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    db: AnyDB = Depends(get_db),
 ):
     """Cancel a run. A pending run is cancelled at once; a running run is
     flagged and stops before its next LLM call."""
@@ -413,9 +418,9 @@ async def continue_run_endpoint(
     run_id: UUID,
     agent_id: UUID,
     body: ContinueRun | None = None,
-    workspace: Workspace = Depends(workspace_access()),
-    current_user: dict = Depends(get_current_user),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
 ):
     """Resume a paused run (or an approval-parked run) from its checkpoint.
 

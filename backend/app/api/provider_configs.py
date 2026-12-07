@@ -2,18 +2,18 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.core.db import FirestoreDB
-from app.core.database import get_db
-from app.core import deployment
 from app.api.deps import get_current_active_user
+from app.core import deployment
+from app.core.database import get_db
+from app.core.db import AnyDB
+from app.core.enums import LLMProvider
+from app.core.rows import UserRow
 from app.schemas.mcp import (
     FetchModelsRequest,
     ProviderConfigCreate,
     ProviderConfigResponse,
     ProviderModelsResponse,
 )
-from app.models.user import User
-from app.models.mcp import LLMProvider
 from app.services import provider_service
 
 
@@ -42,7 +42,7 @@ router = APIRouter(prefix="/mcp/providers", tags=["MCP Provider Configs"], redir
 @router.get("/detect", description="Detect provider from API key prefix")
 async def detect_provider(
     api_key: str = Query(..., min_length=3),
-    current_user: User = Depends(get_current_active_user),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Detect the provider from an API key prefix."""
     return provider_service.detect_provider_from_key(api_key)
@@ -51,8 +51,8 @@ async def detect_provider(
 @router.get("", response_model=list[ProviderConfigResponse])
 @router.get("/", response_model=list[ProviderConfigResponse])
 async def list_providers(
-    db: FirestoreDB = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """List all configured LLM providers."""
     configs = await provider_service.list_provider_configs(db)
@@ -74,8 +74,8 @@ async def list_providers(
 async def fetch_provider_models(
     provider: LLMProvider,
     body: FetchModelsRequest | None = None,
-    db: FirestoreDB = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Fetch the live model list from a provider's /models endpoint.
 
@@ -98,8 +98,8 @@ async def fetch_provider_models(
 @router.get("/{provider}", response_model=ProviderConfigResponse | None)
 async def get_provider(
     provider: LLMProvider,
-    db: FirestoreDB = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Get config for a specific provider."""
     config = await provider_service.get_provider_config(db, provider)
@@ -123,8 +123,8 @@ async def get_provider(
 async def upsert_provider(
     provider: LLMProvider,
     config_in: ProviderConfigCreate,
-    db: FirestoreDB = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Create or update an LLM provider config (API key, base URL, etc.)."""
     _require_provider_write(db, current_user)
@@ -150,8 +150,8 @@ async def upsert_provider(
 @router.delete("/{provider}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_provider(
     provider: LLMProvider,
-    db: FirestoreDB = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Delete a provider config."""
     _require_provider_write(db, current_user)
@@ -167,8 +167,8 @@ async def delete_provider(
 @router.post("/{provider}/test")
 async def test_provider_connection(
     provider: LLMProvider,
-    db: FirestoreDB = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Test the connection to a configured provider."""
     success, message = await provider_service.test_connection(db, provider)

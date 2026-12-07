@@ -47,13 +47,13 @@ from urllib.parse import urlencode
 import httpx
 from jose import JWTError, jwk, jwt
 
+from app.core.collections import SSO_STATES
 from app.core.config import settings
 from app.core.db import AnyDB, now_iso
 from app.services import auth_service
 
 logger = logging.getLogger(__name__)
 
-SSO_STATES = "sso_states"
 
 # OIDC state rows live 15 minutes: long enough for a slow IdP login,
 # short enough that a leaked state is useless fast.

@@ -20,11 +20,11 @@ import strawberry
 from strawberry.scalars import JSON
 from strawberry.types import Info
 
+from app.core.enums import AuditAction as AuditActionModel
+from app.core.enums import EventSeverity as EventSeverityModel
 from app.graphql.context import GraphQLContext
 from app.graphql.pagination import CountedConnection
 from app.graphql.types.common import parse_datetime
-from app.models.telemetry import AuditAction as AuditActionModel
-from app.models.telemetry import EventSeverity as EventSeverityModel
 
 EventSeverity = strawberry.enum(EventSeverityModel)
 AuditAction = strawberry.enum(AuditActionModel)

@@ -15,9 +15,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
-from app.core.database import get_db
 from app.api.deps import get_current_active_user, require_superuser
-from app.models.mcp import LLMProvider
+from app.core.database import get_db
+from app.core.enums import LLMProvider
+from app.core.rows import UserRow
 from app.schemas.mcp import ChatCompletionResponse, ChatMessage
 from app.services import agent_service, demo_service, mcp_service
 from app.services.provider_service import get_api_key_for_provider, get_provider_config
@@ -84,7 +85,7 @@ class DemoChatRequest(BaseModel):
 @router.post("/seed", status_code=201)
 async def seed_demo(
     db=Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Create (or return) a populated demo workspace for the current user."""
     workspace = await demo_service.seed_demo_workspace(db, current_user)
@@ -273,7 +274,7 @@ async def demo_chat(
 @router.post("/reset", status_code=200)
 async def reset_demo(
     db=Depends(get_db),
-    current_user: dict = Depends(require_superuser),
+    current_user: UserRow = Depends(require_superuser),
 ):
     """Re-seed the public demo workspace from scratch (superuser only).
 

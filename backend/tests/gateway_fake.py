@@ -9,7 +9,7 @@ neither the token budget nor the reservation. Call
 response, and the fake behaves like the gateway it replaces.
 """
 
-from app.models.mcp import LLMProvider
+from app.core.enums import LLMProvider
 
 
 def record_ledger_row(db, request, response, kwargs):

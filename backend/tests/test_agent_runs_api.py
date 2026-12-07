@@ -10,8 +10,7 @@ import pytest
 from httpx import AsyncClient
 
 from app.core.db import FirestoreDB
-from app.models.agent import AgentStatus
-from app.models.tool import ToolAuthType, ToolType
+from app.core.enums import AgentStatus, ToolAuthType, ToolType
 from app.schemas.agent import AgentCreate
 from app.schemas.tool import ToolCreate
 from app.services import agent_runtime, agent_service, tool_service
@@ -267,7 +266,7 @@ class TestExecuteAutoStart:
         async def fake_plain(db, request, **kwargs):
             from datetime import datetime, timezone
 
-            from app.models.mcp import LLMProvider
+            from app.core.enums import LLMProvider
             from app.schemas.mcp import ChatCompletionResponse
 
             return ChatCompletionResponse(

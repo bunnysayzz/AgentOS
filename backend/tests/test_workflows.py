@@ -1,6 +1,6 @@
 """Workflow domain integration tests: CRUD, DAG validation, execution lifecycle, approval gate."""
 
-from app.models.workflow import WorkflowExecutionStatus, WorkflowStatus
+from app.core.enums import WorkflowExecutionStatus, WorkflowStatus
 from app.schemas.workflow import WorkflowCreate
 from app.services import workflow_service
 
@@ -311,8 +311,7 @@ class TestAgentSubSlotSnapshot:
     ):
         from datetime import datetime, timezone
 
-        from app.models.agent import AgentStatus
-        from app.models.mcp import LLMProvider
+        from app.core.enums import AgentStatus, LLMProvider
         from app.schemas.agent import AgentCreate
         from app.schemas.mcp import ChatCompletionResponse
         from app.schemas.workspace import WorkspaceCreate

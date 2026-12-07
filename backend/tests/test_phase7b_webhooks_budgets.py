@@ -10,7 +10,7 @@ import pytest
 from httpx import AsyncClient
 
 from app.core.db import FirestoreDB, stamp
-from app.models.mcp import LLMProvider
+from app.core.enums import LLMProvider
 from app.services import guardrails, mcp_service, outbound_webhooks
 from app.services.guardrails import BudgetExceededError
 

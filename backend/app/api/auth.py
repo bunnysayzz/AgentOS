@@ -45,6 +45,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.db import AnyDB
 from app.core.firebase import verify_firebase_token
+from app.core.rows import UserRow
 from app.schemas.user import UserResponse
 from app.services import auth_service, session_service, two_factor
 from app.services import sso as sso_service
@@ -390,7 +391,7 @@ async def sso_callback(
 
 @router.get("/2fa/status")
 async def twofa_status(
-    current_user: dict = Depends(get_current_user),
+    current_user: UserRow = Depends(get_current_user),
     db: AnyDB = Depends(get_db),
 ):
     """2FA status for the signed-in user (no secrets in the response)."""
@@ -406,7 +407,7 @@ async def twofa_status(
 @router.post("/2fa/setup")
 async def twofa_setup(
     body: TwoFactorSetupRequest,
-    current_user: dict | None = Depends(get_optional_user),
+    current_user: UserRow | None = Depends(get_optional_user),
     db: AnyDB = Depends(get_db),
 ):
     """Start TOTP setup: returns the secret, otpauth URL and QR code.
@@ -426,7 +427,7 @@ async def twofa_setup(
 async def twofa_verify_setup(
     body: TwoFactorVerifySetupRequest,
     request: Request,
-    current_user: dict | None = Depends(get_optional_user),
+    current_user: UserRow | None = Depends(get_optional_user),
     db: AnyDB = Depends(get_db),
 ):
     """Confirm setup with a code from the authenticator; returns backup codes.
@@ -467,7 +468,7 @@ async def twofa_verify_setup(
 @router.post("/2fa/disable")
 async def twofa_disable(
     body: TwoFactorDisableRequest,
-    current_user: dict = Depends(get_current_user),
+    current_user: UserRow = Depends(get_current_user),
     db: AnyDB = Depends(get_db),
 ):
     """Turn TOTP off (needs a current code or an unused backup code)."""
@@ -480,7 +481,7 @@ async def twofa_disable(
 
 @router.post("/2fa/backup-codes/regenerate")
 async def twofa_regenerate_backup_codes(
-    current_user: dict = Depends(get_current_user),
+    current_user: UserRow = Depends(get_current_user),
     db: AnyDB = Depends(get_db),
 ):
     """Replace all backup codes with ten fresh ones (old ones stop working)."""
@@ -525,7 +526,7 @@ async def twofa_challenge(
 
 
 @router.get("/me", response_model=UserResponse)
-async def get_me(current_user: dict = Depends(get_current_user)):
+async def get_me(current_user: UserRow = Depends(get_current_user)):
     """Get the currently authenticated user's profile."""
     return current_user
 
@@ -562,7 +563,7 @@ async def refresh(body: RefreshRequest, db: AnyDB = Depends(get_db)):
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(
     request: Request,
-    current_user: dict = Depends(get_current_user),
+    current_user: UserRow = Depends(get_current_user),
     db: AnyDB = Depends(get_db),
 ):
     """Log out: revoke the current session server-side.
@@ -582,7 +583,7 @@ async def logout(
 
 @router.post("/logout-all")
 async def logout_all(
-    current_user: dict = Depends(get_current_user),
+    current_user: UserRow = Depends(get_current_user),
     db: AnyDB = Depends(get_db),
 ):
     """Log out everywhere: revoke every session for this account.

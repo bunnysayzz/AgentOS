@@ -19,14 +19,13 @@ import uuid
 
 from pydantic import ValidationError
 
-from app.core.db import FirestoreDB, now_iso, stamp
+from app.core.collections import TOOL_EXECUTIONS, TOOLS
+from app.core.db import AnyDB, now_iso, stamp
 from app.schemas.tool import ToolCreate, ToolResponse, ToolUpdate
 from app.services import secret_service
 
 logger = logging.getLogger(__name__)
 
-TOOLS = "tools"
-TOOL_EXECUTIONS = "tool_executions"
 
 
 def is_valid_tool_row(row: dict) -> bool:
@@ -132,7 +131,7 @@ def _prepare_row_for_storage(row: dict) -> dict:
     return row
 
 
-def _maybe_migrate_plain_auth_config(db: FirestoreDB, row: dict) -> None:
+def _maybe_migrate_plain_auth_config(db: AnyDB, row: dict) -> None:
     """Re-encrypt a legacy plain auth_config row on first read.
 
     Read plain, write encrypted, log once: after the write the row no
@@ -172,7 +171,7 @@ def collect_secret_refs(value) -> list[str]:
 
 
 async def validate_secret_refs(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str | None,
     parameters: dict | None,
     auth_config: dict | None,
@@ -213,7 +212,7 @@ def _duration_ms(started_iso: str | None) -> int | None:
 
 
 async def create_tool(
-    db: FirestoreDB, tool_in: ToolCreate, workspace_id: str | None = None
+    db: AnyDB, tool_in: ToolCreate, workspace_id: str | None = None
 ) -> dict:
     """Create a new tool.
 
@@ -271,7 +270,7 @@ async def create_tool(
     return _with_decrypted_auth_config(tool)
 
 
-async def get_tool_by_id(db: FirestoreDB, tool_id: str) -> dict | None:
+async def get_tool_by_id(db: AnyDB, tool_id: str) -> dict | None:
     """Get a tool by ID.
 
     Returns a copy with auth_config decrypted for use; a legacy plain
@@ -284,7 +283,7 @@ async def get_tool_by_id(db: FirestoreDB, tool_id: str) -> dict | None:
     return _with_decrypted_auth_config(tool)
 
 
-async def get_tool_by_slug(db: FirestoreDB, slug: str) -> dict | None:
+async def get_tool_by_slug(db: AnyDB, slug: str) -> dict | None:
     """Get a tool by slug."""
     for row in db.query(TOOLS, "slug", slug):
         if not row.get("deleted_at"):
@@ -294,7 +293,7 @@ async def get_tool_by_slug(db: FirestoreDB, slug: str) -> dict | None:
 
 
 async def list_workspace_tools(
-    db: FirestoreDB, workspace_id: str, page: int = 1, page_size: int = 50,
+    db: AnyDB, workspace_id: str, page: int = 1, page_size: int = 50,
     include_inactive: bool = False,
 ) -> tuple[list[dict], int]:
     """List tools available to a workspace (workspace tools + public tools).
@@ -321,7 +320,7 @@ async def list_workspace_tools(
     return [_with_decrypted_auth_config(r) for r in page_rows], total
 
 
-async def count_workspace_tools(db: FirestoreDB, workspace_id: str) -> int:
+async def count_workspace_tools(db: AnyDB, workspace_id: str) -> int:
     """Count tools available to a workspace (workspace tools + public tools).
 
     Same predicate as :func:`list_workspace_tools`, including the
@@ -341,7 +340,7 @@ async def count_workspace_tools(db: FirestoreDB, workspace_id: str) -> int:
 
 
 async def list_public_tools(
-    db: FirestoreDB, page: int = 1, page_size: int = 50
+    db: AnyDB, page: int = 1, page_size: int = 50
 ) -> tuple[list[dict], int]:
     """List all public/builtin tools."""
     rows = [
@@ -358,7 +357,7 @@ async def list_public_tools(
     return [_with_decrypted_auth_config(r) for r in page_rows], total
 
 
-async def update_tool(db: FirestoreDB, tool: dict, tool_in: ToolUpdate) -> dict:
+async def update_tool(db: AnyDB, tool: dict, tool_in: ToolUpdate) -> dict:
     """Update a tool."""
     update_data = tool_in.model_dump(exclude_unset=True)
 
@@ -391,7 +390,7 @@ async def update_tool(db: FirestoreDB, tool: dict, tool_in: ToolUpdate) -> dict:
     return _with_decrypted_auth_config(tool)
 
 
-async def delete_tool(db: FirestoreDB, tool: dict) -> None:
+async def delete_tool(db: AnyDB, tool: dict) -> None:
     """Soft-delete a tool."""
     tool["deleted_at"] = now_iso()
     tool["is_active"] = False
@@ -462,7 +461,7 @@ def repair_tool_row(row: dict) -> tuple[dict | None, list[str]]:
     return fixed, fixes
 
 
-def repair_public_tool_rows(db: FirestoreDB, dry_run: bool = True) -> dict:
+def repair_public_tool_rows(db: AnyDB, dry_run: bool = True) -> dict:
     """Scan public tools, repair rows that fail ToolResponse validation.
 
     With dry_run True (default) nothing is written. Returns a report with
@@ -504,7 +503,7 @@ def repair_public_tool_rows(db: FirestoreDB, dry_run: bool = True) -> dict:
 
 
 async def create_tool_execution(
-    db: FirestoreDB,
+    db: AnyDB,
     tool_id: str,
     input_params: dict | None = None,
     execution_id: str | None = None,
@@ -526,7 +525,7 @@ async def create_tool_execution(
 
 
 async def complete_tool_execution(
-    db: FirestoreDB,
+    db: AnyDB,
     tool_exec: dict,
     output_data: dict | None = None,
 ) -> dict:
@@ -544,7 +543,7 @@ async def complete_tool_execution(
 
 
 async def fail_tool_execution(
-    db: FirestoreDB,
+    db: AnyDB,
     tool_exec: dict,
     error_message: str,
 ) -> dict:
@@ -559,7 +558,7 @@ async def fail_tool_execution(
 
 
 async def list_tool_executions(
-    db: FirestoreDB, tool_id: str, page: int = 1, page_size: int = 50
+    db: AnyDB, tool_id: str, page: int = 1, page_size: int = 50
 ) -> tuple[list[dict], int]:
     """List executions for a tool."""
     rows = db.query(TOOL_EXECUTIONS, "tool_id", str(tool_id))

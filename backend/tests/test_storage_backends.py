@@ -8,9 +8,9 @@ name picks the adapter, unknown values fail fast).
 
 import pytest
 
+from app.core.collections import USERS
 from app.core.config import settings
 from app.core.db import FirestoreDB, MongoDB, SQLAlchemyDB, SQLiteDB, make_db
-
 
 # ─── SQLAlchemyDB (SQLite URL) ──────────────────────────────────────
 
@@ -215,8 +215,8 @@ def test_make_db_routes_sql(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{tmp_path}/p.db")
     db = make_db()
     assert isinstance(db, SQLAlchemyDB)
-    db.set("users", "u1", {"id": "u1"})
-    assert db.get("users", "u1")["id"] == "u1"
+    db.set(USERS, "u1", {"id": "u1"})
+    assert db.get(USERS, "u1")["id"] == "u1"
 
 
 def test_make_db_routes_mongo(monkeypatch):

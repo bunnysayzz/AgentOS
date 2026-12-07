@@ -1,11 +1,10 @@
 """Provider Config integration tests: auto-detection, CRUD, encryption, connection testing."""
 
+import httpx
 import pytest
 
-import httpx
-
+from app.core.enums import LLMProvider
 from app.services import provider_service
-from app.models.mcp import LLMProvider
 from tests.conftest import FakeAsyncClient
 
 

@@ -1,16 +1,12 @@
 """A/B Testing service - split test prompts, compare performance metrics."""
 
-from app.core.db import FirestoreDB, new_id, now_iso
-
-AB_TESTS = "ab_tests"
-AB_VARIANTS = "ab_variants"
-AB_RESULTS = "ab_results"
-
+from app.core.collections import AB_RESULTS, AB_TESTS, AB_VARIANTS
+from app.core.db import AnyDB, new_id, now_iso
 
 # ─── Test Management ─────────────────────────────────
 
 def create_ab_test(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     name: str,
     description: str | None = None,
@@ -50,20 +46,20 @@ def create_ab_test(
     return test
 
 
-def list_ab_tests(db: FirestoreDB, workspace_id: str) -> list[dict]:
+def list_ab_tests(db: AnyDB, workspace_id: str) -> list[dict]:
     """List all A/B tests for a workspace."""
     rows = db.query(AB_TESTS, "workspace_id", workspace_id)
     rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
     return rows
 
 
-def get_ab_test(db: FirestoreDB, test_id: str) -> dict | None:
+def get_ab_test(db: AnyDB, test_id: str) -> dict | None:
     """Get an A/B test by ID."""
     return db.get(AB_TESTS, test_id)
 
 
 def get_running_test_for_prompt(
-    db: FirestoreDB, workspace_id: str, prompt_id: str
+    db: AnyDB, workspace_id: str, prompt_id: str
 ) -> dict | None:
     """The running A/B test for a prompt in a workspace, if one exists.
 
@@ -81,7 +77,7 @@ def get_running_test_for_prompt(
     return running[0]
 
 
-def get_running_test(db: FirestoreDB, test_id: str) -> dict | None:
+def get_running_test(db: AnyDB, test_id: str) -> dict | None:
     """A test by id, only when it is actually running (else None)."""
     test = db.get(AB_TESTS, test_id)
     if test is None or test.get("status") != "running":
@@ -90,7 +86,7 @@ def get_running_test(db: FirestoreDB, test_id: str) -> dict | None:
 
 
 def resolve_variant(
-    db: FirestoreDB,
+    db: AnyDB,
     prompt_id: str | None,
     test_id: str | None = None,
     run_id: str | None = None,
@@ -133,7 +129,7 @@ def resolve_variant(
     return pick_variant(db, test, rng=rng)
 
 
-def pick_variant(db: FirestoreDB, test: dict, rng: object = None) -> dict | None:
+def pick_variant(db: AnyDB, test: dict, rng: object = None) -> dict | None:
     """Pick one variant of a running test, weighted by ``traffic_split``.
 
     ``traffic_split`` is the percent of traffic for the first variant
@@ -166,7 +162,7 @@ def pick_variant(db: FirestoreDB, test: dict, rng: object = None) -> dict | None
     return rest[idx]
 
 
-def start_ab_test(db: FirestoreDB, test_id: str) -> dict:
+def start_ab_test(db: AnyDB, test_id: str) -> dict:
     """Start an A/B test."""
     test = db.get(AB_TESTS, test_id)
     if not test:
@@ -179,7 +175,7 @@ def start_ab_test(db: FirestoreDB, test_id: str) -> dict:
     return test
 
 
-def stop_ab_test(db: FirestoreDB, test_id: str) -> dict:
+def stop_ab_test(db: AnyDB, test_id: str) -> dict:
     """Stop an A/B test."""
     test = db.get(AB_TESTS, test_id)
     if not test:
@@ -194,18 +190,18 @@ def stop_ab_test(db: FirestoreDB, test_id: str) -> dict:
 
 # ─── Variants ────────────────────────────────────────
 
-def list_variants(db: FirestoreDB, test_id: str) -> list[dict]:
+def list_variants(db: AnyDB, test_id: str) -> list[dict]:
     """List all variants for an A/B test."""
     rows = db.query(AB_VARIANTS, "test_id", test_id)
     return rows
 
 
-def get_variant(db: FirestoreDB, variant_id: str) -> dict | None:
+def get_variant(db: AnyDB, variant_id: str) -> dict | None:
     """Get a variant by ID."""
     return db.get(AB_VARIANTS, variant_id)
 
 
-def update_variant(db: FirestoreDB, variant_id: str, updates: dict) -> dict:
+def update_variant(db: AnyDB, variant_id: str, updates: dict) -> dict:
     """Update a variant."""
     variant = db.get(AB_VARIANTS, variant_id)
     if not variant:
@@ -219,7 +215,7 @@ def update_variant(db: FirestoreDB, variant_id: str, updates: dict) -> dict:
 # ─── Results ─────────────────────────────────────────
 
 def record_ab_result(
-    db: FirestoreDB,
+    db: AnyDB,
     test_id: str,
     variant_id: str,
     input_text: str,
@@ -246,7 +242,7 @@ def record_ab_result(
     return result
 
 
-def get_test_results(db: FirestoreDB, test_id: str) -> dict:
+def get_test_results(db: AnyDB, test_id: str) -> dict:
     """Get aggregated results for all variants in a test."""
     variants = list_variants(db, test_id)
     

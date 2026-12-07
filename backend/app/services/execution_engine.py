@@ -27,11 +27,14 @@ from datetime import datetime, timezone
 
 import httpx
 
-from app.core.db import FirestoreDB
-from app.models.agent import ExecutionStatus
-from app.models.execution_graph import NodeStatus, NodeType
-from app.models.telemetry import EventSeverity
-from app.models.workflow import WorkflowExecutionStatus
+from app.core.db import AnyDB
+from app.core.enums import (
+    EventSeverity,
+    ExecutionStatus,
+    NodeStatus,
+    NodeType,
+    WorkflowExecutionStatus,
+)
 from app.schemas.mcp import ChatMessage
 from app.schemas.telemetry import TelemetryEventCreate
 from app.services import (
@@ -84,7 +87,7 @@ _PINNED_NODE_TYPE = {
 
 
 async def _record_telemetry(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str | None,
     execution_id: str | None,
     event_name: str,
@@ -118,7 +121,7 @@ async def _record_telemetry(
 # ─── Scheduling ───────────────────────────────────────
 
 
-def schedule(db: FirestoreDB, coro_factory) -> asyncio.Task:
+def schedule(db: AnyDB, coro_factory) -> asyncio.Task:
     """Create an in-process background task, swallowing startup issues."""
 
     async def _runner():
@@ -157,7 +160,7 @@ def _user_text_from_input(input_data: dict | None) -> str:
 # ─── Agent execution (driven by the shared runtime) ────────────
 
 
-async def run_agent_execution(db: FirestoreDB, execution_id: str) -> None:
+async def run_agent_execution(db: AnyDB, execution_id: str) -> None:
     """Execute a single agent run through the shared runtime.
 
     T7: the execution id is the run id, so there is no second record
@@ -379,7 +382,7 @@ def _retry_config(tool: dict) -> tuple[int, float, float]:
 
 
 async def run_tool(
-    db: FirestoreDB,
+    db: AnyDB,
     tool: dict,
     params: dict | None = None,
     execution_id: str | None = None,
@@ -440,7 +443,7 @@ async def run_tool(
 
 
 async def _run_tool_recorded(
-    db: FirestoreDB,
+    db: AnyDB,
     tool: dict,
     params: dict | None = None,
     execution_id: str | None = None,
@@ -479,7 +482,7 @@ async def _run_tool_recorded(
 
 
 async def _run_tool_once(
-    db: FirestoreDB,
+    db: AnyDB,
     tool: dict,
     params: dict | None = None,
     execution_id: str | None = None,
@@ -840,13 +843,13 @@ MAX_LOOP_ITEMS = 100
 DEFAULT_LOOP_ITEMS = 10
 
 
-async def _resolve_agent_by_name(db: FirestoreDB, workspace_id: str, name: str) -> dict | None:
+async def _resolve_agent_by_name(db: AnyDB, workspace_id: str, name: str) -> dict | None:
     agents, _ = await agent_service.list_workspace_agents(db, workspace_id)
     return next((a for a in agents if (a.get("name") or "").lower() == (name or "").lower()), None)
 
 
 async def _resolve_agent(
-    db: FirestoreDB, workspace_id: str, name: str | None = None, agent_id: str | None = None
+    db: AnyDB, workspace_id: str, name: str | None = None, agent_id: str | None = None
 ) -> dict | None:
     """Resolve a workflow agent node: id binding first, name fallback.
 
@@ -863,7 +866,7 @@ async def _resolve_agent(
 
 
 async def _resolve_tool(
-    db: FirestoreDB, workspace_id: str, name: str | None = None, tool_id: str | None = None
+    db: AnyDB, workspace_id: str, name: str | None = None, tool_id: str | None = None
 ) -> dict | None:
     """Resolve a workflow tool node through the one registry.
 
@@ -885,7 +888,7 @@ async def _resolve_tool(
 
 
 async def _execute_node_with_policy(
-    db: FirestoreDB,
+    db: AnyDB,
     workflow: dict,
     execution: dict,
     node: dict,
@@ -961,7 +964,7 @@ async def _execute_node_with_policy(
 
 
 async def _annotate_node_attempts(
-    db: FirestoreDB, gnode: dict | None, output: dict, attempts: int
+    db: AnyDB, gnode: dict | None, output: dict, attempts: int
 ) -> None:
     """Record the attempt count on a graph node without dropping its output."""
     if gnode is None:
@@ -978,7 +981,7 @@ async def _annotate_node_attempts(
 
 
 async def _execute_workflow_node(
-    db: FirestoreDB,
+    db: AnyDB,
     workflow: dict,
     execution: dict,
     node: dict,
@@ -1163,7 +1166,7 @@ async def _execute_workflow_node(
 
 
 async def _run_workflow_condition(
-    db: FirestoreDB,
+    db: AnyDB,
     execution: dict,
     node: dict,
     context: dict,
@@ -1202,7 +1205,7 @@ async def _run_workflow_condition(
 
 
 async def _run_workflow_switch(
-    db: FirestoreDB,
+    db: AnyDB,
     execution: dict,
     node: dict,
     context: dict,
@@ -1259,7 +1262,7 @@ async def _run_workflow_switch(
 
 
 async def _run_workflow_merge(
-    db: FirestoreDB,
+    db: AnyDB,
     execution: dict,
     node: dict,
     context: dict,
@@ -1344,7 +1347,7 @@ async def _run_workflow_merge(
 
 
 async def _run_workflow_orchestrator(
-    db: FirestoreDB,
+    db: AnyDB,
     workflow: dict,
     execution: dict,
     node: dict,
@@ -1434,7 +1437,7 @@ async def _run_workflow_orchestrator(
 
 
 async def _run_workflow_guardrail(
-    db: FirestoreDB,
+    db: AnyDB,
     execution: dict,
     node: dict,
     node_input: dict,
@@ -1506,7 +1509,7 @@ async def _run_workflow_guardrail(
 
 
 async def _run_workflow_transform(
-    db: FirestoreDB,
+    db: AnyDB,
     execution: dict,
     node: dict,
     context: dict,
@@ -1604,7 +1607,7 @@ async def _run_workflow_transform(
 
 
 async def _run_workflow_wait(
-    db: FirestoreDB,
+    db: AnyDB,
     execution: dict,
     node: dict,
     graph_nodes: dict,
@@ -1654,7 +1657,7 @@ async def _run_workflow_wait(
 
 
 async def _run_workflow_deliver(
-    db: FirestoreDB,
+    db: AnyDB,
     workflow: dict,
     execution: dict,
     node: dict,
@@ -1670,9 +1673,9 @@ async def _run_workflow_deliver(
     webhook subscription for the target URL, artifact writes a row
     carrying the run id, reply sets the node's output for the caller.
     """
+    from app.schemas.artifact import ArtifactCreate
     from app.services import artifact_service, outbound_webhooks
     from app.services.webhook_debugger import _is_safe_url
-    from app.schemas.artifact import ArtifactCreate
 
     config = node.get("config") or {}
     channel = str(config.get("channel") or "").lower()
@@ -1815,7 +1818,7 @@ async def _run_workflow_deliver(
 
 
 async def _run_workflow_artifact(
-    db: FirestoreDB,
+    db: AnyDB,
     workflow: dict,
     execution: dict,
     node: dict,
@@ -1831,8 +1834,8 @@ async def _run_workflow_artifact(
     to the execution id, the same link the deliver channel's artifact
     rows use, so Artifacts traces back to the workflow run.
     """
-    from app.services import artifact_service
     from app.schemas.artifact import ArtifactCreate
+    from app.services import artifact_service
 
     config = node.get("config") or {}
     name = _render_template(
@@ -1900,7 +1903,7 @@ async def _run_workflow_artifact(
 
 
 async def _run_workflow_prompt(
-    db: FirestoreDB,
+    db: AnyDB,
     execution: dict,
     node: dict,
     context: dict,
@@ -1979,7 +1982,7 @@ async def _run_workflow_prompt(
 
 
 async def _run_workflow_loop(
-    db: FirestoreDB,
+    db: AnyDB,
     workflow: dict,
     execution: dict,
     node: dict,
@@ -2073,7 +2076,7 @@ async def _run_workflow_loop(
 
 
 async def _run_workflow_sub_workflow(
-    db: FirestoreDB,
+    db: AnyDB,
     workflow: dict,
     execution: dict,
     node: dict,
@@ -2233,7 +2236,7 @@ def _effective_agent_for_node(
 
 
 async def _run_workflow_agent(
-    db: FirestoreDB,
+    db: AnyDB,
     workflow: dict,
     execution: dict,
     node: dict,
@@ -2418,7 +2421,7 @@ async def _run_workflow_agent(
 
 
 async def _start_workflow_agent_run(
-    db: FirestoreDB,
+    db: AnyDB,
     effective_agent: dict,
     user_text: str,
     execution: dict,
@@ -2468,7 +2471,7 @@ def _parse_router_label(content: str, scenarios: list[str]) -> str | None:
 
 
 async def _run_workflow_team(
-    db: FirestoreDB,
+    db: AnyDB,
     workflow: dict,
     execution: dict,
     node: dict,
@@ -2545,7 +2548,7 @@ async def _run_workflow_team(
 
 
 async def _run_workflow_tool(
-    db: FirestoreDB,
+    db: AnyDB,
     workflow: dict,
     execution: dict,
     node: dict,
@@ -2693,7 +2696,7 @@ def _workflow_tool_agent_context(node: dict) -> dict:
 
 
 async def _walk_dag(
-    db: FirestoreDB,
+    db: AnyDB,
     workflow: dict,
     execution: dict,
     nodes: list[dict],
@@ -2872,7 +2875,7 @@ async def _walk_dag(
     return context, False
 
 
-async def _workflow_finish_totals(db: FirestoreDB, execution: dict) -> dict:
+async def _workflow_finish_totals(db: AnyDB, execution: dict) -> dict:
     """Totals written once onto a finishing workflow execution row.
 
     T10 G7: agent-node spend is the sum of the child runs' ledger
@@ -2936,7 +2939,7 @@ async def _workflow_finish_totals(db: FirestoreDB, execution: dict) -> dict:
 
 
 async def _notify_workflow_finished(
-    db: FirestoreDB,
+    db: AnyDB,
     execution: dict,
     workspace_id: str | None,
     status: str,
@@ -2971,7 +2974,7 @@ async def _notify_workflow_finished(
 
 
 async def run_workflow_execution(
-    db: FirestoreDB,
+    db: AnyDB,
     execution_id: str,
     from_node: str | None = None,
     input_override: dict | None = None,

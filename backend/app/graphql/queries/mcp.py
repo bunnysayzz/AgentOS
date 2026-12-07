@@ -17,6 +17,7 @@ public on REST (no auth dependency), so they are public here too.
 from graphql import GraphQLError
 from strawberry.types import Info
 
+from app.core.enums import LLMProvider
 from app.graphql.context import GraphQLContext, require_workspace
 from app.graphql.pagination import build_connection
 from app.graphql.types.catalog import (
@@ -35,7 +36,6 @@ from app.graphql.types.catalog import (
     ModelInfo,
     ModelInfoConnection,
 )
-from app.models.mcp import LLMProvider
 from app.services import custom_mcp_service, mcp_service, workspace_service
 
 

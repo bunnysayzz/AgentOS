@@ -66,11 +66,11 @@ import os
 from pathlib import Path
 from typing import Any
 
+from app.core.collections import DEPLOYMENT_SETTINGS, USERS
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-DEPLOYMENT_SETTINGS = "deployment_settings"
 DEPLOYMENT_DOC_ID = "deployment"
 
 # The wizard-chosen mode, stored in the DB (instance.mode). Env
@@ -476,7 +476,7 @@ def is_setup_completed(db) -> bool:
     if stored.get("setup_completed"):
         return True
     try:
-        rows = db.query("users") if db is not None else []
+        rows = db.query(USERS) if db is not None else []
     except Exception:
         rows = []
     return any(bool(r.get("is_superuser")) for r in rows)

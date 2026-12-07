@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 from app.core.db import FirestoreDB
-from app.models.agent import AgentStatus
+from app.core.enums import AgentStatus
 from app.schemas.agent import AgentCreate
 from app.schemas.mcp import CustomMCPServerCreate
 from app.schemas.workspace import WorkspaceCreate

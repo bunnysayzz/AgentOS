@@ -36,7 +36,6 @@ MIGRATED_DEFAULT_FILES = [
     APP_DIR / "graphql" / "types" / "agent.py",
     APP_DIR / "schemas" / "agent.py",
     APP_DIR / "schemas" / "mcp.py",
-    APP_DIR / "models" / "agent.py",
     APP_DIR / "services" / "agent_templates.py",
 ]
 
