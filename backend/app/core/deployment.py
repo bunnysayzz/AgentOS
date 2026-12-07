@@ -170,6 +170,28 @@ def resolve_default_model(db=None) -> str:
     return DEFAULT_MODEL
 
 
+def resolve_default_provider(db=None) -> str | None:
+    """The instance default provider, resolved through the one precedence.
+
+    Same layers as :func:`resolve_default_model`: env
+    ``AGENTOS_DEFAULT_PROVIDER`` beats the config file beats the saved
+    admin setting beats the mode default (``MODE_DEFAULTS``). Returns
+    the provider slug (for example ``"openai"``), or None when no layer
+    names one. This is the one resolver for the setting; the provider
+    chain calls it from exactly one place
+    (``mcp_service._resolve_provider_chain``), so the setting is read
+    in one place and nowhere else.
+    """
+    try:
+        value = effective_values(db).get("default_provider")
+    except Exception:
+        return None
+    if not value:
+        return None
+    slug = str(value).strip().lower()
+    return slug or None
+
+
 # Sane per-mode defaults. The public demo (shared/demo) keeps guest
 # and demo on because the Heroku demo is the funnel, but registration
 # is closed in every mode by default: an open signup lets anyone run

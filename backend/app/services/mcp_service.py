@@ -1323,6 +1323,31 @@ async def _get_provider_config_for_workspace(
     return await get_provider_config(db, provider)
 
 
+def _default_provider(db: FirestoreDB) -> LLMProvider | None:
+    """The instance default provider, from the deployment settings.
+
+    The one read of ``default_provider`` in the provider chain (G15):
+    ``deployment.resolve_default_provider`` resolves env > file >
+    saved admin setting > mode default, and a stored value that names
+    no known provider reads as no default, so a bad value never breaks
+    routing. Every other reader of the setting only writes or displays
+    it (Admin UI, setup status); this is the only place it steers a
+    model call.
+    """
+    from app.core import deployment
+
+    try:
+        slug = deployment.resolve_default_provider(db)
+    except Exception:
+        return None
+    if not slug:
+        return None
+    try:
+        return LLMProvider(slug)
+    except ValueError:
+        return None
+
+
 async def _resolve_provider_chain(
     db: FirestoreDB,
     model_name: str,
@@ -1347,13 +1372,19 @@ async def _resolve_provider_chain(
     # A workspace override counts as a configured provider for that
     # workspace: without it, a workspace whose only key is an override
     # would never appear in the fallback chain and its calls would fall
-    # through to the instance key (or fail as unconfigured).
+    # through to the instance key (or fail as unconfigured). The
+    # override slugs are kept too: an override for the provider the
+    # model points at beats the instance default provider below.
+    workspace_override_slugs: set[str] = set()
     if workspace_id:
         from app.services.provider_service import list_workspace_provider_configs
 
         for cfg in await list_workspace_provider_configs(db, str(workspace_id)):
             slug = cfg.get("provider")
-            if not slug or slug in configured_slugs:
+            if not slug:
+                continue
+            workspace_override_slugs.add(slug)
+            if slug in configured_slugs:
                 continue
             configured_slugs.append(slug)
             all_configs.append({**cfg, "is_active": True})
@@ -1382,6 +1413,40 @@ async def _resolve_provider_chain(
         if preferred_provider in fallback_providers:
             fallback_providers.remove(preferred_provider)
         fallback_providers.insert(0, preferred_provider)
+
+    if preferred_provider is None:
+        # The instance default provider (G15): the fallback when no
+        # agent named a provider. It applies only when the call uses
+        # the instance default model: the default provider is the
+        # provider for the default model, and a caller that names a
+        # specific model names its provider through the prefix /
+        # default-model match above. Without this guard the mode
+        # default (openai) would hijack a llama model that names groq,
+        # posting it to api.openai.com to 404 there. When it applies
+        # it goes first, so the call runs on the default provider's
+        # default model (the gateway treats a non-primary provider as
+        # a fallback and swaps in its default model). Two guards: it
+        # only applies when it is actually configured, and a workspace
+        # override for the provider the model points at beats it, so
+        # the default goes right after that provider instead of in
+        # front of it. The order is agent provider > workspace
+        # override > default provider > mode default (the mode default
+        # is the last layer of the setting itself, resolved above).
+        from app.core import deployment
+
+        if model_name == deployment.resolve_default_model(db):
+            default_provider = _default_provider(db)
+            if (
+                default_provider is not None
+                and default_provider != primary_provider
+                and default_provider.value in configured_slugs
+            ):
+                if default_provider in fallback_providers:
+                    fallback_providers.remove(default_provider)
+                if primary_provider.value in workspace_override_slugs and fallback_providers:
+                    fallback_providers.insert(1, default_provider)
+                else:
+                    fallback_providers.insert(0, default_provider)
 
     return (fallback_providers or [primary_provider]), primary_provider
 
