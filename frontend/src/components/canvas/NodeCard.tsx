@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import {
-  BotIcon, DatabaseIcon, GitBranchIcon, SendIcon, ShieldIcon,
+  BotIcon, CopyIcon, DatabaseIcon, GitBranchIcon, SendIcon, ShieldIcon,
   TrashIcon, WorkflowIcon, ZapIcon,
 } from '@/components/Icons'
 import { GROUP_BORDER, TRIGGER_NODE_ID, type CanvasNodeData } from '@/types/canvas'
@@ -32,6 +32,7 @@ function GroupIcon({ group, nodeType }: { group: string | null; nodeType: string
 function NodeCardInner({ id, data, selected }: NodeProps) {
   const setPendingConnectionFrom = useCanvasStore((s) => s.setPendingConnectionFrom)
   const removeNode = useCanvasStore((s) => s.removeNode)
+  const duplicateNode = useCanvasStore((s) => s.duplicateNode)
   const selectNode = useCanvasStore((s) => s.selectNode)
   const setSelectedSubSlot = useCanvasStore((s) => s.setSelectedSubSlot)
   const d = data as unknown as CanvasNodeData
@@ -204,6 +205,20 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
         className="absolute -right-3 top-[calc(100%-8px)] -translate-y-1/2 w-6 h-6 rounded-full border border-surface-600 bg-surface-800 text-surface-300 hover:text-white hover:border-primary-400 hover:bg-primary-500/20 text-sm leading-none opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
       >
         +
+      </button>
+      {/* Hover duplicate (C8); copy/paste is Ctrl+C / Ctrl+V and the toolbar. */}
+      <button
+        type="button"
+        aria-label={`Duplicate ${d.name}`}
+        data-testid={`duplicate-${id}`}
+        title="Duplicate (Ctrl+D)"
+        onClick={(e) => {
+          e.stopPropagation()
+          duplicateNode(id)
+        }}
+        className="absolute -top-2 right-4 w-5 h-5 rounded-full bg-surface-700 text-surface-200 text-xs leading-none opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity hover:bg-surface-600"
+      >
+        <CopyIcon size={11} className="mx-auto" />
       </button>
       {/* Hover delete. */}
       <button

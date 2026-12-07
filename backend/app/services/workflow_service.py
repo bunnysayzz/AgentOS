@@ -1,6 +1,7 @@
 """Workflow Engine service - DAG validation, execution lifecycle (Firestore-backed)."""
 
 import copy
+import json
 
 from app.core.db import FirestoreDB, now_iso, stamp
 from app.models.workflow import WorkflowStatus, WorkflowExecutionStatus
@@ -10,6 +11,13 @@ from app.services.workflow_node_registry import TRIGGER_NODE_ID, canonical_type
 
 WORKFLOWS = "workflows"
 WORKFLOW_EXECUTIONS = "workflow_executions"
+# Durable per-workflow key-value store (canvas C8, plan 6.2): one doc
+# per key, so a workflow can hold up to 100 small values across runs.
+WORKFLOW_STATIC = "workflow_static"
+WORKFLOW_STATIC_MAX_KEYS = 100
+WORKFLOW_STATIC_MAX_VALUE_BYTES = 4096
+# Types a declared flow-state key (dag_definition.state_keys) may carry.
+STATE_KEY_TYPES = ("string", "number", "boolean", "object", "array")
 
 
 # ─── Errors ──────────────────────────────────────────
@@ -138,6 +146,7 @@ def validate_dag(dag: dict | None) -> list[str]:
                     )
 
     _validate_workflow_node_configs(nodes, errors)
+    _validate_state_keys(dag, errors)
 
     if node_ids and _has_cycle(nodes, edges):
         errors.append("DAG contains a cycle - workflows must be acyclic")
@@ -430,6 +439,11 @@ def _validate_workflow_node_configs(nodes: list[dict], errors: list[str]) -> Non
             drop_others = config.get("drop_others")
             if drop_others is not None and not isinstance(drop_others, bool):
                 errors.append(f"Node '{nid}': drop_others must be true or false")
+            # C8: a Transform node is the only writer of workflow static
+            # state (plan 6.2); the flag must be a boolean when present.
+            write_static = config.get("write_static")
+            if write_static is not None and not isinstance(write_static, bool):
+                errors.append(f"Node '{nid}': write_static must be true or false")
         elif ntype == "wait":
             seconds = config.get("seconds")
             until = config.get("until")
@@ -666,6 +680,77 @@ async def delete_workflow(db: FirestoreDB, workflow: dict) -> None:
     workflow["deleted_at"] = now_iso()
     workflow["status"] = WorkflowStatus.ARCHIVED.value
     db.set(WORKFLOWS, workflow["id"], workflow)
+
+
+# ─── Workflow static state (canvas C8, plan 6.2) ──────────────
+
+
+def _static_doc_id(workflow_id: str, key: str) -> str:
+    return f"{workflow_id}:{key}"
+
+
+def get_workflow_static(db: FirestoreDB, workflow_id: str) -> dict:
+    """All durable static values for a workflow, as {key: value}."""
+    rows = db.query(WORKFLOW_STATIC, "workflow_id", str(workflow_id))
+    return {str(r.get("key")): r.get("value") for r in rows if r.get("key")}
+
+
+def set_workflow_static(db: FirestoreDB, workflow_id: str, key: str, value) -> None:
+    """Persist one static value. New keys are capped at 100 per workflow
+    and every value must fit in 4 KB of JSON; updating an existing key
+    never counts against the cap."""
+    key = str(key or "").strip()
+    if not key:
+        raise WorkflowError("Static key must not be empty")
+    try:
+        encoded = json.dumps(value, default=str)
+    except (TypeError, ValueError) as exc:
+        raise WorkflowError(f"Static value for '{key}' is not JSON-serializable: {exc}")
+    if len(encoded.encode("utf-8")) > WORKFLOW_STATIC_MAX_VALUE_BYTES:
+        raise WorkflowError(
+            f"Static value for '{key}' is larger than "
+            f"{WORKFLOW_STATIC_MAX_VALUE_BYTES} bytes"
+        )
+    doc_id = _static_doc_id(str(workflow_id), key)
+    if db.get(WORKFLOW_STATIC, doc_id) is None:
+        if db.count(WORKFLOW_STATIC, "workflow_id", str(workflow_id)) >= WORKFLOW_STATIC_MAX_KEYS:
+            raise WorkflowError(
+                f"Workflow already has {WORKFLOW_STATIC_MAX_KEYS} static keys"
+            )
+    db.set(
+        WORKFLOW_STATIC,
+        doc_id,
+        stamp({"workflow_id": str(workflow_id), "key": key, "value": value}),
+    )
+
+
+def delete_workflow_static(db: FirestoreDB, workflow_id: str, key: str) -> None:
+    db.delete(WORKFLOW_STATIC, _static_doc_id(str(workflow_id), str(key)))
+
+
+def _validate_state_keys(dag: dict, errors: list[str]) -> None:
+    """Declared flow-state keys (plan 6.2): a list of {key, type} with
+    unique keys. A Transform node may only update a declared key."""
+    state_keys = dag.get("state_keys")
+    if state_keys is None:
+        return
+    if not isinstance(state_keys, list):
+        errors.append("state_keys must be a list of {key, type} entries")
+        return
+    seen: set[str] = set()
+    for entry in state_keys:
+        if not isinstance(entry, dict) or not str(entry.get("key") or "").strip():
+            errors.append("every state_keys entry needs a non-empty 'key'")
+            continue
+        key = str(entry["key"])
+        if key in seen:
+            errors.append(f"state_keys has a duplicate key: '{key}'")
+        seen.add(key)
+        if str(entry.get("type") or "").strip().lower() not in STATE_KEY_TYPES:
+            errors.append(
+                f"state_keys entry '{key}': type must be one of "
+                f"{', '.join(STATE_KEY_TYPES)}, got '{entry.get('type')}'"
+            )
 
 
 # ─── Webhook triggers ────────────────────────────

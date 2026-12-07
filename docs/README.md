@@ -51,3 +51,9 @@ See [ARCHITECTURE](../ARCHITECTURE.md) for the data model behind the manifests.
 Run the backend and open the interactive docs (Swagger UI) at
 `http://localhost:8000/docs` (or `/admin`, which redirects there). The full
 route map is in [ARCHITECTURE](../ARCHITECTURE.md#-api-route-map).
+
+## Workflows and the canvas
+
+- The canvas editor: node types, edges, triggers, templates, test runs, cost and state:
+  [canvas.md](canvas.md). The same content ships in the app as the "How this works" tab in the
+  canvas inspector.

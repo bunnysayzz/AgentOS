@@ -112,11 +112,9 @@ test.describe('workflow canvas', () => {
     }
     await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 10_000 })
 
-    // Reload: the detail page defaults to Overview for a workflow
-    // with nodes, so re-open the Canvas tab; the graph must come back
-    // with the same nodes.
+    // Reload: the detail page defaults to the canvas tab (C8), so the
+    // graph must come back with the same nodes.
     await page.reload()
-    await page.getByRole('tab', { name: 'Canvas', exact: true }).click()
     await expect(page.getByTestId('workflow-canvas')).toBeVisible()
     await expect(page.getByTestId('canvas-node-trigger')).toBeVisible()
     await expect.poll(nodeCount).toBe(before + 2)
@@ -124,7 +122,7 @@ test.describe('workflow canvas', () => {
     await expect(page.getByText('Condition (IF)').first()).toBeVisible()
   })
 
-  test('overview shows the steps list read-only, no edit button', async ({ page }) => {
+  test('overview shows the canvas edit card, no steps list', async ({ page }) => {
     const seeded = page.getByText('Research Brief', { exact: true })
     if ((await seeded.count()) > 0) {
       await seeded.first().click()
@@ -135,8 +133,11 @@ test.describe('workflow canvas', () => {
     }
     await page.waitForURL(/\/workflows\/[^/]+$/)
     // A new workflow opens on the canvas tab; switch to Overview.
+    // C8 removed the steps list: Overview now points back at the canvas.
     await page.getByRole('tab', { name: 'Overview', exact: true }).click()
-    await expect(page.getByText('Read-only — edit on the Canvas tab')).toBeVisible()
+    await expect(page.getByText('The canvas is the editor')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Edit steps' })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Open canvas' }).click()
+    await expect(page.getByTestId('workflow-canvas')).toBeVisible()
   })
 })

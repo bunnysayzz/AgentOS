@@ -630,11 +630,18 @@ def _node_input(node: dict, context: dict) -> dict:
     for key, value in (raw or {}).items():
         if isinstance(value, str) and value.startswith("{{") and value.endswith("}}"):
             ref = value[2:-2].strip()
-            # {{ node_id.output }} or {{ node_id }}
+            # {{ node_id.output }} or {{ node_id }}; nested paths walk
+            # through dicts ({{trigger.form.name}}, {{static.key}}).
             parts = ref.split(".")
             upstream = context.get(parts[0])
             if isinstance(upstream, dict):
-                result[key] = upstream.get(parts[1]) if len(parts) > 1 else upstream
+                cur: object = upstream
+                for part in parts[1:]:
+                    if not isinstance(cur, dict):
+                        cur = None
+                        break
+                    cur = cur.get(part)
+                result[key] = cur
             else:
                 result[key] = upstream
         else:
@@ -646,28 +653,32 @@ def _flatten_template_vars(context: dict, execution_input: dict | None) -> dict:
     """Flatten run context into string vars for ``{{node.field}}`` templates.
 
     Each upstream node contributes its id (whole output as JSON) and one
-    var per scalar field of a dict output. The workflow input contributes
+    var per scalar field of a dict output. Nested dicts flatten to dotted
+    paths (``{{trigger.form.name}}``, ``{{node.a.b}}``), so a template can
+    read into a nested output. The workflow input contributes
     ``input`` and ``input.<field>``. Unknown refs are left untouched by
     the renderer so a typo shows up in the output instead of silently
     becoming an empty string.
     """
     variables: dict[str, str] = {}
-    for key, value in (context or {}).items():
+
+    def _flatten(prefix: str, value: object) -> None:
         if isinstance(value, dict):
             for field, field_value in value.items():
-                if isinstance(field_value, (str, int, float, bool)) or field_value is None:
-                    variables[f"{key}.{field}"] = "" if field_value is None else str(field_value)
-            variables[key] = json.dumps(value, default=str)
+                _flatten(f"{prefix}.{field}" if prefix else str(field), field_value)
+            variables[prefix] = json.dumps(value, default=str)
         elif isinstance(value, (str, int, float, bool)) or value is None:
-            variables[key] = "" if value is None else str(value)
+            variables[prefix] = "" if value is None else str(value)
         else:
-            variables[key] = json.dumps(value, default=str)
+            variables[prefix] = json.dumps(value, default=str)
+
+    for key, value in (context or {}).items():
+        _flatten(str(key), value)
     data = execution_input or {}
     if isinstance(data, dict):
         variables["input"] = str(data.get("input") or "") if data.get("input") else json.dumps(data, default=str)
         for field, field_value in data.items():
-            if isinstance(field_value, (str, int, float, bool)) or field_value is None:
-                variables[f"input.{field}"] = "" if field_value is None else str(field_value)
+            _flatten(f"input.{field}", field_value)
     return variables
 
 
@@ -1096,7 +1107,7 @@ async def _execute_workflow_node(
     if ntype == "transform":
         return await _run_workflow_transform(
             db, execution, node, context, graph_nodes,
-            parent_node_id=parent_node_id, edges=edges,
+            parent_node_id=parent_node_id, edges=edges, workflow=workflow,
         )
 
     if ntype == "wait":
@@ -1495,11 +1506,19 @@ async def _run_workflow_transform(
     graph_nodes: dict,
     parent_node_id: str | None = None,
     edges: list[dict] | None = None,
+    workflow: dict | None = None,
 ) -> dict:
     """Set fields from templates. ``drop_others`` drops the rest of the
     input; otherwise the new fields merge over it. The input is the
     node's configured input, or the single upstream node's output when
     the node has no input config.
+
+    C8 (plan 6.2): the fields this node sets are the only writes to flow
+    state and workflow static state. A field whose key is declared in
+    ``dag_definition.state_keys`` updates the run context, so downstream
+    nodes read it as ``{{state.key}}``. With ``write_static`` the same
+    fields persist across runs as ``{{static.key}}``. Only the fields
+    the node sets are written, never the passthrough input.
     """
     config = node.get("config") or {}
     fields = config.get("fields") or []
@@ -1528,6 +1547,7 @@ async def _run_workflow_transform(
     started = time.monotonic()
     try:
         output: dict = {} if config.get("drop_others") else dict(base)
+        written: dict = {}
         for field in fields:
             if not isinstance(field, dict) or not field.get("key"):
                 continue
@@ -1535,6 +1555,34 @@ async def _run_workflow_transform(
             if isinstance(value, str):
                 value = _render_template(value, context, execution.get("input_data"))
             output[str(field["key"])] = value
+            written[str(field["key"])] = value
+        dag = (execution.get("run_definition") or {}).get("dag_definition") or (
+            (workflow or {}).get("dag_definition") or {}
+        )
+        declared = {
+            str(e.get("key"))
+            for e in (dag.get("state_keys") or [])
+            if isinstance(e, dict) and e.get("key")
+        }
+        if declared:
+            state = context.setdefault("state", {})
+            if isinstance(state, dict):
+                for key, value in written.items():
+                    if key in declared:
+                        state[key] = value
+        if config.get("write_static") and workflow is not None:
+            # A failed write fails the node: the run must not claim the
+            # value persisted when it did not. Fields already written
+            # stay written; the error names the key that refused. A
+            # write is visible to later nodes in the same run through
+            # the context copy, and to later runs through the store.
+            for key, value in written.items():
+                workflow_service.set_workflow_static(
+                    db, str(workflow.get("id")), key, value
+                )
+                static = context.setdefault("static", {})
+                if isinstance(static, dict):
+                    static[key] = value
     except Exception as exc:
         await execution_graph_service.update_node_status(
             db, gnode, NodeStatus.FAILED, error_message=str(exc),
@@ -2962,6 +3010,35 @@ async def run_workflow_execution(
                 execution["used_pinned_nodes"] = used_pinned
                 db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
 
+    # C8 namespaces on the run context (plan 6.2): the trigger payload
+    # (``{{trigger.form.name}}`` on form runs, ``{{trigger.<field>}}``
+    # otherwise), durable workflow static state (``{{static.key}}``) and
+    # declared flow-state keys (``{{state.key}}``). Seeded only when the
+    # context does not already carry them, so a resume or a single-node
+    # re-run keeps the values the original run started with.
+    if "trigger" not in context:
+        input_data = execution.get("input_data") or {}
+        trigger_payload: object = None
+        if isinstance(input_data, dict) and input_data:
+            form_workflow = str(workflow.get("trigger_type") or "").lower() == "form"
+            form_submit = str(execution.get("trigger_source") or "") == "form"
+            if isinstance(input_data.get("trigger"), dict) and (form_workflow or form_submit):
+                trigger_payload = {"form": input_data["trigger"]}
+            elif form_workflow:
+                # A test run from the canvas drawer sends the bare form
+                # values instead of the {"trigger": ...} wrapper.
+                trigger_payload = {"form": input_data}
+            else:
+                trigger_payload = input_data
+        if trigger_payload is not None:
+            context["trigger"] = trigger_payload
+    if "static" not in context:
+        context["static"] = workflow_service.get_workflow_static(
+            db, str(workflow.get("id") or "")
+        )
+    if "state" not in context:
+        context["state"] = {}
+
     # On resume after an approval gate, skip everything up to and including
     # the parked gate (its upstream nodes already ran; context is preserved).
     # A tool-level approval parks an agent node instead: the node itself
@@ -3014,7 +3091,17 @@ async def run_workflow_execution(
         ):
             return
         await workflow_service.complete_execution(
-            db, fresh or execution, output_data={"results": {k: v for k, v in context.items()}}
+            db,
+            fresh or execution,
+            # The trigger payload and the static snapshot are re-seeded
+            # fresh at run start, so they are not run results; flow
+            # state stays, so a single-node re-run keeps the values its
+            # upstream transforms wrote.
+            output_data={
+                "results": {
+                    k: v for k, v in context.items() if k not in ("trigger", "static")
+                }
+            },
         )
         # Child-run ledger sums plus the remaining graph spend, written
         # once at finish; carry those totals onto the execution row and

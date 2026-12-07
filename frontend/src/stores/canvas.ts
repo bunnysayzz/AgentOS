@@ -62,6 +62,11 @@ export interface CanvasStore {
   selectedSubSlot: 'model' | 'memory' | 'tools' | null
   /** DAG-level validation errors (block save/run). */
   validationErrors: string[]
+  /** Non-blocking validation warnings (unknown template refs,
+      undeclared state keys): shown, never blocking. */
+  validationWarnings: string[]
+  /** Node copied with Ctrl+C / the copy button, for paste (C8). */
+  copiedNode: CanvasNode | null
   nodeErrors: Record<string, string[]>
   dirty: boolean
   /** Node id whose `+` stub was clicked; the palette connects from it. */
@@ -83,6 +88,11 @@ export interface CanvasStore {
   addNode: (type: string, position?: { x: number; y: number }) => string | null
   removeNode: (id: string) => void
   duplicateNode: (id: string) => void
+  copyNode: (id: string) => void
+  pasteNode: () => void
+  /** Replace the canvas with a template DAG (C8): layered positions
+      from the C1 auto-layout, template state_keys kept in extraDag. */
+  applyTemplate: (dag: DagDefinition, triggerType?: string) => void
   updateNode: (id: string, patch: { name?: string; config?: Record<string, unknown> }) => void
   connectNodes: (source: string, target: string, sourceHandle?: string | null) => boolean
   selectNode: (id: string | null) => void
@@ -145,6 +155,7 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
       nodes: stamped,
       edges,
       validationErrors: combinedErrors(result, nodes),
+      validationWarnings: result.warnings,
       nodeErrors: result.nodeErrors,
       dirty: savedKey === null ? false : key !== savedKey,
       canUndo: past.length > 0,
@@ -159,6 +170,7 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
       nodes: withErrors(nodes, result.nodeErrors),
       edges,
       validationErrors: combinedErrors(result, nodes),
+      validationWarnings: result.warnings,
       nodeErrors: result.nodeErrors,
       dirty: savedKey === null ? false : key !== savedKey,
       canUndo: past.length > 0,
@@ -172,6 +184,8 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
     selectedNodeId: null,
     selectedSubSlot: null,
     validationErrors: [],
+    validationWarnings: [],
+    copiedNode: null,
     nodeErrors: {},
     dirty: false,
     pendingConnectionFrom: null,
@@ -200,6 +214,7 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
         selectedNodeId: null,
         pendingConnectionFrom: null,
         validationErrors: combinedErrors(result, nodes),
+        validationWarnings: result.warnings,
         nodeErrors: result.nodeErrors,
         dirty: false,
         canUndo: false,
@@ -213,6 +228,7 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
       set({
         nodeTypes,
         validationErrors: combinedErrors(result, nodes),
+        validationWarnings: result.warnings,
         nodeErrors: result.nodeErrors,
         nodes: withErrors(nodes, result.nodeErrors),
       })
@@ -347,6 +363,44 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
       }
       refresh([...nodes, copy], edges, { history: true })
       set({ selectedNodeId: copyId })
+    },
+
+    copyNode: (id) => {
+      const src = get().nodes.find((n) => n.id === id)
+      if (!src || src.id === TRIGGER_NODE_ID) return
+      set({ copiedNode: structuredClone(src) })
+    },
+
+    pasteNode: () => {
+      const { nodes, edges, copiedNode } = get()
+      if (!copiedNode) return
+      const copyId = nextNodeId()
+      const copy: CanvasNode = {
+        ...structuredClone(copiedNode),
+        id: copyId,
+        position: { x: copiedNode.position.x + 40, y: copiedNode.position.y + 40 },
+        selected: false,
+        data: { ...structuredClone(copiedNode.data), name: `${copiedNode.data.name} copy` },
+      }
+      refresh([...nodes, copy], edges, { history: true })
+      set({ selectedNodeId: copyId })
+    },
+
+    applyTemplate: (dag, triggerType) => {
+      const { nodeTypes, extraDag } = get()
+      const { nodes, edges } = dagToFlow(dag, nodeTypes, triggerType)
+      // A template replaces the canvas; the previous DAG is one undo away.
+      refresh(nodes, edges, { history: true })
+      set({
+        selectedNodeId: null,
+        pendingConnectionFrom: null,
+        // Template-level keys (state_keys) ride in extraDag so a save
+        // keeps them; pinData and anything else already there survives.
+        extraDag: {
+          ...extraDag,
+          ...(dag.state_keys ? { state_keys: dag.state_keys } : {}),
+        },
+      })
     },
 
     updateNode: (id, patch) => {
@@ -488,6 +542,8 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
         selectedNodeId: null,
         selectedSubSlot: null,
         validationErrors: [],
+        validationWarnings: [],
+        copiedNode: null,
         nodeErrors: {},
         dirty: false,
         pendingConnectionFrom: null,

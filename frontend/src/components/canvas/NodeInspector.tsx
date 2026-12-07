@@ -7,6 +7,7 @@ import { toast } from '@/components/Toast'
 import { getApiBaseUrl } from '@/utils/runtimeEnv'
 import { useCanvasStore } from '@/stores/canvas'
 import type { NodeTypeEntry } from '@/types/canvas'
+import CanvasHelp from '@/components/canvas/CanvasHelp'
 import { getProviderLabel, type ProviderConfig } from '@/components/providers/types'
 import { cn } from '@/utils/cn'
 
@@ -803,6 +804,46 @@ export default function NodeInspector({
   const nodes = useCanvasStore((s) => s.nodes)
   const updateNode = useCanvasStore((s) => s.updateNode)
   const options = useRefOptions(wsId)
+  const [tab, setTab] = useState<'inspector' | 'help'>('inspector')
+
+  const tabs = (
+    <div className="flex gap-1 rounded-lg border border-surface-700/50 bg-surface-800/50 p-1" role="tablist" aria-label="Inspector panels">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={tab === 'inspector'}
+        onClick={() => setTab('inspector')}
+        className={cn(
+          'flex-1 rounded-md px-2 py-1 text-xs font-medium transition-colors',
+          tab === 'inspector' ? 'bg-surface-700 text-white' : 'text-surface-400 hover:text-surface-200',
+        )}
+      >
+        Inspector
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={tab === 'help'}
+        onClick={() => setTab('help')}
+        data-testid="inspector-help-tab"
+        className={cn(
+          'flex-1 rounded-md px-2 py-1 text-xs font-medium transition-colors',
+          tab === 'help' ? 'bg-surface-700 text-white' : 'text-surface-400 hover:text-surface-200',
+        )}
+      >
+        How this works
+      </button>
+    </div>
+  )
+
+  if (tab === 'help') {
+    return (
+      <div className="w-72 shrink-0 border-l border-surface-800 bg-surface-900/50 p-4 space-y-4 overflow-y-auto">
+        {tabs}
+        <CanvasHelp />
+      </div>
+    )
+  }
   const providersQuery = useQuery({
     queryKey: ['canvas-providers'],
     queryFn: () => api.get<ProviderConfig[]>('/mcp/providers').then((r) => r.data),
@@ -814,6 +855,7 @@ export default function NodeInspector({
   if (!node || node.id === 'trigger') {
     return (
       <div className="w-72 shrink-0 border-l border-surface-800 bg-surface-900/50 p-4 space-y-4 overflow-y-auto">
+        {tabs}
         <h3 className="font-medium text-sm">Workflow</h3>
         <div className="space-y-2 text-sm">
           <div className="flex justify-between gap-2">
@@ -857,6 +899,7 @@ export default function NodeInspector({
 
   return (
     <div className="w-72 shrink-0 border-l border-surface-800 bg-surface-900/50 p-4 space-y-4 overflow-y-auto">
+      {tabs}
       <div>
         <p className="text-[10px] font-semibold uppercase tracking-wider text-surface-500">
           {entry?.label || node.data.nodeType}
