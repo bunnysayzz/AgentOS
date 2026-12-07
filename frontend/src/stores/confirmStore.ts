@@ -13,6 +13,9 @@ export interface ConfirmOptions {
   cancelText?: string
   variant?: 'danger' | 'warning' | 'info'
   onConfirm: () => void | Promise<void>
+  /** Runs when the dialog is dismissed without confirming (Cancel, X,
+      backdrop). Lets a navigation guard reset its blocker. */
+  onCancel?: () => void
 }
 
 interface ConfirmState {

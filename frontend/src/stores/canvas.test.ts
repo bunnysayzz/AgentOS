@@ -5,9 +5,13 @@ import {
   flowToDag,
   autoLayout,
   validateDagClient,
+  AGENT_ROW_PITCH,
+  PLAIN_ROW_PITCH,
+  rowPitchForNodeType,
   type DagDefinition,
   type NodeTypeEntry,
 } from '@/types/canvas'
+import { CANVAS_TEMPLATES } from '@/components/canvas/templates'
 
 function entry(
   type: string,
@@ -124,7 +128,7 @@ describe('validateDagClient', () => {
     expect(result.errors).toContain('DAG contains a cycle - workflows must be acyclic')
   })
 
-  it('flags a disconnected node and a malformed condition expression', () => {
+  it('flags a disconnected node as a warning and a malformed condition expression as an error', () => {
     const dag: DagDefinition = {
       nodes: [
         { id: 'a', type: 'agent', name: 'A', config: { agent_id: 'a1' } },
@@ -137,7 +141,8 @@ describe('validateDagClient', () => {
       ],
     }
     const result = validateDagClient(dag, REGISTRY)
-    expect(result.nodeErrors.d).toContain('disconnected (no incoming or outgoing edges)')
+    expect(result.nodeWarnings.d).toContain('disconnected (no incoming or outgoing edges)')
+    expect(result.nodeErrors.d).toBeUndefined()
     expect(result.nodeErrors.c).toContain("condition node: unknown operator 'bogus'")
     expect(result.nodeErrors.c).toContain("condition expression needs a 'left' value")
   })
@@ -202,19 +207,22 @@ describe('canvas store', () => {
     expect(after.nodeErrors[id!]).toContain('missing required config: tool_id')
   })
 
-  it('validationErrors folds node errors in, so save/run stay blocked', () => {
+  it('validationErrors folds node errors in, but a disconnected node only warns', () => {
     const s = useCanvasStore.getState()
     s.loadDag(SEEDED_DAG, REGISTRY, 'manual')
     const id = useCanvasStore.getState().addNode('condition', { x: 500, y: 80 })
     const after = useCanvasStore.getState()
     // The condition node ships with a default expression, so the only
-    // error is that it is not connected yet.
-    expect(after.nodeErrors[id!]).toEqual(['disconnected (no incoming or outgoing edges)'])
-    expect(after.validationErrors).toContain(
+    // finding is that it is not connected yet: a warning, not a block.
+    expect(after.nodeWarnings[id!]).toEqual(['disconnected (no incoming or outgoing edges)'])
+    expect(after.nodeErrors[id!]).toBeUndefined()
+    expect(after.validationErrors).toEqual([])
+    expect(after.validationWarnings).toContain(
       "Node 'Condition': disconnected (no incoming or outgoing edges)",
     )
     expect(useCanvasStore.getState().connectNodes('summarize', id!)).toBe(true)
     expect(useCanvasStore.getState().validationErrors).toEqual([])
+    expect(useCanvasStore.getState().validationWarnings).toEqual([])
   })
 
   it('refuses an unavailable node type', () => {
@@ -395,5 +403,144 @@ describe('validateDagClient warnings (C8)', () => {
     expect(useCanvasStore.getState().validationWarnings).toEqual([
       "template references undeclared state key 'other'",
     ])
+  })
+})
+
+describe('disconnected nodes warn, never block save (W-P0-2 / C-P2-1)', () => {
+  it('validateDagClient reports a disconnected node as a warning, not an error', () => {
+    const dag: DagDefinition = {
+      nodes: [
+        { id: 'a', type: 'agent', name: 'A', config: { agent_id: 'a1' } },
+        { id: 'c', type: 'condition', name: 'C', config: { expression: { operator: 'bogus' } } },
+        { id: 'd', type: 'agent', name: 'D', config: { agent_id: 'a1' } },
+      ],
+      edges: [
+        { source: 'trigger', target: 'a' },
+        { source: 'a', target: 'c' },
+      ],
+    }
+    const result = validateDagClient(dag, REGISTRY)
+    // The disconnected node is a warning: it saves, it just never runs.
+    expect(result.nodeErrors.d).toBeUndefined()
+    expect(result.nodeWarnings.d).toContain('disconnected (no incoming or outgoing edges)')
+    expect(result.errors).toEqual([])
+    expect(result.warnings).toContain("Node 'D': disconnected (no incoming or outgoing edges)")
+    // The real error on the condition node is still a hard error.
+    expect(result.nodeErrors.c).toContain("condition node: unknown operator 'bogus'")
+  })
+
+  it('store keeps a disconnected node saveable and surfaces the warning', () => {
+    const s = useCanvasStore.getState()
+    s.loadDag(
+      {
+        nodes: [
+          { id: 'a', type: 'agent', name: 'A', config: { agent_id: 'a1' } },
+          { id: 'd', type: 'agent', name: 'D', config: { agent_id: 'a1' } },
+        ],
+        edges: [{ source: 'trigger', target: 'a' }],
+      },
+      REGISTRY,
+      'manual',
+    )
+    const after = useCanvasStore.getState()
+    expect(after.validationErrors).toEqual([])
+    expect(after.nodeWarnings.d).toContain('disconnected (no incoming or outgoing edges)')
+    expect(after.validationWarnings).toContain("Node 'D': disconnected (no incoming or outgoing edges)")
+    // The node card carries the warning (amber dot), not a red error.
+    expect(after.nodes.find((n) => n.id === 'd')?.data.warnings).toContain(
+      'disconnected (no incoming or outgoing edges)',
+    )
+    expect(after.nodes.find((n) => n.id === 'd')?.data.errors).toEqual([])
+    // Connecting the node clears the warning.
+    useCanvasStore.getState().connectNodes('a', 'd')
+    const connected = useCanvasStore.getState()
+    expect(connected.nodeWarnings.d).toBeUndefined()
+    expect(connected.validationWarnings).toEqual([])
+  })
+
+  it('duplicate and paste land clear of the original and stay saveable', () => {
+    const s = useCanvasStore.getState()
+    s.loadDag(SEEDED_DAG, REGISTRY, 'manual')
+    const before = useCanvasStore.getState().nodes.find((n) => n.id === 'respond')!
+    useCanvasStore.getState().duplicateNode('respond')
+    const dup = useCanvasStore.getState().nodes.find((n) => n.data.name === 'Draft response copy')!
+    expect(dup.position.x).toBe(before.position.x)
+    expect(dup.position.y - before.position.y).toBeGreaterThanOrEqual(AGENT_ROW_PITCH)
+    expect(useCanvasStore.getState().validationErrors).toEqual([])
+    useCanvasStore.getState().copyNode('classify')
+    useCanvasStore.getState().pasteNode()
+    const paste = useCanvasStore.getState().nodes.find((n) => n.data.name === 'Classify ticket copy')!
+    const orig = useCanvasStore.getState().nodes.find((n) => n.id === 'classify')!
+    expect(paste.position.y - orig.position.y).toBeGreaterThanOrEqual(AGENT_ROW_PITCH)
+    expect(useCanvasStore.getState().validationErrors).toEqual([])
+  })
+})
+
+describe('autoLayout row pitch (V-P0-1 / U-P1-6)', () => {
+  it('agent nodes get the tall pitch, plain nodes the short one', () => {
+    expect(rowPitchForNodeType('agent')).toBe(AGENT_ROW_PITCH)
+    expect(AGENT_ROW_PITCH).toBeGreaterThanOrEqual(170)
+    expect(rowPitchForNodeType('tool')).toBe(PLAIN_ROW_PITCH)
+    expect(PLAIN_ROW_PITCH).toBeGreaterThanOrEqual(100)
+  })
+
+  it('two agent nodes in one column do not overlap', () => {
+    const dag: DagDefinition = {
+      nodes: [
+        { id: 'a1', type: 'agent', name: 'Triage', config: { agent_id: 'a1' } },
+        { id: 'a2', type: 'agent', name: 'Knowledge', config: { agent_id: 'a1' } },
+      ],
+      edges: [
+        { source: 'trigger', target: 'a1' },
+        { source: 'trigger', target: 'a2' },
+      ],
+    }
+    const positions = autoLayout(dag)
+    const y1 = positions.get('a1')!.y
+    const y2 = positions.get('a2')!.y
+    // A rendered agent node is ~157-190px tall (card + name + sub-slots).
+    expect(Math.abs(y2 - y1)).toBeGreaterThanOrEqual(170)
+    expect(positions.get('a1')!.x).toBe(positions.get('a2')!.x)
+  })
+
+  it('repairs stored positions that stack agent nodes on top of each other', () => {
+    // The v13 live shape: four agent nodes stored at the same spot.
+    const stacked: DagDefinition = {
+      nodes: [
+        { id: 'triage', type: 'agent', name: 'Triage', position: { x: 80, y: 80 }, config: { agent_id: 'a1' } },
+        { id: 'knowledge', type: 'agent', name: 'Knowledge', position: { x: 80, y: 80 }, config: { agent_id: 'a1' } },
+        { id: 'draft', type: 'agent', name: 'Draft', position: { x: 80, y: 80 }, config: { agent_id: 'a1' } },
+        { id: 'review', type: 'agent', name: 'Review', position: { x: 80, y: 80 }, config: { agent_id: 'a1' } },
+      ],
+      edges: [
+        { source: 'trigger', target: 'triage' },
+        { source: 'trigger', target: 'knowledge' },
+        { source: 'trigger', target: 'draft' },
+        { source: 'trigger', target: 'review' },
+      ],
+    }
+    const positions = autoLayout(stacked)
+    const ys = ['triage', 'knowledge', 'draft', 'review'].map((id) => positions.get(id)!.y).sort((a, b) => a - b)
+    for (let i = 1; i < ys.length; i++) {
+      expect(ys[i] - ys[i - 1]).toBeGreaterThanOrEqual(170)
+    }
+    // The first node keeps its stored spot; the rest are moved apart.
+    expect(positions.get('triage')).toEqual({ x: 80, y: 80 })
+  })
+
+  it('support-triage template lays out with no overlapping nodes', () => {
+    const template = CANVAS_TEMPLATES.find((t) => t.id === 'support-triage')!
+    const positions = autoLayout(template.dag)
+    const byId = new Map(template.dag.nodes!.map((n) => [n.id, n]))
+    const placed = [...positions.entries()].map(([id, pos]) => ({ id, ...pos, type: byId.get(id)!.type }))
+    for (let i = 0; i < placed.length; i++) {
+      for (let j = i + 1; j < placed.length; j++) {
+        const a = placed[i]
+        const b = placed[j]
+        if (a.x !== b.x) continue
+        const pitch = Math.min(rowPitchForNodeType(a.type), rowPitchForNodeType(b.type))
+        expect(Math.abs(a.y - b.y)).toBeGreaterThanOrEqual(pitch)
+      }
+    }
   })
 })

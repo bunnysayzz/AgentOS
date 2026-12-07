@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Background,
@@ -20,6 +20,7 @@ import {
   type CanvasExecution,
 } from '@/services/graphql'
 import { useCanvasStore } from '@/stores/canvas'
+import { useConfirmStore } from '@/stores/confirmStore'
 import { apiErrorMessage, type WorkflowExecution } from '@/types/api'
 import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
@@ -144,6 +145,9 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const wrapperRef = useRef<HTMLDivElement>(null)
   const [testDrawerOpen, setTestDrawerOpen] = useState(false)
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false)
+  // Which hard error the autosave-paused notice was dismissed for;
+  // a new error shows it again.
+  const [autosaveNoteDismissedFor, setAutosaveNoteDismissedFor] = useState<string | null>(null)
   const saveRef = useRef<() => void>(() => {})
 
   // ── C7 run mode: a watched test run, polled every 2s until terminal.
@@ -268,13 +272,77 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   }, [save])
 
   // Autosave 2 seconds after the last change, only while the DAG is
-  // client-side valid. An invalid DAG never reaches the server: the
-  // top bar shows the first error and the node cards show theirs.
+  // client-side valid. A disconnected node is a warning, not an error,
+  // so it no longer pauses autosave: valid edits save on schedule, and
+  // a hard error shows the dismissible notice below instead of the
+  // canvas silently sitting unsaved.
   useEffect(() => {
     if (!dirty || validationErrors.length > 0) return
     const t = setTimeout(() => saveRef.current(), 2000)
     return () => clearTimeout(t)
   }, [dirty, validationErrors, nodes, edges])
+
+  // Leaving with unsaved changes warns instead of silently discarding
+  // them (C-P2-3): refresh/close/tab-away via beforeunload, in-app
+  // navigation via the router blocker below.
+  useEffect(() => {
+    if (!dirty) return
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [dirty])
+
+  // In-app navigation guard (C-P2-3). The app uses a plain BrowserRouter,
+  // which has no useBlocker, and this router version dropped history.block,
+  // so the guard intercepts plain left-clicks on in-app links while the
+  // canvas is dirty (capture phase, before React Router sees the click).
+  // Confirming navigates to the clicked link; cancelling stays put.
+  // Refresh/close/tab-away is covered by the beforeunload guard above.
+  const navigate = useNavigate()
+  const pendingNavRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!dirty) return
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+      const anchor = (e.target as HTMLElement | null)?.closest?.('a[href]')
+      if (!anchor) return
+      const href = anchor.getAttribute('href') || ''
+      if (!href.startsWith('/') || href.startsWith('//')) return
+      if (anchor.getAttribute('target') === '_blank') return
+      let url: URL
+      try {
+        url = new URL(href, window.location.origin)
+      } catch {
+        return
+      }
+      if (url.pathname === window.location.pathname && url.search === window.location.search) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (pendingNavRef.current) return
+      const dest = url.pathname + url.search + url.hash
+      pendingNavRef.current = dest
+      useConfirmStore.getState().show({
+        title: 'Leave without saving?',
+        message: 'You have unsaved canvas changes. Leaving now discards them.',
+        variant: 'warning',
+        confirmText: 'Leave anyway',
+        cancelText: 'Stay',
+        onConfirm: () => {
+          const target = pendingNavRef.current
+          pendingNavRef.current = null
+          if (target) navigate(target)
+        },
+        onCancel: () => {
+          pendingNavRef.current = null
+        },
+      })
+    }
+    window.addEventListener('click', onClick, true)
+    return () => window.removeEventListener('click', onClick, true)
+  }, [dirty, navigate])
 
   // Keyboard: Delete removes the node, Ctrl+Z / Ctrl+Shift+Z undo/redo,
   // Ctrl+D duplicates, Ctrl+C / Ctrl+V copy/paste, Ctrl+S saves. Never
@@ -366,6 +434,8 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const lastRun = execList[0]
   const firstError = validationErrors[0]
   const firstWarning = validationWarnings[0]
+  const showAutosaveNote =
+    dirty && validationErrors.length > 0 && autosaveNoteDismissedFor !== firstError
 
   // ── C7 run overlay: the polled execution's per-node rows, keyed by
   // DAG node id, merged onto the store nodes for display only. The
@@ -624,6 +694,26 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         </div>
       </div>
 
+      {/* Autosave is paused by a hard error: say so, with the error and
+          a dismiss button, instead of leaving "Unsaved changes" sitting
+          there with no explanation. */}
+      {showAutosaveNote && (
+        <div
+          className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300"
+          data-testid="autosave-paused-notice"
+          role="status"
+        >
+          <span>Autosave is paused until this is fixed: {firstError}</span>
+          <button
+            type="button"
+            onClick={() => setAutosaveNoteDismissedFor(firstError ?? null)}
+            className="ml-auto btn-secondary text-xs py-1 px-2"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* C7 run banner: live status, totals, trace, approval, debug. */}
       {runMode && activeExecution && (
         <div
@@ -820,8 +910,9 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         </ErrorBoundary>
       </div>
       <p className="text-[11px] text-surface-500">
-        The canvas edits the stored DAG; the engine runs the same DAG. Save is explicit (Ctrl+S) with autosave 2s after
-        the last change. Delete removes the selected node, Ctrl+D duplicates it, Ctrl+C / Ctrl+V copy and paste it.
+        The canvas edits the stored DAG; the engine runs the same DAG. Autosave runs 2s after the last change and
+        saves valid edits; a disconnected node only warns, it never blocks saving. Delete removes the selected node,
+        Ctrl+D duplicates it, Ctrl+C / Ctrl+V copy and paste it.
       </p>
       {templatePickerOpen && (
         <TemplatePicker

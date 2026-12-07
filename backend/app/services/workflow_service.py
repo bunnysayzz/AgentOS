@@ -149,19 +149,40 @@ def validate_dag(dag: dict | None) -> list[str]:
     if node_ids and _has_cycle(nodes, edges):
         errors.append("DAG contains a cycle - workflows must be acyclic")
 
-    if edges:
-        connected = set()
-        for edge in edges:
-            if edge.get("source"):
-                connected.add(edge["source"])
-            if edge.get("target"):
-                connected.add(edge["target"])
-        disconnected = node_ids - connected
-        if len(disconnected) != len(node_ids):
-            for nid in disconnected:
-                errors.append(f"Node '{nid}' is disconnected (no incoming or outgoing edges)")
-
     return errors
+
+
+def validate_dag_warnings(dag: dict | None) -> list[str]:
+    """Non-blocking DAG warnings. A disconnected node still saves: the
+    engine walks from the trigger, so a node with no edges simply never
+    runs. It used to be a save error, which stranded the whole canvas
+    whenever one node (e.g. a fresh duplicate or paste) had no edges
+    yet, and autosave would then sit unsaved until the user left.
+    Same rule as the old error: only reported when some nodes are
+    connected and others are not; a DAG with no edges at all (one fresh
+    node, or a blank canvas) is not "disconnected"."""
+    if not dag:
+        return []
+    nodes = dag.get("nodes", [])
+    edges = dag.get("edges", [])
+    if not nodes or not edges:
+        return []
+    node_ids = {n.get("id") for n in nodes if n.get("id")}
+    if not node_ids:
+        return []
+    connected: set[str] = set()
+    for edge in edges:
+        if edge.get("source"):
+            connected.add(edge["source"])
+        if edge.get("target"):
+            connected.add(edge["target"])
+    disconnected = node_ids - connected
+    if len(disconnected) == len(node_ids):
+        return []
+    return [
+        f"Node '{nid}' is disconnected (no incoming or outgoing edges)"
+        for nid in sorted(disconnected)
+    ]
 
 
 async def _validate_agent_subslots(

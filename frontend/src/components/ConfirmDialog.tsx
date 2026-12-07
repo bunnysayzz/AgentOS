@@ -44,6 +44,11 @@ export default function ConfirmDialog() {
     }
   }, [options, close])
 
+  const handleCancel = useCallback(() => {
+    options?.onCancel?.()
+    close()
+  }, [options, close])
+
   if (!options) return null
 
   const styles = variantStyles[options.variant || 'danger']
@@ -56,7 +61,7 @@ export default function ConfirmDialog() {
           'fixed inset-0 z-50 bg-black/60 transition-opacity duration-200',
           animating ? 'opacity-100' : 'opacity-0',
         )}
-        onClick={close}
+        onClick={handleCancel}
       />
 
       {/* Dialog */}
@@ -82,7 +87,7 @@ export default function ConfirmDialog() {
               <p className="mt-1 text-sm text-surface-400">{options.message}</p>
             </div>
             <button
-              onClick={close}
+              onClick={handleCancel}
               className="flex-shrink-0 p-1 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-colors"
             >
               <XIcon size={16} />
@@ -91,7 +96,7 @@ export default function ConfirmDialog() {
 
           <div className="flex items-center gap-3 mt-6 justify-end">
             <button
-              onClick={close}
+              onClick={handleCancel}
               disabled={loading}
               className="btn-secondary"
             >

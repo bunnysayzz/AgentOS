@@ -39,6 +39,10 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
   const d = data as unknown as CanvasNodeData
   const errors = d.errors || []
   const hasError = errors.length > 0
+  // Non-blocking warnings (e.g. disconnected): amber dot, shown only
+  // when the node has no hard error.
+  const warnings = d.warnings || []
+  const hasWarning = !hasError && warnings.length > 0
   const isCondition = d.nodeType === 'condition'
   const isAgent = d.nodeType === 'agent'
   const isSwitch = d.nodeType === 'switch'
@@ -102,6 +106,15 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
             className="ml-auto shrink-0 w-4 h-4 rounded-full bg-red-500 text-white text-[10px] leading-4 text-center font-bold"
             title={errors.join('; ')}
             data-testid={`node-error-${id}`}
+          >
+            !
+          </span>
+        )}
+        {hasWarning && (
+          <span
+            className="ml-auto shrink-0 w-4 h-4 rounded-full bg-amber-500 text-white text-[10px] leading-4 text-center font-bold"
+            title={warnings.join('; ')}
+            data-testid={`node-warning-${id}`}
           >
             !
           </span>
