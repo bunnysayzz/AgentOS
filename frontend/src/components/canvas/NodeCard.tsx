@@ -5,6 +5,7 @@ import {
   TrashIcon, WorkflowIcon, ZapIcon,
 } from '@/components/Icons'
 import { GROUP_BORDER, TRIGGER_NODE_ID, type CanvasNodeData } from '@/types/canvas'
+import { normalizeSwitchCases } from '@/utils/switchCases'
 import { useCanvasStore } from '@/stores/canvas'
 import { cn } from '@/utils/cn'
 
@@ -44,7 +45,7 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
   const cfg = (d.config || {}) as Record<string, unknown>
   const switchHandles: string[] = isSwitch
     ? [
-        ...((cfg.cases as { label?: string }[] | undefined) || [])
+        ...normalizeSwitchCases(cfg.cases)
           .map((c) => String(c?.label || ''))
           .filter(Boolean),
         'default',
@@ -312,8 +313,7 @@ function configuredSummary(d: CanvasNodeData): string {
     case 'orchestrator':
       return cfg.orchestrator_id ? 'orchestrator bound' : 'no orchestrator bound'
     case 'switch': {
-      const cases = (cfg.cases as { label?: string }[] | undefined) || []
-      const labels = cases.map((c) => String(c?.label || '')).filter(Boolean)
+      const labels = normalizeSwitchCases(cfg.cases).map((c) => String(c?.label || '')).filter(Boolean)
       return labels.length > 0 ? `cases: ${labels.join(', ')}` : 'no cases'
     }
     case 'merge':

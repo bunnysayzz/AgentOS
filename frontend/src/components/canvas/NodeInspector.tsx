@@ -6,6 +6,7 @@ import { apiErrorMessage } from '@/types/api'
 import { toast } from '@/stores/toastStore'
 import { getApiBaseUrl } from '@/utils/runtimeEnv'
 import { useCanvasStore } from '@/stores/canvas'
+import { normalizeSwitchCases } from '@/utils/switchCases'
 import type { NodeTypeEntry } from '@/types/canvas'
 import CanvasHelp from '@/components/canvas/CanvasHelp'
 import { getProviderLabel, type ProviderConfig } from '@/components/providers/types'
@@ -209,6 +210,9 @@ function SchemaField({
         description={description}
         value={value}
         onChange={onChange}
+        placeholder={
+          prop.type === 'array' ? '[{"label": "approved", "expression": "..."}]' : '{}'
+        }
       />
     )
   }
@@ -235,12 +239,14 @@ function JsonField({
   description,
   value,
   onChange,
+  placeholder = '{}',
 }: {
   fieldKey: string
   label: string
   description: string
   value: unknown
   onChange: (value: unknown) => void
+  placeholder?: string
 }) {
   const [text, setText] = useState(() =>
     value === undefined ? '' : JSON.stringify(value, null, 2),
@@ -266,7 +272,7 @@ function JsonField({
             setError('Not valid JSON yet')
           }
         }}
-        placeholder="{}"
+        placeholder={placeholder}
         className={cn('input-field w-full mt-1 py-1.5 text-sm font-mono', error && 'border-red-500/60')}
         data-testid={`inspector-field-${fieldKey}`}
       />
@@ -837,6 +843,16 @@ export default function NodeInspector({
     </div>
   )
 
+  // Hooks must all run before any early return below: the providers
+  // query used to sit after the help-tab return, so flipping to
+  // "How this works" changed the hook count and React threw error
+  // #300, taking the whole canvas down with it.
+  const providersQuery = useQuery({
+    queryKey: keys.canvasProviders,
+    queryFn: () => api.get<ProviderConfig[]>('/mcp/providers').then((r) => r.data),
+  })
+  const providers = Array.isArray(providersQuery.data) ? providersQuery.data : []
+
   if (tab === 'help') {
     return (
       <div className="w-72 shrink-0 border-l border-surface-800 bg-surface-900/50 p-4 space-y-4 overflow-y-auto">
@@ -845,11 +861,6 @@ export default function NodeInspector({
       </div>
     )
   }
-  const providersQuery = useQuery({
-    queryKey: keys.canvasProviders,
-    queryFn: () => api.get<ProviderConfig[]>('/mcp/providers').then((r) => r.data),
-  })
-  const providers = Array.isArray(providersQuery.data) ? providersQuery.data : []
 
   const node = nodes.find((n) => n.id === selectedNodeId)
 
@@ -892,6 +903,11 @@ export default function NodeInspector({
   const config = node.data.config || {}
 
   const setField = (key: string, value: unknown) => {
+    // Switch cases are free-form JSON in the field but the card, the
+    // client validator and the backend all expect an array. An object
+    // here used to crash the card render, so normalize it on the way
+    // in; the stored config is always the array form.
+    if (key === 'cases') value = normalizeSwitchCases(value)
     const next = { ...config }
     if (value === undefined) delete next[key]
     else next[key] = value

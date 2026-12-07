@@ -25,6 +25,7 @@ import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
 import { getApiBaseUrl } from '@/utils/runtimeEnv'
 import Palette from '@/components/canvas/Palette'
+import ErrorBoundary from '@/components/ErrorBoundary'
 import NodeInspector from '@/components/canvas/NodeInspector'
 import TestDrawer from '@/components/canvas/TestDrawer'
 import TemplatePicker from '@/components/canvas/TemplatePicker'
@@ -779,7 +780,20 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             />
           )}
         </div>
-        <NodeInspector
+        {/* The inspector is wrapped on its own so a bad panel can never
+            take the whole canvas down again: a crash here used to
+            unmount the app and drop unsaved nodes and bindings. */}
+        <ErrorBoundary
+          fallback={
+            <div className="w-72 shrink-0 border-l border-surface-800 bg-surface-900/50 p-4 space-y-2 overflow-y-auto">
+              <h3 className="font-medium text-sm">Inspector unavailable</h3>
+              <p className="text-xs text-surface-500">
+                The inspector panel hit an error. Your canvas is untouched, pick a node to try again.
+              </p>
+            </div>
+          }
+        >
+          <NodeInspector
           wsId={wsId}
           nodeTypes={registry || []}
           workflow={{
@@ -802,7 +816,8 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           }
           onPinNode={pinNode}
           onUnpinNode={unpinNode}
-        />
+          />
+        </ErrorBoundary>
       </div>
       <p className="text-[11px] text-surface-500">
         The canvas edits the stored DAG; the engine runs the same DAG. Save is explicit (Ctrl+S) with autosave 2s after
