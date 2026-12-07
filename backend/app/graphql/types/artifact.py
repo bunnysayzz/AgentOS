@@ -29,6 +29,7 @@ class Artifact:
     metadata: JSON | None
     version: int
     storage_backend: str | None
+    run_id: str | None
     has_stored_bytes: bool
     created_at: datetime
     updated_at: datetime | None
@@ -50,6 +51,7 @@ class Artifact:
             else row.get("metadata"),
             version=int(row.get("version") or 1),
             storage_backend=storage_backend,
+            run_id=str(row["run_id"]) if row.get("run_id") else None,
             has_stored_bytes=bool(storage_backend)
             and (row.get("size_bytes") or 0) > 0,
             created_at=parse_datetime(row.get("created_at"))

@@ -175,6 +175,7 @@ type Agent {
   maxTokens: Int!
   config: JSON
   toolIds: [String!]
+  saveOutputAsArtifact: Boolean!
   status: AgentStatus!
   version: Int!
   createdAt: DateTime!
@@ -213,6 +214,7 @@ input AgentCreateInput {
   maxTokens: Int
   config: JSON
   toolIds: [String!]
+  saveOutputAsArtifact: Boolean
 }
 
 """An edge in a connection."""
@@ -266,6 +268,7 @@ input AgentUpdateInput {
   maxTokens: Int
   config: JSON
   toolIds: [String!]
+  saveOutputAsArtifact: Boolean
   status: AgentStatus
 }
 
@@ -314,6 +317,7 @@ type Artifact {
   metadata: JSON
   version: Int!
   storageBackend: String
+  runId: String
   hasStoredBytes: Boolean!
   createdAt: DateTime!
   updatedAt: DateTime
@@ -332,6 +336,7 @@ input ArtifactCreateInput {
   name: String!
   contentType: String!
   metadata: JSON
+  runId: String
 }
 
 """An edge in a connection."""

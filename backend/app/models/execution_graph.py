@@ -28,6 +28,7 @@ class NodeType(str, enum.Enum):
     TRANSFORM = "transform"
     WAIT = "wait"
     DELIVER = "deliver"
+    ARTIFACT = "artifact"
 
 
 class NodeStatus(str, enum.Enum):

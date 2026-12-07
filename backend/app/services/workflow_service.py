@@ -493,6 +493,13 @@ def _validate_workflow_node_configs(nodes: list[dict], errors: list[str]) -> Non
                             )
                 elif channel == "artifact" and not target:
                     errors.append(f"Node '{nid}': deliver channel artifact needs a target name")
+        elif ntype == "artifact":
+            value = config.get("value")
+            if value is None or (isinstance(value, str) and not value.strip()):
+                errors.append(f"Node '{nid}': artifact node needs config.value to save")
+            name = config.get("name")
+            if name is not None and (not isinstance(name, str) or not name.strip()):
+                errors.append(f"Node '{nid}': artifact name must be a non-empty string")
         if ntype == "condition":
             expr = config.get("expression", config.get("condition"))
             if expr is None or expr == "":

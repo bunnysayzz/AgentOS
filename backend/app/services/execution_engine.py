@@ -79,6 +79,7 @@ _PINNED_NODE_TYPE = {
     "transform": NodeType.TRANSFORM,
     "wait": NodeType.WAIT,
     "deliver": NodeType.DELIVER,
+    "artifact": NodeType.ARTIFACT,
 }
 
 
@@ -1122,6 +1123,12 @@ async def _execute_workflow_node(
             parent_node_id=parent_node_id,
         )
 
+    if ntype == "artifact":
+        return await _run_workflow_artifact(
+            db, workflow, execution, node, context, graph_nodes,
+            parent_node_id=parent_node_id,
+        )
+
     if ntype in ("loop", "iteration"):
         return await _run_workflow_loop(
             db, workflow, execution, node, context, graph_nodes,
@@ -1794,6 +1801,91 @@ async def _run_workflow_deliver(
             raise ValueError(f"Unknown deliver channel '{channel}'")
         if via_test_target:
             output["delivered_via_test_target"] = True
+    except Exception as exc:
+        await execution_graph_service.update_node_status(
+            db, gnode, NodeStatus.FAILED, error_message=str(exc),
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
+        raise
+    await execution_graph_service.update_node_status(
+        db, gnode, NodeStatus.COMPLETED, output_data=output,
+        duration_ms=int((time.monotonic() - started) * 1000),
+    )
+    return output
+
+
+async def _run_workflow_artifact(
+    db: FirestoreDB,
+    workflow: dict,
+    execution: dict,
+    node: dict,
+    context: dict,
+    graph_nodes: dict,
+    parent_node_id: str | None = None,
+) -> dict:
+    """Save a chosen value as an artifact row (L28, explicit save step).
+
+    The ``value`` config is a template over the run context, so a node
+    can save an upstream node's output (``{{a1.output}}``) or a literal.
+    A non-string value is JSON-encoded. The row carries ``run_id`` set
+    to the execution id, the same link the deliver channel's artifact
+    rows use, so Artifacts traces back to the workflow run.
+    """
+    from app.services import artifact_service
+    from app.schemas.artifact import ArtifactCreate
+
+    config = node.get("config") or {}
+    name = _render_template(
+        str(config.get("name") or "workflow-output"),
+        context, execution.get("input_data"),
+    ).strip() or "workflow-output"
+    raw_value = config.get("value")
+    if isinstance(raw_value, str):
+        value = _render_template(raw_value, context, execution.get("input_data"))
+    elif raw_value is None:
+        value = ""
+    else:
+        value = json.dumps(raw_value, default=str)
+    content_type = str(config.get("content_type") or "text/plain").strip() or "text/plain"
+    gnode = await execution_graph_service.create_node(
+        db,
+        execution["id"],
+        NodeType.ARTIFACT,
+        node_name=node.get("name") or node.get("id"),
+        node_id=node.get("id"),
+        parent_node_id=parent_node_id,
+        input_data={"name": name, "content_type": content_type},
+    )
+    graph_nodes[node.get("id")] = gnode
+    await execution_graph_service.update_node_status(db, gnode, NodeStatus.RUNNING)
+    started = time.monotonic()
+    try:
+        ws_id = str(workflow.get("workspace_id") or "")
+        if value == "":
+            raise ValueError("Artifact node needs a value to save")
+        data = value.encode("utf-8")
+        artifact = await artifact_service.create_artifact(
+            db, ws_id,
+            ArtifactCreate(
+                name=name,
+                content_type=content_type,
+                metadata={
+                    "source": "workflow-artifact-node",
+                    "run_id": str(execution["id"]),
+                    "execution_id": str(execution["id"]),
+                    "node_id": str(node.get("id") or ""),
+                    "workflow_id": str(workflow.get("id") or ""),
+                },
+                run_id=str(execution["id"]),
+            ),
+            data=data,
+        )
+        output = {
+            "artifact_id": str(artifact["id"]),
+            "name": name,
+            "content_type": content_type,
+            "size_bytes": len(data),
+        }
     except Exception as exc:
         await execution_graph_service.update_node_status(
             db, gnode, NodeStatus.FAILED, error_message=str(exc),

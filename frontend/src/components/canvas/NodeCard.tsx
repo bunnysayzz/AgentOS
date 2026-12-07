@@ -328,6 +328,8 @@ function configuredSummary(d: CanvasNodeData): string {
       return cfg.seconds ? `wait ${String(cfg.seconds)}s` : cfg.until ? `wait until ${String(cfg.until)}` : 'no wait set'
     case 'deliver':
       return cfg.channel ? `channel: ${String(cfg.channel)}` : 'no channel'
+    case 'artifact':
+      return cfg.name ? `saves ${String(cfg.name)}` : 'no name'
     case 'guardrail': {
       const caps: string[] = []
       if (cfg.max_cost_usd != null) caps.push(`$${String(cfg.max_cost_usd)} cap`)

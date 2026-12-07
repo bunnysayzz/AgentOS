@@ -107,6 +107,10 @@ async def create_artifact(
         "artifact_metadata": artifact_in.metadata,
         "version": 1,
     })
+    if getattr(artifact_in, "run_id", None):
+        # The run link: which run produced this artifact. Rows written
+        # before this field existed have no key at all.
+        artifact["run_id"] = str(artifact_in.run_id)
     if storage_backend is not None:
         artifact["storage_backend"] = storage_backend
     db.add(ARTIFACTS, artifact)

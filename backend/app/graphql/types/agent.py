@@ -94,6 +94,7 @@ class Agent:
     max_tokens: int
     config: JSON | None
     tool_ids: list[str] | None
+    save_output_as_artifact: bool
     status: AgentStatus
     version: int
     created_at: datetime
@@ -132,6 +133,7 @@ class Agent:
             tool_ids=list(row.get("tool_ids") or [])
             if row.get("tool_ids") is not None
             else None,
+            save_output_as_artifact=bool(row.get("save_output_as_artifact", False)),
             status=status,
             version=int(row.get("version") or 1),
             created_at=parse_datetime(row.get("created_at"))

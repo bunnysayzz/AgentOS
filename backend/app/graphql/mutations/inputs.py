@@ -67,6 +67,7 @@ class AgentCreateInput:
     max_tokens: int | None = UNSET
     config: JSON | None = UNSET
     tool_ids: list[str] | None = UNSET
+    save_output_as_artifact: bool | None = UNSET
 
 
 @strawberry.input
@@ -84,6 +85,7 @@ class AgentUpdateInput:
     max_tokens: int | None = UNSET
     config: JSON | None = UNSET
     tool_ids: list[str] | None = UNSET
+    save_output_as_artifact: bool | None = UNSET
     status: AgentStatus | None = UNSET
 
 
@@ -528,6 +530,7 @@ class ArtifactCreateInput:
     name: str
     content_type: str
     metadata: JSON | None = UNSET
+    run_id: str | None = UNSET
 
 
 @strawberry.input

@@ -715,6 +715,40 @@ async def resolve_agent_system_prompt(
     return row.get("content") or "", str(prompt_id), int(version)
 
 
+async def _save_run_output_as_artifact(
+    db: FirestoreDB, agent: dict, run: dict, final_content: str
+) -> dict | None:
+    """Write a finished run's output as an artifact row (L28, explicit
+    save step). The row carries ``run_id`` so Artifacts links back to
+    the run that produced it. A save failure is logged, never a failed
+    run: the run already completed, and a storage error must not
+    rewrite its outcome."""
+    from app.schemas.artifact import ArtifactCreate
+    from app.services import artifact_service
+
+    run_id = str(run["id"])
+    name = f"{agent.get('name') or 'Agent'} run output {run_id[:8]}"
+    try:
+        return await artifact_service.create_artifact(
+            db,
+            str(agent.get("workspace_id") or ""),
+            ArtifactCreate(
+                name=name,
+                content_type="text/plain",
+                metadata={
+                    "source": "agent-run",
+                    "agent_id": str(agent.get("id") or ""),
+                    "run_id": run_id,
+                },
+                run_id=run_id,
+            ),
+            data=final_content.encode("utf-8"),
+        )
+    except Exception as exc:  # noqa: BLE001 - a failed save must not fail the run
+        logger.warning("run %s: save output as artifact failed: %s", run_id, exc)
+        return None
+
+
 async def run_agent_stream(
     db: FirestoreDB,
     agent: dict,
@@ -1330,7 +1364,12 @@ async def run_agent_stream(
         await _record_run_telemetry(db, run, agent, "completed", None)
         if store_memory and user_id and _memory_mode(agent) != "off":
             await _store_turn(db, agent, str(run["session_id"]), input_text, final_content)
-        yield {
+        saved_artifact = None
+        if agent.get("save_output_as_artifact") and final_content:
+            saved_artifact = await _save_run_output_as_artifact(
+                db, agent, run, final_content
+            )
+        completed_event = {
             "type": "run_completed",
             "run_id": str(run["id"]),
             "session_id": run.get("session_id"),
@@ -1345,6 +1384,9 @@ async def run_agent_stream(
                 "cost_usd": run.get("cost_usd") or 0.0,
             },
         }
+        if saved_artifact is not None:
+            completed_event["artifact_id"] = str(saved_artifact["id"])
+        yield completed_event
     except (BudgetExceededError, InputBlockedError, ToolUnavailableError, RunError) as exc:
         error = str(exc)
         if run is not None:
@@ -1427,6 +1469,7 @@ async def run_agent(
         "output": final.get("output"),
         "error": final.get("error"),
         "tool_calls": final.get("tool_calls") or [],
+        "artifact_id": final.get("artifact_id"),
         "usage": usage,
         "provider": (run or {}).get("_provider") or "",
         "model": (run or {}).get("_model") or "",

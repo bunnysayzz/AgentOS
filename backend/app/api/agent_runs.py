@@ -122,6 +122,7 @@ def _envelope(result: dict) -> dict:
         "output": result.get("output"),
         "error": result.get("error"),
         "tool_calls": result.get("tool_calls") or [],
+        "artifact_id": result.get("artifact_id"),
         "usage": result.get("usage") or {},
         "provider": result.get("provider") or "",
         "model": result.get("model") or "",
