@@ -25,7 +25,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.core.collections import RUN_SCHEDULES
+from app.core.collections import RUN_SCHEDULES, WORKSPACES
 from app.core.db import AnyDB, now_iso, stamp
 from app.core.scheduler import cron_matches, parse_cron_field, validate_cron
 from app.services import (
@@ -109,8 +109,20 @@ def _compute_next_run(schedule: dict, after: datetime | None = None) -> str | No
     return _next_cron_run(cron, schedule.get("timezone") or "UTC", after)
 
 
+def _workspace_is_deleted(db: AnyDB, workspace_id: str) -> bool:
+    """True when the workspace is gone or soft-deleted.
+
+    A missing row is treated as deleted: nothing may fire into a
+    workspace that does not exist.
+    """
+    workspace = db.get(WORKSPACES, str(workspace_id))
+    return workspace is None or bool(workspace.get("deleted_at"))
+
+
 async def _load_target(db: AnyDB, workspace_id: str, target_type: str, target_id: str) -> dict:
     """Load the agent, team or orchestrator a schedule points at. Fail fast when gone."""
+    if _workspace_is_deleted(db, workspace_id):
+        raise ScheduleValidationError("scheduled workspace is deleted")
     if target_type == "agent":
         target = await agent_service.get_agent_by_id(db, str(target_id))
         if target is None or str(target.get("workspace_id") or "") != str(workspace_id):
@@ -398,6 +410,20 @@ async def fire_due_schedules(db: AnyDB, now: datetime | None = None) -> int:
     fired = 0
     for schedule in db.query(RUN_SCHEDULES):
         if schedule.get("deleted_at") or not schedule.get("enabled", True):
+            continue
+        # A deleted workspace must never fire again: the user cannot see
+        # or disable the schedule afterwards (workspace access 404s),
+        # so the tick retires it here instead of letting it spend.
+        if _workspace_is_deleted(db, schedule.get("workspace_id") or ""):
+            schedule["enabled"] = False
+            schedule["deleted_at"] = now_iso()
+            schedule["last_error"] = "workspace is deleted"
+            schedule["updated_at"] = now_iso()
+            db.set(RUN_SCHEDULES, schedule["id"], schedule)
+            logger.warning(
+                "schedule %s retired: workspace %s is deleted",
+                schedule.get("id"), schedule.get("workspace_id"),
+            )
             continue
         try:
             due = False

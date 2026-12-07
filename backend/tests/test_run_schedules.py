@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from httpx import AsyncClient
 
-from app.core.collections import RUN_SCHEDULES
+from app.core.collections import RUN_SCHEDULES, WORKSPACES
 from app.core.db import FirestoreDB
 from app.core.enums import AgentStatus
 from app.core.scheduler import cron_matches, validate_cron
@@ -395,6 +395,110 @@ class TestSchedulerTick:
         run = await _wait_for_run(db_session, after.get("last_run_id") or "")
         assert run is not None and run["status"] == "completed"
         assert run["trigger_source"] == "schedule"
+
+
+class TestDeletedWorkspace:
+    """S-P0-1: deleting a workspace must stop its schedules.
+
+    Two layers: the delete cascades to the schedule rows, and the
+    scheduler tick itself refuses to fire anything whose workspace
+    is deleted (covers schedules created before the cascade existed).
+    """
+
+    async def _make_schedule(self, db_session, setup, minutes=1):
+        now = datetime.now(timezone.utc)
+        return await run_schedule_service.create_schedule(
+            db_session, setup["ws"]["id"], "agent", setup["agent"]["id"],
+            "Doomed run.", "once",
+            run_at=(now + timedelta(minutes=minutes)).isoformat(),
+            created_by="tester",
+        ), now
+
+    async def test_delete_workspace_retires_its_schedules(
+        self, client, auth_headers, setup, db_session
+    ):
+        from app.services import workspace_service
+
+        schedule, _ = await self._make_schedule(db_session, setup)
+        await workspace_service.delete_workspace(db_session, setup["ws"])
+        # Retired, not just disabled: the row is soft-deleted.
+        assert await run_schedule_service.get_schedule_by_id(db_session, schedule["id"]) is None
+        raw = db_session.get(RUN_SCHEDULES, schedule["id"])
+        assert raw["deleted_at"] is not None
+        assert raw["enabled"] is False
+
+    async def test_tick_never_fires_schedule_on_deleted_workspace(
+        self, client, auth_headers, setup, db_session, monkeypatch
+    ):
+        """Tick layer on its own: workspace deleted without the cascade."""
+        _install_plain_answer(monkeypatch)
+        schedule, now = await self._make_schedule(db_session, setup)
+        ws = dict(setup["ws"])
+        ws["deleted_at"] = now.isoformat()
+        db_session.set(WORKSPACES, ws["id"], ws)
+        assert await run_schedule_service.fire_due_schedules(
+            db_session, now + timedelta(minutes=1)
+        ) == 0
+        # The tick retires the schedule so it can never fire later.
+        raw = db_session.get(RUN_SCHEDULES, schedule["id"])
+        assert raw["deleted_at"] is not None
+        assert raw["enabled"] is False
+        assert await run_schedule_service.fire_due_schedules(
+            db_session, now + timedelta(minutes=2)
+        ) == 0
+
+    async def test_deleted_workspace_end_to_end_no_run_no_spend(
+        self, client, auth_headers, setup, db_session, monkeypatch
+    ):
+        """Create, schedule, delete, tick: no run fires at all."""
+        from app.services import run_store, workspace_service
+
+        _install_plain_answer(monkeypatch)
+        schedule, now = await self._make_schedule(db_session, setup)
+        await workspace_service.delete_workspace(db_session, setup["ws"])
+        assert await run_schedule_service.fire_due_schedules(
+            db_session, now + timedelta(minutes=1)
+        ) == 0
+        runs, total = await run_store.list_runs(db_session, setup["agent"]["id"])
+        assert total == 0
+
+    async def test_live_workspace_schedule_still_fires(
+        self, client, auth_headers, setup, db_session, monkeypatch
+    ):
+        _install_plain_answer(monkeypatch)
+        schedule, now = await self._make_schedule(db_session, setup)
+        assert await run_schedule_service.fire_due_schedules(
+            db_session, now + timedelta(minutes=1)
+        ) == 1
+
+    async def test_workflow_cron_in_deleted_workspace_never_fires(
+        self, db_session: FirestoreDB, test_user: dict, monkeypatch
+    ):
+        """Same leak class for workflow cron triggers (scheduler tick)."""
+        from app.core import scheduler as sched
+        from app.core.enums import WorkflowStatus
+        from app.schemas.workflow import WorkflowCreate
+        from app.schemas.workspace import WorkspaceCreate
+        from app.services import workflow_service, workspace_service
+
+        ws = await workspace_service.create_workspace(
+            db_session, WorkspaceCreate(name="WF Deleted WS"), owner=test_user
+        )
+        wf = await workflow_service.create_workflow(
+            db_session, ws["id"],
+            WorkflowCreate(
+                name="Doomed WF", trigger_type="schedule", schedule_cron="* * * * *",
+                dag_definition={"nodes": [{"id": "a1", "type": "agent", "name": "Nope"}], "edges": []},
+            ),
+        )
+        wf["status"] = WorkflowStatus.ACTIVE.value
+        db_session.set(workflow_service.WORKFLOWS, wf["id"], wf)
+        monkeypatch.setattr(sched, "_schedule", lambda db, fn: None)
+        ws["deleted_at"] = datetime.now(timezone.utc).isoformat()
+        db_session.set(WORKSPACES, ws["id"], ws)
+        assert await sched.scheduler_tick(db_session) == 0
+        execs, total = await workflow_service.list_executions(db_session, wf["id"])
+        assert total == 0
 
 
 def _last_run_id(db_session, schedule_id):
