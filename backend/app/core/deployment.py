@@ -109,6 +109,7 @@ SETTING_KEYS = (
     "sso_scopes",
     "sso_display_name",
     "require_2fa",
+    "otel_enabled",
 )
 
 # Env var (on Settings) for each key. None means "no env var for this key".
@@ -142,6 +143,7 @@ ENV_FOR_KEY = {
     "sso_scopes": "AGENTOS_SSO_SCOPES",
     "sso_display_name": "AGENTOS_SSO_DISPLAY_NAME",
     "require_2fa": "AGENTOS_REQUIRE_2FA",
+    "otel_enabled": "OTEL_ENABLED",
 }
 
 # The one built-in default model. Every other module that needs the
@@ -227,6 +229,7 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "sso_scopes": "openid email profile",
         "sso_display_name": "SSO",
         "require_2fa": False,
+        "otel_enabled": False,
     },
     "local": {
         "guest_enabled": False,
@@ -255,6 +258,7 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "sso_scopes": "openid email profile",
         "sso_display_name": "SSO",
         "require_2fa": False,
+        "otel_enabled": False,
     },
     "demo": {
         "guest_enabled": True,
@@ -283,6 +287,7 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "sso_scopes": "openid email profile",
         "sso_display_name": "SSO",
         "require_2fa": False,
+        "otel_enabled": False,
     },
     "server": {
         "guest_enabled": False,
@@ -311,6 +316,7 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "sso_scopes": "openid email profile",
         "sso_display_name": "SSO",
         "require_2fa": False,
+        "otel_enabled": False,
     },
 }
 

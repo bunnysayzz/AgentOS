@@ -62,6 +62,7 @@ const SETTINGS: Record<string, { value: string | number | boolean; source: strin
   sso_scopes: { value: 'openid email profile', source: 'default', locked: false },
   sso_display_name: { value: 'SSO', source: 'default', locked: false },
   require_2fa: { value: false, source: 'default', locked: false },
+  otel_enabled: { value: false, source: 'default', locked: false },
 }
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -161,13 +162,13 @@ describe('Settings - one surface, tabbed', () => {
     expect(screen.queryByRole('tab', { name: 'Admin' })).not.toBeInTheDocument()
   })
 
-  it('shows the Admin tab for superusers with all 26 settings', async () => {
+  it('shows the Admin tab for superusers with all 27 settings', async () => {
     useAuthStore.setState({
       user: { id: 'u1', email: 'a@b.com', username: 'ab', fullName: 'Ada B', avatarUrl: undefined, isSuperuser: true },
     })
     renderSettings('/settings?tab=admin')
     expect(await screen.findByRole('heading', { level: 2, name: 'Admin Settings' })).toBeInTheDocument()
-    expect(screen.getByText('Showing 26 of 26 settings.')).toBeInTheDocument()
+    expect(screen.getByText('Showing 27 of 27 settings.')).toBeInTheDocument()
   })
 
   it('falls back to Profile for an unknown tab', async () => {

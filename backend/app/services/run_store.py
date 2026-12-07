@@ -19,8 +19,11 @@ summary (truncated) so a runaway tool cannot blow up the trace.
 """
 
 import copy
+import logging
 
 from app.core.db import AttrDict, FirestoreDB, now_iso, stamp
+
+logger = logging.getLogger(__name__)
 
 RUNS = "agent_runs"
 RUN_STEPS = "agent_run_steps"
@@ -471,6 +474,16 @@ def finish_run(
     # Final totals come from the ledger, not from the step sums the
     # row used to carry: a finished run reports its ledger spend.
     refresh_run_usage(db, run)
+    # T21 (G20): a terminal run exports its trace as OTel spans. Best
+    # effort only: export never raises, and with the toggle off it is
+    # a no-op, so runs behave exactly as before when OTel is off.
+    if status in ("completed", "failed", "cancelled"):
+        try:
+            from app.services import otel_export
+
+            otel_export.export_run_trace(db, run)
+        except Exception as e:
+            logger.warning("OTel export failed for run %s: %s", run.get("id"), e)
     return run
 
 
