@@ -91,3 +91,78 @@ class TestCuratedMarketplace:
     def test_seed_is_a_noop_when_nothing_changed(self, db_session: FirestoreDB):
         mcp_service.list_marketplace(db_session)
         assert mcp_service.seed_marketplace(db_session) == 0
+
+    def test_seeding_twice_leaves_exactly_the_curated_set(self, db_session: FirestoreDB):
+        first = mcp_service.list_marketplace(db_session)
+        second = mcp_service.list_marketplace(db_session)
+        assert len(first) == 11
+        assert len(second) == 11
+        assert {i["id"] for i in second} == {e["id"] for e in mcp_service.MCP_MARKETPLACE}
+        assert "seeded" not in second[0], "storage marker must not leak into the API output"
+
+    def test_seed_prunes_rows_that_left_the_curated_list(self, db_session: FirestoreDB):
+        # The live rows: pre-marker seed rows for the deliberately
+        # excluded servers, no marker, miscased categories, no tools.
+        db_session.set(
+            mcp_service.MCP_MARKETPLACE_COLLECTION,
+            "postgres",
+            {
+                "id": "postgres",
+                "name": "PostgreSQL",
+                "description": "old",
+                "command": "npx",
+                "args": ["-y", "@modelcontextprotocol/server-postgres"],
+                "env_vars": [],
+                "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/postgres",
+                "category": "Databases",
+                "tools": [],
+            },
+        )
+        db_session.set(
+            mcp_service.MCP_MARKETPLACE_COLLECTION,
+            "brave-search",
+            {
+                "id": "brave-search",
+                "name": "Brave Search",
+                "description": "old",
+                "command": "npx",
+                "args": ["-y", "@modelcontextprotocol/server-brave-search"],
+                "env_vars": [],
+                "homepage": "https://github.com/modelcontextprotocol/servers/tree/main/src/brave-search",
+                "category": "Search & Web",
+                "tools": [],
+            },
+        )
+        # A marked seed row whose id is no longer curated.
+        db_session.set(
+            mcp_service.MCP_MARKETPLACE_COLLECTION,
+            "old-server",
+            {"id": "old-server", "name": "Old", "description": "gone", "seeded": True},
+        )
+        items = mcp_service.list_marketplace(db_session)
+        assert len(items) == 11
+        assert {i["id"] for i in items} == {e["id"] for e in mcp_service.MCP_MARKETPLACE}
+        assert db_session.get(mcp_service.MCP_MARKETPLACE_COLLECTION, "postgres") is None
+        assert db_session.get(mcp_service.MCP_MARKETPLACE_COLLECTION, "brave-search") is None
+        assert db_session.get(mcp_service.MCP_MARKETPLACE_COLLECTION, "old-server") is None
+
+    def test_seed_prunes_stale_rows_but_keeps_admin_rows(self, db_session: FirestoreDB):
+        db_session.set(
+            mcp_service.MCP_MARKETPLACE_COLLECTION,
+            "postgres",
+            {"id": "postgres", "name": "PostgreSQL", "description": "old"},
+        )
+        mcp_service.add_marketplace_entry(
+            db_session,
+            {"id": "my-server", "name": "Mine", "description": "custom"},
+        )
+        items = mcp_service.list_marketplace(db_session)
+        assert len(items) == 12
+        assert {i["id"] for i in items} == {
+            e["id"] for e in mcp_service.MCP_MARKETPLACE
+        } | {"my-server"}
+        # Second seed still leaves the admin row alone.
+        items = mcp_service.list_marketplace(db_session)
+        assert len(items) == 12
+        mine = next(i for i in items if i["id"] == "my-server")
+        assert mine["description"] == "custom"
