@@ -126,13 +126,35 @@ class TestDAGValidation:
         errors = workflow_service.validate_dag(dag)
         assert any("cycle" in e.lower() for e in errors)
 
-    def test_partially_disconnected_node_reported(self):
+    def test_partially_disconnected_node_is_a_warning_not_an_error(self):
         dag = {
-            "nodes": [{"id": "a", "type": "x"}, {"id": "b", "type": "y"}, {"id": "orphan", "type": "z"}],
+            "nodes": [
+                {"id": "a", "type": "agent", "config": {"agent_id": "a1"}},
+                {"id": "b", "type": "agent", "config": {"agent_id": "a1"}},
+                {"id": "orphan", "type": "agent", "config": {"agent_id": "a1"}},
+            ],
             "edges": [{"source": "a", "target": "b"}],
         }
-        errors = workflow_service.validate_dag(dag)
-        assert any("disconnected" in e and "orphan" in e for e in errors)
+        # A disconnected node still saves: it warns, it never runs, and
+        # it must not block the rest of the DAG from being stored.
+        assert workflow_service.validate_dag(dag) == []
+        warnings = workflow_service.validate_dag_warnings(dag)
+        assert any("disconnected" in w and "orphan" in w for w in warnings)
+
+    def test_disconnected_warnings_empty_for_connected_dag(self):
+        dag = {
+            "nodes": [
+                {"id": "a", "type": "agent", "config": {"agent_id": "a1"}},
+                {"id": "b", "type": "agent", "config": {"agent_id": "a1"}},
+            ],
+            "edges": [{"source": "a", "target": "b"}],
+        }
+        assert workflow_service.validate_dag_warnings(dag) == []
+
+    def test_disconnected_warnings_empty_when_no_edges_at_all(self):
+        dag = {"nodes": [{"id": "a", "type": "agent", "config": {"agent_id": "a1"}}], "edges": []}
+        assert workflow_service.validate_dag(dag) == []
+        assert workflow_service.validate_dag_warnings(dag) == []
 
 
 # ─── Secret Encryption (Fernet) ──────────────────────

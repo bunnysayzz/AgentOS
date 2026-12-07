@@ -85,8 +85,8 @@ test.describe('workflow canvas', () => {
 
     // Connect the trigger to the agent node by dragging an edge from
     // the trigger's source handle to the agent's target handle. A node
-    // with no edges is disconnected, and the backend rejects a DAG
-    // where some nodes are connected and others are not.
+    // with no edges is disconnected: a warning, not a save block, but
+    // it never runs, so connect it before saving.
     const triggerHandle = page.locator(
       '.react-flow__node[data-id="trigger"] .react-flow__handle-right',
     )

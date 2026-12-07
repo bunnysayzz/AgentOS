@@ -5,6 +5,7 @@ import {
   flowToDag,
   validateDagClient,
   autoLayout,
+  rowPitchForNodeType,
   TRIGGER_NODE_ID,
   type CanvasNode,
   type CanvasEdge,
@@ -19,7 +20,6 @@ export interface GraphSnapshot {
 }
 
 const HISTORY_LIMIT = 50
-const ROW_OFFSET = 130
 
 function snapshot(nodes: CanvasNode[], edges: CanvasEdge[]): GraphSnapshot {
   return {
@@ -63,11 +63,13 @@ export interface CanvasStore {
   /** DAG-level validation errors (block save/run). */
   validationErrors: string[]
   /** Non-blocking validation warnings (unknown template refs,
-      undeclared state keys): shown, never blocking. */
+      undeclared state keys, disconnected nodes): shown, never blocking. */
   validationWarnings: string[]
   /** Node copied with Ctrl+C / the copy button, for paste (C8). */
   copiedNode: CanvasNode | null
   nodeErrors: Record<string, string[]>
+  /** Per-node non-blocking warnings, keyed by node id. */
+  nodeWarnings: Record<string, string[]>
   dirty: boolean
   /** Node id whose `+` stub was clicked; the palette connects from it. */
   pendingConnectionFrom: string | null
@@ -106,11 +108,16 @@ export interface CanvasStore {
   reset: () => void
 }
 
-function withErrors(nodes: CanvasNode[], nodeErrors: Record<string, string[]>): CanvasNode[] {
+function withNodeState(
+  nodes: CanvasNode[],
+  nodeErrors: Record<string, string[]>,
+  nodeWarnings: Record<string, string[]>,
+): CanvasNode[] {
   return nodes.map((n) => {
     const errs = n.id === TRIGGER_NODE_ID ? [] : nodeErrors[n.id] || []
-    if (n.data.errors === errs) return n
-    return { ...n, data: { ...n.data, errors: errs } }
+    const warns = n.id === TRIGGER_NODE_ID ? [] : nodeWarnings[n.id] || []
+    if (n.data.errors === errs && n.data.warnings === warns) return n
+    return { ...n, data: { ...n.data, errors: errs, warnings: warns } }
   })
 }
 
@@ -148,7 +155,7 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
     const { nodeTypes } = get()
     if (opts.history) pushHistory()
     const result = validateDagClient(flowToDag(nodes, edges), nodeTypes)
-    const stamped = withErrors(nodes, result.nodeErrors)
+    const stamped = withNodeState(nodes, result.nodeErrors, result.nodeWarnings)
     const key = snapshotKey(stamped, edges)
     if (opts.saved) savedKey = key
     set({
@@ -157,6 +164,7 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
       validationErrors: combinedErrors(result, nodes),
       validationWarnings: result.warnings,
       nodeErrors: result.nodeErrors,
+      nodeWarnings: result.nodeWarnings,
       dirty: savedKey === null ? false : key !== savedKey,
       canUndo: past.length > 0,
       canRedo: future.length > 0,
@@ -167,11 +175,12 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
     const result = validateDagClient(flowToDag(nodes, edges), get().nodeTypes)
     const key = snapshotKey(nodes, edges)
     set({
-      nodes: withErrors(nodes, result.nodeErrors),
+      nodes: withNodeState(nodes, result.nodeErrors, result.nodeWarnings),
       edges,
       validationErrors: combinedErrors(result, nodes),
       validationWarnings: result.warnings,
       nodeErrors: result.nodeErrors,
+      nodeWarnings: result.nodeWarnings,
       dirty: savedKey === null ? false : key !== savedKey,
       canUndo: past.length > 0,
       canRedo: future.length > 0,
@@ -187,6 +196,7 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
     validationWarnings: [],
     copiedNode: null,
     nodeErrors: {},
+    nodeWarnings: {},
     dirty: false,
     pendingConnectionFrom: null,
     nodeTypes: [],
@@ -204,7 +214,7 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
       delete extra.nodes
       delete extra.edges
       const result = validateDagClient(flowToDag(nodes, edges), nodeTypes)
-      const stamped = withErrors(nodes, result.nodeErrors)
+      const stamped = withNodeState(nodes, result.nodeErrors, result.nodeWarnings)
       savedKey = snapshotKey(stamped, edges)
       set({
         nodes: stamped,
@@ -216,6 +226,7 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
         validationErrors: combinedErrors(result, nodes),
         validationWarnings: result.warnings,
         nodeErrors: result.nodeErrors,
+        nodeWarnings: result.nodeWarnings,
         dirty: false,
         canUndo: false,
         canRedo: false,
@@ -230,7 +241,8 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
         validationErrors: combinedErrors(result, nodes),
         validationWarnings: result.warnings,
         nodeErrors: result.nodeErrors,
-        nodes: withErrors(nodes, result.nodeErrors),
+        nodeWarnings: result.nodeWarnings,
+        nodes: withNodeState(nodes, result.nodeErrors, result.nodeWarnings),
       })
     },
 
@@ -295,7 +307,9 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
       const entry = nodeTypes.find((t) => t.type === type)
       if (!entry || !entry.available) return null
       const id = nextNodeId()
-      const pos = position || { x: 80, y: 80 + nodes.length * ROW_OFFSET }
+      // Default spot steps down by a full row pitch for the type, so a
+      // fresh node never lands on top of the previous one (V-P0-1).
+      const pos = position || { x: 80, y: 80 + nodes.length * rowPitchForNodeType(type) }
       // Defaults that keep a fresh node saveable where the backend
       // allows it: a condition needs an expression, a loop needs items.
       // Tool/prompt/sub-workflow still need a ref picked in the
@@ -317,6 +331,7 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
           name: entry.label,
           config: defaultConfig,
           errors: [],
+          warnings: [],
         },
       }
       let nextEdges = edges
@@ -357,7 +372,11 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
       const copy: CanvasNode = {
         ...structuredClone(src),
         id: copyId,
-        position: { x: src.position.x + 40, y: src.position.y + 40 },
+        // One full row pitch below the original, so the copy never covers
+        // it (the old +40,+40 hid ~80% of the original). A copy has no
+        // edges of its own, so it lands disconnected: that is a warning
+        // now, not a save block, and the copy saves as-is.
+        position: { x: src.position.x, y: src.position.y + rowPitchForNodeType(src.data.nodeType) },
         selected: false,
         data: { ...structuredClone(src.data), name: `${src.data.name} copy` },
       }
@@ -378,7 +397,7 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
       const copy: CanvasNode = {
         ...structuredClone(copiedNode),
         id: copyId,
-        position: { x: copiedNode.position.x + 40, y: copiedNode.position.y + 40 },
+        position: { x: copiedNode.position.x, y: copiedNode.position.y + rowPitchForNodeType(copiedNode.data.nodeType) },
         selected: false,
         data: { ...structuredClone(copiedNode.data), name: `${copiedNode.data.name} copy` },
       }
@@ -545,6 +564,7 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
         validationWarnings: [],
         copiedNode: null,
         nodeErrors: {},
+        nodeWarnings: {},
         dirty: false,
         pendingConnectionFrom: null,
         nodeTypes: [],

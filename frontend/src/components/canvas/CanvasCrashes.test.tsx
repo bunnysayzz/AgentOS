@@ -88,6 +88,7 @@ function switchNode(cases: unknown): CanvasNode {
       name: 'Switch',
       config: { cases },
       errors: [],
+      warnings: [],
     },
   }
 }

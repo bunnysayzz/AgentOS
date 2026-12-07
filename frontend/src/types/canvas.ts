@@ -103,6 +103,8 @@ export interface CanvasNodeData extends Record<string, unknown> {
   name: string
   config: Record<string, unknown>
   errors: string[]
+  /** Non-blocking per-node warnings (e.g. disconnected): amber dot, never a save block. */
+  warnings: string[]
   /** True for the virtual trigger node (edge source only, never stored). */
   isTrigger?: boolean
   triggerType?: string
@@ -123,7 +125,24 @@ export type CanvasEdge = Edge<{ label?: string; condition?: string }>
 export const NODE_WIDTH = 220
 export const NODE_HEIGHT = 72
 export const COLUMN_GAP = 300
+/** Legacy single row pitch, kept for callers that only need a rough gap.
+    autoLayout uses the per-type pitch below instead. */
 export const ROW_GAP = 130
+/**
+ * Row pitch driven by measured rendered node height (V-P0-1 / U-P1-6).
+ * A plain node renders ~78px tall (card + name below it). An agent node
+ * is not plain: the card (~59px) plus the name below it (~19px) plus
+ * the three sub-slot pills (~79px) totals ~157px, and real agent nodes
+ * measure 170-190px with the sub-slot rows. The old single 130px pitch
+ * stacked two agent nodes in one column on top of each other by 27-60px.
+ */
+export const AGENT_ROW_PITCH = 200
+export const PLAIN_ROW_PITCH = 110
+
+/** Vertical space one node of this type occupies in a layout column. */
+export function rowPitchForNodeType(ntype: string | null | undefined): number {
+  return canonicalType(ntype) === 'agent' ? AGENT_ROW_PITCH : PLAIN_ROW_PITCH
+}
 
 /** Condition operators the backend accepts (mirrors workflow_service). */
 export const CONDITION_OPERATORS = new Set([
@@ -172,23 +191,42 @@ export function computeDepths(nodes: DagNode[], edges: DagEdge[]): Map<string, n
 /**
  * Layered auto-layout: trigger left, nodes in topological order left to
  * right, branches stacked vertically. Only nodes without a position get
- * one; positioned nodes keep theirs.
+ * one; positioned nodes keep theirs, unless their stored box overlaps
+ * an already placed node (the v13 live shape: agent nodes piled at one
+ * spot), in which case the later node is laid out fresh below it.
+ * The vertical pitch comes from the measured rendered height of the
+ * node type, so two agent nodes in one column never overlap.
  */
 export function autoLayout(dag: DagDefinition): Map<string, { x: number; y: number }> {
   const nodes = dag.nodes || []
   const edges = deriveEdges(dag)
   const depths = computeDepths(nodes, edges)
   const placed = new Map<string, { x: number; y: number }>()
-  const columnCount = new Map<number, number>()
+  // Placed boxes for the overlap check: {x, y, width, height}.
+  const boxes: { x: number; y: number; w: number; h: number }[] = []
+  const columnNextY = new Map<number, number>()
+  const overlaps = (x: number, y: number, w: number, h: number) =>
+    boxes.some((b) => x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + h > b.y)
   for (const n of nodes) {
-    if (n.position && typeof n.position.x === 'number' && typeof n.position.y === 'number') {
-      placed.set(n.id, { x: n.position.x, y: n.position.y })
+    const depth = depths.get(n.id) || 0
+    const pitch = rowPitchForNodeType(n.type)
+    const nextY = columnNextY.get(depth) ?? 80
+    const stored = n.position
+    if (
+      stored &&
+      typeof stored.x === 'number' &&
+      typeof stored.y === 'number' &&
+      !overlaps(stored.x, stored.y, NODE_WIDTH, pitch)
+    ) {
+      placed.set(n.id, { x: stored.x, y: stored.y })
+      boxes.push({ x: stored.x, y: stored.y, w: NODE_WIDTH, h: pitch })
+      columnNextY.set(depth, Math.max(nextY, stored.y + pitch))
       continue
     }
-    const depth = depths.get(n.id) || 0
-    const slot = columnCount.get(depth) || 0
-    columnCount.set(depth, slot + 1)
-    placed.set(n.id, { x: 80 + depth * COLUMN_GAP, y: 80 + slot * ROW_GAP })
+    const pos = { x: 80 + depth * COLUMN_GAP, y: nextY }
+    placed.set(n.id, pos)
+    boxes.push({ x: pos.x, y: pos.y, w: NODE_WIDTH, h: pitch })
+    columnNextY.set(depth, nextY + pitch)
   }
   return placed
 }
@@ -244,6 +282,7 @@ export function dagToFlow(
         name: triggerLabel(triggerType),
         config: {},
         errors: [],
+        warnings: [],
         isTrigger: true,
         triggerType,
       },
@@ -264,6 +303,7 @@ export function dagToFlow(
         name: n.name || n.id,
         config: (n.config as Record<string, unknown>) || {},
         errors: [],
+        warnings: [],
       },
     })
   }
@@ -339,6 +379,9 @@ export interface ClientValidation {
   errors: string[]
   /** Per-node errors, keyed by node id. */
   nodeErrors: Record<string, string[]>
+  /** Per-node warnings, keyed by node id (e.g. disconnected): shown,
+      never blocking. */
+  nodeWarnings: Record<string, string[]>
   /** Non-blocking warnings, e.g. template refs to unknown nodes. */
   warnings: string[]
 }
@@ -355,12 +398,13 @@ export function validateDagClient(
   const errors: string[] = []
   const warnings: string[] = []
   const nodeErrors: Record<string, string[]> = {}
+  const nodeWarnings: Record<string, string[]> = {}
   const nodes = dag.nodes || []
   const edges = dag.edges || []
   const byType = new Map(nodeTypes.map((t) => [t.type, t]))
   if (nodes.length === 0) {
     errors.push('DAG must have at least one node')
-    return { errors, nodeErrors, warnings }
+    return { errors, nodeErrors, nodeWarnings, warnings }
   }
   const ids = new Set<string>()
   for (const n of nodes) {
@@ -508,16 +552,23 @@ export function validateDagClient(
   for (const n of nodes) dfs(n.id)
   if (cycle) errors.push('DAG contains a cycle - workflows must be acyclic')
   // Connected check, same rule as the backend: with edges present, every
-  // node must appear on at least one edge.
+  // node must appear on at least one edge. A disconnected node is a
+  // warning, not an error: it still saves (the backend accepts it), it
+  // just never runs, and it must never strand the rest of the canvas
+  // unsaved the way the old hard error did (W-P0-2).
   if (edges.length > 0) {
     const connected = new Set<string>()
     for (const e of edges) {
       if (e.source && e.source !== TRIGGER_NODE_ID) connected.add(e.source)
       if (e.target) connected.add(e.target)
     }
+    const names = new Map(nodes.map((n) => [n.id, n.name || n.id]))
     for (const n of nodes) {
       if (!connected.has(n.id)) {
-        ;(nodeErrors[n.id] = nodeErrors[n.id] || []).push('disconnected (no incoming or outgoing edges)')
+        ;(nodeWarnings[n.id] = nodeWarnings[n.id] || []).push(
+          'disconnected (no incoming or outgoing edges)',
+        )
+        warnings.push(`Node '${names.get(n.id)}': disconnected (no incoming or outgoing edges)`)
       }
     }
   }
@@ -552,7 +603,7 @@ export function validateDagClient(
     }
   }
   for (const n of nodes) scan(n.config)
-  return { errors, nodeErrors, warnings: [...new Set(warnings)] }
+  return { errors, nodeErrors, nodeWarnings, warnings: [...new Set(warnings)] }
 }
 
 /** Group colour per palette group (left border on the node card). */

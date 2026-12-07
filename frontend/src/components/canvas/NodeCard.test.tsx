@@ -41,6 +41,7 @@ function node(
       name,
       config,
       errors,
+      warnings: [],
       run,
     },
   }
@@ -117,6 +118,7 @@ describe('NodeCard', () => {
           name: 'Manual trigger',
           config: {},
           errors: [],
+          warnings: [],
           isTrigger: true,
           triggerType: 'manual',
         },
