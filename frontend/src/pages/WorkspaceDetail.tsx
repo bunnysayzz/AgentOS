@@ -9,7 +9,7 @@ import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
 import CreateModal from '@/components/CreateModal'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
-import { useWorkspaces } from '@/api/workspaces'
+import { useWorkspaces, type WorkspaceListItem } from '@/api/workspaces'
 import { useIsGuest } from '@/utils/guest'
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 import { pickDefaultWorkspace } from '@/utils/defaultWorkspace'
@@ -221,6 +221,14 @@ export default function WorkspaceDetail() {
     mutationFn: () => api.delete(`/workspaces/${workspaceId}`),
     onSuccess: () => {
       clearSelectedWorkspace()
+      // Drop the row from the list cache at once, same reason as the
+      // create append in Workspaces.tsx: the refetch can lag or fail
+      // on a slow dyno, and the deleted row used to sit in the list
+      // until a manual reload. The invalidate below still refetches
+      // so the server stays the source of truth.
+      qc.setQueryData<WorkspaceListItem[]>(keys.workspaces, (old) =>
+        (Array.isArray(old) ? old : []).filter((ws) => ws.id !== workspaceId),
+      )
       qc.invalidateQueries({ queryKey: keys.workspaces })
       qc.invalidateQueries({ queryKey: keys.workspace(workspaceId) })
       qc.invalidateQueries({ queryKey: keys.dashboardStats() })

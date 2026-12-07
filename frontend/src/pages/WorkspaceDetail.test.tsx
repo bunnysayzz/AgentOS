@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import WorkspaceDetail from './WorkspaceDetail'
+import Workspaces from './Workspaces'
+import { useWorkspaceList } from '@/api/workspaces'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useConfirmStore } from '@/stores/confirmStore'
@@ -236,6 +238,83 @@ describe('WorkspaceDetail - rename & delete sync', () => {
       expect(api.delete).toHaveBeenCalledWith('/workspaces/ws-1')
     })
     expect(useWorkspaceStore.getState().selectedWorkspaceId).toBeNull()
+  })
+})
+
+describe('WorkspaceDetail - delete refreshes the list', () => {
+  // Stands in for Layout's sidebar switcher, which subscribes to the
+  // same ['workspaces'] key while the detail page is open.
+  function SidebarProbe() {
+    const list = useWorkspaceList()
+    return <div data-testid="sidebar-count">{list.length}</div>
+  }
+
+  beforeEach(() => {
+    queryClient.clear()
+    vi.clearAllMocks()
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true,
+      user: { id: 'u-owner', email: 'o@b.com', username: 'owner', fullName: 'Owner' },
+    })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-new' })
+  })
+
+  it('deleted workspace disappears from /workspaces even when the list refetch fails', async () => {
+    // Regression: the list used to depend entirely on the invalidation
+    // refetch, so on a slow dyno the deleted row sat in the list until
+    // a manual reload. The row is dropped from the cache on success
+    // now, and the refetch still runs so the server stays the source
+    // of truth.
+    const personal = { id: 'ws-1', name: 'Personal', slug: 'personal', role: 'owner', is_personal: true, created_at: '2026-01-01T00:00:00Z' }
+    const fresh = { id: 'ws-new', name: 'UI Test 7 Dec', slug: 'ui-test-7-dec', role: 'owner', is_personal: false, created_at: '2026-01-01T00:00:00Z' }
+    let deleted = false
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/') {
+        if (deleted) return Promise.reject({ response: { status: 500, data: { detail: 'boom' } } })
+        return Promise.resolve({ data: [personal, fresh] })
+      }
+      if (url === '/workspaces/ws-new') {
+        return Promise.resolve({ data: { id: 'ws-new', name: 'UI Test 7 Dec', description: null, role: 'owner' } })
+      }
+      return Promise.resolve({ data: [] })
+    })
+    ;(api.delete as any).mockImplementation(async () => {
+      deleted = true
+      return {}
+    })
+
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter initialEntries={['/workspaces/ws-new']}>
+        <QueryClientProvider client={queryClient}>
+          <SidebarProbe />
+          <Routes>
+            <Route path="/workspaces" element={<Workspaces />} />
+            <Route path="/workspaces/:workspaceId" element={<WorkspaceDetail />} />
+          </Routes>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('UI Test 7 Dec', { selector: 'h1' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('sidebar-count')).toHaveTextContent('2'))
+
+    await user.click(await screen.findByRole('button', { name: /delete workspace/i }))
+    const { options } = useConfirmStore.getState()
+    expect(options?.title).toMatch(/Delete Workspace/i)
+    await act(async () => {
+      await options?.onConfirm()
+    })
+
+    await waitFor(() => {
+      expect(api.delete).toHaveBeenCalledWith('/workspaces/ws-new')
+    })
+
+    // The delete lands on /workspaces: the deleted row must be gone
+    // and the count must read 1, with no reload.
+    await waitFor(() => expect(screen.getByText('1 workspace')).toBeInTheDocument(), { timeout: 5000 })
+    expect(screen.queryByText('UI Test 7 Dec')).not.toBeInTheDocument()
+    expect(screen.getByText('Personal')).toBeInTheDocument()
   })
 })
 
