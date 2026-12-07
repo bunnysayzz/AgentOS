@@ -5,8 +5,9 @@ from uuid import UUID
 
 import pytest
 
-from app.core.enums import NodeStatus, NodeType
-from app.services import execution_graph_service
+from app.core.enums import NodeStatus, NodeType, WorkflowStatus
+from app.schemas.workflow import WorkflowCreate
+from app.services import agent_service, execution_graph_service, run_store, workflow_service
 
 
 async def _create_execution(client, auth_headers, ws_id):
@@ -128,3 +129,110 @@ class TestExecutionGraph:
             headers=second_user["auth_headers"],
         )
         assert resp.status_code == 403
+
+
+class TestRecentExecutions:
+    """O-P0-2 / M-P1-12: the picker must list runs, not just workflows."""
+
+    async def _agent_row(self, client, auth_headers, ws_id, db_session):
+        agent = (
+            await client.post(
+                f"/api/v1/workspaces/{ws_id}/agents/",
+                json={"name": "Picker Agent", "model_name": "gpt-4o"},
+                headers=auth_headers,
+            )
+        ).json()
+        return await agent_service.get_agent_by_id(db_session, agent["id"])
+
+    async def _recent(self, client, auth_headers, ws_id):
+        resp = await client.get(
+            f"/api/v1/workspaces/{ws_id}/executions",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    async def test_lists_agent_team_orchestrator_runs_and_workflows(
+        self, client, auth_headers, test_workspace, db_session
+    ):
+        ws_id = test_workspace["id"]
+        agent_row = await self._agent_row(client, auth_headers, ws_id, db_session)
+
+        agent_run = await run_store.create_run(db_session, agent_row, "hi")
+        agent_run = run_store.finish_run(db_session, agent_run, status="completed", output="hello")
+        team_run = await run_store.create_run(
+            db_session, agent_row, "hi", team_id=str(uuid.uuid4())
+        )
+        team_run = run_store.finish_run(db_session, team_run, status="completed", output="hello")
+        orch_run = await run_store.create_run(
+            db_session, agent_row, "hi", orchestrator_id=str(uuid.uuid4())
+        )
+        orch_run = run_store.finish_run(db_session, orch_run, status="completed", output="hello")
+        # A member run belongs to its parent, not to the picker.
+        child_run = await run_store.create_run(
+            db_session, agent_row, "hi", parent_run_id=str(agent_run["id"])
+        )
+
+        workflow = await workflow_service.create_workflow(
+            db_session,
+            ws_id,
+            WorkflowCreate(
+                name="Picker Flow",
+                trigger_type="manual",
+            ),
+        )
+        workflow["status"] = WorkflowStatus.ACTIVE.value
+        db_session.set(workflow_service.WORKFLOWS, workflow["id"], workflow)
+        execution = await workflow_service.create_execution(
+            db_session, workflow, input_data={"input": "hi"}
+        )
+
+        rows = await self._recent(client, auth_headers, ws_id)
+        by_id = {r["id"]: r for r in rows}
+
+        # Every top-level run shows up with the same id Telemetry shows.
+        assert by_id[str(agent_run["id"])]["kind"] == "agent"
+        assert by_id[str(agent_run["id"])]["name"] == "Picker Agent"
+        assert by_id[str(team_run["id"])]["kind"] == "team"
+        assert by_id[str(orch_run["id"])]["kind"] == "orchestrator"
+        # The workflow execution is still listed, unchanged.
+        assert by_id[str(execution["id"])]["kind"] == "workflow"
+        assert by_id[str(execution["id"])]["name"] == "Picker Flow"
+        assert by_id[str(execution["id"])]["workflow_id"] == str(workflow["id"])
+        # The child run stays out of the picker.
+        assert str(child_run["id"]) not in by_id
+        # Newest first.
+        created = [r["created_at"] for r in rows]
+        assert created == sorted(created, reverse=True)
+
+    async def test_run_from_list_loads_trace(
+        self, client, auth_headers, test_workspace, db_session
+    ):
+        ws_id = test_workspace["id"]
+        agent_row = await self._agent_row(client, auth_headers, ws_id, db_session)
+        run = await run_store.create_run(db_session, agent_row, "hi")
+        run = run_store.finish_run(db_session, run, status="completed", output="hello")
+
+        rows = await self._recent(client, auth_headers, ws_id)
+        assert [r["id"] for r in rows] == [str(run["id"])]
+
+        trace = await client.get(
+            f"/api/v1/workspaces/{ws_id}/executions/{run['id']}/trace",
+            headers=auth_headers,
+        )
+        assert trace.status_code == 200, trace.text
+        assert trace.json()["execution_id"] == str(run["id"])
+
+        # The graph endpoint does not 404 for a run id either; a run
+        # just has no graph nodes, so it comes back empty.
+        graph = await client.get(
+            f"/api/v1/workspaces/{ws_id}/executions/{run['id']}/graph",
+            headers=auth_headers,
+        )
+        assert graph.status_code == 200
+        assert graph.json()["nodes"] == []
+
+    async def test_empty_workspace_shows_empty_list(
+        self, client, auth_headers, test_workspace
+    ):
+        assert await self._recent(client, auth_headers, test_workspace["id"]) == []

@@ -12,9 +12,9 @@ from app.core.rows import UserRow, WorkspaceRow
 from app.schemas.execution_graph import (
     ExecutionGraphNodeResponse,
     ExecutionGraphResponse,
+    RecentExecutionResponse,
 )
-from app.schemas.workflow import WorkspaceExecutionResponse
-from app.services import execution_graph_service, workflow_service
+from app.services import execution_graph_service, run_store, workflow_service
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/executions/{execution_id}",
@@ -28,19 +28,98 @@ recent_router = APIRouter(
 )
 
 
-@recent_router.get("", response_model=list[WorkspaceExecutionResponse])
-@recent_router.get("/", response_model=list[WorkspaceExecutionResponse])
+@recent_router.get("", response_model=list[RecentExecutionResponse])
+@recent_router.get("/", response_model=list[RecentExecutionResponse])
 async def list_recent_executions(
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     db: AnyDB = Depends(get_db),
 ):
-    """Recent executions across every workflow in the workspace, newest first."""
+    """Recent executions and runs across the workspace, newest first.
+
+    Workflow executions plus top-level agent, team and orchestrator
+    runs, so a run that shows up in Telemetry shows up here too with
+    the same id, and picking it loads its trace. Child runs are left
+    out: workflow node runs belong to their workflow execution row,
+    and team/orchestrator member runs belong to their parent run.
+    """
     executions, _ = await workflow_service.list_workspace_executions(
         db, str(workspace.id), page=page, page_size=page_size
     )
-    return [WorkspaceExecutionResponse.model_validate(e) for e in executions]
+    runs, _ = await run_store.list_runs(
+        db, workspace_id=str(workspace.id), parent_only=True, page=page, page_size=page_size
+    )
+
+    # Team/orchestrator runs carry the supervisor agent name on the
+    # row; prefer the team or orchestrator name when it still exists.
+    from app.services import agent_team_service, orchestrator_service
+
+    team_names: dict[str, str] = {}
+    orch_names: dict[str, str] = {}
+
+    async def _team_name(team_id: str) -> str | None:
+        if team_id not in team_names:
+            team = await agent_team_service.get_team_by_id(db, team_id)
+            if team is not None:
+                team_names[team_id] = str(team.get("name") or "")
+        return team_names.get(team_id) or None
+
+    async def _orchestrator_name(orchestrator_id: str) -> str | None:
+        if orchestrator_id not in orch_names:
+            orch = await orchestrator_service.get_orchestrator_by_id(db, orchestrator_id)
+            if orch is not None:
+                orch_names[orchestrator_id] = str(orch.get("name") or "")
+        return orch_names.get(orchestrator_id) or None
+
+    items: list[RecentExecutionResponse] = []
+    for e in executions:
+        items.append(
+            RecentExecutionResponse(
+                id=e["id"],
+                kind="workflow",
+                status=str(e.get("status")),
+                name=e.get("workflow_name"),
+                workflow_id=e.get("workflow_id"),
+                workflow_name=e.get("workflow_name"),
+                started_at=e.get("started_at"),
+                completed_at=e.get("completed_at"),
+                duration_ms=e.get("duration_ms"),
+                total_tokens=e.get("total_tokens"),
+                total_cost_usd=e.get("total_cost_usd"),
+                created_at=e["created_at"],
+            )
+        )
+    for r in runs:
+        if r.get("team_id"):
+            kind = "team"
+            name = await _team_name(str(r["team_id"])) or r.get("agent_name")
+        elif r.get("orchestrator_id"):
+            kind = "orchestrator"
+            name = await _orchestrator_name(str(r["orchestrator_id"])) or r.get("agent_name")
+        else:
+            kind = "agent"
+            name = r.get("agent_name")
+        items.append(
+            RecentExecutionResponse(
+                id=r["id"],
+                kind=kind,
+                status=str(r.get("status")),
+                name=name,
+                agent_id=r.get("agent_id"),
+                agent_name=r.get("agent_name"),
+                team_id=r.get("team_id"),
+                orchestrator_id=r.get("orchestrator_id"),
+                started_at=r.get("started_at"),
+                completed_at=r.get("completed_at"),
+                duration_ms=r.get("duration_ms"),
+                total_tokens=r.get("total_tokens"),
+                total_cost_usd=r.get("cost_usd"),
+                created_at=r["created_at"],
+            )
+        )
+    items.sort(key=lambda i: i.created_at, reverse=True)
+    return items[:page_size]
 
 
 @router.get("/trace")

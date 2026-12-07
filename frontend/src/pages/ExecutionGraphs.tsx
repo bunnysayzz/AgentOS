@@ -9,7 +9,7 @@ import EmptyState from '@/components/EmptyState'
 import PageHeader from '@/components/PageHeader'
 import ExecutionGraphView from '@/components/ExecutionGraphView'
 import { cn } from '@/utils/cn'
-import type { ExecutionGraph, ExecutionTrace, WorkflowExecution } from '@/types/api'
+import type { ExecutionGraph, ExecutionTrace } from '@/types/api'
 import { keys } from '@/api/keys'
 
 const EXECUTION_STATUS_COLORS: Record<string, string> = {
@@ -21,8 +21,23 @@ const EXECUTION_STATUS_COLORS: Record<string, string> = {
   awaiting_approval: 'text-primary-400 bg-primary-500/10 border-primary-500/20',
 }
 
-interface RecentExecution extends WorkflowExecution {
+const KIND_LABELS: Record<string, string> = {
+  workflow: 'Workflow',
+  agent: 'Agent',
+  team: 'Team',
+  orchestrator: 'Orchestrator',
+}
+
+interface RecentExecution {
+  id: string
+  kind: 'workflow' | 'agent' | 'team' | 'orchestrator'
+  status: string
+  name?: string | null
+  workflow_id?: string | null
   workflow_name?: string | null
+  agent_name?: string | null
+  created_at: string
+  duration_ms?: number | null
 }
 
 function fmtDuration(ms?: number | null) {
@@ -107,7 +122,7 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
         <p className="microlabel mb-3">Recent executions</p>
         {recentLoading && <p className="text-sm text-surface-500">Loading recent runs…</p>}
         {!recentLoading && recent.length === 0 && (
-          <p className="text-sm text-surface-500">No executions yet in this workspace. Run a workflow, then pick it here.</p>
+          <p className="text-sm text-surface-500">No executions or runs yet in this workspace. Run an agent, team, orchestrator, or workflow, then pick it here.</p>
         )}
         {!recentLoading && recent.length > 0 && (
           <ul className="divide-y divide-surface-700/30">
@@ -121,7 +136,8 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
                   )}
                 >
                   <span className={cn('chip', EXECUTION_STATUS_COLORS[ex.status] || 'text-surface-400')}>{ex.status}</span>
-                  <span className="font-medium text-surface-100 truncate">{ex.workflow_name || 'Workflow'}</span>
+                  <span className="chip text-surface-400">{KIND_LABELS[ex.kind] || ex.kind}</span>
+                  <span className="font-medium text-surface-100 truncate">{ex.name || ex.workflow_name || KIND_LABELS[ex.kind] || 'Run'}</span>
                   <span className="text-xs text-surface-500 font-mono truncate">{ex.id.slice(0, 8)}</span>
                   <span className="text-xs text-surface-500 ml-auto">
                     {new Date(ex.created_at).toLocaleString()}
@@ -135,7 +151,7 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
       </div>
 
       <div className="flex gap-2">
-        <input type="text" placeholder="Or paste an execution ID…" value={executionId} onChange={(e) => setExecutionId(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') loadExec(executionId) }} className="input-field flex-1" />
+        <input type="text" placeholder="Or paste an execution or run ID…" value={executionId} onChange={(e) => setExecutionId(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') loadExec(executionId) }} className="input-field flex-1" />
         <button onClick={() => loadExec(executionId)} disabled={!executionId.trim()} className="btn-primary">Load Graph</button>
       </div>
 

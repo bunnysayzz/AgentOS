@@ -38,3 +38,31 @@ class ExecutionGraphResponse(BaseModel):
     total_duration_ms: int = 0
     total_cost_usd: float = 0
     total_tokens: int = 0
+
+
+class RecentExecutionResponse(BaseModel):
+    """One row in the Execution Graphs recent picker: a workflow
+    execution or a top-level agent, team or orchestrator run.
+
+    Both kinds share one id space in the picker because the trace
+    endpoint accepts either id, so the row id is the id to load.
+    ``name`` is the workflow name for executions and the agent, team
+    or orchestrator name for runs.
+    """
+
+    id: UUID
+    kind: str  # workflow | agent | team | orchestrator
+    status: str
+    name: str | None = None
+    workflow_id: UUID | None = None
+    workflow_name: str | None = None
+    agent_id: UUID | None = None
+    agent_name: str | None = None
+    team_id: UUID | None = None
+    orchestrator_id: UUID | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    duration_ms: int | None = None
+    total_tokens: int | None = None
+    total_cost_usd: float | None = None
+    created_at: datetime
