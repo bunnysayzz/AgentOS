@@ -18,7 +18,9 @@ with a broken orchestrator:
   When given it must exist in the workspace.
 - 1 to 10 members, each an agent in the same workspace, each listed
   once, none of them the supervisor (a supervisor cannot delegate to
-  itself: that is a one-agent loop, not an orchestrator).
+  itself: that is a one-agent loop, not an orchestrator). An
+  orchestrator is never a member either: naming one fails validation
+  with a plain message, nesting stays refused by design.
 - every member has a non-empty role; member order is list order and
   is stored, because order is the sequential run order.
 - each member gets a stable delegate tool name, ``delegate_to_<slug>``,
@@ -118,6 +120,13 @@ async def _validate_members(
         seen.add(agent_id)
         agent = await agent_service.get_agent_by_id(db, agent_id)
         if agent is None or str(agent.get("workspace_id") or "") != str(workspace_id):
+            # Naming an orchestrator is nesting, and nesting stays
+            # refused: say so plainly instead of "not found".
+            nested = await get_orchestrator_by_id(db, agent_id)
+            if nested is not None and str(nested.get("workspace_id") or "") == str(workspace_id):
+                raise OrchestratorValidationError(
+                    "an orchestrator cannot be a member of another orchestrator: members must be agents"
+                )
             raise OrchestratorValidationError(f"member agent {agent_id} not found in this workspace")
         if agent.get("deleted_at"):
             raise OrchestratorValidationError(f"member agent '{agent.get('name')}' is deleted")

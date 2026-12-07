@@ -1,7 +1,7 @@
-"""Scheduled agent and team runs.
+"""Scheduled agent, team and orchestrator runs.
 
-A schedule is a user saying "run this agent or team at this time, or on
-this cron, without me being here". The pattern is copied from the
+A schedule is a user saying "run this agent, team or orchestrator at
+this time, or on this cron, without me being here". The pattern is copied from the
 workflow scheduler that already lives in ``app/core/scheduler.py``:
 the same in-process tick, the same once-per-minute dedupe, the same
 mark-before-run rule so a failure cannot double-fire a run, and the
@@ -27,13 +27,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.core.db import FirestoreDB, now_iso, stamp
 from app.core.scheduler import cron_matches, parse_cron_field, validate_cron
-from app.services import agent_runtime, agent_service, agent_team_service, run_store, supervisor_service
+from app.services import agent_runtime, agent_service, agent_team_service, orchestrator_service, run_store, supervisor_service
 
 logger = logging.getLogger(__name__)
 
 RUN_SCHEDULES = "run_schedules"
 
-TARGET_TYPES = ("agent", "team")
+TARGET_TYPES = ("agent", "team", "orchestrator")
 SCHEDULE_TYPES = ("once", "cron")
 
 MAX_INPUT_CHARS = 20000
@@ -103,7 +103,7 @@ def _compute_next_run(schedule: dict, after: datetime | None = None) -> str | No
 
 
 async def _load_target(db: FirestoreDB, workspace_id: str, target_type: str, target_id: str) -> dict:
-    """Load the agent or team a schedule points at. Fail fast when gone."""
+    """Load the agent, team or orchestrator a schedule points at. Fail fast when gone."""
     if target_type == "agent":
         target = await agent_service.get_agent_by_id(db, str(target_id))
         if target is None or str(target.get("workspace_id") or "") != str(workspace_id):
@@ -111,6 +111,11 @@ async def _load_target(db: FirestoreDB, workspace_id: str, target_type: str, tar
         if target.get("deleted_at"):
             raise ScheduleValidationError(f"scheduled agent '{target.get('name')}' is deleted")
         return target
+    if target_type == "orchestrator":
+        orchestrator = await orchestrator_service.get_orchestrator_by_id(db, str(target_id))
+        if orchestrator is None or str(orchestrator.get("workspace_id") or "") != str(workspace_id):
+            raise ScheduleValidationError("scheduled orchestrator not found in this workspace")
+        return orchestrator
     team = await agent_team_service.get_team_by_id(db, str(target_id))
     if team is None or str(team.get("workspace_id") or "") != str(workspace_id):
         raise ScheduleValidationError("scheduled team not found in this workspace")
@@ -156,7 +161,7 @@ async def create_schedule(
 ) -> dict:
     """Create a schedule after validating the target and the timing."""
     if target_type not in TARGET_TYPES:
-        raise ScheduleValidationError("target_type must be 'agent' or 'team'")
+        raise ScheduleValidationError("target_type must be 'agent', 'team', or 'orchestrator'")
     if schedule_type not in SCHEDULE_TYPES:
         raise ScheduleValidationError("schedule_type must be 'once' or 'cron'")
     if not (input_text or "").strip():
@@ -279,6 +284,25 @@ async def delete_schedule(db: FirestoreDB, schedule: dict) -> None:
     db.set(RUN_SCHEDULES, schedule["id"], schedule)
 
 
+async def _get_orchestrator_run_agent(db: FirestoreDB, orchestrator: dict) -> dict:
+    """Agent the parent run row belongs to: supervisor, else first member.
+
+    Same pick as the runs endpoint; a missing one means the
+    orchestrator is broken, so it is a validation error (the schedule
+    disables with the reason) rather than an HTTP error.
+    """
+    supervisor_id = orchestrator.get("supervisor_agent_id")
+    if supervisor_id:
+        agent = await agent_service.get_agent_by_id(db, str(supervisor_id))
+        if agent is not None and not agent.get("deleted_at"):
+            return agent
+    for member in orchestrator.get("members") or []:
+        agent = await agent_service.get_agent_by_id(db, str(member.get("agent_id")))
+        if agent is not None and not agent.get("deleted_at"):
+            return agent
+    raise ScheduleValidationError("orchestrator has no usable agent for the run")
+
+
 async def _start_run(db: FirestoreDB, schedule: dict, trigger_source: str) -> dict:
     """Create the run row for a firing schedule and start it in the background.
 
@@ -301,6 +325,23 @@ async def _start_run(db: FirestoreDB, schedule: dict, trigger_source: str) -> di
             db, agent, input_text,
             user_id=user_id, existing_run=run, trigger_source=trigger_source,
         ))
+        return run
+    if target_type == "orchestrator":
+        # Same start as the orchestrator runs endpoint in background
+        # mode: the parent run row first, then the endpoint's own
+        # background worker, with trigger_source carried through.
+        from app.api.orchestrators import OrchestratorRunCreate, _run_orchestrator_background
+
+        orchestrator = await _load_target(db, workspace_id, target_type, str(schedule["target_id"]))
+        run_agent = await _get_orchestrator_run_agent(db, orchestrator)
+        run = await run_store.create_run(
+            db, run_agent, input_text,
+            user_id=user_id, orchestrator_id=str(orchestrator["id"]), trigger_source=trigger_source,
+        )
+        body = OrchestratorRunCreate(
+            input=input_text, mode="background", trigger_source=trigger_source,
+        )
+        _schedule(db, lambda: _run_orchestrator_background(db, orchestrator, run, body, user_id))
         return run
     team = await _load_target(db, workspace_id, target_type, str(schedule["target_id"]))
     supervisor = await agent_service.get_agent_by_id(db, str(team["supervisor_agent_id"]))

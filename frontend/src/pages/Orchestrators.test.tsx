@@ -151,6 +151,24 @@ describe('Orchestrators', () => {
     )
   })
 
+  it('says plainly that members must be agents', async () => {
+    renderOrchestrators()
+    expect(await screen.findByText(/Members must be agents/, {}, { timeout: 10000 })).toBeInTheDocument()
+    expect(screen.getByText(/cannot be a member of another orchestrator/)).toBeInTheDocument()
+  })
+
+  it('shows a schedules card for the selected orchestrator', async () => {
+    const user = userEvent.setup()
+    renderOrchestrators()
+    await user.click(await screen.findByText('Fusion Flow', {}, { timeout: 10000 }))
+    expect(await screen.findByText('Schedules')).toBeInTheDocument()
+    expect(screen.getByText(/No schedules yet/)).toBeInTheDocument()
+    expect(api.get).toHaveBeenCalledWith(
+      '/workspaces/ws1/schedules',
+      { params: { target_type: 'orchestrator', target_id: 'orch-1' } },
+    )
+  })
+
   it('runs an orchestrator and shows the result plus child runs', async () => {
     const user = userEvent.setup()
     ;(api.post as any).mockResolvedValue({
