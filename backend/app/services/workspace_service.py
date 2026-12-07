@@ -2,7 +2,7 @@
 
 import re
 
-from app.core.collections import MEMBERS, WORKSPACES
+from app.core.collections import MEMBERS, RUN_SCHEDULES, WORKSPACES
 from app.core.config import settings
 from app.core.db import AnyDB, now_iso, stamp
 from app.core.enums import MembershipRole
@@ -273,9 +273,25 @@ async def update_workspace(
 
 
 async def delete_workspace(db: AnyDB, workspace: dict) -> None:
-    """Soft-delete a workspace."""
-    workspace["deleted_at"] = now_iso()
+    """Soft-delete a workspace.
+
+    Child run schedules are retired with it: without this, a schedule
+    keeps firing runs (and spending) into a workspace the user can no
+    longer see or disable. The scheduler tick also skips schedules on
+    deleted workspaces, so a schedule created before this cascade
+    existed still cannot fire.
+    """
+    deleted_at = now_iso()
+    workspace["deleted_at"] = deleted_at
     db.set(WORKSPACES, workspace["id"], workspace)
+    for schedule in db.query(RUN_SCHEDULES, "workspace_id", str(workspace["id"])):
+        if schedule.get("deleted_at"):
+            continue
+        schedule["enabled"] = False
+        schedule["deleted_at"] = deleted_at
+        schedule["last_error"] = "workspace is deleted"
+        schedule["updated_at"] = deleted_at
+        db.set(RUN_SCHEDULES, schedule["id"], schedule)
 
 
 # ─── Membership Operations ───────────────────────────

@@ -12,7 +12,7 @@ import logging
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.core.collections import SCHEDULER_CLAIMS, SYSTEM_STATE
+from app.core.collections import SCHEDULER_CLAIMS, SYSTEM_STATE, WORKSPACES
 from app.core.db import AnyDB
 from app.core.enums import WorkflowStatus
 from app.services import workflow_service
@@ -186,6 +186,11 @@ async def scheduler_tick(db: AnyDB, now: datetime | None = None) -> int:
         if wf.get("deleted_at") or wf.get("status") != WorkflowStatus.ACTIVE.value:
             continue
         if (wf.get("trigger_type") or "") != "schedule":
+            continue
+        # Same leak class as run schedules: a workflow in a deleted
+        # workspace must never fire, the user cannot see it afterwards.
+        workspace = db.get(WORKSPACES, str(wf.get("workspace_id") or ""))
+        if workspace is None or workspace.get("deleted_at"):
             continue
         cron = wf.get("schedule_cron") or ""
         if not cron:
