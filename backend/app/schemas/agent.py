@@ -27,6 +27,10 @@ class AgentBase(BaseModel):
     max_tokens: int = Field(4096, ge=1, le=128000)
     config: dict | None = None
     tool_ids: list[str] | None = None
+    # Explicit save step (L28): when true, a finished run writes its
+    # output as an artifact row linked to the run id. Off by default:
+    # saving every run would flood Artifacts with one row per chat turn.
+    save_output_as_artifact: bool = False
 
 
 class AgentCreate(AgentBase):
@@ -62,6 +66,7 @@ class AgentUpdate(BaseModel):
     max_tokens: int | None = Field(None, ge=1, le=128000)
     config: dict | None = None
     tool_ids: list[str] | None = None
+    save_output_as_artifact: bool | None = None
     status: AgentStatus | None = None
 
 

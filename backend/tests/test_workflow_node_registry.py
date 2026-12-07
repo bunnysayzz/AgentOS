@@ -36,10 +36,10 @@ from app.services.workflow_node_registry import (
 
 
 class TestRegistry:
-    def test_sixteen_types_unique(self):
+    def test_seventeen_types_unique(self):
         types = [entry["type"] for entry in NODE_TYPES]
-        assert len(types) == 16
-        assert len(set(types)) == 16
+        assert len(types) == 17
+        assert len(set(types)) == 17
 
     def test_every_type_has_runner_or_is_note(self):
         for entry in NODE_TYPES:

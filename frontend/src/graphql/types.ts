@@ -186,6 +186,7 @@ export type Agent = {
   published: Scalars['Boolean']['output'];
   publishedAt?: Maybe<Scalars['DateTime']['output']>;
   runs: RunCountedConnection;
+  saveOutputAsArtifact: Scalars['Boolean']['output'];
   status: AgentStatus;
   systemPrompt?: Maybe<Scalars['String']['output']>;
   temperature: Scalars['Float']['output'];
@@ -228,6 +229,7 @@ export type AgentCreateInput = {
   name: Scalars['String']['input'];
   promptId?: InputMaybe<Scalars['String']['input']>;
   promptVersion?: InputMaybe<Scalars['Int']['input']>;
+  saveOutputAsArtifact?: InputMaybe<Scalars['Boolean']['input']>;
   systemPrompt?: InputMaybe<Scalars['String']['input']>;
   temperature?: InputMaybe<Scalars['Float']['input']>;
   toolIds?: InputMaybe<Array<Scalars['String']['input']>>;
@@ -279,6 +281,7 @@ export type AgentUpdateInput = {
   name?: InputMaybe<Scalars['String']['input']>;
   promptId?: InputMaybe<Scalars['String']['input']>;
   promptVersion?: InputMaybe<Scalars['Int']['input']>;
+  saveOutputAsArtifact?: InputMaybe<Scalars['Boolean']['input']>;
   status?: InputMaybe<AgentStatus>;
   systemPrompt?: InputMaybe<Scalars['String']['input']>;
   temperature?: InputMaybe<Scalars['Float']['input']>;
@@ -326,6 +329,7 @@ export type Artifact = {
   id: Scalars['ID']['output'];
   metadata?: Maybe<Scalars['JSON']['output']>;
   name: Scalars['String']['output'];
+  runId?: Maybe<Scalars['String']['output']>;
   sizeBytes: Scalars['Int']['output'];
   storageBackend?: Maybe<Scalars['String']['output']>;
   updatedAt?: Maybe<Scalars['DateTime']['output']>;
@@ -345,6 +349,7 @@ export type ArtifactCreateInput = {
   contentType: Scalars['String']['input'];
   metadata?: InputMaybe<Scalars['JSON']['input']>;
   name: Scalars['String']['input'];
+  runId?: InputMaybe<Scalars['String']['input']>;
 };
 
 /** An edge in a connection. */

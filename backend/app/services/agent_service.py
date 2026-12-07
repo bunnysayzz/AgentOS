@@ -227,6 +227,7 @@ async def create_agent(db: FirestoreDB, workspace_id: str, agent_in: AgentCreate
         "max_tokens": agent_in.max_tokens,
         "config": agent_in.config,
         "tool_ids": agent_in.tool_ids,
+        "save_output_as_artifact": agent_in.save_output_as_artifact,
         "status": AgentStatus.DRAFT.value,
         "version": 1,
         # Gallery fields - nothing starts published.
@@ -281,7 +282,7 @@ async def update_agent(db: FirestoreDB, agent: dict, agent_in: AgentUpdate) -> d
             db, str(agent.get("workspace_id") or ""), update_data.get("tool_ids")
         )
 
-    config_fields = {"system_prompt", "prompt_id", "prompt_version", "model_provider", "model_name", "temperature", "max_tokens", "config", "tool_ids"}
+    config_fields = {"system_prompt", "prompt_id", "prompt_version", "model_provider", "model_name", "temperature", "max_tokens", "config", "tool_ids", "save_output_as_artifact"}
     if config_fields & set(update_data.keys()):
         agent["version"] = (agent.get("version") or 1) + 1
 

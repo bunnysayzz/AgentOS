@@ -270,6 +270,23 @@ NODE_TYPES = [
         "available": True,
     },
     {
+        "type": "artifact",
+        "group": "Delivery",
+        "label": "Save artifact",
+        "handles": {"in": 1, "out": 1},
+        "required_config": ["value"],
+        "config_schema": _schema(
+            {
+                "name": {"type": "string", "description": "Artifact name, template allowed"},
+                "value": {"type": "string", "description": "Value to save, template allowed, e.g. {{a1.output}}"},
+                "content_type": {"type": "string", "description": "Content type, default text/plain"},
+            },
+            required=["value"],
+        ),
+        "engine_runner": "_run_workflow_artifact",
+        "available": True,
+    },
+    {
         "type": "deliver",
         "group": "Delivery",
         "label": "Deliver",
