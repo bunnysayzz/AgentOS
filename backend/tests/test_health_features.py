@@ -1,0 +1,193 @@
+"""T24 (G26, G27): dead firebase_db module is gone, and GET /health/features
+reports provider key presence (decrypt-check only), demo resolution, and
+scheduler state while /ready stays storage-only.
+"""
+
+import importlib.util
+
+import pytest
+
+from app.core.collections import PROVIDER_CONFIGS, WORKSPACES
+from app.core.db import AttrDict, FirestoreDB, new_id, now_iso
+from app.services import health_features, provider_service
+
+
+def _store_provider(db_session, provider, encrypted_api_key):
+    db_session.set(
+        PROVIDER_CONFIGS,
+        provider,
+        AttrDict(
+            {
+                "id": new_id(),
+                "provider": provider,
+                "encrypted_api_key": encrypted_api_key,
+                "base_url": None,
+                "default_model": "stub-model",
+                "is_active": True,
+                "created_at": now_iso(),
+            }
+        ),
+    )
+
+
+def _store_demo_workspace(db_session):
+    db_session.set(
+        WORKSPACES,
+        "demo-ws-1",
+        AttrDict(
+            {
+                "id": "demo-ws-1",
+                "name": "Demo",
+                "slug": "demo-workspace",
+                "owner_id": "demo-owner",
+                "is_demo": True,
+                "created_at": now_iso(),
+            }
+        ),
+    )
+
+
+class _FakeTask:
+    def __init__(self, done):
+        self._done = done
+
+    def done(self):
+        return self._done
+
+
+# ─── G26: the dead module is gone ────────────────────────────────────────
+
+
+def test_firebase_db_module_is_gone():
+    assert importlib.util.find_spec("app.services.firebase_db") is None
+
+
+def test_seed_script_that_imported_it_is_gone():
+    # The seed script's only job was calls on firestore_db_service, so it
+    # went with the module instead of staying behind as a broken import.
+    assert (
+        importlib.util.find_spec("app.scripts.seed_production_firebase") is None
+    )
+
+
+# ─── G27: /health/features ───────────────────────────────────────────────
+
+
+async def test_features_empty_deployment(client):
+    resp = await client.get("/health/features")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["providers"]["status"] == "none"
+    assert body["providers"]["configured"] == []
+    assert body["demo"] == {
+        "status": "missing",
+        "workspace_id": None,
+        "detail": "no demo workspace seeded",
+    }
+    # Tests never run the lifespan, so no scheduler task was recorded.
+    assert body["scheduler"]["status"] == "unknown"
+    assert body["scheduler"]["enabled"] is True
+    assert body["status"] == "degraded"
+
+
+async def test_features_reports_broken_provider_key(client, db_session):
+    # A stored key that no longer decrypts (wrong encryption key, corrupt
+    # row) must show up as broken, not crash the endpoint or leak the key.
+    _store_provider(db_session, "openai", "fernet:AAAAinvalidciphertext")
+    resp = await client.get("/health/features")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "degraded"
+    assert body["providers"]["status"] == "degraded"
+    entry = body["providers"]["configured"][0]
+    assert entry["provider"] == "openai"
+    assert entry["status"] == "broken"
+    assert "fernet:AAAAinvalidciphertext" not in resp.text
+
+
+async def test_features_reports_good_provider_key(client, db_session):
+    _store_provider(
+        db_session, "openai", provider_service._encrypt_key("sk-test-key")
+    )
+    resp = await client.get("/health/features")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["providers"]["status"] == "ok"
+    entry = body["providers"]["configured"][0]
+    assert entry["provider"] == "openai"
+    assert entry["status"] == "ok"
+    # The key itself never appears anywhere in the response.
+    assert "sk-test-key" not in resp.text
+
+
+async def test_features_reports_demo_resolution(client, db_session):
+    _store_demo_workspace(db_session)
+    resp = await client.get("/health/features")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["demo"]["status"] == "ok"
+    assert body["demo"]["workspace_id"] == "demo-ws-1"
+
+
+async def test_features_all_healthy_when_key_demo_and_scheduler_ok(
+    client, db_session
+):
+    # Endpoint-level scheduler state comes from app.state; record a live
+    # task the way the lifespan does, then put it back.
+    from app.main import app
+
+    _store_provider(
+        db_session, "openai", provider_service._encrypt_key("sk-test-key")
+    )
+    _store_demo_workspace(db_session)
+    old_task = getattr(app.state, "scheduler_task", None)
+    old_error = getattr(app.state, "scheduler_error", None)
+    app.state.scheduler_task = _FakeTask(done=False)
+    app.state.scheduler_error = None
+    try:
+        resp = await client.get("/health/features")
+    finally:
+        app.state.scheduler_task = old_task
+        app.state.scheduler_error = old_error
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["scheduler"]["status"] == "running"
+    assert body["status"] == "ok"
+
+
+async def test_ready_still_answers_on_storage_alone(client, db_session):
+    # G27 keeps /ready storage-only: a broken provider key must not flip
+    # readiness, the load balancer still gets its answer from the store.
+    _store_provider(db_session, "openai", "fernet:AAAAinvalidciphertext")
+    resp = await client.get("/ready")
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "ready"
+
+
+# ─── Scheduler state, unit level ─────────────────────────────────────────
+
+
+async def test_scheduler_states(db_session):
+    base = await health_features.collect_feature_health(
+        db_session, scheduler_task=_FakeTask(done=False)
+    )
+    assert base["scheduler"]["status"] == "running"
+
+    stopped = await health_features.collect_feature_health(
+        db_session, scheduler_task=_FakeTask(done=True)
+    )
+    assert stopped["scheduler"]["status"] == "stopped"
+
+    disabled = await health_features.collect_feature_health(
+        db_session, scheduler_task=None, scheduler_enabled=False
+    )
+    assert disabled["scheduler"]["status"] == "disabled"
+
+    not_started = await health_features.collect_feature_health(
+        db_session,
+        scheduler_task=None,
+        scheduler_enabled=True,
+        scheduler_error="boom",
+    )
+    assert not_started["scheduler"]["status"] == "stopped"
+    assert "boom" in not_started["scheduler"]["detail"]

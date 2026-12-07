@@ -103,6 +103,7 @@ async def lifespan(app: FastAPI):
     # Cron scheduler for schedule-triggered workflows (runs while the process
     # is alive; cancelled cleanly on shutdown).
     scheduler_task = None
+    scheduler_error = None
     if settings.SCHEDULER_ENABLED:
         try:
             from app.core.scheduler import run_scheduler
@@ -111,7 +112,14 @@ async def lifespan(app: FastAPI):
                 run_scheduler(make_db(), settings.SCHEDULER_INTERVAL_SECONDS)
             )
         except Exception as e:
+            scheduler_error = str(e)
             print(f"⚠️  Workflow scheduler skipped: {e}")
+    # Recorded on app.state so /health/features can report the real
+    # scheduler state instead of guessing from the setting alone. None
+    # (with scheduler_error) means the lifespan ran but no task started;
+    # the attribute being absent means the lifespan never ran.
+    app.state.scheduler_task = scheduler_task
+    app.state.scheduler_error = scheduler_error
 
     # Hourly demo reset: the public demo workspace is re-seeded to seed
     # state every hour, so the guest banner's "data resets hourly" is
@@ -835,6 +843,8 @@ async def cache_control_headers(request: Request, call_next):
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     elif path.startswith(("/api/", "/docs", "/redoc")) or path in (
         "/health",
+        "/health/db",
+        "/health/features",
         "/openapi.json",
     ):
         response.headers["Cache-Control"] = "no-store"
@@ -861,18 +871,25 @@ async def health_check():
     }
 
 
+def _open_db():
+    """Open a db handle honouring the get_db dependency override (tests).
+
+    Returns (db, gen); the caller must gen.close() to run cleanup. The
+    override and get_db are both generators, so drive one and close it.
+    """
+    from app.core.database import get_db
+
+    # Ping the same store the routes serve: honour the FastAPI dependency
+    # override when one is installed (tests), else use get_db itself.
+    factory = app.dependency_overrides.get(get_db, get_db)
+    gen = factory()
+    return next(gen), gen
+
+
 def _db_ready() -> tuple[bool, str]:
     """Ping the configured storage backend. Returns (ok, detail)."""
     try:
-        from app.core.database import get_db
-
-        # Ping the same store the routes serve: honour the FastAPI
-        # dependency override when one is installed (tests), else use
-        # get_db itself. The override and get_db are both generators,
-        # so drive one and close it to run its cleanup.
-        factory = app.dependency_overrides.get(get_db, get_db)
-        gen = factory()
-        db = next(gen)
+        db, gen = _open_db()
         backend = settings.effective_storage_backend
         # A read of a (possibly empty) collection proves the connection,
         # credentials and permissions all work, on every backend.
@@ -914,6 +931,35 @@ async def db_health_check():
         "storage_backend": settings.effective_storage_backend,
         "detail": detail,
     }
+
+
+@app.api_route("/health/features", methods=["GET", "HEAD"])
+async def features_health_check():
+    """Feature health: provider keys, demo workspace, scheduler. Always 200.
+
+    ``/ready`` stays storage-only on purpose (G27): a provider key that
+    stopped decrypting, a demo workspace that no longer resolves, or a
+    dead scheduler must never flap readiness for the load balancer. This
+    endpoint reports exactly those three, so the dashboard can show them
+    and an operator can see them without guessing. Provider keys are
+    decrypt-checked only, never called and never returned.
+    """
+    from app.services.health_features import (
+        SCHEDULER_NOT_RECORDED,
+        collect_feature_health,
+    )
+
+    db, gen = _open_db()
+    try:
+        return await collect_feature_health(
+            db,
+            scheduler_task=getattr(
+                app.state, "scheduler_task", SCHEDULER_NOT_RECORDED
+            ),
+            scheduler_error=getattr(app.state, "scheduler_error", None),
+        )
+    finally:
+        gen.close()
 
 
 @app.api_route("/config.js", methods=["GET", "HEAD"], include_in_schema=False)
