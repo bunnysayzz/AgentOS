@@ -97,8 +97,9 @@ async def get_prompt_for_read(
     Same as :func:`get_prompt_or_404`, except the read path used to let
     the public demo workspace be read by everyone, signed-in or not.
     The demo is guest-only now: guests read it, a signed-in caller
-    gets 404, as if the prompt did not exist. Mutations keep using
-    :func:`get_prompt_or_404`, which still requires a real membership.
+    gets 404, as if the prompt did not exist. Mutations use
+    :func:`require_prompt_edit_permission` instead, which needs an
+    admin role on workspace prompts and a superuser on global ones.
     """
     from app.api.deps import is_guest_user
     from app.services import demo_service
@@ -134,6 +135,37 @@ async def _check_prompt_access(db, prompt, current_user) -> dict:
         if membership is None:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
+    return prompt
+
+
+async def require_prompt_edit_permission(
+    current_user: UserRow = Depends(get_current_active_user),
+    prompt: dict = Depends(get_prompt_or_404),
+    db: AnyDB = Depends(get_db),
+) -> dict:
+    """Require admin role for workspace prompts, superuser for global prompts.
+
+    Same shape as the tools edit gate: guests get a 401 from the active
+    user check above, viewers and members get a 403, admins and owners
+    can edit workspace prompts, and only a superuser can touch a global
+    (workspace-less) prompt. Read paths are untouched, guests can still
+    read public prompts.
+    """
+    if prompt.workspace_id:
+        from app.services import workspace_service
+        membership = await workspace_service.get_workspace_membership(
+            db, current_user["id"], prompt.workspace_id
+        )
+        if not (membership and membership.get("role") in (MembershipRole.ADMIN, MembershipRole.OWNER)):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Admin role required to modify this prompt",
+            )
+    elif not current_user.get("is_superuser"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Superuser role required to modify global prompts",
+        )
     return prompt
 
 
@@ -226,7 +258,7 @@ async def get_prompt(prompt: dict = Depends(get_prompt_for_read)):
 @router.patch("/prompts/{prompt_id}", response_model=PromptResponse)
 async def update_prompt(
     prompt_in: PromptUpdate,
-    prompt: dict = Depends(get_prompt_or_404),
+    prompt: dict = Depends(require_prompt_edit_permission),
     db: AnyDB = Depends(get_db),
 ):
     """Update prompt metadata."""
@@ -236,7 +268,7 @@ async def update_prompt(
 
 @router.delete("/prompts/{prompt_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_prompt(
-    prompt: dict = Depends(get_prompt_or_404),
+    prompt: dict = Depends(require_prompt_edit_permission),
     db: AnyDB = Depends(get_db),
 ):
     """Delete a prompt (soft-delete)."""
@@ -271,7 +303,7 @@ async def list_versions(
 )
 async def create_version(
     version_in: PromptVersionCreate,
-    prompt: dict = Depends(get_prompt_or_404),
+    prompt: dict = Depends(require_prompt_edit_permission),
     db: AnyDB = Depends(get_db),
 ):
     """Create a new version of a prompt."""
@@ -301,7 +333,7 @@ async def get_version(
 )
 async def rollback_version(
     version: int,
-    prompt: dict = Depends(get_prompt_or_404),
+    prompt: dict = Depends(require_prompt_edit_permission),
     db: AnyDB = Depends(get_db),
 ):
     """Rollback to a previous version (creates a new version with old content)."""

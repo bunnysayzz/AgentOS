@@ -1,5 +1,160 @@
 """Prompt Registry integration tests: versioning, rendering, rollback, public prompts."""
 
+from app.services import auth_service
+
+
+async def _make_superuser(db_session, test_user):
+    """Flip the test user to superuser in the fake store (same as test_cost_scope)."""
+    user = db_session.get_first(auth_service.USERS, "email", test_user["email"])
+    assert user is not None
+    user["is_superuser"] = True
+    db_session.set(auth_service.USERS, user["id"], user)
+
+
+class TestPromptEditAuth:
+    """B-P0-1: editing a prompt needs admin (workspace) or superuser (global).
+
+    Before this fix every mutation depended only on get_prompt_or_404,
+    which hands a public prompt to any caller including guests and
+    checks only that a membership exists for workspace prompts, so a
+    guest could PATCH/DELETE a public prompt and a viewer could
+    PATCH/DELETE a workspace prompt. The edit gate mirrors the tools
+    one: guests 401, viewers/members 403, admins and owners 200,
+    superusers 200 on global prompts.
+    """
+
+    async def _add_viewer(self, client, auth_headers, test_workspace, second_user):
+        resp = await client.post(
+            f"/api/v1/workspaces/{test_workspace['id']}/members",
+            json={"user_id": second_user["id"], "role": "viewer"},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 201, resp.text
+
+    async def _make_prompt(self, client, auth_headers, test_workspace, name="Editable"):
+        resp = await client.post(
+            f"/api/v1/workspaces/{test_workspace['id']}/prompts",
+            json={"name": name, "initial_content": "v1"},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 201, resp.text
+        return resp.json()
+
+    async def _make_global_prompt(self, client, auth_headers, name="Global"):
+        resp = await client.post(
+            "/api/v1/prompts",
+            json={"name": name, "initial_content": "v1"},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 201, resp.text
+        return resp.json()
+
+    async def test_guest_patch_delete_401(
+        self, client, auth_headers, test_workspace
+    ):
+        prompt = await self._make_prompt(client, auth_headers, test_workspace)
+        patch = await client.patch(
+            f"/api/v1/prompts/{prompt['id']}", json={"name": "Hacked"}
+        )
+        assert patch.status_code == 401, patch.text
+        delete = await client.delete(f"/api/v1/prompts/{prompt['id']}")
+        assert delete.status_code == 401, delete.text
+        # Nothing changed: the prompt is still there, unchanged.
+        one = await client.get(f"/api/v1/prompts/{prompt['id']}", headers=auth_headers)
+        assert one.status_code == 200 and one.json()["name"] == "Editable"
+
+    async def test_guest_version_mutations_401(
+        self, client, auth_headers, test_workspace
+    ):
+        prompt = await self._make_prompt(client, auth_headers, test_workspace)
+        version = await client.post(
+            f"/api/v1/prompts/{prompt['id']}/versions", json={"content": "v2"}
+        )
+        assert version.status_code == 401, version.text
+        rollback = await client.post(f"/api/v1/prompts/{prompt['id']}/rollback/1")
+        assert rollback.status_code == 401, rollback.text
+
+    async def test_viewer_patch_delete_403(
+        self, client, auth_headers, test_workspace, second_user
+    ):
+        await self._add_viewer(client, auth_headers, test_workspace, second_user)
+        prompt = await self._make_prompt(client, auth_headers, test_workspace)
+        viewer = second_user["auth_headers"]
+        patch = await client.patch(
+            f"/api/v1/prompts/{prompt['id']}",
+            json={"name": "Hacked"},
+            headers=viewer,
+        )
+        assert patch.status_code == 403, patch.text
+        delete = await client.delete(f"/api/v1/prompts/{prompt['id']}", headers=viewer)
+        assert delete.status_code == 403, delete.text
+        version = await client.post(
+            f"/api/v1/prompts/{prompt['id']}/versions",
+            json={"content": "v2"},
+            headers=viewer,
+        )
+        assert version.status_code == 403, version.text
+        rollback = await client.post(
+            f"/api/v1/prompts/{prompt['id']}/rollback/1", headers=viewer
+        )
+        assert rollback.status_code == 403, rollback.text
+
+    async def test_owner_patch_delete_200(
+        self, client, auth_headers, test_workspace
+    ):
+        prompt = await self._make_prompt(client, auth_headers, test_workspace)
+        patch = await client.patch(
+            f"/api/v1/prompts/{prompt['id']}",
+            json={"name": "Renamed"},
+            headers=auth_headers,
+        )
+        assert patch.status_code == 200, patch.text
+        assert patch.json()["name"] == "Renamed"
+        version = await client.post(
+            f"/api/v1/prompts/{prompt['id']}/versions",
+            json={"content": "v2"},
+            headers=auth_headers,
+        )
+        assert version.status_code == 201, version.text
+        rollback = await client.post(
+            f"/api/v1/prompts/{prompt['id']}/rollback/1", headers=auth_headers
+        )
+        assert rollback.status_code == 200, rollback.text
+        delete = await client.delete(f"/api/v1/prompts/{prompt['id']}", headers=auth_headers)
+        assert delete.status_code == 204, delete.text
+
+    async def test_superuser_edits_global_prompt(
+        self, client, auth_headers, test_user, db_session
+    ):
+        prompt = await self._make_global_prompt(client, auth_headers)
+        await _make_superuser(db_session, test_user)
+        patch = await client.patch(
+            f"/api/v1/prompts/{prompt['id']}",
+            json={"name": "Renamed Global"},
+            headers=auth_headers,
+        )
+        assert patch.status_code == 200, patch.text
+        assert patch.json()["name"] == "Renamed Global"
+        delete = await client.delete(f"/api/v1/prompts/{prompt['id']}", headers=auth_headers)
+        assert delete.status_code == 204, delete.text
+
+    async def test_member_cannot_edit_global_prompt(self, client, auth_headers):
+        prompt = await self._make_global_prompt(client, auth_headers)
+        patch = await client.patch(
+            f"/api/v1/prompts/{prompt['id']}",
+            json={"name": "Hacked"},
+            headers=auth_headers,
+        )
+        assert patch.status_code == 403, patch.text
+        delete = await client.delete(f"/api/v1/prompts/{prompt['id']}", headers=auth_headers)
+        assert delete.status_code == 403, delete.text
+
+    async def test_guest_can_still_read_public_prompt(self, client, auth_headers):
+        prompt = await self._make_global_prompt(client, auth_headers)
+        resp = await client.get(f"/api/v1/prompts/{prompt['id']}")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["name"] == "Global"
+
 
 class TestPromptCRUD:
     async def test_create_prompt_with_initial_version(self, client, auth_headers, test_workspace):
