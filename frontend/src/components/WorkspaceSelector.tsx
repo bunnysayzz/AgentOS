@@ -1,42 +1,22 @@
-import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { CheckIcon, ChevronDownIcon, PlusIcon, SettingsIcon } from '@/components/Icons'
 import { useEffect, useState } from 'react'
-import api from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
-import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
+import { useSelectedWorkspace, useWorkspaceList } from '@/api/workspaces'
 import { useIsGuest } from '@/utils/guest'
 import { cn } from '@/utils/cn'
 
 export default function WorkspaceSelector() {
   const [open, setOpen] = useState(false)
   const navigate = useNavigate()
-  const { selectedWorkspaceId, selectedWorkspaceName, setSelectedWorkspace } = useWorkspaceStore()
+  const { id: selectedWorkspaceId, name: selectedWorkspaceName } = useSelectedWorkspace()
+  const { setSelectedWorkspace } = useWorkspaceStore()
   const isGuest = useIsGuest()
 
-  // Signed-in only: guests have no workspace list, and firing this as a
-  // guest just 401s against an endpoint that can never return data for
-  // them. Their only workspace is the demo one, merged in below.
-  const { data: workspaces } = useQuery({
-    queryKey: ['workspaces'],
-    queryFn: () => api.get('/workspaces/').then((r) => r.data),
-    enabled: !isGuest,
-  })
-
-  // The public demo workspace is not a membership, so GET /workspaces
-  // never lists it. Guests have no workspace list, so for them the
-  // demo is merged in here as their only workspace. A signed-in user
-  // never sees it: the merge is guest-only, and the hook only fetches
-  // for guests, so a stale cached demo entry cannot leak into a
-  // signed-in list either. Copy first: the query data array is shared
-  // cache, and pushing into it would make the demo look like a
-  // membership to every reader (Layout's heal check uses membership
-  // to tell a stale selection apart from a real one).
-  const { data: demoWorkspace } = useDemoWorkspace()
-  const list: { id: string; name: string; is_demo?: boolean }[] = [...(Array.isArray(workspaces) ? workspaces : [])]
-  if (isGuest && demoWorkspace?.id && !list.some((ws) => ws.id === demoWorkspace.id)) {
-    list.push({ id: demoWorkspace.id, name: demoWorkspace.name, is_demo: true })
-  }
+  // One list for every switcher: the user's own workspaces, plus the
+  // public demo workspace merged in for guests only. The name above is
+  // derived from the same list, not stored (T23 F3).
+  const list = useWorkspaceList()
 
   // Escape closes the dropdown: it has no key handler, so once open it
   // only closed by picking a workspace (outside clicks hit the overlay).
@@ -55,7 +35,7 @@ export default function WorkspaceSelector() {
   // even from another page - never leave the old page behind with the
   // workspace silently changed underneath it.
   const handleSelect = (ws: { id: string; name: string }) => {
-    setSelectedWorkspace(ws.id, ws.name, isGuest ? 'guest' : 'signed-in')
+    setSelectedWorkspace(ws.id, isGuest ? 'guest' : 'signed-in')
     setOpen(false)
     navigate('/')
   }

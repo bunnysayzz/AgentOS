@@ -15,8 +15,9 @@ import CreateModal from '@/components/CreateModal'
 import { SkeletonCard } from '@/components/Skeleton'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
+import { keys } from '@/api/keys'
 
 interface Agent {
   id: string; name: string; description?: string; system_prompt?: string;
@@ -96,7 +97,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
   // Operator-configured default model (setup / Admin UI) seeds the New
   // Agent form instead of the hardcoded gpt-4o.
   const { data: setupStatus } = useQuery({
-    queryKey: ['setup-status'],
+    queryKey: keys.setupStatus,
     queryFn: fetchSetupStatus,
     staleTime: 10 * 60_000,
     retry: false,
@@ -127,14 +128,14 @@ function AgentsContent({ wsId }: { wsId: string }) {
   }, [])
 
   const { data: agents, isLoading } = useQuery({
-    queryKey: ['agents', wsId],
+    queryKey: keys.agents(wsId),
     queryFn: () => fetchAgents({ workspaceId: wsId }),
     enabled: !!wsId,
   })
 
   // ── Provider picker: configured providers first ──
   const { data: providerConfigs, isLoading: providersLoading, isError: providersError } = useQuery({
-    queryKey: ['provider-configs'],
+    queryKey: keys.providerConfigs,
     queryFn: () => api.get('/mcp/providers').then((r) => r.data),
     enabled: showCreate,
     staleTime: 5 * 60_000,
@@ -151,7 +152,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
 
   // ── Model picker: live models for the selected provider ──
   const { data: modelList } = useQuery({
-    queryKey: ['mcp-models', form.model_provider],
+    queryKey: keys.mcpModels(form.model_provider),
     queryFn: () => api.get<ModelListResponse>('/mcp/models', { params: { provider: form.model_provider } }).then((r) => r.data),
     enabled: showCreate && !!form.model_provider,
     staleTime: 5 * 60_000,
@@ -168,7 +169,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
 
   // ── Prompt picker: workspace prompt templates ──
   const { data: prompts } = useQuery({
-    queryKey: ['prompts', wsId],
+    queryKey: keys.prompts(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/prompts`).then((r) => r.data),
     enabled: showCreate && !!wsId,
     staleTime: 5 * 60_000,
@@ -214,7 +215,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
     mutationFn: ({ id, publish }: { id: string; publish: boolean }) =>
       (publish ? api.post : api.delete)(`/workspaces/${wsId}/agents/${id}/publish`).then((r) => r.data),
     onSuccess: (_data, { publish }) => {
-      qc.invalidateQueries({ queryKey: ['agents', wsId] })
+      qc.invalidateQueries({ queryKey: keys.agents(wsId) })
       toast.success('Gallery updated', publish
         ? 'The agent was published to the community gallery.'
         : 'The agent was removed from the community gallery.')
@@ -237,8 +238,8 @@ function AgentsContent({ wsId }: { wsId: string }) {
       config: { memory_mode: d.memory_mode, memory_enabled: d.memory_mode !== 'off' },
     }).then((r) => r.data),
     onSuccess: (data) => {
-      qc.invalidateQueries({ queryKey: ['agents', wsId] })
-      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       setShowCreate(false)
       setForm(DEFAULT_FORM)
       setPromptId('')
@@ -253,7 +254,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
 
   // ── Curated templates: one-click creation ──
   const { data: templates } = useQuery({
-    queryKey: ['agent-templates'],
+    queryKey: keys.agentTemplates,
     queryFn: () => api.get('/templates').then((r) => r.data),
     staleTime: 5 * 60_000,
   })
@@ -263,8 +264,8 @@ function AgentsContent({ wsId }: { wsId: string }) {
     mutationFn: (templateId: string) =>
       api.post<AgentCreateResult>(`/workspaces/${wsId}/agents/from-template`, { template_id: templateId }).then((r) => r.data),
     onSuccess: (data) => {
-      qc.invalidateQueries({ queryKey: ['agents', wsId] })
-      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       setShowCreate(false)
       const newId = data?.id || data?.agent?.id
       if (newId) navigate(`/agents/${newId}`)

@@ -14,9 +14,10 @@ import TabBar, { type TabItem } from '@/components/TabBar'
 import { SkeletonCard } from '@/components/Skeleton'
 import ExecutionGraphView from '@/components/ExecutionGraphView'
 import WorkflowCanvas from '@/pages/WorkflowCanvas'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
 import { apiErrorMessage, type ExecutionGraph, type WorkflowExecution } from '@/types/api'
+import { keys } from '@/api/keys'
 
 export interface WF {
   id: string
@@ -116,7 +117,7 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
   const { id: workflowId, workspaceId: paramWsId } = useParams<{ id?: string; workspaceId?: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const { data: workflows, isLoading } = useQuery({
-    queryKey: ['workflows', wsId],
+    queryKey: keys.workflows(wsId),
     queryFn: () => api.get<WF[]>(`/workspaces/${wsId}/workflows/`).then((r) => r.data),
     enabled: !!wsId,
   })
@@ -145,7 +146,7 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
   const backPath = paramWsId ? `/workspaces/${paramWsId}/workflows` : '/workflows'
 
   const { data: execs } = useQuery({
-    queryKey: ['wf-executions', workflowId],
+    queryKey: keys.wfExecutions(workflowId),
     queryFn: () => api.get<WorkflowExecution[]>(`/workspaces/${wsId}/workflows/${workflowId}/executions`).then((r) => r.data),
     enabled: !!workflowId && !!wsId,
     // Poll while any execution is in flight so background DAG results appear.
@@ -156,7 +157,7 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
   })
 
   const { data: execGraph } = useQuery({
-    queryKey: ['wf-execution-graph', wsId, selectedExecId],
+    queryKey: keys.wfExecutionGraph(wsId, selectedExecId),
     queryFn: () => api.get<ExecutionGraph>(`/workspaces/${wsId}/executions/${selectedExecId}/graph`).then((r) => r.data),
     enabled: !!wsId && !!selectedExecId,
     refetchInterval: (query) => {
@@ -165,7 +166,7 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
     },
   })
 
-  const invalidateExecs = () => qc.invalidateQueries({ queryKey: ['wf-executions', workflowId] })
+  const invalidateExecs = () => qc.invalidateQueries({ queryKey: keys.wfExecutions(workflowId) })
 
   // Test run: executes the workflow for real with test input and opens the
   // new execution's live graph. There is no server-side dry-run endpoint

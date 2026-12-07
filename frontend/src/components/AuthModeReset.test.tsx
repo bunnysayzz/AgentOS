@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import AuthModeReset from './AuthModeReset'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { keys } from '@/api/keys'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
@@ -29,8 +30,8 @@ describe('AuthModeReset', () => {
       accessToken: null, refreshToken: null, user: null,
       isAuthenticated: false, justSignedIn: false, signedInAt: null,
     })
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'demo-old', selectedWorkspaceName: 'Demo Workspace' })
-    queryClient.setQueryData(['demo-workspace'], { id: 'demo-old', name: 'Demo Workspace' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'demo-old' })
+    queryClient.setQueryData(keys.demoWorkspace, { id: 'demo-old', name: 'Demo Workspace' })
     queryClient.setQueryData(['dashboard-stats', 'demo-old'], { call_count: 5 })
     renderReset()
 
@@ -58,8 +59,8 @@ describe('AuthModeReset', () => {
       user: { id: 'u-1', email: 'u@example.com', username: 'user', fullName: 'User' },
       signedInAt: Date.now(),
     })
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-personal', selectedWorkspaceName: 'Personal' })
-    queryClient.setQueryData(['workspaces'], [{ id: 'ws-personal', name: 'Personal' }])
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-personal' })
+    queryClient.setQueryData(keys.workspaces, [{ id: 'ws-personal', name: 'Personal' }])
     queryClient.setQueryData(['dashboard-stats', 'ws-personal'], { call_count: 3 })
     renderReset()
 
@@ -74,7 +75,7 @@ describe('AuthModeReset', () => {
     await waitFor(() => {
       expect(useWorkspaceStore.getState().selectedWorkspaceId).toBeNull()
     })
-    expect(queryClient.getQueryData(['workspaces'])).toBeUndefined()
+    expect(queryClient.getQueryData(keys.workspaces)).toBeUndefined()
     expect(queryClient.getQueryData(['dashboard-stats', 'ws-personal'])).toBeUndefined()
   })
 })

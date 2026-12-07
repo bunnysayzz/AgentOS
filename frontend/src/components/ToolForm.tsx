@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import api from '@/services/api'
 import { truncateAtWord } from '@/utils/truncate'
 import CreateModal from '@/components/CreateModal'
+import { keys } from '@/api/keys'
 
 export type ToolKind = 'http' | 'mcp'
 
@@ -166,7 +167,7 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
   const [error, setError] = useState('')
 
   const { data: servers } = useQuery({
-    queryKey: ['custom-mcp-servers', wsId],
+    queryKey: keys.customMcpServers(wsId),
     queryFn: () => api.get<McpServer[]>(`/workspaces/${wsId}/mcp-servers`).then((r) => r.data),
     enabled: kind === 'mcp',
   })

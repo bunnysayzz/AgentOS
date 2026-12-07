@@ -12,8 +12,9 @@ import CreateModal from '@/components/CreateModal'
 import { SkeletonCard } from '@/components/Skeleton'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
-import { confirm } from '@/components/ConfirmDialog'
+import { confirm } from '@/stores/confirmStore'
 import { cn } from '@/utils/cn'
+import { keys } from '@/api/keys'
 
 interface Prompt { id: string; name: string; slug: string; description?: string; current_version: number; created_at: string }
 interface Version { id: string; version: number; content: string; commit_message?: string; created_at: string }
@@ -51,13 +52,13 @@ function PromptsContent({ wsId }: { wsId: string }) {
   const [form, setForm] = useState({ name: '', slug: '', description: '', initial_content: '' })
 
   const { data: prompts, isLoading } = useQuery({
-    queryKey: ['prompts', wsId],
+    queryKey: keys.prompts(wsId),
     queryFn: () => fetchPrompts({ workspaceId: wsId }),
     enabled: !!wsId,
   })
 
   const { data: versions, isError: versionsError } = useQuery({
-    queryKey: ['prompt-versions', detailId],
+    queryKey: keys.promptVersions(detailId),
     queryFn: () => api.get(`/prompts/${detailId}/versions`).then((r) => r.data),
     enabled: !!detailId,
   })
@@ -71,30 +72,30 @@ function PromptsContent({ wsId }: { wsId: string }) {
   // version list (commit messages) and the render box. Fetch the current
   // version explicitly so the template itself is visible.
   const { data: currentVersion, isError: currentVersionError } = useQuery({
-    queryKey: ['prompt-version-current', detailId, detailPrompt?.current_version],
+    queryKey: keys.promptVersionCurrent(detailId, detailPrompt?.current_version),
     queryFn: () => api.get(`/prompts/${detailId}/versions/${detailPrompt?.current_version}`).then((r) => r.data),
     enabled: !!detailId && !!detailPrompt,
   })
 
   const { data: versionContent } = useQuery({
-    queryKey: ['prompt-version', detailId, viewVersion],
+    queryKey: keys.promptVersion(detailId, viewVersion),
     queryFn: () => api.get(`/prompts/${detailId}/versions/${viewVersion}`).then((r) => r.data),
     enabled: !!detailId && viewVersion !== null,
   })
 
   const { mutate: create, isPending: creating } = useMutation({
     mutationFn: (d: typeof form) => api.post(`/workspaces/${wsId}/prompts`, d).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['prompts', wsId] }); qc.invalidateQueries({ queryKey: ['dashboard-stats'] }); setShowCreate(false); setForm({ name: '', slug: '', description: '', initial_content: '' }) },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.prompts(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); setShowCreate(false); setForm({ name: '', slug: '', description: '', initial_content: '' }) },
   })
 
   const { mutate: createVersion } = useMutation({
     mutationFn: (content: string) => api.post(`/prompts/${detailId}/versions`, { content }).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['prompt-versions', detailId] }); setViewVersion(null) },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.promptVersions(detailId) }); setViewVersion(null) },
   })
 
   const { mutate: rollback } = useMutation({
     mutationFn: (version: number) => api.post(`/prompts/${detailId}/rollback/${version}`).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['prompt-versions', detailId] }); qc.invalidateQueries({ queryKey: ['prompts', wsId] }) },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.promptVersions(detailId) }); qc.invalidateQueries({ queryKey: keys.prompts(wsId) }) },
   })
 
   const [renderVars, setRenderVars] = useState('{\n  "role": "expert"\n}')

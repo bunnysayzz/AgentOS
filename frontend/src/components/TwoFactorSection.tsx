@@ -5,9 +5,10 @@ import {
   disableTwoFactor,
   regenerateBackupCodes,
 } from '@/services/twoFactor'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { apiErrorDetail } from '@/utils/apiError'
 import TwoFactorSetup from './TwoFactorSetup'
+import { keys } from '@/api/keys'
 
 /** Two-factor auth in Settings, Security tab: status, enrolment, backup codes, off switch.
  *
@@ -25,12 +26,12 @@ export default function TwoFactorSection() {
   const [newCodes, setNewCodes] = useState<string[] | null>(null)
 
   const { data: status, isLoading } = useQuery({
-    queryKey: ['twofa-status'],
+    queryKey: keys.twofaStatus,
     queryFn: fetchTwoFactorStatus,
     retry: false,
   })
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: ['twofa-status'] })
+  const invalidate = () => qc.invalidateQueries({ queryKey: keys.twofaStatus })
 
   const disable = useMutation({
     mutationFn: (code: string) => disableTwoFactor(code),

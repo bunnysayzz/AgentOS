@@ -17,8 +17,9 @@ import ChatInterface from '@/components/ChatInterface'
 import TabBar, { type TabItem } from '@/components/TabBar'
 import RunSchedules from '@/components/RunSchedules'
 import RunList, { type PublicRun } from '@/components/RunList'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
+import { keys } from '@/api/keys'
 
 interface Agent {
   id: string; name: string; description?: string; system_prompt?: string;
@@ -69,13 +70,13 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   const backPath = paramWsId ? `/workspaces/${paramWsId}/agents` : '/agents'
 
   const { data: agents, isLoading: agentsLoading } = useQuery({
-    queryKey: ['agents', wsId],
+    queryKey: keys.agents(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/agents/`).then((r) => r.data),
     enabled: !!wsId,
   })
 
   const { data: executions } = useQuery({
-    queryKey: ['agent-executions', agentId],
+    queryKey: keys.agentExecutions(agentId),
     queryFn: () => api.get<AgentExecution[]>(`/workspaces/${wsId}/agents/${agentId}/executions`).then((r) => r.data),
     enabled: !!agentId && !!wsId,
     // Poll while any execution is still in flight so the background engine's
@@ -89,7 +90,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
 
   // ── Runs from the external runs API (manual, schedule, API) ──
   const { data: agentRunsData } = useQuery({
-    queryKey: ['agent-runs', wsId, agentId],
+    queryKey: keys.agentRuns(wsId, agentId),
     queryFn: () => api.get(`/workspaces/${wsId}/agents/${agentId}/runs`).then((r) => r.data),
     enabled: !!agentId && !!wsId && agentDetailTab === 'executions',
   })
@@ -103,19 +104,19 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   // a row in this merged list, so assigned MCP tools show up and can
   // be unassigned.
   const { data: availableTools } = useQuery({
-    queryKey: ['tools', wsId],
+    queryKey: keys.tools(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/tools`).then((r) => r.data),
     enabled: !!wsId,
   })
   const { data: availableMcpTools } = useQuery({
-    queryKey: ['mcp-tools', wsId],
+    queryKey: keys.mcpTools(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/mcp-tools`).then((r) => r.data),
     enabled: !!wsId,
   })
 
   // ── Available secrets for injection ──
   const { data: availableSecrets } = useQuery({
-    queryKey: ['secrets', wsId],
+    queryKey: keys.secrets(wsId),
     queryFn: () => api.get<SecretSummary[]>(`/workspaces/${wsId}/secrets/`).then((r) => r.data),
     enabled: !!wsId,
   })
@@ -125,7 +126,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
     mutationFn: ({ id, publish }: { id: string; publish: boolean }) =>
       (publish ? api.post : api.delete)(`/workspaces/${wsId}/agents/${id}/publish`).then((r) => r.data),
     onSuccess: (_data, { publish }) => {
-      qc.invalidateQueries({ queryKey: ['agents', wsId] })
+      qc.invalidateQueries({ queryKey: keys.agents(wsId) })
       toast.success('Gallery updated', publish
         ? 'The agent was published to the community gallery.'
         : 'The agent was removed from the community gallery.')
@@ -138,22 +139,22 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
 
   const { mutate: execute } = useMutation({
     mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${id}/execute`).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['agent-executions', agentId] }); setExecuteError(null) },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.agentExecutions(agentId) }); setExecuteError(null) },
     onError: (err: unknown) => setExecuteError(apiErrorMessage(err, 'Failed to execute agent')),
   })
 
   const execMutations = {
-    start: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${agentId}/executions/${id}/start`).then((r) => r.data), onSuccess: () => qc.invalidateQueries({ queryKey: ['agent-executions', agentId] }) }),
-    pause: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${agentId}/executions/${id}/pause`).then((r) => r.data), onSuccess: () => qc.invalidateQueries({ queryKey: ['agent-executions', agentId] }) }),
-    resume: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${agentId}/executions/${id}/resume`).then((r) => r.data), onSuccess: () => qc.invalidateQueries({ queryKey: ['agent-executions', agentId] }) }),
-    cancel: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${agentId}/executions/${id}/cancel`).then((r) => r.data), onSuccess: () => qc.invalidateQueries({ queryKey: ['agent-executions', agentId] }) }),
+    start: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${agentId}/executions/${id}/start`).then((r) => r.data), onSuccess: () => qc.invalidateQueries({ queryKey: keys.agentExecutions(agentId) }) }),
+    pause: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${agentId}/executions/${id}/pause`).then((r) => r.data), onSuccess: () => qc.invalidateQueries({ queryKey: keys.agentExecutions(agentId) }) }),
+    resume: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${agentId}/executions/${id}/resume`).then((r) => r.data), onSuccess: () => qc.invalidateQueries({ queryKey: keys.agentExecutions(agentId) }) }),
+    cancel: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${agentId}/executions/${id}/cancel`).then((r) => r.data), onSuccess: () => qc.invalidateQueries({ queryKey: keys.agentExecutions(agentId) }) }),
   }
 
   // ── Tool binding mutation ──
   const { mutate: updateAgentTools } = useMutation({
     mutationFn: ({ agentId: id, tool_ids }: { agentId: string; tool_ids: string[] }) =>
       api.patch(`/workspaces/${wsId}/agents/${id}`, { tool_ids }).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['agents', wsId] }); toast.success('Tools updated', 'Agent tools have been updated.') },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.agents(wsId) }); toast.success('Tools updated', 'Agent tools have been updated.') },
     onError: (err: unknown) => toast.error('Failed to update tools', apiErrorDetail(err)),
   })
 
@@ -166,7 +167,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
         config: { ...agent?.config, injected_secrets: [...injectedSecrets, secret_id] }
       }).then((r) => r.data)
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['agents', wsId] }); toast.success('Secret injected', 'Secret has been injected into the agent.') },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.agents(wsId) }); toast.success('Secret injected', 'Secret has been injected into the agent.') },
     onError: (err: unknown) => toast.error('Failed to inject secret', apiErrorDetail(err)),
   })
 
@@ -178,7 +179,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
         config: { ...agent?.config, injected_secrets: injectedSecrets.filter((s: string) => s !== secret_id) }
       }).then((r) => r.data)
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['agents', wsId] }); toast.success('Secret removed', 'Secret has been removed from the agent.') },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.agents(wsId) }); toast.success('Secret removed', 'Secret has been removed from the agent.') },
   })
 
   const list: Agent[] = Array.isArray(agents) ? agents : []
@@ -293,7 +294,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
           <div className="flex items-center justify-between mb-3">
             <h3 className="font-medium">Execution History</h3>
             <div className="flex items-center gap-2">
-              <button onClick={() => qc.invalidateQueries({ queryKey: ['agent-executions', agentId] })}
+              <button onClick={() => qc.invalidateQueries({ queryKey: keys.agentExecutions(agentId) })}
                 className="p-1.5 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-all" title="Refresh">
                 <RefreshCwIcon size={14} />
               </button>

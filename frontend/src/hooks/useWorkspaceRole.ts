@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import api from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
 import { useIsGuest } from '@/utils/guest'
+import { keys } from '@/api/keys'
 
 const WRITER_ROLES = ['owner', 'admin', 'member']
 
@@ -13,7 +14,7 @@ export function useWorkspaceRole(wsId: string | null) {
   const isGuest = useIsGuest()
   const isSuperuser = useAuthStore((s) => s.user?.isSuperuser)
   const { data } = useQuery({
-    queryKey: ['workspace-role', wsId],
+    queryKey: keys.workspaceRole(wsId),
     queryFn: () => api.get<{ role?: string | null }>(`/workspaces/${wsId}`).then((r) => r.data),
     enabled: !!wsId && !isGuest,
     staleTime: 60_000,

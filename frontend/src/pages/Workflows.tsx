@@ -10,13 +10,14 @@ import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
 import { SkeletonCard } from '@/components/Skeleton'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { apiErrorMessage } from '@/types/api'
 import type { WF } from '@/pages/WorkflowDetail'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 
 const DEFAULT_FORM = { name: '', description: '', trigger_type: 'manual', schedule_cron: '' }
 import { useIsGuest } from '@/utils/guest'
+import { keys } from '@/api/keys'
 
 export default function Workflows() {
   const wsId = useWorkspaceId()
@@ -49,7 +50,7 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
   const [form, setForm] = useState(DEFAULT_FORM)
 
   const { data: workflows, isLoading } = useQuery({
-    queryKey: ['workflows', wsId],
+    queryKey: keys.workflows(wsId),
     queryFn: () => fetchWorkflows({ workspaceId: wsId }),
     enabled: !!wsId,
   })
@@ -59,8 +60,8 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
   const { mutate: create, isPending: creating } = useMutation({
     mutationFn: (d: typeof form) => api.post<WF>(`/workspaces/${wsId}/workflows/`, { ...d }).then((r) => r.data),
     onSuccess: (data) => {
-      qc.invalidateQueries({ queryKey: ['workflows', wsId] })
-      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       setShowCreate(false)
       setForm(DEFAULT_FORM)
       // Continue the story: land on the new workflow's canvas, which

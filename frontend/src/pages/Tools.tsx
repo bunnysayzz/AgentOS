@@ -13,9 +13,10 @@ import { SkeletonCard } from '@/components/Skeleton'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import TabBar, { type TabItem } from '@/components/TabBar'
-import { confirm } from '@/components/ConfirmDialog'
-import { toast } from '@/components/Toast'
+import { confirm } from '@/stores/confirmStore'
+import { toast } from '@/stores/toastStore'
 import ToolForm, { type ToolFormPayload, type ToolRow } from '@/components/ToolForm'
+import { keys } from '@/api/keys'
 
 interface Tool {
   id: string; name: string; slug: string; description?: string; tool_type: string; source?: string | null
@@ -113,13 +114,13 @@ function ToolsContent({ wsId }: { wsId: string }) {
   }
 
   const { data: workspaceTools, isLoading: wsLoading } = useQuery({
-    queryKey: ['tools', wsId, showDisabled],
+    queryKey: keys.tools(wsId, showDisabled),
     queryFn: () => fetchTools({ workspaceId: wsId, includeInactive: showDisabled ? true : null }),
     enabled: !!wsId && tab === 'workspace',
   })
 
   const { data: publicTools, isLoading: pubLoading } = useQuery({
-    queryKey: ['public-tools'],
+    queryKey: keys.publicTools,
     queryFn: () => fetchPublicTools(),
     enabled: tab === 'public',
   })
@@ -128,7 +129,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
   // They live in their own section below, and share the detail view
   // and Test run with registered tools. Managed on the MCP page.
   const { data: mcpToolsData } = useQuery({
-    queryKey: ['mcp-tools', wsId],
+    queryKey: keys.mcpTools(wsId),
     queryFn: () => fetchMcpTools({ workspaceId: wsId }),
     enabled: !!wsId && tab === 'workspace',
   })
@@ -139,7 +140,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
   const { mutate: create, isPending: creating } = useMutation({
     mutationFn: (d: ToolFormPayload) => api.post(`/workspaces/${wsId}/tools`, d).then((r) => r.data),
     onSuccess: (created) => {
-      qc.invalidateQueries({ queryKey: ['tools', wsId] }); qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       setShowCreate(false)
       if (created?.id) setDetailId(created.id)
       toast.success('Tool created', 'It is ready to test below, then bind it to an agent.')
@@ -150,7 +151,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
   const { mutate: update, isPending: updating } = useMutation({
     mutationFn: ({ id, d }: { id: string; d: ToolFormPayload }) => api.patch(`/tools/${id}`, d).then((r) => r.data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['tools', wsId] }); qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       setEditing(null)
       toast.success('Tool updated', 'Agents bound to it pick up the new version on their next run.')
     },
@@ -160,7 +161,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
   const { mutate: toggleActive } = useMutation({
     mutationFn: ({ id, active }: { id: string; active: boolean }) => api.patch(`/tools/${id}`, { is_active: active }).then((r) => r.data),
     onSuccess: (_data, vars) => {
-      qc.invalidateQueries({ queryKey: ['tools', wsId] }); qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       toast.success(vars.active ? 'Tool enabled' : 'Tool disabled', vars.active ? 'Agents can use it again.' : 'Agents can no longer use it. Turn on "Show disabled" to bring it back.')
     },
     onError: (e: unknown) => toast.error('Could not change tool', e instanceof Error ? e.message : 'Unknown error'),
@@ -168,7 +169,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
 
   const { mutate: removeTool } = useMutation({
     mutationFn: (toolId: string) => api.delete(`/workspaces/${wsId}/tools/${toolId}`),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['tools', wsId] }); qc.invalidateQueries({ queryKey: ['dashboard-stats'] }); toast.success('Tool deleted', 'The tool has been removed.') },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); toast.success('Tool deleted', 'The tool has been removed.') },
   })
 
   const allTools: Tool[] = tab === 'workspace'

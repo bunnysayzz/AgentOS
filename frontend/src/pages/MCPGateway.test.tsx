@@ -70,7 +70,7 @@ function renderMcp(initialEntries: string[]) {
 
 describe('MCPGateway - AgentOS server tab', () => {
   beforeEach(() => {
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1', selectedWorkspaceName: 'Core' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
     queryClient.clear()
     vi.clearAllMocks()
     mockApiGet()
@@ -115,7 +115,7 @@ describe('MCPGateway - AgentOS server tab', () => {
 
 describe('MCPGateway - Your servers tab', () => {
   beforeEach(() => {
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1', selectedWorkspaceName: 'Core' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
     queryClient.clear()
     vi.clearAllMocks()
     mockApiGet()

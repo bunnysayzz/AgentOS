@@ -3,13 +3,14 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { fetchApiKeys } from '@/services/graphql'
 import { apiErrorDetail } from '@/types/api'
-import { toast } from '@/components/Toast'
-import { confirm } from '@/components/ConfirmDialog'
+import { toast } from '@/stores/toastStore'
+import { confirm } from '@/stores/confirmStore'
 import { SkeletonTable } from '@/components/Skeleton'
 import EmptyState from '@/components/EmptyState'
 import ApiKeyGuide from '@/components/ApiKeyGuide'
 import { KeyIcon, PlusIcon, CopyIcon, EyeIcon, EyeOffIcon, Trash2Icon, CheckCircleIcon } from '@/components/Icons'
 import { cn } from '@/utils/cn'
+import { keys as queryKeys } from '@/api/keys'
 
 interface ApiKey {
   id: string
@@ -59,7 +60,7 @@ export default function ApiKeysTab() {
   const [showKey, setShowKey] = useState(false)
 
   const { data: keys, isLoading } = useQuery({
-    queryKey: ['api-keys'],
+    queryKey: queryKeys.apiKeys,
     queryFn: () => fetchApiKeys(),
   })
 
@@ -69,8 +70,8 @@ export default function ApiKeysTab() {
     onSuccess: (res) => {
       setCreatedKey(res.data)
       toast.success('API key created', 'Copy your key now. It won\'t be shown again.')
-      qc.invalidateQueries({ queryKey: ['api-keys'] })
-      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      qc.invalidateQueries({ queryKey: queryKeys.apiKeys })
+      qc.invalidateQueries({ queryKey: queryKeys.dashboardStats() })
       setKeyName('')
       setSelectedScopes(['read', 'write', 'admin'])
       setShowCreate(false)
@@ -90,8 +91,8 @@ export default function ApiKeysTab() {
     mutationFn: (id: string) => api.delete(`/api-keys/${id}`),
     onSuccess: () => {
       toast.success('API key revoked', 'The key has been deactivated.')
-      qc.invalidateQueries({ queryKey: ['api-keys'] })
-      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      qc.invalidateQueries({ queryKey: queryKeys.apiKeys })
+      qc.invalidateQueries({ queryKey: queryKeys.dashboardStats() })
     },
     onError: (err: unknown) => {
       toast.error('Failed to revoke key', apiErrorDetail(err))

@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { fetchDemoWorkspace, type DemoWorkspace } from '@/services/demo'
 import { useIsGuest } from '@/utils/guest'
+import { keys } from '@/api/keys'
 
 /** The public demo workspace, for guests only.
  *
@@ -8,7 +9,7 @@ import { useIsGuest } from '@/utils/guest'
  * signed-in user never sees the demo: not as default, not as
  * selected, not in any list. The query only fires for guests, so a
  * signed-in render never even fetches it. One cached query (key
- * ['demo-workspace']) serves every surface. When demo mode is off the
+ * keys.demoWorkspace) serves every surface. When demo mode is off the
  * endpoint 403s and the query fails quiet (see
  * shouldRetryDemoWorkspace) so no demo entry renders.
  */
@@ -31,7 +32,7 @@ export function shouldRetryDemoWorkspace(failureCount: number, error: unknown): 
 export function useDemoWorkspace(enabled = true) {
   const isGuest = useIsGuest()
   return useQuery<DemoWorkspace>({
-    queryKey: ['demo-workspace'],
+    queryKey: keys.demoWorkspace,
     queryFn: fetchDemoWorkspace,
     staleTime: 5 * 60_000,
     retry: shouldRetryDemoWorkspace,

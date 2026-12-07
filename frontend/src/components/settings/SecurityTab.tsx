@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { changeFirebasePassword, firebaseHasPasswordProvider } from '@/services/firebase'
 import { fetchSetupStatus } from '@/services/demo'
 import { passwordMinLength } from '@/utils/setupFlags'
@@ -8,6 +8,7 @@ import { apiErrorMessage, errorCode } from '@/types/api'
 import { KeyIcon } from '@/components/Icons'
 import PasswordForm from '@/components/profile/PasswordForm'
 import TwoFactorSection from '@/components/TwoFactorSection'
+import { keys } from '@/api/keys'
 
 /** Settings, Security tab: password change + two-factor auth. Moved
  * whole from the old Profile page. */
@@ -25,7 +26,7 @@ export default function SecurityTab() {
 
   // Minimum password length from Admin Settings (default 8, Firebase floor 6).
   const { data: setupStatus } = useQuery({
-    queryKey: ['setup-status'],
+    queryKey: keys.setupStatus,
     queryFn: fetchSetupStatus,
     staleTime: 10 * 60_000,
     retry: false,

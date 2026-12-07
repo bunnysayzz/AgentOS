@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { apiErrorMessage } from '@/types/api'
 import { getProviderLabel, PROVIDER_PRESETS } from '@/components/providers/types'
-import { confirm } from '@/components/ConfirmDialog'
+import { confirm } from '@/stores/confirmStore'
+import { keys } from '@/api/keys'
 
 interface WorkspaceOverride {
   workspace_id: string
@@ -41,14 +42,14 @@ export default function WorkspaceOverrides() {
   const [testResult, setTestResult] = useState<{ provider: string; success: boolean; message: string } | null>(null)
 
   const { data: workspaces } = useQuery({
-    queryKey: ['workspaces'],
+    queryKey: keys.workspaces,
     queryFn: () => api.get<WorkspaceSummary[]>('/workspaces/').then((r) => r.data),
   })
   const wsList: WorkspaceSummary[] = Array.isArray(workspaces) ? workspaces : []
   const selectedWs = wsId || wsList[0]?.id || ''
 
   const { data: overrides, isLoading } = useQuery({
-    queryKey: ['workspace-providers', selectedWs],
+    queryKey: keys.workspaceProviders(selectedWs),
     queryFn: () => api.get<WorkspaceOverride[]>(`/workspaces/${selectedWs}/providers`).then((r) => r.data),
     enabled: !!selectedWs,
   })
@@ -64,7 +65,7 @@ export default function WorkspaceOverrides() {
         display_name: displayName.trim() || null,
       }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['workspace-providers', selectedWs] })
+      qc.invalidateQueries({ queryKey: keys.workspaceProviders(selectedWs) })
       toast.success(`${isCustom ? displayName.trim() || 'Custom' : getProviderLabel(provider)} override saved for this workspace`)
       setApiKey('')
     },
@@ -74,7 +75,7 @@ export default function WorkspaceOverrides() {
   const deleteMutation = useMutation({
     mutationFn: (prov: string) => api.delete(`/workspaces/${selectedWs}/providers/${prov}`),
     onSuccess: (_, prov) => {
-      qc.invalidateQueries({ queryKey: ['workspace-providers', selectedWs] })
+      qc.invalidateQueries({ queryKey: keys.workspaceProviders(selectedWs) })
       toast.success(`${getProviderLabel(prov)} override removed, instance default applies again`)
     },
     onError: (err: unknown) => toast.error('Failed to remove override', apiErrorMessage(err)),

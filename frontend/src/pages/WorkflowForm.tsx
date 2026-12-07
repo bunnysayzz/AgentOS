@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import api from '@/services/api'
 import { apiErrorMessage } from '@/types/api'
+import { keys } from '@/api/keys'
 
 interface FormField {
   name: string
@@ -28,7 +29,7 @@ export default function WorkflowForm() {
   const [submitted, setSubmitted] = useState(false)
 
   const { data, isLoading, isError } = useQuery({
-    queryKey: ['workflow-form', id],
+    queryKey: keys.workflowForm(id),
     queryFn: () => api.get<FormDefinition>(`/workflows/${id}/form`).then((r) => r.data),
     enabled: !!id,
     retry: false,

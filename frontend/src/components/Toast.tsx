@@ -1,49 +1,8 @@
 import { useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { create } from 'zustand'
+import { useToastStore, type Toast, type ToastType } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
 import { CheckCircleIcon, XCircleIcon, AlertCircleIcon, InfoIcon, XIcon } from '@/components/Icons'
-
-type ToastType = 'success' | 'error' | 'warning' | 'info'
-
-interface Toast {
-  id: string
-  type: ToastType
-  title: string
-  message?: string
-  duration?: number
-}
-
-interface ToastState {
-  toasts: Toast[]
-  addToast: (toast: Omit<Toast, 'id'>) => string
-  removeToast: (id: string) => void
-  clearToasts: () => void
-}
-
-export const useToastStore = create<ToastState>((set) => ({
-  toasts: [],
-  addToast: (toast) => {
-    const id = Date.now().toString(36) + Math.random().toString(36).slice(2)
-    set((state) => ({ toasts: [...state.toasts, { ...toast, id }] }))
-    return id
-  },
-  removeToast: (id) =>
-    set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
-  clearToasts: () => set({ toasts: [] }),
-}))
-
-// Toast triggers for convenience
-export const toast = {
-  success: (title: string, message?: string) =>
-    useToastStore.getState().addToast({ type: 'success', title, message, duration: 4000 }),
-  error: (title: string, message?: string) =>
-    useToastStore.getState().addToast({ type: 'error', title, message, duration: 6000 }),
-  warning: (title: string, message?: string) =>
-    useToastStore.getState().addToast({ type: 'warning', title, message, duration: 5000 }),
-  info: (title: string, message?: string) =>
-    useToastStore.getState().addToast({ type: 'info', title, message, duration: 4000 }),
-}
 
 const iconMap: Record<ToastType, React.FC<{ size?: number; className?: string }>> = {
   success: CheckCircleIcon,

@@ -4,14 +4,16 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ActivityIcon, ArchiveIcon, ArrowLeftIcon, BarChart3Icon, BotIcon, BrainIcon, CheckIcon, EditIcon, FileTextIcon, GitBranchIcon, KeyIcon, MailIcon, PlusIcon, ServerIcon, SettingsIcon, Trash2Icon, TrendingUpIcon, UserCogIcon, UserMinusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { apiErrorMessage, isApiError } from '@/types/api'
-import { confirm } from '@/components/ConfirmDialog'
-import { toast } from '@/components/Toast'
+import { confirm } from '@/stores/confirmStore'
+import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
 import CreateModal from '@/components/CreateModal'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { useWorkspaces } from '@/api/workspaces'
 import { useIsGuest } from '@/utils/guest'
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 import { pickDefaultWorkspace } from '@/utils/defaultWorkspace'
+import { keys } from '@/api/keys'
 
 interface WorkspaceMember { user_id: string; username?: string; email?: string; role: string }
 
@@ -58,7 +60,7 @@ export default function WorkspaceDetail() {
   const [addedLabel, setAddedLabel] = useState('')
 
   const { data: workspace, isLoading } = useQuery({
-    queryKey: ['workspace', workspaceId],
+    queryKey: keys.workspace(workspaceId),
     queryFn: () => api.get(`/workspaces/${workspaceId}`).then((r) => r.data),
     enabled: !!workspaceId,
   })
@@ -68,11 +70,7 @@ export default function WorkspaceDetail() {
   // their cache keys with Layout and the switcher, so this is a cache
   // hit, not an extra request.
   const { data: demoWorkspace, isFetched: demoFetched } = useDemoWorkspace()
-  const { data: workspaces, isFetched: workspacesFetched } = useQuery({
-    queryKey: ['workspaces'],
-    queryFn: () => api.get('/workspaces/').then((r) => r.data),
-    enabled: !isGuest,
-  })
+  const { data: workspaces, isFetched: workspacesFetched } = useWorkspaces()
 
   // A workspace id that loads nothing (deleted, the demo id after its
   // hourly reset rotated it, or a guest opening a private workspace)
@@ -98,12 +96,12 @@ export default function WorkspaceDetail() {
 
   useEffect(() => {
     if (workspace?.id && workspace?.name) {
-      setSelectedWorkspace(workspace.id, workspace.name)
+      setSelectedWorkspace(workspace.id)
     }
   }, [workspace, setSelectedWorkspace])
 
   const { data: members } = useQuery({
-    queryKey: ['workspace-members', workspaceId],
+    queryKey: keys.workspaceMembers(workspaceId),
     queryFn: () => api.get<WorkspaceMember[]>(`/workspaces/${workspaceId}/members`).then((r) => r.data),
     // Members are auth-only (backend 401s guests); don't even fetch for them.
     // A signed-in viewer of the demo workspace has no membership, so this
@@ -113,7 +111,7 @@ export default function WorkspaceDetail() {
   })
 
   const { data: invites } = useQuery({
-    queryKey: ['workspace-invites', workspaceId],
+    queryKey: keys.workspaceInvites(workspaceId),
     queryFn: () => api.get<TeamInvite[]>(`/workspaces/${workspaceId}/team/invites`).then((r) => r.data),
     enabled: !!workspaceId && !isGuest,
   })
@@ -122,7 +120,7 @@ export default function WorkspaceDetail() {
     mutationFn: (payload: { email: string; role: string }) =>
       api.post(`/workspaces/${workspaceId}/team/invites`, payload).then((r) => r.data),
     onSuccess: (data) => {
-      qc.invalidateQueries({ queryKey: ['workspace-invites', workspaceId] })
+      qc.invalidateQueries({ queryKey: keys.workspaceInvites(workspaceId) })
       setInviteEmail('')
       setInviteError('')
       // No email is sent (this app has no mail transport): the link below
@@ -139,7 +137,7 @@ export default function WorkspaceDetail() {
   const { mutate: cancelInvite } = useMutation({
     mutationFn: (inviteId: string) => api.post(`/workspaces/${workspaceId}/team/invites/${inviteId}/cancel`).then((r) => r.data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['workspace-invites', workspaceId] })
+      qc.invalidateQueries({ queryKey: keys.workspaceInvites(workspaceId) })
       toast.success('Invite cancelled', 'The invite can no longer be accepted.')
     },
     onError: (err: unknown) => toast.error('Cancel failed', apiErrorMessage(err, 'Could not cancel the invite.')),
@@ -152,7 +150,7 @@ export default function WorkspaceDetail() {
   // same way the list pages do, so the cards agree with what you see when
   // you open each tab.
   const { data: stats } = useQuery({
-    queryKey: ['workspace-stats', workspaceId],
+    queryKey: keys.workspaceStats(workspaceId),
     queryFn: () => api.get(`/workspaces/${workspaceId}/stats`).then((r) => r.data),
     enabled: !!workspaceId,
   })
@@ -161,8 +159,8 @@ export default function WorkspaceDetail() {
     mutationFn: (payload: { user_id: string; role: string }) =>
       api.post(`/workspaces/${workspaceId}/members`, payload).then((r) => r.data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['workspace-members', workspaceId] })
-      qc.invalidateQueries({ queryKey: ['workspace', workspaceId] })
+      qc.invalidateQueries({ queryKey: keys.workspaceMembers(workspaceId) })
+      qc.invalidateQueries({ queryKey: keys.workspace(workspaceId) })
       setShowAddMember(false)
       setNewMemberUserId('')
       setNewMemberRole('member')
@@ -179,8 +177,8 @@ export default function WorkspaceDetail() {
   const { mutate: removeMember } = useMutation({
     mutationFn: (userId: string) => api.delete(`/workspaces/${workspaceId}/members/${userId}`),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['workspace-members', workspaceId] })
-      qc.invalidateQueries({ queryKey: ['workspace', workspaceId] })
+      qc.invalidateQueries({ queryKey: keys.workspaceMembers(workspaceId) })
+      qc.invalidateQueries({ queryKey: keys.workspace(workspaceId) })
       toast.success('Member removed', 'The member no longer has access to this workspace.')
     },
     onError: (err: unknown) => {
@@ -191,7 +189,7 @@ export default function WorkspaceDetail() {
   const { mutate: updateRole } = useMutation({
     mutationFn: ({ userId, role }: { userId: string; role: string }) => api.patch(`/workspaces/${workspaceId}/members/${userId}`, { role }).then((r) => r.data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['workspace-members', workspaceId] })
+      qc.invalidateQueries({ queryKey: keys.workspaceMembers(workspaceId) })
       toast.success('Role updated', 'The member\'s role has been changed.')
     },
     onError: (err: unknown) => {
@@ -205,10 +203,10 @@ export default function WorkspaceDetail() {
     mutationFn: (name: string) => api.patch<{ name?: string }>(`/workspaces/${workspaceId}`, { name }).then((r) => r.data),
     onSuccess: (data) => {
       const newName = data?.name || renameValue
-      qc.invalidateQueries({ queryKey: ['workspaces'] })
-      qc.invalidateQueries({ queryKey: ['workspace', workspaceId] })
-      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
-      setSelectedWorkspace(workspaceId!, newName)
+      qc.invalidateQueries({ queryKey: keys.workspaces })
+      qc.invalidateQueries({ queryKey: keys.workspace(workspaceId) })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      setSelectedWorkspace(workspaceId!)
       setEditingName(false)
       toast.success('Workspace renamed', `Now called "${newName}".`)
     },
@@ -223,9 +221,9 @@ export default function WorkspaceDetail() {
     mutationFn: () => api.delete(`/workspaces/${workspaceId}`),
     onSuccess: () => {
       clearSelectedWorkspace()
-      qc.invalidateQueries({ queryKey: ['workspaces'] })
-      qc.invalidateQueries({ queryKey: ['workspace', workspaceId] })
-      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      qc.invalidateQueries({ queryKey: keys.workspaces })
+      qc.invalidateQueries({ queryKey: keys.workspace(workspaceId) })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       toast.success('Workspace deleted', 'It has been removed along with its data.')
       navigate('/workspaces')
     },

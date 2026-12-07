@@ -38,7 +38,7 @@ function renderPrompts() {
 
 describe('Prompts new version', () => {
   beforeEach(() => {
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1', selectedWorkspaceName: 'Core' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
     useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: false, is_superuser: false, email_verified: true } as never })
     queryClient.clear()
     vi.clearAllMocks()
@@ -95,7 +95,7 @@ describe('Prompts new version', () => {
 
 describe('Prompts detail page', () => {
   beforeEach(() => {
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1', selectedWorkspaceName: 'Core' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
     useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: false, is_superuser: false, email_verified: true } as never })
     queryClient.clear()
     vi.clearAllMocks()

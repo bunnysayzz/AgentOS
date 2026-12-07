@@ -12,8 +12,9 @@ import CreateModal from '@/components/CreateModal'
 import RunList, { type PublicRun } from '@/components/RunList'
 import RunSchedules from '@/components/RunSchedules'
 import { SkeletonCard } from '@/components/Skeleton'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { apiErrorMessage } from '@/types/api'
+import { keys } from '@/api/keys'
 
 interface OrchestratorMember {
   agent_id: string
@@ -112,12 +113,12 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
   const [runResult, setRunResult] = useState<OrchestratorRunResult | null>(null)
 
   const { data: orchestratorsData, isLoading } = useQuery({
-    queryKey: ['orchestrators', wsId],
+    queryKey: keys.orchestrators(wsId),
     queryFn: () => fetchOrchestrators({ workspaceId: wsId }),
     enabled: !!wsId,
   })
   const { data: agentsData } = useQuery({
-    queryKey: ['agents', wsId],
+    queryKey: keys.agents(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/agents/`).then((r) => r.data),
     enabled: !!wsId,
   })
@@ -142,7 +143,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
         })),
       }).then((r) => r.data),
     onSuccess: (data: Orchestrator) => {
-      qc.invalidateQueries({ queryKey: ['orchestrators', wsId] })
+      qc.invalidateQueries({ queryKey: keys.orchestrators(wsId) })
       setShowCreate(false)
       setForm(DEFAULT_FORM)
       setSelectedId(data.id)
@@ -156,7 +157,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
       api.post<OrchestratorRunResult>(`/workspaces/${wsId}/orchestrators/${selectedId}/runs`, { input }).then((r) => r.data),
     onSuccess: (data) => {
       setRunResult(data)
-      qc.invalidateQueries({ queryKey: ['orchestrator-runs', wsId, selectedId] })
+      qc.invalidateQueries({ queryKey: keys.orchestratorRuns(wsId, selectedId) })
       if (data.status !== 'completed') {
         toast.error('Orchestrator run failed', data.error || 'The orchestrator run failed.')
       }
@@ -166,7 +167,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
 
   // Runs for the selected orchestrator, newest first, with trigger source.
   const { data: orchestratorRunsData } = useQuery({
-    queryKey: ['orchestrator-runs', wsId, selectedId],
+    queryKey: keys.orchestratorRuns(wsId, selectedId),
     queryFn: () =>
       api.get(`/workspaces/${wsId}/orchestrators/${selectedId}/runs`).then((r) => r.data),
     enabled: !!wsId && !!selectedId,

@@ -3,13 +3,14 @@ import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { apiErrorMessage } from '@/types/api'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { getApiBaseUrl } from '@/utils/runtimeEnv'
 import { useCanvasStore } from '@/stores/canvas'
 import type { NodeTypeEntry } from '@/types/canvas'
 import CanvasHelp from '@/components/canvas/CanvasHelp'
 import { getProviderLabel, type ProviderConfig } from '@/components/providers/types'
 import { cn } from '@/utils/cn'
+import { keys } from '@/api/keys'
 
 interface RefOption {
   id: string
@@ -36,37 +37,37 @@ const REF_PICKERS: Record<string, 'agent' | 'team' | 'tool' | 'prompt' | 'workfl
 
 function useRefOptions(wsId: string | undefined) {
   const agents = useQuery({
-    queryKey: ['canvas-agents', wsId],
+    queryKey: keys.canvasAgents(wsId),
     queryFn: () => api.get<{ id: string; name: string }[]>(`/workspaces/${wsId}/agents/`).then((r) => r.data),
     enabled: !!wsId,
   })
   const teams = useQuery({
-    queryKey: ['canvas-teams', wsId],
+    queryKey: keys.canvasTeams(wsId),
     queryFn: () => api.get<{ id: string; name: string }[]>(`/workspaces/${wsId}/teams`).then((r) => r.data),
     enabled: !!wsId,
   })
   const tools = useQuery({
-    queryKey: ['canvas-tools', wsId],
+    queryKey: keys.canvasTools(wsId),
     queryFn: () => api.get<{ id: string; name: string }[]>(`/workspaces/${wsId}/tools`).then((r) => r.data),
     enabled: !!wsId,
   })
   const mcpServers = useQuery({
-    queryKey: ['canvas-mcp-servers', wsId],
+    queryKey: keys.canvasMcpServers(wsId),
     queryFn: () => api.get<McpServerRow[]>(`/workspaces/${wsId}/mcp-servers`).then((r) => r.data),
     enabled: !!wsId,
   })
   const prompts = useQuery({
-    queryKey: ['canvas-prompts', wsId],
+    queryKey: keys.canvasPrompts(wsId),
     queryFn: () => api.get<{ id: string; name: string }[]>(`/workspaces/${wsId}/prompts`).then((r) => r.data),
     enabled: !!wsId,
   })
   const workflows = useQuery({
-    queryKey: ['canvas-workflows', wsId],
+    queryKey: keys.canvasWorkflows(wsId),
     queryFn: () => api.get<{ id: string; name: string }[]>(`/workspaces/${wsId}/workflows/`).then((r) => r.data),
     enabled: !!wsId,
   })
   const orchestrators = useQuery({
-    queryKey: ['canvas-orchestrators', wsId],
+    queryKey: keys.canvasOrchestrators(wsId),
     queryFn: () => api.get<{ id: string; name: string }[]>(`/workspaces/${wsId}/orchestrators`).then((r) => r.data),
     enabled: !!wsId,
   })
@@ -545,7 +546,7 @@ function TriggerSettings({ wsId, workflow }: { wsId: string; workflow: WorkflowS
     mutationFn: (patch: Record<string, unknown>) =>
       api.patch(`/workspaces/${wsId}/workflows/${workflow.id}`, patch).then((r) => r.data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['workflows', wsId] })
+      qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
       toast.success('Trigger saved', 'The workflow trigger is updated.')
     },
     onError: (err: unknown) => toast.error('Could not save trigger', apiErrorMessage(err)),
@@ -845,7 +846,7 @@ export default function NodeInspector({
     )
   }
   const providersQuery = useQuery({
-    queryKey: ['canvas-providers'],
+    queryKey: keys.canvasProviders,
     queryFn: () => api.get<ProviderConfig[]>('/mcp/providers').then((r) => r.data),
   })
   const providers = Array.isArray(providersQuery.data) ? providersQuery.data : []

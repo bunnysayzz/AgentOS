@@ -11,8 +11,9 @@ import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
+import { keys } from '@/api/keys'
 
 interface ABVariant {
   id: string
@@ -90,19 +91,19 @@ function ABTestingContent({ wsId }: { wsId: string }) {
   const [selectedTestId, setSelectedTestId] = useState<string | null>(null)
 
   const { data: tests } = useQuery({
-    queryKey: ['ab-tests', wsId],
+    queryKey: keys.abTests(wsId),
     queryFn: () => fetchAbTests({ workspaceId: wsId }),
     enabled: !!wsId,
   })
 
   const { data: prompts } = useQuery({
-    queryKey: ['prompts', wsId],
+    queryKey: keys.prompts(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/prompts`).then((r) => r.data),
     enabled: !!wsId,
   })
 
   const { data: resultsData } = useQuery({
-    queryKey: ['ab-results', wsId, selectedTestId],
+    queryKey: keys.abResults(wsId, selectedTestId),
     queryFn: () => fetchAbTestResults({ workspaceId: wsId, testId: selectedTestId! }),
     enabled: !!wsId && !!selectedTestId,
   })
@@ -116,7 +117,7 @@ function ABTestingContent({ wsId }: { wsId: string }) {
     mutationFn: (d: { name: string; description?: string; prompt_id?: string; variants: { name: string; content: string }[] }) =>
       api.post(`/workspaces/${wsId}/ab-tests`, d).then((r) => r.data),
     onSuccess: (test: ABTest) => {
-      qc.invalidateQueries({ queryKey: ['ab-tests', wsId] })
+      qc.invalidateQueries({ queryKey: keys.abTests(wsId) })
       setTestName('')
       setTestDesc('')
       setTestPromptId('')
@@ -131,7 +132,7 @@ function ABTestingContent({ wsId }: { wsId: string }) {
   const { mutate: startTest, isPending: starting } = useMutation({
     mutationFn: (id: string) => api.post(`/workspaces/${wsId}/ab-tests/${id}/start`).then((r) => r.data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['ab-tests', wsId] })
+      qc.invalidateQueries({ queryKey: keys.abTests(wsId) })
       toast.success('Test started')
     },
     onError: (err: unknown) => toast.error('Failed to start test', apiErrorDetail(err)),
@@ -140,7 +141,7 @@ function ABTestingContent({ wsId }: { wsId: string }) {
   const { mutate: stopTest, isPending: stopping } = useMutation({
     mutationFn: (id: string) => api.post(`/workspaces/${wsId}/ab-tests/${id}/stop`).then((r) => r.data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['ab-tests', wsId] })
+      qc.invalidateQueries({ queryKey: keys.abTests(wsId) })
       toast.success('Test stopped')
     },
     onError: (err: unknown) => toast.error('Failed to stop test', apiErrorDetail(err)),
@@ -287,7 +288,7 @@ function ABTestingContent({ wsId }: { wsId: string }) {
               Tests ({testList.length})
             </h3>
             <button
-              onClick={() => qc.invalidateQueries({ queryKey: ['ab-tests', wsId] })}
+              onClick={() => qc.invalidateQueries({ queryKey: keys.abTests(wsId) })}
               className="p-1.5 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-all"
             >
               <RefreshCwIcon size={14} />

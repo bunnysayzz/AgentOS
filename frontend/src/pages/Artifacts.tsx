@@ -15,6 +15,7 @@ import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 import { cn } from '@/utils/cn'
 
 import { downloadStoredArtifact } from '@/services/storage'
+import { keys } from '@/api/keys'
 
 interface Artifact { id: string; name: string; content_type: string; size_bytes: number; version: number; checksum?: string; created_at: string; artifact_metadata?: Record<string, unknown> | null; storage_backend?: string | null; has_stored_bytes?: boolean }
 
@@ -71,7 +72,7 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
   const [filterType, setFilterType] = useState('')
 
   const { data: artifacts, isLoading } = useQuery({
-    queryKey: ['artifacts', wsId, filterType],
+    queryKey: keys.artifacts(wsId, filterType),
     queryFn: () => api.get(`/workspaces/${wsId}/artifacts/`, { params: { content_type: filterType || undefined } }).then((r) => r.data),
     enabled: !!wsId,
   })
@@ -89,7 +90,7 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
       if (d.content) metadata = { ...(metadata || {}), content: d.content }
       return api.post(`/workspaces/${wsId}/artifacts/`, { name: d.name, content_type: d.content_type, metadata }).then((r) => r.data)
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['artifacts', wsId] }); qc.invalidateQueries({ queryKey: ['dashboard-stats'] }); setShowCreate(false); setForm({ name: '', content_type: 'application/octet-stream', metadata: '', content: '' }) },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.artifacts(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); setShowCreate(false); setForm({ name: '', content_type: 'application/octet-stream', metadata: '', content: '' }) },
   })
 
   const { mutate: uploadFile } = useMutation({
@@ -98,7 +99,7 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
       fd.append('file', file)
       return api.post(`/workspaces/${wsId}/artifacts/${detailId}/upload`, fd, { headers: { 'Content-Type': 'multipart/form-data' } }).then((r) => r.data)
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['artifacts', wsId] }) },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.artifacts(wsId) }) },
   })
 
   const list: Artifact[] = Array.isArray(artifacts) ? artifacts : []

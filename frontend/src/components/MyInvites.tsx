@@ -5,8 +5,9 @@ import api from '@/services/api'
 import { fetchMyInvites } from '@/services/graphql'
 import { apiErrorMessage } from '@/types/api'
 import { apiErrorStatus } from '@/utils/apiError'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { CheckIcon, MailIcon, UsersIcon, XIcon } from '@/components/Icons'
+import { keys } from '@/api/keys'
 
 export interface MyInvite {
   id: string
@@ -26,7 +27,7 @@ interface MyInvitesProps {
   // Dashboard use: render the section panel (heading + See all) around
   // the list. The panel only renders when invites exist, so the
   // Dashboard needs no query of its own to gate the section: this
-  // component already fetches the same ['my-invites'] key.
+  // component already fetches the same keys.myInvites key.
   panel?: boolean
 }
 
@@ -35,15 +36,15 @@ export default function MyInvites({ emptyText, panel }: MyInvitesProps) {
   // Workspace of the invite just accepted, for the onward link below.
   const [joinedWorkspace, setJoinedWorkspace] = useState<{ id: string; name: string } | null>(null)
   const { data, isLoading, error } = useQuery({
-    queryKey: ['my-invites'],
+    queryKey: keys.myInvites,
     queryFn: () => fetchMyInvites(),
     retry: false,
   })
 
   const invalidate = () => {
-    qc.invalidateQueries({ queryKey: ['my-invites'] })
-    qc.invalidateQueries({ queryKey: ['workspaces'] })
-    qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+    qc.invalidateQueries({ queryKey: keys.myInvites })
+    qc.invalidateQueries({ queryKey: keys.workspaces })
+    qc.invalidateQueries({ queryKey: keys.dashboardStats() })
   }
 
   // Accept/decline go through the workspace-scoped endpoint by invite id:

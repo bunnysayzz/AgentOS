@@ -5,6 +5,7 @@ import api from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { CheckCircleIcon, CopyIcon } from '@/components/Icons'
 import TabBar from '@/components/TabBar'
+import { keys } from '@/api/keys'
 
 /** "Connect an AI agent" guide for the API Keys page.
  *
@@ -107,7 +108,7 @@ export default function ApiKeyGuide({ createdKey }: { createdKey: string | null 
 
   // Live tool list from the MCP server itself - never hardcoded.
   const { data: tools, isLoading: toolsLoading, isError: toolsError } = useQuery({
-    queryKey: ['mcp-tools'],
+    queryKey: keys.mcpTools(),
     queryFn: () => api.get<McpTool[]>('/mcp/tools').then((r) => r.data),
     retry: false,
     staleTime: 60_000,
@@ -118,7 +119,7 @@ export default function ApiKeyGuide({ createdKey }: { createdKey: string | null 
   // No model configured anywhere yet means the snippet says so with a
   // YOUR_MODEL placeholder instead of inventing a model name.
   const { data: modelsData } = useQuery({
-    queryKey: ['mcp-models'],
+    queryKey: keys.mcpModels(),
     queryFn: () => api.get<{ models: McpModel[] }>('/mcp/models').then((r) => r.data),
     retry: false,
     staleTime: 60_000,
@@ -130,7 +131,7 @@ export default function ApiKeyGuide({ createdKey }: { createdKey: string | null 
   // when no workspace is selected. A 403 (not a superuser, no
   // workspace) just means this section stays hidden.
   const { data: servers } = useQuery({
-    queryKey: ['guide-mcp-servers', selectedWorkspaceId ?? 'instance'],
+    queryKey: keys.guideMcpServers(selectedWorkspaceId ?? 'instance'),
     queryFn: () =>
       api
         .get<CustomMcpServer[]>(

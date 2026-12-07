@@ -12,8 +12,9 @@ import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
+import { keys } from '@/api/keys'
 
 interface BudgetSettings {
   monthly_limit_usd: number | null
@@ -74,25 +75,25 @@ function BudgetContent({ wsId }: { wsId: string }) {
   })
 
   const { data: budgetData, isLoading } = useQuery({
-    queryKey: ['budget', wsId],
+    queryKey: keys.budget(wsId),
     queryFn: () => fetchBudget({ workspaceId: wsId }),
     enabled: !!wsId,
   })
 
   const { data: monthlyCosts } = useQuery({
-    queryKey: ['budget-costs', wsId, 'monthly'],
+    queryKey: keys.budgetCosts(wsId, 'monthly'),
     queryFn: () => fetchCostSummary({ workspaceId: wsId, period: 'monthly' }),
     enabled: !!wsId,
   })
 
   const { data: dailyCosts } = useQuery({
-    queryKey: ['budget-costs', wsId, 'daily'],
+    queryKey: keys.budgetCosts(wsId, 'daily'),
     queryFn: () => fetchCostSummary({ workspaceId: wsId, period: 'daily' }),
     enabled: !!wsId,
   })
 
   const { data: breakdown } = useQuery({
-    queryKey: ['budget-breakdown', wsId, 'monthly'],
+    queryKey: keys.budgetBreakdown(wsId, 'monthly'),
     queryFn: () => fetchCostBreakdown({ workspaceId: wsId, period: 'monthly' }),
     enabled: !!wsId,
   })
@@ -101,7 +102,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
     mutationFn: (data: Partial<BudgetSettings>) =>
       api.patch(`/workspaces/${wsId}/budget`, data).then((r) => r.data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['budget', wsId] })
+      qc.invalidateQueries({ queryKey: keys.budget(wsId) })
       toast.success('Budget updated', 'Your budget settings have been saved.')
       setEditing(false)
     },

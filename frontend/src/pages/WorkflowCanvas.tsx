@@ -21,7 +21,7 @@ import {
 } from '@/services/graphql'
 import { useCanvasStore } from '@/stores/canvas'
 import { apiErrorMessage, type WorkflowExecution } from '@/types/api'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
 import { getApiBaseUrl } from '@/utils/runtimeEnv'
 import Palette from '@/components/canvas/Palette'
@@ -33,6 +33,7 @@ import { NodeCard, TriggerNode } from '@/components/canvas/NodeCard'
 import { CanvasEdge } from '@/components/canvas/EdgeLabel'
 import type { DagDefinition } from '@/types/canvas'
 import type { WF } from './WorkflowDetail'
+import { keys } from '@/api/keys'
 
 const nodeTypes = { canvas: NodeCard, trigger: TriggerNode }
 const edgeTypes = { canvas: CanvasEdge }
@@ -151,7 +152,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const [rerunningNodeId, setRerunningNodeId] = useState<string | null>(null)
 
   const { data: activeExecution } = useQuery({
-    queryKey: ['canvas-execution', wsId, workflow.id, activeExecutionId],
+    queryKey: keys.canvasExecution(wsId, workflow.id, activeExecutionId),
     queryFn: () =>
       fetchCanvasExecution({
         workspaceId: wsId,
@@ -195,14 +196,14 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const toDag = useCanvasStore((s) => s.toDag)
 
   const { data: registry } = useQuery({
-    queryKey: ['workflow-node-types', wsId],
+    queryKey: keys.workflowNodeTypes(wsId),
     queryFn: () => getWorkflowNodeTypes(wsId),
     enabled: !!wsId,
     staleTime: 5 * 60_000,
   })
 
   const { data: execs } = useQuery({
-    queryKey: ['wf-executions', workflow.id],
+    queryKey: keys.wfExecutions(workflow.id),
     queryFn: () =>
       api
         .get<WorkflowExecution[]>(`/workspaces/${wsId}/workflows/${workflow.id}/executions`)
@@ -227,7 +228,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
       api.patch(`/workspaces/${wsId}/workflows/${workflow.id}`, { dag_definition: dag }).then((r) => r.data),
     onSuccess: () => {
       markSaved()
-      qc.invalidateQueries({ queryKey: ['workflows', wsId] })
+      qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
       toast.success('Canvas saved', 'The workflow DAG is updated.')
     },
     onError: (err: unknown) => toast.error('Could not save canvas', apiErrorMessage(err)),
@@ -250,7 +251,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     },
     onSuccess: (template) => {
       applyTemplate(template.dag, template.triggerType)
-      qc.invalidateQueries({ queryKey: ['workflows', wsId] })
+      qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
       setTemplatePickerOpen(false)
       toast.success('Template applied', `"${template.name}" is on the canvas. Bind your agents, then save.`)
     },
@@ -421,7 +422,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   useEffect(() => {
     if (runTerminal && !terminalRef.current) {
       terminalRef.current = true
-      qc.invalidateQueries({ queryKey: ['wf-executions', workflow.id] })
+      qc.invalidateQueries({ queryKey: keys.wfExecutions(workflow.id) })
     }
     if (!runTerminal) terminalRef.current = false
   }, [runTerminal, qc, workflow.id])
@@ -466,7 +467,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         .then((r) => r.data),
     onSuccess: () => {
       toast.success('Decision recorded', 'The run continues from the approval gate.')
-      qc.invalidateQueries({ queryKey: ['canvas-execution', wsId, workflow.id, activeExecutionId] })
+      qc.invalidateQueries({ queryKey: keys.canvasExecution(wsId, workflow.id, activeExecutionId) })
     },
     onError: (err: unknown) => toast.error('Approval failed', apiErrorMessage(err)),
   })
@@ -481,7 +482,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         .then((r) => r.data)
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['workflows', wsId] })
+      qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
     },
     onError: (err: unknown) => toast.error('Could not save pin', apiErrorMessage(err)),
   })

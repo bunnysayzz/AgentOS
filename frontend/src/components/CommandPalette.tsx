@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
 import { AnimatePresence, motion } from 'framer-motion'
 import { create } from 'zustand'
-import api from '@/services/api'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
-import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
+import { useWorkspaceList } from '@/api/workspaces'
 import { useIsGuest } from '@/utils/guest'
 import { cn } from '@/utils/cn'
 import {
@@ -125,27 +123,12 @@ export default function CommandPalette() {
   const isSuperuser = useAuthStore((s) => s.user?.isSuperuser)
 
   // Workspaces for jump-to (fetched lazily once the palette opens).
-  // Signed-in only: a guest opening the palette must not fire the
+  // One list for every switcher: the user's own workspaces, plus the
+  // public demo workspace merged in for guests only. Signed-in only
+  // for the own list: a guest opening the palette must not fire the
   // user-only list endpoint (it 401s and can never return data for them).
   const isGuest = useIsGuest()
-  const { data: workspaces } = useQuery({
-    queryKey: ['workspaces'],
-    queryFn: () => api.get('/workspaces/').then((r) => r.data),
-    enabled: isOpen && !isGuest,
-    staleTime: 60_000,
-  })
-  const wsList: { id: string; name: string }[] = Array.isArray(workspaces) ? workspaces : []
-
-  // The public demo workspace is not a membership, so GET /workspaces
-  // never lists it. For guests it is merged in here as their only
-  // jump-to entry. A signed-in user never sees it: the merge is
-  // guest-only, and the hook only fetches for guests, so a stale
-  // cached demo entry cannot leak into a signed-in list either.
-  const { data: demoWorkspace } = useDemoWorkspace(isOpen)
-  const wsWithDemo = [...wsList]
-  if (isGuest && demoWorkspace?.id && !wsWithDemo.some((ws) => ws.id === demoWorkspace.id)) {
-    wsWithDemo.push({ id: demoWorkspace.id, name: demoWorkspace.name })
-  }
+  const wsWithDemo = useWorkspaceList({ enabled: isOpen, staleTime: 60_000 })
 
   // ─── Keyboard: open/close ───────────────────────────────
   useEffect(() => {
@@ -195,11 +178,11 @@ export default function CommandPalette() {
     const wsItems: CmdItem[] = wsWithDemo.map((ws) => ({
       id: `ws-${ws.id}`,
       label: ws.name,
-      hint: demoWorkspace?.id === ws.id ? 'Open demo workspace (read-only)' : 'Open workspace',
+      hint: ws.is_demo ? 'Open demo workspace (read-only)' : 'Open workspace',
       icon: UsersIcon,
       group: 'Workspaces',
-      keywords: `workspace ${ws.name}${demoWorkspace?.id === ws.id ? ' demo read-only' : ''}`,
-      action: () => { setSelectedWorkspace(ws.id, ws.name, isGuest ? 'guest' : 'signed-in'); navigate(`/workspaces/${ws.id}`); close() },
+      keywords: `workspace ${ws.name}${ws.is_demo ? ' demo read-only' : ''}`,
+      action: () => { setSelectedWorkspace(ws.id, isGuest ? 'guest' : 'signed-in'); navigate(`/workspaces/${ws.id}`); close() },
     }))
 
     const quick: CmdItem[] = [
@@ -216,7 +199,7 @@ export default function CommandPalette() {
     ]
 
     return [...navItems, ...wsItems, ...quick]
-  }, [query, wsList, demoWorkspace, navigate, setSelectedWorkspace, isSuperuser, selectedWorkspaceId])
+  }, [query, wsWithDemo, navigate, setSelectedWorkspace, isSuperuser, selectedWorkspaceId])
 
   // Group for display
   const groups = useMemo(() => {

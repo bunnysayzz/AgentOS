@@ -9,8 +9,9 @@ import { apiErrorDetail } from '@/types/api'
 import PageHeader from '@/components/PageHeader'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
+import { keys } from '@/api/keys'
 
 interface WebhookLog {
   id: string
@@ -46,7 +47,7 @@ function WebhookDebuggerContent({ wsId }: { wsId: string }) {
   const [showTestPanel, setShowTestPanel] = useState(false)
 
   const { data: logs } = useQuery({
-    queryKey: ['webhook-logs', wsId],
+    queryKey: keys.webhookLogs(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/webhook-debugger/logs`).then((r) => r.data),
     enabled: !!wsId,
   })
@@ -60,7 +61,7 @@ function WebhookDebuggerContent({ wsId }: { wsId: string }) {
         headers: JSON.parse(data.headers || '{}'),
       }).then((r) => r.data),
     onSuccess: (data) => {
-      qc.invalidateQueries({ queryKey: ['webhook-logs', wsId] })
+      qc.invalidateQueries({ queryKey: keys.webhookLogs(wsId) })
       setSelectedLog(data)
       toast.success('Webhook sent', `Status: ${data.status_code || 'error'}`)
     },
@@ -71,7 +72,7 @@ function WebhookDebuggerContent({ wsId }: { wsId: string }) {
     mutationFn: (logId: string) =>
       api.post(`/workspaces/${wsId}/webhook-debugger/retry/${logId}`).then((r) => r.data),
     onSuccess: (data) => {
-      qc.invalidateQueries({ queryKey: ['webhook-logs', wsId] })
+      qc.invalidateQueries({ queryKey: keys.webhookLogs(wsId) })
       setSelectedLog(data)
       toast.success('Webhook retried', `Status: ${data.status_code || 'error'}`)
     },
@@ -192,7 +193,7 @@ function WebhookDebuggerContent({ wsId }: { wsId: string }) {
               Recent Logs ({logList.length})
             </h3>
             <button
-              onClick={() => qc.invalidateQueries({ queryKey: ['webhook-logs', wsId] })}
+              onClick={() => qc.invalidateQueries({ queryKey: keys.webhookLogs(wsId) })}
               className="p-1.5 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-all"
             >
               <RefreshCwIcon size={14} />

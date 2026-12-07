@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { toast, useToastStore } from './Toast'
+import { toast, useToastStore } from './toastStore'
 
 describe('toast store', () => {
   beforeEach(() => {

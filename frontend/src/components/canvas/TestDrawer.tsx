@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { apiErrorMessage } from '@/types/api'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { executeCanvasWorkflow, startCanvasWorkflow } from '@/services/graphql'
 import type { WF } from '@/pages/WorkflowDetail'
+import { keys } from '@/api/keys'
 
 interface FormField {
   name: string
@@ -79,7 +80,7 @@ export default function TestDrawer({
   const [lastRunId, setLastRunId] = useState<string | null>(null)
 
   const { data: preflight, isError: preflightError } = useQuery({
-    queryKey: ['test-preflight', wsId, workflow.id],
+    queryKey: keys.testPreflight(wsId, workflow.id),
     queryFn: () =>
       api
         .get<TestPreflight>(`/workspaces/${wsId}/workflows/${workflow.id}/test-preflight`)
@@ -89,7 +90,7 @@ export default function TestDrawer({
   })
 
   const { data: formDef } = useQuery({
-    queryKey: ['workflow-form-def', workflow.id],
+    queryKey: keys.workflowFormDef(workflow.id),
     queryFn: () =>
       api.get<{ fields: FormField[] }>(`/workflows/${workflow.id}/form`).then((r) => r.data),
     enabled: triggerType === 'form',
@@ -137,7 +138,7 @@ export default function TestDrawer({
         })
         .then((r) => r.data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['workflows', wsId] })
+      qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
       toast.success('Sample saved', 'The current input is now the sample payload.')
     },
     onError: (err: unknown) => toast.error('Could not save sample', apiErrorMessage(err)),

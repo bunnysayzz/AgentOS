@@ -9,6 +9,7 @@ import api from '@/services/api'
 import EmptyState from '@/components/EmptyState'
 import { cn } from '@/utils/cn'
 import { fmtUsd } from '@/components/mcp/mcpUi'
+import { keys } from '@/api/keys'
 
 interface Call { id: string; model_name: string; prompt_tokens: number; completion_tokens: number; cost_usd: number }
 
@@ -16,7 +17,7 @@ interface Call { id: string; model_name: string; prompt_tokens: number; completi
  * (costs are spend); moved out of the MCP page. */
 export default function McpCosts() {
   const callsQuery = useQuery({
-    queryKey: ['mcp-calls'],
+    queryKey: keys.mcpCalls,
     queryFn: () => api.get('/mcp/calls').then((r) => r.data),
   })
 

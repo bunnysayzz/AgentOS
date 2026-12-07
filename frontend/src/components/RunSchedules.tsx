@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { PlusIcon } from '@/components/Icons'
 import api from '@/services/api'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { apiErrorMessage } from '@/types/api'
+import { keys } from '@/api/keys'
 
 export interface RunSchedule {
   id: string
@@ -73,7 +74,7 @@ export default function RunSchedules({
   const [cron, setCron] = useState('0 9 * * *')
   const [timezone, setTimezone] = useState('UTC')
 
-  const queryKey = ['run-schedules', wsId, targetType, targetId]
+  const queryKey = keys.runSchedules(wsId, targetType, targetId)
   const { data, isLoading } = useQuery({
     queryKey,
     queryFn: () =>

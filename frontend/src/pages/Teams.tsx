@@ -12,8 +12,9 @@ import CreateModal from '@/components/CreateModal'
 import RunSchedules from '@/components/RunSchedules'
 import RunList, { type PublicRun } from '@/components/RunList'
 import { SkeletonCard } from '@/components/Skeleton'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { apiErrorMessage } from '@/types/api'
+import { keys } from '@/api/keys'
 
 interface TeamMember {
   agent_id: string
@@ -91,12 +92,12 @@ function TeamsContent({ wsId }: { wsId: string }) {
   const [runResult, setRunResult] = useState<TeamRunResult | null>(null)
 
   const { data: teamsData, isLoading } = useQuery({
-    queryKey: ['teams', wsId],
+    queryKey: keys.teams(wsId),
     queryFn: () => fetchTeams({ workspaceId: wsId }),
     enabled: !!wsId,
   })
   const { data: agentsData } = useQuery({
-    queryKey: ['agents', wsId],
+    queryKey: keys.agents(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/agents/`).then((r) => r.data),
     enabled: !!wsId,
   })
@@ -120,7 +121,7 @@ function TeamsContent({ wsId }: { wsId: string }) {
         })),
       }).then((r) => r.data),
     onSuccess: (data: Team) => {
-      qc.invalidateQueries({ queryKey: ['teams', wsId] })
+      qc.invalidateQueries({ queryKey: keys.teams(wsId) })
       setShowCreate(false)
       setForm(DEFAULT_FORM)
       setSelectedId(data.id)
@@ -134,7 +135,7 @@ function TeamsContent({ wsId }: { wsId: string }) {
       api.post<TeamRunResult>(`/workspaces/${wsId}/teams/${selectedId}/runs`, { input }).then((r) => r.data),
     onSuccess: (data) => {
       setRunResult(data)
-      qc.invalidateQueries({ queryKey: ['team-runs', wsId, selectedId] })
+      qc.invalidateQueries({ queryKey: keys.teamRuns(wsId, selectedId) })
       if (data.status !== 'completed') {
         toast.error('Team run failed', data.error || 'The supervisor run failed.')
       }
@@ -144,7 +145,7 @@ function TeamsContent({ wsId }: { wsId: string }) {
 
   // Runs for the selected team, newest first, with trigger source.
   const { data: teamRunsData } = useQuery({
-    queryKey: ['team-runs', wsId, selectedId],
+    queryKey: keys.teamRuns(wsId, selectedId),
     queryFn: () =>
       api.get(`/workspaces/${wsId}/teams/${selectedId}/runs`).then((r) => r.data),
     enabled: !!wsId && !!selectedId,

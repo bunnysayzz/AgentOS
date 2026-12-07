@@ -6,8 +6,9 @@ import { saveStorageSettings, testStorageConnection } from '@/services/storage'
 import { fetchStorageSettingsGraphQL } from '@/services/graphql'
 import { useAuthStore } from '@/stores/authStore'
 import { SettingsIcon, DownloadIcon, CheckIcon } from '@/components/Icons'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { apiErrorDetail } from '@/utils/apiError'
+import { keys } from '@/api/keys'
 
 /** Admin Settings: deployment posture, editable live.
  *
@@ -88,7 +89,7 @@ function ObjectStorageSection() {
   const [testResult, setTestResult] = useState<{ ok: boolean; backend: string; detail: string } | null>(null)
 
   const { data, isLoading } = useQuery({
-    queryKey: ['storage-settings'],
+    queryKey: keys.storageSettings,
     queryFn: fetchStorageSettingsGraphQL,
     retry: false,
   })
@@ -112,7 +113,7 @@ function ObjectStorageSection() {
   const save = useMutation({
     mutationFn: (updates: Record<string, string>) => saveStorageSettings(updates),
     onSuccess: (saved) => {
-      qc.invalidateQueries({ queryKey: ['storage-settings'] })
+      qc.invalidateQueries({ queryKey: keys.storageSettings })
       setDraft((d) => ({ ...d, secret: '' }))
       toast.success('Storage settings saved', `Object storage is now ${saved.provider}. New artifact files go there; existing files stay where they are.`)
     },
@@ -222,7 +223,7 @@ export default function AdminTab() {
   const [activeSection, setActiveSection] = useState('All')
 
   const { data, isLoading } = useQuery({
-    queryKey: ['deployment-settings'],
+    queryKey: keys.deploymentSettings,
     queryFn: fetchDeploymentSettings,
     retry: false,
   })
@@ -239,7 +240,7 @@ export default function AdminTab() {
   const save = useMutation({
     mutationFn: (updates: Record<string, string | number | boolean>) => saveDeploymentSettings(updates),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['deployment-settings'] })
+      qc.invalidateQueries({ queryKey: keys.deploymentSettings })
       setDirty(false)
       toast.success('Settings saved', 'Deployment settings apply immediately, no restart needed.')
     },

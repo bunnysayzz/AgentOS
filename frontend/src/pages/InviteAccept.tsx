@@ -6,8 +6,9 @@ import { apiErrorMessage } from '@/types/api'
 import { apiErrorStatus } from '@/utils/apiError'
 import { useAuthStore } from '@/stores/authStore'
 import { useIsGuest } from '@/utils/guest'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { CheckIcon, MailIcon, UsersIcon, XIcon } from '@/components/Icons'
+import { keys } from '@/api/keys'
 
 interface InvitePreview {
   id: string
@@ -31,7 +32,7 @@ export default function InviteAccept() {
   const [declined, setDeclined] = useState(false)
 
   const { data: invite, isLoading, error } = useQuery({
-    queryKey: ['invite-preview', token],
+    queryKey: keys.invitePreview(token),
     queryFn: () => api.get<InvitePreview>(`/invites/${token}`).then((r) => r.data),
     enabled: !!token && isAuthenticated && !isGuest,
     retry: false,
@@ -40,8 +41,8 @@ export default function InviteAccept() {
   const { mutate: accept, isPending: accepting } = useMutation({
     mutationFn: () => api.post(`/invites/${token}/accept`).then((r) => r.data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['my-invites'] })
-      qc.invalidateQueries({ queryKey: ['workspaces'] })
+      qc.invalidateQueries({ queryKey: keys.myInvites })
+      qc.invalidateQueries({ queryKey: keys.workspaces })
       setJoined(true)
       toast.success('Welcome to the workspace', 'You are now a member.')
     },
@@ -51,7 +52,7 @@ export default function InviteAccept() {
   const { mutate: decline, isPending: declining } = useMutation({
     mutationFn: () => api.post(`/invites/${token}/decline`).then((r) => r.data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['my-invites'] })
+      qc.invalidateQueries({ queryKey: keys.myInvites })
       setDeclined(true)
     },
     onError: (err: unknown) => toast.error('Could not decline', apiErrorMessage(err, 'Could not decline the invite.')),

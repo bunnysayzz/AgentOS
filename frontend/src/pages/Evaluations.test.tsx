@@ -33,7 +33,7 @@ function renderPage() {
 
 describe('Evaluations', () => {
   beforeEach(() => {
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1', selectedWorkspaceName: 'Prod' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1' })
     queryClient.clear()
     vi.clearAllMocks()
     ;(fetchEvalSuites as any).mockResolvedValue([])

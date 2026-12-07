@@ -43,7 +43,7 @@ function renderTools() {
 
 describe('Tools - MCP section', () => {
   beforeEach(() => {
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1', selectedWorkspaceName: 'Core' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
     useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never })
     queryClient.clear()
     vi.clearAllMocks()
@@ -87,7 +87,7 @@ describe('Tools - MCP section', () => {
 
 describe('Tools - row truncation and actions', () => {
   beforeEach(() => {
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1', selectedWorkspaceName: 'Core' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
     useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never })
     queryClient.clear()
     vi.clearAllMocks()
