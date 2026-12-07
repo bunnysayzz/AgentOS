@@ -358,3 +358,104 @@ def test_sqlalchemy_engine_shared_per_url_but_not_for_memory(tmp_path):
     finally:
         m1.close()
         m2.close()
+
+
+def test_borrowed_handle_survives_request_end(tmp_path, monkeypatch):
+    """A handle borrowed by a background task stays usable after the
+    request ends, and closes when the borrow is released (T22 follow-up:
+    without the borrow, schedule() hands the task a handle get_db has
+    already closed, so every scheduled run stalls in RUNNING)."""
+    import asyncio
+
+    from app.core.database import borrow_db, get_db, release_db
+    from app.core.db import SQLiteDB
+
+    db_path = tmp_path / "borrow.sqlite"
+
+    def _fake_make_db():
+        return SQLiteDB(path=db_path)
+
+    monkeypatch.setattr("app.core.database.make_db", _fake_make_db)
+
+    async def _main():
+        gen = get_db()
+        db = next(gen)
+        borrow_db(db)
+        gen.close()  # request ends while the task is still pending
+        # Still usable: the request-end close must have skipped it.
+        db.set("workspaces", "ws-1", {"name": "borrowed"})
+        assert db.get("workspaces", "ws-1")["name"] == "borrowed"
+        release_db(db)
+        with pytest.raises(sqlite3.ProgrammingError):
+            db.get("workspaces", "ws-1")
+
+    asyncio.run(_main())
+
+
+def test_schedule_borrows_handle_past_request_end(tmp_path, monkeypatch):
+    """End to end through schedule(): the task writes through the
+    request's handle after the request ends, then the handle closes."""
+    import asyncio
+
+    from app.core.database import get_db
+    from app.core.db import SQLiteDB
+    from app.services.execution_engine import schedule
+
+    db_path = tmp_path / "sched.sqlite"
+
+    def _fake_make_db():
+        return SQLiteDB(path=db_path)
+
+    monkeypatch.setattr("app.core.database.make_db", _fake_make_db)
+
+    async def _main():
+        gen = get_db()
+        db = next(gen)
+
+        async def _write():
+            db.set("workflows", "wf-1", {"status": "done"})
+
+        task = schedule(db, _write)
+        gen.close()  # request ends before the task runs
+        await task
+        # The task wrote through the borrowed handle, which is closed now.
+        with pytest.raises(sqlite3.ProgrammingError):
+            db.get("workflows", "wf-1")
+        db2 = SQLiteDB(path=db_path)
+        try:
+            assert db2.get("workflows", "wf-1")["status"] == "done"
+        finally:
+            db2.close()
+
+    asyncio.run(_main())
+
+
+def test_schedule_releases_handle_when_task_fails(tmp_path, monkeypatch):
+    """A failing background task still releases (and closes) the handle."""
+    import asyncio
+
+    from app.core.database import get_db
+    from app.core.db import SQLiteDB
+    from app.services.execution_engine import schedule
+
+    db_path = tmp_path / "sched-fail.sqlite"
+
+    def _fake_make_db():
+        return SQLiteDB(path=db_path)
+
+    monkeypatch.setattr("app.core.database.make_db", _fake_make_db)
+
+    async def _main():
+        gen = get_db()
+        db = next(gen)
+
+        async def _boom():
+            raise ValueError("boom")
+
+        task = schedule(db, _boom)
+        gen.close()
+        await task  # _runner swallows the error; the task itself passes
+        with pytest.raises(sqlite3.ProgrammingError):
+            db.get("workflows", "wf-1")
+
+    asyncio.run(_main())

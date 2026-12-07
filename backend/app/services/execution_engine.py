@@ -122,7 +122,17 @@ async def _record_telemetry(
 
 
 def schedule(db: AnyDB, coro_factory) -> asyncio.Task:
-    """Create an in-process background task, swallowing startup issues."""
+    """Create an in-process background task, swallowing startup issues.
+
+    The task keeps using the request's handle after the response is
+    sent, so the handle is borrowed here (see ``app.core.database``):
+    the request-end close skips it and the task closes it when done.
+    Without the borrow, per-request closing would shut the connection
+    under the task and every scheduled run would stall in RUNNING.
+    """
+    from app.core.database import borrow_db, release_db
+
+    borrow_db(db)
 
     async def _runner():
         try:
@@ -130,7 +140,10 @@ def schedule(db: AnyDB, coro_factory) -> asyncio.Task:
         except Exception:
             # Never let a background task take the process down.
             import traceback
+
             traceback.print_exc()
+        finally:
+            release_db(db)
 
     try:
         return asyncio.get_running_loop().create_task(_runner())
