@@ -321,6 +321,18 @@ class Settings(BaseSettings):
     # Encryption
     ENCRYPTION_KEY: str = "change-me-in-production-32bytes-long-key!"
 
+    # OpenTelemetry trace export (T21, G20): off by default. The toggle
+    # is a deployment setting (otel_enabled, env OTEL_ENABLED, see
+    # app/core/deployment.py); the collector endpoint is env-only
+    # (OTEL_EXPORTER_OTLP_ENDPOINT, read straight from os.environ in
+    # app/services/otel_export.py), never stored in the DB or returned
+    # by any API, because it may point at a collector that needs
+    # credentials (via OTEL_EXPORTER_OTLP_HEADERS). The endpoint has no
+    # field here on purpose: a Settings field would snapshot it at boot
+    # and suggest it is a normal setting. None here means "not set":
+    # the config file, saved value, then mode default (False) decide.
+    OTEL_ENABLED: bool | None = None
+
     # First superuser - their Firestore user doc is flagged is_superuser on
     # first Firebase authentication (no password stored server-side).
     FIRST_SUPERUSER_EMAIL: str = ""

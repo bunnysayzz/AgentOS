@@ -45,6 +45,7 @@ const SETTINGS: Record<string, { value: string | number | boolean; source: strin
   sso_scopes: { value: 'openid email profile', source: 'default', locked: false },
   sso_display_name: { value: 'SSO', source: 'default', locked: false },
   require_2fa: { value: false, source: 'default', locked: false },
+  otel_enabled: { value: false, source: 'default', locked: false },
 }
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -88,15 +89,15 @@ describe('AdminSettings flagship page', () => {
     })
   })
 
-  it('renders all 26 settings with a Live badge each', async () => {
+  it('renders all 27 settings with a Live badge each', async () => {
     renderSettings()
     await waitFor(() => expect(screen.getByText('Minimum password length')).toBeVisible())
-    expect(screen.getByText('Showing 26 of 26 settings.')).toBeVisible()
-    // 26 settings plus the SSO & 2FA section badge below them, plus the
+    expect(screen.getByText('Showing 27 of 27 settings.')).toBeVisible()
+    // 27 settings plus the SSO & 2FA section badge below them, plus the
     // object-storage section badge: the storage settings now load in
     // this test (mocked GraphQL fetcher), where the old REST fetch
     // failed silently and the section never rendered its badge.
-    expect(screen.getAllByText('Live')).toHaveLength(28)
+    expect(screen.getAllByText('Live')).toHaveLength(29)
     expect(screen.getByRole('heading', { name: 'General' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Auth & access' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Single sign-on' })).toBeVisible()
@@ -111,7 +112,7 @@ describe('AdminSettings flagship page', () => {
     expect(screen.getByText('Minimum password length')).toBeVisible()
     expect(screen.queryByText('Demo mode')).toBeNull()
     expect(screen.queryByText('Default provider')).toBeNull()
-    expect(screen.getByText('Showing 1 of 26 settings for "password".')).toBeVisible()
+    expect(screen.getByText('Showing 1 of 27 settings for "password".')).toBeVisible()
   })
 
   it('section chips filter to one section, and a miss shows the empty state', async () => {
@@ -120,13 +121,13 @@ describe('AdminSettings flagship page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retention' }))
     expect(screen.getByText('Telemetry retention (days)')).toBeVisible()
     expect(screen.queryByText('Minimum password length')).toBeNull()
-    expect(screen.getByText('Showing 2 of 26 settings in Retention.')).toBeVisible()
+    expect(screen.getByText('Showing 2 of 27 settings in Retention.')).toBeVisible()
 
     fireEvent.click(screen.getByRole('button', { name: 'All' }))
     fireEvent.change(screen.getByLabelText('Search settings'), { target: { value: 'zzz-no-match' } })
     expect(screen.getByText('No settings match')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Clear search and filters' }))
-    expect(screen.getByText('Showing 26 of 26 settings.')).toBeVisible()
+    expect(screen.getByText('Showing 27 of 27 settings.')).toBeVisible()
   })
 
   it('toggles a bool setting and marks the form dirty', async () => {

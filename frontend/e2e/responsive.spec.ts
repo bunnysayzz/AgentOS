@@ -45,7 +45,7 @@ test.describe('responsive admin settings @mobile', () => {
     await search.fill('password')
     await expect(page.getByText('Minimum password length')).toBeVisible()
     await expect(page.getByRole('switch', { name: 'Demo mode' })).toHaveCount(0)
-    await expect(page.getByText('Showing 1 of 26 settings for "password".')).toBeVisible()
+    await expect(page.getByText('Showing 1 of 27 settings for "password".')).toBeVisible()
     await assertNoHorizontalOverflow(page)
 
     await page.getByLabel('Search settings').fill('')

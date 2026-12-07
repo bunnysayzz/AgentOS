@@ -9,8 +9,8 @@ agent provider > workspace override > default provider > mode default.
 
 G32: one test per setting key below asserts the setting is read
 somewhere, so a future dead setting fails CI instead of going
-unnoticed. The doc says 25 keys; the code has 26 (``SETTING_KEYS`` in
-``app/core/deployment.py``), and all 26 are covered here. Each test
+unnoticed. The doc says 25 keys; the code has 27 (``SETTING_KEYS`` in
+``app/core/deployment.py``), and all 27 are covered here. Each test
 exercises the code path that reads its key, not a grep.
 """
 
@@ -237,7 +237,7 @@ async def test_default_provider_never_hijacks_a_named_model(
 
 
 # ─── G32: one read test per setting key ─────────────────────────────
-# The doc says 25 keys; the code has 26. Every key in SETTING_KEYS is
+# The doc says 25 keys; the code has 27. Every key in SETTING_KEYS is
 # covered: the completeness test at the bottom pins the list.
 
 
@@ -480,8 +480,22 @@ def test_setting_require_2fa_is_read(db_session):
     assert two_factor.login_2fa_decision(db_session, user) is None
 
 
+def test_setting_otel_enabled_is_read(db_session):
+    """T21: the OTel toggle is read by otel_export.is_enabled, which
+    gates every run-trace export. Default off; a saved True turns the
+    read on. (The span-export behaviour itself is covered in
+    test_target_t21_otel.py.)"""
+    from app.services import otel_export
+
+    assert otel_export.is_enabled(db_session) is False
+    _set_settings(db_session, otel_enabled=True)
+    assert otel_export.is_enabled(db_session) is True
+    _set_settings(db_session, otel_enabled=False)
+    assert otel_export.is_enabled(db_session) is False
+
+
 def test_every_setting_key_has_a_read_test():
-    """The inventory: 26 keys, not the 25 the target doc claims. If a
+    """The inventory: 27 keys, not the 25 the target doc claims. If a
     key is added to SETTING_KEYS, this fails until it gets a test."""
     assert list(deployment.SETTING_KEYS) == [
         "guest_enabled",
@@ -510,4 +524,5 @@ def test_every_setting_key_has_a_read_test():
         "sso_scopes",
         "sso_display_name",
         "require_2fa",
+        "otel_enabled",
     ]

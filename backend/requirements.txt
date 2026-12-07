@@ -31,6 +31,7 @@ pymongo>=4.0.0
 # pinned below 1.40: otel 1.40+ changed get_logger() to 1 positional arg and fastapi's telemetry calls it with 3, which breaks every request on a fresh install
 opentelemetry-api>=1.25.0,<1.40.0
 opentelemetry-sdk>=1.25.0,<1.40.0
+opentelemetry-exporter-otlp-proto-http>=1.25.0,<1.40.0
 opentelemetry-instrumentation-fastapi>=0.46b0
 sentry-sdk[fastapi]>=3.0.2
 

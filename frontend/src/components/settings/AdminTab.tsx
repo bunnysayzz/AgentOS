@@ -52,6 +52,7 @@ const FIELD_LABELS: Record<string, { label: string; desc: string; live: string; 
   sso_scopes: { label: 'SSO scopes', desc: 'Scopes asked for at the identity provider, space separated. Defaults to "openid email profile". Affects SSO sign-in only.', live: 'Read at SSO login', kind: 'text' },
   sso_display_name: { label: 'SSO button label', desc: 'Name shown on the login button, e.g. "Company SSO". Defaults to "SSO". Affects the login page only.', live: 'Shown on the login page', kind: 'text' },
   require_2fa: { label: 'Require two-factor auth', desc: 'Every account must enrol in two-factor auth: at next sign-in, accounts without it are walked through setup instead of being signed in. Applies at next sign-in, not to current sessions. Recovery is backup codes or an admin reset.', live: 'Enforced at sign-in', kind: 'bool' },
+  otel_enabled: { label: 'OpenTelemetry trace export', desc: 'Send finished run traces as OTel spans to a collector. The collector endpoint lives in the OTEL_EXPORTER_OTLP_ENDPOINT env var only, never here, and any collector credential lives in OTEL_EXPORTER_OTLP_HEADERS. Off means runs behave exactly as before.', live: 'Exported from run finish', kind: 'bool' },
 }
 
 const SECTIONS: { title: string; desc: string; keys: string[] }[] = [
@@ -63,6 +64,7 @@ const SECTIONS: { title: string; desc: string; keys: string[] }[] = [
   { title: 'Retention', desc: 'How long operational data is kept before it is pruned.', keys: ['telemetry_retention_days', 'audit_retention_days'] },
   { title: 'Branding', desc: 'Name and tagline shown to users of this instance.', keys: ['instance_name', 'instance_tagline'] },
   { title: 'Demo & guest', desc: 'Behaviour of the public demo workspace.', keys: ['demo_enabled', 'demo_budget_monthly_usd', 'demo_budget_daily_usd', 'guest_chat_per_minute', 'guest_chat_per_hour', 'demo_reset_enabled'] },
+  { title: 'Observability', desc: 'Where finished run traces go.', keys: ['otel_enabled'] },
 ]
 
 const SOURCE_BADGE: Record<string, string> = {
