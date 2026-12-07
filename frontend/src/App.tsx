@@ -11,6 +11,7 @@ import { fetchSetupStatus } from '@/services/demo'
 import { useAuthStore } from '@/stores/authStore'
 import AuthModeReset from '@/components/AuthModeReset'
 import { firebaseSignOut, firebaseAuth } from '@/services/firebase'
+import { keys } from '@/api/keys'
 
 // App-level session cap (session_timeout_hours deployment setting):
 // Firebase tokens refresh hourly underneath, but a sign-in only stays
@@ -20,7 +21,7 @@ import { firebaseSignOut, firebaseAuth } from '@/services/firebase'
 function SessionTimeoutWatcher() {
   const location = useLocation()
   const { data } = useQuery({
-    queryKey: ['setup-status'],
+    queryKey: keys.setupStatus,
     queryFn: fetchSetupStatus,
     staleTime: 60_000,
     retry: false,
@@ -164,7 +165,7 @@ function SetupRedirect() {
   const location = useLocation()
   const navigate = useNavigate()
   const { data } = useQuery({
-    queryKey: ['setup-status'],
+    queryKey: keys.setupStatus,
     queryFn: fetchSetupStatus,
     staleTime: 60_000,
     retry: false,

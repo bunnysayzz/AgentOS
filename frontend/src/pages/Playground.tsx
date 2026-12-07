@@ -12,6 +12,7 @@ import RunInspector, { type RunUsage } from '@/components/RunInspector'
 import type { PublicRun } from '@/components/RunList'
 import { cn } from '@/utils/cn'
 import { BotIcon, GitBranchIcon, LogInIcon, PlayIcon, UsersIcon } from '@/components/Icons'
+import { keys } from '@/api/keys'
 
 type PlaygroundKind = 'agent' | 'orchestrator' | 'team'
 
@@ -62,17 +63,17 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
   const [traceLoading, setTraceLoading] = useState(false)
 
   const { data: agentsData, isPending: agentsPending } = useQuery({
-    queryKey: ['agents', wsId],
+    queryKey: keys.agents(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/agents/`).then((r) => r.data),
     enabled: !!wsId && !isGuest,
   })
   const { data: orchestratorsData, isPending: orchestratorsPending } = useQuery({
-    queryKey: ['orchestrators', wsId],
+    queryKey: keys.orchestrators(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/orchestrators`).then((r) => r.data),
     enabled: !!wsId && !isGuest,
   })
   const { data: teamsData, isPending: teamsPending } = useQuery({
-    queryKey: ['teams', wsId],
+    queryKey: keys.teams(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/teams`).then((r) => r.data),
     enabled: !!wsId && !isGuest,
   })

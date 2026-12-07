@@ -13,7 +13,7 @@ import {
   isGraphQLUnauthenticatedError,
 } from '@/services/graphql'
 import type { DashboardStatsQuery } from '@/graphql/generated'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { isLocalMode } from '@/utils/localMode'
@@ -25,6 +25,7 @@ import DemoChat from '@/components/DemoChat'
 import MyInvites from '@/components/MyInvites'
 import { cn } from '@/utils/cn'
 import { apiErrorDetail, apiErrorStatus, errorMessage } from '../utils/apiError'
+import { keys } from '@/api/keys'
 
 // ─── REST fallback for dashboard stats ───────────────────────────
 // The REST twin GET /api/v1/dashboard/stats returns the same payload
@@ -236,13 +237,13 @@ export default function Dashboard() {
   const { mutate: seedDemo, isPending: seeding } = useMutation({
     mutationFn: () => api.post('/demo/seed').then((r) => r.data),
     onSuccess: (data: { id: string; name: string }) => {
-      queryClient.invalidateQueries({ queryKey: ['workspaces'] })
-      queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      queryClient.invalidateQueries({ queryKey: keys.workspaces })
+      queryClient.invalidateQueries({ queryKey: keys.dashboardStats() })
       for (const key of ['agents', 'workflows', 'prompts', 'tools', 'memory', 'secrets', 'artifacts']) {
-        queryClient.invalidateQueries({ queryKey: [key, data.id] })
-        queryClient.invalidateQueries({ queryKey: [key] })
+        queryClient.invalidateQueries({ queryKey: keys.domainInWorkspace(key, data.id) })
+        queryClient.invalidateQueries({ queryKey: keys.domain(key) })
       }
-      setSelectedWorkspace(data.id, data.name)
+      setSelectedWorkspace(data.id)
       navigate(`/workspaces/${data.id}`)
     },
     onError: (err) => {
@@ -267,14 +268,14 @@ export default function Dashboard() {
   // the button just opens the demo workspace they already have. The
   // hook only fetches for guests: a signed-in user never sees the
   // demo, so the query never fires for them. Shared (key
-  // ['demo-workspace']) with the Layout switchers.
+  // keys.demoWorkspace) with the Layout switchers.
   const { data: demoWorkspace } = useDemoWorkspace()
 
   const openDemoWorkspace = async () => {
     if (isGuest) {
       const demo = demoWorkspace ?? (await fetchDemoWorkspace())
       if (demo?.id) {
-        setSelectedWorkspace(demo.id, demo.name)
+        setSelectedWorkspace(demo.id)
         navigate(`/workspaces/${demo.id}`)
       }
       return
@@ -293,7 +294,7 @@ export default function Dashboard() {
   // retried over REST: the GraphQL client already refreshed once and
   // logged out, and a second 401 would only loop that flow.
   const globalStatsQuery = useQuery({
-    queryKey: ['dashboard-stats', selectedWorkspaceId],
+    queryKey: keys.dashboardStats(selectedWorkspaceId),
     queryFn: async () => {
       let d: DashboardStatsQuery['dashboardStats']
       try {
@@ -387,11 +388,11 @@ export default function Dashboard() {
     const first = pickDefaultWorkspace(stats.workspaces)
     if (!first) return
     if (!selectedWorkspaceId) {
-      setSelectedWorkspace(first.id, first.name, 'signed-in')
+      setSelectedWorkspace(first.id, 'signed-in')
       return
     }
     if (stats.workspaces.some((w) => w.id === selectedWorkspaceId)) return
-    setSelectedWorkspace(first.id, first.name, 'signed-in')
+    setSelectedWorkspace(first.id, 'signed-in')
   }, [stats, isAuthenticated, selectedWorkspaceId, setSelectedWorkspace])
 
   // One layout while loading - no swap, no flash. Both transports
@@ -828,7 +829,7 @@ export default function Dashboard() {
                 {stats.workspaces.map((ws: { id: string; name: string }) => (
                   <button
                     key={ws.id}
-                    onClick={() => setSelectedWorkspace(ws.id, ws.name)}
+                    onClick={() => setSelectedWorkspace(ws.id)}
                     className={cn(
                       'px-3 py-1.5 rounded-lg text-sm transition-all',
                       (selectedWorkspaceId || stats.firstWs) === ws.id
@@ -901,7 +902,7 @@ export default function Dashboard() {
       )}
 
       {/* ── Invites for you - signed-in users only, hidden when empty ── */}
-      {/* MyInvites owns the section: it fetches ['my-invites'] itself
+      {/* MyInvites owns the section: it fetches keys.myInvites itself
           and renders nothing when the list is empty, so the Dashboard
           needs no query of its own to gate it. */}
       {isAuthenticated && !isGuest && <MyInvites panel />}

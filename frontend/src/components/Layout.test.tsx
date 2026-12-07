@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, waitFor } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Layout from './Layout'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { keys } from '@/api/keys'
 
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -82,18 +83,20 @@ describe('Layout workspace defaults', () => {
 
   it('guest with a stale Personal selection is moved to the demo workspace', async () => {
     asGuest()
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-personal', selectedWorkspaceName: 'Personal' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-personal' })
     renderLayout()
 
     await waitFor(() => {
       expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('demo-new')
     })
-    expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Demo Workspace')
+    // The name is derived from the list now, not stored: the sidebar
+    // switcher shows the demo name once the heal lands.
+    expect(await screen.findByTitle('Demo Workspace')).toBeInTheDocument()
   })
 
   it('guest with a stale demo id (rotated by the hourly reset) is moved to the current demo', async () => {
     asGuest()
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'demo-old', selectedWorkspaceName: 'Demo Workspace' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'demo-old' })
     renderLayout()
 
     await waitFor(() => {
@@ -103,7 +106,7 @@ describe('Layout workspace defaults', () => {
 
   it('signed-in user with no selection lands on their own workspace, not a demo copy', async () => {
     asSignedIn()
-    useWorkspaceStore.setState({ selectedWorkspaceId: null, selectedWorkspaceName: null })
+    useWorkspaceStore.setState({ selectedWorkspaceId: null })
     renderLayout()
 
     await waitFor(() => {
@@ -113,7 +116,7 @@ describe('Layout workspace defaults', () => {
 
   it('signed-in user with a stale selection is healed to their own workspace', async () => {
     asSignedIn()
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-deleted', selectedWorkspaceName: 'Deleted' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-deleted' })
     renderLayout()
 
     await waitFor(() => {
@@ -127,13 +130,15 @@ describe('Layout workspace defaults', () => {
     // or picked during an earlier signed-in session when the demo was
     // still offered, heals to the user's own workspace.
     asSignedIn()
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'demo-new', selectedWorkspaceName: 'Demo Workspace', selectedWorkspaceMode: 'signed-in' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'demo-new', selectedWorkspaceMode: 'signed-in' })
     renderLayout()
 
     await waitFor(() => {
       expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('ws-personal')
     })
-    expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Personal')
+    // The name is derived from the list now, not stored: the sidebar
+    // switcher shows the healed workspace name.
+    expect(await screen.findByTitle('Personal')).toBeInTheDocument()
   })
 
   it('signed-in user with a demo selection carried over from guest mode lands on their own workspace', async () => {
@@ -144,13 +149,13 @@ describe('Layout workspace defaults', () => {
     // two apart: a guest-tagged demo selection is stale for a
     // signed-in user.
     asSignedIn()
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'demo-new', selectedWorkspaceName: 'Demo Workspace', selectedWorkspaceMode: 'guest' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'demo-new', selectedWorkspaceMode: 'guest' })
     renderLayout()
 
     await waitFor(() => {
       expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('ws-personal')
     })
-    expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Personal')
+    expect(await screen.findByTitle('Personal')).toBeInTheDocument()
   })
 
   it('signed-in user with an untagged demo selection (stored before the mode tag existed) lands on their own workspace', async () => {
@@ -158,7 +163,7 @@ describe('Layout workspace defaults', () => {
     // rehydrate). It cannot be proven to be an explicit signed-in
     // choice, so a demo id with no tag is treated as stale too.
     asSignedIn()
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'demo-new', selectedWorkspaceName: 'Demo Workspace', selectedWorkspaceMode: null })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'demo-new', selectedWorkspaceMode: null })
     renderLayout()
 
     await waitFor(() => {
@@ -168,7 +173,7 @@ describe('Layout workspace defaults', () => {
 
   it('guest never fires the user-only workspace list request', async () => {
     asGuest()
-    useWorkspaceStore.setState({ selectedWorkspaceId: null, selectedWorkspaceName: null })
+    useWorkspaceStore.setState({ selectedWorkspaceId: null })
     renderLayout()
 
     await waitFor(() => {
@@ -187,14 +192,14 @@ describe('Layout workspace defaults', () => {
     // a signed-in render must not even fetch it, even with a stale
     // demo entry sitting in the cache, and the workspaces cache must
     // stay exactly the membership list.
-    queryClient.setQueryData(['demo-workspace'], {
+    queryClient.setQueryData(keys.demoWorkspace, {
       id: 'demo-new', name: 'Demo Workspace', slug: 'demo-workspace',
       description: null, is_demo: true,
       counts: { agents: 0, workflows: 0, prompts: 0, tools: 0, memory_entries: 0, artifacts: 0 },
       published_agents: [],
     })
     asSignedIn()
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-personal', selectedWorkspaceName: 'Personal', selectedWorkspaceMode: 'signed-in' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-personal', selectedWorkspaceMode: 'signed-in' })
     renderLayout()
 
     await waitFor(() => {
@@ -202,7 +207,7 @@ describe('Layout workspace defaults', () => {
     })
     await new Promise((r) => setTimeout(r, 200))
     expect(fetchDemoWorkspace).not.toHaveBeenCalled()
-    const cached = queryClient.getQueryData(['workspaces']) as { id: string }[]
+    const cached = queryClient.getQueryData(keys.workspaces) as { id: string }[]
     expect(Array.isArray(cached)).toBe(true)
     expect(cached.map((w) => w.id)).toEqual(['ws-personal', 'ws-copy'])
   })
@@ -251,7 +256,7 @@ describe('Layout document titles', () => {
     ['/verify-email', 'Verify email'],
   ])('names the %s page in the document title', async (path, label) => {
     asGuest()
-    useWorkspaceStore.setState({ selectedWorkspaceId: null, selectedWorkspaceName: null })
+    useWorkspaceStore.setState({ selectedWorkspaceId: null })
     renderLayoutAt(path)
 
     await waitFor(() => {

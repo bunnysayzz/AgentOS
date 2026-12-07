@@ -18,6 +18,7 @@ import api from '@/services/api'
 import { fetchSetupStatus, fetchDemoWorkspace } from '@/services/demo'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { keys } from '@/api/keys'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
@@ -114,7 +115,7 @@ describe('Sidebar brand link', () => {
       isAuthenticated: false, justSignedIn: false, signedInAt: null,
     })
     useWorkspaceStore.getState().clearSelectedWorkspace()
-    queryClient.setQueryData(['demo-workspace'], {
+    queryClient.setQueryData(keys.demoWorkspace, {
       id: 'demo-1', name: 'Demo Workspace', slug: 'demo', is_demo: true,
       counts: { agents: 4, workflows: 3, prompts: 3, tools: 5, memory_entries: 3, artifacts: 1 },
       published_agents: [],

@@ -7,13 +7,14 @@ import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import PageHeader from '@/components/PageHeader'
 import CreateModal from '@/components/CreateModal'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
 import { apiErrorMessage } from '@/types/api'
 import SuiteList from '@/components/evaluations/SuiteList'
 import SuiteDetail from '@/components/evaluations/SuiteDetail'
 import RunDetail from '@/components/evaluations/RunDetail'
 import type { EvalAgent, EvalRun, EvalSuite, Regression } from '@/components/evaluations/types'
+import { keys } from '@/api/keys'
 
 export default function Evaluations() {
   const wsId = useWorkspaceId()
@@ -35,19 +36,19 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
   const [regression, setRegression] = useState<Regression | null>(null)
 
   const { data: suites } = useQuery({
-    queryKey: ['eval-suites', wsId],
+    queryKey: keys.evalSuites(wsId),
     queryFn: () => fetchEvalSuites({ workspaceId: wsId }),
     enabled: !!wsId,
   })
 
   const { data: agents } = useQuery({
-    queryKey: ['agents', wsId],
+    queryKey: keys.agents(wsId),
     queryFn: () => api.get<EvalAgent[]>(`/workspaces/${wsId}/agents/`).then((r) => r.data),
     enabled: !!wsId,
   })
 
   const { data: runs } = useQuery({
-    queryKey: ['eval-runs', wsId, selectedSuiteId],
+    queryKey: keys.evalRuns(wsId, selectedSuiteId),
     queryFn: () => fetchEvalRuns({ workspaceId: wsId, suiteId: selectedSuiteId ?? null }),
     enabled: !!wsId && !!selectedSuiteId,
   })
@@ -62,7 +63,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
     mutationFn: (d: { name: string; description?: string }) =>
       api.post<EvalSuite>(`/workspaces/${wsId}/evaluations/suites`, d).then((r) => r.data),
     onSuccess: (suite) => {
-      qc.invalidateQueries({ queryKey: ['eval-suites', wsId] })
+      qc.invalidateQueries({ queryKey: keys.evalSuites(wsId) })
       setSuiteName('')
       setSuiteDesc('')
       setShowCreateSuite(false)
@@ -77,7 +78,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
     mutationFn: (d: { input: string; expected_output?: string; criteria?: string }) =>
       api.post(`/workspaces/${wsId}/evaluations/suites/${selectedSuiteId}/test-cases`, d).then((r) => r.data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['eval-suites', wsId] })
+      qc.invalidateQueries({ queryKey: keys.evalSuites(wsId) })
       toast.success('Test case added')
     },
     onError: (err: unknown) => toast.error('Failed to add test case', apiErrorMessage(err)),
@@ -87,7 +88,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
     mutationFn: (d: { suite_id: string; agent_id?: string; model_name?: string }) =>
       api.post<EvalRun>(`/workspaces/${wsId}/evaluations/runs`, d).then((r) => r.data),
     onSuccess: (run) => {
-      qc.invalidateQueries({ queryKey: ['eval-runs', wsId, selectedSuiteId] })
+      qc.invalidateQueries({ queryKey: keys.evalRuns(wsId, selectedSuiteId) })
       setSelectedRunId(run.id)
       setRegression(null)
       toast.success('Run created', run.id.slice(0, 8))
@@ -99,7 +100,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
     mutationFn: (d: { test_case_id: string; input: string; actual_output: string; score: number; judge_reasoning?: string }) =>
       api.post(`/workspaces/${wsId}/evaluations/runs/${selectedRunId}/results`, d).then((r) => r.data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['eval-runs', wsId, selectedSuiteId] })
+      qc.invalidateQueries({ queryKey: keys.evalRuns(wsId, selectedSuiteId) })
       toast.success('Result recorded')
     },
     onError: (err: unknown) => toast.error('Failed to record result', apiErrorMessage(err)),
@@ -108,7 +109,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
   const { mutate: completeRun, isPending: completing } = useMutation({
     mutationFn: () => api.post<EvalRun>(`/workspaces/${wsId}/evaluations/runs/${selectedRunId}/complete`).then((r) => r.data),
     onSuccess: (run) => {
-      qc.invalidateQueries({ queryKey: ['eval-runs', wsId, selectedSuiteId] })
+      qc.invalidateQueries({ queryKey: keys.evalRuns(wsId, selectedSuiteId) })
       setSelectedRunId(run.id)
       setRegression(null)
       toast.success('Run completed')
@@ -119,7 +120,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
   const { mutate: executeRun, isPending: executingRun } = useMutation({
     mutationFn: () => api.post<EvalRun>(`/workspaces/${wsId}/evaluations/runs/${selectedRunId}/execute`).then((r) => r.data),
     onSuccess: (run) => {
-      qc.invalidateQueries({ queryKey: ['eval-runs', wsId, selectedSuiteId] })
+      qc.invalidateQueries({ queryKey: keys.evalRuns(wsId, selectedSuiteId) })
       setSelectedRunId(run.id)
       setRegression(null)
       toast.success('Run executed', `Pass rate ${run.summary?.pass_rate ?? 0}%`)
@@ -199,7 +200,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
           suites={suiteList}
           selectedSuiteId={selectedSuiteId}
           onSelect={(id) => { setSelectedSuiteId(id); setSelectedRunId(null); setRegression(null) }}
-          onRefresh={() => qc.invalidateQueries({ queryKey: ['eval-suites', wsId] })}
+          onRefresh={() => qc.invalidateQueries({ queryKey: keys.evalSuites(wsId) })}
           onNewSuite={() => setShowCreateSuite(true)}
         />
         <SuiteDetail

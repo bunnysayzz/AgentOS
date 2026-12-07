@@ -47,7 +47,7 @@ function renderDetail() {
 
 describe('AgentDetail - MCP tools in the picker', () => {
   beforeEach(() => {
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1', selectedWorkspaceName: 'Core' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
     useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A' } as never })
     queryClient.clear()
     vi.clearAllMocks()

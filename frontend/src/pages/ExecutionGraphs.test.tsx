@@ -44,7 +44,7 @@ function renderGraphs() {
 
 describe('ExecutionGraphs back link', () => {
   beforeEach(() => {
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1', selectedWorkspaceName: 'Core' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1' })
     queryClient.clear()
     vi.clearAllMocks()
     ;(api.get as any).mockImplementation((url: string) => {

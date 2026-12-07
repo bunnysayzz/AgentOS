@@ -9,8 +9,9 @@ import { apiErrorDetail } from '@/types/api'
 import PageHeader from '@/components/PageHeader'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
+import { keys } from '@/api/keys'
 
 interface IaCManifest {
   agentos_version: string
@@ -75,7 +76,7 @@ function IaCContent({ wsId }: { wsId: string }) {
   const [copied, setCopied] = useState(false)
 
   const { data: manifest } = useQuery({
-    queryKey: ['iac-export', wsId],
+    queryKey: keys.iacExport(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/iac/export/json`).then((r) => r.data),
     enabled: !!wsId,
   })
@@ -91,7 +92,7 @@ function IaCContent({ wsId }: { wsId: string }) {
         toast.success('Dry run complete', 'Nothing was imported')
       } else if (data.success) {
         toast.success('Manifest imported')
-        qc.invalidateQueries({ queryKey: ['iac-export', wsId] })
+        qc.invalidateQueries({ queryKey: keys.iacExport(wsId) })
       } else {
         toast.error('Import had errors', data.error || 'See result below')
       }
@@ -108,7 +109,7 @@ function IaCContent({ wsId }: { wsId: string }) {
         toast.success('Dry run complete', 'Nothing was imported')
       } else if (data.success) {
         toast.success('Manifest imported')
-        qc.invalidateQueries({ queryKey: ['iac-export', wsId] })
+        qc.invalidateQueries({ queryKey: keys.iacExport(wsId) })
       } else {
         toast.error('Import had errors', data.error || 'See result below')
       }
@@ -185,7 +186,7 @@ function IaCContent({ wsId }: { wsId: string }) {
         workspacePicker
         actions={
           <button
-            onClick={() => qc.invalidateQueries({ queryKey: ['iac-export', wsId] })}
+            onClick={() => qc.invalidateQueries({ queryKey: keys.iacExport(wsId) })}
             className="p-2 rounded-xl text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-all"
             title="Refresh"
           >

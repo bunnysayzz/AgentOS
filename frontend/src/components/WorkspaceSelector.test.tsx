@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import WorkspaceSelector from './WorkspaceSelector'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { keys } from '@/api/keys'
 
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn() },
@@ -69,14 +70,16 @@ describe('WorkspaceSelector', () => {
     await user.click(await screen.findByText('Alpha'))
 
     expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('ws-1')
-    expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Alpha')
+    // The name is derived from the list now, not stored: the switcher
+    // button shows the selected workspace name.
+    expect(screen.getByRole('button', { name: /alpha/i })).toBeInTheDocument()
   })
 
   it('shows the selected workspace name on the button', async () => {
     ;(api.get as any).mockResolvedValue({
       data: [{ id: 'ws-1', name: 'Alpha' }],
     })
-    useWorkspaceStore.getState().setSelectedWorkspace('ws-1', 'Alpha')
+    useWorkspaceStore.getState().setSelectedWorkspace('ws-1')
     const user = userEvent.setup()
     renderSelector()
 
@@ -111,7 +114,7 @@ describe('WorkspaceSelector', () => {
     // switcher, even when a demo summary sits in the shared cache from
     // an earlier guest session. The hook never fetches it for them,
     // and the merge is guest-gated, so the cached entry cannot leak in.
-    queryClient.setQueryData(['demo-workspace'], {
+    queryClient.setQueryData(keys.demoWorkspace, {
       id: 'demo-1', name: 'Demo Workspace', slug: 'demo', is_demo: true,
       counts: { agents: 4, workflows: 3, prompts: 3, tools: 5, memory_entries: 3, artifacts: 1 },
       published_agents: [],
@@ -137,7 +140,7 @@ describe('WorkspaceSelector', () => {
       counts: { agents: 4, workflows: 3, prompts: 3, tools: 5, memory_entries: 3, artifacts: 1 },
       published_agents: [],
     }
-    queryClient.setQueryData(['demo-workspace'], demo)
+    queryClient.setQueryData(keys.demoWorkspace, demo)
     ;(api.get as any).mockResolvedValue({ data: demo })
     const user = userEvent.setup()
     renderSelector()
@@ -148,7 +151,9 @@ describe('WorkspaceSelector', () => {
     await user.click(screen.getByText('Demo Workspace'))
 
     expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('demo-1')
-    expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Demo Workspace')
+    // The name is derived from the list now, not stored: the switcher
+    // button shows the demo name.
+    expect(screen.getByRole('button', { name: /demo workspace/i })).toBeInTheDocument()
   })
 
   it('hides New workspace for a guest, but keeps View all workspaces', async () => {
@@ -162,7 +167,7 @@ describe('WorkspaceSelector', () => {
       counts: { agents: 4, workflows: 3, prompts: 3, tools: 5, memory_entries: 3, artifacts: 1 },
       published_agents: [],
     }
-    queryClient.setQueryData(['demo-workspace'], demo)
+    queryClient.setQueryData(keys.demoWorkspace, demo)
     ;(api.get as any).mockResolvedValue({ data: demo })
     const user = userEvent.setup()
     renderSelector()

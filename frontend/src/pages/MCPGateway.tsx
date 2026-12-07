@@ -12,8 +12,9 @@ import PageHeader from '@/components/PageHeader'
 import { Skeleton } from '@/components/Skeleton'
 import EmptyState from '@/components/EmptyState'
 import TabBar, { type TabItem } from '@/components/TabBar'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
+import { keys } from '@/api/keys'
 
 interface MarketplaceServer {
   id: string; name: string; description: string; command: string;
@@ -58,7 +59,7 @@ export default function MCPGateway() {
   const [prefill, setPrefill] = useState<MarketplacePrefill | null>(null)
 
   const marketplaceQuery = useQuery({
-    queryKey: ['mcp-marketplace'],
+    queryKey: keys.mcpMarketplace,
     queryFn: () => api.get('/mcp/marketplace').then((r) => r.data),
     staleTime: 30 * 60_000,
   })

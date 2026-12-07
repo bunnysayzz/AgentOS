@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { apiErrorMessage } from '@/types/api'
 import { AlertTriangleIcon, CheckIcon, KeyIcon, RefreshCwIcon } from '@/components/Icons'
 import { cn } from '@/utils/cn'
+import { keys } from '@/api/keys'
 
 /** Add ANY provider: name + OpenAI-compatible base URL + key + default model.
 
@@ -64,8 +65,8 @@ export default function CustomProviderForm({ embedded = false }: { embedded?: bo
         display_name: name.trim(),
       }).then((r) => r.data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['provider-configs'] })
-      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      qc.invalidateQueries({ queryKey: keys.providerConfigs })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       setSaved(true)
       setError('')
       setTestMsg(null)

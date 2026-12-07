@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { useToastStore } from '@/components/Toast'
+import { useToastStore } from '@/stores/toastStore'
 import Workspaces from './Workspaces'
 import { useAuthStore } from '@/stores/authStore'
 
@@ -11,12 +11,7 @@ vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
 }))
 
-vi.mock('@/services/graphql', () => ({
-  fetchWorkspaces: vi.fn(),
-}))
-
 import api from '@/services/api'
-import { fetchWorkspaces } from '@/services/graphql'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
@@ -43,10 +38,6 @@ describe('Workspaces - role chip', () => {
   })
 
   it('capitalizes the role chip so the creator shows Owner, not lowercase owner', async () => {
-    ;(fetchWorkspaces as any).mockResolvedValue([
-      { id: 'ws-1', name: 'My Workspace', slug: 'my-workspace', role: 'owner', is_personal: false, created_at: '2026-01-01T00:00:00Z' },
-      { id: 'ws-2', name: 'Team Space', slug: 'team-space', role: 'member', is_personal: false, created_at: '2026-01-01T00:00:00Z' },
-    ])
     ;(api.get as any).mockResolvedValue({
       data: [
         { id: 'ws-1', name: 'My Workspace', slug: 'my-workspace', role: 'owner', is_personal: false, created_at: '2026-01-01T00:00:00Z' },
@@ -71,9 +62,6 @@ describe('Workspaces - role chip', () => {
     // The demo is guest-only: a signed-in user sees only their own
     // workspaces, and the page must not even fire the demo query for
     // them, even when the demo exists.
-    ;(fetchWorkspaces as any).mockResolvedValue([
-      { id: 'ws-1', name: 'My Workspace', slug: 'my-workspace', role: 'owner', is_personal: true, created_at: '2026-01-01T00:00:00Z' },
-    ])
     ;(api.get as any).mockImplementation((url: string) => {
       if (url === '/demo/workspace') {
         return Promise.resolve({
@@ -131,9 +119,6 @@ describe('Workspaces - role chip', () => {
   })
 
   it('shows no chip when the role is missing (guest/edge responses)', async () => {
-    ;(fetchWorkspaces as any).mockResolvedValue([
-      { id: 'ws-1', name: 'No Role', slug: 'no-role', is_personal: true, created_at: '2026-01-01T00:00:00Z' },
-    ])
     ;(api.get as any).mockResolvedValue({
       data: [
         { id: 'ws-1', name: 'No Role', slug: 'no-role', is_personal: true, created_at: '2026-01-01T00:00:00Z' },
@@ -154,10 +139,6 @@ describe('Workspaces - role chip', () => {
     // "/undefined" row with no counts. The demo card is guest-only now,
     // so for a signed-in user a stale membership row renders once, as
     // a plain own-list row with no demo badge.
-    ;(fetchWorkspaces as any).mockResolvedValue([
-      { id: 'demo-1', name: 'Demo Workspace', slug: undefined, role: 'viewer', is_personal: false, created_at: '2026-01-01T00:00:00Z' },
-      { id: 'ws-1', name: 'My Workspace', slug: 'my-workspace', role: 'owner', is_personal: true, created_at: '2026-01-01T00:00:00Z' },
-    ])
     ;(api.get as any).mockImplementation((url: string) => {
       if (url === '/demo/workspace') {
         return Promise.resolve({
@@ -187,9 +168,6 @@ describe('Workspaces - role chip', () => {
   })
 
   it('never renders "/undefined" for a row with no description and no slug', async () => {
-    ;(fetchWorkspaces as any).mockResolvedValue([
-      { id: 'ws-1', name: 'Mystery', role: 'owner', is_personal: true, created_at: '2026-01-01T00:00:00Z' },
-    ])
     ;(api.get as any).mockResolvedValue({
       data: [
         { id: 'ws-1', name: 'Mystery', role: 'owner', is_personal: true, created_at: '2026-01-01T00:00:00Z' },
@@ -205,7 +183,6 @@ describe('Workspaces - role chip', () => {
   })
 
   it('creates a workspace and refreshes the list', async () => {
-    ;(fetchWorkspaces as any).mockResolvedValue([])
     ;(api.get as any).mockResolvedValue({ data: [] })
     ;(api.post as any).mockResolvedValue({
       data: { id: 'ws-new', name: 'Fresh', slug: 'fresh', role: 'owner' },
@@ -221,8 +198,9 @@ describe('Workspaces - role chip', () => {
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith('/workspaces/', { name: 'Fresh', description: '' })
       // List is invalidated so the new workspace appears with an Owner chip.
-      // The refresh runs through the GraphQL fetcher now, not api.get.
-      expect(fetchWorkspaces).toHaveBeenCalledTimes(2)
+      // The refresh runs through the REST list fetcher now, not GraphQL.
+      const listCalls = (api.get as any).mock.calls.filter((c: any[]) => c[0] === '/workspaces/')
+      expect(listCalls).toHaveLength(2)
     })
   })
 })
@@ -235,7 +213,6 @@ describe('Workspaces - demo seed failure', () => {
   })
 
   it('shows an error and sends a guest to /login when demo seed returns 401', async () => {
-    ;(fetchWorkspaces as any).mockResolvedValue([])
     ;(api.get as any).mockResolvedValue({ data: [] })
     ;(api.post as any).mockRejectedValue({
       response: { status: 401, data: { detail: 'Not authenticated.' } },

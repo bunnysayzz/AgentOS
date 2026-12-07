@@ -8,7 +8,8 @@ import CreateModal from '@/components/CreateModal'
 import { SkeletonCard } from '@/components/Skeleton'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
-import { confirm } from '@/components/ConfirmDialog'
+import { confirm } from '@/stores/confirmStore'
+import { keys } from '@/api/keys'
 
 interface Secret { id: string; name: string; slug: string; description?: string; environment?: string; provider?: string; created_at: string }
 
@@ -32,7 +33,7 @@ function SecretsContent({ wsId }: { wsId: string }) {
   const [copied, setCopied] = useState(false)
 
   const { data: secrets, isLoading } = useQuery({
-    queryKey: ['secrets', wsId],
+    queryKey: keys.secrets(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/secrets/`).then((r) => r.data),
     enabled: !!wsId,
   })
@@ -40,7 +41,7 @@ function SecretsContent({ wsId }: { wsId: string }) {
   const { mutate: create, isPending: creating } = useMutation({
     mutationFn: (d: typeof form) => api.post(`/workspaces/${wsId}/secrets/`, d).then((r) => r.data),
     onSuccess: (_data, vars) => {
-      qc.invalidateQueries({ queryKey: ['secrets', wsId] }); qc.invalidateQueries({ queryKey: ['dashboard-stats'] });
+      qc.invalidateQueries({ queryKey: keys.secrets(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() });
       setShowCreate(false);
       setJustCreated({ name: vars.name, slug: vars.slug || vars.name.toLowerCase().replace(/[^a-z0-9_]/g, '_'), value: vars.value });
       setCopied(false);
@@ -50,7 +51,7 @@ function SecretsContent({ wsId }: { wsId: string }) {
 
   const { mutate: remove } = useMutation({
     mutationFn: (id: string) => api.delete(`/workspaces/${wsId}/secrets/${id}`),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['secrets', wsId] }); qc.invalidateQueries({ queryKey: ['dashboard-stats'] }) },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.secrets(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }) },
   })
 
   const list: Secret[] = Array.isArray(secrets) ? secrets : []

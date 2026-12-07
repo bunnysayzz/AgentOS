@@ -48,7 +48,7 @@ function renderMemory() {
 
 describe('Memory', () => {
   beforeEach(() => {
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1', selectedWorkspaceName: 'Core' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
     queryClient.clear()
     vi.clearAllMocks()
   })

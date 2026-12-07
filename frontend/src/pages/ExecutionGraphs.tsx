@@ -10,6 +10,7 @@ import PageHeader from '@/components/PageHeader'
 import ExecutionGraphView from '@/components/ExecutionGraphView'
 import { cn } from '@/utils/cn'
 import type { ExecutionGraph, ExecutionTrace, WorkflowExecution } from '@/types/api'
+import { keys } from '@/api/keys'
 
 const EXECUTION_STATUS_COLORS: Record<string, string> = {
   completed: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20',
@@ -61,13 +62,13 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
   }
 
   const { data: recent = [], isLoading: recentLoading } = useQuery({
-    queryKey: ['recent-executions', wsId],
+    queryKey: keys.recentExecutions(wsId),
     queryFn: () => api.get<RecentExecution[]>(`/workspaces/${wsId}/executions`).then((r) => r.data),
     enabled: !!wsId,
   })
 
   const { data: graph, isLoading } = useQuery({
-    queryKey: ['execution-graph', wsId, loadedExec],
+    queryKey: keys.executionGraph(wsId, loadedExec),
     queryFn: () => api.get<ExecutionGraph>(`/workspaces/${wsId}/executions/${loadedExec}/graph`).then((r) => r.data),
     enabled: !!wsId && !!loadedExec,
   })
@@ -76,7 +77,7 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
   // joined by the backend, with the totals from each source so a
   // mismatch is visible on this page instead of hidden across pages.
   const { data: trace } = useQuery({
-    queryKey: ['execution-trace', wsId, loadedExec],
+    queryKey: keys.executionTrace(wsId, loadedExec),
     queryFn: () => api.get<ExecutionTrace>(`/workspaces/${wsId}/executions/${loadedExec}/trace`).then((r) => r.data),
     enabled: !!wsId && !!loadedExec,
   })

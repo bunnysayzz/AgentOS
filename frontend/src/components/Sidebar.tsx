@@ -9,12 +9,13 @@ import { isLocalMode } from '@/utils/localMode'
 import { firebaseAuth, firebaseSignOut } from '@/services/firebase'
 import { CommandPaletteTrigger } from '@/components/CommandPalette'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import api, { serverLogout } from '@/services/api'
+import { serverLogout } from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
-import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
+import { useSelectedWorkspace, useWorkspaceList } from '@/api/workspaces'
 import { useIsGuest } from '@/utils/guest'
 import { fetchSetupStatus } from '@/services/demo'
 import { instanceName } from '@/utils/setupFlags'
+import { keys } from '@/api/keys'
 
 // ─── Navigation, grouped like industry tools (Overview / Build / …) ──
 
@@ -95,30 +96,13 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
 function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
   const [open, setOpen] = useState(false)
   const navigate = useNavigate()
-  const { selectedWorkspaceId, selectedWorkspaceName, setSelectedWorkspace } = useWorkspaceStore()
+  const { id: selectedWorkspaceId, name: selectedWorkspaceName } = useSelectedWorkspace()
+  const { setSelectedWorkspace } = useWorkspaceStore()
   const isGuest = useIsGuest()
-  // Signed-in only: guests have no workspace list, and firing this as a
-  // guest just 401s against an endpoint that can never return data for
-  // them. Their only workspace is the demo one, merged in below.
-  const { data: workspaces } = useQuery({
-    queryKey: ['workspaces'],
-    queryFn: () => api.get('/workspaces/').then((r) => r.data),
-    enabled: !isGuest,
-  })
-  // The public demo workspace is not a membership, so GET /workspaces
-  // never lists it. Guests have no workspace list, so for them the
-  // demo is merged in here as their only workspace. A signed-in user
-  // never sees it: the merge is guest-only, and the hook only fetches
-  // for guests, so a stale cached demo entry cannot leak into a
-  // signed-in list either. Copy first: the query data array is shared
-  // cache, and pushing into it would make the demo look like a
-  // membership to every reader (Layout's heal check uses membership
-  // to tell a stale selection apart from a real one).
-  const { data: demoWorkspace } = useDemoWorkspace()
-  const list: { id: string; name: string; is_demo?: boolean }[] = [...(Array.isArray(workspaces) ? workspaces : [])]
-  if (isGuest && demoWorkspace?.id && !list.some((ws) => ws.id === demoWorkspace.id)) {
-    list.push({ id: demoWorkspace.id, name: demoWorkspace.name, is_demo: true })
-  }
+  // One list for every switcher: the user's own workspaces, plus the
+  // public demo workspace merged in for guests only. The name above is
+  // derived from the same list, not stored (T23 F3).
+  const list = useWorkspaceList()
 
   // Escape closes the dropdown: same missing key handler as the top-bar
   // switcher - once open it only closed by picking a workspace.
@@ -137,7 +121,7 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
   // even from another page - never leave the old page behind with the
   // workspace silently changed underneath it.
   const handleSelect = (ws: { id: string; name: string }) => {
-    setSelectedWorkspace(ws.id, ws.name, isGuest ? 'guest' : 'signed-in')
+    setSelectedWorkspace(ws.id, isGuest ? 'guest' : 'signed-in')
     setOpen(false)
     navigate('/')
   }
@@ -245,7 +229,7 @@ export default function Sidebar() {
   const queryClient = useQueryClient()
   // Instance brand from setup status (name + tagline from Admin Settings).
   const { data: setupStatus } = useQuery({
-    queryKey: ['setup-status'],
+    queryKey: keys.setupStatus,
     queryFn: fetchSetupStatus,
     staleTime: 10 * 60_000,
     retry: false,

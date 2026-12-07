@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { fetchSetupStatus, runSetup } from '@/services/demo'
 import { LogoIcon, RocketIcon, UsersIcon, GlobeIcon, CheckIcon } from '@/components/Icons'
 import { apiErrorDetail } from '../utils/apiError'
+import { keys } from '@/api/keys'
 
 /** First-run setup: 7-step wizard (mode -> admin -> access -> providers
  * -> budgets/caps -> demo/guest -> review). One page per step with
@@ -67,7 +68,7 @@ function loadDraft(): Partial<Draft> {
 
 export default function Setup() {
   const { data: status, isLoading } = useQuery({
-    queryKey: ['setup-status'],
+    queryKey: keys.setupStatus,
     queryFn: fetchSetupStatus,
     staleTime: 10_000,
     retry: false,

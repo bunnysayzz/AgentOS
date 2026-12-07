@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import WorkspaceDetail from './WorkspaceDetail'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
-import { useConfirmStore } from '@/components/ConfirmDialog'
+import { useConfirmStore } from '@/stores/confirmStore'
 
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
@@ -172,7 +172,7 @@ describe('WorkspaceDetail - rename & delete sync', () => {
     })
 
     // Start selected so we can prove rename keeps it in sync.
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1', selectedWorkspaceName: 'My Workspace' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1' })
 
     let currentName = 'My Workspace'
     ;(api.get as any).mockImplementation((url: string) => {
@@ -210,9 +210,11 @@ describe('WorkspaceDetail - rename & delete sync', () => {
     await waitFor(() => {
       expect(api.patch).toHaveBeenCalledWith('/workspaces/ws-1', { name: 'Renamed Workspace' })
     })
-    // Store name follows, so the sidebar switcher shows the new name.
+    // The name is derived from the workspace list now, not stored: the
+    // rename invalidates the list, so the switcher re-reads the new
+    // name from the refetched list.
     await waitFor(() => {
-      expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Renamed Workspace')
+      expect(api.get).toHaveBeenCalledWith('/workspaces/')
     })
     expect(await screen.findByText('Renamed Workspace', { selector: 'h1' })).toBeInTheDocument()
   })
@@ -443,7 +445,7 @@ describe('WorkspaceDetail - stale id redirects instead of a dead end', () => {
   beforeEach(() => {
     queryClient.clear()
     vi.clearAllMocks()
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-stale', selectedWorkspaceName: 'Stale' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-stale' })
   })
 
   function mockStaleBackend(ownList: { id: string; name: string }[]) {

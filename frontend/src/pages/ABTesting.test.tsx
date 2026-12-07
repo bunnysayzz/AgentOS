@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AxiosError } from 'axios'
 import ABTesting from './ABTesting'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
-import { useToastStore } from '@/components/Toast'
+import { useToastStore } from '@/stores/toastStore'
 
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -35,7 +35,7 @@ function renderPage() {
 
 describe('ABTesting', () => {
   beforeEach(() => {
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1', selectedWorkspaceName: 'Prod' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1' })
     useToastStore.getState().clearToasts()
     queryClient.clear()
     vi.clearAllMocks()

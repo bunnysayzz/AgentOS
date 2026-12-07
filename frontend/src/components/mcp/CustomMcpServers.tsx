@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { apiErrorMessage } from '@/types/api'
 import {
   AlertTriangleIcon, CheckIcon, DatabaseIcon, PlusIcon,
   RefreshCwIcon, Trash2Icon,
 } from '@/components/Icons'
 import { cn } from '@/utils/cn'
-import { confirm } from '@/components/ConfirmDialog'
+import { confirm } from '@/stores/confirmStore'
+import { keys } from '@/api/keys'
 
 /** One-click add from the curated marketplace: the card prefills this
  * form. Env lines arrive as KEY={{secrets.KEY}} so the value stays in
@@ -117,13 +118,13 @@ export default function CustomMcpServers({ wsId, prefill, onPrefillUsed }: {
   }, [prefill])
 
   const { data: servers, isLoading } = useQuery({
-    queryKey: ['custom-mcp-servers', wsId],
+    queryKey: keys.customMcpServers(wsId),
     queryFn: () => api.get<CustomMcpServer[]>(`/workspaces/${wsId}/mcp-servers`).then((r) => r.data),
     enabled: !!wsId,
   })
   const list: CustomMcpServer[] = Array.isArray(servers) ? servers : []
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: ['custom-mcp-servers', wsId] })
+  const invalidate = () => qc.invalidateQueries({ queryKey: keys.customMcpServers(wsId) })
 
   const verifyMutation = useMutation({
     mutationFn: (body: Record<string, unknown>) =>

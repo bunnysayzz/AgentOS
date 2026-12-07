@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { GlobeIcon, LockIcon, PlusIcon, RocketIcon, SettingsIcon, UsersIcon } from '@/components/Icons'
 import api from '@/services/api'
-import { fetchWorkspaces } from '@/services/graphql'
-import { toast } from '@/components/Toast'
+import { useWorkspaces, type WorkspaceListItem } from '@/api/workspaces'
+import { toast } from '@/stores/toastStore'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
@@ -14,16 +14,7 @@ import { useIsGuest } from '@/utils/guest'
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 import type { DemoWorkspace } from '@/services/demo'
 import { apiErrorDetail, apiErrorStatus, errorMessage } from '../utils/apiError'
-
-interface Workspace {
-  id: string
-  name: string
-  slug: string
-  description?: string
-  is_personal: boolean
-  role?: string
-  created_at: string
-}
+import { keys } from '@/api/keys'
 
 /** The public demo workspace card: same for guests and signed-in users.
  * Signed-in users are not members of it (the backend allows them to
@@ -34,7 +25,7 @@ function DemoWorkspaceCard({ demoWorkspace }: { demoWorkspace: DemoWorkspace }) 
     <Link
       to={`/workspaces/${demoWorkspace.id}`}
       className="card flex items-center justify-between group"
-      onClick={() => setSelectedWorkspace(demoWorkspace.id, demoWorkspace.name)}
+      onClick={() => setSelectedWorkspace(demoWorkspace.id)}
     >
       <div className="flex items-center gap-4 min-w-0">
         <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500/20 to-emerald-600/20 border border-emerald-500/10 flex items-center justify-center flex-shrink-0">
@@ -79,13 +70,13 @@ export default function Workspaces() {
   const { mutate: seedDemo, isPending: seeding } = useMutation({
     mutationFn: () => api.post('/demo/seed').then((r) => r.data),
     onSuccess: (data: { id: string; name: string }) => {
-      queryClient.invalidateQueries({ queryKey: ['workspaces'] })
-      queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      queryClient.invalidateQueries({ queryKey: keys.workspaces })
+      queryClient.invalidateQueries({ queryKey: keys.dashboardStats() })
       for (const key of ['agents', 'workflows', 'prompts', 'tools', 'memory', 'secrets', 'artifacts']) {
-        queryClient.invalidateQueries({ queryKey: [key, data.id] })
-        queryClient.invalidateQueries({ queryKey: [key] })
+        queryClient.invalidateQueries({ queryKey: keys.domainInWorkspace(key, data.id) })
+        queryClient.invalidateQueries({ queryKey: keys.domain(key) })
       }
-      setSelectedWorkspace(data.id, data.name)
+      setSelectedWorkspace(data.id)
       navigate(`/workspaces/${data.id}`)
     },
     onError: (err) => {
@@ -104,11 +95,7 @@ export default function Workspaces() {
     },
   })
 
-  const { data: workspaces, isLoading } = useQuery({
-    queryKey: ['workspaces'],
-    queryFn: () => fetchWorkspaces(),
-    enabled: !isGuest,
-  })
+  const { data: workspaces, isLoading } = useWorkspaces()
 
   // Guests see exactly one workspace: the public demo workspace
   // (auto-seeded server-side). No empty state, no dead button. A
@@ -121,13 +108,13 @@ export default function Workspaces() {
     mutationFn: (data: { name: string; description: string }) =>
       api.post('/workspaces/', data).then((r) => r.data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['workspaces'] })
+      queryClient.invalidateQueries({ queryKey: keys.workspaces })
       setShowCreate(false)
       setForm({ name: '', description: '' })
     },
   })
 
-  const list: Workspace[] = Array.isArray(workspaces) ? workspaces : []
+  const list: WorkspaceListItem[] = Array.isArray(workspaces) ? workspaces : []
   // The public demo workspace has its own card above. The backend now
   // filters it out of this membership list, but never render it twice:
   // a stale row reaching the frontend used to show a second bare

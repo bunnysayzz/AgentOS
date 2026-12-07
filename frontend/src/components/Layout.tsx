@@ -10,14 +10,15 @@ import CommandPalette from './CommandPalette'
 import { RouteSkeleton } from './Skeleton'
 import { useUIStore } from '@/stores/uiStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { useWorkspaces } from '@/api/workspaces'
 import { useIsGuest } from '@/utils/guest'
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 import { fetchSetupStatus } from '@/services/demo'
 import { instanceName } from '@/utils/setupFlags'
 import { pickDefaultWorkspace } from '@/utils/defaultWorkspace'
-import api from '@/services/api'
 import { cn } from '@/utils/cn'
 import { MenuIcon, SunIcon, MoonIcon } from '@/components/Icons'
+import { keys } from '@/api/keys'
 
 export default function Layout() {
   const collapsed = useUIStore((s) => s.sidebarCollapsed)
@@ -36,17 +37,12 @@ export default function Layout() {
   // never stays on the demo, however the selection got there. The
   // demo is guest-only, so a signed-in render never fetches it.
   // Guests have no workspace list (GET /workspaces is signed-in
-  // only), so the query below is skipped for them.
-  const { data: workspaces } = useQuery({
-    queryKey: ['workspaces'],
-    queryFn: () => api.get('/workspaces/').then((r) => r.data),
-    retry: 1,
-    enabled: !isGuest,
-  })
+  // only), so the hook below is skipped for them.
+  const { data: workspaces } = useWorkspaces()
 
   // The public demo workspace, guest-only: guests live in it. A
   // signed-in user never sees it, so the hook never fetches it for
-  // them. One cached query (key ['demo-workspace']) serves every
+  // them. One cached query (key keys.demoWorkspace) serves every
   // surface.
   const { data: demoWorkspace } = useDemoWorkspace()
 
@@ -57,12 +53,12 @@ export default function Layout() {
     const target = pickDefaultWorkspace(list)
     if (!target) return
     if (!selectedWorkspaceId) {
-      setSelectedWorkspace(target.id, target.name, 'signed-in')
+      setSelectedWorkspace(target.id, 'signed-in')
       return
     }
     const own = list.some((ws) => ws.id === selectedWorkspaceId)
     if (!own) {
-      setSelectedWorkspace(target.id, target.name, 'signed-in')
+      setSelectedWorkspace(target.id, 'signed-in')
     }
   }, [isGuest, workspaces, selectedWorkspaceId, setSelectedWorkspace])
 
@@ -78,7 +74,7 @@ export default function Layout() {
   // content, or the login wall.
   useEffect(() => {
     if (isGuest && demoWorkspace && selectedWorkspaceId !== demoWorkspace.id) {
-      setSelectedWorkspace(demoWorkspace.id, demoWorkspace.name, 'guest')
+      setSelectedWorkspace(demoWorkspace.id, 'guest')
     }
   }, [isGuest, demoWorkspace, selectedWorkspaceId, setSelectedWorkspace])
 
@@ -96,7 +92,7 @@ export default function Layout() {
 
   // Instance brand from setup status (name from Admin Settings).
   const { data: setupStatus } = useQuery({
-    queryKey: ['setup-status'],
+    queryKey: keys.setupStatus,
     queryFn: fetchSetupStatus,
     staleTime: 10 * 60_000,
     retry: false,

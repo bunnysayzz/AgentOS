@@ -53,7 +53,7 @@ function renderBudget() {
 beforeEach(() => {
   queryClient.clear()
   vi.clearAllMocks()
-  useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1', selectedWorkspaceName: 'Personal', selectedWorkspaceMode: 'signed-in' })
+  useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1', selectedWorkspaceMode: 'signed-in' })
 })
 
 describe('Budget status card', () => {

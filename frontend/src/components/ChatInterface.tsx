@@ -3,15 +3,13 @@ import { Link } from 'react-router-dom'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import api from '@/services/api'
 import { apiErrorMessage } from '@/types/api'
-import { useAuthStore } from '@/stores/authStore'
 import { useIsGuest } from '@/utils/guest'
 import { cn } from '@/utils/cn'
 import { SendIcon, StopIcon, BotIcon, UserIcon, Trash2Icon, ChevronDownIcon, CopyIcon, CheckIcon } from '@/components/Icons'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import Markdown from 'react-markdown'
-import { getApiBaseUrl } from '@/utils/runtimeEnv'
-
-const API_BASE = getApiBaseUrl()
+import { buildMcpStreamUrl, buildRunPath, buildRunStreamUrl, openStream, type RunChatKind } from '@/api/streaming'
+import { keys } from '@/api/keys'
 
 interface Message {
   id: string
@@ -243,7 +241,7 @@ export default function ChatInterface({
     isError: providersError,
     refetch: refetchProviders,
   } = useQuery({
-    queryKey: ['provider-configs'],
+    queryKey: keys.providerConfigs,
     queryFn: () => api.get('/mcp/providers').then((r) => r.data),
     enabled: showProviderSelector,
   })
@@ -257,7 +255,7 @@ export default function ChatInterface({
     isError: workspaceProvidersError,
     refetch: refetchWorkspaceProviders,
   } = useQuery({
-    queryKey: ['workspace-providers', workspaceId],
+    queryKey: keys.workspaceProviders(workspaceId),
     queryFn: () => api.get(`/workspaces/${workspaceId}/providers`).then((r) => r.data),
     enabled: !!workspaceId && showProviderSelector,
     staleTime: 60_000,
@@ -364,10 +362,6 @@ export default function ChatInterface({
       setPendingId(assistantId)
       setMessages((prev) => [...prev, { id: assistantId, role: 'assistant', content: '' }])
 
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-      const token = useAuthStore.getState().accessToken
-      if (token) headers.Authorization = `Bearer ${token}`
-
       // Stop-generation support: aborting this controller cancels the fetch
       // (the reader throws) and we finalize with whatever streamed so far.
       const controller = new AbortController()
@@ -376,24 +370,26 @@ export default function ChatInterface({
       // Agent, team, and orchestrator chat stream from the runs APIs; the
       // plain chat keeps the MCP gateway stream. Same URL/body shape on
       // all of them, so the read loop below only branches on the event names.
-      // API_BASE already ends in /api/v1 (getApiBaseUrl), so the run paths
-      // are relative to it: adding /api/v1 here again doubled the prefix
-      // and every run chat 404d, silently falling back to sync (T2).
-      const streamUrl = isAgentChat
-        ? `${API_BASE}/workspaces/${workspaceId}/agents/${agentId}/runs`
+      // The URL comes from the one streaming helper (api/streaming): no
+      // page builds a stream URL by hand, so the /api/v1 prefix can never
+      // double again the way it did before T2.
+      const runKind: RunChatKind | null = isAgentChat
+        ? 'agent'
         : isTeamChat
-        ? `${API_BASE}/workspaces/${workspaceId}/teams/${teamId}/runs`
+        ? 'team'
         : isOrchestratorChat
-        ? `${API_BASE}/workspaces/${workspaceId}/orchestrators/${orchestratorId}/runs`
-        : `${API_BASE}/mcp/chat/stream`
+        ? 'orchestrator'
+        : null
+      const runTargetId = isAgentChat ? agentId : isTeamChat ? teamId : orchestratorId
+      const streamUrl = runKind
+        ? buildRunStreamUrl(runKind, workspaceId!, runTargetId!)
+        : buildMcpStreamUrl()
       const streamBody = isRunChat
         ? { input: content, mode: 'stream', ...(sessionIdRef.current ? { session_id: sessionIdRef.current } : {}) }
         : body
 
       // A failed fetch leaves response null, same as before.
-      const response: Response | null = await fetch(streamUrl, {
-        method: 'POST', headers, body: JSON.stringify(streamBody), signal: controller.signal,
-      }).catch(() => null)
+      const response = await openStream(streamUrl, streamBody, controller.signal)
 
       if (!response?.ok || !response.body) {
         if (!controller.signal.aborted) {
@@ -404,12 +400,7 @@ export default function ChatInterface({
           // as synthetic started/completed events, so a run that answered
           // without streaming still shows up with its id and usage.
           if (isRunChat) {
-            const runPath = isAgentChat
-              ? `/workspaces/${workspaceId}/agents/${agentId}/runs`
-              : isTeamChat
-              ? `/workspaces/${workspaceId}/teams/${teamId}/runs`
-              : `/workspaces/${workspaceId}/orchestrators/${orchestratorId}/runs`
-            const fallback = await api.post(runPath, { input: content, mode: 'sync', ...(sessionIdRef.current ? { session_id: sessionIdRef.current } : {}) })
+            const fallback = await api.post(buildRunPath(runKind!, workspaceId!, runTargetId!), { input: content, mode: 'sync', ...(sessionIdRef.current ? { session_id: sessionIdRef.current } : {}) })
             const data = fallback.data
             if (data.session_id) sessionIdRef.current = data.session_id
             if (onRunEvent && data.run_id) {

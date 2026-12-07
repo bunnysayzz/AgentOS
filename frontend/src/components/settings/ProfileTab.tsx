@@ -1,16 +1,17 @@
 import { useState, useEffect } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
-import { fetchViewer } from '@/services/graphql'
+import { useProfile } from '@/api/profile'
 import { useAuthStore } from '@/stores/authStore'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { SkeletonPage } from '@/components/Skeleton'
 import { uploadAvatar, firebaseAuth, resendVerificationEmail, reloadFirebaseUser, firebaseSignOut, deleteAvatar } from '@/services/firebase'
-import { confirm } from '@/components/ConfirmDialog'
+import { confirm } from '@/stores/confirmStore'
 import { apiErrorMessage } from '@/types/api'
 import ProfileForm from '@/components/profile/ProfileForm'
 import DangerZone from '@/components/profile/DangerZone'
 import type { UserProfile } from '@/components/profile/types'
+import { keys } from '@/api/keys'
 
 /** Settings, Profile tab: name, email, avatar, verification, plus the
  * Danger Zone (export / delete). Moved whole from the old Profile page;
@@ -38,11 +39,7 @@ export default function ProfileTab() {
   const [verifyBusy, setVerifyBusy] = useState(false)
   const [verifyMessage, setVerifyMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
 
-  const { data: profile, isLoading, isError, refetch, isFetching } = useQuery({
-    queryKey: ['profile'],
-    queryFn: () => fetchViewer(),
-    retry: 1,
-  })
+  const { data: profile, isLoading, isError, refetch, isFetching } = useProfile()
 
   // Fallback profile assembled from the auth store (kept in sync on login
   // and after profile saves), so the tab is never blank even if the API
@@ -121,7 +118,7 @@ export default function ProfileTab() {
       setSelectedFile(null)
       setUser({ id: u.id, email: u.email, username: u.username, fullName: u.full_name, avatarUrl: u.avatar_url })
       toast.success('Profile updated', 'Your profile has been saved.')
-      qc.invalidateQueries({ queryKey: ['profile'] })
+      qc.invalidateQueries({ queryKey: keys.profile })
     },
     onError: (err: unknown) => {
       toast.error('Update failed', apiErrorMessage(err, 'Could not update profile'))
@@ -158,7 +155,7 @@ export default function ProfileTab() {
       const u = await reloadFirebaseUser()
       if (u) setLiveVerified(u.emailVerified)
       setVerifyMessage({ kind: 'success', text: 'Verification status refreshed.' })
-      qc.invalidateQueries({ queryKey: ['profile'] })
+      qc.invalidateQueries({ queryKey: keys.profile })
     } catch {
       setVerifyMessage({ kind: 'error', text: 'Could not refresh verification status.' })
     } finally {

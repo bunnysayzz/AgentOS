@@ -13,9 +13,10 @@ import CreateModal from '@/components/CreateModal'
 import { SkeletonCard } from '@/components/Skeleton'
 import { useAuthStore } from '@/stores/authStore'
 import { isLocalMode } from '@/utils/localMode'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import DemoChat from '@/components/DemoChat'
 import { type DemoAgent } from '@/services/demo'
+import { keys } from '@/api/keys'
 
 interface GalleryAgent {
   id: string
@@ -48,15 +49,15 @@ export default function Gallery() {
   const [selectedTag, setSelectedTag] = useState<string | null>(null)
 
   const { data: agents, isLoading, isError, refetch } = useQuery({
-    queryKey: ['gallery'],
+    queryKey: keys.gallery,
     queryFn: () => fetchGalleryAgents(),
   })
 
   const { mutate: clone, isPending: cloning } = useMutation({
     mutationFn: (id: string) => api.post<GalleryAgent>(`/gallery/${id}/clone`).then((r) => r.data),
     onSuccess: (agent) => {
-      qc.invalidateQueries({ queryKey: ['agents'] })
-      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      qc.invalidateQueries({ queryKey: keys.agents() })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       toast.success('Agent cloned', `"${agent.name}" was added to your workspace as a draft.`)
       // Land inside the freshly cloned agent, ready to run or edit.
       navigate(`/agents/${agent.id}`)

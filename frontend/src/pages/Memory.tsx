@@ -9,9 +9,10 @@ import PageHeader from '@/components/PageHeader'
 import { Skeleton } from '@/components/Skeleton'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
-import { confirm } from '@/components/ConfirmDialog'
-import { toast } from '@/components/Toast'
+import { confirm } from '@/stores/confirmStore'
+import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
+import { keys } from '@/api/keys'
 
 interface Entry { id: string; session_id: string; role: string; content: string; memory_type: string; importance?: number; importance_score?: number; created_at: string }
 
@@ -39,13 +40,13 @@ function MemoryContent({ wsId }: { wsId: string }) {
   const [newEntry, setNewEntry] = useState('')
 
   const { data: entries, isLoading } = useQuery({
-    queryKey: ['session-memory', wsId, sessionId],
+    queryKey: keys.sessionMemory(wsId, sessionId),
     queryFn: () => fetchMemorySessionEntries({ workspaceId: wsId, sessionId }),
     enabled: !!wsId && !!sessionId,
   })
 
   const { data: searchResults, isLoading: searching } = useQuery({
-    queryKey: ['memory-search', wsId, searchTerm],
+    queryKey: keys.memorySearch(wsId, searchTerm),
     queryFn: () => fetchMemorySearch({ workspaceId: wsId, query: searchTerm }),
     enabled: !!wsId && !!searchTerm,
   })
@@ -53,7 +54,7 @@ function MemoryContent({ wsId }: { wsId: string }) {
   // Session list from the server (Zep-style list endpoint), so users pick
   // a session instead of pasting an ID they were never shown.
   const { data: sessions, isLoading: sessionsLoading } = useQuery({
-    queryKey: ['memory-sessions', wsId],
+    queryKey: keys.memorySessions(wsId),
     queryFn: () => fetchMemorySessions({ workspaceId: wsId }),
     enabled: !!wsId,
   })
@@ -61,7 +62,7 @@ function MemoryContent({ wsId }: { wsId: string }) {
 
   // Agent names for the session rows (same query key as the Agents page).
   const { data: agentsData } = useQuery({
-    queryKey: ['agents', wsId],
+    queryKey: keys.agents(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/agents/`).then((r) => r.data),
     enabled: !!wsId,
   })
@@ -88,8 +89,8 @@ function MemoryContent({ wsId }: { wsId: string }) {
   const { mutate: clearSession } = useMutation({
     mutationFn: () => api.delete(`/workspaces/${wsId}/memory/sessions/${sessionId}`),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['session-memory', wsId, sessionId] })
-      qc.invalidateQueries({ queryKey: ['memory-sessions', wsId] })
+      qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sessionId) })
+      qc.invalidateQueries({ queryKey: keys.memorySessions(wsId) })
       setSessionId('')
     },
   })
@@ -98,15 +99,15 @@ function MemoryContent({ wsId }: { wsId: string }) {
     mutationFn: (content: string) => api.post(`/workspaces/${wsId}/memory`, {
       session_id: sessionId, role: 'user', content, memory_type: 'conversation'
     }).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['session-memory', wsId, sessionId] }); setNewEntry('') },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sessionId) }); setNewEntry('') },
     onError: (err: unknown) => { const msg = apiErrorMessage(err, 'Failed to save entry'); console.error(msg); },
   })
 
   const { mutate: deleteEntry } = useMutation({
     mutationFn: (entryId: string) => api.delete(`/memory/${entryId}`),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['session-memory', wsId, sessionId] })
-      qc.invalidateQueries({ queryKey: ['memory-sessions', wsId] })
+      qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sessionId) })
+      qc.invalidateQueries({ queryKey: keys.memorySessions(wsId) })
       toast.success('Entry deleted', 'Memory entry removed.')
     },
     onError: (err: unknown) => toast.error('Delete failed', apiErrorDetail(err)),
@@ -115,7 +116,7 @@ function MemoryContent({ wsId }: { wsId: string }) {
   const { mutate: consolidate, isPending: consolidating } = useMutation({
     mutationFn: () => api.post(`/workspaces/${wsId}/memory/consolidate`, { session_id: sessionId, max_entries: 50 }).then((r) => r.data),
     onSuccess: (data: { consolidated?: number; summarized?: boolean }) => {
-      qc.invalidateQueries({ queryKey: ['session-memory', wsId, sessionId] })
+      qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sessionId) })
       const n = data?.consolidated ?? 0
       if (n === 0) {
         toast.success('Memory consolidated', 'Nothing past the limit, no entries removed.')

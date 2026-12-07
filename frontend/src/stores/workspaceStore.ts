@@ -17,9 +17,8 @@ export type WorkspaceSelectionMode = 'guest' | 'signed-in'
 
 interface WorkspaceState {
   selectedWorkspaceId: string | null
-  selectedWorkspaceName: string | null
   selectedWorkspaceMode: WorkspaceSelectionMode | null
-  setSelectedWorkspace: (id: string, name: string, mode?: WorkspaceSelectionMode) => void
+  setSelectedWorkspace: (id: string, mode?: WorkspaceSelectionMode) => void
   clearSelectedWorkspace: () => void
 }
 
@@ -27,12 +26,16 @@ export const useWorkspaceStore = create<WorkspaceState>()(
   persist(
     (set) => ({
       selectedWorkspaceId: null,
-      selectedWorkspaceName: null,
       selectedWorkspaceMode: null,
-      setSelectedWorkspace: (id, name, mode) =>
+      // T23 F3: the store holds the id only. The name used to be stored
+      // alongside it, so a rename left a stale name in the sidebar
+      // until the next switch, and every writer had to pass a name it
+      // had just read from somewhere else. The name is derived from
+      // the workspace list now (useSelectedWorkspace in
+      // api/workspaces.ts), which renames invalidate.
+      setSelectedWorkspace: (id, mode) =>
         set({
           selectedWorkspaceId: id,
-          selectedWorkspaceName: name,
           // An explicit mode wins; otherwise tag the selection with the
           // auth mode in force at the moment it was set, so every call
           // site gets the provenance right without passing it.
@@ -40,16 +43,27 @@ export const useWorkspaceStore = create<WorkspaceState>()(
             mode ?? (useAuthStore.getState().isAuthenticated || isLocalMode() ? 'signed-in' : 'guest'),
         }),
       clearSelectedWorkspace: () =>
-        set({ selectedWorkspaceId: null, selectedWorkspaceName: null, selectedWorkspaceMode: null }),
+        set({ selectedWorkspaceId: null, selectedWorkspaceMode: null }),
     }),
     {
       name: 'agentos-workspace',
+      version: 2,
       storage: createJSONStorage(() => localStorage),
       partialize: (state) => ({
         selectedWorkspaceId: state.selectedWorkspaceId,
-        selectedWorkspaceName: state.selectedWorkspaceName,
         selectedWorkspaceMode: state.selectedWorkspaceMode,
       }),
+      // v1 persisted a selectedWorkspaceName next to the id; v2 drops
+      // it. A stored name from before the migration is ignored, never
+      // read back into the store.
+      migrate: (persisted, version) => {
+        if (version < 2) {
+          const old = (persisted ?? {}) as Record<string, unknown>
+          delete old.selectedWorkspaceName
+          return old as unknown as WorkspaceState
+        }
+        return persisted as WorkspaceState
+      },
     },
   ),
 )

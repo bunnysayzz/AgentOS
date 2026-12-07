@@ -48,7 +48,7 @@ function renderTelemetry() {
 
 describe('Telemetry - stats tab loading', () => {
   beforeEach(() => {
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1', selectedWorkspaceName: 'Core' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1' })
     queryClient.clear()
     vi.clearAllMocks()
     ;(fetchTelemetryEvents as any).mockResolvedValue([])
@@ -85,7 +85,7 @@ describe('Telemetry - stats tab loading', () => {
 
 describe('Telemetry - per-run deep link', () => {
   beforeEach(() => {
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1', selectedWorkspaceName: 'Core' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1' })
     queryClient.clear()
     vi.clearAllMocks()
     ;(fetchTelemetryStats as any).mockResolvedValue(ZERO_STATS)

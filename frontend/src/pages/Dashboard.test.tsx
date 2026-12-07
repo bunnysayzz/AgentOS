@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Dashboard from './Dashboard'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { keys } from '@/api/keys'
 
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -74,7 +75,7 @@ describe('Dashboard - guest mode', () => {
       accessToken: null, refreshToken: null, user: null,
       isAuthenticated: false, justSignedIn: false,
     })
-    useWorkspaceStore.setState({ selectedWorkspaceId: null, selectedWorkspaceName: null })
+    useWorkspaceStore.setState({ selectedWorkspaceId: null })
     queryClient.clear()
     vi.clearAllMocks()
     mockEmptyBackend()
@@ -141,7 +142,7 @@ describe('Dashboard - authenticated', () => {
 
   beforeEach(() => {
     mockAuth({ justSignedIn: true })
-    useWorkspaceStore.setState({ selectedWorkspaceId: null, selectedWorkspaceName: null })
+    useWorkspaceStore.setState({ selectedWorkspaceId: null })
     queryClient.clear()
     vi.clearAllMocks()
     mockEmptyBackend()
@@ -278,7 +279,13 @@ describe('Dashboard - authenticated', () => {
 
     // Dashboard now drives the shared, persisted store.
     expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('ws-2')
-    expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Staging')
+    // The clicked chip shows as selected (the name now derives from the
+    // list, it is not stored, so the chip state is the proof). Re-query
+    // the button: the click refetches stats under the new workspace,
+    // which remounts the chip list, so the pre-click node goes stale.
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Staging' }).className).toContain('bg-primary-500/20')
+    })
     await waitFor(() => {
       expect(fetchDashboardStats).toHaveBeenCalledWith({
         workspaceId: 'ws-2',
@@ -302,14 +309,13 @@ describe('Dashboard - authenticated', () => {
       },
     })
     mockAuth({ justSignedIn: false })
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'phantom-id', selectedWorkspaceName: 'Gone' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'phantom-id' })
 
     renderDashboard()
 
     await waitFor(() => {
       expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('ws-1')
     })
-    expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Prod')
   })
 
   it('heals a demo selection carried over from guest mode to the first real workspace', async () => {
@@ -328,16 +334,15 @@ describe('Dashboard - authenticated', () => {
     })
     // The current demo id, seeded into the shared query cache so the
     // heal can tell this selection is the demo workspace.
-    queryClient.setQueryData(['demo-workspace'], { id: 'demo-new', name: 'Demo Workspace' })
+    queryClient.setQueryData(keys.demoWorkspace, { id: 'demo-new', name: 'Demo Workspace' })
     mockAuth({ justSignedIn: false })
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'demo-new', selectedWorkspaceName: 'Demo Workspace', selectedWorkspaceMode: 'guest' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'demo-new', selectedWorkspaceMode: 'guest' })
 
     renderDashboard()
 
     await waitFor(() => {
       expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('ws-1')
     })
-    expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Prod')
   })
 })
 
@@ -369,7 +374,7 @@ describe('Dashboard - stats fallback', () => {
       accessToken: null, refreshToken: null, user: null,
       isAuthenticated: false, justSignedIn: false,
     })
-    useWorkspaceStore.setState({ selectedWorkspaceId: null, selectedWorkspaceName: null })
+    useWorkspaceStore.setState({ selectedWorkspaceId: null })
     queryClient.clear()
     vi.clearAllMocks()
     ;(fetchDashboardStats as any).mockResolvedValue(EMPTY_STATS)

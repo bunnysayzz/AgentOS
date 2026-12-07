@@ -27,7 +27,7 @@ function renderPage() {
 
 describe('IaC', () => {
   beforeEach(() => {
-    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1', selectedWorkspaceName: 'Prod' })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1' })
     queryClient.clear()
     vi.clearAllMocks()
     ;(api.get as any).mockImplementation((url: string) => {

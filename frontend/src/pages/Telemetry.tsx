@@ -14,6 +14,7 @@ import TabBar, { type TabItem } from '@/components/TabBar'
 import McpCalls from '@/components/mcp/McpCalls'
 import McpCosts from '@/components/mcp/McpCosts'
 import { cn } from '@/utils/cn'
+import { keys } from '@/api/keys'
 
 // ─── Shared table primitives ─────────────────────────────────────────
 function Th({ children, className }: { children?: React.ReactNode; className?: string }) {
@@ -88,23 +89,23 @@ function TelemetryContent({ wsId }: { wsId: string }) {
       severity: eventForm.severity,
       body: eventForm.body ? { message: eventForm.body } : undefined,
     }).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['telemetry-events', wsId] }); qc.invalidateQueries({ queryKey: ['telemetry-stats', wsId] }); setShowCreateEvent(false); setEventForm({ event_name: '', event_type: 'custom', severity: 'info', body: '' }) },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.telemetryEvents(wsId) }); qc.invalidateQueries({ queryKey: keys.telemetryStats(wsId) }); setShowCreateEvent(false); setEventForm({ event_name: '', event_type: 'custom', severity: 'info', body: '' }) },
   })
 
   const { data: stats, isLoading: statsLoading } = useQuery({
-    queryKey: ['telemetry-stats', wsId],
+    queryKey: keys.telemetryStats(wsId),
     queryFn: () => fetchTelemetryStats({ workspaceId: wsId }),
     enabled: !!wsId,
   })
 
   const { data: events } = useQuery({
-    queryKey: ['telemetry-events', wsId, sevFilter, runFilter],
+    queryKey: keys.telemetryEvents(wsId, sevFilter, runFilter),
     queryFn: () => fetchTelemetryEvents({ workspaceId: wsId, severity: sevFilter || null, executionId: runFilter || null }),
     enabled: !!wsId,
   })
 
   const { data: auditLogs } = useQuery({
-    queryKey: ['audit-logs', wsId],
+    queryKey: keys.auditLogs(wsId),
     queryFn: () => fetchAuditLogs({ workspaceId: wsId }),
     enabled: !!wsId,
   })

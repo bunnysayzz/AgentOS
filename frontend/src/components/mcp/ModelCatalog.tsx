@@ -6,9 +6,10 @@ import {
 import api from '@/services/api'
 import EmptyState from '@/components/EmptyState'
 import { ProviderAvatar } from '@/components/ProviderIcon'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
 import { fmtUsd, providerColor, providerLabel } from '@/components/mcp/mcpUi'
+import { keys } from '@/api/keys'
 
 interface Model { id: string; model_name: string; provider: string; input_price_per_1k: number; output_price_per_1k: number; is_active: boolean }
 interface Call { id: string; cost_usd: number; prompt_tokens: number; completion_tokens: number }
@@ -20,19 +21,19 @@ export default function ModelCatalog() {
   const qc = useQueryClient()
 
   const modelsQuery = useQuery({
-    queryKey: ['mcp-models'],
+    queryKey: keys.mcpModels(),
     queryFn: () => api.get('/mcp/models').then((r) => r.data),
   })
   const callsQuery = useQuery({
-    queryKey: ['mcp-calls'],
+    queryKey: keys.mcpCalls,
     queryFn: () => api.get('/mcp/calls').then((r) => r.data),
   })
 
   const { mutate: seedModels, isPending: seeding } = useMutation({
     mutationFn: () => api.post('/mcp/models/seed').then((r) => r.data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['mcp-models'] })
-      qc.invalidateQueries({ queryKey: ['mcp-costs'] })
+      qc.invalidateQueries({ queryKey: keys.mcpModels() })
+      qc.invalidateQueries({ queryKey: keys.mcpCosts })
       toast.success('Models seeded', 'Default LLM models loaded.')
     },
   })

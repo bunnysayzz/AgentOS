@@ -6,18 +6,19 @@ import { KeyIcon } from '@/components/Icons'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import { SkeletonCard } from '@/components/Skeleton'
-import { toast } from '@/components/Toast'
+import { toast } from '@/stores/toastStore'
 import { apiErrorMessage } from '@/types/api'
 import ProviderCard from '@/components/providers/ProviderCard'
 import AddProviderForm from '@/components/providers/AddProviderForm'
 import WorkspaceOverrides from '@/components/providers/WorkspaceOverrides'
 import ModelCatalog from '@/components/mcp/ModelCatalog'
-import { confirm } from '@/components/ConfirmDialog'
+import { confirm } from '@/stores/confirmStore'
 import {
   getProviderColor, getProviderLabel,
   type AddStatus, type DetectResult, type ProviderConfig,
   type ProviderPreset, type ProviderSaveData, type TestResult,
 } from '@/components/providers/types'
+import { keys } from '@/api/keys'
 
 export default function Providers() {
   const qc = useQueryClient()
@@ -54,7 +55,7 @@ export default function Providers() {
   const [testResults, setTestResults] = useState<Record<string, TestResult>>({})
 
   const { data: configs, isLoading } = useQuery({
-    queryKey: ['provider-configs'],
+    queryKey: keys.providerConfigs,
     queryFn: () => api.get<ProviderConfig[]>('/mcp/providers').then((r) => r.data),
   })
 
@@ -64,8 +65,8 @@ export default function Providers() {
   const deleteMutation = useMutation({
     mutationFn: (provider: string) => api.delete(`/mcp/providers/${provider}`),
     onSuccess: (_, provider) => {
-      qc.invalidateQueries({ queryKey: ['provider-configs'] })
-      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      qc.invalidateQueries({ queryKey: keys.providerConfigs })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       toast.success(`Removed ${getProviderLabel(provider)}`)
       setEditProvider(null)
     },
@@ -92,7 +93,7 @@ export default function Providers() {
     mutationFn: ({ provider, data }: { provider: string; data: ProviderSaveData }) =>
       api.put(`/mcp/providers/${provider}`, data).then((r) => r.data),
     onSuccess: (_, vars) => {
-      qc.invalidateQueries({ queryKey: ['provider-configs'] })
+      qc.invalidateQueries({ queryKey: keys.providerConfigs })
       toast.success(`${getProviderLabel(vars.provider)} updated!`)
       setEditProvider(null)
     },
@@ -147,8 +148,8 @@ export default function Providers() {
       })
 
       // Success!
-      qc.invalidateQueries({ queryKey: ['provider-configs'] })
-      qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
+      qc.invalidateQueries({ queryKey: keys.providerConfigs })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       setAddStatus('done')
       setAddResult({
         label: detected.label,

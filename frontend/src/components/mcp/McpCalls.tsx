@@ -8,6 +8,7 @@ import EmptyState from '@/components/EmptyState'
 import { ProviderAvatar } from '@/components/ProviderIcon'
 import { cn } from '@/utils/cn'
 import { fmtUsd, providerColor, providerLabel } from '@/components/mcp/mcpUi'
+import { keys } from '@/api/keys'
 
 interface Call { id: string; model_name: string; provider: string; prompt_tokens: number; completion_tokens: number; cost_usd: number; created_at: string; status: string }
 
@@ -15,7 +16,7 @@ interface Call { id: string; model_name: string; provider: string; prompt_tokens
  * Telemetry page now (calls are events); moved out of the MCP page. */
 export default function McpCalls() {
   const callsQuery = useQuery({
-    queryKey: ['mcp-calls'],
+    queryKey: keys.mcpCalls,
     queryFn: () => api.get('/mcp/calls').then((r) => r.data),
   })
 
