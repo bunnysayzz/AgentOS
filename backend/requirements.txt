@@ -25,7 +25,7 @@ psycopg[binary]>=3.0.0
 # MySQL driver for STORAGE_BACKEND=mysql (DATABASE_URL=mysql+pymysql://...)
 PyMySQL>=1.1.0
 # MongoDB driver for STORAGE_BACKEND=mongo (MONGODB_URI=mongodb://...)
-pymongo>=4.0.0
+pymongo>=4.20.2
 
 ### Observability
 # pinned below 1.40: otel 1.40+ changed get_logger() to 1 positional arg and fastapi's telemetry calls it with 3, which breaks every request on a fresh install
