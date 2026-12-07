@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -202,6 +202,104 @@ describe('Workspaces - role chip', () => {
       const listCalls = (api.get as any).mock.calls.filter((c: any[]) => c[0] === '/workspaces/')
       expect(listCalls).toHaveLength(2)
     })
+  })
+})
+
+describe('Workspaces - create failure', () => {
+  beforeEach(() => {
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true,
+      user: { id: 'u1', email: 'a@b.com', username: 'a', fullName: 'A' },
+    })
+    queryClient.clear()
+    vi.clearAllMocks()
+    useToastStore.getState().clearToasts()
+  })
+
+  it('shows the failure inside the dialog instead of failing silently, and lets the user retry', async () => {
+    ;(api.get as any).mockResolvedValue({ data: [] })
+    ;(api.post as any).mockRejectedValue({
+      response: { status: 429, data: { detail: 'Quota exceeded.' } },
+    })
+
+    const user = userEvent.setup()
+    renderList()
+
+    await waitFor(() => {
+      expect(screen.getByText('No workspaces yet')).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole('button', { name: /create workspace/i }))
+    await user.type(screen.getByPlaceholderText('My Workspace'), 'Fresh')
+    await user.click(screen.getByRole('button', { name: /^create$/i }))
+
+    // The failure used to die silently: the dialog just sat there. Now
+    // the error shows in the dialog, the form is kept, and Create is
+    // enabled again so the user can retry.
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Quota exceeded.')
+    })
+    expect(screen.getByPlaceholderText('My Workspace')).toHaveValue('Fresh')
+    expect(screen.getByRole('button', { name: /^create$/i })).not.toBeDisabled()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('renders the same create dialog fields on every open, with no select', async () => {
+    ;(api.get as any).mockResolvedValue({ data: [] })
+
+    const user = userEvent.setup()
+    renderList()
+
+    await waitFor(() => {
+      expect(screen.getByText('No workspaces yet')).toBeInTheDocument()
+    })
+
+    const assertDialogFields = () => {
+      const dialog = screen.getByRole('dialog')
+      expect(within(dialog).getByPlaceholderText('My Workspace')).toBeInTheDocument()
+      expect(within(dialog).getByPlaceholderText("What's this workspace for?")).toBeInTheDocument()
+      // The dialog has no icon/color picker and never did: a select
+      // showing up on one open and not the next was the Dec 7 UI-test
+      // finding, so the field set is pinned here.
+      expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument()
+    }
+
+    await user.click(screen.getByRole('button', { name: /create workspace/i }))
+    assertDialogFields()
+    await user.click(screen.getByRole('button', { name: /cancel/i }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+    await user.click(screen.getByRole('button', { name: /create workspace/i }))
+    assertDialogFields()
+  })
+
+  it('does not carry a failed-create error into the next open', async () => {
+    ;(api.get as any).mockResolvedValue({ data: [] })
+    ;(api.post as any).mockRejectedValue({
+      response: { status: 500, data: { detail: 'Something broke.' } },
+    })
+
+    const user = userEvent.setup()
+    renderList()
+
+    await waitFor(() => {
+      expect(screen.getByText('No workspaces yet')).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole('button', { name: /create workspace/i }))
+    await user.type(screen.getByPlaceholderText('My Workspace'), 'Fresh')
+    await user.click(screen.getByRole('button', { name: /^create$/i }))
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Something broke.')
+    })
+    await user.click(screen.getByRole('button', { name: /cancel/i }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+    await user.click(screen.getByRole('button', { name: /create workspace/i }))
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText('My Workspace')).toBeInTheDocument()
+    })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
 

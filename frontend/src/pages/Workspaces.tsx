@@ -57,7 +57,7 @@ export default function Workspaces() {
   // ?new=1 (dashboard CTA) opens the create form directly.
   useEffect(() => {
     if (searchParams.get('new') === '1') {
-      setShowCreate(true)
+      openCreate()
       const next = new URLSearchParams(searchParams)
       next.delete('new')
       setSearchParams(next, { replace: true })
@@ -104,13 +104,36 @@ export default function Workspaces() {
   // their own workspaces.
   const { data: demoWorkspace, isLoading: demoLoading } = useDemoWorkspace()
 
+  // A failed create used to die silently: no spinner that stuck, no
+  // error, the dialog just sat there with the user wondering. The
+  // failure (quota, network, validation) now shows in the dialog so
+  // the user can retry or close.
+  const [createError, setCreateError] = useState<string | null>(null)
+  // The dialog's transient state is cleared on every open and close, so
+  // a failed attempt never leaks a stale error into the next open: the
+  // dialog renders the same fields, same way, every time it opens.
+  const openCreate = () => {
+    setCreateError(null)
+    setShowCreate(true)
+  }
+  const closeCreate = () => {
+    setCreateError(null)
+    setShowCreate(false)
+  }
+
   const { mutate: createWorkspace, isPending: creating } = useMutation({
     mutationFn: (data: { name: string; description: string }) =>
       api.post('/workspaces/', data).then((r) => r.data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: keys.workspaces })
+      setCreateError(null)
       setShowCreate(false)
       setForm({ name: '', description: '' })
+    },
+    onError: (err) => {
+      setCreateError(
+        apiErrorDetail(err) || errorMessage(err) || 'Could not create the workspace. Please try again.',
+      )
     },
   })
 
@@ -137,7 +160,7 @@ export default function Workspaces() {
             New Workspace
           </Link>
         ) : (
-          <button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2">
+          <button onClick={openCreate} className="btn-primary flex items-center gap-2">
             <PlusIcon size={16} />
             New Workspace
           </button>
@@ -187,7 +210,7 @@ export default function Workspaces() {
                   )}
                   {seeding ? 'Loading demo…' : 'Load demo workspace'}
                 </button>
-                <button onClick={() => setShowCreate(true)} className="btn-secondary flex items-center gap-2">
+                <button onClick={openCreate} className="btn-secondary flex items-center gap-2">
                   <PlusIcon size={16} />
                   Create Workspace
                 </button>
@@ -238,17 +261,17 @@ export default function Workspaces() {
       {showCreate && !isGuest && (
         <CreateModal
           title="Create Workspace"
-          onClose={() => setShowCreate(false)}
+          onClose={closeCreate}
           footer={
             <>
               <button
-                onClick={() => setShowCreate(false)}
+                onClick={closeCreate}
                 className="btn-secondary flex-1"
               >
                 Cancel
               </button>
               <button
-                onClick={() => createWorkspace(form)}
+                onClick={() => { setCreateError(null); createWorkspace(form) }}
                 disabled={!form.name.trim() || creating}
                 className="btn-primary flex-1 flex items-center justify-center gap-2"
               >
@@ -283,6 +306,11 @@ export default function Workspaces() {
                   rows={3}
                 />
               </div>
+              {createError && (
+                <div role="alert" className="px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
+                  {createError}
+                </div>
+              )}
         </CreateModal>
       )}
     </div>

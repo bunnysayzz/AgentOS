@@ -111,6 +111,18 @@ describe('MCPGateway - AgentOS server tab', () => {
     expect(await screen.findByText(/other direction/)).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Your servers' })).toBeInTheDocument()
   })
+
+  it('keeps spaces around the highlighted spans in the intro copy', async () => {
+    renderMcp(['/mcp?tab=agentos'])
+    expect(await screen.findByText(/other direction/)).toBeInTheDocument()
+    // JSX strips the space at the end of a source line before an
+    // element, which used to render "connectingto AgentOS" and
+    // "theYour servers" in the live app.
+    expect(document.body.textContent).toContain('external clients connecting to AgentOS')
+    expect(document.body.textContent).toContain('live on the Your servers tab')
+    expect(document.body.textContent).not.toContain('connectingto')
+    expect(document.body.textContent).not.toContain('theYour')
+  })
 })
 
 describe('MCPGateway - Your servers tab', () => {

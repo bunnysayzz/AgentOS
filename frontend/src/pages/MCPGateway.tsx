@@ -8,6 +8,7 @@ import api from '@/services/api'
 import CustomMcpServers, { type MarketplacePrefill } from '@/components/mcp/CustomMcpServers'
 import McpServerSection from '@/components/mcp/McpServerSection'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
+import { useWorkspaces } from '@/api/workspaces'
 import PageHeader from '@/components/PageHeader'
 import { Skeleton } from '@/components/Skeleton'
 import EmptyState from '@/components/EmptyState'
@@ -57,6 +58,11 @@ export default function MCPGateway() {
   const requested = searchParams.get('tab')
   const wsId = useWorkspaceId()
   const [prefill, setPrefill] = useState<MarketplacePrefill | null>(null)
+  // Whether the user has any workspace at all: the MCP servers panel
+  // needs it to tell a no-workspace user to create one instead of
+  // pointing at a sidebar switcher that does not exist for them.
+  const { data: workspaces } = useWorkspaces()
+  const hasWorkspaces = Array.isArray(workspaces) && workspaces.length > 0
 
   const marketplaceQuery = useQuery({
     queryKey: keys.mcpMarketplace,
@@ -120,10 +126,14 @@ export default function MCPGateway() {
       {/* ── AGENTOS SERVER ── */}
       {tab === 'agentos' && (
         <div className="space-y-4">
+          {/* JSX strips the space at the end of a source line before an
+              element, so the spaces before the highlighted spans must be
+              explicit {' '} or the words run together ("connectingto"). */}
           <p className="text-sm text-surface-400">
-            This is the other direction: external clients connecting <span className="text-surface-200 font-medium">to AgentOS</span>.
-            Your own servers live on the <span className="text-surface-200 font-medium">Your servers</span> tab.
-            The key for this server comes from Settings &gt; API Keys.
+            This is the other direction: external clients connecting{' '}
+            <span className="text-surface-200 font-medium">to AgentOS</span>. Your own servers live on the{' '}
+            <span className="text-surface-200 font-medium">Your servers</span> tab. The key for this server comes from
+            Settings &gt; API Keys.
           </p>
           <McpServerSection />
         </div>
@@ -132,7 +142,7 @@ export default function MCPGateway() {
       {/* ── YOUR SERVERS ── */}
       {tab === 'servers' && (
         <div className="space-y-4">
-          <CustomMcpServers wsId={wsId} prefill={prefill} onPrefillUsed={() => setPrefill(null)} />
+          <CustomMcpServers wsId={wsId} hasWorkspaces={hasWorkspaces} prefill={prefill} onPrefillUsed={() => setPrefill(null)} />
 
           <div className="flex items-center gap-2">
             <h2 className="microlabel">Best open-source servers</h2>

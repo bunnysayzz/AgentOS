@@ -437,4 +437,61 @@ describe('Dashboard - stats fallback', () => {
       await screen.findByText('Could not load the dashboard', {}, { timeout: 10_000 }),
     ).toBeInTheDocument()
   }, 15_000)
+
+  it('names the failing requests, status codes and server message on a quota failure, with the reset time', async () => {
+    // The live Dec 7 failure: demo workspace 503 with the quota detail,
+    // dashboard stats 500. The card must say that, not just "could not
+    // load", and say when the quota comes back.
+    ;(fetchDashboardStats as any).mockRejectedValue(new Error('graphQL down'))
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/dashboard/stats') {
+        return Promise.reject({ response: { status: 500, data: 'Internal Server Error' } })
+      }
+      if (url === '/demo/workspace') {
+        return Promise.reject({
+          response: {
+            status: 503,
+            data: { detail: 'Demo workspace is not available right now: 429 Quota exceeded' },
+          },
+        })
+      }
+      return Promise.resolve({ data: [] })
+    })
+
+    renderDashboard()
+
+    expect(await screen.findByText('Could not load the dashboard', {}, { timeout: 10_000 })).toBeInTheDocument()
+    expect(screen.getByText(/Dashboard stats \(500\)/)).toBeInTheDocument()
+    // The demo line arrives with the demo query, which retries once.
+    expect(await screen.findByText(/Demo workspace \(503\)/, {}, { timeout: 10_000 })).toBeInTheDocument()
+    expect(await screen.findByText(/429 Quota exceeded/, {}, { timeout: 10_000 })).toBeInTheDocument()
+    expect(await screen.findByText(/resets at 13:30 IST/, {}, { timeout: 10_000 })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  }, 15_000)
+
+  it('shows the 500 with Retry and no quota note when the failure is not quota', async () => {
+    ;(fetchDashboardStats as any).mockRejectedValue(new Error('graphQL down'))
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/dashboard/stats') {
+        return Promise.reject({ response: { status: 500, data: 'Internal Server Error' } })
+      }
+      if (url === '/demo/workspace') {
+        return Promise.resolve({
+          data: {
+            id: 'demo-1', name: 'Demo Workspace', slug: 'demo', is_demo: true,
+            counts: { agents: 4, workflows: 3, prompts: 3, tools: 5, memory_entries: 3, artifacts: 1 },
+            published_agents: [],
+          },
+        })
+      }
+      return Promise.resolve({ data: [] })
+    })
+
+    renderDashboard()
+
+    expect(await screen.findByText('Could not load the dashboard', {}, { timeout: 10_000 })).toBeInTheDocument()
+    expect(screen.getByText(/Dashboard stats \(500\)/)).toBeInTheDocument()
+    expect(screen.queryByText(/13:30/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  }, 15_000)
 })

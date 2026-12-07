@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { toast } from '@/stores/toastStore'
@@ -73,8 +74,11 @@ const EMPTY_FORM = {
  * tools to every agent in this workspace; a server that is down fails
  * agent runs loudly instead of answering without its tools.
  */
-export default function CustomMcpServers({ wsId, prefill, onPrefillUsed }: {
+export default function CustomMcpServers({ wsId, hasWorkspaces, prefill, onPrefillUsed }: {
   wsId: string | null
+  /** False when the user has no workspaces at all. Unknown (undefined)
+   * keeps the old hint: workspaces exist but none is selected. */
+  hasWorkspaces?: boolean
   prefill?: MarketplacePrefill | null
   onPrefillUsed?: () => void
 }) {
@@ -219,7 +223,17 @@ export default function CustomMcpServers({ wsId, prefill, onPrefillUsed }: {
       <div className="rounded-2xl bg-surface-800/50 border border-surface-700/50 p-4">
         <p className="text-sm font-medium">Your MCP servers</p>
         <p className="text-xs text-surface-500 mt-1">
-          Pick a workspace first (workspace switcher in the sidebar) to add MCP servers to it.
+          {hasWorkspaces === false ? (
+            // No workspaces exist, so there is no sidebar switcher to
+            // pick from: the old hint pointed at a control that is not
+            // there. Point at the page where one is created instead.
+            <>
+              <Link to="/workspaces" className="text-primary-400 hover:text-primary-300">Create a workspace first</Link>
+              {' '}to add MCP servers to it.
+            </>
+          ) : (
+            'Pick a workspace first (workspace switcher in the sidebar) to add MCP servers to it.'
+          )}
         </p>
       </div>
     )

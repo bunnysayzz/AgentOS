@@ -24,7 +24,7 @@ import { pickDefaultWorkspace } from '@/utils/defaultWorkspace'
 import DemoChat from '@/components/DemoChat'
 import MyInvites from '@/components/MyInvites'
 import { cn } from '@/utils/cn'
-import { apiErrorDetail, apiErrorStatus, errorMessage } from '../utils/apiError'
+import { apiErrorDetail, apiErrorStatus, describeFailure, errorMessage, isQuotaFailure, type FailureDetail } from '../utils/apiError'
 import { keys } from '@/api/keys'
 
 // ─── REST fallback for dashboard stats ───────────────────────────
@@ -142,9 +142,42 @@ function restStatsToGraphQL(
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-// Error state when both transports fail: a Retry button, never an
-// eternal skeleton.
-function DashboardError({ onRetry }: { onRetry: () => void }) {
+// Thrown when both dashboard transports fail: carries the underlying
+// failure of each, so the error card can say what actually broke
+// instead of a generic "could not load".
+class DashboardLoadError extends Error {
+  failures: FailureDetail[]
+  constructor(graphqlError: unknown, restError: unknown) {
+    super('Dashboard load failed')
+    this.name = 'DashboardLoadError'
+    this.failures = [
+      describeFailure('GraphQL query', graphqlError),
+      describeFailure('Dashboard stats', restError),
+    ]
+  }
+}
+
+// The failures behind a failed stats query, plus the demo workspace
+// failure when the guest demo fetch also failed: for a guest the stats
+// 500 is usually the demo workspace being down (quota), so the demo
+// line is the actual root cause, not a second unrelated error.
+function dashboardFailures(statsError: unknown, demoError: unknown): FailureDetail[] {
+  const failures: FailureDetail[] =
+    statsError instanceof DashboardLoadError
+      ? [...statsError.failures]
+      : statsError
+        ? [describeFailure('GraphQL query', statsError)]
+        : []
+  if (demoError) failures.push(describeFailure('Demo workspace', demoError))
+  return failures
+}
+
+// Error state when both transports fail: what actually broke (which
+// request, status, server message), a quota note when the daily quota
+// is the cause, and a Retry button. Never an eternal skeleton, and
+// never a bare "could not load" with nothing behind it.
+function DashboardError({ failures, onRetry }: { failures: FailureDetail[]; onRetry: () => void }) {
+  const quota = failures.some(isQuotaFailure)
   return (
     <div className="glass-panel p-6 sm:p-8 text-center space-y-4" role="alert">
       <h1 className="text-xl font-semibold tracking-tight text-surface-100">
@@ -154,6 +187,26 @@ function DashboardError({ onRetry }: { onRetry: () => void }) {
         The dashboard numbers did not load. Your workspaces and data are
         fine, this page just could not reach them right now.
       </p>
+      {failures.length > 0 && (
+        <ul className="text-sm text-left max-w-md mx-auto space-y-2">
+          {failures.map((f) => (
+            <li key={f.source} className="rounded-xl bg-surface-800/50 border border-surface-700/30 px-4 py-2.5">
+              <span className="font-medium text-surface-200">
+                {f.source}
+                {f.status != null ? ` (${f.status})` : ''}
+              </span>
+              {f.message && (
+                <span className="block text-surface-400 mt-0.5 break-words">{f.message}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {quota && (
+        <p className="text-sm text-surface-400 max-w-md mx-auto">
+          This looks like the daily quota running out. It resets at 13:30 IST, try again after that.
+        </p>
+      )}
       <button onClick={onRetry} className="btn-primary inline-flex items-center gap-2">
         Retry
       </button>
@@ -268,8 +321,10 @@ export default function Dashboard() {
   // the button just opens the demo workspace they already have. The
   // hook only fetches for guests: a signed-in user never sees the
   // demo, so the query never fires for them. Shared (key
-  // keys.demoWorkspace) with the Layout switchers.
-  const { data: demoWorkspace } = useDemoWorkspace()
+  // keys.demoWorkspace) with the Layout switchers. Its error is kept
+  // for the error card: for a guest the stats failure is usually the
+  // demo workspace being down, so the card shows that root cause.
+  const { data: demoWorkspace, error: demoError } = useDemoWorkspace()
 
   const openDemoWorkspace = async () => {
     if (isGuest) {
@@ -297,6 +352,7 @@ export default function Dashboard() {
     queryKey: keys.dashboardStats(selectedWorkspaceId),
     queryFn: async () => {
       let d: DashboardStatsQuery['dashboardStats']
+      let graphqlError: unknown
       try {
         d = await fetchDashboardStats({
           workspaceId: selectedWorkspaceId ?? null,
@@ -304,14 +360,21 @@ export default function Dashboard() {
         })
       } catch (err) {
         if (isGraphQLUnauthenticatedError(err)) throw err
+        graphqlError = err
         const params: Record<string, string | number> = { days: 7 }
         if (selectedWorkspaceId && UUID_RE.test(selectedWorkspaceId)) {
           params.workspace_id = selectedWorkspaceId
         }
-        const res = await api.get<RestDashboardStats>('/dashboard/stats', {
-          params,
-        })
-        d = restStatsToGraphQL(res.data)
+        try {
+          const res = await api.get<RestDashboardStats>('/dashboard/stats', {
+            params,
+          })
+          d = restStatsToGraphQL(res.data)
+        } catch (restError) {
+          // Both transports failed: carry both underlying failures so
+          // the error card can say what broke, not just "could not load".
+          throw new DashboardLoadError(graphqlError, restError)
+        }
       }
       const workspaces: { id: string; name: string; created_at?: string }[] = (
         d.workspaces ?? []
@@ -396,10 +459,15 @@ export default function Dashboard() {
   }, [stats, isAuthenticated, selectedWorkspaceId, setSelectedWorkspace])
 
   // One layout while loading - no swap, no flash. Both transports
-  // failed: show the error card with a Retry button, never an
-  // eternal skeleton.
+  // failed: show the error card with what actually broke and a Retry
+  // button, never an eternal skeleton.
   if (globalStatsQuery.isError) {
-    return <DashboardError onRetry={() => globalStatsQuery.refetch()} />
+    return (
+      <DashboardError
+        failures={dashboardFailures(globalStatsQuery.error, demoError)}
+        onRetry={() => globalStatsQuery.refetch()}
+      />
+    )
   }
   if (!stats) {
     return <DashboardSkeleton />
