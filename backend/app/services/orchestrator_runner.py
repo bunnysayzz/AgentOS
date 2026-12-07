@@ -49,6 +49,54 @@ logger = logging.getLogger(__name__)
 # cap as the supervisor's worker-result cap.
 PREVIOUS_OUTPUT_CHARS = 4000
 
+# One lock per parent run id, guarding the child-run link step.
+# Parallel members all link through _link_child_run: the lock
+# serializes the re-read, append and save, so a member can never
+# overwrite another member's child id with a stale copy of the list.
+# Entries are dropped when the run finishes (see run_orchestrator).
+_child_link_locks: dict[str, asyncio.Lock] = {}
+
+
+def _child_link_lock(run_id: str) -> asyncio.Lock:
+    """The lock guarding child-run links for one parent run."""
+    lock = _child_link_locks.get(run_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _child_link_locks[run_id] = lock
+    return lock
+
+
+async def _link_child_run(
+    db: AnyDB, run: dict, orchestrator: dict, child_row: dict
+) -> None:
+    """Link a finished child run to its parent, race-free.
+
+    Tags the child row with the parent and orchestrator, then appends
+    the child id to the parent's ``child_run_ids`` and refreshes the
+    child totals. The append runs under the per-run lock and re-reads
+    the stored parent row first: ids linked by any other writer (or
+    an older copy of the row) are merged in instead of overwritten,
+    so concurrent members can never lose each other's child ids.
+    """
+    child_id = str(child_row["id"])
+    child_row["parent_run_id"] = str(run["id"])
+    child_row["orchestrator_id"] = str(orchestrator["id"])
+    child_row["team_id"] = None
+    run_store.save_run(db, child_row)
+    async with _child_link_lock(str(run["id"])):
+        fresh = await run_store.get_run(db, str(run["id"]))
+        merged = list(run.get("child_run_ids") or [])
+        if fresh is not None:
+            for stored_id in fresh.get("child_run_ids") or []:
+                if stored_id not in merged:
+                    merged.append(stored_id)
+        if child_id not in merged:
+            merged.append(child_id)
+        run["child_run_ids"] = merged
+        # Child totals are recomputed from the children's ledger rows,
+        # never accumulated from child row fields.
+        run_store.refresh_child_usage(db, run)
+
 
 class OrchestratorRunError(Exception):
     """An orchestrator run failed for a reason the caller should report."""
@@ -138,14 +186,7 @@ async def _run_member(
     child_id = result.get("run_id")
     child_row = await run_store.get_run(db, str(child_id)) if child_id else None
     if child_row is not None:
-        child_row["parent_run_id"] = str(run["id"])
-        child_row["orchestrator_id"] = str(orchestrator["id"])
-        child_row["team_id"] = None
-        run_store.save_run(db, child_row)
-        run["child_run_ids"] = list(run.get("child_run_ids") or []) + [str(child_id)]
-        # Child totals are recomputed from the children's ledger rows,
-        # never accumulated from child row fields.
-        run_store.refresh_child_usage(db, run)
+        await _link_child_run(db, run, orchestrator, child_row)
     summary = _child_summary({
         **result,
         "agent_id": member["agent_id"],
@@ -243,14 +284,7 @@ async def _synthesize(
     child_id = result.get("run_id")
     child_row = await run_store.get_run(db, str(child_id)) if child_id else None
     if child_row is not None:
-        child_row["parent_run_id"] = str(run["id"])
-        child_row["orchestrator_id"] = str(orchestrator["id"])
-        child_row["team_id"] = None
-        run_store.save_run(db, child_row)
-        run["child_run_ids"] = list(run.get("child_run_ids") or []) + [str(child_id)]
-        # Child totals are recomputed from the children's ledger rows,
-        # never accumulated from child row fields.
-        run_store.refresh_child_usage(db, run)
+        await _link_child_run(db, run, orchestrator, child_row)
     summary = _child_summary({
         **result,
         "agent_id": supervisor["id"],
@@ -494,6 +528,10 @@ async def run_orchestrator(
     except Exception as exc:  # noqa: BLE001 - an orchestrator run failure is a failed run, never a crash
         logger.exception("orchestrator run failed: %s", exc)
         error = str(exc)
+    finally:
+        # No member links after this point: drop the per-run lock so
+        # the registry does not grow one entry per run forever.
+        _child_link_locks.pop(str(run["id"]), None)
 
     usage = {
         "prompt_tokens": run.get("prompt_tokens") or 0,
