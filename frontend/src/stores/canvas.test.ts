@@ -34,6 +34,7 @@ const REGISTRY: NodeTypeEntry[] = [
   entry('prompt', 'Data'),
   entry('condition', 'Logic', ['expression']),
   entry('loop', 'Logic', ['items', 'nodes']),
+  entry('transform', 'Data', ['fields']),
   entry('sub_workflow', 'Agents', ['workflow_id']),
   entry('approval', 'Control'),
   entry('orchestrator', 'Agents', ['orchestrator_id'], false),
@@ -275,5 +276,124 @@ describe('canvas store', () => {
       expect(typeof n.position!.x).toBe('number')
     }
     expect(dag.edges).toHaveLength(3)
+  })
+
+  it('copy/paste clones the node under a new id', () => {
+    const s = useCanvasStore.getState()
+    s.loadDag(SEEDED_DAG, REGISTRY, 'manual')
+    expect(useCanvasStore.getState().copiedNode).toBeNull()
+    useCanvasStore.getState().copyNode('classify')
+    expect(useCanvasStore.getState().copiedNode?.id).toBe('classify')
+    useCanvasStore.getState().pasteNode()
+    const nodes = useCanvasStore.getState().nodes
+    expect(nodes).toHaveLength(5)
+    const copy = nodes.find((n) => n.data.name === 'Classify ticket copy')
+    expect(copy).toBeDefined()
+    expect(copy!.id).not.toBe('classify')
+    expect(copy!.data.config).toEqual({ agent_id: 'a1' })
+    expect(useCanvasStore.getState().dirty).toBe(true)
+  })
+
+  it('paste with nothing copied is a no-op', () => {
+    const s = useCanvasStore.getState()
+    s.loadDag(SEEDED_DAG, REGISTRY, 'manual')
+    useCanvasStore.getState().pasteNode()
+    expect(useCanvasStore.getState().nodes).toHaveLength(4)
+    expect(useCanvasStore.getState().dirty).toBe(false)
+  })
+
+  it('duplicateNode copies the node in place', () => {
+    const s = useCanvasStore.getState()
+    s.loadDag(SEEDED_DAG, REGISTRY, 'manual')
+    useCanvasStore.getState().duplicateNode('respond')
+    const nodes = useCanvasStore.getState().nodes
+    expect(nodes).toHaveLength(5)
+    expect(nodes.some((n) => n.data.name === 'Draft response copy')).toBe(true)
+  })
+
+  it('copy/paste never touches the trigger node', () => {
+    const s = useCanvasStore.getState()
+    s.loadDag(SEEDED_DAG, REGISTRY, 'manual')
+    useCanvasStore.getState().copyNode('trigger')
+    expect(useCanvasStore.getState().copiedNode).toBeNull()
+    useCanvasStore.getState().duplicateNode('trigger')
+    expect(useCanvasStore.getState().nodes).toHaveLength(4)
+  })
+
+  it('toDag keeps state_keys from loadDag through saves', () => {
+    const s = useCanvasStore.getState()
+    s.loadDag(
+      { ...SEEDED_DAG, state_keys: [{ key: 'stage', type: 'string' }] },
+      REGISTRY,
+      'manual',
+    )
+    expect(useCanvasStore.getState().toDag().state_keys).toEqual([
+      { key: 'stage', type: 'string' },
+    ])
+  })
+})
+
+describe('validateDagClient warnings (C8)', () => {
+  it('warns on an undeclared state key, not on a declared one', () => {
+    const dag: DagDefinition = {
+      state_keys: [{ key: 'stage', type: 'string' }],
+      nodes: [
+        {
+          id: 't1',
+          type: 'transform',
+          name: 'T',
+          config: { fields: [{ key: 'seen', value: '{{state.stage}} and {{state.other}}' }] },
+        },
+      ],
+      edges: [{ source: 'trigger', target: 't1' }],
+    }
+    const result = validateDagClient(dag, REGISTRY)
+    expect(result.errors).toEqual([])
+    expect(result.warnings).toEqual(["template references undeclared state key 'other'"])
+  })
+
+  it('does not warn for trigger, static or known node refs', () => {
+    const dag: DagDefinition = {
+      nodes: [
+        {
+          id: 't1',
+          type: 'transform',
+          name: 'T',
+          config: {
+            fields: [
+              { key: 'a', value: '{{trigger.form.name}}' },
+              { key: 'b', value: '{{static.counter}}' },
+              { key: 'c', value: '{{t1.a}}' },
+            ],
+          },
+        },
+      ],
+      edges: [{ source: 'trigger', target: 't1' }],
+    }
+    const result = validateDagClient(dag, REGISTRY)
+    expect(result.warnings).toEqual([])
+  })
+
+  it('store surfaces warnings without blocking save', () => {
+    const s = useCanvasStore.getState()
+    s.loadDag(
+      {
+        nodes: [
+          {
+            id: 't1',
+            type: 'transform',
+            name: 'T',
+            config: { fields: [{ key: 'seen', value: '{{state.other}}' }] },
+          },
+        ],
+        edges: [{ source: 'trigger', target: 't1' }],
+      },
+      [...REGISTRY],
+      'manual',
+    )
+    expect(useCanvasStore.getState().validationErrors).toEqual([])
+    expect(useCanvasStore.getState().validationWarnings).toEqual([
+      "template references undeclared state key 'other'",
+    ])
   })
 })

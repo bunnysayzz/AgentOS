@@ -13,7 +13,6 @@ import { SkeletonCard } from '@/components/Skeleton'
 import { toast } from '@/components/Toast'
 import { apiErrorMessage } from '@/types/api'
 import type { WF } from '@/pages/WorkflowDetail'
-import WorkflowStepsEditor, { stepsToDag, type WorkflowStep } from '@/components/WorkflowStepsEditor'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 
 const DEFAULT_FORM = { name: '', description: '', trigger_type: 'manual', schedule_cron: '' }
@@ -35,7 +34,6 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
   const [showCreate, setShowCreate] = useState(false)
   const isGuest = useIsGuest()
   const { canWrite } = useWorkspaceRole(wsId)
-  const [steps, setSteps] = useState<WorkflowStep[]>([])
   const [searchParams, setSearchParams] = useSearchParams()
   // ?new=1 (dashboard CTA) opens the create form directly.
   useEffect(() => {
@@ -59,14 +57,14 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
   const detailPath = (id: string) => paramWsId ? `/workspaces/${paramWsId}/workflows/${id}` : `/workflows/${id}`
 
   const { mutate: create, isPending: creating } = useMutation({
-    mutationFn: (d: typeof form) => api.post<WF>(`/workspaces/${wsId}/workflows/`, { ...d, dag_definition: stepsToDag(steps) ?? undefined }).then((r) => r.data),
+    mutationFn: (d: typeof form) => api.post<WF>(`/workspaces/${wsId}/workflows/`, { ...d }).then((r) => r.data),
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ['workflows', wsId] })
       qc.invalidateQueries({ queryKey: ['dashboard-stats'] })
       setShowCreate(false)
       setForm(DEFAULT_FORM)
-      setSteps([])
-      // Continue the story: land on the new workflow's detail page.
+      // Continue the story: land on the new workflow's canvas, which
+      // offers the templates for an empty workflow (C8).
       navigate(detailPath(data.id))
       toast.success('Workflow created', `"${data.name}" is ready.`)
     },
@@ -140,7 +138,7 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
               <p className="text-xs text-surface-500 mt-1">5 fields: minute hour day-of-month month day-of-week (UTC)</p>
             </div>
           )}
-          <WorkflowStepsEditor steps={steps} onChange={setSteps} wsId={wsId || undefined} />
+          <p className="text-xs text-surface-500">After creating, the canvas opens — start from a template or drag nodes from the palette.</p>
         </CreateModal>
       )}
     </div>

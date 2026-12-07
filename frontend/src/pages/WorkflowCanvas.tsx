@@ -27,6 +27,8 @@ import { getApiBaseUrl } from '@/utils/runtimeEnv'
 import Palette from '@/components/canvas/Palette'
 import NodeInspector from '@/components/canvas/NodeInspector'
 import TestDrawer from '@/components/canvas/TestDrawer'
+import TemplatePicker from '@/components/canvas/TemplatePicker'
+import type { CanvasTemplate } from '@/components/canvas/templates'
 import { NodeCard, TriggerNode } from '@/components/canvas/NodeCard'
 import { CanvasEdge } from '@/components/canvas/EdgeLabel'
 import type { DagDefinition } from '@/types/canvas'
@@ -139,6 +141,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const reactFlow = useReactFlow()
   const wrapperRef = useRef<HTMLDivElement>(null)
   const [testDrawerOpen, setTestDrawerOpen] = useState(false)
+  const [templatePickerOpen, setTemplatePickerOpen] = useState(false)
   const saveRef = useRef<() => void>(() => {})
 
   // ── C7 run mode: a watched test run, polled every 2s until terminal.
@@ -166,6 +169,9 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const edges = useCanvasStore((s) => s.edges)
   const dirty = useCanvasStore((s) => s.dirty)
   const validationErrors = useCanvasStore((s) => s.validationErrors)
+  const validationWarnings = useCanvasStore((s) => s.validationWarnings)
+  const copiedNode = useCanvasStore((s) => s.copiedNode)
+  const selectedNodeId = useCanvasStore((s) => s.selectedNodeId)
   const canUndo = useCanvasStore((s) => s.canUndo)
   const canRedo = useCanvasStore((s) => s.canRedo)
   const pendingConnectionFrom = useCanvasStore((s) => s.pendingConnectionFrom)
@@ -177,6 +183,9 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const addNode = useCanvasStore((s) => s.addNode)
   const removeNode = useCanvasStore((s) => s.removeNode)
   const duplicateNode = useCanvasStore((s) => s.duplicateNode)
+  const copyNode = useCanvasStore((s) => s.copyNode)
+  const pasteNode = useCanvasStore((s) => s.pasteNode)
+  const applyTemplate = useCanvasStore((s) => s.applyTemplate)
   const selectNode = useCanvasStore((s) => s.selectNode)
   const connectNodes = useCanvasStore((s) => s.connectNodes)
   const applyAutoLayout = useCanvasStore((s) => s.applyAutoLayout)
@@ -224,6 +233,30 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     onError: (err: unknown) => toast.error('Could not save canvas', apiErrorMessage(err)),
   })
 
+  // Template apply (C8): a template built for another trigger switches
+  // this workflow's trigger first, so the template's trigger refs
+  // resolve; the DAG itself replaces the canvas (one undo away).
+  const applyTemplateMutation = useMutation({
+    mutationFn: async (template: CanvasTemplate) => {
+      const mismatch =
+        template.triggerType !== (workflow.trigger_type || 'manual').toLowerCase()
+      if (mismatch) {
+        await api.patch(`/workspaces/${wsId}/workflows/${workflow.id}`, {
+          trigger_type: template.triggerType,
+          ...(template.triggerConfig ? { trigger_config: template.triggerConfig } : {}),
+        })
+      }
+      return template
+    },
+    onSuccess: (template) => {
+      applyTemplate(template.dag, template.triggerType)
+      qc.invalidateQueries({ queryKey: ['workflows', wsId] })
+      setTemplatePickerOpen(false)
+      toast.success('Template applied', `"${template.name}" is on the canvas. Bind your agents, then save.`)
+    },
+    onError: (err: unknown) => toast.error('Could not apply template', apiErrorMessage(err)),
+  })
+
   const save = useCallback(() => {
     if (saveMutation.isPending || validationErrors.length > 0) return
     saveMutation.mutate(toDag())
@@ -242,7 +275,8 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   }, [dirty, validationErrors, nodes, edges])
 
   // Keyboard: Delete removes the node, Ctrl+Z / Ctrl+Shift+Z undo/redo,
-  // Ctrl+D duplicates, Ctrl+S saves. Never fires inside a text field.
+  // Ctrl+D duplicates, Ctrl+C / Ctrl+V copy/paste, Ctrl+S saves. Never
+  // fires inside a text field.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
@@ -263,6 +297,13 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         e.preventDefault()
         const sel = useCanvasStore.getState().selectedNodeId
         if (sel) duplicateNode(sel)
+      } else if (mod && e.key.toLowerCase() === 'c') {
+        e.preventDefault()
+        const sel = useCanvasStore.getState().selectedNodeId
+        if (sel) copyNode(sel)
+      } else if (mod && e.key.toLowerCase() === 'v') {
+        e.preventDefault()
+        pasteNode()
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         const sel = useCanvasStore.getState().selectedNodeId
         if (sel) {
@@ -273,7 +314,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [undo, redo, duplicateNode, removeNode])
+  }, [undo, redo, duplicateNode, copyNode, pasteNode, removeNode])
 
   const onConnect = useCallback(
     (connection: Connection) => {
@@ -322,6 +363,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const execList: WorkflowExecution[] = Array.isArray(execs) ? execs : []
   const lastRun = execList[0]
   const firstError = validationErrors[0]
+  const firstWarning = validationWarnings[0]
 
   // ── C7 run overlay: the polled execution's per-node rows, keyed by
   // DAG node id, merged onto the store nodes for display only. The
@@ -490,12 +532,47 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           {dirty ? '● Unsaved changes' : 'Saved'}
         </span>
         {firstError && <span className="text-xs text-red-400 truncate max-w-xs">{firstError}</span>}
+        {!firstError && firstWarning && (
+          <span className="text-xs text-amber-400 truncate max-w-xs" title={firstWarning}>
+            {firstWarning}
+          </span>
+        )}
         <div className="ml-auto flex items-center gap-2">
           {lastRun && lastRun.total_cost_usd != null && (
             <span className="chip text-xs" title="Cost of the last run">
               Last run: ${Number(lastRun.total_cost_usd).toFixed(4)}
             </span>
           )}
+          <button
+            type="button"
+            onClick={() => setTemplatePickerOpen(true)}
+            disabled={!registry}
+            className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
+            title="Start from a template"
+            data-testid="canvas-templates"
+          >
+            Templates
+          </button>
+          <button
+            type="button"
+            onClick={() => selectedNodeId && copyNode(selectedNodeId)}
+            disabled={!selectedNodeId}
+            className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
+            title="Copy selected node (Ctrl+C)"
+            data-testid="canvas-copy"
+          >
+            Copy
+          </button>
+          <button
+            type="button"
+            onClick={() => pasteNode()}
+            disabled={!copiedNode}
+            className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
+            title="Paste copied node (Ctrl+V)"
+            data-testid="canvas-paste"
+          >
+            Paste
+          </button>
           <button
             type="button"
             onClick={undo}
@@ -663,6 +740,23 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
               Pick a node from the palette to connect it after the selected node
             </p>
           )}
+          {!runMode && nodes.every((n) => n.id === 'trigger') && (
+            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 pointer-events-none">
+              <div className="pointer-events-auto flex items-center gap-3 rounded-full border border-surface-700/60 bg-surface-900/90 px-4 py-2 text-xs shadow-lg whitespace-nowrap">
+                <span className="text-surface-300">This workflow is empty.</span>
+                <button
+                  type="button"
+                  onClick={() => setTemplatePickerOpen(true)}
+                  disabled={!registry}
+                  className="text-primary-400 hover:underline font-medium disabled:opacity-40"
+                  data-testid="canvas-empty-templates"
+                >
+                  Start from a template
+                </button>
+                <span className="text-surface-500">or drag a node from the palette</span>
+              </div>
+            </div>
+          )}
           {testDrawerOpen && (
             <TestDrawer
               wsId={wsId}
@@ -711,8 +805,16 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
       </div>
       <p className="text-[11px] text-surface-500">
         The canvas edits the stored DAG; the engine runs the same DAG. Save is explicit (Ctrl+S) with autosave 2s after
-        the last change. Delete removes the selected node, Ctrl+D duplicates it.
+        the last change. Delete removes the selected node, Ctrl+D duplicates it, Ctrl+C / Ctrl+V copy and paste it.
       </p>
+      {templatePickerOpen && (
+        <TemplatePicker
+          triggerType={workflow.trigger_type || 'manual'}
+          hasNodes={nodes.some((n) => n.id !== 'trigger')}
+          onApply={(template) => applyTemplateMutation.mutate(template)}
+          onClose={() => setTemplatePickerOpen(false)}
+        />
+      )}
     </div>
   )
 }

@@ -216,4 +216,11 @@ describe('NodeCard', () => {
     expect(screen.getByTestId('node-run-a1')).toHaveTextContent('running')
     expect(screen.getByTestId('canvas-node-a1').className).toContain('animate-pulse')
   })
+
+  it('C8: shows a duplicate button per node', () => {
+    renderFlow([node('a1', 'agent', 'Research', { agent_id: 'a1' })])
+    expect(screen.getByTestId('duplicate-a1')).toBeInTheDocument()
+    expect(screen.getByTestId('duplicate-a1')).toHaveAttribute('aria-label', 'Duplicate Research')
+    expect(screen.getByTestId('delete-a1')).toBeInTheDocument()
+  })
 })

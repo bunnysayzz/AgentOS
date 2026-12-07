@@ -45,8 +45,9 @@ export interface DagDefinition {
   notes?: DagNote[]
   /** Pinned node outputs (plan 7.5): node id -> output a test run reuses. */
   pinData?: Record<string, unknown>
-  /** Declared flow-state keys (plan 6.2, C8). */
-  state_keys?: string[]
+  /** Declared flow-state keys (plan 6.2, C8): {key, type} entries a
+      Transform node may update; templates read them as {{state.key}}. */
+  state_keys?: { key: string; type: string }[]
 }
 
 /** One registry entry from GET /workflows/node-types. */
@@ -521,14 +522,27 @@ export function validateDagClient(
     }
   }
   // Template references to unknown node ids are warnings, not errors:
-  // the field may appear at run time from a tool.
+  // the field may appear at run time from a tool. `state.<key>` refs
+  // warn when the key is not declared in state_keys (plan 6.2): flow
+  // state is declared, never invented.
   const templateRe = /\{\{\s*([a-zA-Z0-9_-]+)\./g
+  const stateKeyRe = /\{\{\s*state\.([a-zA-Z0-9_-]+)/g
+  const declaredStateKeys = new Set(
+    (dag.state_keys || [])
+      .map((e) => (typeof e === 'object' && e !== null ? String((e as { key?: unknown }).key || '') : ''))
+      .filter(Boolean),
+  )
   const scan = (value: unknown) => {
     if (typeof value === 'string') {
       for (const m of value.matchAll(templateRe)) {
         const ref = m[1]
-        if (ref !== 'trigger' && ref !== 'static' && !ids.has(ref)) {
+        if (ref !== 'trigger' && ref !== 'static' && ref !== 'state' && !ids.has(ref)) {
           warnings.push(`template references unknown node '${ref}'`)
+        }
+      }
+      for (const m of value.matchAll(stateKeyRe)) {
+        if (!declaredStateKeys.has(m[1])) {
+          warnings.push(`template references undeclared state key '${m[1]}'`)
         }
       }
     } else if (Array.isArray(value)) {

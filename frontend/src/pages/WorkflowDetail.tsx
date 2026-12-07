@@ -14,7 +14,6 @@ import TabBar, { type TabItem } from '@/components/TabBar'
 import { SkeletonCard } from '@/components/Skeleton'
 import ExecutionGraphView from '@/components/ExecutionGraphView'
 import WorkflowCanvas from '@/pages/WorkflowCanvas'
-import WorkflowStepsEditor, { dagToSteps } from '@/components/WorkflowStepsEditor'
 import { toast } from '@/components/Toast'
 import { cn } from '@/utils/cn'
 import { apiErrorMessage, type ExecutionGraph, type WorkflowExecution } from '@/types/api'
@@ -124,10 +123,10 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
 
   const list: WF[] = Array.isArray(workflows) ? workflows : []
   const wf = list.find((w) => w.id === workflowId)
-  // A workflow with no nodes yet opens on the canvas, so the first thing
-  // the user sees is the editor. Anything with steps keeps Overview.
-  const isNewWorkflow = !!wf && (wf.dag_definition?.nodes?.length || 0) === 0
-  const defaultTab: WorkflowTab = isNewWorkflow ? 'canvas' : 'overview'
+  // C8: the canvas is the default editor for every workflow, not just
+  // new ones. The steps list is gone; Overview keeps the trigger panels
+  // and run stats.
+  const defaultTab: WorkflowTab = 'canvas'
   const tabParam = searchParams.get('tab')
   const tab: WorkflowTab = VALID_TABS.includes(tabParam as WorkflowTab) ? (tabParam as WorkflowTab) : defaultTab
   const setTab = (t: WorkflowTab) => {
@@ -305,15 +304,16 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
           )}
           <div className="glass-panel p-5">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="font-medium">Steps</h3>
-              <span className="text-xs text-surface-500">Read-only — edit on the Canvas tab</span>
+              <h3 className="font-medium">Edit</h3>
+              <span className="text-xs text-surface-500">The canvas is the editor</span>
             </div>
-            <WorkflowStepsEditor
-              steps={dagToSteps(wf.dag_definition)}
-              onChange={() => undefined}
-              wsId={wsId || undefined}
-              readOnly
-            />
+            <p className="text-sm text-surface-500">
+              This workflow is edited on the Canvas tab. Switch there to add nodes, connect them,
+              and run a test.
+            </p>
+            <button onClick={() => setTab('canvas')} className="btn-primary text-sm mt-4">
+              Open canvas
+            </button>
           </div>
           {execList.length > 0 && (
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

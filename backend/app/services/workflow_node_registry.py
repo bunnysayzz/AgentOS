@@ -259,6 +259,10 @@ NODE_TYPES = [
                     },
                 },
                 "drop_others": {"type": "boolean"},
+                "write_static": {
+                    "type": "boolean",
+                    "description": "Persist the set fields as workflow static state, readable later as {{static.key}}",
+                },
             },
             required=["fields"],
         ),
