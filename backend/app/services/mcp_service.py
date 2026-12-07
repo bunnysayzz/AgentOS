@@ -203,15 +203,28 @@ def list_marketplace(db: AnyDB | None = None) -> list[dict]:
     list below is only the seed source, never the runtime source.
     Without a db (older callers, scripts) the seed list is returned
     as-is. The seed runs on every read so a stale catalog refreshes;
-    seed_marketplace only writes rows that actually changed.
+    seed_marketplace only writes rows that actually changed. The
+    ``seeded`` marker is storage-only and stripped from the output.
     """
     if db is None:
         return [dict(entry) for entry in MCP_MARKETPLACE]
     seed_marketplace(db)
     rows = db.query(MCP_MARKETPLACE_COLLECTION)
-    out = [dict(r) for r in rows]
+    out = []
+    for r in rows:
+        row = dict(r)
+        row.pop("seeded", None)
+        out.append(row)
     out.sort(key=lambda r: (r.get("category") or "", r.get("name") or ""))
     return out
+
+
+# Ids of reference servers the curated list deliberately excludes
+# (archived npm packages, see the comment above MCP_MARKETPLACE).
+# Rows with these ids predate the ``seeded`` marker, so they carry no
+# marker of their own; the seed still prunes them by id. An admin who
+# really wants one back can re-add it under a different id.
+EXCLUDED_MARKETPLACE_IDS = frozenset({"postgres", "brave-search", "sqlite"})
 
 
 def seed_marketplace(db: AnyDB) -> int:
@@ -219,19 +232,31 @@ def seed_marketplace(db: AnyDB) -> int:
 
     Curated rows are refreshed when the seed changes (a stale catalog
     updates on the next read instead of sitting there forever), so a
-    curated row's fields are owned by the seed. Admin-added rows (ids
-    outside the curated list) are never touched. Returns the number of
-    rows written.
+    curated row's fields are owned by the seed. Rows that left the
+    curated list are deleted on the next seed, but only when they are
+    known seed rows: either they carry the ``seeded`` marker the seed
+    stamps on every row it writes, or their id is one of the
+    deliberately excluded reference servers in
+    ``EXCLUDED_MARKETPLACE_IDS`` (pre-marker rows). Admin-added rows
+    (ids outside the curated list, no marker, not excluded) are never
+    touched. Returns the number of rows written or deleted.
     """
+    curated_ids = {str(entry["id"]) for entry in MCP_MARKETPLACE}
     existing = {str(r.get("id")): r for r in db.query(MCP_MARKETPLACE_COLLECTION)}
     written = 0
     for entry in MCP_MARKETPLACE:
         row = existing.get(str(entry["id"]))
         if row is None:
-            db.set(MCP_MARKETPLACE_COLLECTION, str(entry["id"]), dict(entry))
+            db.set(MCP_MARKETPLACE_COLLECTION, str(entry["id"]), dict(entry, seeded=True))
             written += 1
         elif any(row.get(k) != v for k, v in entry.items()):
-            db.set(MCP_MARKETPLACE_COLLECTION, str(entry["id"]), dict(entry))
+            db.set(MCP_MARKETPLACE_COLLECTION, str(entry["id"]), dict(entry, seeded=True))
+            written += 1
+    for row_id, row in existing.items():
+        if row_id in curated_ids:
+            continue
+        if row.get("seeded") or row_id in EXCLUDED_MARKETPLACE_IDS:
+            db.delete(MCP_MARKETPLACE_COLLECTION, row_id)
             written += 1
     return written
 
