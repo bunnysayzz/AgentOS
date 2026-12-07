@@ -21,7 +21,7 @@ requests>=2.31.0
 
 ### Pluggable storage backends (only needed for that backend)
 # Postgres driver for STORAGE_BACKEND=postgres (DATABASE_URL=postgresql://...)
-psycopg[binary]>=3.0.0
+psycopg[binary]>=3.3.9
 # MySQL driver for STORAGE_BACKEND=mysql (DATABASE_URL=mysql+pymysql://...)
 PyMySQL>=1.2.4
 # MongoDB driver for STORAGE_BACKEND=mongo (MONGODB_URI=mongodb://...)
