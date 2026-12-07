@@ -47,9 +47,10 @@ import time
 from datetime import datetime, timezone
 
 from app.core import deployment
-from app.core.db import FirestoreDB, now_iso
-from app.models.mcp import LLMProvider
+from app.core.db import AnyDB, now_iso
+from app.core.enums import EventSeverity, LLMProvider
 from app.schemas.mcp import ChatCompletionRequest, ChatMessage
+from app.schemas.telemetry import TelemetryEventCreate
 from app.services import (
     ab_testing,
     guardrails,
@@ -59,8 +60,6 @@ from app.services import (
     telemetry_service,
 )
 from app.services.guardrails import BudgetExceededError, InputBlockedError
-from app.models.telemetry import EventSeverity
-from app.schemas.telemetry import TelemetryEventCreate
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +87,7 @@ class ToolUnavailableError(RunError):
 # ─── Tool resolution (single copy; execution_engine imports this) ───
 
 
-async def load_agent_tools(db: FirestoreDB, agent: dict) -> list[dict]:
+async def load_agent_tools(db: AnyDB, agent: dict) -> list[dict]:
     """Resolve an agent's configured tools (active, not deleted).
 
     Every ref goes through the one resolver in
@@ -158,7 +157,7 @@ async def load_agent_tools(db: FirestoreDB, agent: dict) -> list[dict]:
     return tools
 
 
-async def resolve_tool_secret_refs(db: FirestoreDB, tool: dict) -> dict:
+async def resolve_tool_secret_refs(db: AnyDB, tool: dict) -> dict:
     """Return a copy of a tool with {{secrets.NAME}} refs resolved.
 
     The stored tool keeps the placeholders, so the plaintext never leaves
@@ -437,7 +436,7 @@ def _preferred_provider(agent: dict):
 
 
 async def _call_model(
-    db: FirestoreDB,
+    db: AnyDB,
     agent: dict,
     messages: list[ChatMessage],
     tool_schemas: list[dict] | None,
@@ -549,7 +548,7 @@ def _memory_mode(agent: dict) -> str:
     return mode if mode in ("off", "session", "workspace") else "session"
 
 
-async def _load_history(db: FirestoreDB, agent: dict, session_id: str, mode: str = "session") -> list[ChatMessage]:
+async def _load_history(db: AnyDB, agent: dict, session_id: str, mode: str = "session") -> list[ChatMessage]:
     """Session history + memory summaries for the run start.
 
     Conversation entries become history messages (last 10, oldest
@@ -600,11 +599,11 @@ async def _load_history(db: FirestoreDB, agent: dict, session_id: str, mode: str
     return history
 
 
-async def _store_turn(db: FirestoreDB, agent: dict, session_id: str, input_text: str, output: str) -> None:
+async def _store_turn(db: AnyDB, agent: dict, session_id: str, input_text: str, output: str) -> None:
     """Store the turn as session memory so the next run sees it."""
     try:
-        from app.services import memory_service
         from app.schemas.memory import MemoryEntryCreate
+        from app.services import memory_service
 
         await memory_service.create_entry(
             db,
@@ -626,7 +625,7 @@ async def _store_turn(db: FirestoreDB, agent: dict, session_id: str, input_text:
 
 
 async def _record_run_telemetry(
-    db: FirestoreDB, run: dict, agent: dict, status: str, error_message: str | None
+    db: AnyDB, run: dict, agent: dict, status: str, error_message: str | None
 ) -> None:
     """One telemetry event per run, best-effort. Never raises.
 
@@ -679,7 +678,7 @@ def _is_all_providers_error(content: str) -> bool:
 
 
 async def resolve_agent_system_prompt(
-    db: FirestoreDB, agent: dict
+    db: AnyDB, agent: dict
 ) -> tuple[str | None, str | None, int | None]:
     """Resolve the system prompt text an agent runs with.
 
@@ -716,7 +715,7 @@ async def resolve_agent_system_prompt(
 
 
 async def _save_run_output_as_artifact(
-    db: FirestoreDB, agent: dict, run: dict, final_content: str
+    db: AnyDB, agent: dict, run: dict, final_content: str
 ) -> dict | None:
     """Write a finished run's output as an artifact row (L28, explicit
     save step). The row carries ``run_id`` so Artifacts links back to
@@ -750,7 +749,7 @@ async def _save_run_output_as_artifact(
 
 
 async def run_agent_stream(
-    db: FirestoreDB,
+    db: AnyDB,
     agent: dict,
     input_text: str,
     session_id: str | None = None,
@@ -1413,7 +1412,7 @@ async def run_agent_stream(
 
 
 async def run_agent(
-    db: FirestoreDB,
+    db: AnyDB,
     agent: dict,
     input_text: str,
     session_id: str | None = None,
@@ -1480,7 +1479,7 @@ async def run_agent(
 
 
 async def continue_run(
-    db: FirestoreDB,
+    db: AnyDB,
     run: dict,
     agent: dict,
     user_id: str | None = None,

@@ -21,13 +21,12 @@ from datetime import datetime, timezone
 
 import httpx
 
+from app.core.collections import CUSTOM_MCP_SERVERS
 from app.core.config import settings
-from app.core.db import AttrDict, FirestoreDB, new_id, now_iso
+from app.core.db import AnyDB, AttrDict, new_id, now_iso
 from app.schemas.mcp import CustomMCPServerCreate, CustomMCPServerUpdate
 from app.services import secret_service
 from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed
-
-CUSTOM_MCP_SERVERS = "custom_mcp_servers"
 
 TRANSPORTS = ("streamable-http", "sse", "stdio")
 AUTH_TYPES = ("none", "bearer", "headers")
@@ -155,7 +154,7 @@ def _row_workspace(row: dict) -> str | None:
 
 
 async def list_custom_mcp_servers(
-    db: FirestoreDB, workspace_id: str | None, include_instance: bool = False
+    db: AnyDB, workspace_id: str | None, include_instance: bool = False
 ) -> list[dict]:
     """Servers for a workspace (plus instance-level ones when asked)."""
     rows = db.query(CUSTOM_MCP_SERVERS)
@@ -170,19 +169,19 @@ async def list_custom_mcp_servers(
     return out
 
 
-async def list_instance_mcp_servers(db: FirestoreDB) -> list[dict]:
+async def list_instance_mcp_servers(db: AnyDB) -> list[dict]:
     """Instance-level servers (admins only)."""
     rows = [r for r in db.query(CUSTOM_MCP_SERVERS) if _row_workspace(r) is None]
     rows.sort(key=lambda r: (r.get("name") or "").lower())
     return [_public_server(r) for r in rows]
 
 
-async def get_custom_mcp_server(db: FirestoreDB, server_id: str) -> dict | None:
+async def get_custom_mcp_server(db: AnyDB, server_id: str) -> dict | None:
     return db.get(CUSTOM_MCP_SERVERS, str(server_id))
 
 
 async def create_custom_mcp_server(
-    db: FirestoreDB, workspace_id: str | None, data_in: CustomMCPServerCreate
+    db: AnyDB, workspace_id: str | None, data_in: CustomMCPServerCreate
 ) -> tuple[dict, dict]:
     """Create a server, then test it right away (Dify/n8n pattern).
 
@@ -223,7 +222,7 @@ async def create_custom_mcp_server(
 
 
 async def update_custom_mcp_server(
-    db: FirestoreDB, server: dict, data_in: CustomMCPServerUpdate
+    db: AnyDB, server: dict, data_in: CustomMCPServerUpdate
 ) -> tuple[dict, dict | None]:
     """Update a server. URL/transport/auth changes re-run the test."""
     data = data_in.model_dump(exclude_unset=True)
@@ -267,11 +266,11 @@ async def update_custom_mcp_server(
     return _public_server(db.get(CUSTOM_MCP_SERVERS, server["id"])), result
 
 
-async def delete_custom_mcp_server(db: FirestoreDB, server: dict) -> None:
+async def delete_custom_mcp_server(db: AnyDB, server: dict) -> None:
     db.delete(CUSTOM_MCP_SERVERS, server["id"])
 
 
-async def set_custom_mcp_server_enabled(db: FirestoreDB, server: dict, enabled: bool) -> dict:
+async def set_custom_mcp_server_enabled(db: AnyDB, server: dict, enabled: bool) -> dict:
     server["enabled"] = bool(enabled)
     server["updated_at"] = now_iso()
     db.set(CUSTOM_MCP_SERVERS, server["id"], server)
@@ -281,7 +280,7 @@ async def set_custom_mcp_server_enabled(db: FirestoreDB, server: dict, enabled: 
 # ─── Auth + secret refs ──────────────────────────────────
 
 
-async def _resolved_headers(db: FirestoreDB, server: dict) -> dict[str, str]:
+async def _resolved_headers(db: AnyDB, server: dict) -> dict[str, str]:
     """Auth headers with {{secrets.NAME}} refs resolved server-side."""
     workspace_id = _row_workspace(server)
     headers: dict[str, str] = {}
@@ -300,7 +299,7 @@ async def _resolved_headers(db: FirestoreDB, server: dict) -> dict[str, str]:
     return headers
 
 
-async def _resolved_env(db: FirestoreDB, server: dict) -> dict[str, str]:
+async def _resolved_env(db: AnyDB, server: dict) -> dict[str, str]:
     """stdio env with {{secrets.NAME}} refs resolved server-side."""
     workspace_id = _row_workspace(server)
     env = _decrypt_blob(server.get("encrypted_env"))
@@ -450,7 +449,7 @@ async def _list_tools_via_sse(client: httpx.AsyncClient, url: str, headers: dict
     if not endpoint:
         raise CustomMCPError("SSE stream gave no endpoint event")
     if endpoint.startswith("/"):
-        from urllib.parse import urlparse, urljoin
+        from urllib.parse import urljoin, urlparse
 
         base = urlparse(url)
         endpoint = f"{base.scheme}://{base.netloc}{endpoint}"
@@ -461,7 +460,7 @@ async def _list_tools_via_sse(client: httpx.AsyncClient, url: str, headers: dict
     return await _list_tools_via_http(client, endpoint, headers)
 
 
-async def _list_tools_via_stdio(db: FirestoreDB, server: dict, timeout_seconds: int = 15) -> list[dict]:
+async def _list_tools_via_stdio(db: AnyDB, server: dict, timeout_seconds: int = 15) -> list[dict]:
     """stdio transport: spawn the allowlisted command, speak JSON-RPC."""
     import os
 
@@ -529,7 +528,7 @@ def _server_timeout(server: dict) -> int:
         return 15
 
 
-async def _probe_tools(db: FirestoreDB, server: dict) -> list[dict]:
+async def _probe_tools(db: AnyDB, server: dict) -> list[dict]:
     """List a server's tools over its transport (raises CustomMCPError)."""
     transport = server.get("transport") or "streamable-http"
     if transport == "stdio":
@@ -561,7 +560,7 @@ async def _probe_tools(db: FirestoreDB, server: dict) -> list[dict]:
 
 
 async def verify_custom_mcp_server(
-    db: FirestoreDB, workspace_id: str | None, data_in: CustomMCPServerCreate
+    db: AnyDB, workspace_id: str | None, data_in: CustomMCPServerCreate
 ) -> dict:
     """Verify Connection (Open WebUI pattern): handshake + tool discovery
     against an unsaved server config. Nothing is stored; the form shows
@@ -605,7 +604,7 @@ async def verify_custom_mcp_server(
         return {"server_id": "preview", "success": False, "message": str(e), "tools": []}
 
 
-async def test_custom_mcp_server(db: FirestoreDB, server: dict) -> dict:
+async def test_custom_mcp_server(db: AnyDB, server: dict) -> dict:
     """Test a server (initialize + tools/list) and store the outcome."""
     server_id = server["id"]
     try:
@@ -660,7 +659,7 @@ def _snapshot_age_minutes(server: dict) -> float | None:
 
 
 async def refresh_server_tools(
-    db: FirestoreDB, server: dict, force: bool = False
+    db: AnyDB, server: dict, force: bool = False
 ) -> dict:
     """Re-list one server's tools and store the diff.
 
@@ -745,7 +744,7 @@ async def refresh_server_tools(
     }
 
 
-async def refresh_all_stale_servers(db: FirestoreDB, max_age_minutes: int = 60) -> dict:
+async def refresh_all_stale_servers(db: AnyDB, max_age_minutes: int = 60) -> dict:
     """Hourly refresh hook: re-list every enabled server whose snapshot
     is older than ``max_age_minutes`` (or never tested). Best-effort
     per server; one dead server never stops the rest. Returns
@@ -770,7 +769,7 @@ async def refresh_all_stale_servers(db: FirestoreDB, max_age_minutes: int = 60) 
 
 
 async def call_custom_mcp_tool(
-    db: FirestoreDB, workspace_id: str | None, server_id: str, tool_name: str, args: dict
+    db: AnyDB, workspace_id: str | None, server_id: str, tool_name: str, args: dict
 ) -> dict:
     """Call one tool on a remote MCP server (agent execution path)."""
     server = await get_custom_mcp_server(db, server_id)
@@ -856,7 +855,7 @@ async def _sse_endpoint(client: httpx.AsyncClient, url: str, headers: dict) -> s
     return urljoin(url, endpoint)
 
 
-async def _call_stdio_tool(db: FirestoreDB, server: dict, tool_name: str, args: dict) -> dict:
+async def _call_stdio_tool(db: AnyDB, server: dict, tool_name: str, args: dict) -> dict:
     """Call one tool on a stdio server (only when stdio is enabled)."""
     import os
 
@@ -909,7 +908,7 @@ async def _call_stdio_tool(db: FirestoreDB, server: dict, tool_name: str, args: 
 
 
 async def list_enabled_mcp_tools(
-    db: FirestoreDB, workspace_id: str | None
+    db: AnyDB, workspace_id: str | None
 ) -> tuple[list[dict], list[dict]]:
     """Synthetic tool rows for every enabled server in a workspace.
 

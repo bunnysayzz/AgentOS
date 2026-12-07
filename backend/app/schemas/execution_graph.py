@@ -2,9 +2,10 @@
 
 from datetime import datetime
 from uuid import UUID
+
 from pydantic import BaseModel, Field
 
-from app.models.execution_graph import NodeType, NodeStatus
+from app.core.enums import NodeStatus, NodeType
 
 
 class ExecutionGraphNodeResponse(BaseModel):

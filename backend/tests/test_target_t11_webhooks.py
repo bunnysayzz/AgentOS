@@ -17,9 +17,12 @@ from datetime import datetime, timezone
 import pytest
 
 from app.core.db import FirestoreDB
-from app.models.agent import AgentStatus
-from app.models.mcp import LLMProvider
-from app.models.workflow import WorkflowExecutionStatus, WorkflowStatus
+from app.core.enums import (
+    AgentStatus,
+    LLMProvider,
+    WorkflowExecutionStatus,
+    WorkflowStatus,
+)
 from app.schemas.agent import AgentCreate
 from app.schemas.mcp import ChatCompletionResponse
 from app.schemas.workflow import WorkflowCreate

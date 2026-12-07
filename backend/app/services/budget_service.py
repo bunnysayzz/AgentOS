@@ -2,10 +2,8 @@
 
 from datetime import datetime, timedelta, timezone
 
-from app.core.db import FirestoreDB
-from app.services.mcp_service import LLM_CALLS
-
-WORKSPACES = "workspaces"
+from app.core.collections import LLM_CALLS, WORKSPACES
+from app.core.db import AnyDB
 
 # Key on the workspace budget settings that records which alert state was
 # last delivered, so webhook notifications fire once per threshold crossing
@@ -51,7 +49,7 @@ LEGACY_DEFAULT_BUDGET = {
 }
 
 
-def get_budget_settings(db: FirestoreDB, workspace_id: str) -> dict:
+def get_budget_settings(db: AnyDB, workspace_id: str) -> dict:
     """Get budget settings for a workspace.
 
     Unknown workspace id: the capped default (fail closed). Existing
@@ -71,7 +69,7 @@ def get_budget_settings(db: FirestoreDB, workspace_id: str) -> dict:
     return merged
 
 
-def update_budget_settings(db: FirestoreDB, workspace_id: str, budget_in: dict) -> dict:
+def update_budget_settings(db: AnyDB, workspace_id: str, budget_in: dict) -> dict:
     """Update budget settings for a workspace.
 
     ``alert_emails`` is dropped on the floor when it shows up: email
@@ -95,7 +93,7 @@ def update_budget_settings(db: FirestoreDB, workspace_id: str, budget_in: dict) 
 
 # ─── Cost Tracking ────────────────────────────────────
 
-def get_period_costs(db: FirestoreDB, workspace_id: str, period: str = "monthly") -> dict:
+def get_period_costs(db: AnyDB, workspace_id: str, period: str = "monthly") -> dict:
     """Get cost breakdown for a workspace."""
     now = datetime.now(timezone.utc)
     
@@ -154,7 +152,7 @@ def _period_start(period: str) -> tuple[datetime, str]:
     return now - timedelta(days=30), "30d"
 
 
-def _rows_in_period(db: FirestoreDB, workspace_id: str, period: str = "monthly") -> list[dict]:
+def _rows_in_period(db: AnyDB, workspace_id: str, period: str = "monthly") -> list[dict]:
     """Ledger rows for a workspace inside the period. One ledger: llm_calls."""
     start_of_period, _ = _period_start(period)
     start_iso = start_of_period.isoformat()
@@ -164,7 +162,7 @@ def _rows_in_period(db: FirestoreDB, workspace_id: str, period: str = "monthly")
     ]
 
 
-def get_cost_breakdown(db: FirestoreDB, workspace_id: str, period: str = "monthly") -> dict:
+def get_cost_breakdown(db: AnyDB, workspace_id: str, period: str = "monthly") -> dict:
     """Cost breakdown by agent and by user, from the same llm_calls ledger.
 
     Rows recorded before user ids were stamped carry no ``user_id`` and
@@ -206,7 +204,7 @@ def get_cost_breakdown(db: FirestoreDB, workspace_id: str, period: str = "monthl
     }
 
 
-def get_agent_spend(db: FirestoreDB, workspace_id: str, agent_id: str, period: str = "monthly") -> float:
+def get_agent_spend(db: AnyDB, workspace_id: str, agent_id: str, period: str = "monthly") -> float:
     """What one agent spent in the period, from the llm_calls ledger."""
     return round(sum(
         (call.get("cost_usd") or 0)
@@ -215,7 +213,7 @@ def get_agent_spend(db: FirestoreDB, workspace_id: str, agent_id: str, period: s
     ), 6)
 
 
-def get_user_spend(db: FirestoreDB, workspace_id: str, user_id: str, period: str = "monthly") -> float:
+def get_user_spend(db: AnyDB, workspace_id: str, user_id: str, period: str = "monthly") -> float:
     """What one user spent in the period, from the llm_calls ledger."""
     return round(sum(
         (call.get("cost_usd") or 0)
@@ -224,7 +222,7 @@ def get_user_spend(db: FirestoreDB, workspace_id: str, user_id: str, period: str
     ), 6)
 
 
-def check_budget(db: FirestoreDB, workspace_id: str) -> dict:
+def check_budget(db: AnyDB, workspace_id: str) -> dict:
     """Check if workspace is over/at budget. Returns status + details."""
     budget = get_budget_settings(db, workspace_id)
     monthly = get_period_costs(db, workspace_id, "monthly")
@@ -286,7 +284,7 @@ def check_budget(db: FirestoreDB, workspace_id: str) -> dict:
     }
 
 
-async def check_budget_and_notify(db: FirestoreDB, workspace_id: str) -> dict:
+async def check_budget_and_notify(db: AnyDB, workspace_id: str) -> dict:
     """Check budget and deliver webhook alerts on newly crossed thresholds.
 
     Fires at most once per alert state (e.g. monthly_exceeded) until the

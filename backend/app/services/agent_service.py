@@ -7,13 +7,11 @@ import uuid
 from datetime import datetime, timezone
 
 from app.core import deployment
-from app.core.db import FirestoreDB, now_iso, stamp
-from app.models.agent import AgentStatus, ExecutionStatus
-from app.schemas.agent import AgentCreate, AgentUpdate, AgentExecutionCreate
+from app.core.collections import AGENTS, GALLERY_SNAPSHOTS
+from app.core.db import AnyDB, now_iso, stamp
+from app.core.enums import AgentStatus, ExecutionStatus
+from app.schemas.agent import AgentCreate, AgentExecutionCreate, AgentUpdate
 from app.services import auth_service, run_store, workspace_service
-
-AGENTS = "agents"
-GALLERY_SNAPSHOTS = "gallery_snapshots"
 
 # Fields frozen into a gallery snapshot at publish time: everything the
 # gallery serves and a clone copies. Anything not listed here (status,
@@ -103,7 +101,7 @@ def _validate_model_provider(provider: str) -> None:
     no gateway code knows, and the run failed later with a confusing
     routing error instead of a clear refusal at create time.
     """
-    from app.models.mcp import LLMProvider
+    from app.core.enums import LLMProvider
 
     try:
         LLMProvider(str(provider or "").strip().lower())
@@ -112,14 +110,14 @@ def _validate_model_provider(provider: str) -> None:
 
 
 async def agent_provider_warnings(
-    db: FirestoreDB, provider_slug: str, workspace_id: str
+    db: AnyDB, provider_slug: str, workspace_id: str
 ) -> list[str]:
     """Warnings for an agent's provider: a known provider with no
     configured key yet. The agent is still created (keys can be added
     after), but the caller sees the warning on the response instead of
     finding out at run time.
     """
-    from app.models.mcp import LLMProvider
+    from app.core.enums import LLMProvider
     from app.services import provider_service
 
     try:
@@ -143,7 +141,7 @@ async def agent_provider_warnings(
 
 
 async def _validate_prompt_binding(
-    db: FirestoreDB, workspace_id: str, prompt_id: str | None, prompt_version: int | None
+    db: AnyDB, workspace_id: str, prompt_id: str | None, prompt_version: int | None
 ) -> None:
     """Check a prompt binding points at a real prompt + version.
 
@@ -171,7 +169,7 @@ async def _validate_prompt_binding(
 
 
 async def _validate_tool_secret_refs(
-    db: FirestoreDB, workspace_id: str, tool_ids: list | None
+    db: AnyDB, workspace_id: str, tool_ids: list | None
 ) -> None:
     """Bind-time check (T16/G29): a bound tool's {{secrets.NAME}} refs
     must name live secrets in this workspace, or the bind is a 400
@@ -207,7 +205,7 @@ async def _validate_tool_secret_refs(
             )
 
 
-async def create_agent(db: FirestoreDB, workspace_id: str, agent_in: AgentCreate) -> dict:
+async def create_agent(db: AnyDB, workspace_id: str, agent_in: AgentCreate) -> dict:
     """Create a new agent within a workspace."""
     _validate_model_provider(agent_in.model_provider)
     await _validate_prompt_binding(
@@ -239,7 +237,7 @@ async def create_agent(db: FirestoreDB, workspace_id: str, agent_in: AgentCreate
     return agent
 
 
-async def get_agent_by_id(db: FirestoreDB, agent_id: str) -> dict | None:
+async def get_agent_by_id(db: AnyDB, agent_id: str) -> dict | None:
     """Get an agent by ID."""
     agent = db.get(AGENTS, str(agent_id))
     if agent is None or agent.get("deleted_at"):
@@ -248,7 +246,7 @@ async def get_agent_by_id(db: FirestoreDB, agent_id: str) -> dict | None:
 
 
 async def list_workspace_agents(
-    db: FirestoreDB, workspace_id: str, page: int = 1, page_size: int = 50
+    db: AnyDB, workspace_id: str, page: int = 1, page_size: int = 50
 ) -> tuple[list[dict], int]:
     """List all agents in a workspace with pagination."""
     rows = [r for r in db.query(AGENTS, "workspace_id", str(workspace_id)) if not r.get("deleted_at")]
@@ -258,7 +256,7 @@ async def list_workspace_agents(
     return rows[start : start + page_size], total
 
 
-async def update_agent(db: FirestoreDB, agent: dict, agent_in: AgentUpdate) -> dict:
+async def update_agent(db: AnyDB, agent: dict, agent_in: AgentUpdate) -> dict:
     """Update an agent."""
     update_data = agent_in.model_dump(exclude_unset=True)
     if "model_provider" in update_data and update_data.get("model_provider"):
@@ -296,7 +294,7 @@ async def update_agent(db: FirestoreDB, agent: dict, agent_in: AgentUpdate) -> d
     return agent
 
 
-async def delete_agent(db: FirestoreDB, agent: dict) -> None:
+async def delete_agent(db: AnyDB, agent: dict) -> None:
     """Soft-delete an agent."""
     agent["deleted_at"] = now_iso()
     agent["status"] = AgentStatus.ARCHIVED.value
@@ -311,7 +309,7 @@ async def delete_agent(db: FirestoreDB, agent: dict) -> None:
 # ─── Gallery (publish / unpublish / clone) ─────────────
 
 
-def get_latest_snapshot(db: FirestoreDB, agent_id: str) -> dict | None:
+def get_latest_snapshot(db: AnyDB, agent_id: str) -> dict | None:
     """The newest gallery snapshot for an agent, or None."""
     rows = db.query(GALLERY_SNAPSHOTS, "agent_id", str(agent_id))
     if not rows:
@@ -319,13 +317,13 @@ def get_latest_snapshot(db: FirestoreDB, agent_id: str) -> dict | None:
     return max(rows, key=lambda r: (r.get("snapshot_version") or 0, r.get("created_at") or ""))
 
 
-def _delete_snapshots(db: FirestoreDB, agent_id: str) -> None:
+def _delete_snapshots(db: AnyDB, agent_id: str) -> None:
     for snap in db.query(GALLERY_SNAPSHOTS, "agent_id", str(agent_id)):
         db.delete(GALLERY_SNAPSHOTS, str(snap["id"]))
 
 
 def _write_snapshot(
-    db: FirestoreDB, agent: dict, version: int, published_at: str
+    db: AnyDB, agent: dict, version: int, published_at: str
 ) -> dict:
     """Freeze the live agent's publishable fields as a snapshot row.
 
@@ -344,7 +342,7 @@ def _write_snapshot(
     return snap
 
 
-def _backfill_snapshot(db: FirestoreDB, agent: dict) -> dict:
+def _backfill_snapshot(db: AnyDB, agent: dict) -> dict:
     """Lazy migration for agents published before snapshots existed.
 
     The gallery never serves a live row, not even a legacy publish:
@@ -356,7 +354,7 @@ def _backfill_snapshot(db: FirestoreDB, agent: dict) -> dict:
     )
 
 
-def _snapshot_view(db: FirestoreDB, agent: dict, snap: dict) -> dict:
+def _snapshot_view(db: AnyDB, agent: dict, snap: dict) -> dict:
     """An agent-shaped dict built from the frozen snapshot.
 
     The id stays the live agent's id (gallery URLs and clone-by-id
@@ -382,7 +380,7 @@ def _snapshot_view(db: FirestoreDB, agent: dict, snap: dict) -> dict:
     return view
 
 
-def _published_view(db: FirestoreDB, agent: dict) -> dict | None:
+def _published_view(db: AnyDB, agent: dict) -> dict | None:
     """The enriched gallery view of a live agent row, or None.
 
     Returns None when the agent is not published or is deleted. The
@@ -395,7 +393,7 @@ def _published_view(db: FirestoreDB, agent: dict) -> dict | None:
     return _enrich_gallery_agent(db, _snapshot_view(db, agent, snap))
 
 
-async def set_published(db: FirestoreDB, agent: dict, published: bool) -> dict:
+async def set_published(db: AnyDB, agent: dict, published: bool) -> dict:
     """Publish or unpublish an agent in the public community gallery.
 
     Only ACTIVE agents can be published - a draft/paused agent has no place
@@ -425,7 +423,7 @@ async def set_published(db: FirestoreDB, agent: dict, published: bool) -> dict:
     return agent
 
 
-def _enrich_gallery_agent(db: FirestoreDB, agent: dict) -> dict:
+def _enrich_gallery_agent(db: AnyDB, agent: dict) -> dict:
     """Attach public metadata (author username, workspace name) to an agent."""
     ws = None
     if agent.get("workspace_id"):
@@ -441,7 +439,7 @@ def _enrich_gallery_agent(db: FirestoreDB, agent: dict) -> dict:
 
 
 async def list_published_agents(
-    db: FirestoreDB, page: int = 1, page_size: int = 24
+    db: AnyDB, page: int = 1, page_size: int = 24
 ) -> tuple[list[dict], int]:
     """List all published agents (newest first) with author info.
 
@@ -462,7 +460,7 @@ async def list_published_agents(
     return views[start : start + page_size], total
 
 
-async def get_published_agent_by_id(db: FirestoreDB, agent_id: str) -> dict | None:
+async def get_published_agent_by_id(db: AnyDB, agent_id: str) -> dict | None:
     """Get a single published agent (public gallery view).
 
     Returns the frozen snapshot, not the live row: the demo guest chat
@@ -475,7 +473,7 @@ async def get_published_agent_by_id(db: FirestoreDB, agent_id: str) -> dict | No
     return _published_view(db, agent)
 
 
-async def clone_agent(db: FirestoreDB, source: dict, target_workspace_id: str) -> dict:
+async def clone_agent(db: AnyDB, source: dict, target_workspace_id: str) -> dict:
     """Clone a published agent into another workspace.
 
     Safety: secrets are workspace-scoped and encrypted, and tool bindings are
@@ -650,7 +648,7 @@ def _get_clone_lock(key: str) -> asyncio.Lock:
     return lock
 
 
-def _find_clone(db: FirestoreDB, source: dict, target_workspace_id: str) -> dict | None:
+def _find_clone(db: AnyDB, source: dict, target_workspace_id: str) -> dict | None:
     """Return the live clone of a gallery agent in a workspace, if any.
 
     Matches by ``cloned_from`` first, and by name among gallery clones
@@ -676,7 +674,7 @@ def _find_clone(db: FirestoreDB, source: dict, target_workspace_id: str) -> dict
 
 
 async def clone_agent_idempotent(
-    db: FirestoreDB, source: dict, target_workspace_id: str
+    db: AnyDB, source: dict, target_workspace_id: str
 ) -> tuple[dict, bool]:
     """Clone a gallery agent, returning the existing draft when one exists.
 
@@ -694,7 +692,7 @@ async def clone_agent_idempotent(
         return await clone_agent(db, source, str(target_workspace_id)), True
 
 
-def dedupe_cloned_agents(db: FirestoreDB) -> dict:
+def dedupe_cloned_agents(db: AnyDB) -> dict:
     """Soft-delete extra clones of the same gallery agent in a workspace.
 
     One-time repair for clones created before cloning was idempotent (or
@@ -746,7 +744,7 @@ def _user_text_from_input(input_data: dict | None) -> str:
     return "Run the agent."
 
 
-async def _load_run(db: FirestoreDB, execution: dict) -> dict:
+async def _load_run(db: AnyDB, execution: dict) -> dict:
     """Reload the run row behind an execution dict (or projection)."""
     run = await run_store.get_run(db, str(execution.get("id") or ""))
     if run is None:
@@ -771,7 +769,7 @@ def _transition_status(run: dict) -> str:
 
 
 async def create_execution(
-    db: FirestoreDB, agent_id: str, exec_in: AgentExecutionCreate | None = None, user_id: str | None = None
+    db: AnyDB, agent_id: str, exec_in: AgentExecutionCreate | None = None, user_id: str | None = None
 ) -> dict:
     """Create a new execution for an agent.
 
@@ -800,7 +798,7 @@ async def create_execution(
     return run_store.project_execution(run)
 
 
-async def get_execution_by_id(db: FirestoreDB, execution_id: str) -> dict | None:
+async def get_execution_by_id(db: AnyDB, execution_id: str) -> dict | None:
     """Get an execution by ID (the run row, projected)."""
     run = await run_store.get_run(db, str(execution_id))
     if run is None:
@@ -809,7 +807,7 @@ async def get_execution_by_id(db: FirestoreDB, execution_id: str) -> dict | None
 
 
 async def list_agent_executions(
-    db: FirestoreDB,
+    db: AnyDB,
     agent_id: str,
     page: int = 1,
     page_size: int = 50,
@@ -827,7 +825,7 @@ async def list_agent_executions(
     return projected[start : start + page_size], total
 
 
-async def start_execution(db: FirestoreDB, execution: dict) -> dict:
+async def start_execution(db: AnyDB, execution: dict) -> dict:
     """Start an execution (PENDING -> RUNNING)."""
     run = await _load_run(db, execution)
     validate_transition(ExecutionStatus(_transition_status(run)), ExecutionStatus.RUNNING)
@@ -838,7 +836,7 @@ async def start_execution(db: FirestoreDB, execution: dict) -> dict:
 
 
 async def complete_execution(
-    db: FirestoreDB,
+    db: AnyDB,
     execution: dict,
     output_data: dict | None = None,
     prompt_tokens: int | None = None,
@@ -873,7 +871,7 @@ async def complete_execution(
     return run_store.project_execution(run)
 
 
-async def fail_execution(db: FirestoreDB, execution: dict, error_message: str) -> dict:
+async def fail_execution(db: AnyDB, execution: dict, error_message: str) -> dict:
     """Fail an execution (RUNNING -> FAILED)."""
     run = await _load_run(db, execution)
     validate_transition(ExecutionStatus(_transition_status(run)), ExecutionStatus.FAILED)
@@ -881,7 +879,7 @@ async def fail_execution(db: FirestoreDB, execution: dict, error_message: str) -
     return run_store.project_execution(run)
 
 
-async def cancel_execution(db: FirestoreDB, execution: dict) -> dict:
+async def cancel_execution(db: AnyDB, execution: dict) -> dict:
     """Cancel an execution (any active state -> CANCELLED)."""
     run = await _load_run(db, execution)
     validate_transition(ExecutionStatus(_transition_status(run)), ExecutionStatus.CANCELLED)
@@ -889,7 +887,7 @@ async def cancel_execution(db: FirestoreDB, execution: dict) -> dict:
     return run_store.project_execution(run)
 
 
-async def pause_execution(db: FirestoreDB, execution: dict) -> dict:
+async def pause_execution(db: AnyDB, execution: dict) -> dict:
     """Pause an execution (RUNNING -> PAUSED)."""
     run = await _load_run(db, execution)
     validate_transition(ExecutionStatus(_transition_status(run)), ExecutionStatus.PAUSED)
@@ -898,7 +896,7 @@ async def pause_execution(db: FirestoreDB, execution: dict) -> dict:
     return run_store.project_execution(run)
 
 
-async def resume_execution(db: FirestoreDB, execution: dict) -> dict:
+async def resume_execution(db: AnyDB, execution: dict) -> dict:
     """Resume a paused execution (PAUSED -> RUNNING)."""
     run = await _load_run(db, execution)
     validate_transition(ExecutionStatus(_transition_status(run)), ExecutionStatus.RUNNING)
@@ -911,7 +909,7 @@ async def resume_execution(db: FirestoreDB, execution: dict) -> dict:
 
 
 async def list_session_executions(
-    db: FirestoreDB, session_id: str, workspace_id: str | None = None, agent_id: str | None = None
+    db: AnyDB, session_id: str, workspace_id: str | None = None, agent_id: str | None = None
 ) -> list[dict]:
     """List all executions in a session, optionally scoped to a workspace."""
     rows = [r for r in db.query(run_store.RUNS, "session_id", session_id)]

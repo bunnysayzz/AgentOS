@@ -14,7 +14,7 @@ from httpx import AsyncClient
 class TestRoleCaseInsensitivity:
     async def test_schema_accepts_uppercase_role(self):
         """The UI sends 'MEMBER'/'ADMIN'; the schema must normalize to lowercase."""
-        from app.models.workspace import MembershipRole
+        from app.core.enums import MembershipRole
         from app.schemas.workspace import WorkspaceMemberAdd, WorkspaceMemberUpdate
 
         add = WorkspaceMemberAdd(user_id="ed0dffdf-bf32-4655-bf95-7caacb9b6383", role="MEMBER")

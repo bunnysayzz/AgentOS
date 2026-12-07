@@ -4,21 +4,25 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
+from app.api.deps import (
+    get_current_active_user,
+    get_current_user_or_guest,
+    is_guest_user,
+)
 from app.core.config import settings
-from app.core.db import FirestoreDB
 from app.core.database import get_db
-from app.api.deps import get_current_active_user, get_current_user_or_guest, is_guest_user
+from app.core.db import AnyDB
+from app.core.enums import MembershipRole
+from app.core.rows import UserRow, WorkspaceRow
 from app.schemas.workspace import (
     WorkspaceCreate,
-    WorkspaceUpdate,
+    WorkspaceMemberAdd,
+    WorkspaceMemberResponse,
+    WorkspaceMemberUpdate,
     WorkspaceResponse,
     WorkspaceStatsResponse,
-    WorkspaceMemberResponse,
-    WorkspaceMemberAdd,
-    WorkspaceMemberUpdate,
+    WorkspaceUpdate,
 )
-from app.models.user import User
-from app.models.workspace import Workspace, MembershipRole
 from app.services import workspace_service
 from app.services.auth_service import get_user_by_id
 from app.services.dashboard_service import get_workspace_resource_counts
@@ -199,9 +203,9 @@ def workspace_access(
     async def _check(
         workspace_id: UUID,
         request: Request,
-        db: FirestoreDB = Depends(get_db),
-        current_user: dict = Depends(user_dep),
-    ):
+        db: AnyDB = Depends(get_db),
+        current_user: UserRow = Depends(user_dep),
+    ) -> WorkspaceRow:
         if minimum_role in (MembershipRole.ADMIN, MembershipRole.OWNER):
             required_scope = "admin"
         elif request.method in ("GET", "HEAD"):
@@ -228,8 +232,8 @@ def workspace_access(
 async def list_workspaces(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
-    db: FirestoreDB = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """List all workspaces the current user has access to."""
     workspaces, total = await workspace_service.list_user_workspaces(
@@ -250,8 +254,8 @@ async def list_workspaces(
 @router.post("/", response_model=WorkspaceResponse, status_code=status.HTTP_201_CREATED)
 async def create_workspace(
     workspace_in: WorkspaceCreate,
-    db: FirestoreDB = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Create a new workspace."""
     try:
@@ -273,9 +277,9 @@ async def create_workspace(
 @router.get("/{workspace_id}", response_model=WorkspaceResponse)
 @router.get("/{workspace_id}/", response_model=WorkspaceResponse)
 async def get_workspace(
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_user_or_guest),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_user_or_guest),
 ):
     """Get workspace details (guests: demo workspace only)."""
     count = await workspace_service.get_member_count(db, workspace.id)
@@ -292,8 +296,8 @@ async def get_workspace(
 @router.get("/{workspace_id}/stats", response_model=WorkspaceStatsResponse)
 @router.get("/{workspace_id}/stats/", response_model=WorkspaceStatsResponse)
 async def get_workspace_stats(
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    db: AnyDB = Depends(get_db),
 ):
     """Resource counts for the workspace overview cards (guests: demo only).
 
@@ -311,8 +315,8 @@ async def get_workspace_stats(
 @router.patch("/{workspace_id}/", response_model=WorkspaceResponse)
 async def update_workspace(
     workspace_in: WorkspaceUpdate,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Update a workspace (Admin+ required)."""
     workspace = await workspace_service.update_workspace(db, workspace, workspace_in)
@@ -325,8 +329,8 @@ async def update_workspace(
 @router.delete("/{workspace_id}", status_code=status.HTTP_204_NO_CONTENT)
 @router.delete("/{workspace_id}/", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_workspace(
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.OWNER)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.OWNER)),
+    db: AnyDB = Depends(get_db),
 ):
     """Delete a workspace (Owner only)."""
     await workspace_service.delete_workspace(db, workspace)
@@ -339,8 +343,8 @@ async def delete_workspace(
 @router.get("/{workspace_id}/members", response_model=list[WorkspaceMemberResponse])
 @router.get("/{workspace_id}/members/", response_model=list[WorkspaceMemberResponse])
 async def list_members(
-    workspace: Workspace = Depends(workspace_access()),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    db: AnyDB = Depends(get_db),
 ):
     """List all members of a workspace."""
     members = await workspace_service.list_members(db, workspace)
@@ -354,8 +358,8 @@ async def list_members(
 )
 async def add_member(
     member_in: WorkspaceMemberAdd,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Add a member to a workspace (Admin+)."""
     try:
@@ -378,8 +382,8 @@ async def add_member(
 async def update_member_role(
     user_id: UUID,
     member_in: WorkspaceMemberUpdate,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Update a member's role (Admin+). Cannot change the owner's role."""
     try:
@@ -404,8 +408,8 @@ async def update_member_role(
 @router.delete("/{workspace_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def remove_member(
     user_id: UUID,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Remove a member from a workspace (Admin+). Cannot remove the owner."""
     try:

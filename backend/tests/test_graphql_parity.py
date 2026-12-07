@@ -518,7 +518,7 @@ class TestDashboardParity:
 # ─── PR 5: runs and telemetry ───────────────────────────────────
 
 from app.core.db import now_iso
-from app.models.telemetry import AuditAction
+from app.core.enums import AuditAction
 from app.schemas.telemetry import TelemetryEventCreate
 from app.services import mcp_service, run_store, telemetry_service
 
@@ -543,7 +543,7 @@ async def _seed_run(db, agent_row, session_id="sess-1", **overrides):
         **overrides,
     )
     run["started_at"] = now_iso()
-    from app.models.mcp import LLMProvider
+    from app.core.enums import LLMProvider
 
     mcp_service._record_call(
         db, run.get("workspace_id"), run.get("agent_id"),

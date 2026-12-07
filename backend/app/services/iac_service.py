@@ -1,18 +1,14 @@
 """Infrastructure as Code service - YAML export/import for agents, workflows, prompts."""
 
 from app.core import deployment
-from app.core.db import FirestoreDB, now_iso, stamp
+from app.core.collections import AGENTS, PROMPT_VERSIONS, PROMPTS, TOOLS, WORKFLOWS
+from app.core.db import AnyDB, now_iso, stamp
 from app.services.tool_service import is_valid_tool_row
 
-AGENTS = "agents"
-WORKFLOWS = "workflows"
-PROMPTS = "prompts"
-PROMPT_VERSIONS = "prompt_versions"
-TOOLS = "tools"
 IAC_VERSION = "1.0"
 
 
-def export_workspace_as_iac(db: FirestoreDB, workspace_id: str) -> dict:
+def export_workspace_as_iac(db: AnyDB, workspace_id: str) -> dict:
     """Export all workspace resources as IaC manifest.
 
     Tools use the same rule as the Tools page (tool_service
@@ -107,7 +103,7 @@ def _export_tool(tool: dict) -> dict:
 
 
 def import_iac_to_workspace(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     manifest: dict,
     dry_run: bool = False,

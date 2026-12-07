@@ -18,10 +18,8 @@ import json
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from app.core.db import FirestoreDB, new_id, now_iso
-from app.services.webhook_debugger import WEBHOOK_LOGS
-
-TOKENS = "webhook_tokens"
+from app.core.collections import TOKENS, WEBHOOK_LOGS
+from app.core.db import AnyDB, new_id, now_iso
 
 TARGET_TYPES = ("workflow", "agent", "team", "orchestrator")
 
@@ -46,7 +44,7 @@ def _public_token(row: dict) -> dict:
     }
 
 
-def _active_rows(db: FirestoreDB, target_type: str, target_id: str) -> list[dict]:
+def _active_rows(db: AnyDB, target_type: str, target_id: str) -> list[dict]:
     return [
         r for r in db.query(TOKENS, "target_id", str(target_id))
         if r.get("target_type") == target_type and r.get("active", True)
@@ -54,7 +52,7 @@ def _active_rows(db: FirestoreDB, target_type: str, target_id: str) -> list[dict
 
 
 def issue_token(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     target_type: str,
     target_id: str,
@@ -85,7 +83,7 @@ def issue_token(
 
 
 def sync_token(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     target_type: str,
     target_id: str,
@@ -118,7 +116,7 @@ def sync_token(
 
 
 def rotate_token(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     target_type: str,
     target_id: str,
@@ -145,7 +143,7 @@ def rotate_token(
     return row
 
 
-def find_token(db: FirestoreDB, token: str) -> dict | None:
+def find_token(db: AnyDB, token: str) -> dict | None:
     """The active token row for a token value. None when unknown or rotated out."""
     for row in db.query(TOKENS, "token", token):
         if row.get("active", True):
@@ -171,7 +169,7 @@ def _parse_created_at(entry: dict) -> datetime | None:
         return None
 
 
-def find_recent_delivery(db: FirestoreDB, key: str) -> dict | None:
+def find_recent_delivery(db: AnyDB, key: str) -> dict | None:
     """The inbound delivery logged under ``key`` inside the replay
     window, if one exists. Older deliveries do not count: the same
     payload after the window is a new delivery, not a replay."""

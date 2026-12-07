@@ -4,11 +4,8 @@ import difflib
 import json
 
 from app.core import deployment
-from app.core.db import FirestoreDB, new_id, now_iso
-
-EVAL_SUITES = "eval_suites"
-EVAL_RUNS = "eval_runs"
-EVAL_RESULTS = "eval_results"
+from app.core.collections import EVAL_RUNS, EVAL_SUITES
+from app.core.db import AnyDB, new_id, now_iso
 
 _JUDGE_PROMPT = """You are an evaluation judge. Score how well the assistant's response answers the input.
 
@@ -31,7 +28,7 @@ Reply with JSON only, no markdown, in exactly this shape:
 # ─── Eval Suites ─────────────────────────────────────
 
 def create_eval_suite(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     name: str,
     description: str | None = None,
@@ -51,20 +48,20 @@ def create_eval_suite(
     return suite
 
 
-def list_eval_suites(db: FirestoreDB, workspace_id: str) -> list[dict]:
+def list_eval_suites(db: AnyDB, workspace_id: str) -> list[dict]:
     """List all eval suites for a workspace."""
     rows = db.query(EVAL_SUITES, "workspace_id", workspace_id)
     rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
     return rows
 
 
-def get_eval_suite(db: FirestoreDB, suite_id: str) -> dict | None:
+def get_eval_suite(db: AnyDB, suite_id: str) -> dict | None:
     """Get an eval suite by ID."""
     return db.get(EVAL_SUITES, suite_id)
 
 
 def add_test_case(
-    db: FirestoreDB,
+    db: AnyDB,
     suite_id: str,
     input_text: str,
     expected_output: str | None = None,
@@ -97,7 +94,7 @@ def add_test_case(
 # ─── Eval Runs ───────────────────────────────────────
 
 def create_eval_run(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     suite_id: str,
     agent_id: str | None = None,
@@ -120,7 +117,7 @@ def create_eval_run(
     return run
 
 
-def list_eval_runs(db: FirestoreDB, workspace_id: str, suite_id: str | None = None) -> list[dict]:
+def list_eval_runs(db: AnyDB, workspace_id: str, suite_id: str | None = None) -> list[dict]:
     """List eval runs for a workspace."""
     if suite_id:
         rows = db.query(EVAL_RUNS, "suite_id", suite_id)
@@ -130,13 +127,13 @@ def list_eval_runs(db: FirestoreDB, workspace_id: str, suite_id: str | None = No
     return rows
 
 
-def get_eval_run(db: FirestoreDB, run_id: str) -> dict | None:
+def get_eval_run(db: AnyDB, run_id: str) -> dict | None:
     """Get an eval run by ID."""
     return db.get(EVAL_RUNS, run_id)
 
 
 def record_eval_result(
-    db: FirestoreDB,
+    db: AnyDB,
     run_id: str,
     test_case_id: str,
     input_text: str,
@@ -170,7 +167,7 @@ def record_eval_result(
     return result
 
 
-def complete_eval_run(db: FirestoreDB, run_id: str) -> dict:
+def complete_eval_run(db: AnyDB, run_id: str) -> dict:
     """Mark an eval run as completed and compute summary."""
     run = db.get(EVAL_RUNS, run_id)
     if not run:
@@ -184,7 +181,7 @@ def complete_eval_run(db: FirestoreDB, run_id: str) -> dict:
     return run
 
 
-def _eval_spend(db: FirestoreDB, run_id: str) -> dict:
+def _eval_spend(db: AnyDB, run_id: str) -> dict:
     """Sum one eval run's ledger spend, written once at completion.
 
     T14 G14: every model call an eval run makes is tagged with
@@ -236,7 +233,7 @@ def _build_summary(results: list[dict], spend: dict | None = None) -> dict:
 # ─── Auto-execution (run the agent, then LLM-judge) ──
 
 
-async def execute_eval_run(db: FirestoreDB, run_id: str) -> dict:
+async def execute_eval_run(db: AnyDB, run_id: str) -> dict:
     """Execute every test case in a run's suite and judge the outputs.
 
     Each case runs through the run's agent (full tool loop via the runs
@@ -300,7 +297,7 @@ async def execute_eval_run(db: FirestoreDB, run_id: str) -> dict:
     return run
 
 
-async def _execute_case(db: FirestoreDB, run: dict, tc: dict) -> tuple[str, str | None]:
+async def _execute_case(db: AnyDB, run: dict, tc: dict) -> tuple[str, str | None]:
     """Run one test case through the run's agent or model; return (output, run id).
 
     T7 (G16): the case runs on the runs API, not on a legacy execution
@@ -338,7 +335,7 @@ async def _execute_case(db: FirestoreDB, run: dict, tc: dict) -> tuple[str, str 
     return (response.choices[0]["message"]["content"] if response.choices else ""), None
 
 
-async def _judge_case(db: FirestoreDB, run: dict, tc: dict, actual: str) -> dict:
+async def _judge_case(db: AnyDB, run: dict, tc: dict, actual: str) -> dict:
     """Score an output with an LLM judge, falling back to heuristics."""
     try:
         verdict = await _llm_judge(
@@ -353,7 +350,7 @@ async def _judge_case(db: FirestoreDB, run: dict, tc: dict, actual: str) -> dict
 
 
 async def _llm_judge(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str | None,
     model_name: str,
     tc: dict,
@@ -427,7 +424,7 @@ def _is_all_providers_error(content: str) -> bool:
 
 
 def detect_regression(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     suite_id: str,
     current_run_id: str,

@@ -36,10 +36,11 @@ from datetime import datetime, timezone
 
 import httpx
 
+from app.core.collections import ORDERS
+
 logger = logging.getLogger(__name__)
 
 # Collection holding the seeded demo orders the order-status tool reads.
-ORDERS = "orders"
 
 _BUILTIN_SLUGS = {
     "web-search",

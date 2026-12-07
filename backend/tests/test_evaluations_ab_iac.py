@@ -3,7 +3,6 @@
 import pytest
 from httpx import AsyncClient
 
-
 # ─── Helpers ─────────────────────────────────────────
 
 
@@ -549,7 +548,7 @@ async def _fake_judge_gateway(db, request, workspace_id=None, agent_id=None,
     a plain answer. Mirrors the real sentinel when ``mode == "no-provider"``."""
     from datetime import datetime, timezone
 
-    from app.models.mcp import LLMProvider
+    from app.core.enums import LLMProvider
     from app.schemas.mcp import ChatCompletionResponse
 
     last_user = ""

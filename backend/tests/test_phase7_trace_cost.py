@@ -27,11 +27,16 @@ import json
 
 import pytest
 
-from app.models.agent import AgentStatus
-from app.models.execution_graph import NodeStatus, NodeType
-from app.models.mcp import LLMProvider
-from app.models.tool import ToolAuthType, ToolType
-from app.models.workflow import WorkflowExecutionStatus, WorkflowStatus
+from app.core.enums import (
+    AgentStatus,
+    LLMProvider,
+    NodeStatus,
+    NodeType,
+    ToolAuthType,
+    ToolType,
+    WorkflowExecutionStatus,
+    WorkflowStatus,
+)
 from app.schemas.agent import AgentCreate
 from app.schemas.mcp import ChatCompletionRequest, ChatMessage, ProviderConfigCreate
 from app.schemas.tool import ToolCreate
@@ -743,7 +748,7 @@ class TestTeamTrace:
 
         from datetime import UTC, datetime
 
-        from app.models.mcp import LLMProvider as _LLMProvider
+        from app.core.enums import LLMProvider as _LLMProvider
         from app.schemas.mcp import ChatCompletionResponse as _ChatResp
 
         plain_script = [

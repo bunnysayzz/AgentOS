@@ -3010,7 +3010,7 @@ class TestWorkflowMutations:
         assert data["startWorkflowExecution"]["status"] == "RUNNING"
         await ee.run_workflow_execution(db_session, execution_id)
         done = await workflow_service.get_execution(db_session, execution_id)
-        from app.models.workflow import WorkflowExecutionStatus
+        from app.core.enums import WorkflowExecutionStatus
 
         assert (
             done["status"] == WorkflowExecutionStatus.COMPLETED.value

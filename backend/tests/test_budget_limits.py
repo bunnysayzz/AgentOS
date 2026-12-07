@@ -5,7 +5,7 @@ import json
 from httpx import AsyncClient
 
 from app.core.db import FirestoreDB, stamp
-from app.models.mcp import LLMProvider
+from app.core.enums import LLMProvider
 from app.services import budget_service, demo_service, mcp_service
 
 
@@ -157,8 +157,7 @@ class TestHardLimitEnforcement:
         """C7 (plan 7.4): a test run whose pre-flight estimate exceeds
         the remaining hard-limited budget is refused before it starts,
         and no execution row is created."""
-        from app.models.agent import AgentStatus
-        from app.models.workflow import WorkflowStatus
+        from app.core.enums import AgentStatus, WorkflowStatus
         from app.schemas.agent import AgentCreate
         from app.schemas.workflow import WorkflowCreate
         from app.services import agent_service, workflow_service
@@ -210,8 +209,7 @@ class TestHardLimitEnforcement:
         self, client, auth_headers, test_workspace, db_session
     ):
         """Same setup with room in the budget: the test run starts."""
-        from app.models.agent import AgentStatus
-        from app.models.workflow import WorkflowStatus
+        from app.core.enums import AgentStatus, WorkflowStatus
         from app.schemas.agent import AgentCreate
         from app.schemas.workflow import WorkflowCreate
         from app.services import agent_service, workflow_service

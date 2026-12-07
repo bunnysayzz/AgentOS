@@ -16,12 +16,17 @@ intentionally not part of a single account's data.
 
 from datetime import datetime, timezone
 
-from app.core.db import FirestoreDB
+from app.core.collections import (
+    AGENTS,
+    API_KEYS,
+    MEMBERS,
+    PROMPTS,
+    TOOLS,
+    WORKFLOWS,
+    WORKSPACES,
+)
+from app.core.db import AnyDB
 from app.services import auth_service, workspace_service
-
-USERS = "users"
-MEMBERS = "workspace_members"
-API_KEYS = "api_keys"
 
 # ─── Collections scoped by workspace_id ─────────────────────────────────────
 WORKSPACE_SCOPED = {
@@ -49,7 +54,7 @@ CHILD_SCOPED = {
 }
 
 
-def _delete_many(db: FirestoreDB, coll: str, field: str, value: str) -> int:
+def _delete_many(db: AnyDB, coll: str, field: str, value: str) -> int:
     """Hard-delete every document in ``coll`` where field == value."""
     rows = db.query(coll, field, str(value))
     for row in rows:
@@ -57,7 +62,7 @@ def _delete_many(db: FirestoreDB, coll: str, field: str, value: str) -> int:
     return len(rows)
 
 
-def _cascade_delete(db: FirestoreDB, coll: str, field: str, value: str) -> int:
+def _cascade_delete(db: AnyDB, coll: str, field: str, value: str) -> int:
     """Delete a collection's rows AND their child rows, recursively.
 
     ``CHILD_SCOPED`` maps child collections to the field referencing the
@@ -74,7 +79,7 @@ def _cascade_delete(db: FirestoreDB, coll: str, field: str, value: str) -> int:
     return len(rows)
 
 
-async def _workspace_snapshot(db: FirestoreDB, workspace: dict) -> dict:
+async def _workspace_snapshot(db: AnyDB, workspace: dict) -> dict:
     """Build a portable export snapshot for one workspace."""
     ws_id = workspace["id"]
     members = await workspace_service.list_members(db, workspace)
@@ -100,7 +105,7 @@ async def _workspace_snapshot(db: FirestoreDB, workspace: dict) -> dict:
 
     # Cascade child collections (executions, versions, graph nodes) per parent.
     for coll, field in WORKSPACE_SCOPED.items():
-        if coll not in ("agents", "workflows", "tools", "prompts"):
+        if coll not in (AGENTS, WORKFLOWS, TOOLS, PROMPTS):
             continue
         for row in db.query(coll, field, ws_id):
             parent_id = row["id"]
@@ -111,7 +116,7 @@ async def _workspace_snapshot(db: FirestoreDB, workspace: dict) -> dict:
     return snapshot
 
 
-async def export_user_data(db: FirestoreDB, user: dict) -> dict:
+async def export_user_data(db: AnyDB, user: dict) -> dict:
     """Return a portable JSON snapshot of all the user's data."""
     user_id = str(user["id"])
     export: dict = {
@@ -142,7 +147,7 @@ async def export_user_data(db: FirestoreDB, user: dict) -> dict:
     return export
 
 
-async def delete_user_data(db: FirestoreDB, user: dict) -> dict:
+async def delete_user_data(db: AnyDB, user: dict) -> dict:
     """Permanently delete all of a user's data. Returns a summary dict."""
     user_id = str(user["id"])
     summary: dict[str, int] = {}
@@ -166,9 +171,9 @@ async def delete_user_data(db: FirestoreDB, user: dict) -> dict:
                 summary["workspace_members"] = summary.get("workspace_members", 0) + _delete_many(db, coll, field, ws_id)
                 continue
             summary[coll] = summary.get(coll, 0) + _cascade_delete(db, coll, field, ws_id)
-        ws_doc = db.get("workspaces", ws_id)
+        ws_doc = db.get(WORKSPACES, ws_id)
         if ws_doc is not None:
-            db.delete("workspaces", ws_id)
+            db.delete(WORKSPACES, ws_id)
             summary["workspaces"] = summary.get("workspaces", 0) + 1
 
     # Member-only workspaces → just remove THIS user's membership row

@@ -21,11 +21,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
-from app.core.db import FirestoreDB
-from app.core.database import get_db
 from app.api.deps import get_current_user
 from app.api.workspaces import workspace_access
-from app.models.workspace import MembershipRole, Workspace
+from app.core.database import get_db
+from app.core.db import AnyDB
+from app.core.enums import MembershipRole
+from app.core.rows import UserRow, WorkspaceRow
 from app.services import run_schedule_service
 from app.services.run_schedule_service import ScheduleValidationError
 
@@ -54,7 +55,7 @@ class ScheduleUpdate(BaseModel):
     enabled: bool | None = None
 
 
-async def _get_schedule_or_404(db: FirestoreDB, workspace: Workspace, schedule_id: UUID) -> dict:
+async def _get_schedule_or_404(db: AnyDB, workspace: dict, schedule_id: UUID) -> dict:
     schedule = await run_schedule_service.get_schedule_by_id(db, str(schedule_id))
     if schedule is None or str(schedule.get("workspace_id") or "") != str(workspace.id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Schedule not found")
@@ -64,9 +65,9 @@ async def _get_schedule_or_404(db: FirestoreDB, workspace: Workspace, schedule_i
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_schedule_endpoint(
     body: ScheduleCreate,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    current_user: dict = Depends(get_current_user),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
 ):
     """Create a schedule for an agent run, a team run, or an orchestrator run."""
     try:
@@ -83,12 +84,12 @@ async def create_schedule_endpoint(
 
 @router.get("")
 async def list_schedules(
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     target_type: str | None = Query(None, pattern="^(agent|team|orchestrator)$"),
     target_id: str | None = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ):
     """List schedules in the workspace, soonest next run first."""
     schedules, total = await run_schedule_service.list_workspace_schedules(
@@ -106,8 +107,8 @@ async def list_schedules(
 @router.get("/{schedule_id}")
 async def get_schedule(
     schedule_id: UUID,
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    db: AnyDB = Depends(get_db),
 ):
     schedule = await _get_schedule_or_404(db, workspace, schedule_id)
     return run_schedule_service.public_schedule(schedule)
@@ -117,8 +118,8 @@ async def get_schedule(
 async def update_schedule_endpoint(
     schedule_id: UUID,
     body: ScheduleUpdate,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
 ):
     schedule = await _get_schedule_or_404(db, workspace, schedule_id)
     try:
@@ -133,8 +134,8 @@ async def update_schedule_endpoint(
 @router.delete("/{schedule_id}")
 async def delete_schedule_endpoint(
     schedule_id: UUID,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
 ):
     schedule = await _get_schedule_or_404(db, workspace, schedule_id)
     await run_schedule_service.delete_schedule(db, schedule)
@@ -144,9 +145,9 @@ async def delete_schedule_endpoint(
 @router.post("/{schedule_id}/run-now")
 async def run_schedule_now(
     schedule_id: UUID,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    current_user: dict = Depends(get_current_user),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
 ):
     """Fire a schedule once right now, as a manual run."""
     schedule = await _get_schedule_or_404(db, workspace, schedule_id)

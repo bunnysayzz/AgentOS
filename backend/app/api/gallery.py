@@ -11,8 +11,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
 
+from app.api.deps import (
+    get_current_active_user,
+    get_current_user_or_guest,
+    is_guest_user,
+)
 from app.core.database import get_db
-from app.api.deps import get_current_active_user, get_current_user_or_guest, is_guest_user
+from app.core.rows import UserRow
 from app.schemas.agent import AgentResponse
 from app.schemas.workspace import WorkspaceCreate
 from app.services import agent_service, workspace_service
@@ -47,7 +52,7 @@ async def list_gallery(
     page: int = Query(1, ge=1),
     page_size: int = Query(24, ge=1, le=48),
     db=Depends(get_db),
-    current_user: dict = Depends(get_current_user_or_guest),
+    current_user: UserRow = Depends(get_current_user_or_guest),
 ):
     """Public: list published agents, newest first.
 
@@ -73,7 +78,7 @@ async def list_gallery(
 async def get_gallery_agent(
     agent_id: UUID,
     db=Depends(get_db),
-    current_user: dict = Depends(get_current_user_or_guest),
+    current_user: UserRow = Depends(get_current_user_or_guest),
 ):
     """Public: get a single published agent."""
     from app.core import deployment
@@ -98,7 +103,7 @@ async def clone_gallery_agent(
     agent_id: UUID,
     response: Response,
     db=Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Clone a published agent into the caller's workspace (auth required).
 

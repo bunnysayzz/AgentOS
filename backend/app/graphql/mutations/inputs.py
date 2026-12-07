@@ -14,13 +14,13 @@ import strawberry
 from strawberry import UNSET
 from strawberry.scalars import JSON
 
+from app.core.enums import PromptType as PromptTypeModel
+from app.core.enums import SecretProvider as SecretProviderModel
+from app.core.enums import ToolAuthType as ToolAuthTypeModel
+from app.core.enums import ToolType as ToolTypeModel
 from app.graphql.types.agent import AgentStatus
 from app.graphql.types.telemetry import EventSeverity
 from app.graphql.types.workflow import WorkflowStatus
-from app.models.prompt import PromptType as PromptTypeModel
-from app.models.secret import SecretProvider as SecretProviderModel
-from app.models.tool import ToolAuthType as ToolAuthTypeModel
-from app.models.tool import ToolType as ToolTypeModel
 
 PromptType = strawberry.enum(PromptTypeModel)
 SecretProvider = strawberry.enum(SecretProviderModel)

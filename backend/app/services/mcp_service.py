@@ -2,23 +2,26 @@
 
 import json
 import time
-import httpx
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
-from app.core.db import FirestoreDB, stamp
-from app.models.mcp import LLMProvider
+import httpx
+
+from app.core.collections import LLM_CALLS, MCP_MARKETPLACE_COLLECTION, MODEL_REGISTRY
+from app.core.db import AnyDB, stamp
+from app.core.enums import LLMProvider
 from app.schemas.mcp import ChatCompletionRequest, ChatCompletionResponse, ChatMessage
+from app.services.provider_metadata import (
+    get_fallback_chain,
+    get_provider_metadata,
+    is_rate_limit_error,
+)
 from app.services.provider_service import (
     get_api_key_for_provider,
     get_provider_config,
     get_workspace_provider_config,
     list_provider_configs,
 )
-from app.services.provider_metadata import get_fallback_chain, is_rate_limit_error, get_provider_metadata
-
-LLM_CALLS = "llm_calls"
-MODEL_REGISTRY = "model_registry"
 
 # ─── Curated MCP server catalog (marketplace) ────────
 # Best open-source MCP servers, verified live 2026-12-06: every entry
@@ -190,10 +193,9 @@ MCP_MARKETPLACE: list[dict] = [
 ]
 
 
-MCP_MARKETPLACE_COLLECTION = "mcp_marketplace"
 
 
-def list_marketplace(db: FirestoreDB | None = None) -> list[dict]:
+def list_marketplace(db: AnyDB | None = None) -> list[dict]:
     """Return the curated MCP server catalog.
 
     Data-driven now (T-29): the collection ``mcp_marketplace`` is the
@@ -212,7 +214,7 @@ def list_marketplace(db: FirestoreDB | None = None) -> list[dict]:
     return out
 
 
-def seed_marketplace(db: FirestoreDB) -> int:
+def seed_marketplace(db: AnyDB) -> int:
     """Seed the marketplace collection from the curated list.
 
     Curated rows are refreshed when the seed changes (a stale catalog
@@ -234,7 +236,7 @@ def seed_marketplace(db: FirestoreDB) -> int:
     return written
 
 
-def add_marketplace_entry(db: FirestoreDB, entry: dict) -> dict:
+def add_marketplace_entry(db: AnyDB, entry: dict) -> dict:
     """Add one marketplace entry (admin only, via the API)."""
     from app.core.db import new_id
 
@@ -251,7 +253,7 @@ def add_marketplace_entry(db: FirestoreDB, entry: dict) -> dict:
     return item
 
 
-def delete_marketplace_entry(db: FirestoreDB, entry_id: str) -> bool:
+def delete_marketplace_entry(db: AnyDB, entry_id: str) -> bool:
     """Delete one marketplace entry. Returns False when it did not exist."""
     row = db.get(MCP_MARKETPLACE_COLLECTION, str(entry_id))
     if row is None:
@@ -444,7 +446,7 @@ def _provider_from_url(base_url: str) -> str:
 
 
 async def get_available_models(
-    db: FirestoreDB, provider: LLMProvider | None = None
+    db: AnyDB, provider: LLMProvider | None = None
 ) -> list[dict]:
     """List all available models, optionally filtered by provider."""
     rows = [
@@ -456,7 +458,7 @@ async def get_available_models(
     return rows
 
 
-async def seed_default_models(db: FirestoreDB) -> int:
+async def seed_default_models(db: AnyDB) -> int:
     """Seed default model pricing into the registry if empty."""
     if db.count(MODEL_REGISTRY) > 0:
         return 0
@@ -490,7 +492,7 @@ async def seed_default_models(db: FirestoreDB) -> int:
 
 
 def _record_call(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str | None,
     agent_id: str | None,
     execution_id: str | None,
@@ -1105,7 +1107,7 @@ def _gateway_input_text(request: ChatCompletionRequest) -> str:
 
 
 async def _record_gateway_telemetry(
-    db: FirestoreDB, run: dict, status: str, error_message: str | None
+    db: AnyDB, run: dict, status: str, error_message: str | None
 ) -> None:
     """One telemetry event per standalone gateway call, best effort.
 
@@ -1115,7 +1117,7 @@ async def _record_gateway_telemetry(
     run and the cost totals agree with the ledger and the trace.
     """
     try:
-        from app.models.telemetry import EventSeverity
+        from app.core.enums import EventSeverity
         from app.schemas.telemetry import TelemetryEventCreate
         from app.services import telemetry_service
 
@@ -1149,7 +1151,7 @@ async def _record_gateway_telemetry(
         pass
 
 
-async def _block_gateway_run(db: FirestoreDB, run: dict, error_message: str) -> None:
+async def _block_gateway_run(db: AnyDB, run: dict, error_message: str) -> None:
     """Record a blocked call on its run row: guardrail step, failed
     run, failed telemetry event. No model spend happened."""
     from app.services import run_store
@@ -1166,7 +1168,7 @@ async def _block_gateway_run(db: FirestoreDB, run: dict, error_message: str) -> 
 
 
 async def _enforce_reservation(
-    db: FirestoreDB,
+    db: AnyDB,
     run: dict,
     workspace_id: str | None,
     budget: dict | None,
@@ -1206,7 +1208,7 @@ async def _enforce_reservation(
 
 
 async def _begin_gateway_run(
-    db: FirestoreDB,
+    db: AnyDB,
     request: ChatCompletionRequest,
     workspace_id: str | None,
     user_id: str | None = None,
@@ -1230,7 +1232,7 @@ async def _begin_gateway_run(
 
 
 async def _finish_gateway_run(
-    db: FirestoreDB,
+    db: AnyDB,
     run: dict,
     *,
     provider: str,
@@ -1311,7 +1313,7 @@ def _detect_primary_provider(model_name: str) -> LLMProvider:
 
 
 async def _get_provider_config_for_workspace(
-    db: FirestoreDB, provider: LLMProvider, workspace_id: str | None
+    db: AnyDB, provider: LLMProvider, workspace_id: str | None
 ) -> dict | None:
     """Provider config for one call: a workspace override wins over the
     instance default for that workspace only, everything else falls
@@ -1323,7 +1325,7 @@ async def _get_provider_config_for_workspace(
     return await get_provider_config(db, provider)
 
 
-def _default_provider(db: FirestoreDB) -> LLMProvider | None:
+def _default_provider(db: AnyDB) -> LLMProvider | None:
     """The instance default provider, from the deployment settings.
 
     The one read of ``default_provider`` in the provider chain (G15):
@@ -1349,7 +1351,7 @@ def _default_provider(db: FirestoreDB) -> LLMProvider | None:
 
 
 async def _resolve_provider_chain(
-    db: FirestoreDB,
+    db: AnyDB,
     model_name: str,
     preferred_provider: LLMProvider | None = None,
     workspace_id: str | None = None,
@@ -1454,7 +1456,7 @@ async def _resolve_provider_chain(
 
 
 async def route(
-    db: FirestoreDB,
+    db: AnyDB,
     request: ChatCompletionRequest,
     workspace_id: str | None = None,
     agent_id: str | None = None,
@@ -1857,7 +1859,7 @@ async def route(
 
 
 async def route_chat_completion(
-    db: FirestoreDB,
+    db: AnyDB,
     request: ChatCompletionRequest,
     workspace_id: str | None = None,
     agent_id: str | None = None,
@@ -1912,7 +1914,7 @@ async def route_chat_completion(
 
 
 async def route_chat_completion_raw(
-    db: FirestoreDB,
+    db: AnyDB,
     request: ChatCompletionRequest,
     workspace_id: str | None = None,
     agent_id: str | None = None,
@@ -2051,7 +2053,7 @@ async def _stream_openai_compatible(
 
 
 async def stream_chat_completion(
-    db: FirestoreDB,
+    db: AnyDB,
     request: ChatCompletionRequest,
     workspace_id: str | None = None,
     agent_id: str | None = None,
@@ -2271,7 +2273,7 @@ async def stream_chat_completion(
 # ─── Cost Tracking ─────────────────────────────────
 
 
-def _cost_rows(db: FirestoreDB, workspace_id: str | None, days: int) -> list[dict]:
+def _cost_rows(db: AnyDB, workspace_id: str | None, days: int) -> list[dict]:
     """LLM calls within the last N days, date-filtered in Firestore.
 
     Previously this downloaded the ENTIRE llm_calls collection and filtered
@@ -2287,7 +2289,7 @@ def _cost_rows(db: FirestoreDB, workspace_id: str | None, days: int) -> list[dic
     return rows
 
 
-def _cost_rows_for(db: FirestoreDB, workspace_ids: list[str] | None, days: int) -> list[dict]:
+def _cost_rows_for(db: AnyDB, workspace_ids: list[str] | None, days: int) -> list[dict]:
     """LLM calls for a list of workspaces.
 
     ``None`` means every workspace (superusers only; the endpoints
@@ -2304,7 +2306,7 @@ def _cost_rows_for(db: FirestoreDB, workspace_ids: list[str] | None, days: int) 
 
 
 async def get_cost_summary(
-    db: FirestoreDB, workspace_id: str | None = None, days: int = 30,
+    db: AnyDB, workspace_id: str | None = None, days: int = 30,
     workspace_ids: list[str] | None = None,
 ) -> dict:
     """Get cost summary for a workspace or globally.
@@ -2335,7 +2337,7 @@ async def get_cost_summary(
 
 
 async def get_cost_by_provider(
-    db: FirestoreDB, workspace_id: str | None = None, days: int = 30,
+    db: AnyDB, workspace_id: str | None = None, days: int = 30,
     workspace_ids: list[str] | None = None,
 ) -> list[dict]:
     """Get cost breakdown by LLM provider."""
@@ -2358,7 +2360,7 @@ async def get_cost_by_provider(
 
 
 async def get_cost_by_model(
-    db: FirestoreDB, workspace_id: str | None = None, days: int = 30,
+    db: AnyDB, workspace_id: str | None = None, days: int = 30,
     workspace_ids: list[str] | None = None,
 ) -> list[dict]:
     """Get cost breakdown by model."""
@@ -2381,7 +2383,7 @@ async def get_cost_by_model(
 
 
 async def get_recent_calls(
-    db: FirestoreDB, workspace_id: str | None = None, limit: int = 50,
+    db: AnyDB, workspace_id: str | None = None, limit: int = 50,
     execution_id: str | None = None,
     workspace_ids: list[str] | None = None,
 ) -> list[dict]:

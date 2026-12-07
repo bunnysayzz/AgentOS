@@ -4,11 +4,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.core.db import FirestoreDB
-from app.core.database import get_db
 from app.api.deps import get_current_active_user, require_api_key_scope
-from app.schemas.user import ApiKeyCreate, ApiKeyResponse, ApiKeyCreatedResponse
-from app.models.user import User
+from app.core.database import get_db
+from app.core.db import AnyDB
+from app.core.rows import UserRow
+from app.schemas.user import ApiKeyCreate, ApiKeyCreatedResponse, ApiKeyResponse
 from app.services import api_key_service
 
 router = APIRouter(prefix="/api-keys", tags=["API Keys"])
@@ -17,8 +17,8 @@ router = APIRouter(prefix="/api-keys", tags=["API Keys"])
 @router.get("", response_model=list[ApiKeyResponse])
 @router.get("/", response_model=list[ApiKeyResponse])
 async def list_api_keys(
-    db: FirestoreDB = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """List all API keys for the current user."""
     keys = await api_key_service.list_user_api_keys(db, current_user.id)
@@ -41,8 +41,8 @@ async def list_api_keys(
 @router.post("/", response_model=ApiKeyCreatedResponse, status_code=status.HTTP_201_CREATED)
 async def create_api_key(
     key_in: ApiKeyCreate,
-    db: FirestoreDB = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
     _scope: None = Depends(require_api_key_scope("admin")),
 ):
     """Create a new API key. The full key is only returned once.
@@ -69,8 +69,8 @@ async def create_api_key(
 @router.delete("/{key_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def revoke_api_key(
     key_id: UUID,
-    db: FirestoreDB = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
     _scope: None = Depends(require_api_key_scope("admin")),
 ):
     """Revoke an API key.

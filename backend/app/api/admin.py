@@ -26,14 +26,15 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import require_superuser
 from app.core import deployment, setup_token
+from app.core.collections import ADMIN_AUDIT
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.firebase import verify_firebase_token
+from app.core.rows import UserRow
 from app.services import auth_service, object_storage
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
-ADMIN_AUDIT = "admin_audit"
 
 
 def _any_superuser(db) -> bool:
@@ -372,7 +373,7 @@ async def run_setup(
 @router.get("/settings")
 async def get_settings(
     db=Depends(get_db),
-    current_user: dict = Depends(require_superuser),
+    current_user: UserRow = Depends(require_superuser),
 ):
     """Superuser: every deployment setting with value, source, locked flag."""
     resolved = deployment.get_effective_settings(db)
@@ -424,7 +425,7 @@ async def get_settings(
 async def patch_settings(
     body: DeploymentPatch,
     db=Depends(get_db),
-    current_user: dict = Depends(require_superuser),
+    current_user: UserRow = Depends(require_superuser),
 ):
     """Superuser: save admin-chosen deployment settings."""
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
@@ -450,7 +451,7 @@ async def patch_settings(
 async def reset_user_twofa(
     user_id: str,
     db=Depends(get_db),
-    current_user: dict = Depends(require_superuser),
+    current_user: UserRow = Depends(require_superuser),
 ):
     """Superuser: clear 2FA for a user who lost their authenticator.
 
@@ -496,7 +497,7 @@ _STORAGE_FIELD_MAP = {
 @router.get("/settings/storage")
 async def get_storage_settings(
     db=Depends(get_db),
-    current_user: dict = Depends(require_superuser),
+    current_user: UserRow = Depends(require_superuser),
 ):
     """Superuser: the object storage config (local disk or any S3 bucket),
     with values, sources and locked flags. The secret key is never
@@ -508,7 +509,7 @@ async def get_storage_settings(
 async def patch_storage_settings(
     body: StoragePatch,
     db=Depends(get_db),
-    current_user: dict = Depends(require_superuser),
+    current_user: UserRow = Depends(require_superuser),
 ):
     """Superuser: save object storage settings. Env- or file-locked fields
     are refused with a 400 naming them. The secret is stored encrypted."""
@@ -541,7 +542,7 @@ async def patch_storage_settings(
 @router.post("/settings/storage/test")
 async def test_storage_settings(
     db=Depends(get_db),
-    current_user: dict = Depends(require_superuser),
+    current_user: UserRow = Depends(require_superuser),
 ):
     """Superuser: check the configured object backend end to end (write a
     probe object, read it back, delete it). No data is changed."""
@@ -558,7 +559,7 @@ async def test_storage_settings(
 @router.get("/settings/export")
 async def export_settings(
     db=Depends(get_db),
-    current_user: dict = Depends(require_superuser),
+    current_user: UserRow = Depends(require_superuser),
 ):
     """Superuser: the effective config, secrets redacted.
 

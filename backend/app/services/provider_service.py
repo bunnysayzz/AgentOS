@@ -13,11 +13,10 @@ from datetime import datetime, timezone
 
 from cryptography.fernet import Fernet
 
-from app.core.db import AttrDict, FirestoreDB, new_id, now_iso
+from app.core.collections import PROVIDER_CONFIGS, WORKSPACE_PROVIDER_CONFIGS
 from app.core.config import settings
+from app.core.db import AnyDB, AttrDict, new_id, now_iso
 from app.schemas.mcp import ProviderConfigCreate
-
-PROVIDER_CONFIGS = "provider_configs"
 
 # ─── In-process TTL cache ──────────────────────────────────────────────
 # Provider configs change rarely (an API-key upsert or delete), but are read
@@ -184,14 +183,14 @@ def _validate_custom_config(config_in: ProviderConfigCreate, existing: dict | No
         )
 
 
-async def get_provider_config(db: FirestoreDB, provider) -> dict | None:
+async def get_provider_config(db: AnyDB, provider) -> dict | None:
     """Get the config for a specific provider."""
     # Single-document get is already cheap (no scan) - read fresh, but mirror
     # the cached list's TTL semantics by seeding from cache when available.
     return db.get(PROVIDER_CONFIGS, _doc_id(provider))
 
 
-async def list_provider_configs(db: FirestoreDB) -> list[dict]:
+async def list_provider_configs(db: AnyDB) -> list[dict]:
     """List all provider configs (15s in-process TTL cache)."""
     global _provider_cache, _provider_cache_ts
     now = time.monotonic()
@@ -210,7 +209,7 @@ async def list_provider_configs(db: FirestoreDB) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-async def upsert_provider_config(db: FirestoreDB, config_in: ProviderConfigCreate) -> dict:
+async def upsert_provider_config(db: AnyDB, config_in: ProviderConfigCreate) -> dict:
     """Create or update a provider config."""
     from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed
 
@@ -255,7 +254,7 @@ async def upsert_provider_config(db: FirestoreDB, config_in: ProviderConfigCreat
     return existing
 
 
-def heal_provider_base_url(db: FirestoreDB, provider, base_url: str) -> bool:
+def heal_provider_base_url(db: AnyDB, provider, base_url: str) -> bool:
     """Point an existing provider config at a new base URL (key untouched).
 
     Returns True when the stored URL was updated. The startup seed never
@@ -290,7 +289,7 @@ RETIRED_DEFAULT_MODELS: dict[str, set[str]] = {
 }
 
 
-def heal_retired_default_model(db: FirestoreDB, provider) -> bool:
+def heal_retired_default_model(db: AnyDB, provider) -> bool:
     """Replace a stored default model the provider shut down.
 
     Returns True when the stored default was updated. Groq retired
@@ -315,7 +314,7 @@ def heal_retired_default_model(db: FirestoreDB, provider) -> bool:
     return True
 
 
-async def delete_provider_config(db: FirestoreDB, provider) -> bool:
+async def delete_provider_config(db: AnyDB, provider) -> bool:
     """Delete a provider config."""
     doc_id = _doc_id(provider)
     if db.get(PROVIDER_CONFIGS, doc_id) is None:
@@ -333,7 +332,6 @@ async def delete_provider_config(db: FirestoreDB, provider) -> bool:
 # first whenever a workspace_id is in play, everywhere else the
 # instance config is untouched. Listing never returns the key.
 
-WORKSPACE_PROVIDER_CONFIGS = "workspace_provider_configs"
 
 
 def _ws_doc_id(workspace_id: str, provider) -> str:
@@ -359,13 +357,13 @@ def _public_ws_config(row: dict) -> dict:
 
 
 async def get_workspace_provider_config(
-    db: FirestoreDB, workspace_id: str, provider
+    db: AnyDB, workspace_id: str, provider
 ) -> dict | None:
     """The workspace override for one provider, if one is set."""
     return db.get(WORKSPACE_PROVIDER_CONFIGS, _ws_doc_id(workspace_id, provider))
 
 
-async def list_workspace_provider_configs(db: FirestoreDB, workspace_id: str) -> list[dict]:
+async def list_workspace_provider_configs(db: AnyDB, workspace_id: str) -> list[dict]:
     """All provider overrides for a workspace (keys stripped)."""
     rows = db.query(WORKSPACE_PROVIDER_CONFIGS, "workspace_id", str(workspace_id))
     rows.sort(key=lambda r: r.get("provider") or "")
@@ -373,7 +371,7 @@ async def list_workspace_provider_configs(db: FirestoreDB, workspace_id: str) ->
 
 
 async def upsert_workspace_provider_config(
-    db: FirestoreDB, workspace_id: str, config_in: ProviderConfigCreate
+    db: AnyDB, workspace_id: str, config_in: ProviderConfigCreate
 ) -> dict:
     """Create or update a workspace provider override (key encrypted)."""
     from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed
@@ -420,7 +418,7 @@ async def upsert_workspace_provider_config(
 
 
 async def delete_workspace_provider_config(
-    db: FirestoreDB, workspace_id: str, provider
+    db: AnyDB, workspace_id: str, provider
 ) -> bool:
     """Delete a workspace provider override (falls back to instance)."""
     doc_id = _ws_doc_id(workspace_id, provider)
@@ -431,7 +429,7 @@ async def delete_workspace_provider_config(
 
 
 async def test_workspace_provider_connection(
-    db: FirestoreDB, workspace_id: str, provider
+    db: AnyDB, workspace_id: str, provider
 ) -> tuple[bool, str]:
     """Test a workspace override's key against the provider (no writes
     to the instance config)."""
@@ -450,7 +448,7 @@ async def test_workspace_provider_connection(
 async def _probe_provider(provider, api_key: str, base_url: str | None) -> tuple[bool, str | None]:
     """One live probe of a provider key. Shared by the instance and
     workspace test paths so both test the same way."""
-    from app.models.mcp import LLMProvider
+    from app.core.enums import LLMProvider
     from app.services.provider_metadata import get_provider_metadata
 
     base_url = base_url or get_provider_metadata(provider).get("base_url") or ""
@@ -547,7 +545,7 @@ async def _probe_provider(provider, api_key: str, base_url: str | None) -> tuple
         return False, error_msg
 
 
-async def test_connection(db: FirestoreDB, provider) -> tuple[bool, str]:
+async def test_connection(db: AnyDB, provider) -> tuple[bool, str]:
     """Test the connection to a provider by making a minimal API call.
 
     Supports every provider the gateway can route to: OpenAI-compatible
@@ -578,7 +576,7 @@ def get_api_key_for_provider(provider_config: dict | None) -> str | None:
 
 
 async def fetch_provider_models(
-    db: FirestoreDB,
+    db: AnyDB,
     provider,
     api_key: str | None = None,
     base_url: str | None = None,

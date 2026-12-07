@@ -10,7 +10,7 @@ import pytest
 from httpx import AsyncClient
 
 from app.core.db import FirestoreDB, new_id, now_iso
-from app.models.mcp import LLMProvider
+from app.core.enums import LLMProvider
 from app.schemas.mcp import ProviderConfigCreate
 from app.services import eval_service, mcp_service, provider_service
 

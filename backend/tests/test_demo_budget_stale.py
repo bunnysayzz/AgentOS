@@ -23,6 +23,7 @@ signed-in demo read this file used to allow.
 
 import pytest
 
+from app.core.collections import WORKSPACES
 from app.core.db import FirestoreDB, stamp
 from app.services import demo_service
 
@@ -39,7 +40,7 @@ def _demo_row(db: FirestoreDB, created_at: str, slug: str, *, is_demo=True, budg
     row["created_at"] = created_at
     if is_demo:
         row["is_demo"] = True
-    db.add("workspaces", row)
+    db.add(WORKSPACES, row)
     return row
 
 

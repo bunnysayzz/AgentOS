@@ -14,12 +14,12 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from httpx import AsyncClient
 
+from app.core.collections import RUN_SCHEDULES
 from app.core.db import FirestoreDB
+from app.core.enums import AgentStatus
 from app.core.scheduler import cron_matches, validate_cron
-from app.models.agent import AgentStatus
 from app.schemas.agent import AgentCreate
 from app.services import agent_runtime, agent_service, run_schedule_service
-from app.services.run_schedule_service import RUN_SCHEDULES
 
 
 def _raw_response(content="", prompt=10, completion=5, cost=0.0001):
@@ -73,7 +73,7 @@ def _install_plain_answer(monkeypatch, content="Scheduled hello."):
     """
     from datetime import datetime as _dt
 
-    from app.models.mcp import LLMProvider
+    from app.core.enums import LLMProvider
     from app.schemas.mcp import ChatCompletionResponse
 
     async def fake_raw(db, request, **kwargs):
@@ -440,7 +440,7 @@ class TestWorkflowCronTriggerSource:
     ):
         """C5: a workflow cron fires an execution with trigger_source='schedule'."""
         from app.core import scheduler as sched
-        from app.models.workflow import WorkflowStatus
+        from app.core.enums import WorkflowStatus
         from app.schemas.workflow import WorkflowCreate
         from app.schemas.workspace import WorkspaceCreate
         from app.services import workflow_service, workspace_service

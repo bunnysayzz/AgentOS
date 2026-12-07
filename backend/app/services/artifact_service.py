@@ -4,11 +4,10 @@ import hashlib
 import json
 
 from app.core import deployment
-from app.core.db import FirestoreDB, now_iso, stamp
+from app.core.collections import ARTIFACTS
+from app.core.db import AnyDB, now_iso, stamp
 from app.schemas.artifact import ArtifactCreate, ArtifactUpdate
 from app.services import object_storage
-
-ARTIFACTS = "artifacts"
 
 
 def artifact_max_size_bytes(db) -> int:
@@ -67,7 +66,7 @@ def _build_storage_path(workspace_id: str, name: str, version: int) -> str:
 
 
 async def create_artifact(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     artifact_in: ArtifactCreate,
     data: bytes | None = None,
@@ -117,7 +116,7 @@ async def create_artifact(
     return artifact
 
 
-async def get_artifact_by_id(db: FirestoreDB, artifact_id: str) -> dict | None:
+async def get_artifact_by_id(db: AnyDB, artifact_id: str) -> dict | None:
     artifact = db.get(ARTIFACTS, str(artifact_id))
     if artifact is None or artifact.get("deleted_at"):
         return None
@@ -125,7 +124,7 @@ async def get_artifact_by_id(db: FirestoreDB, artifact_id: str) -> dict | None:
 
 
 async def list_workspace_artifacts(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     page: int = 1,
     page_size: int = 50,
@@ -143,7 +142,7 @@ async def list_workspace_artifacts(
 
 
 async def update_artifact(
-    db: FirestoreDB, artifact: dict, artifact_in: ArtifactUpdate, data: bytes | None = None
+    db: AnyDB, artifact: dict, artifact_in: ArtifactUpdate, data: bytes | None = None
 ) -> dict:
     """Update artifact metadata. If data provided, creates new version."""
     update_data = artifact_in.model_dump(exclude_unset=True)
@@ -176,7 +175,7 @@ async def update_artifact(
     return artifact
 
 
-async def read_artifact_bytes(db: FirestoreDB, artifact: dict) -> bytes | None:
+async def read_artifact_bytes(db: AnyDB, artifact: dict) -> bytes | None:
     """Stored bytes for an artifact, or None when nothing was ever stored.
 
     Reads from the backend recorded on the artifact, falling back to the
@@ -204,7 +203,7 @@ async def read_artifact_bytes(db: FirestoreDB, artifact: dict) -> bytes | None:
     return None
 
 
-async def artifact_download_url(db: FirestoreDB, artifact: dict) -> str | None:
+async def artifact_download_url(db: AnyDB, artifact: dict) -> str | None:
     """A direct download URL when the backend provides one (S3 presigned
     URL); None for local files, which the API streams instead."""
     key = object_storage.storage_key_for_artifact(artifact)
@@ -219,6 +218,6 @@ async def artifact_download_url(db: FirestoreDB, artifact: dict) -> str | None:
         return None
 
 
-async def delete_artifact(db: FirestoreDB, artifact: dict) -> None:
+async def delete_artifact(db: AnyDB, artifact: dict) -> None:
     artifact["deleted_at"] = now_iso()
     db.set(ARTIFACTS, artifact["id"], artifact)

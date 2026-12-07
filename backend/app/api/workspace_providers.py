@@ -14,10 +14,14 @@ from pydantic import BaseModel
 
 from app.api.workspaces import workspace_access
 from app.core.database import get_db
-from app.core.db import FirestoreDB
-from app.models.mcp import LLMProvider
-from app.models.workspace import MembershipRole, Workspace
-from app.schemas.mcp import FetchModelsRequest, ProviderConfigCreate, ProviderModelsResponse
+from app.core.db import AnyDB
+from app.core.enums import LLMProvider, MembershipRole
+from app.core.rows import WorkspaceRow
+from app.schemas.mcp import (
+    FetchModelsRequest,
+    ProviderConfigCreate,
+    ProviderModelsResponse,
+)
 from app.services import provider_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/providers", tags=["workspace-providers"])
@@ -37,8 +41,8 @@ class WorkspaceProviderOverrideResponse(BaseModel):
 
 @router.get("", response_model=list[WorkspaceProviderOverrideResponse])
 async def list_workspace_providers(
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
 ):
     """List this workspace's provider overrides (keys never returned)."""
     return await provider_service.list_workspace_provider_configs(db, str(workspace.id))
@@ -47,8 +51,8 @@ async def list_workspace_providers(
 @router.get("/{provider}", response_model=WorkspaceProviderOverrideResponse)
 async def get_workspace_provider(
     provider: LLMProvider,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
 ):
     """Get one workspace provider override."""
     row = await provider_service.get_workspace_provider_config(db, str(workspace.id), provider)
@@ -61,8 +65,8 @@ async def get_workspace_provider(
 async def upsert_workspace_provider(
     provider: LLMProvider,
     config_in: ProviderConfigCreate,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Set or replace a workspace provider override (key stored encrypted)."""
     if config_in.provider != provider:
@@ -82,8 +86,8 @@ async def upsert_workspace_provider(
 async def fetch_workspace_provider_models(
     provider: LLMProvider,
     body: FetchModelsRequest | None = None,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Fetch the live model list for a workspace override (or a
     not-yet-saved base URL + key from the body)."""
@@ -103,8 +107,8 @@ async def fetch_workspace_provider_models(
 @router.delete("/{provider}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_workspace_provider(
     provider: LLMProvider,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Delete a workspace provider override (instance default applies again)."""
     deleted = await provider_service.delete_workspace_provider_config(
@@ -117,8 +121,8 @@ async def delete_workspace_provider(
 @router.post("/{provider}/test")
 async def test_workspace_provider(
     provider: LLMProvider,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Test a workspace override's key against the provider."""
     success, message = await provider_service.test_workspace_provider_connection(

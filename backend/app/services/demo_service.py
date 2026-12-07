@@ -16,19 +16,50 @@ from datetime import datetime, timedelta, timezone
 
 import yaml
 
-from app.core.db import FirestoreDB, now_iso
-from app.models.agent import AgentStatus
-from app.schemas.artifact import ArtifactCreate
-from app.schemas.workspace import WorkspaceCreate
+from app.core.collections import (
+    AB_RESULTS,
+    AB_TESTS,
+    AB_VARIANTS,
+    AGENTS,
+    ARTIFACTS,
+    EVAL_RESULTS,
+    EVAL_RUNS,
+    EVAL_SUITES,
+    MEMBERS,
+    MEMORY,
+    ORDERS,
+    PROMPT_VERSIONS,
+    PROMPTS,
+    RUN_STEPS,
+    RUNS,
+    TOOL_EXECUTIONS,
+    TOOLS,
+    WORKFLOW_EXECUTIONS,
+    WORKFLOWS,
+    WORKSPACES,
+)
+from app.core.db import AnyDB, now_iso
+from app.core.enums import AgentStatus
 from app.schemas.agent import AgentCreate
-from app.schemas.workflow import WorkflowCreate
+from app.schemas.artifact import ArtifactCreate
+from app.schemas.memory import MemoryEntryCreate
 from app.schemas.prompt import PromptCreate
 from app.schemas.tool import ToolCreate
-from app.schemas.memory import MemoryEntryCreate
-from app.services import workspace_service, agent_service, workflow_service
-from app.services import prompt_service, tool_service, memory_service
-from app.services import ab_testing, artifact_service, budget_service, eval_service
-from app.services import iac_service
+from app.schemas.workflow import WorkflowCreate
+from app.schemas.workspace import WorkspaceCreate
+from app.services import (
+    ab_testing,
+    agent_service,
+    artifact_service,
+    budget_service,
+    eval_service,
+    iac_service,
+    memory_service,
+    prompt_service,
+    tool_service,
+    workflow_service,
+    workspace_service,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +97,7 @@ def _get_demo_seed_lock():
     return _demo_seed_lock
 
 
-async def get_demo_workspace(db: FirestoreDB) -> dict | None:
+async def get_demo_workspace(db: AnyDB) -> dict | None:
     """Return the public demo workspace, if one is seeded.
 
     Found by the ``is_demo`` flag (a suffixed slug is still the demo
@@ -82,12 +113,12 @@ async def get_demo_workspace(db: FirestoreDB) -> dict | None:
     """
     demo_rows = [
         row
-        for row in db.query("workspaces", "is_demo", True)
+        for row in db.query(WORKSPACES, "is_demo", True)
         if not row.get("deleted_at")
     ]
     if demo_rows:
         return max(demo_rows, key=lambda r: str(r.get("created_at") or ""))
-    for row in db.query("workspaces", "slug", DEMO_SLUG):
+    for row in db.query(WORKSPACES, "slug", DEMO_SLUG):
         if (
             str(row.get("owner_id") or "") == DEMO_OWNER_ID
             and not row.get("deleted_at")
@@ -97,7 +128,7 @@ async def get_demo_workspace(db: FirestoreDB) -> dict | None:
 
 
 async def seed_public_demo_workspace(
-    db: FirestoreDB, force_new: bool = False
+    db: AnyDB, force_new: bool = False
 ) -> dict:
     """Create (or return) the public demo workspace guests read.
 
@@ -115,7 +146,7 @@ async def seed_public_demo_workspace(
         if existing is not None:
             if not existing.get("is_demo"):
                 existing["is_demo"] = True
-                db.set("workspaces", existing["id"], dict(existing))
+                db.set(WORKSPACES, existing["id"], dict(existing))
             return existing
     ws = await seed_demo_workspace(db, DEMO_OWNER, force_new=force_new)
     # Re-read the row before flagging it: the seed writes the budget (and
@@ -123,16 +154,16 @@ async def seed_public_demo_workspace(
     # was built, so writing ws back as-is would wipe the budget the seed
     # just stored. That is why the public demo showed "No budget
     # configured" after every reset even though the seed sets a hard cap.
-    fresh = db.get("workspaces", str(ws["id"]))
+    fresh = db.get(WORKSPACES, str(ws["id"]))
     if fresh is not None:
         ws = fresh
     ws["is_demo"] = True
-    db.set("workspaces", ws["id"], dict(ws))
+    db.set(WORKSPACES, ws["id"], dict(ws))
     logger.info("Seeded public demo workspace %s", ws["id"])
     return ws
 
 
-async def ensure_demo_workspace(db: FirestoreDB) -> dict:
+async def ensure_demo_workspace(db: AnyDB) -> dict:
     """Return the demo workspace, seeding it on first use (locked)."""
     existing = await get_demo_workspace(db)
     if existing is not None:
@@ -141,7 +172,7 @@ async def ensure_demo_workspace(db: FirestoreDB) -> dict:
         return await seed_public_demo_workspace(db)
 
 
-async def demo_workspace_summary(db: FirestoreDB) -> dict | None:
+async def demo_workspace_summary(db: AnyDB) -> dict | None:
     """Public summary of the demo workspace (counts + published agents).
 
     Returns None when no demo workspace is seeded yet. Includes the
@@ -155,7 +186,7 @@ async def demo_workspace_summary(db: FirestoreDB) -> dict | None:
         return None
     ws_id = str(ws["id"])
     budget = budget_service.get_budget_settings(db, ws_id)
-    agents = db.query("agents", "workspace_id", ws_id)
+    agents = db.query(AGENTS, "workspace_id", ws_id)
     published = [
         {
             "id": str(a["id"]),
@@ -180,13 +211,13 @@ async def demo_workspace_summary(db: FirestoreDB) -> dict | None:
         },
         "counts": {
             "agents": len(agents),
-            "workflows": len(db.query("workflows", "workspace_id", ws_id)),
-            "prompts": len(db.query("prompts", "workspace_id", ws_id)),
+            "workflows": len(db.query(WORKFLOWS, "workspace_id", ws_id)),
+            "prompts": len(db.query(PROMPTS, "workspace_id", ws_id)),
             # Same definition as the Tools page (workspace + public tools):
             # a raw workspace_id count said 3 while the page listed 5.
             "tools": await tool_service.count_workspace_tools(db, ws_id),
-            "memory_entries": len(db.query("memory_entries", "workspace_id", ws_id)),
-            "artifacts": len(db.query("artifacts", "workspace_id", ws_id)),
+            "memory_entries": len(db.query(MEMORY, "workspace_id", ws_id)),
+            "artifacts": len(db.query(ARTIFACTS, "workspace_id", ws_id)),
         },
         "published_agents": published,
     }
@@ -207,7 +238,7 @@ def seconds_until_next_hour(now: datetime | None = None) -> float:
     return max(0.0, (next_hour - now).total_seconds())
 
 
-async def _delete_demo_workspace(db: FirestoreDB, ws_id: str) -> None:
+async def _delete_demo_workspace(db: AnyDB, ws_id: str) -> None:
     """Delete one demo workspace doc, its membership rows and every doc
     the seeder owns in it (agents, workflows, prompts, tools, memory,
     artifacts, eval suites/runs/results, A/B tests/variants/results).
@@ -215,34 +246,34 @@ async def _delete_demo_workspace(db: FirestoreDB, ws_id: str) -> None:
     Public tools/prompts (workspace_id None) are shared content and
     are left alone."""
     for coll in (
-        "agents",
-        "agent_runs",
-        "agent_run_steps",
-        "workflows",
-        "workflow_executions",
-        "prompts",
-        "prompt_versions",
-        "tools",
-        "tool_executions",
-        "memory_entries",
-        "orders",
-        "artifacts",
-        "eval_suites",
-        "eval_runs",
-        "eval_results",
-        "ab_tests",
-        "ab_variants",
-        "ab_results",
+        AGENTS,
+        RUNS,
+        RUN_STEPS,
+        WORKFLOWS,
+        WORKFLOW_EXECUTIONS,
+        PROMPTS,
+        PROMPT_VERSIONS,
+        TOOLS,
+        TOOL_EXECUTIONS,
+        MEMORY,
+        ORDERS,
+        ARTIFACTS,
+        EVAL_SUITES,
+        EVAL_RUNS,
+        EVAL_RESULTS,
+        AB_TESTS,
+        AB_VARIANTS,
+        AB_RESULTS,
     ):
         for row in db.query(coll, "workspace_id", ws_id):
             db.delete(coll, str(row["id"]))
-    for row in db.query("workspace_members", "workspace_id", ws_id):
-        db.delete("workspace_members", str(row["id"]))
-    db.delete("workspaces", ws_id)
+    for row in db.query(MEMBERS, "workspace_id", ws_id):
+        db.delete(MEMBERS, str(row["id"]))
+    db.delete(WORKSPACES, ws_id)
     logger.info("Reset public demo workspace %s", ws_id)
 
 
-async def reset_demo_workspace(db: FirestoreDB) -> dict:
+async def reset_demo_workspace(db: AnyDB) -> dict:
     """Delete the public demo workspace and re-seed it from scratch.
 
     Seed-first: the replacement workspace is fully seeded before the old
@@ -270,10 +301,10 @@ async def reset_demo_workspace(db: FirestoreDB) -> dict:
         new_id = str(new["id"])
         stale_ids = {
             str(row["id"])
-            for row in db.query("workspaces", "is_demo", True)
+            for row in db.query(WORKSPACES, "is_demo", True)
             if str(row["id"]) != new_id and not row.get("deleted_at")
         }
-        for row in db.query("workspaces", "slug", DEMO_SLUG):
+        for row in db.query(WORKSPACES, "slug", DEMO_SLUG):
             if (
                 str(row.get("owner_id") or "") == DEMO_OWNER_ID
                 and str(row["id"]) != new_id
@@ -560,20 +591,20 @@ PUBLIC_PROMPTS: list[PromptCreate] = [
 ]
 
 
-async def seed_public_content(db: FirestoreDB) -> dict:
+async def seed_public_content(db: AnyDB) -> dict:
     """Create the public tools and prompts guests see, if missing.
 
     Idempotent: slugs already present are skipped, never duplicated.
     Returns {"tools_created": [...], "prompts_created": [...]}.
     """
     created: dict = {"tools_created": [], "prompts_created": []}
-    existing_tools = {r.get("slug") for r in db.query("tools")}
+    existing_tools = {r.get("slug") for r in db.query(TOOLS)}
     for tool in PUBLIC_TOOLS:
         if tool.slug in existing_tools:
             continue
         await tool_service.create_tool(db, tool, workspace_id=None)
         created["tools_created"].append(tool.slug)
-    existing_prompts = {r.get("slug") for r in db.query("prompts")}
+    existing_prompts = {r.get("slug") for r in db.query(PROMPTS)}
     for prompt in PUBLIC_PROMPTS:
         if prompt.slug in existing_prompts:
             continue
@@ -582,7 +613,7 @@ async def seed_public_content(db: FirestoreDB) -> dict:
     return created
 
 
-async def _find_demo_copies(db: FirestoreDB, user: dict) -> list[dict]:
+async def _find_demo_copies(db: AnyDB, user: dict) -> list[dict]:
     """All of the user's demo workspaces, oldest first.
 
     Matches by owner plus the ``demo_seed`` marker or the seeded name,
@@ -593,7 +624,7 @@ async def _find_demo_copies(db: FirestoreDB, user: dict) -> list[dict]:
     """
     user_id = str(user.get("id") or "")
     matches: list[dict] = []
-    for row in db.query("workspaces", "owner_id", user_id):
+    for row in db.query(WORKSPACES, "owner_id", user_id):
         if row.get("deleted_at"):
             continue
         slug = str(row.get("slug") or "")
@@ -607,14 +638,14 @@ async def _find_demo_copies(db: FirestoreDB, user: dict) -> list[dict]:
     return matches
 
 
-async def _find_existing(db: FirestoreDB, user: dict) -> dict | None:
+async def _find_existing(db: AnyDB, user: dict) -> dict | None:
     """Return the user's existing demo workspace (oldest copy), if any."""
     copies = await _find_demo_copies(db, user)
     return copies[0] if copies else None
 
 
 async def _rename_duplicate_demo_copies(
-    db: FirestoreDB, user: dict, keep_id: str
+    db: AnyDB, user: dict, keep_id: str
 ) -> None:
     """Rename a user's extra demo copies so only one keeps the name.
 
@@ -635,11 +666,11 @@ async def _rename_duplicate_demo_copies(
         suffix = " (duplicate)" if n == 1 else f" (duplicate {n})"
         row["name"] = f"{name}{suffix}"
         row["updated_at"] = now_iso()
-        db.set("workspaces", row["id"], dict(row))
+        db.set(WORKSPACES, row["id"], dict(row))
 
 
 async def seed_demo_workspace(
-    db: FirestoreDB, user: dict, force_new: bool = False
+    db: AnyDB, user: dict, force_new: bool = False
 ) -> dict:
     """Create (or return) a populated demo workspace for ``user``.
 
@@ -675,7 +706,7 @@ async def seed_demo_workspace(
     # that flag means the public guest demo and must never point at a
     # signed-in user's private copy.
     ws["demo_seed"] = True
-    db.set("workspaces", ws_id, dict(ws))
+    db.set(WORKSPACES, ws_id, dict(ws))
 
     # ─── 2. Tools ────────────────────────────────────────────────────
     # Tool slugs are GLOBAL (tool_service enforces uniqueness across all
@@ -750,7 +781,7 @@ async def seed_demo_workspace(
     # to the tools that read them, so a fresh demo workspace can answer
     # "Where is my order ORD-1234?" from real rows.
     for order in DEMO_ORDERS:
-        db.add("orders", {"workspace_id": ws_id, **order})
+        db.add(ORDERS, {"workspace_id": ws_id, **order})
 
     # ─── 3. Agents ───────────────────────────────────────────────────
     # All four demo agents run on the AgentRouter DeepSeek model, so they
@@ -843,7 +874,7 @@ async def seed_demo_workspace(
     # agents can be published, so activate them first.
     for agent in (support_agent, research_agent, brief_writer):
         agent["status"] = AgentStatus.ACTIVE.value
-        db.set("agents", agent["id"], agent)
+        db.set(AGENTS, agent["id"], agent)
         await agent_service.set_published(db, agent, True)
 
     # ─── 4. Workflow ─────────────────────────────────────────────────

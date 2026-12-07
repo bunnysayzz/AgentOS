@@ -2,8 +2,8 @@
 
 from uuid import UUID
 
+from app.core.enums import SecretProvider
 from app.services import secret_service
-from app.models.secret import SecretProvider
 
 
 class TestSecretSecurity:

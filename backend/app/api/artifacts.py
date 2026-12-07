@@ -5,11 +5,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import RedirectResponse, StreamingResponse
 
-from app.core.db import FirestoreDB
-from app.core.database import get_db
 from app.api.workspaces import require_workspace_access, workspace_access
-from app.schemas.artifact import ArtifactCreate, ArtifactUpdate, ArtifactResponse
-from app.models.workspace import Workspace, MembershipRole
+from app.core.database import get_db
+from app.core.db import AnyDB
+from app.core.enums import MembershipRole
+from app.core.rows import WorkspaceRow
+from app.schemas.artifact import ArtifactCreate, ArtifactResponse, ArtifactUpdate
 from app.services import artifact_service, object_storage
 from app.services.artifact_service import ArtifactError
 
@@ -40,11 +41,11 @@ def _content_bytes(artifact_in: ArtifactCreate | ArtifactUpdate) -> bytes | None
 @router.get("", response_model=list[ArtifactResponse])
 @router.get("/", response_model=list[ArtifactResponse])
 async def list_artifacts(
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     content_type: str | None = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ):
     """List artifacts in a workspace, optionally filtered by content type."""
     artifacts, total = await artifact_service.list_workspace_artifacts(
@@ -57,8 +58,8 @@ async def list_artifacts(
 @router.post("/", response_model=ArtifactResponse, status_code=status.HTTP_201_CREATED)
 async def create_artifact(
     artifact_in: ArtifactCreate,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
 ):
     """Register a new artifact. Text content in metadata is also stored
     as bytes in the configured object backend (local disk by default, any
@@ -77,8 +78,8 @@ async def create_artifact(
 @router.get("/{artifact_id}", response_model=ArtifactResponse)
 async def get_artifact(
     artifact_id: UUID,
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    db: AnyDB = Depends(get_db),
 ):
     """Get artifact metadata."""
     artifact = await artifact_service.get_artifact_by_id(db, artifact_id)
@@ -91,8 +92,8 @@ async def get_artifact(
 async def upload_artifact_bytes(
     artifact_id: UUID,
     file: UploadFile = File(...),
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
 ):
     """Upload file bytes for an artifact (new version). Stored in the
     configured object backend: local disk by default, any S3-compatible
@@ -125,8 +126,8 @@ async def upload_artifact_bytes(
 @router.get("/{artifact_id}/download")
 async def download_artifact_bytes(
     artifact_id: UUID,
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    db: AnyDB = Depends(get_db),
 ):
     """Download an artifact's stored bytes. S3-backed artifacts redirect
     to a short-lived presigned URL (the browser never sees credentials);
@@ -155,8 +156,8 @@ async def download_artifact_bytes(
 async def update_artifact(
     artifact_id: UUID,
     artifact_in: ArtifactUpdate,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
 ):
     """Update artifact metadata."""
     artifact = await artifact_service.get_artifact_by_id(db, artifact_id)
@@ -177,8 +178,8 @@ async def update_artifact(
 @router.delete("/{artifact_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_artifact(
     artifact_id: UUID,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Soft-delete an artifact."""
     artifact = await artifact_service.get_artifact_by_id(db, artifact_id)

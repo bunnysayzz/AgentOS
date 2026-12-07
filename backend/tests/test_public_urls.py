@@ -13,12 +13,12 @@ import asyncio
 import pytest
 from httpx import AsyncClient
 
+from app import main as main_module
 from app.core.config import Settings, settings
 from app.core.db import FirestoreDB
-from app.models.mcp import LLMProvider
+from app.core.enums import LLMProvider
 from app.services import provider_service
 from app.services.provider_metadata import get_provider_metadata
-from app import main as main_module
 
 
 @pytest.mark.asyncio

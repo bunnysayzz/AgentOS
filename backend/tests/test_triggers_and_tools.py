@@ -13,14 +13,18 @@ import pytest
 
 from app.core import scheduler as sched
 from app.core.db import FirestoreDB
-from app.models.agent import AgentStatus, ExecutionStatus
-from app.models.tool import ToolAuthType, ToolType
-from app.models.workflow import WorkflowExecutionStatus, WorkflowStatus
+from app.core.enums import (
+    AgentStatus,
+    ExecutionStatus,
+    ToolAuthType,
+    ToolType,
+    WorkflowExecutionStatus,
+    WorkflowStatus,
+)
 from app.schemas.agent import AgentCreate
 from app.schemas.tool import ToolCreate
 from app.schemas.workflow import WorkflowCreate
 from app.services import agent_service, tool_service, workflow_service
-
 
 # ─── Cron matcher ────────────────────────────────────
 
@@ -203,7 +207,8 @@ class TestAutonomousToolUse:
         self, db_session: FirestoreDB, test_user: dict, monkeypatch
     ):
         from app.schemas.workspace import WorkspaceCreate
-        from app.services import execution_engine as ee, workspace_service
+        from app.services import execution_engine as ee
+        from app.services import workspace_service
 
         ws = await workspace_service.create_workspace(
             db_session, WorkspaceCreate(name="Tool WS"), owner=test_user
@@ -421,8 +426,8 @@ class TestMcpTools:
 
         async def fake_completion(db, request, workspace_id=None, agent_id=None,
                                   execution_id=None, use_fallback=True, preferred_provider=None, user_id=None, run=None):
+            from app.core.enums import LLMProvider
             from app.schemas.mcp import ChatCompletionResponse
-            from app.models.mcp import LLMProvider
             return ChatCompletionResponse(
                 id="chatcmpl-mcp", model=request.model, provider=preferred_provider or LLMProvider.GROQ,
                 choices=[{"index": 0, "message": {"role": "assistant", "content": "MCP answer"}, "finish_reason": "stop"}],

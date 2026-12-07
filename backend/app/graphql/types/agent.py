@@ -14,12 +14,12 @@ from strawberry.scalars import JSON
 from strawberry.types import Info
 
 from app.core import deployment
+from app.core.enums import AgentStatus as AgentStatusModel
+from app.core.enums import ExecutionStatus as ExecutionStatusModel
 from app.graphql.context import GraphQLContext
 from app.graphql.pagination import build_connection
 from app.graphql.types.common import parse_datetime
 from app.graphql.types.run import Run, RunConnection
-from app.models.agent import AgentStatus as AgentStatusModel
-from app.models.agent import ExecutionStatus as ExecutionStatusModel
 from app.services import agent_service
 
 AgentStatus = strawberry.enum(AgentStatusModel)

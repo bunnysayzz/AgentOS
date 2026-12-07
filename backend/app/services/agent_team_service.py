@@ -25,10 +25,9 @@ with a broken team:
 
 import re
 
-from app.core.db import FirestoreDB, now_iso, stamp
+from app.core.collections import AGENT_TEAMS
+from app.core.db import AnyDB, now_iso, stamp
 from app.services import agent_service
-
-AGENT_TEAMS = "agent_teams"
 
 MAX_MEMBERS = 10
 MIN_HANDOFFS = 1
@@ -77,7 +76,7 @@ def public_team(team: dict) -> dict:
 
 
 async def _validate_members(
-    db: FirestoreDB, workspace_id: str, supervisor_agent_id: str, members: list[dict]
+    db: AnyDB, workspace_id: str, supervisor_agent_id: str, members: list[dict]
 ) -> list[dict]:
     if not isinstance(members, list) or not members:
         raise TeamValidationError("a team needs at least one member agent")
@@ -132,7 +131,7 @@ def _validate_caps(max_handoffs, max_retries_per_member) -> tuple[int, int]:
 
 
 async def create_team(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     name: str,
     supervisor_agent_id: str,
@@ -175,14 +174,14 @@ async def create_team(
     return team
 
 
-async def get_team_by_id(db: FirestoreDB, team_id: str) -> dict | None:
+async def get_team_by_id(db: AnyDB, team_id: str) -> dict | None:
     team = db.get(AGENT_TEAMS, str(team_id))
     if team is None or team.get("deleted_at"):
         return None
     return team
 
 
-async def get_team_by_name(db: FirestoreDB, workspace_id: str, name: str) -> dict | None:
+async def get_team_by_name(db: AnyDB, workspace_id: str, name: str) -> dict | None:
     rows = [
         r for r in db.query(AGENT_TEAMS, "workspace_id", str(workspace_id))
         if not r.get("deleted_at") and (r.get("name") or "").lower() == (name or "").lower()
@@ -191,7 +190,7 @@ async def get_team_by_name(db: FirestoreDB, workspace_id: str, name: str) -> dic
 
 
 async def list_workspace_teams(
-    db: FirestoreDB, workspace_id: str, page: int = 1, page_size: int = 50
+    db: AnyDB, workspace_id: str, page: int = 1, page_size: int = 50
 ) -> tuple[list[dict], int]:
     rows = [
         r for r in db.query(AGENT_TEAMS, "workspace_id", str(workspace_id))
@@ -203,7 +202,7 @@ async def list_workspace_teams(
     return rows[start : start + page_size], total
 
 
-async def update_team(db: FirestoreDB, team: dict, patch: dict) -> dict:
+async def update_team(db: AnyDB, team: dict, patch: dict) -> dict:
     """Update a team. Members and supervisor are re-validated when given."""
     workspace_id = str(team.get("workspace_id") or "")
     if "routing_mode" in patch and (patch.get("routing_mode") or "supervisor") != "supervisor":
@@ -243,6 +242,6 @@ async def update_team(db: FirestoreDB, team: dict, patch: dict) -> dict:
     return team
 
 
-async def delete_team(db: FirestoreDB, team: dict) -> None:
+async def delete_team(db: AnyDB, team: dict) -> None:
     team["deleted_at"] = now_iso()
     db.set(AGENT_TEAMS, team["id"], team)

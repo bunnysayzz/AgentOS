@@ -46,7 +46,7 @@ trace links both child run ids with their own costs.
 import logging
 import time
 
-from app.core.db import FirestoreDB, now_iso
+from app.core.db import AnyDB, now_iso
 from app.schemas.mcp import ChatMessage
 from app.services import agent_runtime, agent_service, guardrails, run_store
 from app.services.guardrails import BudgetExceededError, InputBlockedError
@@ -116,7 +116,7 @@ def _supervisor_instructions(team: dict, members: list[dict]) -> str:
     return "\n".join(lines)
 
 
-async def _load_team_agents(db: FirestoreDB, team: dict) -> tuple[dict, dict[str, dict]]:
+async def _load_team_agents(db: AnyDB, team: dict) -> tuple[dict, dict[str, dict]]:
     """Load the supervisor and member agents fresh. Fail fast on a missing one.
 
     The member name and delegate tool name are re-derived from the live
@@ -166,17 +166,17 @@ def _child_summary(result: dict) -> dict:
     }
 
 
-async def team_run_trace(db: FirestoreDB, run: dict) -> dict:
+async def team_run_trace(db: AnyDB, run: dict) -> dict:
     """Parent trace with each child run expanded, steps included."""
     return await _parent_run_trace(db, run)
 
 
-async def orchestrator_run_trace(db: FirestoreDB, run: dict) -> dict:
+async def orchestrator_run_trace(db: AnyDB, run: dict) -> dict:
     """Parent trace for an orchestrator run, child runs expanded."""
     return await _parent_run_trace(db, run)
 
 
-async def _parent_run_trace(db: FirestoreDB, run: dict) -> dict:
+async def _parent_run_trace(db: AnyDB, run: dict) -> dict:
     """Parent trace with each child run expanded, steps included."""
     steps = await run_store.list_steps(db, str(run["id"]))
     child_runs = []
@@ -190,7 +190,7 @@ async def _parent_run_trace(db: FirestoreDB, run: dict) -> dict:
 
 
 async def run_team(
-    db: FirestoreDB,
+    db: AnyDB,
     team: dict,
     input_text: str,
     session_id: str | None = None,

@@ -3,15 +3,16 @@
 import json
 import re
 import time
-import httpx
 from urllib.parse import urlparse
-from app.core.db import FirestoreDB, new_id, now_iso
 
-WEBHOOK_LOGS = "webhook_logs"
+import httpx
+
+from app.core.collections import WEBHOOK_LOGS
+from app.core.db import AnyDB, new_id, now_iso
 
 
 def log_webhook(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     webhook_id: str,
     direction: str,  # "inbound" or "outbound"
@@ -50,7 +51,7 @@ def log_webhook(
 
 
 def list_webhook_logs(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     webhook_id: str | None = None,
     limit: int = 50,
@@ -64,7 +65,7 @@ def list_webhook_logs(
     return rows[:limit]
 
 
-def get_webhook_log(db: FirestoreDB, log_id: str) -> dict | None:
+def get_webhook_log(db: AnyDB, log_id: str) -> dict | None:
     """Get a specific webhook log entry."""
     return db.get(WEBHOOK_LOGS, log_id)
 
@@ -91,7 +92,7 @@ def _is_safe_url(url: str) -> bool:
 
 
 def test_webhook(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     url: str,
     method: str = "POST",
@@ -166,7 +167,7 @@ def test_webhook(
     return entry
 
 
-def retry_webhook(db: FirestoreDB, log_id: str) -> dict:
+def retry_webhook(db: AnyDB, log_id: str) -> dict:
     """Retry a webhook from a previous log entry."""
     original = db.get(WEBHOOK_LOGS, log_id)
     if not original:

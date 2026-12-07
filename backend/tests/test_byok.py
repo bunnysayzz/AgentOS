@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from app.core.db import FirestoreDB
-from app.models.mcp import LLMProvider
+from app.core.enums import LLMProvider
 from app.schemas.mcp import (
     ChatCompletionRequest,
     ChatMessage,

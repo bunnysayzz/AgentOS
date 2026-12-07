@@ -45,10 +45,11 @@ fighting the SDK's set-once global.
 import logging
 import os
 
+from app.core.collections import RUN_STEPS
+
 logger = logging.getLogger(__name__)
 
 SERVICE_NAME = "agentos"
-RUN_STEPS_COLLECTION = "agent_run_steps"
 # Only terminal runs export: a paused or approval-parked run is not
 # finished yet, and exporting it would emit a second trace for the
 # same run when it resumes and finishes.
@@ -284,7 +285,7 @@ def export_run_trace(db, run: dict, steps: list[dict] | None = None) -> int:
         if steps is None:
             try:
                 steps = db.query(
-                    RUN_STEPS_COLLECTION, "run_id", str(run.get("id"))
+                    RUN_STEPS, "run_id", str(run.get("id"))
                 )
             except Exception as e:
                 logger.warning("OTel step read failed for run %s: %s", run.get("id"), e)

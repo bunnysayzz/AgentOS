@@ -7,23 +7,32 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import ValidationError
 
-from app.core.db import FirestoreDB, new_id
-from app.core.database import get_db
-from app.api.deps import get_current_active_user, get_current_user_or_guest, require_superuser
+from app.api.deps import (
+    get_current_active_user,
+    get_current_user_or_guest,
+    require_superuser,
+)
 from app.api.workspaces import require_workspace_access, workspace_access
+from app.core.database import get_db
+from app.core.db import AnyDB, new_id
+from app.core.enums import MembershipRole
+from app.core.rows import UserRow, WorkspaceRow
 from app.schemas.tool import (
     MCPToolSummary,
     ToolCreate,
-    ToolUpdate,
-    ToolResponse,
-    ToolExecutionResponse,
     ToolExecuteRequest,
     ToolExecuteResponse,
+    ToolExecutionResponse,
+    ToolResponse,
+    ToolUpdate,
 )
-from app.models.user import User
-from app.models.workspace import Workspace, MembershipRole
-from app.models.tool import Tool
-from app.services import agent_runtime, circuit_breaker, custom_mcp_service, tool_registry, tool_service
+from app.services import (
+    agent_runtime,
+    circuit_breaker,
+    custom_mcp_service,
+    tool_registry,
+    tool_service,
+)
 
 router = APIRouter(tags=["Tools"], redirect_slashes=False)
 
@@ -58,9 +67,9 @@ def _safe_tool_responses(tools: list[dict]) -> list[ToolResponse]:
 
 async def get_tool_or_404(
     tool_id: UUID,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_user_or_guest),
-) -> Tool:
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_user_or_guest),
+) -> dict:
     """Get a tool and verify the user has access.
 
     Guests can read public tools and tools in the demo workspace; anything
@@ -106,9 +115,9 @@ async def get_tool_or_404(
 
 async def get_tool_for_read(
     tool_id: UUID,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_user_or_guest),
-) -> Tool:
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_user_or_guest),
+) -> dict:
     """Get a tool for a read-only endpoint.
 
     Same as :func:`get_tool_or_404`, except the read path used to let
@@ -142,7 +151,7 @@ async def get_tool_for_read(
     return await _check_tool_access(db, tool, current_user)
 
 
-async def _check_tool_access(db, tool, current_user) -> Tool:
+async def _check_tool_access(db, tool, current_user) -> dict:
     """Membership check shared by the read and mutation dependencies."""
     from app.api.deps import is_guest_user
 
@@ -172,11 +181,11 @@ async def _check_tool_access(db, tool, current_user) -> Tool:
     response_model=list[ToolResponse],
 )
 async def list_tools(
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     include_inactive: bool = Query(False),
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ):
     """List tools available in a workspace (own + public)."""
     tools, total = await tool_service.list_workspace_tools(
@@ -194,8 +203,8 @@ async def list_tools(
     response_model=list[MCPToolSummary],
 )
 async def list_mcp_tools(
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    db: AnyDB = Depends(get_db),
 ):
     """Tools from the workspace's enabled custom MCP servers.
 
@@ -235,9 +244,9 @@ async def list_mcp_tools(
 async def execute_tool_endpoint(
     tool_id: str,
     body: ToolExecuteRequest,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    db: FirestoreDB = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Execute one tool directly (Member+), without an agent run.
 
@@ -288,8 +297,8 @@ async def execute_tool_endpoint(
 )
 async def create_tool(
     tool_in: ToolCreate,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Create a new tool in a workspace (Admin+)."""
     try:
@@ -308,7 +317,7 @@ async def create_tool(
 async def list_public_tools(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ):
     """List all public/builtin tools."""
     tools, total = await tool_service.list_public_tools(db, page=page, page_size=page_size)
@@ -318,8 +327,8 @@ async def list_public_tools(
 @router.post("/tools", response_model=ToolResponse, status_code=status.HTTP_201_CREATED)
 async def create_global_tool(
     tool_in: ToolCreate,
-    db: FirestoreDB = Depends(get_db),
-    current_user: User = Depends(require_superuser),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
 ):
     """Create a global/public tool (Superuser only)."""
     try:
@@ -330,10 +339,10 @@ async def create_global_tool(
 
 
 async def require_tool_edit_permission(
-    tool: Tool = Depends(get_tool_or_404),
-    current_user: User = Depends(get_current_active_user),
-    db: FirestoreDB = Depends(get_db),
-) -> Tool:
+    tool: dict = Depends(get_tool_or_404),
+    current_user: UserRow = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+) -> dict:
     """Require admin role for workspace tools, superuser for global tools."""
     if tool.workspace_id:
         from app.services import workspace_service
@@ -357,7 +366,7 @@ async def require_tool_edit_permission(
 
 
 @router.get("/tools/{tool_id}", response_model=ToolResponse)
-async def get_tool(tool: Tool = Depends(get_tool_for_read)):
+async def get_tool(tool: dict = Depends(get_tool_for_read)):
     """Get a tool by ID."""
     return ToolResponse.model_validate(tool)
 
@@ -365,8 +374,8 @@ async def get_tool(tool: Tool = Depends(get_tool_for_read)):
 @router.patch("/tools/{tool_id}", response_model=ToolResponse)
 async def update_tool(
     tool_in: ToolUpdate,
-    tool: Tool = Depends(require_tool_edit_permission),
-    db: FirestoreDB = Depends(get_db),
+    tool: dict = Depends(require_tool_edit_permission),
+    db: AnyDB = Depends(get_db),
 ):
     """Update a tool."""
     try:
@@ -379,8 +388,8 @@ async def update_tool(
 
 @router.delete("/tools/{tool_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_tool(
-    tool: Tool = Depends(require_tool_edit_permission),
-    db: FirestoreDB = Depends(get_db),
+    tool: dict = Depends(require_tool_edit_permission),
+    db: AnyDB = Depends(get_db),
 ):
     """Delete a tool (soft-delete)."""
 
@@ -393,10 +402,10 @@ async def delete_tool(
 
 @router.get("/tools/{tool_id}/executions", response_model=list[ToolExecutionResponse])
 async def list_tool_executions(
-    tool: Tool = Depends(get_tool_for_read),
+    tool: dict = Depends(get_tool_for_read),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ):
     """List executions for a tool."""
     executions, total = await tool_service.list_tool_executions(

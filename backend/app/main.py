@@ -10,10 +10,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.core.config import settings
-from app.core.db import FirestoreDB, SQLiteDB, make_db
 from app.api import router as api_router
-
+from app.core.collections import DEPLOYMENT_SETTINGS
+from app.core.config import settings
+from app.core.db import AnyDB, make_db
 
 # ─── Deployment config validation (fail fast, before serving) ────────
 # An invalid AGENTOS_MODE / AGENTOS_AUTH_MODE or a local-mode bind on
@@ -269,10 +269,10 @@ def _seed_agentrouter_sync() -> None:
     import asyncio as _asyncio
 
     from app.core.config import settings
+    from app.core.enums import LLMProvider
+    from app.schemas.mcp import ProviderConfigCreate
     from app.services import provider_service
     from app.services.provider_metadata import get_provider_metadata
-    from app.schemas.mcp import ProviderConfigCreate
-    from app.models.mcp import LLMProvider
 
     db = make_db()
     seeded = 0
@@ -447,15 +447,14 @@ def _dedupe_cloned_agents_sync() -> None:
         )
 
 
-async def _reap_orphaned_executions(db: FirestoreDB | SQLiteDB | None = None) -> None:
+async def _reap_orphaned_executions(db: AnyDB | None = None) -> None:
     """Fail executions still in-flight from before a restart.
 
     Pass a ``db`` handle for tests; defaults to the live Firestore wrapper.
     """
     from datetime import datetime, timedelta, timezone
 
-    from app.models.agent import ExecutionStatus
-    from app.models.workflow import WorkflowExecutionStatus
+    from app.core.enums import ExecutionStatus, WorkflowExecutionStatus
     from app.services import agent_service, workflow_service
 
     db = db or make_db()
@@ -734,7 +733,10 @@ def _mcp_auth_middleware(mcp_app):
             return
         if key_user_id:
             from app.api.deps import current_api_key
-            from app.services.mcp_server import current_mcp_key_scopes, current_mcp_user_id
+            from app.services.mcp_server import (
+                current_mcp_key_scopes,
+                current_mcp_user_id,
+            )
 
             user_reset = current_mcp_user_id.set(str(key_user_id))
             scopes_reset = current_mcp_key_scopes.set(key_record)
@@ -862,13 +864,22 @@ async def health_check():
 def _db_ready() -> tuple[bool, str]:
     """Ping the configured storage backend. Returns (ok, detail)."""
     try:
-        from app.core import database as _database
+        from app.core.database import get_db
 
-        db = _database._db
+        # Ping the same store the routes serve: honour the FastAPI
+        # dependency override when one is installed (tests), else use
+        # get_db itself. The override and get_db are both generators,
+        # so drive one and close it to run its cleanup.
+        factory = app.dependency_overrides.get(get_db, get_db)
+        gen = factory()
+        db = next(gen)
         backend = settings.effective_storage_backend
         # A read of a (possibly empty) collection proves the connection,
         # credentials and permissions all work, on every backend.
-        db.count("deployment_settings")
+        try:
+            db.count(DEPLOYMENT_SETTINGS)
+        finally:
+            gen.close()
         return True, f"{backend} ok"
     except Exception as e:
         return False, f"{settings.effective_storage_backend} error: {e}"

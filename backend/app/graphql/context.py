@@ -23,8 +23,9 @@ from strawberry.fastapi import BaseContext
 from app.api.deps import get_current_user_or_guest, is_guest_user
 from app.core.database import get_db
 from app.core.db import AnyDB
+from app.core.enums import MembershipRole
 from app.graphql.loaders import Loaders
-from app.models.workspace import MembershipRole
+
 
 @dataclass
 class GraphQLContext(BaseContext):

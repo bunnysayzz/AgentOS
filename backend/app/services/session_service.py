@@ -29,13 +29,13 @@ import hashlib
 import logging
 from datetime import datetime, timedelta, timezone
 
+from app.core.collections import SESSIONS
 from app.core.config import settings
 from app.core.db import AnyDB, new_id, now_iso
 from app.core.security import create_access_token, create_refresh_token, decode_token
 
 logger = logging.getLogger(__name__)
 
-SESSIONS = "sessions"
 
 # Fallback when the deployment setting is missing or unusable. The
 # setting itself lives in deployment.MODE_DEFAULTS (default 5).

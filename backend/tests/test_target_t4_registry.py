@@ -21,7 +21,7 @@ import pytest
 from httpx import AsyncClient
 
 from app.core.db import FirestoreDB, now_iso, stamp
-from app.models.tool import ToolAuthType, ToolType
+from app.core.enums import ToolAuthType, ToolType
 from app.schemas.tool import ToolCreate, ToolUpdate
 from app.schemas.workflow import WorkflowCreate
 from app.services import (

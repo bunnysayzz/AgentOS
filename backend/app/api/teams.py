@@ -26,13 +26,21 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.core.db import FirestoreDB
-from app.core.database import get_db
 from app.api.agent_runs import _post_webhook
 from app.api.deps import get_current_user
 from app.api.workspaces import workspace_access
-from app.models.workspace import MembershipRole, Workspace
-from app.services import agent_service, agent_team_service, budget_service, outbound_webhooks, run_store, supervisor_service
+from app.core.database import get_db
+from app.core.db import AnyDB
+from app.core.enums import MembershipRole
+from app.core.rows import UserRow, WorkspaceRow
+from app.services import (
+    agent_service,
+    agent_team_service,
+    budget_service,
+    outbound_webhooks,
+    run_store,
+    supervisor_service,
+)
 from app.services.agent_team_service import TeamValidationError
 
 logger = logging.getLogger(__name__)
@@ -87,7 +95,7 @@ class TeamRunCreate(BaseModel):
     max_cost_usd: float | None = Field(None, ge=0)
 
 
-async def _get_team_or_404(db: FirestoreDB, workspace: Workspace, team_id: UUID) -> dict:
+async def _get_team_or_404(db: AnyDB, workspace: dict, team_id: UUID) -> dict:
     team = await agent_team_service.get_team_by_id(db, str(team_id))
     if team is None or str(team.get("workspace_id") or "") != str(workspace.id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Team not found")
@@ -108,9 +116,9 @@ def _budget_overrides(body: TeamRunCreate) -> dict:
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_team(
     body: TeamCreate,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    current_user: dict = Depends(get_current_user),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
 ):
     """Create a supervisor team. Members and supervisor are validated now."""
     try:
@@ -130,10 +138,10 @@ async def create_team(
 
 @router.get("")
 async def list_teams(
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ):
     """List teams in the workspace, newest first."""
     teams, total = await agent_team_service.list_workspace_teams(
@@ -150,8 +158,8 @@ async def list_teams(
 @router.get("/{team_id}")
 async def get_team(
     team_id: UUID,
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    db: AnyDB = Depends(get_db),
 ):
     team = await _get_team_or_404(db, workspace, team_id)
     return agent_team_service.public_team(team)
@@ -161,8 +169,8 @@ async def get_team(
 async def update_team(
     team_id: UUID,
     body: TeamUpdate,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
 ):
     team = await _get_team_or_404(db, workspace, team_id)
     try:
@@ -177,8 +185,8 @@ async def update_team(
 @router.delete("/{team_id}")
 async def delete_team(
     team_id: UUID,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
 ):
     team = await _get_team_or_404(db, workspace, team_id)
     await agent_team_service.delete_team(db, team)
@@ -186,7 +194,7 @@ async def delete_team(
 
 
 async def _run_team_background(
-    db: FirestoreDB, team: dict, run: dict, body: TeamRunCreate, user_id: str | None
+    db: AnyDB, team: dict, run: dict, body: TeamRunCreate, user_id: str | None
 ) -> None:
     """Background-mode worker: run the team, then notify the webhook."""
     try:
@@ -217,7 +225,7 @@ async def _run_team_background(
     await _notify_team_run_finished(db, team, result)
 
 
-async def _notify_team_run_finished(db: FirestoreDB, team: dict, result: dict) -> None:
+async def _notify_team_run_finished(db: AnyDB, team: dict, result: dict) -> None:
     """Fan a finished team run out to webhook subscriptions and re-check budget.
 
     Best-effort: a dead subscriber never fails the run.
@@ -239,7 +247,7 @@ async def _notify_team_run_finished(db: FirestoreDB, team: dict, result: dict) -
         pass
 
 
-async def _team_run_events(db: FirestoreDB, run: dict):
+async def _team_run_events(db: AnyDB, run: dict):
     """Replay a team run's stored steps as SSE events, then wait for it.
 
     Same shape as the agent stream: model steps become ModelDelta,
@@ -312,9 +320,9 @@ async def _team_run_events(db: FirestoreDB, run: dict):
 async def run_team_endpoint(
     team_id: UUID,
     body: TeamRunCreate,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
-    current_user: dict = Depends(get_current_user),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
 ):
     """Run the team: the supervisor delegates to members, then synthesizes.
 
@@ -371,7 +379,7 @@ async def run_team_endpoint(
     return result
 
 
-async def _get_supervisor_agent(db: FirestoreDB, team: dict) -> dict:
+async def _get_supervisor_agent(db: AnyDB, team: dict) -> dict:
     """Load the team's supervisor agent (or 400 when it is gone)."""
     supervisor = await agent_service.get_agent_by_id(db, str(team["supervisor_agent_id"]))
     if supervisor is None or supervisor.get("deleted_at"):
@@ -382,12 +390,12 @@ async def _get_supervisor_agent(db: FirestoreDB, team: dict) -> dict:
 @router.get("/{team_id}/runs")
 async def list_team_runs(
     team_id: UUID,
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     status_filter: str | None = Query(None, alias="status"),
     trigger_source: str | None = Query(None, description="manual, api, schedule, webhook"),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ):
     """List parent runs for the team, newest first."""
     team = await _get_team_or_404(db, workspace, team_id)
@@ -408,8 +416,8 @@ async def list_team_runs(
 async def stream_team_run(
     team_id: UUID,
     run_id: UUID,
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    db: AnyDB = Depends(get_db),
 ):
     """Re-attach to a team run's event stream (same events as POST stream)."""
     team = await _get_team_or_404(db, workspace, team_id)
@@ -427,8 +435,8 @@ async def stream_team_run(
 async def get_team_run(
     team_id: UUID,
     run_id: UUID,
-    workspace: Workspace = Depends(workspace_access(allow_demo_read=True)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    db: AnyDB = Depends(get_db),
 ):
     """Parent trace for a team run, with each child run expanded."""
     team = await _get_team_or_404(db, workspace, team_id)
@@ -448,9 +456,9 @@ async def get_team_run(
 @router.post("/{team_id}/webhook-token")
 async def get_team_webhook_token(
     team_id: UUID,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    current_user: dict = Depends(get_current_user),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
 ):
     """Get (or lazily generate) the inbound webhook token for a team (Admin+).
 
@@ -471,9 +479,9 @@ async def get_team_webhook_token(
 @router.post("/{team_id}/webhook-token/rotate")
 async def rotate_team_webhook_token(
     team_id: UUID,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    current_user: dict = Depends(get_current_user),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
 ):
     """Issue a new inbound webhook token for a team (Admin+).
 

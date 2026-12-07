@@ -2,9 +2,10 @@
 
 from datetime import datetime
 from uuid import UUID
+
 from pydantic import BaseModel, Field
 
-from app.models.telemetry import EventSeverity, AuditAction
+from app.core.enums import AuditAction, EventSeverity
 
 
 class TelemetryEventCreate(BaseModel):

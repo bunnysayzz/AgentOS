@@ -2,9 +2,10 @@
 
 from datetime import datetime
 from uuid import UUID
+
 from pydantic import BaseModel, Field, field_validator
 
-from app.models.workspace import MembershipRole
+from app.core.enums import MembershipRole
 
 
 def _normalize_role(value) -> MembershipRole:

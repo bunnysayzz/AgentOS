@@ -7,9 +7,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from app.core.enums import ExecutionStatus, WorkflowExecutionStatus
 from app.main import _reap_orphaned_executions
-from app.models.agent import ExecutionStatus
-from app.models.workflow import WorkflowExecutionStatus
 from app.services import run_store, workflow_service
 
 

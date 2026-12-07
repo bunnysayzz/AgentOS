@@ -16,7 +16,7 @@ prove nothing about the link at all.
 
 import pytest
 
-from app.models.mcp import LLMProvider
+from app.core.enums import LLMProvider
 from app.schemas.mcp import ChatCompletionRequest, ChatMessage, ProviderConfigCreate
 from app.services import mcp_service, provider_service, run_store, telemetry_service
 from app.services.model_pricing import calculate_cost
@@ -332,7 +332,7 @@ class TestRunLoopCallMakesOneRun:
         """An agent run through the runtime still writes exactly one
         run row and one ledger row: the gateway must not create a
         second run for a call the run loop already records."""
-        from app.models.agent import AgentStatus
+        from app.core.enums import AgentStatus
         from app.schemas.agent import AgentCreate
         from app.schemas.workspace import WorkspaceCreate
         from app.services import agent_runtime, agent_service, workspace_service

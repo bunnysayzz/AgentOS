@@ -2,12 +2,9 @@
 
 import re
 
-from app.core.db import FirestoreDB, now_iso, stamp
+from app.core.collections import PROMPT_VERSIONS, PROMPTS
+from app.core.db import AnyDB, now_iso, stamp
 from app.schemas.prompt import PromptCreate, PromptUpdate, PromptVersionCreate
-
-PROMPTS = "prompts"
-PROMPT_VERSIONS = "prompt_versions"
-
 
 # ─── Errors ──────────────────────────────────────────
 
@@ -34,7 +31,7 @@ class PromptSlugTakenError(PromptError):
         super().__init__("A prompt with this slug already exists", status_code=409)
 
 
-def _slug_taken(db: FirestoreDB, slug: str, workspace_id: str | None) -> bool:
+def _slug_taken(db: AnyDB, slug: str, workspace_id: str | None) -> bool:
     rows = db.query(PROMPTS) if workspace_id is None else db.query(PROMPTS, "workspace_id", str(workspace_id))
     for row in rows:
         if row.get("slug") == slug and not row.get("deleted_at"):
@@ -45,7 +42,7 @@ def _slug_taken(db: FirestoreDB, slug: str, workspace_id: str | None) -> bool:
 # ─── Prompt CRUD ────────────────────────────────────
 
 
-async def create_prompt(db: FirestoreDB, prompt_in: PromptCreate, workspace_id: str | None = None) -> dict:
+async def create_prompt(db: AnyDB, prompt_in: PromptCreate, workspace_id: str | None = None) -> dict:
     """Create a new prompt with an initial version."""
     slug = prompt_in.slug
     if slug is None:
@@ -74,7 +71,7 @@ async def create_prompt(db: FirestoreDB, prompt_in: PromptCreate, workspace_id: 
     return prompt
 
 
-async def get_prompt_by_id(db: FirestoreDB, prompt_id: str) -> dict | None:
+async def get_prompt_by_id(db: AnyDB, prompt_id: str) -> dict | None:
     """Get a prompt by ID."""
     prompt = db.get(PROMPTS, str(prompt_id))
     if prompt is None or prompt.get("deleted_at"):
@@ -83,7 +80,7 @@ async def get_prompt_by_id(db: FirestoreDB, prompt_id: str) -> dict | None:
 
 
 async def list_workspace_prompts(
-    db: FirestoreDB, workspace_id: str | None, page: int = 1, page_size: int = 50
+    db: AnyDB, workspace_id: str | None, page: int = 1, page_size: int = 50
 ) -> tuple[list[dict], int]:
     """List prompts available to a workspace."""
     rows = [r for r in db.query(PROMPTS) if not r.get("deleted_at")]
@@ -97,7 +94,7 @@ async def list_workspace_prompts(
     return rows[start : start + page_size], total
 
 
-async def update_prompt(db: FirestoreDB, prompt: dict, prompt_in: PromptUpdate) -> dict:
+async def update_prompt(db: AnyDB, prompt: dict, prompt_in: PromptUpdate) -> dict:
     """Update a prompt's metadata."""
     update_data = prompt_in.model_dump(exclude_unset=True)
     for field, value in update_data.items():
@@ -106,7 +103,7 @@ async def update_prompt(db: FirestoreDB, prompt: dict, prompt_in: PromptUpdate) 
     return prompt
 
 
-async def delete_prompt(db: FirestoreDB, prompt: dict) -> None:
+async def delete_prompt(db: AnyDB, prompt: dict) -> None:
     """Soft-delete a prompt."""
     prompt["deleted_at"] = now_iso()
     db.set(PROMPTS, prompt["id"], prompt)
@@ -115,7 +112,7 @@ async def delete_prompt(db: FirestoreDB, prompt: dict) -> None:
 # ─── Version Management ─────────────────────────────
 
 
-async def _add_version(db: FirestoreDB, prompt: dict, version_in: PromptVersionCreate) -> dict:
+async def _add_version(db: AnyDB, prompt: dict, version_in: PromptVersionCreate) -> dict:
     """Add a new version to a prompt (internal helper)."""
     next_version = (prompt.get("current_version") or 0) + 1
 
@@ -138,12 +135,12 @@ async def _add_version(db: FirestoreDB, prompt: dict, version_in: PromptVersionC
     return version
 
 
-async def create_version(db: FirestoreDB, prompt: dict, version_in: PromptVersionCreate) -> dict:
+async def create_version(db: AnyDB, prompt: dict, version_in: PromptVersionCreate) -> dict:
     """Create a new version of a prompt."""
     return await _add_version(db, prompt, version_in)
 
 
-async def get_version(db: FirestoreDB, prompt_id: str, version: int) -> dict | None:
+async def get_version(db: AnyDB, prompt_id: str, version: int) -> dict | None:
     """Get a specific version of a prompt."""
     for row in db.query(PROMPT_VERSIONS, "prompt_id", str(prompt_id)):
         if row.get("version") == version:
@@ -151,13 +148,13 @@ async def get_version(db: FirestoreDB, prompt_id: str, version: int) -> dict | N
     return None
 
 
-async def get_current_version(db: FirestoreDB, prompt: dict) -> dict | None:
+async def get_current_version(db: AnyDB, prompt: dict) -> dict | None:
     """Get the current (latest) version of a prompt."""
     return await get_version(db, prompt["id"], prompt.get("current_version") or 0)
 
 
 async def list_versions(
-    db: FirestoreDB, prompt_id: str, page: int = 1, page_size: int = 50
+    db: AnyDB, prompt_id: str, page: int = 1, page_size: int = 50
 ) -> tuple[list[dict], int]:
     """List all versions of a prompt."""
     rows = db.query(PROMPT_VERSIONS, "prompt_id", str(prompt_id))
@@ -167,7 +164,7 @@ async def list_versions(
     return rows[start : start + page_size], total
 
 
-async def rollback_to_version(db: FirestoreDB, prompt: dict, target_version: int) -> dict:
+async def rollback_to_version(db: AnyDB, prompt: dict, target_version: int) -> dict:
     """Rollback a prompt to a previous version by creating a new version."""
     target = await get_version(db, prompt["id"], target_version)
     if target is None:
@@ -197,7 +194,7 @@ def _extract_variables(template: str) -> list[str]:
 
 
 async def render_prompt(
-    db: FirestoreDB, prompt: dict, variables: dict[str, str] | None = None,
+    db: AnyDB, prompt: dict, variables: dict[str, str] | None = None,
     version: int | None = None,
 ) -> str:
     """Render a prompt template with variables."""

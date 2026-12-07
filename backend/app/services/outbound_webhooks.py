@@ -19,13 +19,12 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from app.core.db import FirestoreDB, new_id, now_iso
+from app.core.collections import DELIVERIES, SUBSCRIPTIONS
+from app.core.db import AnyDB, new_id, now_iso
 from app.services.webhook_debugger import _is_safe_url
 
 logger = logging.getLogger(__name__)
 
-SUBSCRIPTIONS = "webhook_subscriptions"
-DELIVERIES = "webhook_deliveries"
 
 EVENTS = ("run.completed", "run.failed", "budget_alert")
 
@@ -74,7 +73,7 @@ def _public_subscription(sub: dict) -> dict:
 
 
 def create_subscription(
-    db: FirestoreDB, workspace_id: str, url: str, events: list[str], created_by: str | None = None
+    db: AnyDB, workspace_id: str, url: str, events: list[str], created_by: str | None = None
 ) -> dict:
     """Create a subscription. The returned dict is the only time the secret is shown."""
     clean_events = [e for e in (events or []) if e in EVENTS]
@@ -97,20 +96,20 @@ def create_subscription(
     return dict(sub)
 
 
-def list_subscriptions(db: FirestoreDB, workspace_id: str) -> list[dict]:
+def list_subscriptions(db: AnyDB, workspace_id: str) -> list[dict]:
     """Active and inactive subscriptions for a workspace, secrets stripped."""
     rows = db.query(SUBSCRIPTIONS, "workspace_id", workspace_id)
     rows.sort(key=lambda r: r.get("created_at") or "")
     return [_public_subscription(r) for r in rows]
 
 
-def get_subscription(db: FirestoreDB, subscription_id: str) -> dict | None:
+def get_subscription(db: AnyDB, subscription_id: str) -> dict | None:
     """One subscription, secret stripped. None when missing."""
     sub = db.get(SUBSCRIPTIONS, subscription_id)
     return _public_subscription(sub) if sub else None
 
 
-def delete_subscription(db: FirestoreDB, subscription_id: str) -> bool:
+def delete_subscription(db: AnyDB, subscription_id: str) -> bool:
     """Delete a subscription. Returns False when it did not exist."""
     if db.get(SUBSCRIPTIONS, subscription_id) is None:
         return False
@@ -118,7 +117,7 @@ def delete_subscription(db: FirestoreDB, subscription_id: str) -> bool:
     return True
 
 
-def rotate_secret(db: FirestoreDB, subscription_id: str) -> dict | None:
+def rotate_secret(db: AnyDB, subscription_id: str) -> dict | None:
     """Issue a new secret for a subscription. Returned once, like creation."""
     sub = db.get(SUBSCRIPTIONS, subscription_id)
     if sub is None:
@@ -129,7 +128,7 @@ def rotate_secret(db: FirestoreDB, subscription_id: str) -> dict | None:
 
 
 def list_deliveries(
-    db: FirestoreDB, workspace_id: str, subscription_id: str | None = None, status: str | None = None, limit: int = 50
+    db: AnyDB, workspace_id: str, subscription_id: str | None = None, status: str | None = None, limit: int = 50
 ) -> list[dict]:
     """Delivery log for a workspace, newest first."""
     rows = db.query(DELIVERIES, "workspace_id", workspace_id)
@@ -142,7 +141,7 @@ def list_deliveries(
 
 
 def _log_delivery(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     subscription_id: str | None,
     event: str,
@@ -201,7 +200,7 @@ async def _post_signed(
 
 
 async def deliver_to_url(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     url: str,
     event: str,
@@ -238,7 +237,7 @@ async def deliver_to_url(
 
 
 async def notify_run_finished(
-    db: FirestoreDB, workspace_id: str, event_type: str, run: dict
+    db: AnyDB, workspace_id: str, event_type: str, run: dict
 ) -> None:
     """Fan one finished run out to every subscription listening for it.
 
@@ -268,7 +267,7 @@ async def notify_run_finished(
         logger.warning("run event dispatch failed: %s", exc)
 
 
-async def dispatch_event(db: FirestoreDB, workspace_id: str, event: str, payload: dict) -> list[dict]:
+async def dispatch_event(db: AnyDB, workspace_id: str, event: str, payload: dict) -> list[dict]:
     """Deliver an event to every active subscription that listens for it."""
     deliveries = []
     for sub in db.query(SUBSCRIPTIONS, "workspace_id", workspace_id):
@@ -283,7 +282,7 @@ async def dispatch_event(db: FirestoreDB, workspace_id: str, event: str, payload
     return deliveries
 
 
-async def _redeliver(db: FirestoreDB, delivery: dict) -> dict:
+async def _redeliver(db: AnyDB, delivery: dict) -> dict:
     """Retry one failed delivery row, keeping its history in place."""
     sub = db.get(SUBSCRIPTIONS, delivery.get("subscription_id")) if delivery.get("subscription_id") else None
     if delivery.get("subscription_id") and sub is None:
@@ -324,7 +323,7 @@ async def _redeliver(db: FirestoreDB, delivery: dict) -> dict:
     return delivery
 
 
-async def retry_delivery(db: FirestoreDB, delivery_id: str) -> dict | None:
+async def retry_delivery(db: AnyDB, delivery_id: str) -> dict | None:
     """Retry one failed delivery now. None when the delivery is missing."""
     delivery = db.get(DELIVERIES, delivery_id)
     if delivery is None:
@@ -334,7 +333,7 @@ async def retry_delivery(db: FirestoreDB, delivery_id: str) -> dict | None:
     return await _redeliver(db, delivery)
 
 
-async def retry_failed_deliveries(db: FirestoreDB, workspace_id: str) -> list[dict]:
+async def retry_failed_deliveries(db: AnyDB, workspace_id: str) -> list[dict]:
     """Retry every failed delivery in a workspace whose backoff has elapsed."""
     now = datetime.now(timezone.utc).isoformat()
     rows = db.query(DELIVERIES, "workspace_id", workspace_id)

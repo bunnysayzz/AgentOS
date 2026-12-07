@@ -5,8 +5,8 @@ from uuid import UUID
 
 import pytest
 
+from app.core.enums import NodeStatus, NodeType
 from app.services import execution_graph_service
-from app.models.execution_graph import NodeType, NodeStatus
 
 
 async def _create_execution(client, auth_headers, ws_id):

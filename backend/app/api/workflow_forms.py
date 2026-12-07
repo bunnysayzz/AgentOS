@@ -15,9 +15,9 @@ like the webhook production path. Submissions are rate-limited to
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 
 from app.core.database import get_db
-from app.core.db import FirestoreDB
+from app.core.db import AnyDB
+from app.core.enums import WorkflowStatus
 from app.core.rate_limit import check_scoped_limit
-from app.models.workflow import WorkflowStatus
 from app.services import workflow_service
 
 router = APIRouter(prefix="/workflows", tags=["Workflow Forms"])
@@ -99,7 +99,7 @@ def _validate_values(fields: list[dict], values: dict) -> dict:
     return cleaned
 
 
-async def _form_workflow_or_404(db: FirestoreDB, workflow_id: str) -> dict:
+async def _form_workflow_or_404(db: AnyDB, workflow_id: str) -> dict:
     workflow = await workflow_service.get_workflow_by_id(db, workflow_id)
     if workflow is None or (workflow.get("trigger_type") or "") != "form":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Form not found")
@@ -109,7 +109,7 @@ async def _form_workflow_or_404(db: FirestoreDB, workflow_id: str) -> dict:
 @router.get("/{workflow_id}/form")
 async def get_workflow_form(
     workflow_id: str,
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ):
     """Public form definition: workflow name + fields. Nothing else."""
     workflow = await _form_workflow_or_404(db, workflow_id)
@@ -125,7 +125,7 @@ async def submit_workflow_form(
     workflow_id: str,
     request: Request,
     body: dict | None = Body(default=None),
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ):
     """Submit the public form: starts an execution with the field
     values as ``trigger.<field>``. Only a published (ACTIVE) workflow

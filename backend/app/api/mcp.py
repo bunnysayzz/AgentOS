@@ -6,23 +6,28 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 
-from app.core.db import FirestoreDB
-from app.core.database import get_db
-from app.api.deps import get_current_active_user, require_api_key_scope, require_superuser
+from app.api.deps import (
+    get_current_active_user,
+    require_api_key_scope,
+    require_superuser,
+)
 from app.api.workspaces import require_workspace_access
+from app.core.database import get_db
+from app.core.db import AnyDB
+from app.core.enums import LLMProvider
+from app.core.rows import UserRow
 from app.schemas.mcp import (
     ChatCompletionRequest,
     ChatCompletionResponse,
+    CostByModel,
+    CostByProvider,
+    CostDashboardResponse,
+    CostSummary,
+    MCPMarketplaceItem,
     MCPToolInfo,
     ModelInfo,
     ModelListResponse,
-    CostSummary,
-    CostByProvider,
-    CostByModel,
-    CostDashboardResponse,
-    MCPMarketplaceItem,
 )
-from app.models.mcp import LLMProvider
 from app.services import mcp_service
 
 router = APIRouter(tags=["MCP Gateway"])
@@ -32,7 +37,7 @@ router = APIRouter(tags=["MCP Gateway"])
 
 
 @router.get("/mcp/marketplace", response_model=list[MCPMarketplaceItem])
-async def mcp_marketplace(db: FirestoreDB = Depends(get_db)) -> list[dict]:
+async def mcp_marketplace(db: AnyDB = Depends(get_db)) -> list[dict]:
     """List curated MCP servers for one-click discovery.
 
     Data-driven: the ``mcp_marketplace`` collection is the source,
@@ -48,7 +53,7 @@ async def mcp_marketplace(db: FirestoreDB = Depends(get_db)) -> list[dict]:
 )
 async def add_mcp_marketplace_entry(
     item: MCPMarketplaceItem,
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
     _admin: dict = Depends(require_superuser),
 ):
     """Add a marketplace entry (superuser only)."""
@@ -58,7 +63,7 @@ async def add_mcp_marketplace_entry(
 @router.delete("/mcp/marketplace/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_mcp_marketplace_entry(
     entry_id: str,
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
     _admin: dict = Depends(require_superuser),
 ):
     """Delete a marketplace entry (superuser only)."""
@@ -89,8 +94,8 @@ async def list_mcp_tools():
 async def chat_completions(
     request: ChatCompletionRequest,
     workspace_id: UUID | None = Query(None),
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
     _scope: None = Depends(require_api_key_scope("write")),
 ):
     """Send a chat completion request to an LLM model.
@@ -126,8 +131,8 @@ async def chat_completions(
 async def chat_stream(
     request: ChatCompletionRequest,
     workspace_id: UUID | None = Query(None),
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
     _scope: None = Depends(require_api_key_scope("write")),
 ):
     """Stream a chat completion to an LLM model (Server-Sent Events).
@@ -165,7 +170,7 @@ async def chat_stream(
 @router.get("/mcp/models", response_model=ModelListResponse)
 async def list_models(
     provider: LLMProvider | None = Query(None),
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ):
     """List all available LLM models with pricing and capabilities."""
     models = await mcp_service.get_available_models(db, provider=provider)
@@ -214,8 +219,8 @@ async def list_models(
 
 @router.post("/mcp/models/seed", status_code=status.HTTP_200_OK)
 async def seed_models(
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
     _scope: None = Depends(require_api_key_scope("write")),
 ):
     """Seed default model pricing into the registry (idempotent)."""
@@ -227,7 +232,7 @@ async def seed_models(
 
 
 async def _resolve_cost_scope(
-    db: FirestoreDB, current_user: dict, workspace_id: UUID | None
+    db: AnyDB, current_user: dict, workspace_id: UUID | None
 ) -> list[str] | None:
     """Workspace ids the caller may read costs for, or None for global.
 
@@ -252,8 +257,8 @@ async def _resolve_cost_scope(
 async def get_cost_dashboard(
     workspace_id: UUID | None = Query(None),
     days: int = Query(30, ge=1, le=365),
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Get LLM cost dashboard with breakdowns by provider and model.
 
@@ -278,8 +283,8 @@ async def list_recent_calls(
     workspace_id: UUID | None = Query(None),
     execution_id: UUID | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """List recent LLM calls for observability.
 

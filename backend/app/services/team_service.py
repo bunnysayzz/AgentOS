@@ -4,11 +4,14 @@ import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from app.core.db import FirestoreDB, new_id, now_iso
-
-WORKSPACE_MEMBERS = "workspace_members"
-TEAM_INVITES = "team_invites"
-ACTIVITY_LOG = "activity_log"
+from app.core.collections import (
+    ACTIVITY_LOG,
+    TEAM_INVITES,
+    USERS,
+    WORKSPACE_MEMBERS,
+    WORKSPACES,
+)
+from app.core.db import AnyDB, new_id, now_iso
 
 # An invite link works for 7 days, then it is dead. The row comment used to
 # promise this while expires_at stayed None.
@@ -36,24 +39,24 @@ def _public_invite(invite: dict) -> dict:
     return {k: v for k, v in invite.items() if k != "token_hash"}
 
 
-def _workspace_name(db: FirestoreDB, workspace_id: str) -> str | None:
+def _workspace_name(db: AnyDB, workspace_id: str) -> str | None:
     """Sync workspace name lookup (team_service is sync; the async helper
     in workspace_service does the same db.get plus a member count)."""
-    workspace = db.get("workspaces", str(workspace_id))
+    workspace = db.get(WORKSPACES, str(workspace_id))
     if workspace is None or workspace.get("deleted_at"):
         return None
     return workspace.get("name")
 
 
-def _inviter_name(db: FirestoreDB, invite: dict) -> str | None:
+def _inviter_name(db: AnyDB, invite: dict) -> str | None:
     if invite.get("invited_by"):
-        inviter = db.get("users", str(invite["invited_by"]))
+        inviter = db.get(USERS, str(invite["invited_by"]))
         if inviter:
             return inviter.get("full_name") or inviter.get("username") or inviter.get("email")
     return invite.get("invited_by_email")
 
 
-def _expire_if_stale(db: FirestoreDB, invite: dict) -> dict:
+def _expire_if_stale(db: AnyDB, invite: dict) -> dict:
     """Mark a pending invite expired once its deadline passes, in place."""
     if invite.get("status") == "pending" and _is_expired(invite):
         invite["status"] = "expired"
@@ -64,7 +67,7 @@ def _expire_if_stale(db: FirestoreDB, invite: dict) -> dict:
 # ─── Invite Management ───────────────────────────────
 
 def create_invite(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     email: str,
     role: str = "member",
@@ -120,7 +123,7 @@ def create_invite(
     return out
 
 
-def list_invites(db: FirestoreDB, workspace_id: str) -> list[dict]:
+def list_invites(db: AnyDB, workspace_id: str) -> list[dict]:
     """List all pending invitations for a workspace."""
     rows = db.query(TEAM_INVITES, "workspace_id", workspace_id)
     rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
@@ -132,7 +135,7 @@ def list_invites(db: FirestoreDB, workspace_id: str) -> list[dict]:
     return out
 
 
-def get_invite_by_token(db: FirestoreDB, token: str) -> dict:
+def get_invite_by_token(db: AnyDB, token: str) -> dict:
     """Preview an invite from its link token: workspace, inviter, role."""
     from app.services.workspace_service import WorkspaceError
 
@@ -152,7 +155,7 @@ def get_invite_by_token(db: FirestoreDB, token: str) -> dict:
     return out
 
 
-def _resolve_invite_for_action(db: FirestoreDB, token: str, user: dict) -> dict:
+def _resolve_invite_for_action(db: AnyDB, token: str, user: dict) -> dict:
     """Shared accept/decline checks: live token, email binding, expiry."""
     from app.services.workspace_service import WorkspaceError
 
@@ -173,13 +176,13 @@ def _resolve_invite_for_action(db: FirestoreDB, token: str, user: dict) -> dict:
     return invite
 
 
-def accept_invite_by_token(db: FirestoreDB, token: str, user: dict) -> dict:
+def accept_invite_by_token(db: AnyDB, token: str, user: dict) -> dict:
     """Accept an invite via its link token. Bound to the invited email."""
     invite = _resolve_invite_for_action(db, token, user)
     return _accept_invite_row(db, invite, user["id"])
 
 
-def decline_invite_by_token(db: FirestoreDB, token: str, user: dict) -> dict:
+def decline_invite_by_token(db: AnyDB, token: str, user: dict) -> dict:
     """Decline an invite via its link token. Bound to the invited email."""
     invite = _resolve_invite_for_action(db, token, user)
     invite["status"] = "declined"
@@ -189,7 +192,7 @@ def decline_invite_by_token(db: FirestoreDB, token: str, user: dict) -> dict:
     return _public_invite(invite)
 
 
-def decline_invite_by_id(db: FirestoreDB, invite_id: str, user: dict) -> dict:
+def decline_invite_by_id(db: AnyDB, invite_id: str, user: dict) -> dict:
     """Decline an invite by row id (the /invites/mine list has no token).
 
     Same checks as the token path: live invite, invited email matches.
@@ -216,7 +219,7 @@ def decline_invite_by_id(db: FirestoreDB, invite_id: str, user: dict) -> dict:
     return _public_invite(invite)
 
 
-def _accept_invite_row(db: FirestoreDB, invite: dict, user_id: str) -> dict:
+def _accept_invite_row(db: AnyDB, invite: dict, user_id: str) -> dict:
     """Create the membership for a checked invite row (single use)."""
     # Already a member: the invite is spent, no duplicate row.
     for row in db.query(WORKSPACE_MEMBERS, "workspace_id", invite["workspace_id"]):
@@ -241,7 +244,7 @@ def _accept_invite_row(db: FirestoreDB, invite: dict, user_id: str) -> dict:
     return membership
 
 
-def list_invites_for_user(db: FirestoreDB, email: str) -> list[dict]:
+def list_invites_for_user(db: AnyDB, email: str) -> list[dict]:
     """Pending invites addressed to one email, with the workspace name."""
     email = (email or "").strip().lower()
     rows = db.query(TEAM_INVITES, "email", email)
@@ -258,7 +261,7 @@ def list_invites_for_user(db: FirestoreDB, email: str) -> list[dict]:
     return out
 
 
-def accept_invite(db: FirestoreDB, invite_id: str, user: dict) -> dict:
+def accept_invite(db: AnyDB, invite_id: str, user: dict) -> dict:
     """Accept a team invitation by row id (legacy endpoint).
 
     Same checks as the token path: the invite must be live and the
@@ -282,7 +285,7 @@ def accept_invite(db: FirestoreDB, invite_id: str, user: dict) -> dict:
     return _accept_invite_row(db, invite, user["id"])
 
 
-def cancel_invite(db: FirestoreDB, workspace_id: str, invite_id: str) -> None:
+def cancel_invite(db: AnyDB, workspace_id: str, invite_id: str) -> None:
     """Cancel a pending invitation. The invite must belong to the workspace."""
     from app.services.workspace_service import WorkspaceError
 
@@ -297,7 +300,7 @@ def cancel_invite(db: FirestoreDB, workspace_id: str, invite_id: str) -> None:
 # ─── Role Management ─────────────────────────────────
 
 async def update_member_role(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     user_id: str,
     new_role: str,
@@ -375,7 +378,7 @@ def get_member_permissions(role: str) -> dict:
 # ─── Activity Feed ───────────────────────────────────
 
 def log_activity(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     action: str,
     user_id: str | None = None,
@@ -395,7 +398,7 @@ def log_activity(
 
 
 def get_activity_feed(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     limit: int = 50,
 ) -> list[dict]:
@@ -405,7 +408,7 @@ def get_activity_feed(
     return rows[:limit]
 
 
-def get_activity_stats(db: FirestoreDB, workspace_id: str) -> dict:
+def get_activity_stats(db: AnyDB, workspace_id: str) -> dict:
     """Get activity statistics for a workspace."""
     rows = db.query(ACTIVITY_LOG, "workspace_id", workspace_id)
     

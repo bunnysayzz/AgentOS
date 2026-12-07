@@ -1,5 +1,6 @@
 """Tests for the aggregate dashboard stats endpoint + query pushdown helpers."""
 
+from app.core.collections import API_KEYS, LLM_CALLS
 from app.core.db import FirestoreDB, now_iso
 
 
@@ -140,16 +141,16 @@ async def test_dashboard_tool_count_excludes_inactive_and_deleted(
 async def test_query_since_filters_by_date(firestore_client):
     """query_since only returns rows with created_at >= the cutoff."""
     db = FirestoreDB(client=firestore_client)
-    db.add("llm_calls", {
+    db.add(LLM_CALLS, {
         "workspace_id": "ws1", "model_name": "gpt-4o-mini",
         "total_tokens": 10, "cost_usd": 0.001, "created_at": "2026-01-01T00:00:00+00:00",
     })
-    db.add("llm_calls", {
+    db.add(LLM_CALLS, {
         "workspace_id": "ws1", "model_name": "gpt-4o-mini",
         "total_tokens": 20, "cost_usd": 0.002, "created_at": now_iso(),
     })
 
-    rows = db.query_since("llm_calls", "workspace_id", "ws1", "2026-06-01T00:00:00+00:00")
+    rows = db.query_since(LLM_CALLS, "workspace_id", "ws1", "2026-06-01T00:00:00+00:00")
     assert len(rows) == 1
     assert rows[0]["total_tokens"] == 20
 
@@ -158,13 +159,13 @@ async def test_query_top_returns_newest_first(firestore_client):
     """query_top returns the N newest rows (created_at DESC)."""
     db = FirestoreDB(client=firestore_client)
     for i in range(5):
-        db.add("llm_calls", {
+        db.add(LLM_CALLS, {
             "workspace_id": "ws1", "model_name": "m",
             "total_tokens": i, "cost_usd": 0.0,
             "created_at": f"2026-01-0{i + 1}T00:00:00+00:00",
         })
 
-    rows = db.query_top("llm_calls", "workspace_id", "ws1", 2)
+    rows = db.query_top(LLM_CALLS, "workspace_id", "ws1", 2)
     assert len(rows) == 2
     assert rows[0]["total_tokens"] == 4  # newest
     assert rows[1]["total_tokens"] == 3
@@ -174,9 +175,9 @@ async def test_count_uses_aggregation_with_fallback(firestore_client):
     """count() works via the aggregate path and falls back to a scan."""
     db = FirestoreDB(client=firestore_client)
     for i in range(3):
-        db.add("api_keys", {"user_id": "u1", "key_hash": f"h{i}", "is_active": True})
-    assert db.count("api_keys", "user_id", "u1") == 3
-    assert db.count("api_keys") == 3
+        db.add(API_KEYS, {"user_id": "u1", "key_hash": f"h{i}", "is_active": True})
+    assert db.count(API_KEYS, "user_id", "u1") == 3
+    assert db.count(API_KEYS) == 3
 
 
 async def test_query_since_pushdown_runs_first_not_full_scan(firestore_client, monkeypatch):
@@ -187,11 +188,11 @@ async def test_query_since_pushdown_runs_first_not_full_scan(firestore_client, m
     query is the only collection read on the happy path.
     """
     db = FirestoreDB(client=firestore_client)
-    db.add("llm_calls", {
+    db.add(LLM_CALLS, {
         "workspace_id": "ws1", "model_name": "m", "total_tokens": 1,
         "cost_usd": 0.0, "created_at": now_iso(),
     })
-    db.add("llm_calls", {
+    db.add(LLM_CALLS, {
         "workspace_id": "ws1", "model_name": "m", "total_tokens": 2,
         "cost_usd": 0.0, "created_at": "2026-01-01T00:00:00+00:00",
     })
@@ -213,7 +214,7 @@ async def test_query_since_pushdown_runs_first_not_full_scan(firestore_client, m
 
     monkeypatch.setattr(firestore_client, "collection", spy_collection)
 
-    rows = db.query_since("llm_calls", "workspace_id", "ws1", "2026-06-01T00:00:00+00:00")
+    rows = db.query_since(LLM_CALLS, "workspace_id", "ws1", "2026-06-01T00:00:00+00:00")
     assert len(rows) == 1
     assert calls, "pushdown path should have applied filters (no unfiltered scan)"
 
@@ -221,7 +222,7 @@ async def test_query_since_pushdown_runs_first_not_full_scan(firestore_client, m
 async def test_query_since_falls_back_when_pushdown_fails(firestore_client, monkeypatch):
     """Missing composite index → single-filter query + Python range filter."""
     db = FirestoreDB(client=firestore_client)
-    db.add("llm_calls", {
+    db.add(LLM_CALLS, {
         "workspace_id": "ws1", "model_name": "m", "total_tokens": 1,
         "cost_usd": 0.0, "created_at": now_iso(),
     })
@@ -241,7 +242,7 @@ async def test_query_since_falls_back_when_pushdown_fails(firestore_client, monk
         return ref
 
     monkeypatch.setattr(firestore_client, "collection", broken_collection)
-    rows = db.query_since("llm_calls", "workspace_id", "ws1", "2026-06-01T00:00:00+00:00")
+    rows = db.query_since(LLM_CALLS, "workspace_id", "ws1", "2026-06-01T00:00:00+00:00")
     assert len(rows) == 1
 
 
@@ -249,7 +250,7 @@ async def test_count_since_falls_back_without_rethrow(firestore_client, monkeypa
     """count_since must NOT rethrow when the composite index is missing."""
     db = FirestoreDB(client=firestore_client)
     for i in range(2):
-        db.add("llm_calls", {
+        db.add(LLM_CALLS, {
             "workspace_id": "ws1", "model_name": "m", "total_tokens": i,
             "cost_usd": 0.0, "created_at": now_iso(),
         })
@@ -269,4 +270,4 @@ async def test_count_since_falls_back_without_rethrow(firestore_client, monkeypa
         return ref
 
     monkeypatch.setattr(firestore_client, "collection", broken_collection)
-    assert db.count_since("llm_calls", "workspace_id", "ws1", "2026-06-01T00:00:00+00:00") == 2
+    assert db.count_since(LLM_CALLS, "workspace_id", "ws1", "2026-06-01T00:00:00+00:00") == 2

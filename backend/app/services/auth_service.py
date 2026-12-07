@@ -10,11 +10,10 @@ promoted to superuser automatically.
 
 from typing import Any
 
+from app.core.collections import USERS
 from app.core.config import settings
 from app.core.db import AnyDB, AttrDict, now_iso
 from app.core.security import hash_password, verify_password
-
-USERS = "users"
 
 #: Minimum local password length when the deployment has no stored value.
 LOCAL_PASSWORD_MIN_LENGTH = 8

@@ -5,8 +5,9 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import get_current_active_user
 from app.api.workspaces import require_workspace_access
-from app.core.db import FirestoreDB
 from app.core.database import get_db
+from app.core.db import AnyDB
+from app.core.rows import UserRow
 from app.services import eval_service
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/evaluations", tags=["evaluations"])
@@ -47,8 +48,8 @@ class EvalResultCreate(BaseModel):
 @router.get("/suites")
 async def list_suites(
     workspace_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """List all evaluation suites for a workspace."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
@@ -59,8 +60,8 @@ async def list_suites(
 async def create_suite(
     workspace_id: str,
     suite_in: EvalSuiteCreate,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Create a new evaluation suite."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
@@ -76,8 +77,8 @@ async def create_suite(
 async def get_suite(
     workspace_id: str,
     suite_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Get an evaluation suite by ID."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
@@ -92,8 +93,8 @@ async def add_test_case(
     workspace_id: str,
     suite_id: str,
     tc_in: TestCaseCreate,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Add a test case to an eval suite."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
@@ -112,8 +113,8 @@ async def add_test_case(
 async def list_runs(
     workspace_id: str,
     suite_id: str | None = None,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """List evaluation runs."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
@@ -124,8 +125,8 @@ async def list_runs(
 async def create_run(
     workspace_id: str,
     run_in: EvalRunCreate,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Create a new evaluation run."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
@@ -141,8 +142,8 @@ async def create_run(
 async def get_run(
     workspace_id: str,
     run_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Get an eval run by ID."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
@@ -157,8 +158,8 @@ async def record_result(
     workspace_id: str,
     run_id: str,
     result_in: EvalResultCreate,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Record an eval result for a run."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
@@ -177,8 +178,8 @@ async def record_result(
 async def complete_run(
     workspace_id: str,
     run_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Mark an eval run as completed and compute summary."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
@@ -189,8 +190,8 @@ async def complete_run(
 async def execute_run(
     workspace_id: str,
     run_id: str,
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Auto-execute every test case in a run and judge the outputs."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
@@ -205,8 +206,8 @@ async def check_regression(
     workspace_id: str,
     run_id: str,
     threshold: float = Query(0.1, ge=0.0, le=1.0),
-    db: FirestoreDB = Depends(get_db),
-    current_user: dict = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Check if current run regresses against previous runs."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")

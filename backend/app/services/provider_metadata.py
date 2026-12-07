@@ -1,6 +1,6 @@
 """Provider metadata - display info, icons, colors, defaults, and fallback priority."""
 
-from app.models.mcp import LLMProvider
+from app.core.enums import LLMProvider
 
 # ─── Provider Display Metadata ──────────────────────────────────────
 

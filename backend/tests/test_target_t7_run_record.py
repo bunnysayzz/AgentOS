@@ -13,9 +13,7 @@ import pytest
 from httpx import AsyncClient
 
 from app.core.db import FirestoreDB
-from app.models.agent import AgentStatus
-from app.models.mcp import LLMProvider
-from app.models.workflow import WorkflowStatus
+from app.core.enums import AgentStatus, LLMProvider, WorkflowStatus
 from app.schemas.agent import AgentCreate
 from app.schemas.mcp import ChatCompletionResponse
 from app.schemas.workflow import WorkflowCreate
@@ -27,7 +25,6 @@ from app.services import (
     run_store,
     workflow_service,
 )
-
 from tests.gateway_fake import record_ledger_row
 
 
@@ -263,7 +260,7 @@ class TestT7OneRunRow:
 
 class TestT7EvalOnRuns:
     async def test_eval_case_run_links_to_eval_run_and_tags_ledger(self, client, auth_headers, setup, db_session, monkeypatch):
-        from app.models.mcp import LLMProvider
+        from app.core.enums import LLMProvider
         from app.schemas.mcp import ProviderConfigCreate
         from app.services import mcp_service, provider_service
 

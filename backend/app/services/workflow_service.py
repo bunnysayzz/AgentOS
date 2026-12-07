@@ -3,17 +3,15 @@
 import copy
 import json
 
-from app.core.db import FirestoreDB, now_iso, stamp
-from app.models.workflow import WorkflowStatus, WorkflowExecutionStatus
+from app.core.collections import WORKFLOW_EXECUTIONS, WORKFLOW_STATIC, WORKFLOWS
+from app.core.db import AnyDB, now_iso, stamp
+from app.core.enums import WorkflowExecutionStatus, WorkflowStatus
 from app.schemas.workflow import WorkflowCreate, WorkflowUpdate
 from app.services import agent_service, prompt_service
 from app.services.workflow_node_registry import TRIGGER_NODE_ID, canonical_type
 
-WORKFLOWS = "workflows"
-WORKFLOW_EXECUTIONS = "workflow_executions"
 # Durable per-workflow key-value store (canvas C8, plan 6.2): one doc
 # per key, so a workflow can hold up to 100 small values across runs.
-WORKFLOW_STATIC = "workflow_static"
 WORKFLOW_STATIC_MAX_KEYS = 100
 WORKFLOW_STATIC_MAX_VALUE_BYTES = 4096
 # Types a declared flow-state key (dag_definition.state_keys) may carry.
@@ -167,7 +165,7 @@ def validate_dag(dag: dict | None) -> list[str]:
 
 
 async def _validate_agent_subslots(
-    db: FirestoreDB, workspace_id: str, nodes: list[dict], errors: list[str]
+    db: AnyDB, workspace_id: str, nodes: list[dict], errors: list[str]
 ) -> None:
     """Resolve agent-node tool overrides through the one registry.
 
@@ -207,7 +205,7 @@ async def _validate_agent_subslots(
 
 
 async def _validate_orchestrator_nodes(
-    db: FirestoreDB, workspace_id: str, nodes: list[dict], errors: list[str]
+    db: AnyDB, workspace_id: str, nodes: list[dict], errors: list[str]
 ) -> None:
     """Resolve orchestrator-node bindings (plan rule 5).
 
@@ -239,7 +237,7 @@ async def _validate_orchestrator_nodes(
 
 
 async def validate_dag_with_workspace(
-    db: FirestoreDB, workspace_id: str, dag: dict | None
+    db: AnyDB, workspace_id: str, dag: dict | None
 ) -> list[str]:
     """validate_dag plus the registry check for agent-node tool overrides.
 
@@ -314,7 +312,7 @@ def _validate_workflow_node_configs(nodes: list[dict], errors: list[str]) -> Non
                 else:
                     provider = str(override.get("provider") or "").strip().lower()
                     if provider:
-                        from app.models.mcp import LLMProvider
+                        from app.core.enums import LLMProvider
 
                         if provider not in {p.value for p in LLMProvider}:
                             errors.append(
@@ -590,7 +588,7 @@ def _has_cycle(nodes: list[dict], edges: list[dict]) -> bool:
 # ─── Workflow CRUD ────────────────────────────────
 
 
-async def create_workflow(db: FirestoreDB, workspace_id: str, wf_in: WorkflowCreate) -> dict:
+async def create_workflow(db: AnyDB, workspace_id: str, wf_in: WorkflowCreate) -> dict:
     """Create a new workflow with DAG validation."""
     if wf_in.dag_definition:
         errors = await validate_dag_with_workspace(db, workspace_id, wf_in.dag_definition)
@@ -626,7 +624,7 @@ async def create_workflow(db: FirestoreDB, workspace_id: str, wf_in: WorkflowCre
     return workflow
 
 
-async def get_workflow_by_id(db: FirestoreDB, workflow_id: str) -> dict | None:
+async def get_workflow_by_id(db: AnyDB, workflow_id: str) -> dict | None:
     workflow = db.get(WORKFLOWS, str(workflow_id))
     if workflow is None or workflow.get("deleted_at"):
         return None
@@ -634,7 +632,7 @@ async def get_workflow_by_id(db: FirestoreDB, workflow_id: str) -> dict | None:
 
 
 async def list_workspace_workflows(
-    db: FirestoreDB, workspace_id: str, page: int = 1, page_size: int = 50
+    db: AnyDB, workspace_id: str, page: int = 1, page_size: int = 50
 ) -> tuple[list[dict], int]:
     rows = [
         r for r in db.query(WORKFLOWS, "workspace_id", str(workspace_id))
@@ -646,7 +644,7 @@ async def list_workspace_workflows(
     return rows[start : start + page_size], total
 
 
-async def update_workflow(db: FirestoreDB, workflow: dict, wf_in: WorkflowUpdate) -> dict:
+async def update_workflow(db: AnyDB, workflow: dict, wf_in: WorkflowUpdate) -> dict:
     update_data = wf_in.model_dump(exclude_unset=True)
 
     if "dag_definition" in update_data and update_data["dag_definition"]:
@@ -683,7 +681,7 @@ async def update_workflow(db: FirestoreDB, workflow: dict, wf_in: WorkflowUpdate
     return workflow
 
 
-async def delete_workflow(db: FirestoreDB, workflow: dict) -> None:
+async def delete_workflow(db: AnyDB, workflow: dict) -> None:
     workflow["deleted_at"] = now_iso()
     workflow["status"] = WorkflowStatus.ARCHIVED.value
     db.set(WORKFLOWS, workflow["id"], workflow)
@@ -696,13 +694,13 @@ def _static_doc_id(workflow_id: str, key: str) -> str:
     return f"{workflow_id}:{key}"
 
 
-def get_workflow_static(db: FirestoreDB, workflow_id: str) -> dict:
+def get_workflow_static(db: AnyDB, workflow_id: str) -> dict:
     """All durable static values for a workflow, as {key: value}."""
     rows = db.query(WORKFLOW_STATIC, "workflow_id", str(workflow_id))
     return {str(r.get("key")): r.get("value") for r in rows if r.get("key")}
 
 
-def set_workflow_static(db: FirestoreDB, workflow_id: str, key: str, value) -> None:
+def set_workflow_static(db: AnyDB, workflow_id: str, key: str, value) -> None:
     """Persist one static value. New keys are capped at 100 per workflow
     and every value must fit in 4 KB of JSON; updating an existing key
     never counts against the cap."""
@@ -731,7 +729,7 @@ def set_workflow_static(db: FirestoreDB, workflow_id: str, key: str, value) -> N
     )
 
 
-def delete_workflow_static(db: FirestoreDB, workflow_id: str, key: str) -> None:
+def delete_workflow_static(db: AnyDB, workflow_id: str, key: str) -> None:
     db.delete(WORKFLOW_STATIC, _static_doc_id(str(workflow_id), str(key)))
 
 
@@ -770,7 +768,7 @@ def _gen_webhook_token() -> str:
     return secrets.token_urlsafe(24)
 
 
-async def get_or_create_webhook_token(db: FirestoreDB, workflow: dict) -> str:
+async def get_or_create_webhook_token(db: AnyDB, workflow: dict) -> str:
     """Return the workflow's webhook token, generating + persisting one if absent.
 
     The token is stored BOTH at the top level (``webhook_token`` - enables an
@@ -794,7 +792,7 @@ async def get_or_create_webhook_token(db: FirestoreDB, workflow: dict) -> str:
     return token
 
 
-async def rotate_webhook_token(db: FirestoreDB, workflow: dict) -> str:
+async def rotate_webhook_token(db: AnyDB, workflow: dict) -> str:
     """Issue a new webhook token for the workflow and invalidate the
     old one immediately: the old token matches no lookup after this
     returns, so it answers 404. The token row is kept in step."""
@@ -813,7 +811,7 @@ async def rotate_webhook_token(db: FirestoreDB, workflow: dict) -> str:
 
 
 async def find_workflow_by_webhook_token(
-    db: FirestoreDB, token: str, include_draft: bool = False,
+    db: AnyDB, token: str, include_draft: bool = False,
 ) -> dict | None:
     """Find a workflow whose webhook token matches (used by the
     unauthenticated inbound webhook route - the token IS the secret).
@@ -892,7 +890,7 @@ def _validate_trigger_config(trigger_type: str | None, trigger_config: dict | No
 
 
 async def create_execution(
-    db: FirestoreDB, workflow: dict, input_data: dict | None = None,
+    db: AnyDB, workflow: dict, input_data: dict | None = None,
     triggered_by: str | None = None,
     trigger_source: str | None = None,
     is_test: bool = False,
@@ -999,7 +997,7 @@ def _downstream_node_ids(nodes: list[dict], edges: list[dict], start: str) -> se
     return seen
 
 
-async def _node_is_write_tool(db: FirestoreDB, node: dict) -> bool:
+async def _node_is_write_tool(db: AnyDB, node: dict) -> bool:
     """True when a tool node writes outside AgentOS."""
     from app.services import tool_service
 
@@ -1013,7 +1011,7 @@ async def _node_is_write_tool(db: FirestoreDB, node: dict) -> bool:
     return str(tool.get("slug") or "").strip().lower() not in READ_ONLY_BUILTIN_TOOL_SLUGS
 
 
-async def _write_nodes(db: FirestoreDB, nodes: list[dict]) -> list[dict]:
+async def _write_nodes(db: AnyDB, nodes: list[dict]) -> list[dict]:
     """Nodes whose run writes outside AgentOS, in DAG order.
 
     Deliver nodes (slack/webhook/email) and tool nodes that are not
@@ -1039,7 +1037,7 @@ async def _write_nodes(db: FirestoreDB, nodes: list[dict]) -> list[dict]:
 
 
 async def compute_test_preflight(
-    db: FirestoreDB, workspace_id: str, workflow: dict, from_node: str | None = None
+    db: AnyDB, workspace_id: str, workflow: dict, from_node: str | None = None
 ) -> dict:
     """Pre-flight numbers for a test run (canvas C7, plan 7.1).
 
@@ -1149,7 +1147,7 @@ async def compute_test_preflight(
     }
 
 
-async def _resolve_agent_by_name(db: FirestoreDB, workspace_id: str, name: str) -> dict | None:
+async def _resolve_agent_by_name(db: AnyDB, workspace_id: str, name: str) -> dict | None:
     for row in db.query(agent_service.AGENTS, "workspace_id", str(workspace_id)):
         if row.get("deleted_at"):
             continue
@@ -1158,7 +1156,7 @@ async def _resolve_agent_by_name(db: FirestoreDB, workspace_id: str, name: str) 
     return None
 
 
-async def _build_run_definition(db: FirestoreDB, workflow: dict) -> dict:
+async def _build_run_definition(db: AnyDB, workflow: dict) -> dict:
     """Freeze what this run will use, at run start.
 
     The DAG, the workflow version, and every agent node and prompt node
@@ -1249,12 +1247,12 @@ async def _build_run_definition(db: FirestoreDB, workflow: dict) -> dict:
     return definition
 
 
-async def get_execution(db: FirestoreDB, execution_id: str) -> dict | None:
+async def get_execution(db: AnyDB, execution_id: str) -> dict | None:
     return db.get(WORKFLOW_EXECUTIONS, str(execution_id))
 
 
 async def list_executions(
-    db: FirestoreDB, workflow_id: str, page: int = 1, page_size: int = 50,
+    db: AnyDB, workflow_id: str, page: int = 1, page_size: int = 50,
     is_test: bool | None = None,
 ) -> tuple[list[dict], int]:
     rows = db.query(WORKFLOW_EXECUTIONS, "workflow_id", str(workflow_id))
@@ -1267,7 +1265,7 @@ async def list_executions(
 
 
 async def list_workspace_executions(
-    db: FirestoreDB, workspace_id: str, page: int = 1, page_size: int = 20
+    db: AnyDB, workspace_id: str, page: int = 1, page_size: int = 20
 ) -> tuple[list[dict], int]:
     """Recent executions across every workflow in a workspace, newest first.
 
@@ -1286,7 +1284,7 @@ async def list_workspace_executions(
     return rows[start : start + page_size], total
 
 
-async def start_execution(db: FirestoreDB, execution: dict) -> dict:
+async def start_execution(db: AnyDB, execution: dict) -> dict:
     if execution.get("status") != WorkflowExecutionStatus.PENDING.value:
         raise WorkflowError(f"Cannot start execution in '{execution.get('status')}' status")
     execution["status"] = WorkflowExecutionStatus.RUNNING.value
@@ -1296,7 +1294,7 @@ async def start_execution(db: FirestoreDB, execution: dict) -> dict:
 
 
 async def rerun_execution_node(
-    db: FirestoreDB,
+    db: AnyDB,
     workflow: dict,
     execution: dict,
     node_id: str,
@@ -1358,7 +1356,7 @@ async def rerun_execution_node(
     return new_execution
 
 
-async def complete_execution(db: FirestoreDB, execution: dict, output_data: dict | None = None) -> dict:
+async def complete_execution(db: AnyDB, execution: dict, output_data: dict | None = None) -> dict:
     if execution.get("status") != WorkflowExecutionStatus.RUNNING.value:
         raise WorkflowError(f"Cannot complete execution in '{execution.get('status')}' status")
     execution["status"] = WorkflowExecutionStatus.COMPLETED.value
@@ -1375,7 +1373,7 @@ async def complete_execution(db: FirestoreDB, execution: dict, output_data: dict
     return execution
 
 
-async def fail_execution(db: FirestoreDB, execution: dict, error: str) -> dict:
+async def fail_execution(db: AnyDB, execution: dict, error: str) -> dict:
     if execution.get("status") not in (
         WorkflowExecutionStatus.RUNNING.value,
         WorkflowExecutionStatus.PENDING.value,
@@ -1395,7 +1393,7 @@ async def fail_execution(db: FirestoreDB, execution: dict, error: str) -> dict:
     return execution
 
 
-async def pause_execution(db: FirestoreDB, execution: dict) -> dict:
+async def pause_execution(db: AnyDB, execution: dict) -> dict:
     if execution.get("status") != WorkflowExecutionStatus.RUNNING.value:
         raise WorkflowError(f"Cannot pause execution in '{execution.get('status')}' status")
     execution["status"] = WorkflowExecutionStatus.PAUSED.value
@@ -1403,7 +1401,7 @@ async def pause_execution(db: FirestoreDB, execution: dict) -> dict:
     return execution
 
 
-async def resume_execution(db: FirestoreDB, execution: dict) -> dict:
+async def resume_execution(db: AnyDB, execution: dict) -> dict:
     if execution.get("status") != WorkflowExecutionStatus.PAUSED.value:
         raise WorkflowError(f"Cannot resume execution in '{execution.get('status')}' status")
     execution["status"] = WorkflowExecutionStatus.RUNNING.value
@@ -1411,7 +1409,7 @@ async def resume_execution(db: FirestoreDB, execution: dict) -> dict:
     return execution
 
 
-async def cancel_execution(db: FirestoreDB, execution: dict) -> dict:
+async def cancel_execution(db: AnyDB, execution: dict) -> dict:
     if execution.get("status") not in (
         WorkflowExecutionStatus.PENDING.value,
         WorkflowExecutionStatus.RUNNING.value,
@@ -1442,14 +1440,14 @@ async def cancel_execution(db: FirestoreDB, execution: dict) -> dict:
     return execution
 
 
-async def request_approval(db: FirestoreDB, execution: dict) -> dict:
+async def request_approval(db: AnyDB, execution: dict) -> dict:
     execution["status"] = WorkflowExecutionStatus.AWAITING_APPROVAL.value
     db.set(WORKFLOW_EXECUTIONS, execution["id"], execution)
     return execution
 
 
 async def approve_execution(
-    db: FirestoreDB, execution: dict, decision: dict | None = None
+    db: AnyDB, execution: dict, decision: dict | None = None
 ) -> dict:
     if execution.get("status") != WorkflowExecutionStatus.AWAITING_APPROVAL.value:
         raise WorkflowError(f"Cannot approve execution in '{execution.get('status')}' status")

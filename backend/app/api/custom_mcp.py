@@ -11,8 +11,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from app.api.deps import require_superuser
 from app.api.workspaces import require_workspace_access, workspace_access
 from app.core.database import get_db
-from app.core.db import FirestoreDB
-from app.models.workspace import MembershipRole, Workspace
+from app.core.db import AnyDB
+from app.core.enums import MembershipRole
+from app.core.rows import WorkspaceRow
 from app.schemas.mcp import (
     CustomMCPServerCreate,
     CustomMCPServerResponse,
@@ -31,7 +32,7 @@ def _not_found() -> HTTPException:
 
 
 async def _get_owned_server(
-    db: FirestoreDB, workspace_id: str, server_id: str
+    db: AnyDB, workspace_id: str, server_id: str
 ) -> dict:
     server = await custom_mcp_service.get_custom_mcp_server(db, server_id)
     if server is None or str(server.get("workspace_id") or "") != str(workspace_id):
@@ -44,8 +45,8 @@ async def _get_owned_server(
 
 @workspace_router.get("", response_model=list[CustomMCPServerResponse])
 async def list_workspace_mcp_servers(
-    workspace: Workspace = Depends(workspace_access()),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    db: AnyDB = Depends(get_db),
 ):
     """List this workspace's custom MCP servers (keys never returned)."""
     return await custom_mcp_service.list_custom_mcp_servers(
@@ -56,8 +57,8 @@ async def list_workspace_mcp_servers(
 @workspace_router.post("", response_model=CustomMCPServerResponse, status_code=status.HTTP_201_CREATED)
 async def create_workspace_mcp_server(
     data_in: CustomMCPServerCreate,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Add a custom MCP server. The connection is tested at add time and
     the result rides on the response (``last_error`` / ``tool_count``):
@@ -74,8 +75,8 @@ async def create_workspace_mcp_server(
 @workspace_router.post("/verify", response_model=CustomMCPServerTestResult)
 async def verify_workspace_mcp_server(
     data_in: CustomMCPServerCreate,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Verify Connection before saving: handshake + tool discovery on the
     config as typed, nothing stored. Save stays available afterwards."""
@@ -90,8 +91,8 @@ async def verify_workspace_mcp_server(
 @workspace_router.get("/{server_id}", response_model=CustomMCPServerResponse)
 async def get_workspace_mcp_server(
     server_id: str,
-    workspace: Workspace = Depends(workspace_access()),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    db: AnyDB = Depends(get_db),
 ):
     """Get one workspace MCP server."""
     return await _get_owned_server(db, str(workspace.id), server_id)
@@ -101,8 +102,8 @@ async def get_workspace_mcp_server(
 async def update_workspace_mcp_server(
     server_id: str,
     data_in: CustomMCPServerUpdate,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Edit a workspace MCP server (URL/auth changes re-run the test)."""
     server = await _get_owned_server(db, str(workspace.id), server_id)
@@ -118,8 +119,8 @@ async def update_workspace_mcp_server(
 @workspace_router.delete("/{server_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_workspace_mcp_server(
     server_id: str,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Delete a workspace MCP server."""
     server = await _get_owned_server(db, str(workspace.id), server_id)
@@ -130,8 +131,8 @@ async def delete_workspace_mcp_server(
 @workspace_router.post("/{server_id}/test", response_model=CustomMCPServerTestResult)
 async def test_workspace_mcp_server(
     server_id: str,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Re-run initialize + tools/list against a workspace MCP server."""
     server = await _get_owned_server(db, str(workspace.id), server_id)
@@ -141,8 +142,8 @@ async def test_workspace_mcp_server(
 @workspace_router.post("/{server_id}/refresh")
 async def refresh_workspace_mcp_server(
     server_id: str,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Re-list a server's tools now and store the diff.
 
@@ -159,8 +160,8 @@ async def refresh_workspace_mcp_server(
 @workspace_router.post("/{server_id}/enable", response_model=CustomMCPServerResponse)
 async def enable_workspace_mcp_server(
     server_id: str,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Enable a workspace MCP server (its tools reach agents again)."""
     server = await _get_owned_server(db, str(workspace.id), server_id)
@@ -170,8 +171,8 @@ async def enable_workspace_mcp_server(
 @workspace_router.post("/{server_id}/disable", response_model=CustomMCPServerResponse)
 async def disable_workspace_mcp_server(
     server_id: str,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Disable a workspace MCP server (its tools stop reaching agents)."""
     server = await _get_owned_server(db, str(workspace.id), server_id)
@@ -183,7 +184,7 @@ async def disable_workspace_mcp_server(
 
 @instance_router.get("", response_model=list[CustomMCPServerResponse])
 async def list_instance_mcp_servers(
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
     _admin: dict = Depends(require_superuser),
 ):
     """List instance-level MCP servers (superuser only)."""
@@ -193,7 +194,7 @@ async def list_instance_mcp_servers(
 @instance_router.post("", response_model=CustomMCPServerResponse, status_code=status.HTTP_201_CREATED)
 async def create_instance_mcp_server(
     data_in: CustomMCPServerCreate,
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
     _admin: dict = Depends(require_superuser),
 ):
     """Add an instance-level MCP server (superuser only)."""
@@ -209,7 +210,7 @@ async def create_instance_mcp_server(
 @instance_router.post("/verify", response_model=CustomMCPServerTestResult)
 async def verify_instance_mcp_server(
     data_in: CustomMCPServerCreate,
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
     _admin: dict = Depends(require_superuser),
 ):
     """Verify Connection before saving an instance-level server."""
@@ -222,7 +223,7 @@ async def verify_instance_mcp_server(
 @instance_router.get("/{server_id}", response_model=CustomMCPServerResponse)
 async def get_instance_mcp_server(
     server_id: str,
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
     _admin: dict = Depends(require_superuser),
 ):
     """Get one instance-level MCP server."""
@@ -236,7 +237,7 @@ async def get_instance_mcp_server(
 async def update_instance_mcp_server(
     server_id: str,
     data_in: CustomMCPServerUpdate,
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
     _admin: dict = Depends(require_superuser),
 ):
     """Edit an instance-level MCP server."""
@@ -255,7 +256,7 @@ async def update_instance_mcp_server(
 @instance_router.delete("/{server_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_instance_mcp_server(
     server_id: str,
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
     _admin: dict = Depends(require_superuser),
 ):
     """Delete an instance-level MCP server."""
@@ -269,7 +270,7 @@ async def delete_instance_mcp_server(
 @instance_router.post("/{server_id}/test", response_model=CustomMCPServerTestResult)
 async def test_instance_mcp_server(
     server_id: str,
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
     _admin: dict = Depends(require_superuser),
 ):
     """Re-run initialize + tools/list against an instance MCP server."""
@@ -282,7 +283,7 @@ async def test_instance_mcp_server(
 @instance_router.post("/{server_id}/refresh")
 async def refresh_instance_mcp_server(
     server_id: str,
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
     _admin: dict = Depends(require_superuser),
 ):
     """Re-list an instance MCP server's tools now and store the diff."""

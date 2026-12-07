@@ -12,8 +12,7 @@ import pytest
 from httpx import AsyncClient
 
 from app.core.db import FirestoreDB, now_iso, stamp
-from app.models.agent import AgentStatus
-from app.models.tool import ToolAuthType, ToolType
+from app.core.enums import AgentStatus, ToolAuthType, ToolType
 from app.schemas.agent import AgentCreate
 from app.schemas.tool import ToolCreate
 from app.services import (
@@ -343,7 +342,7 @@ class TestBudgetReservation:
         """The real gateway with a scripted provider transport: the
         reservation lives inside the gateway since T8, so stubbing
         the gateway itself would stub the enforcement under test."""
-        from app.models.mcp import LLMProvider
+        from app.core.enums import LLMProvider
         from app.schemas.mcp import ProviderConfigCreate
         from app.services import mcp_service, provider_service
 

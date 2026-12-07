@@ -14,8 +14,7 @@ import pytest
 from httpx import AsyncClient
 
 from app.core.db import FirestoreDB
-from app.models.agent import AgentStatus
-from app.models.mcp import LLMProvider
+from app.core.enums import AgentStatus, LLMProvider
 from app.schemas.agent import AgentCreate
 from app.schemas.mcp import ChatCompletionResponse
 from app.services import agent_runtime, agent_service
@@ -395,13 +394,12 @@ class TestWorkflowTeamNode:
     async def test_workflow_team_node_runs_team_as_one_node(
         self, db_session: FirestoreDB, setup, monkeypatch
     ):
-        from app.models.workflow import WorkflowStatus
+        from app.core.enums import WorkflowStatus
         from app.schemas.workflow import WorkflowCreate
-        from app.services import workflow_service
-        from app.services.execution_engine import run_workflow_execution
 
         # Build the team directly through the service (no HTTP client here).
-        from app.services import agent_team_service
+        from app.services import agent_team_service, workflow_service
+        from app.services.execution_engine import run_workflow_execution
 
         team = await agent_team_service.create_team(
             db_session,

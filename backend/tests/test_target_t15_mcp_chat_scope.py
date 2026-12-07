@@ -11,7 +11,7 @@ is refused, like the other tools.
 
 import pytest
 
-from app.models.mcp import LLMProvider
+from app.core.enums import LLMProvider
 from app.schemas.mcp import ProviderConfigCreate
 from app.services import mcp_server, mcp_service, provider_service, run_store
 

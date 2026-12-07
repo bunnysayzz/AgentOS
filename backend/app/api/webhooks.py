@@ -31,7 +31,7 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 
 from app.core.database import get_db
-from app.core.db import FirestoreDB
+from app.core.db import AnyDB
 from app.services import inbound_webhooks, webhook_debugger, workflow_service
 
 logger = logging.getLogger(__name__)
@@ -59,7 +59,7 @@ def _input_text(payload: Any) -> str:
 
 
 def _log_delivery(
-    db: FirestoreDB,
+    db: AnyDB,
     workspace_id: str,
     target_id: str,
     dedupe: str,
@@ -84,7 +84,7 @@ def _log_delivery(
     )
 
 
-async def _start_agent_run(db: FirestoreDB, agent: dict, payload: Any) -> dict:
+async def _start_agent_run(db: AnyDB, agent: dict, payload: Any) -> dict:
     """Start an agent run in the background, the way the runs API does."""
     from app.api.agent_runs import RunCreate, _run_background
     from app.services import run_store
@@ -99,7 +99,7 @@ async def _start_agent_run(db: FirestoreDB, agent: dict, payload: Any) -> dict:
             "target_id": str(agent["id"])}
 
 
-async def _start_team_run(db: FirestoreDB, team: dict, payload: Any) -> dict:
+async def _start_team_run(db: AnyDB, team: dict, payload: Any) -> dict:
     """Start a team run in the background, the way the runs API does."""
     from app.api.teams import TeamRunCreate, _get_supervisor_agent, _run_team_background
     from app.services import run_store
@@ -116,9 +116,13 @@ async def _start_team_run(db: FirestoreDB, team: dict, payload: Any) -> dict:
             "target_id": str(team["id"])}
 
 
-async def _start_orchestrator_run(db: FirestoreDB, orchestrator: dict, payload: Any) -> dict:
+async def _start_orchestrator_run(db: AnyDB, orchestrator: dict, payload: Any) -> dict:
     """Start an orchestrator run in the background, the way the runs API does."""
-    from app.api.orchestrators import OrchestratorRunCreate, _get_run_agent, _run_orchestrator_background
+    from app.api.orchestrators import (
+        OrchestratorRunCreate,
+        _get_run_agent,
+        _run_orchestrator_background,
+    )
     from app.services import run_store
     from app.services.execution_engine import schedule
 
@@ -133,7 +137,7 @@ async def _start_orchestrator_run(db: FirestoreDB, orchestrator: dict, payload: 
             "target_id": str(orchestrator["id"])}
 
 
-async def _start_run_target(db: FirestoreDB, target_type: str, target_id: str, payload: Any) -> dict:
+async def _start_run_target(db: AnyDB, target_type: str, target_id: str, payload: Any) -> dict:
     """Start the run a token targets. Unknown or deleted target: 404."""
     if target_type == "agent":
         from app.services import agent_service
@@ -164,7 +168,7 @@ async def trigger_webhook(
     token: str,
     payload: Any = Body(default=None),
     test: bool = Query(False, description="Test path: test execution, works for drafts"),
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ):
     """Fire an inbound webhook: start a workflow execution or a run. Returns 202."""
     # Resolve the token first: a rotated-out token 404s even when its

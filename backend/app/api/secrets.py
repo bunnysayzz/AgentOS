@@ -4,11 +4,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.core.db import FirestoreDB
-from app.core.database import get_db
 from app.api.workspaces import require_workspace_access, workspace_access
-from app.schemas.secret import SecretCreate, SecretUpdate, SecretResponse
-from app.models.workspace import Workspace, MembershipRole
+from app.core.database import get_db
+from app.core.db import AnyDB
+from app.core.enums import MembershipRole
+from app.core.rows import WorkspaceRow
+from app.schemas.secret import SecretCreate, SecretResponse, SecretUpdate
 from app.services import secret_service
 
 router = APIRouter(
@@ -20,10 +21,10 @@ router = APIRouter(
 @router.get("", response_model=list[SecretResponse])
 @router.get("/", response_model=list[SecretResponse])
 async def list_secrets(
-    workspace: Workspace = Depends(workspace_access()),
+    workspace: WorkspaceRow = Depends(workspace_access()),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
-    db: FirestoreDB = Depends(get_db),
+    db: AnyDB = Depends(get_db),
 ):
     """List secrets in a workspace. Values are NEVER returned."""
     secrets, total = await secret_service.list_workspace_secrets(
@@ -36,8 +37,8 @@ async def list_secrets(
 @router.post("/", response_model=SecretResponse, status_code=status.HTTP_201_CREATED)
 async def create_secret(
     secret_in: SecretCreate,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Create a secret. The value is encrypted at rest and NEVER returned."""
     try:
@@ -50,8 +51,8 @@ async def create_secret(
 @router.get("/{secret_id}", response_model=SecretResponse)
 async def get_secret(
     secret_id: UUID,
-    workspace: Workspace = Depends(workspace_access()),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    db: AnyDB = Depends(get_db),
 ):
     """Get secret metadata. Value is NEVER returned."""
     secret = await secret_service.get_secret_by_id(db, secret_id)
@@ -64,8 +65,8 @@ async def get_secret(
 async def update_secret(
     secret_id: UUID,
     secret_in: SecretUpdate,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Update a secret. Value is re-encrypted and NEVER returned."""
     secret = await secret_service.get_secret_by_id(db, secret_id)
@@ -79,8 +80,8 @@ async def update_secret(
 @router.delete("/{secret_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_secret(
     secret_id: UUID,
-    workspace: Workspace = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
-    db: FirestoreDB = Depends(get_db),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    db: AnyDB = Depends(get_db),
 ):
     """Soft-delete a secret (Admin+)."""
     secret = await secret_service.get_secret_by_id(db, secret_id)
