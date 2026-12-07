@@ -30,8 +30,20 @@ SCHEDULER_NOT_RECORDED: Any = object()
 
 
 async def _provider_health(db) -> dict:
-    """Per-provider decrypt-check over the stored provider configs."""
-    configs = await provider_service.list_provider_configs(db)
+    """Per-provider decrypt-check over the stored provider configs.
+
+    A store failure (Firestore quota, lost connection) is reported as an
+    error entry, never raised: the endpoint must stay 200 when the store
+    is down, like /health/db.
+    """
+    try:
+        configs = await provider_service.list_provider_configs(db)
+    except Exception as e:
+        return {
+            "status": "error",
+            "configured": [],
+            "detail": f"provider check failed: {e}",
+        }
     entries: list[dict] = []
     for row in configs:
         provider = row.get("provider") or row.get("id") or "unknown"
@@ -84,8 +96,19 @@ async def _provider_health(db) -> dict:
 
 
 async def _demo_health(db) -> dict:
-    """Does the public demo workspace resolve?"""
-    demo = await demo_service.get_demo_workspace(db)
+    """Does the public demo workspace resolve?
+
+    A store failure is reported as an error entry, never raised: the
+    endpoint must stay 200 when the store is down, like /health/db.
+    """
+    try:
+        demo = await demo_service.get_demo_workspace(db)
+    except Exception as e:
+        return {
+            "status": "error",
+            "workspace_id": None,
+            "detail": f"demo check failed: {e}",
+        }
     if demo is None:
         return {
             "status": "missing",
