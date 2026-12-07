@@ -78,11 +78,11 @@ async def _make_workspace(client: AsyncClient, headers: dict, name: str) -> dict
 
 
 async def _add_member(
-    client: AsyncClient, owner_headers: dict, ws_id: str, user_id: str
+    client: AsyncClient, owner_headers: dict, ws_id: str, user_id: str, role: str = "member"
 ) -> dict:
     resp = await client.post(
         f"/api/v1/workspaces/{ws_id}/members",
-        json={"user_id": user_id, "role": "member"},
+        json={"user_id": user_id, "role": role},
         headers=owner_headers,
     )
     assert resp.status_code == 201, resp.text
@@ -529,6 +529,207 @@ class TestPromptMutations:
             auth_headers,
         )
         assert _code(body) == "NOT_FOUND"
+
+
+class TestPromptEditAuth:
+    """B-P0-1b: GraphQL prompt mutations need admin (workspace) or superuser (global).
+
+    PR #219 fixed the REST path, but these mutations still ran on
+    ``require_workspace(..., "write")``, a member minimum, so a plain
+    member could edit a workspace prompt through the GraphQL path
+    the UI actually uses. The gate is admin now, matching the REST
+    one; global prompts stay superuser-only.
+    """
+
+    async def _update_body(self, client, headers, ws_id, prompt_id):
+        return await _gql(
+            client,
+            f"""mutation {{
+              updatePrompt(workspaceId: "{ws_id}",
+                id: "{prompt_id}",
+                input: {{description: "hacked"}}) {{
+                id description
+              }}
+            }}""",
+            headers,
+        )
+
+    async def _make_global_prompt(self, client, headers, name="Global GQL"):
+        resp = await client.post(
+            "/api/v1/prompts",
+            json={"name": name, "initial_content": "v1"},
+            headers=headers,
+        )
+        assert resp.status_code == 201, resp.text
+        return resp.json()
+
+    async def test_member_update_prompt_is_forbidden(
+        self, client, auth_headers, second_user, test_workspace
+    ):
+        if is_local_mode():
+            pytest.skip("one implicit user in local mode")
+        await _add_member(
+            client, auth_headers, test_workspace["id"], second_user["id"]
+        )
+        prompt = await TestPromptMutations()._create_prompt(
+            client, auth_headers, test_workspace["id"]
+        )
+        body = await self._update_body(
+            client,
+            second_user["auth_headers"],
+            test_workspace["id"],
+            prompt["id"],
+        )
+        assert _code(body) == "FORBIDDEN"
+        one = await _gql(
+            client,
+            f"""{{ prompt(workspaceId: "{test_workspace["id"]}",
+              id: "{prompt['id']}") {{ description }} }}""",
+            auth_headers,
+        )
+        assert one["data"]["prompt"]["description"] is None
+
+    async def test_viewer_update_prompt_is_forbidden(
+        self, client, auth_headers, second_user, test_workspace
+    ):
+        if is_local_mode():
+            pytest.skip("one implicit user in local mode")
+        await _add_member(
+            client, auth_headers, test_workspace["id"], second_user["id"], "viewer"
+        )
+        prompt = await TestPromptMutations()._create_prompt(
+            client, auth_headers, test_workspace["id"]
+        )
+        body = await self._update_body(
+            client,
+            second_user["auth_headers"],
+            test_workspace["id"],
+            prompt["id"],
+        )
+        assert _code(body) == "FORBIDDEN"
+
+    async def test_member_create_prompt_is_forbidden(
+        self, client, auth_headers, second_user, test_workspace
+    ):
+        if is_local_mode():
+            pytest.skip("one implicit user in local mode")
+        await _add_member(
+            client, auth_headers, test_workspace["id"], second_user["id"]
+        )
+        body = await _gql(
+            client,
+            f"""mutation {{
+              createPrompt(workspaceId: "{test_workspace["id"]}", input: {{
+                name: "Member Prompt", initialContent: "hi"
+              }}) {{ id }}
+            }}""",
+            second_user["auth_headers"],
+        )
+        assert _code(body) == "FORBIDDEN"
+
+    async def test_member_delete_version_rollback_are_forbidden(
+        self, client, auth_headers, second_user, test_workspace
+    ):
+        if is_local_mode():
+            pytest.skip("one implicit user in local mode")
+        await _add_member(
+            client, auth_headers, test_workspace["id"], second_user["id"]
+        )
+        prompt = await TestPromptMutations()._create_prompt(
+            client, auth_headers, test_workspace["id"]
+        )
+        ws_id = test_workspace["id"]
+        pid = prompt["id"]
+        member = second_user["auth_headers"]
+        delete = await _gql(
+            client,
+            f"""mutation {{
+              deletePrompt(workspaceId: "{ws_id}", id: "{pid}") {{
+                success
+              }}
+            }}""",
+            member,
+        )
+        assert _code(delete) == "FORBIDDEN"
+        version = await _gql(
+            client,
+            f"""mutation {{
+              createPromptVersion(workspaceId: "{ws_id}",
+                promptId: "{pid}",
+                input: {{content: "v2"}}) {{ version }}
+            }}""",
+            member,
+        )
+        assert _code(version) == "FORBIDDEN"
+        rollback = await _gql(
+            client,
+            f"""mutation {{
+              rollbackPromptVersion(workspaceId: "{ws_id}",
+                promptId: "{pid}", version: 1) {{ version }}
+            }}""",
+            member,
+        )
+        assert _code(rollback) == "FORBIDDEN"
+
+    async def test_admin_update_prompt_is_allowed(
+        self, client, auth_headers, second_user, test_workspace
+    ):
+        if is_local_mode():
+            pytest.skip("one implicit user in local mode")
+        await _add_member(
+            client, auth_headers, test_workspace["id"], second_user["id"], "admin"
+        )
+        prompt = await TestPromptMutations()._create_prompt(
+            client, auth_headers, test_workspace["id"]
+        )
+        data = await _mut(
+            client,
+            f"""mutation {{
+              updatePrompt(workspaceId: "{test_workspace["id"]}",
+                id: "{prompt['id']}",
+                input: {{description: "admin edit"}}) {{
+                id description
+              }}
+            }}""",
+            second_user["auth_headers"],
+        )
+        assert data["updatePrompt"]["description"] == "admin edit"
+
+    async def test_superuser_update_global_prompt_is_allowed(
+        self, client, auth_headers, test_user, test_workspace, db_session
+    ):
+        await _make_superuser(db_session, test_user)
+        prompt = await self._make_global_prompt(client, auth_headers)
+        data = await _mut(
+            client,
+            f"""mutation {{
+              updatePrompt(workspaceId: "{test_workspace["id"]}",
+                id: "{prompt['id']}",
+                input: {{description: "superuser edit"}}) {{
+                id description
+              }}
+            }}""",
+            auth_headers,
+        )
+        assert data["updatePrompt"]["description"] == "superuser edit"
+
+    async def test_member_update_global_prompt_is_forbidden(
+        self, client, auth_headers, test_user, second_user, test_workspace, db_session
+    ):
+        if is_local_mode():
+            pytest.skip("one implicit user in local mode")
+        await _make_superuser(db_session, test_user)
+        prompt = await self._make_global_prompt(client, auth_headers)
+        await _add_member(
+            client, auth_headers, test_workspace["id"], second_user["id"]
+        )
+        body = await self._update_body(
+            client,
+            second_user["auth_headers"],
+            test_workspace["id"],
+            prompt["id"],
+        )
+        assert _code(body) == "FORBIDDEN"
 
 
 class TestToolMutations:
