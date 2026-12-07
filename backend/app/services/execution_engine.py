@@ -1414,6 +1414,11 @@ async def _run_workflow_orchestrator(
             db, run_agent, input_text,
             session_id=f"workflow-{execution['id']}",
             execution_id=str(execution["id"]),
+            # The parent run links back to this workflow execution,
+            # like agent-node child runs do, so the finish totals
+            # find it (and its members) instead of losing the whole
+            # node spend.
+            parent_run_id=str(execution["id"]),
             orchestrator_id=str(orchestrator["id"]),
             trigger_source="workflow",
         )
@@ -1432,6 +1437,7 @@ async def _run_workflow_orchestrator(
             duration_ms=int((time.monotonic() - started) * 1000),
         )
         raise
+    total_usage = result.get("total_usage") or result.get("usage") or {}
     output = {
         "orchestrator_run_id": result.get("orchestrator_run_id") or result.get("run_id"),
         "run_id": result.get("run_id"),
@@ -1440,13 +1446,98 @@ async def _run_workflow_orchestrator(
         "status": result.get("status"),
         "output": result.get("output"),
         "handoffs": result.get("handoffs"),
-        "usage": result.get("total_usage") or result.get("usage") or {},
+        "usage": total_usage,
     }
+    # The graph node carries the node spend (parent plus members),
+    # like agent and team nodes do, so the trace shows it. The
+    # finish totals count this spend once via the linked parent run
+    # below, never via this row (see _workflow_finish_totals).
     await execution_graph_service.update_node_status(
         db, gnode, NodeStatus.COMPLETED, output_data=output,
         duration_ms=int((time.monotonic() - started) * 1000),
+        prompt_tokens=total_usage.get("prompt_tokens", 0),
+        completion_tokens=total_usage.get("completion_tokens", 0),
+        cost_usd=total_usage.get("cost_usd") or 0.0,
     )
     return output
+
+
+async def _workflow_linked_run_ids(db: AnyDB, execution: dict) -> set[str]:
+    """Run ids whose ledger spend belongs to one workflow execution.
+
+    Agent-node child runs link by ``parent_run_id``, and an
+    orchestrator parent run lists its members in ``child_run_ids``,
+    but the members' ledger rows carry ``execution_id`` equal to
+    their own run id, not the workflow execution id. Team node
+    parents are not linked by ``parent_run_id`` at all, so their ids
+    come from the graph node outputs instead. Any caller summing
+    ledger rows by ``execution_id`` alone misses all of that spend.
+    """
+    run_ids: set[str] = set()
+    try:
+        page = 1
+        while True:
+            children, _total = await run_store.list_runs(
+                db, parent_run_id=str(execution["id"]), page=page, page_size=100,
+            )
+            if not children:
+                break
+            for child in children:
+                run_ids.add(str(child["id"]))
+                for member_id in child.get("child_run_ids") or []:
+                    run_ids.add(str(member_id))
+            if len(children) < 100:
+                break
+            page += 1
+    except Exception:  # noqa: BLE001 - a failed lookup leaves the ids empty
+        pass
+    try:
+        nodes = await execution_graph_service.list_execution_nodes(db, execution["id"])
+    except Exception:  # noqa: BLE001 - a failed lookup leaves the ids empty
+        nodes = []
+    for gnode in nodes:
+        output = gnode.get("output_data") or {}
+        for key in ("team_run_id", "orchestrator_run_id", "run_id"):
+            node_run_id = output.get(key)
+            if not node_run_id:
+                continue
+            run_ids.add(str(node_run_id))
+            try:
+                node_run = await run_store.get_run(db, str(node_run_id))
+            except Exception:  # noqa: BLE001 - a missing run row adds no members
+                node_run = None
+            if node_run is not None:
+                for member_id in node_run.get("child_run_ids") or []:
+                    run_ids.add(str(member_id))
+    return run_ids
+
+
+async def _workflow_ledger_spend(db: AnyDB, execution: dict) -> tuple[float, int]:
+    """(cost, tokens) for one workflow execution from the one ledger.
+
+    Rows stamped with the workflow execution id plus rows stamped
+    with any linked run id (see :func:`_workflow_linked_run_ids`),
+    each row counted once: an orchestrator parent row matches both
+    joins, and a member row matches only its own trace id.
+    """
+    seen: set = set()
+    cost = 0.0
+    tokens = 0
+
+    def _add(rows) -> None:
+        nonlocal cost, tokens
+        for row in rows:
+            key = row.get("id") if row.get("id") is not None else id(row)
+            if key in seen:
+                continue
+            seen.add(key)
+            cost += float(row.get("cost_usd") or 0.0)
+            tokens += int(row.get("total_tokens") or 0)
+
+    _add(db.query(mcp_service.LLM_CALLS, "execution_id", str(execution["id"])))
+    for run_id in await _workflow_linked_run_ids(db, execution):
+        _add(db.query(mcp_service.LLM_CALLS, "trace_id", run_id))
+    return round(cost, 6), tokens
 
 
 async def _run_workflow_guardrail(
@@ -1459,9 +1550,12 @@ async def _run_workflow_guardrail(
 ) -> dict:
     """Check the run's spend so far (and its input) against the caps.
 
-    The spend comes from the one ledger, ``llm_calls`` rows for this
-    execution id, so the node and the Dashboard always agree. A hit
-    fails the node with a clear status, which fails the run.
+    The spend comes from the one ledger: rows stamped with this
+    execution id plus rows stamped with any run linked to it
+    (orchestrator and team node parents and their members, whose
+    rows carry their own run id), so the node and the Dashboard
+    always agree. A hit fails the node with a clear status, which
+    fails the run.
     """
     config = node.get("config") or {}
     gnode = await execution_graph_service.create_node(
@@ -1477,9 +1571,7 @@ async def _run_workflow_guardrail(
     await execution_graph_service.update_node_status(db, gnode, NodeStatus.RUNNING)
     started = time.monotonic()
     try:
-        calls = db.query(mcp_service.LLM_CALLS, "execution_id", str(execution["id"]))
-        cost_so_far = round(sum(float(c.get("cost_usd") or 0.0) for c in calls), 6)
-        tokens_so_far = sum(int(c.get("total_tokens") or 0) for c in calls)
+        cost_so_far, tokens_so_far = await _workflow_ledger_spend(db, execution)
         max_cost = config.get("max_cost_usd")
         if max_cost is not None and cost_so_far > float(max_cost):
             raise ValueError(
@@ -2893,16 +2985,21 @@ async def _workflow_finish_totals(db: AnyDB, execution: dict) -> dict:
 
     T10 G7: agent-node spend is the sum of the child runs' ledger
     usage (``list_runs`` by ``parent_run_id``, ``ledger_usage`` per
-    child), the T8 source of truth, never the run-row fields. The
-    graph nodes for those agent runs carry the same spend, so they
-    are left out of the graph sum to avoid counting it twice; the
-    graph still covers the spend no child run owns (team and
-    orchestrator nodes, which link differently). A missing graph or
-    an empty child list still leaves zeros instead of failing the
-    finish, and the duration always comes from the graph.
+    child), the T8 source of truth, never the run-row fields. An
+    orchestrator parent run links the same way and lists its members
+    in ``child_run_ids``, so the child sum covers the parent plus
+    its members, and its graph row (which carries the same spend)
+    is skipped to avoid counting it twice. The graph nodes for
+    agent runs carry the same spend, so they are left out of the
+    graph sum for the same reason; the graph still covers the spend
+    no child run owns (team nodes, which link differently). A
+    missing graph or an empty child list still leaves zeros instead
+    of failing the finish, and the duration always comes from the
+    graph.
     """
     child_tokens = 0
     child_cost = 0.0
+    counted_run_ids: set[str] = set()
     try:
         page = 1
         while True:
@@ -2912,14 +3009,23 @@ async def _workflow_finish_totals(db: AnyDB, execution: dict) -> dict:
             if not children:
                 break
             for child in children:
-                usage = run_store.ledger_usage(db, str(child["id"]))
-                child_tokens += usage["total_tokens"]
-                child_cost += usage["cost_usd"]
+                # An orchestrator parent run lists its members in
+                # child_run_ids: their ledger rows carry their own
+                # run id, so the parent's own spend alone would
+                # leave the whole node spend out of the total.
+                for run_id in [child["id"], *(child.get("child_run_ids") or [])]:
+                    if str(run_id) in counted_run_ids:
+                        continue
+                    counted_run_ids.add(str(run_id))
+                    usage = run_store.ledger_usage(db, str(run_id))
+                    child_tokens += usage["total_tokens"]
+                    child_cost += usage["cost_usd"]
             if len(children) < 100:
                 break
             page += 1
     except Exception:
         child_tokens, child_cost = 0, 0.0
+        counted_run_ids = set()
     try:
         nodes, stats = await execution_graph_service.get_execution_graph(
             db, execution["id"]
@@ -2934,6 +3040,18 @@ async def _workflow_finish_totals(db: AnyDB, execution: dict) -> dict:
                 gnode.get("output_data") or {}
             ).get("run_id"):
                 continue
+            # An orchestrator node's graph row is the same spend in
+            # a second place too: the parent run is a counted child
+            # and its members are counted with it. Only skip it
+            # when the parent run really was counted, so a run
+            # linked before this fix still falls back to the graph
+            # row instead of losing the spend entirely.
+            if gnode.get("node_type") == NodeType.ORCHESTRATOR.value:
+                node_run_id = (gnode.get("output_data") or {}).get(
+                    "orchestrator_run_id"
+                ) or (gnode.get("output_data") or {}).get("run_id")
+                if node_run_id and str(node_run_id) in counted_run_ids:
+                    continue
             other_tokens += (gnode.get("prompt_tokens") or 0) + (
                 gnode.get("completion_tokens") or 0
             )
