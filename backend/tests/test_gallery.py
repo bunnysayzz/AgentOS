@@ -5,6 +5,8 @@ cloning needs an account in shared mode while local mode clones as the
 local user with no token (see test_clone_requires_auth).
 """
 
+from datetime import datetime, timedelta, timezone
+
 from tests.conftest import is_local_mode
 
 
@@ -322,8 +324,11 @@ async def test_dedupe_cloned_agents_groups_by_name_across_rotated_source_ids(cli
         extras.append(await agent_service.clone_agent(db_session, row, ws_id))
     assert len({c["id"] for c in extras}) == 2
     # The direct clones sort after the API clone so "oldest" is the API one.
-    for clone, day in zip(extras, ("07", "08")):
-        clone["created_at"] = f"2026-12-{day}T00:00:00+00:00"
+    # Dates are relative to now: hardcoded Dec 07/08 went stale the moment
+    # the calendar passed them and the API clone stopped being oldest.
+    now = datetime.now(timezone.utc)
+    for clone, delta in zip(extras, (1, 2)):
+        clone["created_at"] = (now + timedelta(days=delta)).isoformat()
         db_session.set(agent_service.AGENTS, clone["id"], clone)
 
     result = agent_service.dedupe_cloned_agents(db_session)
@@ -357,8 +362,11 @@ async def test_dedupe_cloned_agents_keeps_oldest(client, auth_headers, second_us
     extras = [await agent_service.clone_agent(db_session, source, ws_id) for _ in range(2)]
     assert len({c["id"] for c in extras}) == 2
     # The direct clones sort after the API clone so "oldest" is the API one.
-    for clone, day in zip(extras, ("07", "08")):
-        clone["created_at"] = f"2026-12-{day}T00:00:00+00:00"
+    # Dates are relative to now: hardcoded Dec 07/08 went stale the moment
+    # the calendar passed them and the API clone stopped being oldest.
+    now = datetime.now(timezone.utc)
+    for clone, delta in zip(extras, (1, 2)):
+        clone["created_at"] = (now + timedelta(days=delta)).isoformat()
         db_session.set(agent_service.AGENTS, clone["id"], clone)
 
     result = agent_service.dedupe_cloned_agents(db_session)
