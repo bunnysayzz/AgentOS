@@ -44,3 +44,48 @@ export function errorCode(error: unknown): string {
   }
   return ''
 }
+
+/** One failed request, described the way the dashboard error card
+ * shows it: which request, the HTTP status, and the server's own
+ * message. Plain words, no stack trace, no raw JSON. */
+export interface FailureDetail {
+  source: string
+  status?: number
+  message?: string
+}
+
+const GENERIC_AXIOS_MESSAGE_RE = /^Request failed with status code \d+$/
+
+/** Describe one failed request for display: the HTTP status when the
+ * server answered, and the server's own message (FastAPI `detail`,
+ * GraphQL `errors[0].message`, or the error's message). A bare axios
+ * "Request failed with status code N" adds nothing next to the status
+ * itself, so it is dropped. */
+export function describeFailure(source: string, error: unknown): FailureDetail {
+  const status = apiErrorStatus(error)
+  let message = apiErrorDetail(error) || errorMessage(error)
+  if (!message) {
+    const response = (error as { response?: unknown })?.response
+    if (response && typeof response === 'object') {
+      const errors = (response as { errors?: unknown }).errors
+      if (Array.isArray(errors)) {
+        const first = errors.find(
+          (e) =>
+            typeof e === 'object' &&
+            e !== null &&
+            typeof (e as { message?: unknown }).message === 'string',
+        ) as { message: string } | undefined
+        if (first) message = first.message
+      }
+    }
+  }
+  if (message && GENERIC_AXIOS_MESSAGE_RE.test(message)) message = undefined
+  return { source, status, message }
+}
+
+/** True when the failure is the daily quota running out: a 429, or the
+ * server saying so in its message. A bare 503 on its own is not one:
+ * it can also be a cold dyno or a deploy. */
+export function isQuotaFailure(detail: FailureDetail): boolean {
+  return detail.status === 429 || /quota/i.test(detail.message ?? '')
+}

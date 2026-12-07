@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import CustomMcpServers from './CustomMcpServers'
 
@@ -47,6 +48,22 @@ describe('CustomMcpServers', () => {
   it('asks for a workspace when none is selected', () => {
     renderServers(null)
     expect(screen.getByText(/Pick a workspace first/)).toBeInTheDocument()
+  })
+
+  it('points a no-workspace user at creating one instead of the sidebar switcher', () => {
+    // With zero workspaces there is no sidebar switcher to pick from:
+    // the old hint pointed at a control that is not there.
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    ;(api.get as any).mockResolvedValue({ data: [] })
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={qc}>
+          <CustomMcpServers wsId={null} hasWorkspaces={false} />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    expect(screen.getByText(/Create a workspace first/)).toBeInTheDocument()
+    expect(screen.queryByText(/workspace switcher in the sidebar/)).not.toBeInTheDocument()
   })
 
   it('shows the empty state when the workspace has no servers', async () => {
