@@ -32,7 +32,7 @@
     "react-router-dom": "^6.26.0",
     "remark-gfm": "^4.0.1",
     "tailwind-merge": "^2.5.0",
-    "zustand": "^5.0.15"
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
