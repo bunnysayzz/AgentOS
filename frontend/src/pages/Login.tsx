@@ -1,14 +1,14 @@
 import { useState, useEffect } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowRightIcon, EyeIcon, EyeOffIcon, LockIcon, LogInIcon, MailIcon, GoogleIcon, SparklesIcon } from '@/components/Icons'
+import { EyeIcon, EyeOffIcon, LockIcon, LogInIcon, MailIcon, GoogleIcon } from '@/components/Icons'
 import { apiErrorMessage, errorCode, errorMessage } from '@/types/api'
-import AuthLayout, { AuthLoading } from '@/components/AuthLayout'
+import { AuthLoading } from '@/components/AuthLayout'
+import AuthCard from './AuthCard'
 import { useAuthStore } from '@/stores/authStore'
 import { fetchSetupStatus } from '@/services/demo'
 import { fetchSsoConfig, ssoLoginUrl, type SsoConfig } from '@/services/sso'
 import { submitTwoFactorChallenge } from '@/services/twoFactor'
 import TwoFactorSetup from '@/components/TwoFactorSetup'
-import { instanceEyebrow } from '@/utils/setupFlags'
 import { loginWithGoogle, checkGoogleRedirect, loginWithFirebaseEmail, firebaseUserToStoreUser, type FirebaseUser } from '@/services/firebase'
 import { getApiBaseUrl } from '@/utils/runtimeEnv'
 import axios from 'axios'
@@ -374,7 +374,7 @@ export default function Login() {
   if (challenge) {
     if (challenge.setupRequired) {
       return (
-        <AuthLayout eyebrow={instanceEyebrow(setupStatus)} title="Set up two-factor auth" subtitle="This instance requires a second step at sign-in">
+        <AuthCard title="Set up two-factor auth" subtitle="This instance requires a second step at sign-in">
           <TwoFactorSetup
             challengeToken={challenge.token}
             onDone={(result) => {
@@ -389,12 +389,12 @@ export default function Login() {
             }}
             onCancel={() => setChallenge(null)}
           />
-        </AuthLayout>
+        </AuthCard>
       )
     }
     return (
-      <AuthLayout eyebrow={instanceEyebrow(setupStatus)} title="Two-factor auth" subtitle="Enter the code from your authenticator app">
-        <form onSubmit={handleChallengeSubmit} className="space-y-4">
+      <AuthCard title="Two-factor auth" subtitle="Enter the code from your authenticator app">
+        <form onSubmit={handleChallengeSubmit} className="space-y-3">
           {challengeError && (
             <div data-testid="auth-error" className="px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
               {challengeError}
@@ -441,157 +441,139 @@ export default function Login() {
             Back to sign-in
           </button>
         </form>
-      </AuthLayout>
+      </AuthCard>
     )
   }
 
   return (
-    <AuthLayout eyebrow={instanceEyebrow(setupStatus)} title={'Welcome back'} subtitle={'Sign in to your account'}>
-          {/* One-line reason the guest was sent here (RequireAuth), e.g.
-              "Secrets need an account" - shown above the form, not hidden. */}
-          {reason && (
-            <div data-testid="login-reason" className="px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-sm">
-              {reason}
-            </div>
-          )}
-          {error && (
-            <div data-testid="auth-error" className="px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
-              {error}
-            </div>
-          )}
+    <AuthCard>
+      {/* One-line reason the guest was sent here (RequireAuth), e.g.
+          "Secrets need an account" - shown above the form, not hidden. */}
+      {reason && (
+        <div data-testid="login-reason" className="px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-sm">
+          {reason}
+        </div>
+      )}
+      {error && (
+        <div data-testid="auth-error" className="px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
+          {error}
+        </div>
+      )}
 
-          {/* Google Sign-In - popup-first. Hidden on Firebase-less installs:
-              there is no Google sign-in without a Firebase project. */}
-          {firebaseOn && (
-          <button
-            type="button"
-            onClick={handleGoogleLogin}
-            disabled={loading}
-            className="w-full flex items-center justify-center gap-3 py-2.5 px-4 rounded-xl bg-surface-900/80 hover:bg-surface-800/80 border border-surface-700/50 text-surface-100 font-medium text-sm transition-all shadow-sm hover:shadow-md hover:border-surface-600 disabled:opacity-50"
-          >
-            <GoogleIcon size={18} />
-            <span>Sign in with Google</span>
-          </button>
-          )}
+      {/* Google Sign-In - popup-first. Hidden on Firebase-less installs:
+          there is no Google sign-in without a Firebase project. */}
+      {firebaseOn && (
+      <button
+        type="button"
+        onClick={handleGoogleLogin}
+        disabled={loading}
+        className="w-full flex items-center justify-center gap-3 py-2.5 px-4 rounded-xl bg-surface-900/80 hover:bg-surface-800/80 border border-surface-700/50 text-surface-100 font-medium text-sm transition-all shadow-sm hover:shadow-md hover:border-surface-600 disabled:opacity-50"
+      >
+        <GoogleIcon size={18} />
+        <span>Sign in with Google</span>
+      </button>
+      )}
 
-          {/* SSO - generic OIDC provider, shown when the instance configured one. */}
-          {ssoConfig?.configured && (
-          <button
-            type="button"
-            onClick={() => { window.location.href = ssoLoginUrl(safeRedirect) }}
-            disabled={loading}
-            className="w-full flex items-center justify-center gap-3 py-2.5 px-4 rounded-xl bg-surface-900/80 hover:bg-surface-800/80 border border-surface-700/50 text-surface-100 font-medium text-sm transition-all shadow-sm hover:shadow-md hover:border-surface-600 disabled:opacity-50"
-          >
-            <LogInIcon size={18} />
-            <span>Sign in with {ssoConfig.display_name}</span>
-          </button>
-          )}
+      {/* SSO - generic OIDC provider, shown when the instance configured one. */}
+      {ssoConfig?.configured && (
+      <button
+        type="button"
+        onClick={() => { window.location.href = ssoLoginUrl(safeRedirect) }}
+        disabled={loading}
+        className="w-full flex items-center justify-center gap-3 py-2.5 px-4 rounded-xl bg-surface-900/80 hover:bg-surface-800/80 border border-surface-700/50 text-surface-100 font-medium text-sm transition-all shadow-sm hover:shadow-md hover:border-surface-600 disabled:opacity-50"
+      >
+        <LogInIcon size={18} />
+        <span>Sign in with {ssoConfig.display_name}</span>
+      </button>
+      )}
 
-          {firebaseOn && (
-          <div className="flex items-center my-4">
-            <div className="flex-grow border-t border-surface-800"></div>
-            <span className="px-3 text-xs text-surface-500 uppercase tracking-wider">or continue with email</span>
-            <div className="flex-grow border-t border-surface-800"></div>
+      {firebaseOn && (
+      <div className="flex items-center my-1">
+        <div className="flex-grow border-t border-surface-800"></div>
+        <span className="px-3 text-xs text-surface-500 uppercase tracking-wider">or continue with email</span>
+        <div className="flex-grow border-t border-surface-800"></div>
+      </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-3">
+        <div>
+          <label className="block text-sm font-medium text-surface-300 mb-1.5">Email</label>
+          <div className="relative">
+            <MailIcon className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-surface-500" />
+            <input
+              type="email"
+              placeholder="you@example.com"
+              value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+              className="input-field pl-10"
+              required
+            />
           </div>
-          )}
+        </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-surface-300 mb-1.5">Email</label>
-              <div className="relative">
-                <MailIcon className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-surface-500" />
-                <input
-                  type="email"
-                  placeholder="you@example.com"
-                  value={form.email}
-                  onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  className="input-field pl-10"
-                  required
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-surface-300 mb-1.5">Password</label>
-              <div className="relative">
-                <LockIcon className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-surface-500" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  placeholder="••••••••"
-                  value={form.password}
-                  onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  className="input-field pl-10 pr-10"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  title={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-surface-500 hover:text-surface-300"
-                >
-                  {showPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
-                </button>
-              </div>
-            </div>
-
-            {/* Password reset is a Firebase flow - hidden on Firebase-less installs. */}
-            {!useLocalAuth && (
-            <div className="flex justify-end -mt-1">
-              <Link
-                to="/forgot-password"
-                className="text-xs text-primary-400 hover:text-primary-300 font-medium transition-colors"
-              >
-                Forgot password?
-              </Link>
-            </div>
-            )}
-
+        <div>
+          <label className="block text-sm font-medium text-surface-300 mb-1.5">Password</label>
+          <div className="relative">
+            <LockIcon className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-surface-500" />
+            <input
+              type={showPassword ? 'text' : 'password'}
+              placeholder="••••••••"
+              value={form.password}
+              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              className="input-field pl-10 pr-10"
+              required
+            />
             <button
-              type="submit"
-              disabled={loading}
-              className="btn-primary w-full flex items-center justify-center gap-2"
+              type="button"
+              onClick={() => setShowPassword(!showPassword)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              title={showPassword ? 'Hide password' : 'Show password'}
+              className="absolute right-3.5 top-1/2 -translate-y-1/2 text-surface-500 hover:text-surface-300"
             >
-              {loading ? (
-                <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-              ) : (
-                <LogInIcon size={16} />
-              )}
-              {loading ? 'Signing in...' : 'Sign in'}
+              {showPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
             </button>
-          </form>
-
-          <p className="text-center text-sm text-surface-400">
-            Don't have an account?{' '}
-            <Link
-              to={`/register${safeRedirect ? `?redirect=${encodeURIComponent(safeRedirect)}` : ''}`}
-              className="text-primary-400 hover:text-primary-300 font-medium transition-colors"
-            >
-              Create one
-            </Link>
-          </p>
-
-          {/* First run? The instance is not set up yet - the operator
-              finishes /setup before anyone can sign in. */}
-          <SetupHint />
-
-          <p className="text-center text-xs text-surface-600 pt-3 border-t border-surface-800/60">
-            By continuing, you agree to our{' '}
-            <Link to="/terms" className="text-surface-500 hover:text-surface-300 transition-colors">Terms</Link>
-            {' '}and{' '}
-            <Link to="/privacy" className="text-surface-500 hover:text-surface-300 transition-colors">Privacy Policy</Link>
-          </p>
-
-          <div className="pt-2">
-            <Link
-              to="/dashboard"
-              className="group text-center block text-xs text-surface-500 hover:text-primary-400 transition-colors"
-            >
-              <SparklesIcon size={12} className="inline mr-1 opacity-50 group-hover:opacity-100 transition-opacity" />
-              Just exploring? Try the live demo as a guest
-              <ArrowRightIcon size={11} className="inline ml-1 group-hover:translate-x-0.5 transition-transform" />
-            </Link>
           </div>
-    </AuthLayout>
+        </div>
+
+        {/* Password reset is a Firebase flow - hidden on Firebase-less installs. */}
+        {!useLocalAuth && (
+        <div className="flex justify-end -mt-1">
+          <Link
+            to="/forgot-password"
+            className="text-xs text-primary-400 hover:text-primary-300 font-medium transition-colors"
+          >
+            Forgot password?
+          </Link>
+        </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="btn-primary w-full flex items-center justify-center gap-2"
+        >
+          {loading ? (
+            <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+          ) : (
+            <LogInIcon size={16} />
+          )}
+          {loading ? 'Signing in...' : 'Sign in'}
+        </button>
+      </form>
+
+      <p className="text-center text-sm text-surface-400">
+        Don&apos;t have an account?{' '}
+        <Link
+          to={`/register${safeRedirect ? `?redirect=${encodeURIComponent(safeRedirect)}` : ''}`}
+          className="text-primary-400 hover:text-primary-300 font-medium transition-colors"
+        >
+          Create account
+        </Link>
+      </p>
+
+      {/* First run? The instance is not set up yet - the operator
+          finishes /setup before anyone can sign in. */}
+      <SetupHint />
+    </AuthCard>
   )
 }
