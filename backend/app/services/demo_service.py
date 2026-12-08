@@ -639,10 +639,28 @@ async def seed_public_content(db: AnyDB) -> dict:
     Returns {"tools_created": [...], "prompts_created": [...]}.
     """
     created: dict = {"tools_created": [], "prompts_created": []}
-    existing_tools = {r.get("slug") for r in db.query(TOOLS)}
+    # Heal first: a legacy public row that fails ToolResponse validation
+    # (non-UUID id, missing source/version) is dropped from every list
+    # while its slug still blocks the seed from creating a fresh row.
+    # That is how Web Search shipped in code but never showed up in the
+    # agent Tools tab on live. Repairing in place keeps the row id when
+    # it is usable, so existing bindings survive.
+    repair = tool_service.repair_public_tool_rows(db, dry_run=False)
+    if repair["repaired"]:
+        created["tools_repaired"] = [
+            row["slug"] for row in repair["rows"] if row["action"] == "repaired"
+        ]
+    live_tools = {
+        r.get("slug") for r in db.query(TOOLS) if not r.get("deleted_at")
+    }
     for tool in PUBLIC_TOOLS:
-        if tool.slug in existing_tools:
+        if tool.slug in live_tools:
             continue
+        # A soft-deleted row with this slug would otherwise linger next
+        # to the fresh one; drop it so the slug has exactly one live row.
+        for row in db.query(TOOLS, "slug", tool.slug):
+            if row.get("deleted_at"):
+                db.delete(TOOLS, str(row["id"]))
         await tool_service.create_tool(db, tool, workspace_id=None)
         created["tools_created"].append(tool.slug)
     # One-time refresh: a live store seeded before the provider options
