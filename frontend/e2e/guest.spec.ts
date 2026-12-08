@@ -51,7 +51,14 @@ test.describe('guest flows', () => {
     await page.goto('/gallery')
 
     await expect(page.getByRole('heading', { level: 1, name: 'Gallery' })).toBeVisible()
-    const cards = page.locator('.card')
+    // Loading skeletons carry .card too, so count-then-expect races the
+    // load: the count can see skeletons that unmount when the empty
+    // state lands. Wait for the page to settle first: real cards have
+    // .card.group, skeletons do not.
+    await expect(
+      page.getByText(/no agents published yet/i).or(page.locator('.card.group').first()),
+    ).toBeVisible()
+    const cards = page.locator('.card.group')
     if ((await cards.count()) > 0) {
       await expect(cards.first()).toBeVisible()
     } else {

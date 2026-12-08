@@ -471,6 +471,10 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     })
   }, [nodes, runNodeById, runMode])
 
+  // Empty canvas = only the trigger node. Used for the fitView cap
+  // below and the empty-state hint: one shared check, not two.
+  const isEmptyCanvas = nodes.every((n) => n.id === 'trigger')
+
   const runTerminal =
     !!activeExecution && ['completed', 'failed', 'cancelled'].includes(activeExecution.status)
   const runFailed = activeExecution?.status === 'failed'
@@ -796,7 +800,10 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
       )}
 
       <div className="flex rounded-xl border border-surface-800 overflow-hidden bg-surface-950 h-[calc(100vh-280px)] min-h-[520px]">
-        {!runMode && <Palette nodeTypes={registry || []} onPick={pickFromPalette} />}
+        {/* The palette stays mounted in run mode, disabled: unmounting
+            it widened the canvas pane by its 240px and every node
+            jumped left mid-run, while the user watches them light up. */}
+        <Palette nodeTypes={registry || []} onPick={pickFromPalette} disabled={runMode} />
         <div
           ref={wrapperRef}
           className="flex-1 relative min-w-0"
@@ -819,7 +826,11 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             edgeTypes={edgeTypes}
             deleteKeyCode={null}
             fitView
-            fitViewOptions={{ padding: 0.2 }}
+            // Empty canvas: cap fitView at 1x so the lone 180px trigger
+            // renders at natural size, centered, with room around it.
+            // Bare fitView zoomed it to the 2x cap (~360px wide).
+            // Non-empty canvases keep the 2x cap.
+            fitViewOptions={{ padding: 0.2, maxZoom: isEmptyCanvas ? 1 : 2 }}
             colorMode="dark"
             proOptions={{ hideAttribution: false }}
           >
@@ -832,7 +843,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
               Pick a node from the palette to connect it after the selected node
             </p>
           )}
-          {!runMode && nodes.every((n) => n.id === 'trigger') && (
+          {!runMode && isEmptyCanvas && (
             <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 pointer-events-none">
               <div className="pointer-events-auto flex items-center gap-3 rounded-full border border-surface-700/60 bg-surface-900/90 px-4 py-2 text-xs shadow-lg whitespace-nowrap">
                 <span className="text-surface-300">This workflow is empty.</span>

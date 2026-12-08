@@ -99,39 +99,12 @@ const Orchestrators = lazy(() => import('@/pages/Orchestrators'))
 const Playground = lazy(() => import('@/pages/Playground'))
 const Settings = lazy(() => import('@/pages/Settings'))
 
-// Preload all route chunks eagerly so navigation is instant
-// (lazy() deduplicates, so calling import() multiple times is safe)
-const PRELOAD = [
-  import('@/pages/Dashboard'),
-  import('@/pages/Workspaces'),
-  import('@/pages/WorkspaceDetail'),
-  import('@/pages/Agents'),
-  import('@/pages/AgentDetail'),
-  import('@/pages/Workflows'),
-  import('@/pages/WorkflowDetail'),
-  import('@/pages/Tools'),
-  import('@/pages/Prompts'),
-  import('@/pages/MCPGateway'),
-  import('@/pages/Providers'),
-  import('@/pages/Memory'),
-  import('@/pages/Secrets'),
-  import('@/pages/Artifacts'),
-  import('@/pages/Telemetry'),
-  import('@/pages/ExecutionGraphs'),
-  import('@/pages/Budget'),
-  import('@/pages/WebhookDebugger'),
-  import('@/pages/Evaluations'),
-  import('@/pages/ABTesting'),
-  import('@/pages/IaC'),
-  import('@/pages/Settings'),
-  import('@/pages/Gallery'),
-  import('@/pages/InviteAccept'),
-  import('@/pages/Invites'),
-  import('@/pages/Teams'),
-  import('@/pages/Orchestrators'),
-  import('@/pages/Playground'),
-]
-Promise.all(PRELOAD).catch(() => {})
+// Route chunks load on demand only. An eager preload used to fetch all
+// 27 page chunks at boot (1.62 MB JS, WorkflowDetail alone 276 KB of
+// React Flow), so first paint waited on code the user might never open.
+// Lazy routes + Suspense already handle the load; navigation preloads
+// nothing up front. If a route ever needs warming, preload that one
+// chunk on hover or idle, never the whole app.
 
 // Account & security pages - require a signed-in user in shared mode.
 // Guests are redirected to /login?redirect=<target> and return after auth.

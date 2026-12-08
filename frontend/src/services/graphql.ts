@@ -120,9 +120,11 @@ function authHeaders(): Record<string, string> {
 
 // graphql-request ships no request timeout: a hung /graphql call used to
 // hang the Dashboard on its skeleton forever, with no error and no retry.
-// Abort at 30s, the same limit the axios client uses, so a stuck request
-// fails fast and the caller can fall back or show an error instead.
-export const GRAPHQL_TIMEOUT_MS = 30_000
+// Abort at 10s, not 30s: the dashboard already falls back to REST on a
+// GraphQL failure, and with react-query retry off the worst case is one
+// 10s GraphQL attempt plus one 10s REST attempt before the error card,
+// instead of two sequential 30s transports each retried (~120s).
+export const GRAPHQL_TIMEOUT_MS = 10_000
 
 function fetchWithTimeout(
   input: RequestInfo | URL,
