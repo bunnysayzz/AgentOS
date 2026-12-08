@@ -16,6 +16,12 @@ with a broken orchestrator:
 - the supervisor agent is REQUIRED for the supervisor strategy and
   optional for sequential/parallel, where it is used for synthesis.
   When given it must exist in the workspace.
+- on update, agents deleted since the last edit are dropped instead
+  of refused: a deleted member leaves the member list, a deleted
+  supervisor leaves the slot flagged (``supervisor_deleted``) while
+  the strategy stays exactly as stored, so an edit flow sending the
+  stored list back never fails on a ghost. Create stays fail-fast:
+  naming a deleted agent there is still a 400.
 - 1 to 10 members, each an agent in the same workspace, each listed
   once, none of them the supervisor (a supervisor cannot delegate to
   itself: that is a one-agent loop, not an orchestrator). An
@@ -77,11 +83,21 @@ def _validate_strategy(strategy: str | None) -> str:
 
 
 async def _validate_supervisor(
-    db: AnyDB, workspace_id: str, supervisor_agent_id: str | None, strategy: str
+    db: AnyDB, workspace_id: str, supervisor_agent_id: str | None, strategy: str,
+    drop_deleted: bool = False, allow_missing: bool = False,
 ) -> dict | None:
-    """Load the supervisor agent when one is given (or required)."""
+    """Load the supervisor agent when one is given (or required).
+
+    With ``drop_deleted`` a supervisor whose agent was deleted is
+    dropped (``None``) instead of raising: update flows send the
+    stored orchestrator back, and a deleted supervisor must not block
+    the edit. ``allow_missing`` lets a supervisor-strategy
+    orchestrator keep its strategy with no supervisor bound: it stays
+    flagged (``supervisor_deleted``) and a run fails clearly instead
+    of the update being refused.
+    """
     if not supervisor_agent_id:
-        if strategy == "supervisor":
+        if strategy == "supervisor" and not allow_missing:
             raise OrchestratorValidationError(
                 "a supervisor-strategy orchestrator needs a supervisor agent"
             )
@@ -90,13 +106,24 @@ async def _validate_supervisor(
     if supervisor is None or str(supervisor.get("workspace_id") or "") != str(workspace_id):
         raise OrchestratorValidationError("supervisor agent not found in this workspace")
     if supervisor.get("deleted_at"):
+        if drop_deleted:
+            return None
         raise OrchestratorValidationError("supervisor agent is deleted")
     return supervisor
 
 
 async def _validate_members(
-    db: AnyDB, workspace_id: str, supervisor_agent_id: str | None, members: list[dict]
+    db: AnyDB, workspace_id: str, supervisor_agent_id: str | None, members: list[dict],
+    drop_deleted: bool = False,
 ) -> list[dict]:
+    """Validate the member list, returning the stored member rows.
+
+    With ``drop_deleted`` a member whose agent was deleted is dropped
+    from the list instead of raising: update flows send the stored
+    member list back, and a member deleted since the last edit must
+    not block the update. Dropping every member is still refused: an
+    orchestrator needs at least one member agent.
+    """
     if not isinstance(members, list) or not members:
         raise OrchestratorValidationError("an orchestrator needs at least one member agent")
     if len(members) > MAX_MEMBERS:
@@ -129,6 +156,8 @@ async def _validate_members(
                 )
             raise OrchestratorValidationError(f"member agent {agent_id} not found in this workspace")
         if agent.get("deleted_at"):
+            if drop_deleted:
+                continue
             raise OrchestratorValidationError(f"member agent '{agent.get('name')}' is deleted")
         validated.append({
             "agent_id": agent_id,
@@ -138,6 +167,13 @@ async def _validate_members(
             "tool_name": delegate_tool_name(agent.get("name") or "member", taken_names),
             "order": index,
         })
+    if not validated:
+        raise OrchestratorValidationError("an orchestrator needs at least one member agent")
+    # A dropped member leaves a gap in the input order: re-number so
+    # the stored order stays contiguous (order is the sequential run
+    # order). For a list with no drops this is a no-op.
+    for index, member in enumerate(validated):
+        member["order"] = index
     return validated
 
 
@@ -288,22 +324,55 @@ async def list_workspace_orchestrators(
 
 
 async def update_orchestrator(db: AnyDB, orchestrator: dict, patch: dict) -> dict:
-    """Update an orchestrator. Members, supervisor and strategy are re-validated when given."""
+    """Update an orchestrator. Members, supervisor and strategy are re-validated when given.
+
+    Deleted agents are dropped, not refused: an edit flow sends the
+    stored member list back, and an agent deleted since the last edit
+    must not block the update. A deleted supervisor is dropped the
+    same way, but the strategy is never changed for it: a
+    supervisor-strategy orchestrator keeps its strategy, stays
+    flagged (``supervisor_deleted``), and a run fails clearly with
+    "supervisor deleted, rebind a supervisor" until a live supervisor
+    is bound. Binding a live supervisor clears the flag.
+    """
     workspace_id = str(orchestrator.get("workspace_id") or "")
     strategy_value = _validate_strategy(patch.get("strategy", orchestrator.get("strategy")))
     supervisor_id = patch.get("supervisor_agent_id", orchestrator.get("supervisor_agent_id"))
     members_in = patch.get("members", orchestrator.get("members") or [])
     if "supervisor_agent_id" in patch or "members" in patch or "strategy" in patch:
-        supervisor = await _validate_supervisor(db, workspace_id, supervisor_id, strategy_value)
-        orchestrator["supervisor_agent_id"] = str(supervisor_id) if supervisor_id else None
+        # A supervisor whose agent was deleted is dropped, not
+        # refused: the orchestrator keeps its strategy and stays
+        # flagged until a live supervisor is bound.
+        supervisor_dropped = False
+        if supervisor_id:
+            existing = await agent_service.get_agent_by_id(db, str(supervisor_id))
+            if (
+                existing is not None
+                and str(existing.get("workspace_id") or "") == workspace_id
+                and existing.get("deleted_at")
+            ):
+                supervisor_dropped = True
+        supervisor = await _validate_supervisor(
+            db, workspace_id, supervisor_id, strategy_value,
+            drop_deleted=True,
+            allow_missing=supervisor_dropped or bool(orchestrator.get("supervisor_deleted")),
+        )
+        effective_supervisor_id = str(supervisor["id"]) if supervisor else None
+        orchestrator["supervisor_agent_id"] = effective_supervisor_id
         orchestrator["supervisor_agent_name"] = supervisor.get("name") if supervisor else None
+        if supervisor is not None:
+            orchestrator.pop("supervisor_deleted", None)
+        elif supervisor_dropped:
+            orchestrator["supervisor_deleted"] = True
         # Stored members carry agent_name/tool_name/order; re-validation
         # needs the raw shape, so strip the derived fields before validating.
         raw_members = [
             {"agent_id": m.get("agent_id"), "role": m.get("role"), "description": m.get("description")}
             for m in members_in
         ]
-        orchestrator["members"] = await _validate_members(db, workspace_id, supervisor_id, raw_members)
+        orchestrator["members"] = await _validate_members(
+            db, workspace_id, effective_supervisor_id, raw_members, drop_deleted=True
+        )
     orchestrator["strategy"] = strategy_value
     if "name" in patch:
         if not (patch.get("name") or "").strip():
