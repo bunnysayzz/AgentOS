@@ -259,6 +259,26 @@ async def execute_eval_run(db: AnyDB, run_id: str) -> dict:
     run["error_message"] = None
     db.set(EVAL_RUNS, run_id, run)
 
+    # The eval run itself is a run row too, under the eval run's own
+    # id, so it shows in run history and the trace endpoint finds it
+    # with its case runs linked underneath. Best effort: a row that
+    # cannot be created never fails the eval.
+    from app.services import run_store
+
+    eval_run_row = None
+    try:
+        eval_run_row = await run_store.create_gateway_run(
+            db,
+            run.get("workspace_id"),
+            f"Eval run: {suite.get('name') or 'suite'}",
+            run_id=str(run["id"]),
+            agent_name="eval",
+        )
+        eval_run_row["eval_run_id"] = str(run["id"])
+        run_store.save_run(db, eval_run_row)
+    except Exception:
+        eval_run_row = None
+
     results: list[dict] = []
     for tc in suite.get("test_cases") or []:
         result = {
@@ -271,6 +291,7 @@ async def execute_eval_run(db: AnyDB, run_id: str) -> dict:
             "passed": False,
             "judge_reasoning": "",
             "agent_run_id": None,
+            "judge_run_id": None,
             "created_at": now_iso(),
         }
         try:
@@ -294,6 +315,40 @@ async def execute_eval_run(db: AnyDB, run_id: str) -> dict:
     run["completed_at"] = now_iso()
     run["summary"] = _build_summary(results, _eval_spend(db, run_id))
     db.set(EVAL_RUNS, run_id, run)
+    if eval_run_row is not None:
+        # Finish the eval run's own row: its children are the case
+        # runs (agent cases link at creation, bare-model and judge
+        # runs link below), so its child totals are the eval spend
+        # and its telemetry event carries the run's cost.
+        try:
+            child_ids: list[str] = []
+            page = 1
+            while True:
+                children, _ = await run_store.list_runs(
+                    db, parent_run_id=str(run["id"]), page=page, page_size=100,
+                )
+                if not children:
+                    break
+                child_ids.extend(str(c["id"]) for c in children)
+                if len(children) < 100:
+                    break
+                page += 1
+            eval_run_row["child_run_ids"] = child_ids
+            run_store.refresh_child_usage(db, eval_run_row)
+            summary = run["summary"]
+            run_store.finish_run(
+                db, eval_run_row, "completed",
+                output=f"Eval {suite.get('name') or ''}: {summary['passed']}/{summary['total']} passed",
+            )
+            from app.services import agent_runtime
+
+            await agent_runtime._record_run_telemetry(
+                db, eval_run_row,
+                {"id": "eval", "name": "eval", "workspace_id": run.get("workspace_id")},
+                "completed", None,
+            )
+        except Exception:
+            pass
     return run
 
 
@@ -332,7 +387,23 @@ async def _execute_case(db: AnyDB, run: dict, tc: dict) -> tuple[str, str | None
         workspace_id=run.get("workspace_id"),
         eval_run_id=str(run["id"]),
     )
-    return (response.choices[0]["message"]["content"] if response.choices else ""), None
+    content = response.choices[0]["message"]["content"] if response.choices else ""
+    gateway_run_id = getattr(response, "run_id", None)
+    if gateway_run_id:
+        # The bare-model case ran on a gateway run row: link it under
+        # this eval run so the eval trace lists it with the agent
+        # cases, and the result keeps its run id for the trace link.
+        try:
+            from app.services import run_store
+
+            gateway_run = await run_store.get_run(db, str(gateway_run_id))
+            if gateway_run is not None:
+                gateway_run["parent_run_id"] = str(run["id"])
+                gateway_run["eval_run_id"] = str(run["id"])
+                run_store.save_run(db, gateway_run)
+        except Exception:
+            pass
+    return content, gateway_run_id
 
 
 async def _judge_case(db: AnyDB, run: dict, tc: dict, actual: str) -> dict:
@@ -374,6 +445,21 @@ async def _llm_judge(
         eval_run_id=eval_run_id,
     )
     content = response.choices[0]["message"]["content"] if response.choices else ""
+    judge_run_id = getattr(response, "run_id", None)
+    if judge_run_id and eval_run_id:
+        # The judge call ran on a gateway run row: link it under the
+        # eval run so the eval trace lists it, and keep its id on the
+        # verdict so the result links to the judge's trace.
+        try:
+            from app.services import run_store
+
+            judge_run = await run_store.get_run(db, str(judge_run_id))
+            if judge_run is not None:
+                judge_run["parent_run_id"] = str(eval_run_id)
+                judge_run["eval_run_id"] = str(eval_run_id)
+                run_store.save_run(db, judge_run)
+        except Exception:
+            pass
     parsed = _parse_judge_json(content)
     if parsed is None:
         return None
@@ -382,6 +468,7 @@ async def _llm_judge(
         "score": score,
         "passed": bool(parsed.get("passed", score >= 0.7)),
         "judge_reasoning": str(parsed.get("reasoning") or "")[:1000],
+        "judge_run_id": judge_run_id,
     }
 
 

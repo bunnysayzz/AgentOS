@@ -164,12 +164,16 @@ def _rows_in_period(db: AnyDB, workspace_id: str, period: str = "monthly") -> li
 
     Failed calls are not spend (0 tokens, $0, never reached a provider),
     so they are left out here; the rows themselves stay in the ledger.
+    Rows with no created_at are left out too, same as
+    :func:`get_period_costs` does: a dateless row used to count in
+    every period forever, so the breakdown and the period totals
+    disagreed about the same ledger.
     """
     start_of_period, _ = _period_start(period)
     start_iso = start_of_period.isoformat()
     return [
         call for call in db.query(LLM_CALLS, "workspace_id", workspace_id)
-        if (not call.get("created_at") or call["created_at"] >= start_iso)
+        if call.get("created_at") and call["created_at"] >= start_iso
         and not call.get("is_error")
     ]
 

@@ -173,6 +173,8 @@ async def create_gateway_run(
     user_id: str | None = None,
     execution_id: str | None = None,
     trigger_source: str | None = "api",
+    run_id: str | None = None,
+    agent_name: str | None = None,
 ) -> dict:
     """Create a run row for a standalone gateway call (no agent).
 
@@ -184,13 +186,18 @@ async def create_gateway_run(
     trace, telemetry and dashboard reads all work unchanged. The
     run starts running at once: a gateway call starts the moment it
     is created, there is no pending step before it.
+
+    ``run_id`` pins the row id (an eval run creates its run row under
+    the eval run's own id, so the case runs link to it and the trace
+    endpoint finds it); ``agent_name`` labels the row (an eval run
+    reads "eval" instead of the generic "gateway chat").
     """
     import uuid
 
-    run = stamp({
+    row: dict = {
         "agent_id": None,
         "agent_version": 1,
-        "agent_name": "gateway chat",
+        "agent_name": agent_name or "gateway chat",
         "system_prompt_version": 1,
         "prompt_id": None,
         "prompt_version": None,
@@ -230,15 +237,20 @@ async def create_gateway_run(
         "pending_approval": None,
         "approval_decision": None,
         "checkpoint": None,
-    })
+    }
+    if run_id:
+        row["id"] = run_id
+    run = stamp(row)
     db.add(RUNS, run)
     return run
 
 
 # ─── Legacy execution view (T7) ─────────────────────────
 
-# Run rows carry "awaiting_approval" too; the execution view shows
-# that as paused, the state the old engine mapped it to.
+# Run rows carry "awaiting_approval" too, and the execution view
+# keeps it: collapsing it to "paused" made the same run read as two
+# different states on the AgentDetail tab (the runs list shows
+# awaiting_approval, the executions list showed paused).
 EXECUTION_STATUS_FOR_RUN = {
     "pending": "pending",
     "running": "running",
@@ -246,7 +258,7 @@ EXECUTION_STATUS_FOR_RUN = {
     "failed": "failed",
     "cancelled": "cancelled",
     "paused": "paused",
-    "awaiting_approval": "paused",
+    "awaiting_approval": "awaiting_approval",
 }
 
 
@@ -255,11 +267,12 @@ def project_execution(run: dict) -> dict:
 
     T7 read view: ``agent_executions`` is gone as a collection, so
     every reader that used to fetch that row gets this projection of
-    the run row instead, under the same id. Tokens and cost are only
-    filled once the run is completed, as the old row did (it kept
-    them None until complete); a pending or running run shows None.
-    ``tool_steps`` comes from the tool calls the runtime stored on
-    the run row when it finished.
+    the run row instead, under the same id. Tokens and cost are the
+    run's live totals, not None until finished: the runs list on the
+    same AgentDetail tab already shows live totals, and hiding them
+    here made one run read as two different runs. ``tool_steps``
+    comes from the tool calls the runtime stored on the run row when
+    it finished.
     """
     status = EXECUTION_STATUS_FOR_RUN.get(run.get("status") or "pending", "pending")
     output_data = None
@@ -276,7 +289,6 @@ def project_execution(run: dict) -> dict:
     input_data = run.get("input_data")
     if input_data is None:
         input_data = {"input": run.get("input")} if run.get("input") is not None else None
-    finished = status in ("completed", "failed", "cancelled")
     return AttrDict({
         "id": str(run["id"]),
         "agent_id": str(run.get("agent_id") or ""),
@@ -289,10 +301,10 @@ def project_execution(run: dict) -> dict:
         "started_at": run.get("started_at"),
         "completed_at": run.get("completed_at"),
         "duration_ms": run.get("duration_ms"),
-        "prompt_tokens": (run.get("prompt_tokens") or 0) if finished else None,
-        "completion_tokens": (run.get("completion_tokens") or 0) if finished else None,
-        "total_tokens": (run.get("total_tokens") or 0) if finished else None,
-        "cost_usd": (run.get("cost_usd") or 0.0) if finished else None,
+        "prompt_tokens": run.get("prompt_tokens") or 0,
+        "completion_tokens": run.get("completion_tokens") or 0,
+        "total_tokens": run.get("total_tokens") or 0,
+        "cost_usd": run.get("cost_usd") or 0.0,
         "created_at": run.get("created_at"),
         "updated_at": run.get("updated_at"),
         # Run-row links, for callers that need the trace fields.
@@ -372,15 +384,21 @@ def ledger_usage(db: AnyDB, run_id: str) -> dict:
 
     The join is ``llm_calls.trace_id``: the gateway stamps every
     ledger row with the run id, so this is the same spend the
-    Dashboard, Telemetry and the budget check read. Error rows carry
-    zero tokens and zero cost, so failed provider attempts change
-    nothing here. A run with no model calls sums to zero.
+    Dashboard, Telemetry and the budget check read. Failed provider
+    attempts (``is_error``) are not spend: the simulated
+    "all providers unavailable" reply carries estimated tokens for a
+    call that never happened, and the per-provider fallback rows
+    carry zeros, so skipping them keeps phantom tokens out of the
+    run row, the dashboard tokens and the budget tokens. A run with
+    no model calls sums to zero.
     """
     prompt_tokens = 0
     completion_tokens = 0
     total_tokens = 0
     cost_usd = 0.0
     for row in db.query(LLM_CALLS, "trace_id", str(run_id)):
+        if row.get("is_error"):
+            continue
         prompt_tokens += int(row.get("prompt_tokens") or 0)
         completion_tokens += int(row.get("completion_tokens") or 0)
         total_tokens += int(

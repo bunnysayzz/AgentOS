@@ -175,7 +175,13 @@ async def list_executions(
     executions, total = await workflow_service.list_executions(
         db, workflow.id, page=page, page_size=page_size
     )
-    return [WorkflowExecutionResponse.model_validate(e) for e in executions]
+    return [
+        WorkflowExecutionResponse.model_validate({
+            **e,
+            "child_runs": await workflow_service.list_execution_child_runs(db, str(e["id"])),
+        })
+        for e in executions
+    ]
 
 
 @router.get("/{workflow_id}/executions/{execution_id}", response_model=WorkflowExecutionResponse)
@@ -187,7 +193,10 @@ async def get_execution(
     execution = await workflow_service.get_execution(db, execution_id)
     if execution is None or execution.workflow_id != workflow.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
-    return WorkflowExecutionResponse.model_validate(execution)
+    return WorkflowExecutionResponse.model_validate({
+        **execution,
+        "child_runs": await workflow_service.list_execution_child_runs(db, str(execution["id"])),
+    })
 
 
 @router.post("/{workflow_id}/executions/{execution_id}/start", response_model=WorkflowExecutionResponse)

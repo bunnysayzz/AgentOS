@@ -271,10 +271,26 @@ async def get_execution_trace(db: AnyDB, execution_id: str) -> dict | None:
         for call in await mcp_service.get_recent_calls(db, limit=500, execution_id=run_id):
             if call["id"] not in {c["id"] for c in llm_calls}:
                 llm_calls.append(call)
+    # A call carries the trace id of the run that made it. Join by
+    # trace_id too: a row whose execution_id is a workflow id still
+    # belongs to one run, and the trace_id join lands it on that run
+    # even when two runs of the same agent overlap.
+    _seen_call_ids = {c["id"] for c in llm_calls}
+    for run_id in run_ids:
+        for call in db.query(mcp_service.LLM_CALLS, "trace_id", run_id):
+            if call["id"] not in _seen_call_ids:
+                llm_calls.append(call)
+                _seen_call_ids.add(call["id"])
     # Legacy rows: runs recorded before the ledger carried the run id
     # have execution_id None. Claim those that belong to a linked run
     # by agent and time window, never a row already owned by another
     # run, so old runs still trace even though nothing can re-tag them.
+    # A row that carries a trace_id is owned by the run that id names,
+    # and a run still going has no end bound, so only a finished run
+    # claims rows, and only inside its own start/finish window. Two
+    # overlapping runs of the same agent used to both claim the same
+    # call; the first finished run that fits now takes it and the rest
+    # skip it.
     if runs:
         seen_ids = {c["id"] for c in llm_calls}
         agent_ids = {str(r.get("agent_id") or "") for r in runs}
@@ -282,7 +298,9 @@ async def get_execution_trace(db: AnyDB, execution_id: str) -> dict | None:
             db, limit=500, workspace_id=str(known_ws_id) if known_ws_id else None
         )
         for call in legacy:
-            if call.get("execution_id") is not None or call["id"] in seen_ids:
+            if call.get("execution_id") is not None or call.get("trace_id") is not None:
+                continue
+            if call["id"] in seen_ids:
                 continue
             if str(call.get("agent_id") or "") not in agent_ids:
                 continue
@@ -292,7 +310,9 @@ async def get_execution_trace(db: AnyDB, execution_id: str) -> dict | None:
                     continue
                 started = row.get("started_at") or row.get("created_at") or ""
                 finished = row.get("completed_at") or ""
-                if created >= started and (not finished or created <= finished):
+                if not finished:
+                    continue
+                if started <= created <= finished:
                     llm_calls.append(call)
                     seen_ids.add(call["id"])
                     break
@@ -301,6 +321,20 @@ async def get_execution_trace(db: AnyDB, execution_id: str) -> dict | None:
     events, _total = await telemetry_service.list_events(
         db, workspace_id=None, execution_id=str(execution_id), limit=500
     )
+    # Team-node children carry execution_id equal to their own run
+    # id, not the workflow execution id, so the plain execution_id
+    # list misses their events. Fetch each linked run's events too
+    # and merge them in, deduped by event id.
+    _seen_event_ids = {e["id"] for e in events}
+    for run in runs:
+        run_events, _ = await telemetry_service.list_events(
+            db, workspace_id=None, execution_id=str(run["id"]), limit=500
+        )
+        for event in run_events:
+            if event["id"] not in _seen_event_ids:
+                events.append(event)
+                _seen_event_ids.add(event["id"])
+    events.sort(key=lambda e: e.get("created_at") or "")
     ws_id = known_ws_id
     if ws_id is None and kind == "workflow":
         workflow = await workflow_service.get_workflow_by_id(db, str(execution.get("workflow_id") or ""))

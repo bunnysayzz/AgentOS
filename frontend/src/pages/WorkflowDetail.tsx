@@ -291,55 +291,74 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
                 <div
                   key={ex.id}
                   onClick={() => setSelectedExecId(ex.id)}
-                  className="flex items-center justify-between py-3 px-4 rounded-xl bg-surface-800/50 hover:bg-surface-800 cursor-pointer transition-all border border-transparent hover:border-surface-700/30 group"
+                  className="py-3 px-4 rounded-xl bg-surface-800/50 hover:bg-surface-800 cursor-pointer transition-all border border-transparent hover:border-surface-700/30 group"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className={cn('chip text-xs capitalize flex-shrink-0', WORKFLOW_STATUS_COLORS[ex.status] || 'text-surface-400')}>{ex.status}</span>
-                    {ex.workflow_version != null && (
-                      <span className="chip text-xs flex-shrink-0" title="Workflow version this run was frozen at">v{ex.workflow_version}</span>
-                    )}
-                    <span className="text-xs text-surface-500 font-mono truncate hidden sm:inline">{ex.id.slice(0, 12)}...</span>
-                  </div>
-                  <div className="flex items-center gap-3 flex-shrink-0">
-                    <div className="text-right text-xs text-surface-500 hidden sm:block">
-                      {ex.created_at?.slice(0, 10)}
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className={cn('chip text-xs capitalize flex-shrink-0', WORKFLOW_STATUS_COLORS[ex.status] || 'text-surface-400')}>{ex.status}</span>
+                      {ex.workflow_version != null && (
+                        <span className="chip text-xs flex-shrink-0" title="Workflow version this run was frozen at">v{ex.workflow_version}</span>
+                      )}
+                      <span className="text-xs text-surface-500 font-mono truncate hidden sm:inline">{ex.id.slice(0, 12)}...</span>
                     </div>
-                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <button
-                        onClick={(e) => { e.stopPropagation(); setSelectedExecId(ex.id) }}
-                        className="p-1.5 rounded-lg text-surface-500 hover:text-primary-400 hover:bg-primary-500/10 transition-all"
-                        title="View graph"
-                      >
-                        <EyeIcon size={12} />
-                      </button>
-                      {ex.status === 'pending' && (
-                        <button onClick={(e) => { e.stopPropagation(); execMutations.start.mutate(ex.id) }} className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-all" title="Start">
-                          <PlayIcon size={12} />
+                    <div className="flex items-center gap-3 flex-shrink-0">
+                      <div className="text-right text-xs text-surface-500 hidden sm:block">
+                        {ex.created_at?.slice(0, 10)}
+                      </div>
+                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <button
+                          onClick={(e) => { e.stopPropagation(); setSelectedExecId(ex.id) }}
+                          className="p-1.5 rounded-lg text-surface-500 hover:text-primary-400 hover:bg-primary-500/10 transition-all"
+                          title="View graph"
+                        >
+                          <EyeIcon size={12} />
                         </button>
-                      )}
-                      {ex.status === 'running' && (
-                        <>
-                          <button onClick={(e) => { e.stopPropagation(); execMutations.pause.mutate(ex.id) }} className="p-1.5 rounded-lg bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 transition-all" title="Pause">
-                            <PauseIcon />
+                        {ex.status === 'pending' && (
+                          <button onClick={(e) => { e.stopPropagation(); execMutations.start.mutate(ex.id) }} className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-all" title="Start">
+                            <PlayIcon size={12} />
                           </button>
-                          <button onClick={(e) => { e.stopPropagation(); execMutations.cancel.mutate(ex.id) }} className="p-1.5 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/20 transition-all" title="Cancel">
-                            <StopIcon />
+                        )}
+                        {ex.status === 'running' && (
+                          <>
+                            <button onClick={(e) => { e.stopPropagation(); execMutations.pause.mutate(ex.id) }} className="p-1.5 rounded-lg bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 transition-all" title="Pause">
+                              <PauseIcon />
+                            </button>
+                            <button onClick={(e) => { e.stopPropagation(); execMutations.cancel.mutate(ex.id) }} className="p-1.5 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/20 transition-all" title="Cancel">
+                              <StopIcon />
+                            </button>
+                          </>
+                        )}
+                        {ex.status === 'paused' && (
+                          <button onClick={(e) => { e.stopPropagation(); execMutations.resume.mutate(ex.id) }} className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-all" title="Resume">
+                            <PlayIcon size={12} />
                           </button>
-                        </>
-                      )}
-                      {ex.status === 'paused' && (
-                        <button onClick={(e) => { e.stopPropagation(); execMutations.resume.mutate(ex.id) }} className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-all" title="Resume">
-                          <PlayIcon size={12} />
-                        </button>
-                      )}
-                      {ex.status === 'awaiting_approval' && (
-                        <button onClick={(e) => { e.stopPropagation(); execMutations.approve.mutate(ex.id) }} className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-all" title="Approve">
-                          <CheckIcon size={12} />
-                        </button>
-                      )}
+                        )}
+                        {ex.status === 'awaiting_approval' && (
+                          <button onClick={(e) => { e.stopPropagation(); execMutations.approve.mutate(ex.id) }} className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-all" title="Approve">
+                            <CheckIcon size={12} />
+                          </button>
+                        )}
+                      </div>
+                      <ChevronRightIcon size={14} className="text-surface-600" />
                     </div>
-                    <ChevronRightIcon size={14} className="text-surface-600" />
                   </div>
+                  {/* Child agent runs of this execution: they carry
+                      parent_run_id equal to the execution id, so they
+                      used to surface only inside graph node outputs
+                      and the trace endpoint, never in a runs list. */}
+                  {(ex.child_runs ?? []).length > 0 && (
+                    <div className="mt-2 ml-1 pl-3 space-y-1 border-l border-surface-700/40">
+                      {ex.child_runs!.map((child) => (
+                        <div key={child.run_id} className="flex items-center gap-2 text-xs text-surface-400">
+                          <span className="chip text-xs capitalize flex-shrink-0">{child.status ?? 'unknown'}</span>
+                          <span className="truncate">{child.agent_name ?? child.agent_id ?? 'agent'}</span>
+                          <span className="text-surface-500 ml-auto flex-shrink-0">
+                            {child.total_tokens ?? 0} tokens · ${Number(child.cost_usd || 0).toFixed(5)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

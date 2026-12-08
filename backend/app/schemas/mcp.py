@@ -45,6 +45,10 @@ class ChatCompletionResponse(BaseModel):
     # A/B routing: the variant that served this request, when the request
     # ran through a running test. None when no test was in play.
     ab_variant_id: str | None = None
+    # The gateway run row that owns this call. Bare-model eval cases
+    # and judge calls keep it so their results link to a trace; the
+    # id is the chatcmpl id's run, not the call id.
+    run_id: str | None = None
 
 
 # ─── MCP server tools (live, from the server object) ──────────

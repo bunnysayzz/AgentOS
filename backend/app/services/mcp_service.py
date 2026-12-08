@@ -1218,7 +1218,13 @@ async def _enforce_reservation(
 
     run_cost = 0.0
     if not standalone:
+        # Parent total: the run's own ledger spend plus every child
+        # run's, or an orchestrator with N members spends N times its
+        # per-run cap while each child stays under. Same rule as the
+        # runtime's pre-call budget check.
         run_cost = run_store.ledger_usage(db, str(run["id"]))["cost_usd"]
+        for child_id in run.get("child_run_ids") or []:
+            run_cost += run_store.ledger_usage(db, str(child_id))["cost_usd"]
     try:
         guardrails.check_reservation(
             db, workspace_id, budget or {}, run_cost,
@@ -1935,6 +1941,10 @@ async def route_chat_completion(
         cost_usd=result["cost_usd"],
         created=datetime.now(timezone.utc),
         ab_variant_id=result["ab_variant_id"],
+        # The gateway run that owns this call: bare-model eval cases
+        # and judge calls keep it, so their results link to a trace
+        # instead of dropping the id on the floor.
+        run_id=result.get("run_id"),
     )
 
 

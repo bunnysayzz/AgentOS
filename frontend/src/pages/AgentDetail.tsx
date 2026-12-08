@@ -96,7 +96,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
     // (was 2s) - still live for run feedback, far gentler on the API.
     refetchInterval: (query) => {
       const rows: AgentExecution[] = query.state.data || []
-      return rows.some((e) => ['pending', 'running', 'paused'].includes(e.status)) ? 5000 : false
+      return rows.some((e) => ['pending', 'running', 'paused', 'awaiting_approval'].includes(e.status)) ? 5000 : false
     },
   })
 
@@ -393,7 +393,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       <ActivityIcon size={14} className={cn(ex.status === 'completed' ? 'text-emerald-400' : ex.status === 'failed' ? 'text-red-400' : 'text-amber-400')} />
-                      <span className="text-sm capitalize">{ex.status}</span>
+                      <span className="text-sm capitalize">{ex.status === 'awaiting_approval' ? 'Awaiting approval' : ex.status}</span>
                       {ex.total_tokens != null && (
                         <span className="text-xs text-surface-500">{ex.total_tokens} tokens · ${Number(ex.cost_usd || 0).toFixed(5)}</span>
                       )}

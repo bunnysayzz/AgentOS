@@ -127,7 +127,17 @@ async def list_events(
         sv = severity.value if hasattr(severity, "value") else severity
         rows = [r for r in rows if r.get("severity") == sv]
     if execution_id is not None:
-        rows = [r for r in rows if str(r.get("execution_id") or "") == str(execution_id)]
+        # A run's events are found two ways: the execution_id column
+        # (standalone runs carry the run id there) and
+        # attributes.run_id (execution-linked runs carry the workflow
+        # execution id in the column and their own run id in the
+        # attributes, so filtering the column alone found nothing for
+        # them and RunInspector's "View in Telemetry" came back empty).
+        rows = [
+            r for r in rows
+            if str(r.get("execution_id") or "") == str(execution_id)
+            or str((r.get("attributes") or {}).get("run_id") or "") == str(execution_id)
+        ]
 
     rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
     return rows[offset : offset + limit], len(rows)
@@ -198,6 +208,61 @@ async def list_audit_logs(
 # ─── Dashboard Stats ─────────────────────────────────
 
 
+def _deduped_event_cost(rows: list[dict]) -> float:
+    """Sum event cost with each run's spend counted once.
+
+    A workflow completion event already includes every child run's
+    spend, and an orchestrator or team parent event already includes
+    its members' spend, so summing every event counts both twice. A
+    parked run that later resumes records a second event for its final
+    outcome, so even one run's own events double count. The sum keeps
+    the latest event per run, skips a run event whose spend is already
+    inside a parent or workflow event, and counts each workflow event
+    once. Events with no run id (custom events, hand-written rows)
+    count as-is. Told apart by event name, as the parked-resume fix
+    noted: workflow events carry the workflow total, run events carry
+    one run's total.
+    """
+    run_events: dict[str, dict] = {}
+    workflow_events: dict[str, dict] = {}
+    other_cost = 0.0
+    for r in rows:
+        name = r.get("event_name") or ""
+        if name.startswith("workflow_execution_"):
+            key = str(r.get("execution_id") or "")
+            prev = workflow_events.get(key)
+            if prev is None or (r.get("created_at") or "") >= (prev.get("created_at") or ""):
+                workflow_events[key] = r
+            continue
+        run_id = (r.get("attributes") or {}).get("run_id")
+        if not run_id:
+            other_cost += r.get("cost_usd") or 0
+            continue
+        key = str(run_id)
+        prev = run_events.get(key)
+        if prev is None or (r.get("created_at") or "") >= (prev.get("created_at") or ""):
+            run_events[key] = r
+    # A parent event that includes child spend covers its members, and
+    # a workflow event covers every run linked to that execution.
+    inclusive_parents = {
+        rid for rid, e in run_events.items()
+        if (e.get("attributes") or {}).get("includes_child_spend")
+    }
+    covered_executions = set(workflow_events)
+    total = other_cost
+    for e in workflow_events.values():
+        total += e.get("cost_usd") or 0
+    for e in run_events.values():
+        attrs = e.get("attributes") or {}
+        parent_id = attrs.get("parent_run_id")
+        if parent_id and str(parent_id) in inclusive_parents:
+            continue
+        if str(e.get("execution_id") or "") in covered_executions:
+            continue
+        total += e.get("cost_usd") or 0
+    return round(total, 6)
+
+
 async def get_workspace_stats(db: AnyDB, workspace_id: str, days: int = 7) -> dict:
     """Get workspace dashboard statistics.
 
@@ -229,16 +294,15 @@ async def get_workspace_stats(db: AnyDB, workspace_id: str, days: int = 7) -> di
 
     event_counts: dict[str, int] = {}
     error_count = 0
-    event_cost = 0.0
     durations = []
     for r in rows:
         etype = r.get("event_type") or "unknown"
         event_counts[etype] = event_counts.get(etype, 0) + 1
         if r.get("severity") in ("error", "critical"):
             error_count += 1
-        event_cost += r.get("cost_usd") or 0
         if r.get("duration_ms") is not None:
             durations.append(r["duration_ms"])
+    event_cost = _deduped_event_cost(rows)
 
     audit_counts: dict[str, int] = {}
     for r in audit_rows:
@@ -251,7 +315,11 @@ async def get_workspace_stats(db: AnyDB, workspace_id: str, days: int = 7) -> di
     # Telemetry page disagreed with the Budget page and the dashboard
     # for the same workspace and window. total_cost_usd is now the
     # ledger sum; the event-only sum is kept separately so a reader can
-    # still see what the events themselves carried.
+    # still see what the events themselves carried. Failed provider
+    # attempts are not calls: their rows carry estimated tokens for a
+    # call that never happened, so they stay out of the call count and
+    # the token total, same as the cost summaries do.
+    llm_rows = [r for r in llm_rows if not r.get("is_error")]
     llm_cost = round(float(sum(r.get("cost_usd") or 0 for r in llm_rows)), 6)
     return {
         "period_days": days,

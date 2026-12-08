@@ -31,6 +31,11 @@ class ExecutionStatus(str, enum.Enum):
     FAILED = "failed"
     CANCELLED = "cancelled"
     PAUSED = "paused"
+    # A run parked at an approval gate is its own state, not a pause:
+    # the legacy projection used to collapse it to "paused" and the
+    # runs list showed it as awaiting_approval, so the same run read
+    # as two different states. It keeps its own value here.
+    AWAITING_APPROVAL = "awaiting_approval"
 
 
 class LLMProvider(str, enum.Enum):

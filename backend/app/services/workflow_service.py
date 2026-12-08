@@ -1277,6 +1277,54 @@ async def get_execution(db: AnyDB, execution_id: str) -> dict | None:
     return db.get(WORKFLOW_EXECUTIONS, str(execution_id))
 
 
+async def list_execution_child_runs(db: AnyDB, execution_id: str) -> list[dict]:
+    """Child agent runs of one workflow execution, for the runs list.
+
+    Child agent runs carry parent_run_id equal to the workflow
+    execution id, not a run id, so they surfaced only inside graph
+    node outputs and the trace endpoint. This gathers both: runs
+    whose parent_run_id is the execution id, plus runs named in graph
+    node outputs (team-node parents) and their child_run_ids members,
+    each once, newest first.
+    """
+    from app.services import execution_graph_service, run_store
+
+    runs: list[dict] = []
+    seen: set[str] = set()
+
+    def _add(row: dict | None) -> None:
+        if row is None or str(row["id"]) in seen:
+            return
+        seen.add(str(row["id"]))
+        runs.append(row)
+
+    for row in db.query(run_store.RUNS, "parent_run_id", str(execution_id)):
+        _add(row)
+    nodes, _stats = await execution_graph_service.get_execution_graph(db, str(execution_id))
+    for node in nodes:
+        output = node.get("output_data") or {}
+        for key in ("run_id", "team_run_id"):
+            if output.get(key):
+                child = await run_store.get_run(db, str(output[key]))
+                _add(child)
+                if child is not None:
+                    for member_id in child.get("child_run_ids") or []:
+                        _add(await run_store.get_run(db, str(member_id)))
+    runs.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+    return [
+        {
+            "run_id": str(r["id"]),
+            "agent_id": str(r.get("agent_id") or "") if r.get("agent_id") else None,
+            "agent_name": r.get("agent_name"),
+            "status": r.get("status"),
+            "total_tokens": r.get("total_tokens") or 0,
+            "cost_usd": r.get("cost_usd") or 0.0,
+            "created_at": r.get("created_at"),
+        }
+        for r in runs
+    ]
+
+
 async def list_executions(
     db: AnyDB, workflow_id: str, page: int = 1, page_size: int = 50,
     is_test: bool | None = None,

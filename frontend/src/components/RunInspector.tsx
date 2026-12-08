@@ -120,7 +120,7 @@ export default function RunInspector({
       if (ev.type === 'tool_call_completed') return ev.ok === false ? `${ev.tool || 'Tool'} failed` : `${ev.tool || 'Tool'} finished`
       if (ev.type === 'model_delta') return 'Thinking…'
       if (ev.type === 'run_completed') return 'Done'
-      if (ev.type === 'run_failed') return ev.error ? `Failed: ${ev.error}` : 'Failed'
+      if (ev.type === 'run_failed') return ev.status === 'cancelled' ? 'Cancelled' : ev.error ? `Failed: ${ev.error}` : 'Failed'
       if (ev.type === 'run_paused') return 'Paused, waiting for approval'
     }
     return null

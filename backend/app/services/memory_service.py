@@ -279,6 +279,10 @@ async def _summarise_entries(
                 max_tokens=800,
             ),
             workspace_id=str(workspace_id) if workspace_id else None,
+            # The consolidation call runs as the "memory" system agent,
+            # not an unnamed gateway chat: its spend lands in the
+            # by-agent breakdown under "memory" instead of "unknown".
+            agent_id="memory",
         )
         content = (response.choices[0]["message"]["content"] or "").strip()
         if not content or content.startswith(_FAILED_SUMMARY_PREFIX):

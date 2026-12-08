@@ -46,6 +46,23 @@ class WorkflowResponse(WorkflowBase):
     model_config = {"from_attributes": True}
 
 
+class WorkflowExecutionChildRun(BaseModel):
+    """One child agent run of a workflow execution, for the runs list.
+
+    Child agent runs carry parent_run_id equal to the workflow
+    execution id, not a run id, so they surfaced only inside graph
+    node outputs and the trace endpoint, never in a runs list.
+    """
+
+    run_id: UUID
+    agent_id: str | None = None
+    agent_name: str | None = None
+    status: str | None = None
+    total_tokens: int = 0
+    cost_usd: float = 0.0
+    created_at: datetime | None = None
+
+
 class WorkflowExecutionResponse(BaseModel):
     id: UUID
     workflow_id: UUID
@@ -66,6 +83,7 @@ class WorkflowExecutionResponse(BaseModel):
     total_cost_usd: float | None = None
     workflow_version: int | None = None
     created_at: datetime
+    child_runs: list[WorkflowExecutionChildRun] = []
 
     model_config = {"from_attributes": True}
 

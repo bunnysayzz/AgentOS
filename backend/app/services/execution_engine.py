@@ -1532,6 +1532,10 @@ async def _workflow_ledger_spend(db: AnyDB, execution: dict) -> tuple[float, int
             if key in seen:
                 continue
             seen.add(key)
+            # Failed provider attempts are not spend: their rows carry
+            # estimated tokens for a call that never happened.
+            if row.get("is_error"):
+                continue
             cost += float(row.get("cost_usd") or 0.0)
             tokens += int(row.get("total_tokens") or 0)
 
@@ -2615,6 +2619,10 @@ async def _run_workflow_team(
             _user_text_from_input(node_input),
             session_id=f"workflow-{execution['id']}",
             trigger_source=await _trigger_source_for_execution(execution),
+            # The team parent run carries the workflow execution id,
+            # so its telemetry event links to the workflow trace and
+            # the trace's per-run event fetch finds its members too.
+            execution_id=str(execution["id"]),
         )
         if result.get("status") != "completed":
             # A parked team run reports paused / awaiting_approval
@@ -3358,6 +3366,10 @@ async def run_workflow_execution(
                 "workflow_id": str(workflow["id"]),
                 "workflow_name": workflow.get("name"),
                 "node_count": node_count,
+                # This event already carries every child run's spend,
+                # so the telemetry cost sum skips the child events
+                # instead of counting the same money twice.
+                "includes_child_spend": True,
             },
             duration_ms=finish_totals["total_duration_ms"],
             cost_usd=finish_totals["total_cost_usd"],
@@ -3391,6 +3403,10 @@ async def run_workflow_execution(
             attributes={
                 "workflow_id": str(workflow["id"]) if workflow else None,
                 "workflow_name": workflow.get("name") if workflow else None,
+                # This event already carries every child run's spend,
+                # so the telemetry cost sum skips the child events
+                # instead of counting the same money twice.
+                "includes_child_spend": True,
             },
             duration_ms=finish_totals["total_duration_ms"],
             cost_usd=finish_totals["total_cost_usd"],
