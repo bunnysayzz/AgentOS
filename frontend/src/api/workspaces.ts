@@ -12,7 +12,7 @@
  * (useSelectedWorkspace). React Query dedupes on the one key, so the
  * list is fetched once no matter how many switchers render.
  */
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import api from '@/services/api'
 import { keys } from '@/api/keys'
@@ -111,12 +111,29 @@ export function useWorkspaceList(options: UseWorkspacesOptions = {}): WorkspaceL
  * rename can never leave a stale name in the sidebar: the name
  * follows the list cache, which renames invalidate. Null name while
  * the list is still loading.
+ *
+ * One exception: when the list is empty because its query failed
+ * (backend 500, quota outage) or has not loaded yet, the name falls
+ * back to the last-known name persisted in the store, so the sidebar
+ * and header switchers keep showing the workspace instead of
+ * vanishing. The live list name always wins when the list is there,
+ * and every list load refreshes the stored fallback below.
  */
 export function useSelectedWorkspace(): { id: string | null; name: string | null } {
   const selectedWorkspaceId = useWorkspaceStore((s) => s.selectedWorkspaceId)
+  const storedName = useWorkspaceStore((s) => s.selectedWorkspaceName)
+  const setStoredName = useWorkspaceStore((s) => s.setSelectedWorkspaceName)
   const list = useWorkspaceList()
-  const name = selectedWorkspaceId
+  const liveName = selectedWorkspaceId
     ? (list.find((ws) => ws.id === selectedWorkspaceId)?.name ?? null)
     : null
+  const name = liveName ?? storedName
+  // Stash the live name as the fallback for the next outage. Guarded
+  // on inequality so the store is not rewritten on every render.
+  useEffect(() => {
+    if (selectedWorkspaceId && liveName && liveName !== storedName) {
+      setStoredName(liveName)
+    }
+  }, [selectedWorkspaceId, liveName, storedName, setStoredName])
   return { id: selectedWorkspaceId, name }
 }

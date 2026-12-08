@@ -156,7 +156,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
     // Run once on mount - the params are entry points, not live state.
   }, [])
 
-  const { data: agents, isLoading, isError, refetch } = useQuery({
+  const { data: agents, isLoading, isError, error, refetch } = useQuery({
     queryKey: keys.agents(wsId),
     queryFn: () => fetchAgents({ workspaceId: wsId }),
     enabled: !!wsId,
@@ -376,11 +376,17 @@ function AgentsContent({ wsId }: { wsId: string }) {
 
 
   // ── Agent List View ──
+  // While the query is still running there is no count to show: the
+  // subtitle used to read "0 agents" over the loading skeletons, and a
+  // failed query rendered the "No agents yet" empty state, which reads
+  // as deleted data. Loading shows a loading line, failure shows the
+  // error card with Retry, and only a loaded empty list is an empty
+  // state.
   return (
     <div className="space-y-6">
       <PageHeader
         title="Agents"
-        subtitle={`${list.length} agent${list.length !== 1 ? 's' : ''}`}
+        subtitle={isError ? undefined : isLoading ? 'Loading agents…' : `${list.length} agent${list.length !== 1 ? 's' : ''}`}
         workspacePicker
         actions={isGuest ? (<Link to="/login?next=/agents&reason=Creating+agents+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating agents needs an account"><PlusIcon size={16} />New Agent</Link>) : (<button onClick={openCreate} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Agent</button>)}
       />
@@ -388,7 +394,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
       {isLoading ? (
         <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
       ) : isError && list.length === 0 ? (
-        <ListErrorCard title="Could not load agents" onRetry={refetch} />
+        <ListErrorCard title="Could not load agents" error={error} onRetry={refetch} />
       ) : list.length === 0 ? (
         <EmptyState
           icon={<BotIcon size={24} />}

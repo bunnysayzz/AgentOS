@@ -1,4 +1,6 @@
+import { useEffect } from 'react'
 import { AlertTriangleIcon, RefreshCwIcon } from '@/components/Icons'
+import { QUOTA_MESSAGE, isQuotaError } from '@/utils/apiError'
 
 // ─── Stale / failed list states ────────────────────────────────────────
 // A list query that fails while cached data exists shows the cached
@@ -34,10 +36,23 @@ export function StaleBadge({ onRetry }: StaleBadgeProps) {
 interface ListErrorCardProps {
   title: string
   description?: string
+  /** The thrown query error, when the caller has one. Used only to tell
+   * a quota outage apart from any other failure: the raw error is never
+   * rendered (a GraphQL client error embeds the full query text and
+   * variables), it goes to the console instead. */
+  error?: unknown
+  /** Precomputed quota flag, for callers whose error is wrapped. Wins
+   * over the derivation from `error` when given. */
+  isQuota?: boolean
   onRetry?: () => void
 }
 
-export function ListErrorCard({ title, description, onRetry }: ListErrorCardProps) {
+export function ListErrorCard({ title, description, error, isQuota: isQuotaProp, onRetry }: ListErrorCardProps) {
+  const isQuota = isQuotaProp ?? (error !== undefined && isQuotaError(error))
+  // The raw error goes to the console only, never to the page.
+  useEffect(() => {
+    if (error !== undefined) console.error(`${title}:`, error)
+  }, [error, title])
   return (
     <div role="alert" className="glass-panel p-12 text-center">
       <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-surface-800 border border-surface-700/50 flex items-center justify-center">
@@ -46,7 +61,9 @@ export function ListErrorCard({ title, description, onRetry }: ListErrorCardProp
       <h3 className="text-lg font-bold text-surface-100 mb-2">{title}</h3>
       <p className="text-sm text-surface-500 max-w-sm mx-auto mb-6">
         {description ??
-          'The server could not be reached. Your data is still there, try again in a moment.'}
+          (isQuota
+            ? QUOTA_MESSAGE
+            : 'The server could not be reached. Your data is still there, try again in a moment.')}
       </p>
       {onRetry && (
         <button

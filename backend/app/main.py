@@ -592,6 +592,30 @@ async def _unhandled_exception_handler(request: Request, exc: Exception):
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 
+# Firestore quota exhaustion (issue 35): the free Spark plan's daily
+# quota resets at 13:30 IST, and a hit used to land here as a generic
+# 500, which the dashboard showed as a raw error dump. Answer 429 with
+# the reset time instead, on every REST route at once (dashboard stats
+# and all list endpoints share this handler). The stack trace stays in
+# the server log; a full traceback per request during an outage is
+# noise, so this logs one warning line. The generic handler above
+# never sees a quota error: Starlette matches the most specific
+# registered handler first.
+from app.core.quota import QUOTA_EXHAUSTED_MESSAGE, ResourceExhausted as _QuotaExc
+
+if _QuotaExc is not None:  # pragma: no branch - always true with firestore installed
+
+    @app.exception_handler(_QuotaExc)
+    async def _quota_exhausted_handler(request: Request, exc: Exception):
+        logger.warning(
+            "firestore quota exhausted on %s %s: %s",
+            request.method,
+            request.url.path,
+            exc,
+        )
+        return JSONResponse(status_code=429, content={"detail": QUOTA_EXHAUSTED_MESSAGE})
+
+
 # CORS middleware
 app.add_middleware(
     CORSMiddleware,

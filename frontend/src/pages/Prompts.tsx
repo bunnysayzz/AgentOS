@@ -62,7 +62,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
   const [newVersionContent, setNewVersionContent] = useState('')
   const [form, setForm] = useState({ name: '', slug: '', description: '', initial_content: '' })
 
-  const { data: prompts, isLoading, isError, refetch } = useQuery({
+  const { data: prompts, isLoading, isError, error, refetch } = useQuery({
     queryKey: keys.prompts(wsId),
     queryFn: () => fetchPrompts({ workspaceId: wsId }),
     enabled: !!wsId,
@@ -296,7 +296,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
     <div className="space-y-6">
       <PageHeader
         title="Prompt Registry"
-        subtitle={`${list.length} prompt${list.length !== 1 ? 's' : ''}`}
+        subtitle={isError ? undefined : isLoading ? 'Loading prompts…' : `${list.length} prompt${list.length !== 1 ? 's' : ''}`}
         workspacePicker
         actions={isGuest ? (<Link to="/login?next=/prompts&reason=Creating+prompts+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating prompts needs an account"><PlusIcon size={16} />New Prompt</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Prompt</button>) : undefined}
       />
@@ -304,7 +304,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
       {isLoading ? (
         <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
       ) : isError && list.length === 0 ? (
-        <ListErrorCard title="Could not load prompts" onRetry={refetch} />
+        <ListErrorCard title="Could not load prompts" error={error} onRetry={refetch} />
       ) : list.length === 0 ? (
         <EmptyState
           icon={<FileTextIcon size={24} />}

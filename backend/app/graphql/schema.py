@@ -41,6 +41,7 @@ from strawberry.types import Info
 
 from app.core.config import settings
 from app.graphql.context import GraphQLContext
+from app.graphql.extensions import QuotaErrorExtension
 from app.graphql.limits import (
     MAX_QUERY_COMPLEXITY,
     MAX_QUERY_DEPTH,
@@ -3091,6 +3092,7 @@ def _build_schema() -> strawberry.Schema:
     # passed as factories (not instances): Strawberry builds a fresh
     # extension per request, and passing instances is deprecated.
     extensions = [
+        QuotaErrorExtension,
         lambda: QueryDepthLimiter(max_depth=MAX_QUERY_DEPTH, callback=log_query_depths),
         lambda: QueryComplexityLimiter(max_complexity=MAX_QUERY_COMPLEXITY),
     ]
