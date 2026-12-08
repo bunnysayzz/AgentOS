@@ -621,8 +621,9 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
           <div><label className="block text-sm font-medium text-surface-300 mb-1.5">System Prompt</label><textarea placeholder="You are a helpful assistant..." value={editForm.system_prompt} onChange={(e) => setEditForm({ ...editForm, system_prompt: e.target.value })} className="input-field min-h-[80px] resize-none font-mono text-sm" rows={3} disabled={!!agent.prompt_id} /></div>
           {!!agent.prompt_id && <p className="text-[11px] text-surface-500 -mt-2">Bound to a prompt template - the agent runs that prompt version, not this text.</p>}
           <div>
-            <label className="block text-sm font-medium text-surface-300 mb-1.5">Memory</label>
+            <label htmlFor="edit-memory-mode" className="block text-sm font-medium text-surface-300 mb-1.5">Memory</label>
             <select
+              id="edit-memory-mode"
               value={editForm.memory_mode}
               onChange={(e) => setEditForm({ ...editForm, memory_mode: e.target.value })}
               className="select-field"
