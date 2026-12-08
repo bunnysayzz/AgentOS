@@ -51,6 +51,20 @@ describe('Login', () => {
     expect(screen.getByRole('button', { name: /sign in$/i })).toBeInTheDocument()
   })
 
+  it('is minimalist: no welcome heading, header text, or decorative copy', async () => {
+    renderLogin()
+    await screen.findByPlaceholderText('you@example.com')
+    expect(screen.queryByText('Welcome back')).not.toBeInTheDocument()
+    expect(screen.queryByText('Sign in to your account')).not.toBeInTheDocument()
+    expect(screen.queryByText(/agentos studio \|/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/just exploring/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/by continuing, you agree/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'AgentOS Studio - home' })).toHaveAttribute('href', '/')
+    expect(screen.getByRole('link', { name: /forgot password/i })).toHaveAttribute('href', '/forgot-password')
+    expect(screen.getByRole('link', { name: /create account/i })).toHaveAttribute('href', '/register')
+  })
+
   it('logs in with Firebase email and stores the profile', async () => {
     ;(loginWithFirebaseEmail as any).mockResolvedValueOnce({
       user: { email: 'a@b.com', displayName: 'A B', photoURL: 'https://x/p.png' },
@@ -276,3 +290,4 @@ describe('Login', () => {
     expect(submitTwoFactorChallenge).toHaveBeenCalledWith('challenge-1', '123456')
   })
 })
+
