@@ -244,6 +244,27 @@ describe('Dashboard - authenticated', () => {
     expect(screen.getByText('last 7 days · in this workspace')).toBeInTheDocument()
   })
 
+  it('shows 0 usage, not the global total, when there is no workspace block', async () => {
+    // No workspace block in the stats payload: the usage cards read
+    // the workspace block only, so they show 0 instead of the global
+    // total, which belongs to no page the cards link to.
+    mockAuth({ justSignedIn: false })
+    mockGraphQLStats({
+      workspaces: [{ id: 'ws-1', name: 'Prod', createdAt: '2026-12-01T00:00:00Z' }],
+      workspaceCount: 1, modelCount: 3, callCount: 42, totalTokens: 12000,
+      totalCostUsd: 0.0042, keyCount: 2, configuredProviders: 2, firstWs: 'ws-1',
+      workspace: null,
+    })
+
+    renderDashboard()
+
+    expect(await screen.findByText('Overview')).toBeInTheDocument()
+    // The workspace block is missing: the card says 0, never the global 42.
+    expect(screen.getByText('LLM Calls')).toBeInTheDocument()
+    expect(screen.queryByText('42')).not.toBeInTheDocument()
+    expect(screen.getByText('last 7 days · in this workspace')).toBeInTheDocument()
+  })
+
   it('switching the workspace chip updates the shared store and refetches stats', async () => {
     // Two workspaces -> the header workspace selector appears.
     mockGraphQLStats({

@@ -200,6 +200,7 @@ async def run_team(
     existing_run: dict | None = None,
     trigger_source: str | None = None,
     orchestrator_id: str | None = None,
+    execution_id: str | None = None,
 ) -> dict:
     """Run a team to completion and return the team envelope.
 
@@ -242,6 +243,10 @@ async def run_team(
             session_id=session_id, user_id=user_id,
             team_id=None if orchestrator_id else str(team["id"]),
             orchestrator_id=orchestrator_id,
+            # A workflow team node runs inside a workflow execution:
+            # the parent run carries the execution id so its telemetry
+            # event links to the workflow trace instead of its own run.
+            execution_id=execution_id,
             trigger_source=trigger_source,
         )
     run["status"] = "running"

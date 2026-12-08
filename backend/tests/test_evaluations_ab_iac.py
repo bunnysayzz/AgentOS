@@ -572,6 +572,10 @@ async def _fake_judge_gateway(db, request, workspace_id=None, agent_id=None,
         usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
         cost_usd=0.0001,
         created=datetime.now(timezone.utc),
+        # The real gateway returns the run id of the call it just made;
+        # eval cases and judge calls keep it so their results link to
+        # a trace instead of dropping it.
+        run_id="run-fake",
     )
 
 
@@ -621,6 +625,10 @@ class TestAutoExecute:
         assert result["score"] == 0.9
         assert result["passed"] is True
         assert "refund window" in result["judge_reasoning"]
+        # The bare-model case and the judge call keep their gateway
+        # run ids, so the results link to their traces.
+        assert result["agent_run_id"] == "run-fake"
+        assert result["judge_run_id"] == "run-fake"
 
     async def test_heuristic_fallback_when_judge_unparseable(self, client, auth_headers, test_workspace):
         ws = test_workspace["id"]

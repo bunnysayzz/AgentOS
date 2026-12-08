@@ -603,12 +603,16 @@ export default function Dashboard() {
   // Usage cards show the SELECTED workspace's numbers, not the sum
   // across all own workspaces: the rest of this page (resource cards,
   // recent runs, activity pulse) is per-workspace, so global totals
-  // read as a contradiction - 0 calls next to runs with tokens. When
-  // no workspace is selected yet, fall back to the global totals.
-  const usageScope = wsStats && wsId ? 'in this workspace' : 'across your workspaces'
-  const usageCalls = wsStats && wsId ? wsStats.callCount : stats.callCount
-  const usageTokens = wsStats && wsId ? wsStats.totalTokens : stats.totalTokens
-  const usageCost = wsStats && wsId ? wsStats.totalCost : stats.totalCost
+  // read as a contradiction - 0 calls next to runs with tokens. The
+  // cards link to /telemetry and /budget, which are single-workspace
+  // scoped, so the numbers they show are the workspace block's only:
+  // when there is no workspace block there is nothing to show, and
+  // the cards read 0 instead of a global total that belongs to no
+  // page the links open.
+  const usageScope = wsId ? 'in this workspace' : 'across your workspaces'
+  const usageCalls = wsStats?.callCount ?? 0
+  const usageTokens = wsStats?.totalTokens ?? 0
+  const usageCost = wsStats?.totalCost ?? 0
   const platformCards = [
     {
       label: 'LLM Calls', icon: ActivityIcon, color: 'text-sky-400',

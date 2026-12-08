@@ -247,6 +247,24 @@ async def demo_chat(
     except mcp_service.MCPError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
     if result.get("status") != "completed":
+        status = result.get("status")
+        if status in ("awaiting_approval", "paused"):
+            # The run is parked waiting for an approval, not broken. A
+            # 503 says the service failed and sends the guest nowhere;
+            # a 409 says the run is waiting and how to proceed, and
+            # the run id lets the guest (or the owner) pick it up
+            # again. Demo guests cannot approve tool calls, so the way
+            # forward is signing in to run it in their own workspace,
+            # or asking something that does not need that tool.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "This run is waiting for approval of a tool call "
+                    f"(run {result.get('run_id')}). Demo guests can't "
+                    "approve tool calls: sign in and run it in your own "
+                    "workspace, or ask something that doesn't need that tool."
+                ),
+            )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=result.get("error") or "Demo chat failed.",

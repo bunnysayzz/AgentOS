@@ -129,6 +129,16 @@ export interface AgentExecution {
   created_at?: string
 }
 
+export interface WorkflowExecutionChildRun {
+  run_id: string
+  agent_id?: string | null
+  agent_name?: string | null
+  status?: string | null
+  total_tokens?: number
+  cost_usd?: number
+  created_at?: string | null
+}
+
 export interface WorkflowExecution {
   id: string
   workflow_id: string
@@ -147,6 +157,7 @@ export interface WorkflowExecution {
   total_tokens?: number | null
   total_cost_usd?: number | null
   created_at: string
+  child_runs?: WorkflowExecutionChildRun[]
 }
 
 // ─── Agent config (free-form dict the backend persists; detail + create agree) ──

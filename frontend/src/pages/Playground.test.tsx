@@ -291,6 +291,12 @@ describe('Playground', () => {
     expect(screen.getByTestId('chat-run-approve')).toBeInTheDocument()
     expect(screen.queryByText(/Error: Run paused/)).not.toBeInTheDocument()
 
+    // The paused run fetches its trace too: the steps so far and the
+    // approval the run is waiting on are worth reading while it waits.
+    await waitFor(() => {
+      expect(api.get).toHaveBeenCalledWith('/workspaces/ws1/agents/agent-1/runs/run-1')
+    })
+
     await user.click(within(inspector).getByTestId('run-inspector-approve'))
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith(
@@ -306,6 +312,39 @@ describe('Playground', () => {
     })
     await waitFor(() => {
       expect(screen.queryByTestId('chat-run-approve')).not.toBeInTheDocument()
+    })
+  }, 30000)
+
+  it('a cancelled run shows cancelled with its usage, not failed', async () => {
+    const user = userEvent.setup()
+    const fetchMock = vi.mocked(fetch)
+    const cancelledFrames = [
+      { type: 'run_started', run_id: 'run-1', session_id: 'sess-1', agent_id: 'agent-1', status: 'running' },
+      {
+        type: 'run_failed', run_id: 'run-1', session_id: 'sess-1', status: 'cancelled',
+        error: 'Run cancelled.',
+        usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150, cost_usd: 0.002 },
+      },
+    ]
+    fetchMock.mockResolvedValue(sseResponse(cancelledFrames))
+    renderPlayground()
+    await screen.findByPlaceholderText('Type a message...')
+
+    await user.type(screen.getByPlaceholderText('Type a message...'), 'hello')
+    await user.click(screen.getByRole('button', { name: 'Send message' }))
+
+    const inspector = await screen.findByTestId('run-inspector')
+    // Cancelled reads as cancelled, never as failed: the event carries
+    // status cancelled and the inspector shows the step as Cancelled.
+    expect(await within(inspector).findByText('Cancelled')).toBeInTheDocument()
+    expect(within(inspector).queryByText(/Failed/)).not.toBeInTheDocument()
+    // The run spent real tokens before it ended, and the failed event
+    // carries its usage now, so the numbers show.
+    expect(await within(inspector).findByText('150 tokens')).toBeInTheDocument()
+    expect(within(inspector).getByText('$0.00200')).toBeInTheDocument()
+    // And the trace still loads.
+    await waitFor(() => {
+      expect(api.get).toHaveBeenCalledWith('/workspaces/ws1/agents/agent-1/runs/run-1')
     })
   }, 30000)
 

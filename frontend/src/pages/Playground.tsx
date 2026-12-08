@@ -189,10 +189,18 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
       if (ev.usage) setUsage(normalizeUsage(ev.usage))
       if (ev.run_id) void fetchTrace(ev.run_id)
     } else if (ev.type === 'run_failed') {
-      setStatus('failed')
+      // A cancelled run is cancelled, not failed, and a failed run
+      // spent real tokens before it ended: the event carries its
+      // status and its usage now, so show both instead of a bare
+      // failure with no numbers.
+      setStatus(ev.status === 'cancelled' ? 'cancelled' : 'failed')
+      if (ev.usage) setUsage(normalizeUsage(ev.usage))
       if (ev.run_id) void fetchTrace(ev.run_id)
     } else if (ev.type === 'run_paused') {
       setStatus('paused')
+      // A paused run has a trace worth reading too: the steps so far
+      // and the approval the run is waiting on.
+      if (ev.run_id) void fetchTrace(ev.run_id)
     }
   }, [fetchTrace])
 

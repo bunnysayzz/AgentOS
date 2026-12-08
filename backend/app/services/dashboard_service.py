@@ -67,9 +67,14 @@ async def get_dashboard_stats(
             return {**_empty_stats(), "is_guest": True, "demo_available": False}
         ws_id = str(demo["id"])
         # Real demo-surface aggregates only: the demo workspace's own
-        # calls in the window, and the active provider count.
+        # calls in the window, and the active provider count. Failed
+        # provider attempts are not calls: their rows carry estimated
+        # tokens for a call that never happened.
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        demo_calls = db.query_since(mcp_service.LLM_CALLS, "workspace_id", ws_id, cutoff)
+        demo_calls = [
+            r for r in db.query_since(mcp_service.LLM_CALLS, "workspace_id", ws_id, cutoff)
+            if not r.get("is_error")
+        ]
         demo_call_count = len(demo_calls)
         demo_tokens = sum(r.get("total_tokens") or 0 for r in demo_calls)
         demo_cost = float(sum(r.get("cost_usd") or 0 for r in demo_calls))
@@ -112,6 +117,8 @@ async def get_dashboard_stats(
     calls: list[dict] = []
     for ws in workspaces:
         calls.extend(db.query_since(mcp_service.LLM_CALLS, "workspace_id", str(ws["id"]), cutoff))
+    # Failed provider attempts are not calls (see the demo path above).
+    calls = [r for r in calls if not r.get("is_error")]
     call_count = len(calls)
     total_tokens = sum(r.get("total_tokens") or 0 for r in calls)
     total_cost = float(sum(r.get("cost_usd") or 0 for r in calls))
@@ -249,12 +256,17 @@ async def _workspace_stats(
     # count. They used to run one after another; overlap them.
     calls, (recent_runs, _), counts, telemetry_events, error_rows, run_count = await asyncio.gather(
         asyncio.to_thread(db.query_since, mcp_service.LLM_CALLS, "workspace_id", str(ws_id), since),
-        asyncio.to_thread(asyncio.run, run_store.list_runs(db, workspace_id=str(ws_id), page=1, page_size=5)),
+        # Recent runs are windowed to the same days as the call/token/
+        # cost cards: the unwindowed list used to show spend the cards
+        # excluded, so the page contradicted itself.
+        asyncio.to_thread(asyncio.run, run_store.list_runs(db, workspace_id=str(ws_id), since_iso=since, page=1, page_size=5)),
         asyncio.to_thread(asyncio.run, get_workspace_resource_counts(db, ws_id)),
         asyncio.to_thread(db.count_since, EVENTS, "workspace_id", str(ws_id), since),
         asyncio.to_thread(db.query_since, EVENTS, "workspace_id", str(ws_id), since),
         asyncio.to_thread(db.count, run_store.RUNS, "workspace_id", str(ws_id)),
     )
+    # Failed provider attempts are not calls (see get_dashboard_stats).
+    calls = [r for r in calls if not r.get("is_error")]
 
     # Per-run usage from the ledger, one sum per recent run: the run
     # row's cached totals are the same projection, but the Dashboard

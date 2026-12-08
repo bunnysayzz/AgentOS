@@ -396,15 +396,22 @@ def resolve_budget(agent: dict, overrides: dict | None = None) -> dict:
 
 
 def _check_budget(budget: dict, run: dict, started_mono: float) -> None:
-    """Raise BudgetExceededError when any budget is already spent."""
+    """Raise BudgetExceededError when any budget is already spent.
+
+    The check reads the parent total, own spend plus child spend: a
+    supervisor or orchestrator parent with N members could otherwise
+    spend N times the cap while each child stayed under its own.
+    """
     max_steps = budget.get("max_steps") or budget["max_turns"] * 2
     if (run.get("step_count") or 0) >= max_steps:
         raise BudgetExceededError("run hit the max step budget")
-    if (run.get("total_tokens") or 0) >= budget["max_tokens_total"]:
+    total_tokens = (run.get("total_tokens") or 0) + (run.get("child_tokens") or 0)
+    if total_tokens >= budget["max_tokens_total"]:
         raise BudgetExceededError(
             f"run hit the max token budget ({budget['max_tokens_total']} tokens)"
         )
-    if budget["max_cost_usd"] is not None and (run.get("cost_usd") or 0.0) >= budget["max_cost_usd"]:
+    total_cost = (run.get("cost_usd") or 0.0) + (run.get("child_cost_usd") or 0.0)
+    if budget["max_cost_usd"] is not None and total_cost >= budget["max_cost_usd"]:
         raise BudgetExceededError(
             f"run hit the max cost budget (${budget['max_cost_usd']})"
         )
@@ -638,6 +645,14 @@ async def _record_run_telemetry(
     instead of vanishing until it resumes. A run that parks and later
     resumes records a second event for its final outcome; the two are
     told apart by the event name.
+
+    The event cost is the parent total, own spend plus child spend:
+    a sequential or parallel orchestrator parent used to show $0.00
+    while its members spent real money. ``includes_child_spend`` marks
+    events that already contain their children's spend, so the
+    telemetry cost sum can skip those children instead of counting
+    the same money twice, and ``parent_run_id`` links a member event
+    back to the parent that covers it.
     """
     try:
         suffix = {
@@ -652,6 +667,8 @@ async def _record_run_telemetry(
         else:
             name = f"agent_run_{suffix}"
         severity = EventSeverity.ERROR if status == "failed" else EventSeverity.INFO
+        child_cost = run.get("child_cost_usd") or 0.0
+        child_tokens = run.get("child_tokens") or 0
         await telemetry_service.create_event(
             db,
             agent.get("workspace_id"),
@@ -663,16 +680,20 @@ async def _record_run_telemetry(
                     "agent_id": str(agent["id"]),
                     "agent_name": agent.get("name"),
                     "run_id": str(run["id"]),
+                    "parent_run_id": run.get("parent_run_id"),
                     "session_id": run.get("session_id"),
                     "provider": run.get("_provider"),
                     "model": run.get("_model"),
                     "prompt_tokens": run.get("prompt_tokens") or 0,
                     "completion_tokens": run.get("completion_tokens") or 0,
                     "step_count": run.get("step_count") or 0,
+                    "child_tokens": child_tokens,
+                    "child_cost_usd": child_cost,
+                    "includes_child_spend": bool(run.get("child_run_ids")),
                 },
                 duration_ms=run.get("duration_ms"),
                 error_message=(error_message or "")[:500] if error_message else None,
-                cost_usd=run.get("cost_usd") or 0.0,
+                cost_usd=(run.get("cost_usd") or 0.0) + child_cost,
             ),
             execution_id=str(run.get("execution_id")) if run.get("execution_id") else str(run["id"]),
         )
@@ -685,6 +706,25 @@ async def _record_run_telemetry(
 
 def _is_all_providers_error(content: str) -> bool:
     return bool(content) and content.startswith("⚠️ All providers unavailable")
+
+
+def _run_usage(run: dict | None) -> dict:
+    """The usage block terminal stream events carry.
+
+    A failed or cancelled run spent real tokens before it ended, and
+    a paused run has live totals too, so the terminal events carry the
+    same usage block the completed event does instead of leaving the
+    Playground with nothing to show. None (no run row yet) reads as
+    zeros.
+    """
+    if run is None:
+        return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "cost_usd": 0.0}
+    return {
+        "prompt_tokens": run.get("prompt_tokens") or 0,
+        "completion_tokens": run.get("completion_tokens") or 0,
+        "total_tokens": run.get("total_tokens") or 0,
+        "cost_usd": run.get("cost_usd") or 0.0,
+    }
 
 
 async def resolve_agent_system_prompt(
@@ -1044,6 +1084,7 @@ async def run_agent_stream(
                                 "run_id": str(run["id"]),
                                 "status": "awaiting_approval",
                                 "pending_approval": run["pending_approval"],
+                                "usage": _run_usage(run),
                             })
                             return "paused", events
                         from app.services.execution_engine import run_tool
@@ -1243,14 +1284,14 @@ async def run_agent_stream(
                 if fresh.get("cancel_requested"):
                     run_store.finish_run(db, run, "cancelled", error_message="Run cancelled.")
                     await _record_run_telemetry(db, run, agent, "cancelled", "Run cancelled.")
-                    yield {"type": "run_failed", "run_id": str(run["id"]), "status": "cancelled", "error": "Run cancelled."}
+                    yield {"type": "run_failed", "run_id": str(run["id"]), "status": "cancelled", "error": "Run cancelled.", "usage": _run_usage(run)}
                     return
                 if fresh.get("pause_requested"):
                     run_store.checkpoint_run(db, run, [m.model_dump() for m in messages])
                     run_store.finish_run(db, run, "paused")
                     await _record_run_telemetry(db, run, agent, "paused", None)
                     run_store.clear_control_flags(db, run)
-                    yield {"type": "run_paused", "run_id": str(run["id"]), "status": "paused"}
+                    yield {"type": "run_paused", "run_id": str(run["id"]), "status": "paused", "usage": _run_usage(run)}
                     return
 
             model_started = time.monotonic()
@@ -1409,6 +1450,7 @@ async def run_agent_stream(
             "run_id": str(run["id"]) if run is not None else None,
             "status": "failed",
             "error": error,
+            "usage": _run_usage(run),
         }
     except Exception as exc:  # noqa: BLE001 - a run failure is a failed run, never a crash
         error = str(exc)
@@ -1421,6 +1463,7 @@ async def run_agent_stream(
             "run_id": str(run["id"]) if run is not None else None,
             "status": "failed",
             "error": error,
+            "usage": _run_usage(run),
         }
     finally:
         # A client that disconnects mid-stream cancels this generator:
