@@ -74,6 +74,23 @@ describe('Tools - MCP section', () => {
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
   })
 
+  it('test run builds its form from the tool schema, no JSON textarea', async () => {
+    const user = userEvent.setup()
+    ;(api.post as any).mockResolvedValue({ data: { ok: true, result: 'done' } })
+    renderTools()
+    await user.click(await screen.findByText('Fake Search: search'))
+    expect(await screen.findByText('Test run')).toBeInTheDocument()
+    // The schema has one string field, q: a labeled input, not JSON.
+    expect(screen.getByLabelText('q')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Test run arguments/)).not.toBeInTheDocument()
+    await user.type(screen.getByLabelText('q'), 'hello')
+    await user.click(screen.getByRole('button', { name: 'Run test' }))
+    expect(api.post).toHaveBeenCalledWith(
+      '/workspaces/ws1/tools/mcp:server-1:search/execute',
+      { args: { q: 'hello' } },
+    )
+  })
+
   it('search filters the MCP section too', async () => {
     const user = userEvent.setup()
     renderTools()

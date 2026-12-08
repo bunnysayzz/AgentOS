@@ -62,13 +62,14 @@ function renderMcp(initialEntries: string[]) {
           <Route path="/playground" element={<div>Playground page</div>} />
           <Route path="/providers" element={<div>Providers page</div>} />
           <Route path="/telemetry" element={<div>Telemetry page</div>} />
+          <Route path="/settings" element={<div>Settings page</div>} />
         </Routes>
       </QueryClientProvider>
     </MemoryRouter>,
   )
 }
 
-describe('MCPGateway - AgentOS server tab', () => {
+describe('MCPGateway - AgentOS server moved to Settings', () => {
   beforeEach(() => {
     useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
     queryClient.clear()
@@ -76,52 +77,17 @@ describe('MCPGateway - AgentOS server tab', () => {
     mockApiGet()
   })
 
-  it('shows the origin-derived server URL, all 8 tools, client configs, and key/landing links', async () => {
-    const mcpUrl = `${window.location.origin}/mcp`
+  it('redirects ?tab=agentos to Settings API Keys', async () => {
     renderMcp(['/mcp?tab=agentos'])
-
-    // The server URL is this deployment's own origin, never hardcoded.
-    expect(await screen.findByText(mcpUrl)).toBeInTheDocument()
-    expect(document.body.textContent).not.toContain('herokuapp.com')
-
-    // All 8 live tools with their one-line descriptions. One async wait
-    // for the list to load, then plain sync lookups for the rest.
-    await screen.findByText('list_workspaces')
-    for (const tool of TOOLS) {
-      expect(screen.getByText(tool.name)).toBeInTheDocument()
-      expect(screen.getByText(tool.description)).toBeInTheDocument()
-    }
-
-    // Copy-paste client configs, via the reused API key guide.
-    expect(screen.getByRole('tab', { name: 'Claude Desktop' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Cursor' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Claude Code' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'MCP Inspector' })).toBeInTheDocument()
-    expect(screen.getByText('Claude Desktop config')).toBeInTheDocument()
-
-    // How to get a key, and the /mcp landing page.
-    const keyLink = screen.getByRole('link', { name: /Create an API key/i })
-    expect(keyLink).toHaveAttribute('href', '/settings?tab=api-keys')
-    const landingLink = screen.getByRole('link', { name: /Open the \/mcp landing page/i })
-    expect(landingLink).toHaveAttribute('href', mcpUrl)
-  }, 30_000)
-
-  it('says plainly the AgentOS server is the other direction', async () => {
-    renderMcp(['/mcp?tab=agentos'])
-    expect(await screen.findByText(/other direction/)).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Your servers' })).toBeInTheDocument()
+    expect(await screen.findByText('Settings page')).toBeInTheDocument()
   })
 
-  it('keeps spaces around the highlighted spans in the intro copy', async () => {
-    renderMcp(['/mcp?tab=agentos'])
-    expect(await screen.findByText(/other direction/)).toBeInTheDocument()
-    // JSX strips the space at the end of a source line before an
-    // element, which used to render "connectingto AgentOS" and
-    // "theYour servers" in the live app.
-    expect(document.body.textContent).toContain('external clients connecting to AgentOS')
-    expect(document.body.textContent).toContain('live on the Your servers tab')
-    expect(document.body.textContent).not.toContain('connectingto')
-    expect(document.body.textContent).not.toContain('theYour')
+  it('has no AgentOS server tab, and points to Settings for that direction', async () => {
+    renderMcp(['/mcp'])
+    expect(screen.queryByRole('tab', { name: 'AgentOS server' })).not.toBeInTheDocument()
+    const link = screen.getByRole('link', { name: /Settings > API Keys/ })
+    expect(link).toHaveAttribute('href', '/settings?tab=api-keys')
+    expect(await screen.findByText('Best open-source servers')).toBeInTheDocument()
   })
 })
 
@@ -160,16 +126,6 @@ describe('MCPGateway - Your servers tab', () => {
 
     expect(screen.getByRole('tab', { name: 'Your servers' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByText('Server URL')).not.toBeInTheDocument()
-  })
-
-  it('switches to the AgentOS server tab on click', async () => {
-    const user = userEvent.setup()
-    renderMcp(['/mcp'])
-
-    await user.click(screen.getByRole('tab', { name: 'AgentOS server' }))
-
-    expect(await screen.findByText('Server URL')).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'AgentOS server' })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('redirects old tabs to their new homes instead of a blank page', async () => {

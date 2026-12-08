@@ -129,7 +129,7 @@ describe('Sidebar brand link', () => {
     expect(screen.getByText('View all workspaces')).toBeInTheDocument()
   })
 
-  it('hides the seven sign-in-only entries for guests', async () => {
+  it('hides the eight sign-in-only entries for guests', async () => {
     useAuthStore.setState({
       accessToken: null, refreshToken: null, user: null,
       isAuthenticated: false, justSignedIn: false, signedInAt: null,
@@ -137,7 +137,7 @@ describe('Sidebar brand link', () => {
     renderSidebar()
 
     await screen.findByText('Dashboard')
-    for (const label of ['Evaluations', 'A/B Testing', 'Infrastructure', 'Webhook Debugger', 'Budget', 'Providers', 'Secrets']) {
+    for (const label of ['Evaluations', 'A/B Testing', 'Infrastructure', 'Webhook Debugger', 'Budget', 'Providers', 'Secrets', 'Keys & Secrets']) {
       expect(screen.queryByText(label)).not.toBeInTheDocument()
     }
     // Guest-visible entries stay: the sidebar is not empty for guests.
@@ -145,11 +145,11 @@ describe('Sidebar brand link', () => {
     expect(screen.getByText('Agents')).toBeInTheDocument()
   })
 
-  it('shows the seven sign-in-only entries for signed-in users', async () => {
+  it('shows the eight sign-in-only entries for signed-in users', async () => {
     renderSidebar()
 
     await screen.findByText('Dashboard')
-    for (const label of ['Evaluations', 'A/B Testing', 'Infrastructure', 'Webhook Debugger', 'Budget', 'Providers', 'Secrets']) {
+    for (const label of ['Evaluations', 'A/B Testing', 'Infrastructure', 'Webhook Debugger', 'Budget', 'Providers', 'Secrets', 'Keys & Secrets']) {
       expect(screen.getByText(label)).toBeInTheDocument()
     }
   })

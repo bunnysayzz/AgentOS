@@ -83,6 +83,7 @@ const MCPGateway = lazy(() => import('@/pages/MCPGateway'))
 const Telemetry = lazy(() => import('@/pages/Telemetry'))
 const ExecutionGraphs = lazy(() => import('@/pages/ExecutionGraphs'))
 const Providers = lazy(() => import('@/pages/Providers'))
+const KeysSecrets = lazy(() => import('@/pages/KeysSecrets'))
 const Terms = lazy(() => import('@/pages/Terms'))
 const Privacy = lazy(() => import('@/pages/Privacy'))
 const Gallery = lazy(() => import('@/pages/Gallery'))
@@ -118,6 +119,8 @@ const ACCOUNT_ROUTES: { path: string; element: ReactNode }[] = [
   { path: '/api-keys', element: <Navigate to="/settings?tab=api-keys" replace /> },
   { path: '/secrets', element: <Secrets /> },
   { path: '/workspaces/:workspaceId/secrets', element: <Secrets /> },
+  { path: '/keys', element: <KeysSecrets /> },
+  { path: '/workspaces/:workspaceId/keys', element: <KeysSecrets /> },
   { path: '/providers', element: <Providers /> },
   { path: '/budget', element: <Budget /> },
   { path: '/webhook-debugger', element: <WebhookDebugger /> },

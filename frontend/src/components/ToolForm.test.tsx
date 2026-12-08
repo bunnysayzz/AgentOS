@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
 import ToolForm from './ToolForm'
 
 vi.mock('@/services/api', () => ({
@@ -32,9 +33,11 @@ function renderForm(props: Partial<React.ComponentProps<typeof ToolForm>> = {}) 
   const onSubmit = vi.fn()
   const onClose = vi.fn()
   const utils = render(
-    <QueryClientProvider client={queryClient}>
-      <ToolForm wsId="ws1" submitting={false} onSubmit={onSubmit} onClose={onClose} {...props} />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <ToolForm wsId="ws1" submitting={false} onSubmit={onSubmit} onClose={onClose} {...props} />
+      </QueryClientProvider>
+    </MemoryRouter>,
   )
   return { ...utils, onSubmit, onClose }
 }
@@ -55,6 +58,26 @@ describe('ToolForm', () => {
     expect(screen.getByPlaceholderText('https://api.example.com')).toBeInTheDocument()
     expect(screen.getByPlaceholderText('/users/{user_id}')).toBeInTheDocument()
     expect(screen.getByText('+ Add field')).toBeInTheDocument()
+  })
+
+  it('has no slug field: the slug is made from the name', () => {
+    renderForm()
+    expect(screen.queryByText('Slug')).not.toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('my-tool')).not.toBeInTheDocument()
+  })
+
+  it('hides timeout, headers and body template behind Advanced', async () => {
+    const user = userEvent.setup()
+    renderForm()
+    expect(screen.queryByText('Timeout (seconds)')).not.toBeInTheDocument()
+    expect(screen.queryByText('Headers')).not.toBeInTheDocument()
+    expect(screen.queryByText('Body template (JSON, optional)')).not.toBeInTheDocument()
+    expect(screen.queryByText('Advanced: edit JSON')).not.toBeInTheDocument()
+    await user.click(screen.getByText('Advanced: timeout, headers, body template'))
+    expect(screen.getByText('Timeout (seconds)')).toBeInTheDocument()
+    expect(screen.getByText('Headers')).toBeInTheDocument()
+    expect(screen.getByText('Body template (JSON, optional)')).toBeInTheDocument()
+    expect(screen.getByText('Advanced: edit JSON')).toBeInTheDocument()
   })
 
   it('submits an HTTP tool with the schema-builder field in the payload', async () => {
@@ -93,6 +116,35 @@ describe('ToolForm', () => {
     await user.click(screen.getByText('MCP server tool'))
     expect(await screen.findByText('MCP server')).toBeInTheDocument()
     expect(screen.getByText('Fake Search (1 tools)')).toBeInTheDocument()
+  })
+
+  it('with no MCP servers, links to the MCP page instead of dead-ending', async () => {
+    const user = userEvent.setup()
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.includes('/mcp-servers')) return Promise.resolve({ data: [] })
+      return Promise.resolve({ data: [] })
+    })
+    renderForm()
+    await user.click(screen.getByText('MCP server tool'))
+    const link = await screen.findByRole('link', { name: /Add a server on the MCP page/ })
+    expect(link).toHaveAttribute('href', '/mcp')
+  })
+
+  it('the auth section offers a secrets picker that fills the ref', async () => {
+    const user = userEvent.setup()
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.includes('/mcp-servers')) return Promise.resolve({ data: SERVERS })
+      if (url.includes('/secrets')) return Promise.resolve({ data: [{ id: 's1', name: 'My API Key', slug: 'MY_API_KEY' }] })
+      return Promise.resolve({ data: [] })
+    })
+    renderForm()
+    await user.type(screen.getByPlaceholderText('My Tool'), 'Echo Tool')
+    await user.type(screen.getByPlaceholderText('https://api.example.com'), 'https://api.example.com')
+    const authSelect = screen.getByLabelText('Auth')
+    await user.selectOptions(authSelect, 'bearer')
+    const picker = await screen.findByLabelText('Or pick a saved secret')
+    await user.selectOptions(picker, 'MY_API_KEY')
+    expect(screen.getByDisplayValue('{{secrets.MY_API_KEY}}')).toBeInTheDocument()
   })
 
   it('submits an MCP binding with the server tool schema', async () => {

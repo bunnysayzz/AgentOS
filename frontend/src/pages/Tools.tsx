@@ -40,7 +40,24 @@ function mcpToolToRow(m: McpTool): Tool {
   return {
     id: m.id, name: m.name, slug: m.slug, description: m.description,
     tool_type: 'mcp', source: m.server_name, is_active: true, created_at: '',
+    schema_definition: m.schema_definition ?? null,
   }
+}
+
+// The test-run form is built from the tool's own input schema: one
+// field per schema property, typed. No hand-written JSON.
+function testFieldsFromSchema(schema: Record<string, unknown> | null | undefined): { name: string; type: string; required: boolean; description: string }[] {
+  if (!schema || typeof schema !== 'object') return []
+  const params = (schema as Record<string, unknown>).parameters as Record<string, unknown> | undefined
+  const top = params && typeof params === 'object' ? params : schema
+  const props = (top.properties as Record<string, Record<string, unknown>> | undefined) || {}
+  const required = new Set(((top.required as string[] | undefined) || []) as string[])
+  return Object.entries(props).map(([name, prop]) => ({
+    name,
+    type: typeof prop.type === 'string' ? prop.type : 'string',
+    required: required.has(name),
+    description: typeof prop.description === 'string' ? prop.description : '',
+  }))
 }
 
 const TOOL_TABS: TabItem<'workspace' | 'public'>[] = [
@@ -91,24 +108,47 @@ function ToolsContent({ wsId }: { wsId: string }) {
   const [editing, setEditing] = useState<ToolRow | null>(null)
 
   // ── Test run: execute a tool right where it is defined ──
-  const [testArgs, setTestArgs] = useState('{}')
+  // Arguments come from the tool's own input schema, one field per
+  // property. No JSON to type by hand.
+  const [testValues, setTestValues] = useState<Record<string, string>>({})
   const [testResult, setTestResult] = useState<{ ok: boolean; data?: unknown; error?: string } | null>(null)
-  useEffect(() => { setTestResult(null); setTestArgs('{}') }, [detailId])
+  useEffect(() => { setTestResult(null); setTestValues({}) }, [detailId])
   const { mutate: runTest, isPending: testing } = useMutation({
     mutationFn: (args: Record<string, unknown>) =>
       api.post(`/workspaces/${wsId}/tools/${detailId}/execute`, { args }).then((r) => r.data),
     onSuccess: (data) => setTestResult({ ok: true, data }),
     onError: (e: unknown) => setTestResult({ ok: false, error: e instanceof Error ? e.message : 'Test run failed' }),
   })
-  const runTestClick = () => {
-    let args: Record<string, unknown>
-    try {
-      const parsed: unknown = JSON.parse(testArgs || '{}')
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object')
-      args = parsed as Record<string, unknown>
-    } catch {
-      setTestResult({ ok: false, error: 'Args must be a JSON object, e.g. {"expression": "2+2"}' })
-      return
+  const runTestClick = (fields: { name: string; type: string; required: boolean }[]) => {
+    const args: Record<string, unknown> = {}
+    for (const f of fields) {
+      const raw = (testValues[f.name] ?? '').trim()
+      if (!raw) {
+        if (f.required) {
+          setTestResult({ ok: false, error: `"${f.name}" is required.` })
+          return
+        }
+        continue
+      }
+      if (f.type === 'integer' || f.type === 'number') {
+        const num = Number(raw)
+        if (Number.isNaN(num)) {
+          setTestResult({ ok: false, error: `"${f.name}" must be a number.` })
+          return
+        }
+        args[f.name] = f.type === 'integer' ? Math.trunc(num) : num
+      } else if (f.type === 'boolean') {
+        args[f.name] = raw === 'true'
+      } else if (f.type === 'object' || f.type === 'array') {
+        try {
+          args[f.name] = JSON.parse(raw)
+        } catch {
+          setTestResult({ ok: false, error: `"${f.name}" must be valid JSON.` })
+          return
+        }
+      } else {
+        args[f.name] = raw
+      }
     }
     runTest(args)
   }
@@ -301,16 +341,55 @@ function ToolsContent({ wsId }: { wsId: string }) {
           <div className="glass-panel p-5">
             <h3 className="font-medium mb-1">Test run</h3>
             <p className="text-xs text-surface-500 mb-3">Runs the tool right here, through the same retry and circuit breaker the agent run uses. No need to wire it into an agent first.</p>
-            <textarea
-              value={testArgs}
-              onChange={(e) => setTestArgs(e.target.value)}
-              rows={3}
-              className="input-field font-mono text-sm"
-              placeholder='{"expression": "2+2"}'
-              aria-label="Test run arguments (JSON)"
-            />
+            {(() => {
+              const fields = testFieldsFromSchema(tool.schema_definition)
+              if (fields.length === 0) {
+                return <p className="text-sm text-surface-400 mb-3">This tool takes no arguments. Run it as-is.</p>
+              }
+              return (
+                <div className="space-y-3 mb-3">
+                  {fields.map((f) => (
+                    <div key={f.name}>
+                      <label htmlFor={`test-arg-${f.name}`} className="block text-sm font-medium text-surface-300 mb-1.5">
+                        {f.name}{f.required ? ' *' : ''}{f.description ? ` — ${f.description}` : ''}
+                      </label>
+                      {f.type === 'boolean' ? (
+                        <select
+                          id={`test-arg-${f.name}`}
+                          value={testValues[f.name] ?? ''}
+                          onChange={(e) => setTestValues({ ...testValues, [f.name]: e.target.value })}
+                          className="input-field"
+                        >
+                          <option value="">—</option>
+                          <option value="true">true</option>
+                          <option value="false">false</option>
+                        </select>
+                      ) : f.type === 'object' || f.type === 'array' ? (
+                        <textarea
+                          id={`test-arg-${f.name}`}
+                          value={testValues[f.name] ?? ''}
+                          onChange={(e) => setTestValues({ ...testValues, [f.name]: e.target.value })}
+                          rows={2}
+                          className="input-field font-mono text-sm min-h-[60px] resize-none"
+                          placeholder={f.type === 'array' ? '["a", "b"]' : '{"key": "value"}'}
+                        />
+                      ) : (
+                        <input
+                          id={`test-arg-${f.name}`}
+                          type={f.type === 'integer' || f.type === 'number' ? 'number' : 'text'}
+                          value={testValues[f.name] ?? ''}
+                          onChange={(e) => setTestValues({ ...testValues, [f.name]: e.target.value })}
+                          className="input-field"
+                          placeholder={f.type === 'integer' || f.type === 'number' ? '0' : `Enter ${f.name}`}
+                        />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )
+            })()}
             <div className="flex items-center gap-2 mt-3">
-              <button onClick={runTestClick} disabled={testing} className="btn-primary">Run test</button>
+              <button onClick={() => runTestClick(testFieldsFromSchema(tool.schema_definition))} disabled={testing} className="btn-primary">Run test</button>
               {testing && <span className="text-xs text-surface-500">Running…</span>}
             </div>
             {testResult && (

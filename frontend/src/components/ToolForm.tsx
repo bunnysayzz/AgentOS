@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import api from '@/services/api'
 import { truncateAtWord } from '@/utils/truncate'
@@ -106,18 +107,23 @@ interface ToolFormProps {
  *   stores it as a first-class workspace tool row, so an agent can
  *   bind that one tool without enabling the whole server for everyone.
  *
- * The input schema is built with a field builder by default; raw JSON
- * is an advanced toggle, never the only path. Nothing here stores a
- * secret: auth values are {{secrets.NAME}} refs, resolved server-side
- * at call time.
+ * The input schema is built with a field builder; raw JSON lives under
+ * Advanced, never as the only path. Nothing here stores a secret: auth
+ * values are {{secrets.NAME}} refs, picked from the workspace Secrets
+ * list and resolved server-side at call time.
  */
 export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose }: ToolFormProps) {
   const isEdit = !!initial
   const [kind, setKind] = useState<ToolKind>(initial?.tool_type === 'mcp' ? 'mcp' : 'http')
   const [name, setName] = useState(initial?.name || '')
-  const [slugTouched, setSlugTouched] = useState(isEdit)
+  // The slug is always derived from the name, never typed: on create it
+  // follows the name as typed; on edit the stored slug stays until the
+  // name changes, so renaming is the only thing that re-slugs a tool.
   const [slug, setSlug] = useState(initial?.slug || '')
   const [description, setDescription] = useState(initial?.description || '')
+  // Advanced holds the fields most tools never need: timeout, headers,
+  // body template, and the raw-JSON schema editor.
+  const [showAdvanced, setShowAdvanced] = useState(false)
 
   // ── HTTP fields ──
   const [baseUrl, setBaseUrl] = useState(initial?.source || '')
@@ -172,6 +178,18 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
     enabled: kind === 'mcp',
   })
 
+  // Secrets for the auth picker: a dropdown of {{secrets.NAME}} refs,
+  // so nobody has to type a ref (or a raw key) by hand.
+  const { data: workspaceSecrets } = useQuery({
+    queryKey: keys.secrets(wsId),
+    queryFn: () =>
+      api
+        .get<{ id: string; name: string; slug: string }[]>(`/workspaces/${wsId}/secrets/`)
+        .then((r) => r.data),
+    enabled: kind === 'http',
+  })
+  const secretOptions = Array.isArray(workspaceSecrets) ? workspaceSecrets : []
+
   const selectedServer = useMemo(
     () => (servers || []).find((s) => s.id === serverId),
     [servers, serverId],
@@ -194,8 +212,8 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
   }
 
   useEffect(() => {
-    if (!slugTouched) setSlug(slugify(name))
-  }, [name, slugTouched])
+    if (!isEdit) setSlug(slugify(name))
+  }, [name, isEdit])
 
   const submit = () => {
     setError('')
@@ -343,41 +361,67 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
           </p>
         </div>
 
-        <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label><input type="text" placeholder="My Tool" value={name} onChange={(e) => setName(e.target.value)} className="input-field" /></div>
-        <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Slug</label><input type="text" placeholder="my-tool" value={slug} onChange={(e) => { setSlug(e.target.value); setSlugTouched(true) }} className="input-field" /><p className="text-xs text-surface-500 mt-1">The name the model calls. Auto-filled from the name.</p></div>
+        <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label><input type="text" placeholder="My Tool" value={name} onChange={(e) => setName(e.target.value)} className="input-field" />{name.trim() && <p className="text-xs text-surface-500 mt-1">Saved as /{slugify(name)}. The slug is made from the name, there is nothing to type.</p>}</div>
         <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Description</label><textarea placeholder="What does this tool do?" value={description} onChange={(e) => setDescription(e.target.value)} className="input-field min-h-[60px] resize-none" rows={2} /></div>
 
         {kind === 'http' && (
           <>
             <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Base URL</label><input type="text" placeholder="https://api.example.com" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className="input-field" /></div>
-            <div className="grid grid-cols-2 gap-3">
-              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Method</label><select value={method} onChange={(e) => setMethod(e.target.value)} className="input-field">{METHODS.map((m) => <option key={m} value={m}>{m}</option>)}</select></div>
-              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Timeout (seconds)</label><input type="number" min={1} max={60} value={timeout} onChange={(e) => setTimeout(e.target.value)} className="input-field" /></div>
-            </div>
+            <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Method</label><select value={method} onChange={(e) => setMethod(e.target.value)} className="input-field">{METHODS.map((m) => <option key={m} value={m}>{m}</option>)}</select></div>
             <div>
               <label className="block text-sm font-medium text-surface-300 mb-1.5">URL path template</label>
               <input type="text" placeholder="/users/{user_id}" value={urlTemplate} onChange={(e) => setUrlTemplate(e.target.value)} className="input-field font-mono text-sm" />
               <p className="text-xs text-surface-500 mt-1">Appended to the base URL. {'{name}'} placeholders are filled from the tool arguments; leave empty to call the base URL itself.</p>
             </div>
             <div>
-              <label className="block text-sm font-medium text-surface-300 mb-1.5">Headers</label>
-              {headers.map((h, i) => (
-                <div key={i} className="flex gap-2 mb-2">
-                  <input type="text" placeholder="X-Tenant" aria-label="Header name" value={h.key} onChange={(e) => setHeaders(headers.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)))} className="input-field flex-1" />
-                  <input type="text" placeholder="value or {{secrets.NAME}}" aria-label="Header value" value={h.value} onChange={(e) => setHeaders(headers.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} className="input-field flex-1 font-mono text-sm" />
-                  <button type="button" onClick={() => setHeaders(headers.filter((_, j) => j !== i))} className="btn-secondary px-3" aria-label="Remove header">×</button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (showAdvanced && rawJson) {
+                    // Closing Advanced parses any raw JSON back into the
+                    // builder, so edits made there are not lost.
+                    try {
+                      const parsed: unknown = JSON.parse(rawSchema || '{}')
+                      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                        setFields(schemaToFields(parsed as Record<string, unknown>))
+                      }
+                    } catch {
+                      // Invalid JSON stays in the textarea; submit reports it.
+                    }
+                    setRawJson(false)
+                  }
+                  setShowAdvanced(!showAdvanced)
+                }}
+                className="text-sm text-primary-400 hover:underline"
+                aria-expanded={showAdvanced}
+              >
+                {showAdvanced ? 'Hide advanced options' : 'Advanced: timeout, headers, body template'}
+              </button>
+            </div>
+            {showAdvanced && (
+              <>
+                <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Timeout (seconds)</label><input type="number" min={1} max={60} value={timeout} onChange={(e) => setTimeout(e.target.value)} className="input-field" /></div>
+                <div>
+                  <label className="block text-sm font-medium text-surface-300 mb-1.5">Headers</label>
+                  {headers.map((h, i) => (
+                    <div key={i} className="flex gap-2 mb-2">
+                      <input type="text" placeholder="X-Tenant" aria-label="Header name" value={h.key} onChange={(e) => setHeaders(headers.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)))} className="input-field flex-1" />
+                      <input type="text" placeholder="value or {{secrets.NAME}}" aria-label="Header value" value={h.value} onChange={(e) => setHeaders(headers.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} className="input-field flex-1 font-mono text-sm" />
+                      <button type="button" onClick={() => setHeaders(headers.filter((_, j) => j !== i))} className="btn-secondary px-3" aria-label="Remove header">×</button>
+                    </div>
+                  ))}
+                  <button type="button" onClick={() => setHeaders([...headers, { key: '', value: '' }])} className="btn-secondary text-sm">+ Add header</button>
                 </div>
-              ))}
-              <button type="button" onClick={() => setHeaders([...headers, { key: '', value: '' }])} className="btn-secondary text-sm">+ Add header</button>
-            </div>
+                <div>
+                  <label className="block text-sm font-medium text-surface-300 mb-1.5">Body template (JSON, optional)</label>
+                  <textarea placeholder='{"key": "{value}"}' value={bodyTemplate} onChange={(e) => setBodyTemplate(e.target.value)} className="input-field font-mono text-sm min-h-[60px] resize-none" rows={2} />
+                  <p className="text-xs text-surface-500 mt-1">Sent as the JSON body on POST, PUT and PATCH. Leave empty to send the tool arguments as the body.</p>
+                </div>
+              </>
+            )}
             <div>
-              <label className="block text-sm font-medium text-surface-300 mb-1.5">Body template (JSON, optional)</label>
-              <textarea placeholder='{"key": "{value}"}' value={bodyTemplate} onChange={(e) => setBodyTemplate(e.target.value)} className="input-field font-mono text-sm min-h-[60px] resize-none" rows={2} />
-              <p className="text-xs text-surface-500 mt-1">Sent as the JSON body on POST, PUT and PATCH. Leave empty to send the tool arguments as the body.</p>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-surface-300 mb-1.5">Auth</label>
-              <select value={authType} onChange={(e) => setAuthType(e.target.value)} className="input-field">
+              <label htmlFor="tool-auth-type" className="block text-sm font-medium text-surface-300 mb-1.5">Auth</label>
+              <select id="tool-auth-type" value={authType} onChange={(e) => setAuthType(e.target.value)} className="input-field">
                 <option value="none">None</option>
                 <option value="bearer">Bearer token</option>
                 <option value="api_key">API key header</option>
@@ -391,6 +435,23 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
                     <label className="block text-sm font-medium text-surface-300 mb-1.5">Token</label>
                     <input type="text" value={authValue} onChange={(e) => setAuthValue(e.target.value)} className="input-field font-mono text-sm" placeholder="{{secrets.MY_API_KEY}}" />
                     <p className="text-xs text-surface-500 mt-1">Use a {'{{secrets.NAME}}'} ref to a workspace Secret. The value is resolved server-side at call time and never stored in the tool.</p>
+                  </div>
+                  <div>
+                    <label htmlFor="tool-auth-secret" className="block text-sm font-medium text-surface-300 mb-1.5">Or pick a saved secret</label>
+                    <select
+                      id="tool-auth-secret"
+                      value=""
+                      onChange={(e) => { if (e.target.value) setAuthValue(`{{secrets.${e.target.value}}}`) }}
+                      className="input-field"
+                    >
+                      <option value="">Pick a secret…</option>
+                      {secretOptions.map((s) => (
+                        <option key={s.id} value={s.slug}>{s.name} ({`{{secrets.${s.slug}}}`})</option>
+                      ))}
+                    </select>
+                    {secretOptions.length === 0 && (
+                      <p className="text-xs text-surface-500 mt-1">No secrets saved yet. <Link to="/secrets" className="text-primary-400 hover:underline">Add one on the Secrets page</Link>.</p>
+                    )}
                   </div>
                 </div>
               )}
@@ -414,7 +475,10 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
                 ))}
               </select>
               {servers && servers.length === 0 && (
-                <p className="text-xs text-surface-500 mt-1">No MCP servers connected yet. Add one on the MCP page first.</p>
+                <div className="mt-2 space-y-2">
+                  <p className="text-xs text-surface-500">No MCP servers connected yet.</p>
+                  <Link to="/mcp" className="btn-secondary text-sm inline-flex items-center gap-2">Add a server on the MCP page</Link>
+                </div>
               )}
             </div>
             {selectedServer && (
@@ -434,36 +498,40 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
           </>
         )}
 
-        {/* Input schema builder */}
+        {/* Input schema builder: the field builder is the only path by
+            default. Raw JSON is an Advanced option, not a second front
+            door. */}
         <div>
           <div className="flex items-center justify-between mb-1.5">
             <label className="block text-sm font-medium text-surface-300">Input schema</label>
-            <button
-              type="button"
-              onClick={() => {
-                if (!rawJson) {
-                  // Entering raw JSON seeds the textarea from the
-                  // builder's current fields.
-                  setRawSchema(JSON.stringify(fieldsToSchema(fields), null, 2))
-                } else {
-                  // Leaving raw JSON parses it back into the builder,
-                  // so edits made in JSON are not lost.
-                  try {
-                    const parsed: unknown = JSON.parse(rawSchema || '{}')
-                    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                      setFields(schemaToFields(parsed as Record<string, unknown>))
+            {showAdvanced && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!rawJson) {
+                    // Entering raw JSON seeds the textarea from the
+                    // builder's current fields.
+                    setRawSchema(JSON.stringify(fieldsToSchema(fields), null, 2))
+                  } else {
+                    // Leaving raw JSON parses it back into the builder,
+                    // so edits made in JSON are not lost.
+                    try {
+                      const parsed: unknown = JSON.parse(rawSchema || '{}')
+                      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                        setFields(schemaToFields(parsed as Record<string, unknown>))
+                      }
+                    } catch {
+                      // Invalid JSON stays in the textarea; the submit
+                      // validation reports it.
                     }
-                  } catch {
-                    // Invalid JSON stays in the textarea; the submit
-                    // validation reports it.
                   }
-                }
-                setRawJson(!rawJson)
-              }}
-              className="text-xs text-primary-400 hover:underline"
-            >
-              {rawJson ? 'Use field builder' : 'Advanced: edit JSON'}
-            </button>
+                  setRawJson(!rawJson)
+                }}
+                className="text-xs text-primary-400 hover:underline"
+              >
+                {rawJson ? 'Use field builder' : 'Advanced: edit JSON'}
+              </button>
+            )}
           </div>
           {kind === 'mcp' && selectedMcpTool?.inputSchema ? (
             <p className="text-xs text-surface-500">The schema comes from the MCP server tool and is shown above. No need to define it here.</p>

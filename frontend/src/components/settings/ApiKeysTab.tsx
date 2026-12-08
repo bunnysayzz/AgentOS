@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { fetchApiKeys } from '@/services/graphql'
@@ -7,7 +8,7 @@ import { toast } from '@/stores/toastStore'
 import { confirm } from '@/stores/confirmStore'
 import { SkeletonTable } from '@/components/Skeleton'
 import EmptyState from '@/components/EmptyState'
-import ApiKeyGuide from '@/components/ApiKeyGuide'
+import McpServerSection from '@/components/mcp/McpServerSection'
 import { KeyIcon, PlusIcon, CopyIcon, EyeIcon, EyeOffIcon, Trash2Icon, CheckCircleIcon } from '@/components/Icons'
 import { cn } from '@/utils/cn'
 import { keys as queryKeys } from '@/api/keys'
@@ -221,8 +222,14 @@ export default function ApiKeysTab() {
         </div>
       )}
 
-      {/* Connect an AI agent - copy-paste setup guide */}
-      <ApiKeyGuide createdKey={createdKey?.full_key ?? null} />
+      <p className="text-xs text-surface-500">
+        Every key and secret in one place: <Link to="/keys" className="text-primary-400 hover:text-primary-300">Keys &amp; Secrets</Link> explains which kind goes where.
+      </p>
+
+      {/* Connect external clients - the AgentOS MCP server lives here
+          now, next to the keys it authenticates with, not on the MCP
+          page next to the servers you connect to. */}
+      <McpServerSection createdKey={createdKey?.full_key ?? null} />
 
       {/* Keys List */}
       <h3 className="text-sm font-semibold text-surface-200">Your API keys</h3>

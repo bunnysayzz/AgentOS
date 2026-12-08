@@ -45,7 +45,7 @@ function renderDetail() {
   )
 }
 
-describe('AgentDetail - MCP tools in the picker', () => {
+describe('AgentDetail - MCP tools live on the Tools page, not the picker', () => {
   beforeEach(() => {
     useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
     useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A' } as never })
@@ -60,22 +60,25 @@ describe('AgentDetail - MCP tools in the picker', () => {
     ;(api.patch as any).mockResolvedValue({ data: {} })
   })
 
-  it('shows a bound MCP tool in Assigned and the other MCP tools as available', async () => {
+  it('shows a bound MCP tool in Assigned; unbound MCP tools are not offered here', async () => {
     renderDetail()
     expect(await screen.findByText('Assigned Tools (1)')).toBeInTheDocument()
     expect(screen.getByText('Fake Search: search')).toBeInTheDocument()
     expect(screen.getByText('Calculator')).toBeInTheDocument()
-    expect(screen.getByText('Fake Search: fetch')).toBeInTheDocument()
+    // MCP tools live on the Tools page now: the unbound one is not in
+    // the picker, and the tab links there instead.
+    expect(screen.queryByText('Fake Search: fetch')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Tools page' })).toHaveAttribute('href', '/tools')
     expect(screen.queryByText('No tools assigned yet. Add your first tool below.')).not.toBeInTheDocument()
   })
 
-  it('assigning an MCP tool patches the agent with the mcp: id', async () => {
+  it('assigning a registered tool patches the agent with its id', async () => {
     const user = userEvent.setup()
     renderDetail()
-    await user.click(await screen.findByRole('button', { name: /Fake Search: fetch/ }))
+    await user.click(await screen.findByRole('button', { name: /Calculator/ }))
     expect(api.patch).toHaveBeenCalledWith(
       '/workspaces/ws1/agents/agent-1',
-      { tool_ids: ['mcp:server-1:search', 'mcp:server-1:fetch'] },
+      { tool_ids: ['mcp:server-1:search', 'tool-1'] },
     )
   })
 

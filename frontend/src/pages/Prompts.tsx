@@ -19,6 +19,17 @@ import { keys } from '@/api/keys'
 interface Prompt { id: string; name: string; slug: string; description?: string; current_version: number; created_at: string }
 interface Version { id: string; version: number; content: string; commit_message?: string; created_at: string }
 
+// The slug is made from the name, never typed: same underscore style
+// the backend falls back to when no slug is sent.
+function slugifyPrompt(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+  return slug || 'prompt'
+}
+
 export default function Prompts() {
   const wsId = useWorkspaceId()
   return (
@@ -306,14 +317,13 @@ function PromptsContent({ wsId }: { wsId: string }) {
           footer={
             <>
               <button onClick={() => setShowCreate(false)} className="btn-secondary flex-1">Cancel</button>
-              <button onClick={() => create(form)} disabled={!form.name.trim() || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
+              <button onClick={() => create({ ...form, slug: slugifyPrompt(form.name) })} disabled={!form.name.trim() || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
                 {creating ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><PlusIcon size={16} />Create</>}
               </button>
             </>
           }
         >
-              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label><input type="text" placeholder="My Prompt" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input-field" /></div>
-              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Slug</label><input type="text" placeholder="my-prompt" value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} className="input-field" /></div>
+              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label><input type="text" placeholder="My Prompt" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input-field" />{form.name.trim() && <p className="text-xs text-surface-500 mt-1">Saved as /{slugifyPrompt(form.name)}. The slug is made from the name.</p>}</div>
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Initial Content</label><textarea placeholder="You are a {{role}} assistant..." value={form.initial_content} onChange={(e) => setForm({ ...form, initial_content: e.target.value })} className="input-field min-h-[100px] resize-none font-mono text-sm" rows={4} /></div>
         </CreateModal>
       )}
