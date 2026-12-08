@@ -52,6 +52,54 @@ export interface RunDecisionResult {
   usage?: RunEvent['usage']
 }
 
+/** Terminal run statuses: the stored run row only ever ends in one of these. */
+const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'cancelled', 'paused', 'awaiting_approval']
+
+/** How often the stream-end reconcile re-reads the stored run, and for
+ * how long: a long orchestrator or team run outlives the 60s stream
+ * window by minutes, not hours, so 2s x 150 covers it and then gives
+ * up quietly instead of polling forever. */
+const RUN_TERMINAL_POLL_MS = 2000
+const RUN_TERMINAL_POLL_ATTEMPTS = 150
+
+/** The stored run row once it reaches a terminal state, as the
+ * GET .../runs/{runId} endpoint returns it. */
+interface StoredRunTerminal {
+  status: string
+  output?: string | null
+  error_message?: string | null
+  session_id?: string | null
+  usage?: RunEvent['usage']
+  pending_approval?: RunEvent['pending_approval']
+}
+
+/** Poll the stored run until it reaches a terminal state, then return
+ * it. Returns null when the run never lands (still running after the
+ * attempts run out, aborted, or the stored row is unreadable): the
+ * caller leaves the inspector as it is instead of failing the chat. */
+async function fetchRunTerminal(
+  runUrl: string,
+  shouldStop: () => boolean,
+): Promise<StoredRunTerminal | null> {
+  for (let attempt = 0; attempt < RUN_TERMINAL_POLL_ATTEMPTS; attempt++) {
+    if (shouldStop()) return null
+    try {
+      const { data } = await api.get(runUrl)
+      const status = (data as StoredRunTerminal | null)?.status
+      if (status && TERMINAL_RUN_STATUSES.includes(status)) {
+        return data as StoredRunTerminal
+      }
+    } catch {
+      // The stored run is unreadable: nothing to reconcile with.
+      return null
+    }
+    if (attempt + 1 < RUN_TERMINAL_POLL_ATTEMPTS) {
+      await new Promise((resolve) => setTimeout(resolve, RUN_TERMINAL_POLL_MS))
+    }
+  }
+  return null
+}
+
 interface ChatInterfaceProps {
   systemPrompt?: string
   defaultModel?: string
@@ -507,6 +555,9 @@ export default function ChatInterface({
       let streamError: string | null = null
       let pausedInfo: { runId: string; tool?: string } | null = null
       let emitted = false
+      // A terminal event that arrived on the stream: when one did, the
+      // inspector already moved on and there is nothing to reconcile.
+      let terminalEventSeen = false
       // Final text from run_completed, when the run sends one. The
       // streamed deltas paint the bubble live, but the completed
       // output is authoritative: if a delta was lost or truncated,
@@ -572,6 +623,7 @@ export default function ChatInterface({
                   payload.type === 'run_failed' ||
                   payload.type === 'run_paused'
                 ) {
+                  terminalEventSeen = true
                   currentRunIdRef.current = null
                 }
                 if (payload.type === 'run_started' || payload.type === 'run_completed') {
@@ -612,6 +664,61 @@ export default function ChatInterface({
         }
       }
       flushNow()
+
+      // The runs API replays stored steps and waits at most 60s for a
+      // live run to finish; a long orchestrator or team run outlives
+      // that window, so the stream can end with no terminal event
+      // while the run is still going. The chat already showed the
+      // failure from a failed handoff, but the inspector only moves
+      // on a terminal event, so it sat on Running for minutes after
+      // the run had failed. Reconcile with the stored run instead:
+      // poll the run row until it reaches a terminal state, then
+      // report it exactly as if the event had streamed, so the
+      // inspector, the bubble and the stored trace all agree. A stop,
+      // or a terminal event that did arrive, skips this: the run is
+      // either still the user's to watch or already reported.
+      if (isRunChat && !terminalEventSeen && !controller.signal.aborted) {
+        const runId = currentRunIdRef.current
+        if (runId && runKind && workspaceId && runTargetId) {
+          const runUrl = `${buildRunPath(runKind, workspaceId, runTargetId)}/${runId}`
+          const terminal = await fetchRunTerminal(
+            runUrl,
+            () => controller.signal.aborted || currentRunIdRef.current !== runId,
+          )
+          if (terminal) {
+            const status = terminal.status
+            if (terminal.session_id) sessionIdRef.current = terminal.session_id
+            if (status === 'completed') {
+              if (typeof terminal.output === 'string' && terminal.output) {
+                completedOutput = terminal.output
+              }
+              onRunEvent?.({
+                type: 'run_completed', run_id: runId,
+                session_id: terminal.session_id ?? undefined, status,
+                output: terminal.output ?? undefined, usage: terminal.usage,
+              })
+            } else if (status === 'failed' || status === 'cancelled') {
+              // The run-level error is the accurate one: it replaces
+              // the handoff error the bubble already showed, if any.
+              streamError = terminal.error_message || 'Run failed'
+              onRunEvent?.({
+                type: 'run_failed', run_id: runId,
+                session_id: terminal.session_id ?? undefined, status,
+                error: terminal.error_message ?? undefined, usage: terminal.usage,
+              })
+            } else if (status === 'paused' || status === 'awaiting_approval') {
+              pausedInfo = { runId, tool: terminal.pending_approval?.tool }
+              onRunEvent?.({
+                type: 'run_paused', run_id: runId,
+                session_id: terminal.session_id ?? undefined, status,
+                pending_approval: terminal.pending_approval ?? undefined,
+                usage: terminal.usage,
+              })
+            }
+            currentRunIdRef.current = null
+          }
+        }
+      }
 
       if (completedOutput != null && !pausedInfo?.runId) {
         // Reconcile the bubble with the run's final output. The

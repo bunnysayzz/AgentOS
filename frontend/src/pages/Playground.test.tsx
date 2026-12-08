@@ -348,6 +348,62 @@ describe('Playground', () => {
     })
   }, 30000)
 
+  it('a stream that ends with no terminal event reconciles the inspector with the stored run', async () => {
+    const user = userEvent.setup()
+    const fetchMock = vi.mocked(fetch)
+    // The launch squad failure: the orchestrator stream replays steps
+    // and waits at most 60s, then ends with no terminal event while
+    // the run is still going. The chat already showed the failure
+    // from a failed handoff, but the inspector sat on Running.
+    const stuckFrames = [
+      { type: 'run_started', run_id: 'run-1', session_id: 'sess-1', orchestrator_id: 'orch-1', status: 'running' },
+      { type: 'tool_call_completed', run_id: 'run-1', tool: 'delegate_to_web_researcher', ok: false, attempts: 2, output: 'All providers unavailable' },
+    ]
+    fetchMock.mockResolvedValue(sseResponse(stuckFrames))
+    let runCalls = 0
+    const failedTrace = {
+      ...tracePayload, status: 'failed', output: null, error_message: 'all members failed',
+    }
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1/agents/') return Promise.resolve({ data: agentList })
+      if (url === '/workspaces/ws1/orchestrators') return Promise.resolve({ data: { orchestrators: orchestratorList, total: 1 } })
+      if (url === '/workspaces/ws1/teams') return Promise.resolve({ data: { teams: teamList, total: 1 } })
+      if (url === '/workspaces/ws1/orchestrators/orch-1/runs/run-1') {
+        runCalls += 1
+        // The stored row is still running on the first polls, then the
+        // backend finishes it as failed once every member has failed.
+        if (runCalls < 3) return Promise.resolve({ data: { ...tracePayload, status: 'running' } })
+        return Promise.resolve({ data: failedTrace })
+      }
+      return Promise.resolve({ data: [] })
+    })
+    renderPlayground()
+    await screen.findByLabelText('Agent to test')
+    await user.click(screen.getByRole('tab', { name: /^Orchestrator$/ }))
+    await screen.findByLabelText('Orchestrator to test')
+    await screen.findByPlaceholderText('Type a message...')
+
+    await user.type(screen.getByPlaceholderText('Type a message...'), 'hello')
+    await user.click(screen.getByRole('button', { name: 'Send message' }))
+
+    const inspector = await screen.findByTestId('run-inspector')
+    // The stream ended with no terminal event, so the inspector starts
+    // on Running even though the chat already showed the handoff error.
+    expect(await within(inspector).findByText('running')).toBeInTheDocument()
+
+    // The reconcile polls the stored run and reports its terminal
+    // state as if the event had streamed: the inspector reaches
+    // Failed, with the run-level error, and the stored trace loads.
+    await waitFor(() => {
+      expect(within(inspector).getByText('Failed: all members failed')).toBeInTheDocument()
+    }, { timeout: 15000 })
+    expect(within(inspector).queryByText('running')).not.toBeInTheDocument()
+    await waitFor(() => {
+      expect(api.get).toHaveBeenCalledWith('/workspaces/ws1/orchestrators/orch-1/runs/run-1')
+    })
+    expect(await within(inspector).findByText('Stored trace')).toBeInTheDocument()
+  }, 30000)
+
   it('switching kind keeps the last-picked target of each kind', async () => {
     const user = userEvent.setup()
     renderPlayground()
