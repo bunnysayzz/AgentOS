@@ -9,28 +9,35 @@ from app.core.enums import LLMProvider
 from app.services import budget_service, demo_service, mcp_service
 
 
-def _record_call(db: FirestoreDB, workspace_id: str, cost: float = 0.25, tokens: int = 100) -> dict:
-    """Insert an LLM call directly into the ledger (as the gateway would)."""
+def _record_call(
+    db: FirestoreDB, workspace_id: str, cost: float = 0.25, tokens: int = 100,
+    *, is_error: bool = False, provider: str | None = None, model_name: str | None = None,
+) -> dict:
+    """Insert an LLM call directly into the ledger (as the gateway would).
+
+    A failed call records 0 tokens and $0, the way the gateway records
+    a total failure (streaming and non-streaming paths both do).
+    """
     call = stamp({
         "workspace_id": str(workspace_id),
         "agent_id": None,
         "execution_id": None,
-        "provider": LLMProvider.OPENAI.value,
-        "model_name": "gpt-4o",
+        "provider": provider or LLMProvider.OPENAI.value,
+        "model_name": model_name or "gpt-4o",
         "system_prompt": None,
         "messages": [],
         "temperature": 0.7,
         "max_tokens": None,
-        "response_content": "ok",
-        "finish_reason": "stop",
-        "prompt_tokens": tokens,
-        "completion_tokens": tokens,
-        "total_tokens": tokens * 2,
-        "cost_usd": cost,
+        "response_content": "ok" if not is_error else "",
+        "finish_reason": "stop" if not is_error else "error",
+        "prompt_tokens": 0 if is_error else tokens,
+        "completion_tokens": 0 if is_error else tokens,
+        "total_tokens": 0 if is_error else tokens * 2,
+        "cost_usd": 0.0 if is_error else cost,
         "duration_ms": 100,
         "is_cached": False,
-        "is_error": False,
-        "error_message": None,
+        "is_error": is_error,
+        "error_message": None if not is_error else "Streaming failed: 404",
         "is_streaming": False,
     })
     db.add(mcp_service.LLM_CALLS, call)
@@ -64,6 +71,33 @@ class TestBudgetTracksLedger:
         assert data["monthly"]["total_cost_usd"] == 1.25
         assert data["monthly"]["total_tokens"] == 1000
         assert data["daily"]["total_cost_usd"] == 1.25
+        assert data["monthly"]["by_model"] == {"openai/gpt-4o": {"calls": 1, "tokens": 1000, "cost_usd": 1.25}}
+
+    async def test_failed_call_is_not_spend(
+        self, client, auth_headers, test_workspace, firestore_client
+    ):
+        """A failed chat (0 tokens, $0) must not show up in Cost by Model.
+
+        The gateway records total failures in the ledger for
+        observability; a model/provider mismatch (google + gpt-4o-mini)
+        once surfaced here as a phantom 1-call, 0-token row.
+        """
+        db = FirestoreDB(client=firestore_client)
+        _record_call(db, test_workspace["id"], cost=1.25, tokens=500)
+        _record_call(
+            db, test_workspace["id"], is_error=True,
+            provider=LLMProvider.GOOGLE.value, model_name="gpt-4o-mini",
+        )
+
+        resp = await client.get(
+            f"/api/v1/workspaces/{test_workspace['id']}/budget", headers=auth_headers
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["monthly"]["total_calls"] == 1
+        assert data["monthly"]["total_cost_usd"] == 1.25
+        assert data["monthly"]["total_tokens"] == 1000
+        assert "google/gpt-4o-mini" not in data["monthly"]["by_model"]
         assert data["monthly"]["by_model"] == {"openai/gpt-4o": {"calls": 1, "tokens": 1000, "cost_usd": 1.25}}
 
     async def test_exceeded_limit_raises_alert(self, client, auth_headers, test_workspace, firestore_client):

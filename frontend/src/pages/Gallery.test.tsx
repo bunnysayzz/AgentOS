@@ -85,17 +85,22 @@ describe('Gallery', () => {
     expect(screen.getByRole('button', { name: /sign in to clone/i })).toBeInTheDocument()
   })
 
-  it('sends guests to login (and back to the gallery) when they use an agent', async () => {
+  it('card button opens the detail modal instead of cloning, guests sign in from there', async () => {
     const user = userEvent.setup()
     renderGallery()
 
-    await user.click(await screen.findByRole('button', { name: /use this agent/i }))
+    await user.click(await screen.findByRole('button', { name: /view details/i }))
 
+    expect(screen.getByText('System prompt')).toBeInTheDocument()
+    expect(screen.getByText(/Summarize the changes in this diff/)).toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: /sign in to clone/i }))
     expect(await screen.findByText('login-marker')).toBeInTheDocument()
     expect(api.post).not.toHaveBeenCalled()
   })
 
-  it('clones the agent into the workspace when signed in', async () => {
+  it('clones the agent into the workspace when signed in, from the modal', async () => {
     useAuthStore.setState({
       accessToken: 't',
       refreshToken: '',
@@ -109,7 +114,11 @@ describe('Gallery', () => {
     const user = userEvent.setup()
     renderGallery()
 
-    await user.click(await screen.findByRole('button', { name: /use this agent/i }))
+    await user.click(await screen.findByRole('button', { name: /view details/i }))
+    expect(screen.getByText('System prompt')).toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: /clone into my workspace/i }))
 
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/gallery/agent-1/clone'))
     // Clone lands on the new agent's real detail route

@@ -117,6 +117,13 @@ def get_period_costs(db: AnyDB, workspace_id: str, period: str = "monthly") -> d
     for call in db.query(LLM_CALLS, "workspace_id", workspace_id):
         call_time = call.get("created_at", "")
         if call_time and call_time >= start_iso:
+            # Failed calls never reached a provider: 0 tokens, $0. The
+            # row stays in the ledger for observability, but it is not
+            # spend, so the summary must not list it as a call (a failed
+            # chat once showed up here as google/gpt-4o-mini, 1 call,
+            # 0 tokens, $0.000000).
+            if call.get("is_error"):
+                continue
             cost = call.get("cost_usd") or 0
             total_cost += cost
             total_calls += 1
@@ -153,12 +160,17 @@ def _period_start(period: str) -> tuple[datetime, str]:
 
 
 def _rows_in_period(db: AnyDB, workspace_id: str, period: str = "monthly") -> list[dict]:
-    """Ledger rows for a workspace inside the period. One ledger: llm_calls."""
+    """Ledger rows for a workspace inside the period. One ledger: llm_calls.
+
+    Failed calls are not spend (0 tokens, $0, never reached a provider),
+    so they are left out here; the rows themselves stay in the ledger.
+    """
     start_of_period, _ = _period_start(period)
     start_iso = start_of_period.isoformat()
     return [
         call for call in db.query(LLM_CALLS, "workspace_id", workspace_id)
-        if not call.get("created_at") or call["created_at"] >= start_iso
+        if (not call.get("created_at") or call["created_at"] >= start_iso)
+        and not call.get("is_error")
     ]
 
 

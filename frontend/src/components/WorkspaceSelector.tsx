@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { CheckIcon, ChevronDownIcon, PlusIcon, SettingsIcon } from '@/components/Icons'
 import { useEffect, useState } from 'react'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
@@ -9,6 +9,7 @@ import { cn } from '@/utils/cn'
 export default function WorkspaceSelector() {
   const [open, setOpen] = useState(false)
   const navigate = useNavigate()
+  const location = useLocation()
   const { id: selectedWorkspaceId, name: selectedWorkspaceName } = useSelectedWorkspace()
   const { setSelectedWorkspace } = useWorkspaceStore()
   const isGuest = useIsGuest()
@@ -31,13 +32,18 @@ export default function WorkspaceSelector() {
 
   if (list.length === 0) return null
 
-  // Switching workspace always lands on that workspace's dashboard,
-  // even from another page - never leave the old page behind with the
-  // workspace silently changed underneath it.
+  // Switching workspace stays on the same page: every page reads the
+  // selected workspace from the store and refetches under it, so
+  // navigating away just loses the user's place. Only a
+  // workspace-scoped URL carries the old workspace id, so only that
+  // needs rewriting to the new one.
   const handleSelect = (ws: { id: string; name: string }) => {
     setSelectedWorkspace(ws.id, isGuest ? 'guest' : 'signed-in')
     setOpen(false)
-    navigate('/')
+    const scoped = location.pathname.match(/^\/workspaces\/[^/]+(\/.*)?$/)
+    if (scoped) {
+      navigate(`/workspaces/${ws.id}${scoped[1] ?? ''}`)
+    }
   }
 
   return (
@@ -52,16 +58,17 @@ export default function WorkspaceSelector() {
         <ChevronDownIcon size={14} className="text-surface-500 flex-shrink-0" />
       </button>
 
-      {/* Workspace settings: opens the current workspace's management
-          page (rename, members, delete). Only when a workspace is
-          selected. The demo workspace stays read-only there - its
-          management actions already 403, nothing here makes it editable. */}
+      {/* Workspace members & details: opens the current workspace's
+          management page (members, invites, rename). Only when a
+          workspace is selected. The demo workspace stays read-only
+          there - its management actions already 403, nothing here
+          makes it editable. */}
       {selectedWorkspaceId && (
         <button
           onClick={() => navigate(`/workspaces/${selectedWorkspaceId}`)}
           className="w-9 h-9 flex-shrink-0 flex items-center justify-center rounded-xl bg-surface-800 border border-surface-700/50 hover:border-surface-600 text-surface-400 hover:text-surface-200 transition-all duration-200"
-          title="Workspace settings"
-          aria-label="Workspace settings"
+          title="Workspace members & details"
+          aria-label="Workspace members & details"
         >
           <SettingsIcon size={15} />
         </button>

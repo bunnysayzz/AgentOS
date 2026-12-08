@@ -83,6 +83,44 @@ describe('Telemetry - stats tab loading', () => {
   })
 })
 
+describe('Telemetry - costs moved to Budget', () => {
+  beforeEach(() => {
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1' })
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(fetchTelemetryStats as any).mockResolvedValue(ZERO_STATS)
+    ;(fetchTelemetryEvents as any).mockResolvedValue([])
+    ;(fetchAuditLogs as any).mockResolvedValue([])
+  })
+
+  function renderTelemetryAt(route: string) {
+    return render(
+      <MemoryRouter initialEntries={[route]}>
+        <QueryClientProvider client={queryClient}>
+          <Telemetry />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+  }
+
+  it('has no Costs tab: stats links spend to Budget instead', async () => {
+    renderTelemetryAt('/telemetry')
+    expect(await screen.findByText('Events (7d)')).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: /costs/i })).not.toBeInTheDocument()
+    expect(screen.queryByText('Total Cost (7d)')).not.toBeInTheDocument()
+    const budgetLink = screen.getByRole('link', { name: /budget/i })
+    expect(budgetLink).toHaveAttribute('href', '/budget')
+  })
+
+  it('an old ?tab=costs link lands on a pointer to Budget', async () => {
+    renderTelemetryAt('/telemetry?tab=costs')
+    expect(await screen.findByText('Spend moved to Budget')).toBeInTheDocument()
+    const budgetLink = screen.getByRole('link', { name: /open budget/i })
+    expect(budgetLink).toHaveAttribute('href', '/budget')
+    expect(screen.queryByRole('tab', { name: /costs/i })).not.toBeInTheDocument()
+  })
+})
+
 describe('Telemetry - per-run deep link', () => {
   beforeEach(() => {
     useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1' })

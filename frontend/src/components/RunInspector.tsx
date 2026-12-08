@@ -63,6 +63,7 @@ export default function RunInspector({
   liveEvents,
   trace,
   traceLoading,
+  traceFailed,
   targetLabel,
   onDecision,
   decisionPending,
@@ -73,6 +74,9 @@ export default function RunInspector({
   liveEvents: RunEvent[]
   trace: PublicRun | null
   traceLoading: boolean
+  /** The stored trace fetch failed: the inspector shows the streamed
+      events with a note instead of staying silent about the gap. */
+  traceFailed?: boolean
   targetLabel: string
   /** Decide on a paused run (approve/reject). The Playground wires
       this to the runs continue endpoint; absent, a paused run only
@@ -268,6 +272,10 @@ export default function RunInspector({
 
       {traceLoading && (
         <p className="text-sm text-surface-500">Loading trace…</p>
+      )}
+
+      {traceFailed && !trace && !traceLoading && (
+        <p className="text-sm text-amber-400">Full trace unavailable, showing live events.</p>
       )}
 
       {trace && traceSteps.length > 0 && (

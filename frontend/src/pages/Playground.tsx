@@ -64,6 +64,7 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
   const [usage, setUsage] = useState<RunUsage | null>(null)
   const [trace, setTrace] = useState<PublicRun | null>(null)
   const [traceLoading, setTraceLoading] = useState(false)
+  const [traceFailed, setTraceFailed] = useState(false)
 
   const { data: agentsData, isPending: agentsPending } = useQuery({
     queryKey: keys.agents(wsId),
@@ -140,6 +141,15 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
     setUsage(null)
     setTrace(null)
     setTraceLoading(false)
+    setTraceFailed(false)
+  }, [kind, selectedId])
+
+  // Switching kind tabs keeps the last-picked target of each kind:
+  // the tab switch restores it, and only a kind never picked yet (or
+  // whose pick no longer exists) falls back to the first item.
+  const lastPickedRef = useRef<Partial<Record<PlaygroundKind, string>>>({})
+  useEffect(() => {
+    if (selectedId) lastPickedRef.current[kind] = selectedId
   }, [kind, selectedId])
 
   const selectionRef = useRef({ kind, selectedId })
@@ -149,6 +159,7 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
     const sel = selectionRef.current
     if (!sel.selectedId) return
     setTraceLoading(true)
+    setTraceFailed(false)
     try {
       const url = sel.kind === 'agent'
         ? `/workspaces/${wsId}/agents/${sel.selectedId}/runs/${id}`
@@ -158,8 +169,9 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
       const { data } = await api.get(url)
       setTrace(data as PublicRun)
     } catch {
-      // The live events stay the record of the run when the trace
-      // fetch fails; the inspector shows what streamed, not an error.
+      // The live events stay the record of the run, and the inspector
+      // says the stored trace is missing instead of staying silent.
+      setTraceFailed(true)
     }
     setTraceLoading(false)
   }, [wsId])
@@ -170,6 +182,7 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
       setRunId(ev.run_id)
       setStatus('running')
       setTrace(null)
+      setTraceFailed(false)
       setUsage(null)
     } else if (ev.type === 'run_completed') {
       setStatus('completed')
@@ -222,7 +235,7 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
 
   const pickKind = (next: PlaygroundKind) => {
     setKind(next)
-    setSelectedId(null)
+    setSelectedId(lastPickedRef.current[next] ?? null)
   }
 
   if (isGuest) {
@@ -363,6 +376,7 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
             liveEvents={liveEvents}
             trace={trace}
             traceLoading={traceLoading}
+            traceFailed={traceFailed}
             targetLabel={selected.name}
             onDecision={(decision) => { if (runId) void handleRunDecision(decision, runId) }}
             decisionPending={decideMutation.isPending}

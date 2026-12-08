@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  BotIcon, GlobeIcon, LogInIcon,
+  BotIcon, EyeIcon, GlobeIcon, LogInIcon,
   RocketIcon, SearchIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
@@ -223,13 +223,15 @@ export default function Gallery() {
                       <p className="text-xs text-surface-600">
                         @{agent.author_username} <span className="text-surface-700">·</span> {agent.workspace_name}
                       </p>
+                      {/* Card button opens the detail modal so the
+                          system prompt can be read first; the one Clone
+                          button lives in the modal. */}
                       <button
-                        onClick={(e) => { e.stopPropagation(); handleUse(agent) }}
-                        disabled={cloning}
+                        onClick={(e) => { e.stopPropagation(); setCloneError(''); setDetail(agent) }}
                         className="btn-primary inline-flex items-center gap-1.5 !px-3 !py-1.5 !text-xs hover:opacity-90"
                       >
-                        <RocketIcon size={12} />
-                        Use this agent
+                        <EyeIcon size={12} />
+                        View details
                       </button>
                     </div>
                   </div>
@@ -278,13 +280,15 @@ export default function Gallery() {
                   <p className="text-xs text-surface-600">
                     @{agent.author_username} <span className="text-surface-700">·</span> {agent.workspace_name}
                   </p>
+                  {/* Card button opens the detail modal so the
+                      system prompt can be read first; the one Clone
+                      button lives in the modal. */}
                   <button
-                    onClick={(e) => { e.stopPropagation(); handleUse(agent) }}
-                    disabled={cloning}
+                    onClick={(e) => { e.stopPropagation(); setCloneError(''); setDetail(agent) }}
                     className="btn-primary inline-flex items-center gap-1.5 !px-3 !py-1.5 !text-xs hover:opacity-90"
                   >
-                    <RocketIcon size={12} />
-                    Use this agent
+                    <EyeIcon size={12} />
+                    View details
                   </button>
                 </div>
               </div>
