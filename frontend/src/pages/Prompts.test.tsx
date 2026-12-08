@@ -167,6 +167,8 @@ describe('Prompts version restore', () => {
     expect(screen.queryByText(/rollback to v1/i)).not.toBeInTheDocument()
   }, 15000)
 })
+
+describe('Prompts detail page', () => {
   beforeEach(() => {
     useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
     useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: false, is_superuser: false, email_verified: true } as never })
