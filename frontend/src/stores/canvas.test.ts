@@ -266,6 +266,39 @@ describe('canvas store', () => {
     expect(useCanvasStore.getState().nodes).toHaveLength(4)
   })
 
+  it('addNode with a pending source creates the node connected, or nothing at all', () => {
+    const s = useCanvasStore.getState()
+    s.loadDag(SEEDED_DAG, REGISTRY, 'manual')
+    s.setPendingConnectionFrom('summarize')
+    const id = useCanvasStore.getState().addNode('prompt', { x: 900, y: 80 })
+    expect(id).not.toBeNull()
+    const after = useCanvasStore.getState()
+    expect(after.edges.some((e) => e.source === 'summarize' && e.target === id)).toBe(true)
+    expect(after.pendingConnectionFrom).toBeNull()
+    // A stale pending source (deleted after the `+` click) creates
+    // nothing: no disconnected node is left on the canvas.
+    s.setPendingConnectionFrom('gone')
+    expect(useCanvasStore.getState().addNode('prompt', { x: 900, y: 280 })).toBeNull()
+    expect(useCanvasStore.getState().nodes).toHaveLength(5)
+    expect(useCanvasStore.getState().pendingConnectionFrom).toBeNull()
+  })
+
+  it('nudgeNode moves the node by the step and is undoable', () => {
+    const s = useCanvasStore.getState()
+    s.loadDag(SEEDED_DAG, REGISTRY, 'manual')
+    const before = useCanvasStore.getState().nodes.find((n) => n.id === 'respond')!.position
+    useCanvasStore.getState().nudgeNode('respond', 10, 0)
+    const moved = useCanvasStore.getState().nodes.find((n) => n.id === 'respond')!.position
+    expect(moved.x).toBe(before.x + 10)
+    expect(moved.y).toBe(before.y)
+    expect(useCanvasStore.getState().dirty).toBe(true)
+    useCanvasStore.getState().undo()
+    expect(useCanvasStore.getState().nodes.find((n) => n.id === 'respond')!.position).toEqual(before)
+    // The trigger never nudges.
+    useCanvasStore.getState().nudgeNode('trigger', 10, 10)
+    expect(useCanvasStore.getState().nodes.find((n) => n.id === 'trigger')!.position).toEqual({ x: -260, y: 80 })
+  })
+
   it('removeNode drops the node and its edges', () => {
     const s = useCanvasStore.getState()
     s.loadDag(SEEDED_DAG, REGISTRY, 'manual')

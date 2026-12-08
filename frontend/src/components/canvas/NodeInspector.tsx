@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
@@ -8,96 +8,13 @@ import { getApiBaseUrl } from '@/utils/runtimeEnv'
 import { useCanvasStore } from '@/stores/canvas'
 import { normalizeSwitchCases } from '@/utils/switchCases'
 import type { NodeTypeEntry } from '@/types/canvas'
+import { boundRefName, REF_PICKERS, useRefOptions, type RefOption } from '@/components/canvas/refOptions'
 import CanvasHelp from '@/components/canvas/CanvasHelp'
 import { CRON_PRESETS } from '@/components/cronPresets'
 import { getProviderLabel, type ProviderConfig } from '@/components/providers/types'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
 
-
-interface RefOption {
-  id: string
-  name: string
-  hint?: string
-}
-
-interface McpServerRow {
-  id: string
-  name: string
-  enabled?: boolean
-  tools?: { name: string; description?: string }[] | null
-}
-
-/** Ref-id fields get a picker instead of a raw text box. */
-const REF_PICKERS: Record<string, 'agent' | 'team' | 'tool' | 'prompt' | 'workflow' | 'orchestrator'> = {
-  agent_id: 'agent',
-  team_id: 'team',
-  tool_id: 'tool',
-  prompt_id: 'prompt',
-  workflow_id: 'workflow',
-  orchestrator_id: 'orchestrator',
-}
-
-function useRefOptions(wsId: string | undefined) {
-  const agents = useQuery({
-    queryKey: keys.canvasAgents(wsId),
-    queryFn: () => api.get<{ id: string; name: string }[]>(`/workspaces/${wsId}/agents/`).then((r) => r.data),
-    enabled: !!wsId,
-  })
-  const teams = useQuery({
-    queryKey: keys.canvasTeams(wsId),
-    queryFn: () => api.get<{ id: string; name: string }[]>(`/workspaces/${wsId}/teams`).then((r) => r.data),
-    enabled: !!wsId,
-  })
-  const tools = useQuery({
-    queryKey: keys.canvasTools(wsId),
-    queryFn: () => api.get<{ id: string; name: string }[]>(`/workspaces/${wsId}/tools`).then((r) => r.data),
-    enabled: !!wsId,
-  })
-  const mcpServers = useQuery({
-    queryKey: keys.canvasMcpServers(wsId),
-    queryFn: () => api.get<McpServerRow[]>(`/workspaces/${wsId}/mcp-servers`).then((r) => r.data),
-    enabled: !!wsId,
-  })
-  const prompts = useQuery({
-    queryKey: keys.canvasPrompts(wsId),
-    queryFn: () => api.get<{ id: string; name: string }[]>(`/workspaces/${wsId}/prompts`).then((r) => r.data),
-    enabled: !!wsId,
-  })
-  const workflows = useQuery({
-    queryKey: keys.canvasWorkflows(wsId),
-    queryFn: () => api.get<{ id: string; name: string }[]>(`/workspaces/${wsId}/workflows/`).then((r) => r.data),
-    enabled: !!wsId,
-  })
-  const orchestrators = useQuery({
-    queryKey: keys.canvasOrchestrators(wsId),
-    queryFn: () => api.get<{ id: string; name: string }[]>(`/workspaces/${wsId}/orchestrators`).then((r) => r.data),
-    enabled: !!wsId,
-  })
-
-  return useMemo(() => {
-    const list = (rows: unknown): RefOption[] =>
-      Array.isArray(rows)
-        ? rows.filter((r): r is { id: string; name: string } => !!r && typeof r.id === 'string' && typeof r.name === 'string')
-        : []
-    const toolOptions: RefOption[] = list(tools.data)
-    for (const server of Array.isArray(mcpServers.data) ? mcpServers.data : []) {
-      if (server.enabled === false) continue
-      for (const t of server.tools || []) {
-        if (!t?.name) continue
-        toolOptions.push({ id: `mcp:${server.id}:${t.name}`, name: t.name, hint: server.name })
-      }
-    }
-    return {
-      agent: list(agents.data),
-      team: list(teams.data),
-      tool: toolOptions,
-      prompt: list(prompts.data),
-      workflow: list(workflows.data),
-      orchestrator: list(orchestrators.data),
-    } satisfies Record<string, RefOption[]>
-  }, [agents.data, teams.data, tools.data, mcpServers.data, prompts.data, workflows.data, orchestrators.data])
-}
 
 function isComplexSchema(prop: Record<string, unknown>): boolean {
   const t = prop.type
@@ -1013,6 +930,7 @@ export default function NodeInspector({
   onUnpinNode,
   overlayOpen = true,
   onCloseOverlay,
+  onAddNodeAfter,
 }: {
   wsId: string
   nodeTypes: NodeTypeEntry[]
@@ -1030,6 +948,11 @@ export default function NodeInspector({
   overlayOpen?: boolean
   /** Close the overlay below lg. */
   onCloseOverlay?: () => void
+  /** Start connect-after from this node: the parent sets the pending
+      source and opens the palette. The inspector itself is never
+      covered by the inspector, so this stays reachable when the
+      canvas `+` stub sits under the panel at the right edge. */
+  onAddNodeAfter?: (nodeId: string) => void
 }) {
   const selectedNodeId = useCanvasStore((s) => s.selectedNodeId)
   const selectedSubSlot = useCanvasStore((s) => s.selectedSubSlot)
@@ -1179,6 +1102,25 @@ export default function NodeInspector({
           aria-label="Node name"
           data-testid="inspector-node-name"
         />
+        {(() => {
+          const bound = boundRefName(node.data.nodeType, config, options)
+          return bound ? (
+            <p className="text-xs text-surface-400 mt-1.5" data-testid="inspector-bound-name">
+              Bound to: <span className="font-medium text-surface-200">{bound}</span>
+            </p>
+          ) : null
+        })()}
+        {onAddNodeAfter && (
+          <button
+            type="button"
+            onClick={() => onAddNodeAfter(node.id)}
+            className="btn-secondary text-xs py-1.5 px-3 mt-2"
+            data-testid="inspector-add-after"
+            title="Pick the next node from the palette; it is connected after this one"
+          >
+            + Add node after this one
+          </button>
+        )}
       </div>
 
       {errors.length > 0 && (

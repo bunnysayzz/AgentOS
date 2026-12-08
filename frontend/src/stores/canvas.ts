@@ -159,6 +159,9 @@ export interface CanvasStore {
   updateNode: (id: string, patch: { name?: string; config?: Record<string, unknown> }) => void
   connectNodes: (source: string, target: string, sourceHandle?: string | null) => boolean
   selectNode: (id: string | null) => void
+  /** Arrow-key nudge: move the node by dx/dy flow units. One history
+      entry per press, so each nudge is one undo step. */
+  nudgeNode: (id: string, dx: number, dy: number) => void
   setSelectedSubSlot: (slot: 'model' | 'memory' | 'tools' | null) => void
   setPendingConnectionFrom: (id: string | null) => void
   applyAutoLayout: () => void
@@ -369,6 +372,14 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
       const { nodes, edges, nodeTypes, pendingConnectionFrom } = get()
       const entry = nodeTypes.find((t) => t.type === type)
       if (!entry || !entry.available) return null
+      // Connect-after is atomic: the node is created connected to its
+      // source, or not created at all. A stale pending source (deleted
+      // after the `+` click) used to fall through to a plain add, which
+      // left a disconnected node on the canvas with no edge.
+      if (pendingConnectionFrom && !nodes.some((n) => n.id === pendingConnectionFrom)) {
+        set({ pendingConnectionFrom: null })
+        return null
+      }
       const id = nextNodeId()
       // Default spot steps down by a full row pitch for the type, so a
       // fresh node never lands on top of the previous one (V-P0-1).
@@ -566,6 +577,16 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
     },
 
     selectNode: (id) => set({ selectedNodeId: id, selectedSubSlot: null }),
+
+    nudgeNode: (id, dx, dy) => {
+      if (id === TRIGGER_NODE_ID) return
+      const { nodes, edges } = get()
+      if (!nodes.some((n) => n.id === id)) return
+      const next = nodes.map((n) =>
+        n.id === id ? { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } } : n,
+      )
+      refresh(next, edges, { history: true })
+    },
 
     setSelectedSubSlot: (slot) => set({ selectedSubSlot: slot }),
 

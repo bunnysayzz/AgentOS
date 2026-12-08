@@ -84,9 +84,21 @@ describe('NodeCard', () => {
       node('a2', 'agent', 'Empty', {}),
     ])
     // The status line reads "<label> · <summary>"; the title holds the
-    // exact summary string.
-    expect(screen.getByTitle('agent bound')).toBeInTheDocument()
-    expect(screen.getByTitle('no agent bound')).toBeInTheDocument()
+    // exact line shown.
+    expect(screen.getByTitle('agent · agent bound')).toBeInTheDocument()
+    expect(screen.getByTitle('agent · no agent bound')).toBeInTheDocument()
+  })
+
+  it('shows the bound agent name on the node instead of the bare summary', () => {
+    renderFlow([
+      node('a1', 'agent', 'Bound', { agent_id: 'a1' }, [], undefined, { boundName: 'Web Researcher' }),
+      node('a2', 'agent', 'Unresolved', { agent_id: 'a2' }),
+    ])
+    expect(screen.getByTitle('agent · Web Researcher')).toBeInTheDocument()
+    expect(screen.getByTitle('agent · Web Researcher')).toHaveTextContent('agent · Web Researcher')
+    // No name resolved yet: the summary stays as the fallback.
+    expect(screen.getByTitle('agent · agent bound')).toBeInTheDocument()
+    expect(screen.queryByTitle('agent · a2')).not.toBeInTheDocument()
   })
 
   it('renders model, memory, and tools sub-node chips on an agent node', () => {
@@ -176,7 +188,7 @@ describe('NodeCard', () => {
     expect(screen.getByTestId('source-s1-big')).toBeInTheDocument()
     expect(screen.getByTestId('source-s1-small')).toBeInTheDocument()
     expect(screen.getByTestId('source-s1-default')).toBeInTheDocument()
-    expect(screen.getByTitle('cases: big, small')).toBeInTheDocument()
+    expect(screen.getByTitle('switch · cases: big, small')).toBeInTheDocument()
   })
 
   it('shows the configured summary for each new C4 node type', () => {
@@ -188,12 +200,12 @@ describe('NodeCard', () => {
       node('d1', 'deliver', 'Notify', { channel: 'slack', target: 'https://hooks.slack.com/x' }),
       node('g1', 'guardrail', 'Spend cap', { max_cost_usd: 0.5, max_tokens: 1000 }),
     ])
-    expect(screen.getByTitle('orchestrator bound')).toBeInTheDocument()
-    expect(screen.getByTitle('mode: zip')).toBeInTheDocument()
-    expect(screen.getByTitle('sets greeting')).toBeInTheDocument()
-    expect(screen.getByTitle('wait 60s')).toBeInTheDocument()
-    expect(screen.getByTitle('channel: slack')).toBeInTheDocument()
-    expect(screen.getByTitle('$0.5 cap, 1000 tokens')).toBeInTheDocument()
+    expect(screen.getByTitle('orchestrator · orchestrator bound')).toBeInTheDocument()
+    expect(screen.getByTitle('merge · mode: zip')).toBeInTheDocument()
+    expect(screen.getByTitle('transform · sets greeting')).toBeInTheDocument()
+    expect(screen.getByTitle('wait · wait 60s')).toBeInTheDocument()
+    expect(screen.getByTitle('deliver · channel: slack')).toBeInTheDocument()
+    expect(screen.getByTitle('guardrail · $0.5 cap, 1000 tokens')).toBeInTheDocument()
   })
 
   it('C7: shows tokens and cost on a completed node', () => {
