@@ -142,6 +142,13 @@ def fake_firebase_token_auth(monkeypatch, firestore_client):
     from app.services.provider_service import invalidate_provider_cache
     invalidate_provider_cache()
 
+    # Same for the dashboard/counts read cache: keys are per user /
+    # workspace, and the test user id is stable across tests while the
+    # fake Firestore is fresh per test, so a stale entry would hand a
+    # later test an earlier test's numbers.
+    from app.services.read_cache import clear_read_cache
+    clear_read_cache()
+
     monkeypatch.setattr(deps_module, "verify_firebase_token", fake_verify_firebase_token)
     monkeypatch.setattr(auth_module, "verify_firebase_token", fake_verify_firebase_token)
     monkeypatch.setattr(firebase_core, "verify_firebase_token", fake_verify_firebase_token)
