@@ -145,12 +145,12 @@ test.describe('responsive layout @mobile', () => {
       await expect(page.locator('main h1').first()).toBeVisible({ timeout: 30_000 })
       for (const route of PAGES) {
         if (route !== '/dashboard') {
-          if (route === '/workflows' || route === '/webhook-debugger') {
-            // No sidebar entry in this state (removed by design for
-            // /workflows; /webhook-debugger hides under More until the
-            // workspace has its first agent): the route still works by
-            // direct URL, so navigate that way. The layout assertions
-            // below are about the rendered page, not how it was reached.
+          if (route === '/webhook-debugger') {
+            // No sidebar entry in this state (/webhook-debugger hides
+            // under More until the workspace has its first agent): the
+            // route still works by direct URL, so navigate that way. The
+            // layout assertions below are about the rendered page, not
+            // how it was reached.
             await page.goto(route, { waitUntil: 'domcontentloaded' })
           } else if (width < 768) {
             // Below md the sidebar is a drawer that closes on navigate.

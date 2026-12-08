@@ -71,13 +71,15 @@ describe('Sidebar brand link', () => {
     })
   })
 
-  it('has no Workflows entry in the sidebar, but Orchestrators stays', async () => {
-    // The Workflows sidebar entry was removed; the /workflows route
-    // itself still works by direct URL, only the nav entry goes.
+  it('has a Workflows entry in the Build section, directly below Orchestrators', async () => {
+    // Restored: the Workflows entry lives in Build, right under
+    // Orchestrators, and links to /workflows.
     renderSidebar()
 
-    expect(await screen.findByText('Orchestrators')).toBeInTheDocument()
-    expect(screen.queryByText('Workflows')).not.toBeInTheDocument()
+    const workflows = await screen.findByRole('link', { name: 'Workflows' })
+    expect(workflows).toHaveAttribute('href', '/workflows')
+    const links = screen.getAllByRole('link').map((l) => l.textContent)
+    expect(links.indexOf('Workflows')).toBe(links.indexOf('Orchestrators') + 1)
   })
 
   it('switcher dropdown has New workspace and View all, and switching stays on the same page', async () => {
@@ -194,22 +196,24 @@ describe('Sidebar brand link', () => {
     expect(screen.getByRole('link', { name: 'Orchestrators' })).not.toHaveClass('nav-active')
   })
 
-  it('highlights no sidebar entry on workflow pages', async () => {
-    // Workflows have no sidebar entry by design, so the workflow page
-    // must not light up some other section instead.
+  it('highlights Workflows on workflow pages', async () => {
+    // The Workflows entry is back in the sidebar, so a workflow page
+    // highlights it like any other section page.
     renderSidebar('/workflows/wf-1')
 
-    await screen.findByText('Dashboard')
-    const active = screen.getAllByRole('link').filter((l) => l.className.includes('nav-active'))
-    expect(active).toHaveLength(0)
+    const workflows = await screen.findByRole('link', { name: 'Workflows' })
+    expect(workflows).toHaveClass('nav-active')
+    expect(workflows).toHaveAttribute('aria-current', 'page')
   })
 
-  it('highlights no sidebar entry on workspace-scoped workflow pages', async () => {
+  it('highlights Workflows on workspace-scoped workflow pages', async () => {
     renderSidebar('/workspaces/ws-1/workflows/wf-1')
 
-    await screen.findByText('Dashboard')
-    const active = screen.getAllByRole('link').filter((l) => l.className.includes('nav-active'))
-    expect(active).toHaveLength(0)
+    const workflows = await screen.findByRole('link', { name: 'Workflows' })
+    // nav-active comes from the sidebar's own segment match; aria-current
+    // is left to NavLink, which only matches unscoped paths, so it stays
+    // unset here. Same as any other entry on a workspace-scoped page.
+    expect(workflows).toHaveClass('nav-active')
   })
 
   it('switcher dropdown is a solid panel, not glass', async () => {
