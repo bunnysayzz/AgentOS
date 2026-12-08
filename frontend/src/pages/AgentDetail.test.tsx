@@ -27,6 +27,7 @@ const agents = [
 
 const registeredTools = [
   { id: 'tool-1', name: 'Calculator', slug: 'calculator', tool_type: 'builtin', description: 'Do math' },
+  { id: 'tool-2', name: 'Web Search', slug: 'web-search', tool_type: 'builtin', description: 'Search the web' },
 ]
 
 const mcpTools = [
@@ -91,6 +92,41 @@ describe('AgentDetail - MCP tools live on the Tools page, not the picker', () =>
     )
   })
 
+  it('assigning two tools in a row keeps both, and the count moves at once', async () => {
+    // Launch-squad issue 14: Web Search then Web Extract in one
+    // batch lost the first tool, the second PATCH overwrote it.
+    // Issue 15: the Assigned count sat stale until a reload.
+    // The mocked server here keeps whatever the last PATCH sent,
+    // the way the real backend does, so a lost assign shows up.
+    const user = userEvent.setup()
+    let savedToolIds: string[] = []
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1/agents/') return Promise.resolve({ data: [{ ...agents[0], tool_ids: savedToolIds }] })
+      if (url === '/workspaces/ws1/tools') return Promise.resolve({ data: registeredTools })
+      if (url === '/workspaces/ws1/mcp-tools') return Promise.resolve({ data: mcpTools })
+      return Promise.resolve({ data: [] })
+    })
+    ;(api.patch as any).mockImplementation((_url: string, body: { tool_ids?: string[] }) => {
+      if (body?.tool_ids) savedToolIds = body.tool_ids
+      return Promise.resolve({ data: {} })
+    })
+    renderDetail()
+    expect(await screen.findByText('Assigned Tools (0)')).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: /Calculator/ }))
+    // Count moves with the click, no reload or refetch wait.
+    expect(await screen.findByText('Assigned Tools (1)')).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: /Web Search/ }))
+    expect(await screen.findByText('Assigned Tools (2)')).toBeInTheDocument()
+    // The second PATCH carries both tools, not just the second one.
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenLastCalledWith('/workspaces/ws1/agents/agent-1', {
+        tool_ids: ['tool-1', 'tool-2'],
+      }),
+    )
+    // And the refetch after both assigns still shows both.
+    expect(screen.getByText('Assigned Tools (2)')).toBeInTheDocument()
+  })
+
   it('edit button reopens the form prefilled and saves name plus memory mode', async () => {
     const user = userEvent.setup()
     renderDetail()
@@ -137,6 +173,9 @@ describe('AgentDetail - MCP tools live on the Tools page, not the picker', () =>
     // Confirm dialog (global store): confirm it and the delete goes out.
     const options = useConfirmStore.getState().options
     expect(options?.title).toBe('Delete agent?')
+    // Launch-squad issue 2: the confirm button must say the same
+    // thing on every agent delete, not "Confirm" on some dialogs.
+    expect(options?.confirmText).toBe('Delete Agent')
     await options?.onConfirm()
     await waitFor(() =>
       expect(api.delete).toHaveBeenCalledWith('/workspaces/ws1/agents/agent-1'),

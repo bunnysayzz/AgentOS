@@ -34,12 +34,15 @@ export const useConfirmStore = create<ConfirmState>((set) => ({
   close: () => set({ isOpen: false, options: null, loading: false }),
 }))
 
-// Convenience helper
+// Convenience helper. confirmText is the label on the confirm button:
+// pass it so a destructive dialog always says what it does ("Delete
+// Agent") instead of falling back to the generic "Confirm" - the
+// Agents page showed both labels for the same delete.
 export const confirm = {
-  danger: (title: string, message: string, onConfirm: () => void | Promise<void>) =>
-    useConfirmStore.getState().show({ title, message, variant: 'danger', onConfirm }),
-  warning: (title: string, message: string, onConfirm: () => void | Promise<void>) =>
-    useConfirmStore.getState().show({ title, message, variant: 'warning', onConfirm }),
-  info: (title: string, message: string, onConfirm: () => void | Promise<void>) =>
-    useConfirmStore.getState().show({ title, message, variant: 'info', onConfirm }),
+  danger: (title: string, message: string, onConfirm: () => void | Promise<void>, confirmText?: string) =>
+    useConfirmStore.getState().show({ title, message, variant: 'danger', confirmText, onConfirm }),
+  warning: (title: string, message: string, onConfirm: () => void | Promise<void>, confirmText?: string) =>
+    useConfirmStore.getState().show({ title, message, variant: 'warning', confirmText, onConfirm }),
+  info: (title: string, message: string, onConfirm: () => void | Promise<void>, confirmText?: string) =>
+    useConfirmStore.getState().show({ title, message, variant: 'info', confirmText, onConfirm }),
 }
