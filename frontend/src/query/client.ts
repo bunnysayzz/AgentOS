@@ -84,6 +84,24 @@ export function parsePersistedPayload(
   }
 }
 
+// A persisted snapshot is a render placeholder, never fresh truth:
+// the tab that wrote it may have saved after the debounced write,
+// or another tab may have. Zero the timestamps so the first mount
+// refetches in the background while the cached rows still render
+// instantly. Without this, a reload inside staleTime showed the
+// pre-save graph: the canvas save/reload e2e caught it (1 node
+// instead of 3 after autosave, because the snapshot predated the
+// save and the query looked fresh).
+export function markPersistedStateStale(state: DehydratedState): DehydratedState {
+  return {
+    ...state,
+    queries: state.queries.map((query) => ({
+      ...query,
+      state: { ...query.state, dataUpdatedAt: 0 },
+    })),
+  }
+}
+
 function readPersistedState(): DehydratedState | null {
   if (typeof window === 'undefined') return null
   try {
@@ -156,7 +174,7 @@ export function createQueryClient(): QueryClient {
   const persisted = readPersistedState()
   if (persisted) {
     try {
-      hydrate(client, persisted)
+      hydrate(client, markPersistedStateStale(persisted))
     } catch {
       // A corrupt snapshot must not break boot.
     }

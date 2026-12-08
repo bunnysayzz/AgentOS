@@ -10,6 +10,7 @@ import {
   buildPersistedPayload,
   createQueryClient,
   isPersistableQueryKey,
+  markPersistedStateStale,
   parsePersistedPayload,
 } from './client'
 import { keys } from '@/api/keys'
@@ -101,5 +102,30 @@ describe('persisted cache round trip', () => {
     expect(reader.getQueryData(keys.apiKeys)).toBeUndefined()
     writer.clear()
     reader.clear()
+  })
+
+  it('hydrates the snapshot as stale, so the first mount refetches', async () => {
+    // A snapshot written before a save must not pose as fresh truth
+    // after a reload: the canvas save/reload e2e caught exactly that
+    // (pre-save graph rendered, no refetch, 1 node instead of 3).
+    const writer = createQueryClient()
+    writer.setQueryData(keys.agents('ws-1'), [{ id: 'a-1', name: 'Test' }])
+    await vi.advanceTimersByTimeAsync(1500)
+
+    const reader = createQueryClient()
+    expect(reader.getQueryData(keys.agents('ws-1'))).toEqual([{ id: 'a-1', name: 'Test' }])
+    expect(reader.getQueryState(keys.agents('ws-1'))?.dataUpdatedAt).toBe(0)
+    writer.clear()
+    reader.clear()
+  })
+
+  it('markPersistedStateStale zeroes timestamps and leaves data alone', () => {
+    const client = createQueryClient()
+    client.setQueryData(keys.agents('ws-1'), [{ id: 'a-1', name: 'Test' }])
+    const marked = markPersistedStateStale(dehydrate(client))
+    expect(marked.queries).toHaveLength(1)
+    expect(marked.queries[0].state.dataUpdatedAt).toBe(0)
+    expect(marked.queries[0].state.data).toEqual([{ id: 'a-1', name: 'Test' }])
+    client.clear()
   })
 })
