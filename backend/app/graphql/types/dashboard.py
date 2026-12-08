@@ -58,6 +58,11 @@ class RecentRun:
     model: str
     total_tokens: int
     cost_usd: float
+    # Failed provider attempts for this run: the tokens and cost above
+    # exclude them (their rows carry estimated tokens for a call that
+    # never happened), but a failed run must not read as a run that
+    # never called anything, so the count rides along for the label.
+    failed_calls: int
     created_at: datetime | None
 
     @staticmethod
@@ -70,6 +75,7 @@ class RecentRun:
             model=str(row.get("model") or ""),
             total_tokens=int(row.get("total_tokens") or 0),
             cost_usd=float(row.get("cost_usd") or 0.0),
+            failed_calls=int(row.get("failed_calls") or 0),
             created_at=parse_datetime(row.get("created_at")),
         )
 
@@ -92,6 +98,7 @@ class WorkspaceDashboardStats:
     telemetry_events: int
     telemetry_errors: int
     call_count: int
+    failed_call_count: int
     total_tokens: int
     total_cost_usd: float
     run_count: int
@@ -110,6 +117,7 @@ class WorkspaceDashboardStats:
             telemetry_events=int(row.get("telemetry_events") or 0),
             telemetry_errors=int(row.get("telemetry_errors") or 0),
             call_count=int(row.get("call_count") or 0),
+            failed_call_count=int(row.get("failed_call_count") or 0),
             total_tokens=int(row.get("total_tokens") or 0),
             total_cost_usd=float(row.get("total_cost_usd") or 0.0),
             run_count=int(row.get("run_count") or 0),
@@ -128,6 +136,7 @@ class DashboardStats:
     demo_workspace: DashboardDemoWorkspace | None
     model_count: int
     call_count: int
+    failed_call_count: int
     total_tokens: int
     total_cost_usd: float
     key_count: int
@@ -153,6 +162,7 @@ class DashboardStats:
             ),
             model_count=int(payload.get("model_count") or 0),
             call_count=int(payload.get("call_count") or 0),
+            failed_call_count=int(payload.get("failed_call_count") or 0),
             total_tokens=int(payload.get("total_tokens") or 0),
             total_cost_usd=float(payload.get("total_cost_usd") or 0.0),
             key_count=int(payload.get("key_count") or 0),

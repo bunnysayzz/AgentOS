@@ -12,6 +12,8 @@ import {
   DASHBOARD_WINDOW_DAYS,
   fetchAgents,
   fetchDashboardStats,
+  fetchPrompts,
+  fetchTools,
   fetchWorkflows,
   isGraphQLUnauthenticatedError,
 } from '@/services/graphql'
@@ -46,6 +48,7 @@ type RestRecentRun = {
   model?: string | null
   total_tokens?: number | null
   cost_usd?: number | null
+  failed_calls?: number | null
   created_at?: string | null
 }
 
@@ -60,6 +63,7 @@ type RestWorkspaceStats = {
   telemetry_events?: number | null
   telemetry_errors?: number | null
   call_count?: number | null
+  failed_call_count?: number | null
   total_tokens?: number | null
   total_cost_usd?: number | null
   run_count?: number | null
@@ -72,6 +76,7 @@ type RestDashboardStats = {
   demo_workspace?: { id: string; name: string } | null
   model_count?: number | null
   call_count?: number | null
+  failed_call_count?: number | null
   total_tokens?: number | null
   total_cost_usd?: number | null
   key_count?: number | null
@@ -100,6 +105,7 @@ function restStatsToGraphQL(
       : null,
     modelCount: r.model_count ?? 0,
     callCount: r.call_count ?? 0,
+    failedCallCount: r.failed_call_count ?? 0,
     totalTokens: r.total_tokens ?? 0,
     totalCostUsd: r.total_cost_usd ?? 0,
     keyCount: r.key_count ?? 0,
@@ -120,6 +126,7 @@ function restStatsToGraphQL(
           telemetryEvents: ws.telemetry_events ?? 0,
           telemetryErrors: ws.telemetry_errors ?? 0,
           callCount: ws.call_count ?? 0,
+          failedCallCount: ws.failed_call_count ?? 0,
           totalTokens: ws.total_tokens ?? 0,
           totalCostUsd: ws.total_cost_usd ?? 0,
           runCount: ws.run_count ?? 0,
@@ -131,6 +138,7 @@ function restStatsToGraphQL(
             model: run.model ?? '',
             totalTokens: run.total_tokens ?? 0,
             costUsd: run.cost_usd ?? 0,
+            failedCalls: run.failed_calls ?? 0,
             createdAt: run.created_at ?? null,
           })),
         }
@@ -424,6 +432,7 @@ export default function Dashboard() {
             telemetryEvents: rawWs.telemetryEvents ?? 0,
             telemetryErrors: rawWs.telemetryErrors ?? 0,
             callCount: rawWs.callCount ?? 0,
+            failedCallCount: rawWs.failedCallCount ?? 0,
             totalTokens: rawWs.totalTokens ?? 0,
             totalCost: rawWs.totalCostUsd ?? 0,
             runCount: rawWs.runCount ?? 0,
@@ -435,6 +444,7 @@ export default function Dashboard() {
               model: r.model ?? undefined,
               total_tokens: r.totalTokens ?? 0,
               cost_usd: r.costUsd ?? 0,
+              failed_calls: r.failedCalls ?? 0,
               created_at: r.createdAt ?? undefined,
             })),
           }
@@ -445,6 +455,7 @@ export default function Dashboard() {
         demoWorkspace: d.demoWorkspace ?? null,
         modelCount: d.modelCount ?? 0,
         callCount: d.callCount ?? 0,
+        failedCallCount: d.failedCallCount ?? 0,
         totalTokens: d.totalTokens ?? 0,
         totalCost: d.totalCostUsd ?? 0,
         keyCount: d.keyCount ?? 0,
@@ -471,7 +482,15 @@ export default function Dashboard() {
   // disagree with the lists: the stats aggregate and the list fetch
   // refresh at different times, and the dashboard used to show 8
   // agents next to a 6-agent list. While the lists load, the stats
-  // numbers stand in so the cards never flash 0.
+  // numbers stand in so the cards never flash 0. Prompts, Tools and
+  // Artifacts get the same treatment: their aggregate counts came
+  // from raw collection counts that kept counting soft-deleted rows
+  // the list pages had already dropped, so the dashboard showed 3
+  // prompts / 13 tools / 1 artifact next to 0 / 10 / 0 lists, and
+  // the numbers changed between loads as the workspace selection
+  // healed. The Tools query is the workspace tab's own query
+  // (active tools, workspace plus public, same key and args), and
+  // the Artifacts query is the page's unfiltered REST list.
   const listWsId = selectedWorkspaceId || stats?.firstWs || ''
   const { data: agentsList } = useQuery({
     queryKey: keys.agents(listWsId),
@@ -481,6 +500,24 @@ export default function Dashboard() {
   const { data: workflowsList } = useQuery({
     queryKey: keys.workflows(listWsId),
     queryFn: () => fetchWorkflows({ workspaceId: listWsId }),
+    enabled: !!listWsId,
+  })
+  const { data: promptsList } = useQuery({
+    queryKey: keys.prompts(listWsId),
+    queryFn: () => fetchPrompts({ workspaceId: listWsId }),
+    enabled: !!listWsId,
+  })
+  const { data: toolsList } = useQuery({
+    queryKey: keys.tools(listWsId, false),
+    queryFn: () => fetchTools({ workspaceId: listWsId, includeInactive: null }),
+    enabled: !!listWsId,
+  })
+  const { data: artifactsList } = useQuery({
+    queryKey: keys.artifacts(listWsId, ''),
+    queryFn: () =>
+      api
+        .get(`/workspaces/${listWsId}/artifacts/`, { params: { content_type: undefined } })
+        .then((r) => r.data),
     enabled: !!listWsId,
   })
 
@@ -541,6 +578,11 @@ export default function Dashboard() {
   // numbers are only the while-loading stand-in, see above.
   const agentCount = agentsList ? agentsList.length : (wsStats?.agentCount ?? 0)
   const workflowCount = workflowsList ? workflowsList.length : (wsStats?.workflowCount ?? 0)
+  const promptCount = promptsList ? promptsList.length : (wsStats?.promptCount ?? 0)
+  const toolCount = toolsList ? toolsList.length : (wsStats?.toolCount ?? 0)
+  const artifactCount = Array.isArray(artifactsList)
+    ? artifactsList.length
+    : (wsStats?.artifactCount ?? 0)
   // The card and the greeting count every workspace the switcher
   // lists: the user's own, plus the public demo workspace for guests
   // only. A signed-in user never sees the demo, so it never adds to
@@ -605,12 +647,12 @@ export default function Dashboard() {
     },
     {
       label: 'Prompts', desc: 'Versioned prompt registry', icon: FileTextIcon,
-      color: 'from-amber-500 to-amber-600', value: wsStats?.promptCount ?? 0,
+      color: 'from-amber-500 to-amber-600', value: promptCount,
       path: '/prompts', show: !!wsId,
     },
     {
       label: 'Tools', desc: 'Functions, MCP & webhooks', icon: WrenchIcon,
-      color: 'from-rose-500 to-rose-600', value: wsStats?.toolCount ?? 0,
+      color: 'from-rose-500 to-rose-600', value: toolCount,
       path: '/tools', show: !!wsId,
     },
     {
@@ -620,7 +662,7 @@ export default function Dashboard() {
     },
     {
       label: 'Artifacts', desc: 'Versioned files & assets', icon: ArchiveIcon,
-      color: 'from-primary-500 to-primary-600', value: wsStats?.artifactCount ?? 0,
+      color: 'from-primary-500 to-primary-600', value: artifactCount,
       path: '/artifacts', show: !!wsId,
     },
   ].filter((c) => c.show)
@@ -636,12 +678,20 @@ export default function Dashboard() {
   // page the links open.
   const usageScope = wsId ? 'in this workspace' : 'across your workspaces'
   const usageCalls = wsStats?.callCount ?? 0
+  // Failed provider attempts are not successful calls (their rows
+  // carry estimated tokens for a call that never happened), so they
+  // stay out of the headline totals - but they are labelled here
+  // instead of silently dropped, so a failed run is visible in usage
+  // instead of reading as a clean 0 next to failed runs.
+  const usageFailedCalls = wsStats?.failedCallCount ?? 0
   const usageTokens = wsStats?.totalTokens ?? 0
   const usageCost = wsStats?.totalCost ?? 0
   const platformCards = [
     {
       label: 'LLM Calls', icon: ActivityIcon, color: 'text-sky-400',
-      value: usageCalls, sub: `in the last ${DASHBOARD_WINDOW_DAYS} days · ${usageScope}`, path: '/telemetry',
+      value: usageCalls,
+      sub: `in the last ${DASHBOARD_WINDOW_DAYS} days · ${usageScope}${usageFailedCalls > 0 ? ` · ${usageFailedCalls} failed call${usageFailedCalls === 1 ? '' : 's'}` : ''}`,
+      path: '/telemetry',
     },
     {
       label: 'Tokens Processed', icon: CpuIcon, color: 'text-amber-400',
@@ -880,9 +930,9 @@ export default function Dashboard() {
             {[
               { label: 'Agents', value: agentCount, icon: BotIcon, color: 'from-emerald-500 to-emerald-600', path: '/agents' },
               { label: 'Workflows', value: workflowCount, icon: WorkflowIcon, color: 'from-primary-500 to-primary-600', path: '/workflows' },
-              { label: 'Prompts', value: wsStats?.promptCount ?? 0, icon: FileTextIcon, color: 'from-amber-500 to-amber-600', path: '/prompts' },
-              { label: 'Tools', value: wsStats?.toolCount ?? 0, icon: WrenchIcon, color: 'from-rose-500 to-rose-600', path: '/tools' },
-              { label: 'Artifacts', value: wsStats?.artifactCount ?? 0, icon: ArchiveIcon, color: 'from-primary-500 to-primary-600', path: '/artifacts' },
+              { label: 'Prompts', value: promptCount, icon: FileTextIcon, color: 'from-amber-500 to-amber-600', path: '/prompts' },
+              { label: 'Tools', value: toolCount, icon: WrenchIcon, color: 'from-rose-500 to-rose-600', path: '/tools' },
+              { label: 'Artifacts', value: artifactCount, icon: ArchiveIcon, color: 'from-primary-500 to-primary-600', path: '/artifacts' },
             ].map((card) => (
               <Link
                 key={card.label}
@@ -1129,12 +1179,17 @@ export default function Dashboard() {
                 </Link>
               </div>
               <div className="space-y-2">
-                {wsStats.recentRuns.map((run: { run_id: string; agent_name?: string; status?: string; model?: string; total_tokens?: number; cost_usd?: number; created_at?: string }) => (
+                {wsStats.recentRuns.map((run: { run_id: string; agent_name?: string; status?: string; model?: string; total_tokens?: number; cost_usd?: number; failed_calls?: number; created_at?: string }) => (
                   <div key={run.run_id} className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-surface-800/40 border border-surface-700/25 px-4 py-3">
                     <span className="text-sm font-medium text-surface-100">{run.agent_name || 'Agent'}</span>
                     <span className="text-xs text-surface-400">{run.status}</span>
                     {run.model ? <span className="text-xs text-surface-400">{run.model}</span> : null}
                     <span className="text-xs text-surface-400 tabular-nums">{(run.total_tokens ?? 0).toLocaleString()} tokens</span>
+                    {(run.failed_calls ?? 0) > 0 && (
+                      <span className="text-xs text-red-400 tabular-nums">
+                        {(run.failed_calls ?? 0)} failed call{(run.failed_calls ?? 0) === 1 ? '' : 's'}
+                      </span>
+                    )}
                     <span className="text-xs text-emerald-400 tabular-nums">${(run.cost_usd ?? 0).toFixed(4)}</span>
                     {run.created_at ? <span className="text-xs text-surface-500 ml-auto">{new Date(run.created_at).toLocaleString()}</span> : null}
                   </div>

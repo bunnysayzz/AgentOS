@@ -212,6 +212,7 @@ export const DASHBOARD_STATS_QUERY = gql`
       workspaceCount
       modelCount
       callCount
+      failedCallCount
       totalTokens
       totalCostUsd
       keyCount
@@ -241,6 +242,7 @@ export const DASHBOARD_STATS_QUERY = gql`
         telemetryEvents
         telemetryErrors
         callCount
+        failedCallCount
         totalTokens
         totalCostUsd
         runCount
@@ -252,6 +254,7 @@ export const DASHBOARD_STATS_QUERY = gql`
           model
           totalTokens
           costUsd
+          failedCalls
           createdAt
         }
       }

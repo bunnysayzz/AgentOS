@@ -26,12 +26,14 @@ vi.mock('@/services/graphql', () => ({
   // cover the list-derived counts set them explicitly.
   fetchAgents: vi.fn(),
   fetchWorkflows: vi.fn(),
+  fetchPrompts: vi.fn(),
+  fetchTools: vi.fn(),
   isGraphQLUnauthenticatedError: (err: unknown) =>
     (err as { response?: { status?: number } })?.response?.status === 401,
 }))
 
 import api from '@/services/api'
-import { fetchDashboardStats, fetchAgents, fetchWorkflows } from '@/services/graphql'
+import { fetchDashboardStats, fetchAgents, fetchWorkflows, fetchPrompts, fetchTools } from '@/services/graphql'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
@@ -318,20 +320,38 @@ describe('Dashboard - authenticated', () => {
     // Regression (W-P1-5): the dashboard showed 8 agents while the
     // Agents list showed 6, and 3 workflows next to a 1-workflow
     // list. The cards now read the same list queries the list pages
-    // render, so they agree by construction.
+    // render, so they agree by construction. B3 extends the same fix
+    // to Prompts, Tools and Artifacts: the aggregate counted
+    // soft-deleted rows the lists had already dropped, so the
+    // dashboard showed 3 prompts / 13 tools / 1 artifact next to
+    // 0 / 10 / 0 lists.
     mockAuth({ justSignedIn: false })
     mockGraphQLStats({
       workspaces: [{ id: 'ws-1', name: 'Prod' }], workspaceCount: 1,
       modelCount: 1, callCount: 0, totalTokens: 0, totalCostUsd: 0,
       keyCount: 1, configuredProviders: 1, firstWs: 'ws-1',
       workspace: {
-        agentCount: 8, workflowCount: 3, promptCount: 0, toolCount: 0,
-        secretCount: 0, artifactCount: 0, telemetryEvents: 0, telemetryErrors: 0,
+        agentCount: 8, workflowCount: 3, promptCount: 5, toolCount: 7,
+        secretCount: 0, artifactCount: 4, telemetryEvents: 0, telemetryErrors: 0,
       },
     })
     const agents = Array.from({ length: 6 }, (_, i) => ({ id: `agent-${i}`, name: `Agent ${i}` }))
     ;(fetchAgents as any).mockResolvedValue(agents)
     ;(fetchWorkflows as any).mockResolvedValue([{ id: 'wf-1', name: 'Flow 1' }])
+    ;(fetchPrompts as any).mockResolvedValue([
+      { id: 'p-1', name: 'Prompt 1' },
+      { id: 'p-2', name: 'Prompt 2' },
+    ])
+    ;(fetchTools as any).mockResolvedValue([
+      { id: 't-1', name: 'Tool 1' },
+      { id: 't-2', name: 'Tool 2' },
+      { id: 't-3', name: 'Tool 3' },
+    ])
+    ;(api.get as any).mockImplementation((url: string) =>
+      url.includes('/artifacts/')
+        ? Promise.resolve({ data: [{ id: 'art-1', name: 'Artifact 1' }] })
+        : Promise.resolve({ data: [] }),
+    )
 
     renderDashboard()
 
@@ -347,10 +367,68 @@ describe('Dashboard - authenticated', () => {
       const workflowsCard = screen.getByText('Workflows', { exact: true }).closest('a')
       expect(workflowsCard?.textContent).toContain('1')
     })
+    await waitFor(() => {
+      const promptsCard = screen.getByText('Prompts', { exact: true }).closest('a')
+      expect(promptsCard?.textContent).toContain('2')
+    })
+    await waitFor(() => {
+      const toolsCard = screen.getByText('Tools', { exact: true }).closest('a')
+      expect(toolsCard?.textContent).toContain('3')
+    })
+    await waitFor(() => {
+      const artifactsCard = screen.getByText('Artifacts', { exact: true }).closest('a')
+      expect(artifactsCard?.textContent).toContain('1')
+    })
     const agentsCard = screen.getByText('Agents', { exact: true }).closest('a')
     expect(agentsCard?.textContent).not.toContain('8')
     const workflowsCard = screen.getByText('Workflows', { exact: true }).closest('a')
     expect(workflowsCard?.textContent).not.toContain('3')
+    const promptsCard = screen.getByText('Prompts', { exact: true }).closest('a')
+    expect(promptsCard?.textContent).not.toContain('5')
+    const toolsCard = screen.getByText('Tools', { exact: true }).closest('a')
+    expect(toolsCard?.textContent).not.toContain('7')
+    const artifactsCard = screen.getByText('Artifacts', { exact: true }).closest('a')
+    expect(artifactsCard?.textContent).not.toContain('4')
+  })
+
+  it('labels failed calls in usage instead of silently dropping them', async () => {
+    // Regression (B3): failed runs were invisible in usage - the
+    // dashboard showed 1 call / 119 tokens while Telemetry showed
+    // more, and failed recent runs read "0 tokens" as if they never
+    // ran. Failed attempts stay out of the token totals (their rows
+    // carry estimated tokens for a call that never happened), but
+    // the usage card and the run row now say how many calls failed.
+    mockAuth({ justSignedIn: false })
+    mockGraphQLStats({
+      workspaces: [{ id: 'ws-1', name: 'Prod' }], workspaceCount: 1,
+      modelCount: 1, callCount: 1, failedCallCount: 2, totalTokens: 119,
+      totalCostUsd: 0.000019, keyCount: 1, configuredProviders: 1, firstWs: 'ws-1',
+      workspace: {
+        agentCount: 1, workflowCount: 0, promptCount: 0, toolCount: 0,
+        secretCount: 0, artifactCount: 0,
+        callCount: 1, failedCallCount: 2, totalTokens: 119, totalCostUsd: 0.000019,
+        telemetryEvents: 0, telemetryErrors: 0,
+        recentRuns: [
+          {
+            runId: 'r-1', agentId: 'a-1', agentName: 'Agent One',
+            status: 'failed', model: 'deepseek/deepseek-v4-flash',
+            totalTokens: 0, costUsd: 0, failedCalls: 2,
+            createdAt: '2026-12-08T10:00:00Z',
+          },
+        ],
+      },
+    })
+
+    renderDashboard()
+
+    expect(await screen.findByText('Overview')).toBeInTheDocument()
+    expect(screen.getByText('LLM Calls')).toBeInTheDocument()
+    expect(screen.getByText('in the last 7 days · in this workspace · 2 failed calls')).toBeInTheDocument()
+    // The failed run still reads 0 tokens, but the failed attempts
+    // are labelled next to it instead of vanishing.
+    expect(screen.getByText('failed')).toBeInTheDocument()
+    expect(screen.getByText('0 tokens')).toBeInTheDocument()
+    expect(screen.getByText('2 failed calls')).toBeInTheDocument()
   })
 
   it('heals a stale persisted workspace selection to the first real workspace', async () => {
