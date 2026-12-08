@@ -5,7 +5,7 @@ import {
   SaveIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
-import { fetchBudget, fetchCostBreakdown, fetchCostSummary } from '@/services/graphql'
+import { fetchBudget, fetchCostBreakdown } from '@/services/graphql'
 import { apiErrorDetail } from '@/types/api'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
@@ -138,18 +138,12 @@ function BudgetContent({ wsId }: { wsId: string }) {
     enabled: !!wsId,
   })
 
-  const { data: monthlyCosts } = useQuery({
-    queryKey: keys.budgetCosts(wsId, 'monthly'),
-    queryFn: () => fetchCostSummary({ workspaceId: wsId, period: 'monthly' }),
-    enabled: !!wsId,
-  })
-
-  const { data: dailyCosts } = useQuery({
-    queryKey: keys.budgetCosts(wsId, 'daily'),
-    queryFn: () => fetchCostSummary({ workspaceId: wsId, period: 'daily' }),
-    enabled: !!wsId,
-  })
-
+  // The headline stats read the monthly/daily totals straight off
+  // the budget query: it already returns them, so the page used to
+  // fire two extra cost-summary fetches for the same numbers and the
+  // cards waited on that second round trip. While the budget is
+  // still loading the cards show nothing instead of a confident 0
+  // that flips once the real value lands.
   const { data: breakdown } = useQuery({
     queryKey: keys.budgetBreakdown(wsId, 'monthly'),
     queryFn: () => fetchCostBreakdown({ workspaceId: wsId, period: 'monthly' }),
@@ -168,8 +162,8 @@ function BudgetContent({ wsId }: { wsId: string }) {
   })
 
   const budget: BudgetCheck | null = budgetData ?? null
-  const monthly: CostData | null = monthlyCosts ?? null
-  const daily: CostData | null = dailyCosts ?? null
+  const monthly: CostData | null = budget?.monthly ?? null
+  const daily: CostData | null = budget?.daily ?? null
   const costBreakdown: CostBreakdown | null = breakdown ?? null
 
 
@@ -190,6 +184,17 @@ function BudgetContent({ wsId }: { wsId: string }) {
         : 'Not set'
   const monthlyPct = monthlyLimit && monthly ? (monthly.total_cost_usd / monthlyLimit) * 100 : 0
   const dailyPct = dailyLimit && daily ? (daily.total_cost_usd / dailyLimit) * 100 : 0
+  // The cap line states this workspace's own budget, never the demo
+  // workspace's: a workspace with no limits set reads "No budget cap
+  // set", one with limits reads its own numbers. While the budget is
+  // still loading the line stays hidden rather than stating a cap
+  // the data has not confirmed yet.
+  const capParts: string[] = []
+  if (monthlyLimit) capParts.push(`$${monthlyLimit}/month`)
+  if (dailyLimit) capParts.push(`$${dailyLimit}/day`)
+  const capText = capParts.length > 0
+    ? `Capped at ${capParts.join(' and ')}, hard limit ${budget?.budget?.hard_limit ? 'on' : 'off'}.`
+    : 'No budget cap set for this workspace.'
 
   const startEdit = () => {
     // Existing limits stay; anything unset prefills to the demo
@@ -299,13 +304,14 @@ function BudgetContent({ wsId }: { wsId: string }) {
         }
       />
 
-      {/* The demo workspace carries its own cap ($25/month, $5/day,
-          hard limit on), set at seed time and not editable here. A
-          signed-in user can never see the demo workspace's numbers in
-          this UI, so this line is the only trace of it. */}
-      <p className="text-xs text-surface-500">
-        Demo workspace: capped at $25/month and $5/day, hard limit on.
-      </p>
+      {/* This workspace's own cap, from its budget: the demo
+          workspace's $25/month, $5/day cap used to be hardcoded here,
+          so Personal showed the demo's numbers. */}
+      {!isLoading && (
+        <p className="text-xs text-surface-500">
+          {capText}
+        </p>
+      )}
 
       {/* Alerts Banner */}
       {budget?.alerts && budget.alerts.length > 0 && (
@@ -341,17 +347,17 @@ function BudgetContent({ wsId }: { wsId: string }) {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="card">
           <DollarSignIcon size={18} className="text-emerald-400 mb-2" />
-          <p className="text-2xl font-bold">{formatSpend(monthly?.total_cost_usd ?? 0)}</p>
+          <p className="text-2xl font-bold">{isLoading ? '—' : formatSpend(monthly?.total_cost_usd ?? 0)}</p>
           <p className="text-xs text-surface-500">This Month</p>
         </div>
         <div className="card">
           <DollarSignIcon size={18} className="text-amber-400 mb-2" />
-          <p className="text-2xl font-bold">{formatSpend(daily?.total_cost_usd ?? 0)}</p>
+          <p className="text-2xl font-bold">{isLoading ? '—' : formatSpend(daily?.total_cost_usd ?? 0)}</p>
           <p className="text-xs text-surface-500">Today</p>
         </div>
         <div className="card">
           <TrendingUpIcon size={18} className="text-blue-400 mb-2" />
-          <p className="text-2xl font-bold">{monthly?.total_calls || 0}</p>
+          <p className="text-2xl font-bold">{isLoading ? '—' : (monthly?.total_calls || 0)}</p>
           <p className="text-xs text-surface-500">Calls This Month</p>
         </div>
         <div className="card">
@@ -747,7 +753,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
         <EmptyState
           icon={<DollarSignIcon size={24} />}
           title="No budget configured"
-          description="Demo workspaces cap at $25/month. Set the same for this workspace"
+          description="Set a spending limit for this workspace to control costs"
           action={<button onClick={applyDemoCap} className="btn-primary">Set the $25/month cap</button>}
         />
       )}
