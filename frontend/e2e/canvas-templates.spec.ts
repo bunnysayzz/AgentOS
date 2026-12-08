@@ -118,21 +118,22 @@ test.describe('canvas templates', () => {
       await expect(page.getByTestId(`canvas-node-${id}`)).toBeVisible()
     }
 
-    // Save, then run with test input. The drawer shows form fields for a
-    // form trigger (not the JSON editor): the stub agent answers "manager",
-    // so the true branch delivers and the false branch is skipped.
-    await page.getByTestId('canvas-save').click()
-    await expect(page.getByText('Canvas saved')).toBeVisible()
+    // Autosave only now (no Save button): wait for the canvas to go
+    // dirty first (so the Saved wait below cannot pass early on the
+    // pre-template state), then for the autosave to land.
+    await expect(page.getByText('Unsaved changes')).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 10_000 })
     await page.getByTestId('canvas-run-test').click()
     await expect(page.getByTestId('test-drawer')).toBeVisible()
     await expect(page.getByTestId('test-drawer-preflight')).toContainText('Estimated cost')
     await page.getByTestId('test-drawer-field-name').fill('Acme')
     await page.getByTestId('test-drawer-field-request').fill('need a laptop')
     // The template has two Slack deliver nodes, so the drawer asks for
-    // the write-node confirmation first. Deliveries stay stubbed on a
-    // test run; the checkbox only acknowledges the write nodes.
+    // the write-node confirmation first. The one checkbox confirms the
+    // writes; Slack deliveries stay stubbed on a test run (real delivery
+    // only ever goes to the email test inbox).
     await expect(page.getByTestId('test-drawer-write-nodes')).toBeVisible()
-    await page.getByTestId('test-drawer-confirm-writes').check()
+    await page.getByTestId('test-drawer-deliver-for-real').check()
     await page.getByTestId('test-drawer-run').click()
 
     const banner = page.getByTestId('canvas-run-banner')

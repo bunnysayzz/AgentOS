@@ -15,6 +15,7 @@ vi.mock('@/services/graphql', () => ({
 }))
 
 import api from '@/services/api'
+import { executeCanvasWorkflow, startCanvasWorkflow } from '@/services/graphql'
 
 const workflow = {
   id: 'wf-1',
@@ -97,6 +98,16 @@ describe('TestDrawer', () => {
     expect(run).toBeDisabled()
     await userEvent.click(screen.getByTestId('test-drawer-deliver-for-real'))
     expect(run).toBeEnabled()
+    // Slack-only run: the box confirms the writes, but real delivery
+    // stays off (test-target-or-skip), so the run never fires the
+    // real webhook from a test.
+    ;(executeCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'exec-1' })
+    ;(startCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({})
+    await userEvent.click(run)
+    await waitFor(() => expect(executeCanvasWorkflow).toHaveBeenCalled())
+    expect(executeCanvasWorkflow).toHaveBeenCalledWith(
+      expect.objectContaining({ deliverForReal: false }),
+    )
   })
 
   it('prefills the test inbox with the signed-in user email for email deliveries', async () => {
@@ -118,6 +129,14 @@ describe('TestDrawer', () => {
     expect(screen.getByTestId('test-drawer-run')).toBeDisabled()
     await userEvent.click(screen.getByTestId('test-drawer-deliver-for-real'))
     expect(screen.getByTestId('test-drawer-run')).toBeEnabled()
+    // Email run: the box sends for real, to the prefilled inbox.
+    ;(executeCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'exec-1' })
+    ;(startCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({})
+    await userEvent.click(screen.getByTestId('test-drawer-run'))
+    await waitFor(() => expect(executeCanvasWorkflow).toHaveBeenCalled())
+    expect(executeCanvasWorkflow).toHaveBeenCalledWith(
+      expect.objectContaining({ deliverForReal: true, deliverEmailTo: 'me@example.com' }),
+    )
   })
 
   it('disables Run with the block reason when the preflight is blocked', async () => {

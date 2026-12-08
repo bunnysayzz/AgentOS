@@ -106,11 +106,8 @@ test.describe('workflow canvas', () => {
     await page.getByTestId('palette-node-condition').click()
     await expect.poll(nodeCount).toBe(before + 2)
 
-    // Save (explicit, or the 2s autosave) and wait for the Saved state.
-    const saveButton = page.getByTestId('canvas-save')
-    if (await saveButton.isEnabled()) {
-      await saveButton.click()
-    }
+    // Autosave only now (no Save button): wait for the Saved state
+    // after the 2s autosave.
     await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 10_000 })
 
     // Reload: the detail page defaults to the canvas tab (C8), so the
@@ -123,7 +120,7 @@ test.describe('workflow canvas', () => {
     await expect(page.getByText('Condition (IF)').first()).toBeVisible()
   })
 
-  test('overview shows the canvas edit card, no steps list', async ({ page }) => {
+  test('overview shows the trigger settings card', async ({ page }) => {
     const seeded = page.getByText('Research Brief', { exact: true })
     if ((await seeded.count()) > 0) {
       await seeded.first().click()
@@ -134,9 +131,11 @@ test.describe('workflow canvas', () => {
     }
     await page.waitForURL(/\/workflows\/[^/]+$/)
     // A new workflow opens on the canvas tab; switch to Overview.
-    // C8 removed the steps list: Overview now points back at the canvas.
+    // The old "The canvas is the editor" card is gone: Overview now
+    // carries the trigger settings where the trigger badge is.
     await page.getByRole('tab', { name: 'Overview', exact: true }).click()
-    await expect(page.getByText('The canvas is the editor')).toBeVisible()
+    await expect(page.getByTestId('trigger-type-select')).toBeVisible()
+    await expect(page.getByTestId('trigger-save')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Edit steps' })).toHaveCount(0)
     await page.getByRole('button', { name: 'Open canvas' }).click()
     await expect(page.getByTestId('workflow-canvas')).toBeVisible()

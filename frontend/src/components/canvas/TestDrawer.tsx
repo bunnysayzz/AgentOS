@@ -130,12 +130,16 @@ export default function TestDrawer({
       // move until it is started, so start it right away. If the start
       // fails the execution stays pending and can be started from the
       // Executions tab instead.
+      // Real delivery only ever goes to the email test inbox: a checked
+      // box on a Slack/webhook node would fire the real webhook from a
+      // test run (the template placeholder target fails the run), so
+      // those stay on test-target-or-skip like any other test run.
       const execution = await executeCanvasWorkflow({
         workspaceId: wsId,
         id: workflow.id,
         inputData,
         isTest: true,
-        deliverForReal,
+        deliverForReal: deliverForReal && emailDeliverNodes.length > 0,
         deliverEmailTo: deliverEmailTo.trim() || undefined,
       })
       await startCanvasWorkflow({ workspaceId: wsId, id: execution.id })

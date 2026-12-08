@@ -136,13 +136,9 @@ test.describe('canvas debug', () => {
     const agentSelect = page.getByTestId('inspector-field-agent_id')
     await expect(agentSelect).toBeVisible()
     await agentSelect.selectOption(goodAgentId)
-    // Autosave fires 2s after the change, so the button may already be
-    // disabled; either way wait until the save has landed.
-    const saveButton = page.getByTestId('canvas-save')
-    if (await saveButton.isEnabled()) {
-      await saveButton.click()
-    }
-    await expect(saveButton).toBeDisabled()
+    // Autosave fires 2s after the change: wait until the save has
+    // landed (no Save button any more).
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 10_000 })
 
     // Re-open the drawer: the debug pin survived, input is the original.
     await page.getByTestId('canvas-run-test').click()
