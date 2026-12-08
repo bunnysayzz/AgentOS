@@ -50,6 +50,8 @@ export const keys = {
   workflowFormDef: (id: QueryKeyId) => ['workflow-form-def', id] as const,
   workflowNodeTypes: (wsId: QueryKeyId) => ['workflow-node-types', wsId] as const,
   wfExecutions: (id: QueryKeyId) => ['wf-executions', id] as const,
+  webhookAccess: (wsId: QueryKeyId, workflowId: QueryKeyId) =>
+    ['webhook-access', wsId, workflowId] as const,
   wfExecutionGraph: (wsId: QueryKeyId, execId: QueryKeyId) =>
     ['wf-execution-graph', wsId, execId] as const,
 

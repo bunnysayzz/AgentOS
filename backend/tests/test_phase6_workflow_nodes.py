@@ -623,34 +623,34 @@ class TestLoopNodes:
     async def test_approval_gate_inside_loop_body_is_refused(
         self, db_session, ws, plain_agent, fake_plain
     ):
+        # Save-time rejection now: the gate never reaches the walker,
+        # so the run cannot fail halfway through the loop's iterations.
         fake_plain('["a"]')
-        wf = await _make_workflow(
-            db_session,
-            ws,
-            "Loop Gate Flow",
-            {
-                "nodes": [
-                    {"id": "list", "type": "agent", "name": "Plain Agent"},
-                    {
-                        "id": "each",
-                        "type": "loop",
-                        "name": "For each",
-                        "config": {
-                            "items": "{{list.response}}",
-                            "nodes": [
-                                {"id": "gate", "type": "approval_gate", "name": "Check"},
-                                {"id": "process", "type": "agent", "name": "Plain Agent"},
-                            ],
-                            "edges": [{"source": "gate", "target": "process"}],
+        with pytest.raises(workflow_service.InvalidDAGError, match="not supported inside"):
+            await _make_workflow(
+                db_session,
+                ws,
+                "Loop Gate Flow",
+                {
+                    "nodes": [
+                        {"id": "list", "type": "agent", "name": "Plain Agent"},
+                        {
+                            "id": "each",
+                            "type": "loop",
+                            "name": "For each",
+                            "config": {
+                                "items": "{{list.response}}",
+                                "nodes": [
+                                    {"id": "gate", "type": "approval_gate", "name": "Check"},
+                                    {"id": "process", "type": "agent", "name": "Plain Agent"},
+                                ],
+                                "edges": [{"source": "gate", "target": "process"}],
+                            },
                         },
-                    },
-                ],
-                "edges": [{"source": "list", "target": "each"}],
-            },
-        )
-        done = await _run(db_session, wf)
-        assert done["status"] == WorkflowExecutionStatus.FAILED.value
-        assert "not supported inside" in (done["error_message"] or "")
+                    ],
+                    "edges": [{"source": "list", "target": "each"}],
+                },
+            )
 
 
 # ─── Sub-workflow nodes ───────────────────────────────────────
@@ -1436,12 +1436,15 @@ class TestMergeNodes:
             ],
         }
 
-    async def test_wait_for_all_true_skips_when_branch_missing(self, db_session, ws):
+    async def test_wait_for_all_true_runs_on_resolved_branches(self, db_session, ws):
+        # A skipped branch counts as arrived empty: the merge waits
+        # until every branch has resolved, then merges what arrived
+        # instead of never firing.
         wf = await _make_workflow(db_session, ws, "Merge wait", self._branch_dag(True))
         execution = await _run(db_session, wf, input_data={"flag": "no"})
         assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
-        nodes = await _nodes(db_session, execution["id"])
-        assert nodes["Merge"]["status"] == NodeStatus.SKIPPED.value
+        results = (execution.get("output_data") or {}).get("results") or {}
+        assert results["m"]["items"] == ["a"]
 
     async def test_wait_for_all_false_runs_on_first_branch(self, db_session, ws):
         wf = await _make_workflow(db_session, ws, "Merge nowait", self._branch_dag(False))

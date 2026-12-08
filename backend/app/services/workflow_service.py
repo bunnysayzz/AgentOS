@@ -149,11 +149,37 @@ def validate_dag(dag: dict | None) -> list[str]:
 
     _validate_workflow_node_configs(nodes, errors)
     _validate_state_keys(dag, errors)
+    _validate_no_approval_in_loops(nodes, errors)
 
     if node_ids and _has_cycle(nodes, edges):
         errors.append("DAG contains a cycle - workflows must be acyclic")
 
     return errors
+
+
+_APPROVAL_TYPES = ("approval_gate", "approval", "human_input")
+
+
+def _validate_no_approval_in_loops(nodes: list[dict], errors: list[str], loop_name: str | None = None) -> None:
+    """Approval gates cannot run inside a loop or sub-workflow body.
+
+    The walker raises for a gate at depth > 0, so a loop that contains
+    one only fails at runtime, after the earlier iterations already
+    ran. Reject it at save time instead, recursing into nested loops.
+    """
+    for node in nodes:
+        ntype = (node.get("type") or "").lower()
+        config = node.get("config") or {}
+        if ntype in ("loop", "iteration"):
+            body = config.get("nodes") or []
+            if isinstance(body, list):
+                _validate_no_approval_in_loops(body, errors, loop_name=node.get("name") or node.get("id"))
+        elif ntype in _APPROVAL_TYPES:
+            where = f" inside loop '{loop_name}'" if loop_name else ""
+            errors.append(
+                f"Node '{node.get('name') or node.get('id')}': approval gates are not "
+                f"supported{where}: the loop would re-enter with stale approval state"
+            )
 
 
 def validate_dag_warnings(dag: dict | None) -> list[str]:
@@ -671,6 +697,21 @@ async def list_workspace_workflows(
 
 async def update_workflow(db: AnyDB, workflow: dict, wf_in: WorkflowUpdate) -> dict:
     update_data = wf_in.model_dump(exclude_unset=True)
+
+    # Optimistic concurrency: a client that sends the version it based
+    # its edit on gets a 409 instead of silently overwriting a newer
+    # save from another tab or user. Absent when the client does not
+    # send it (pin and trigger patches), so those keep working.
+    expected_version = update_data.pop("expected_version", None)
+    if expected_version is not None:
+        current_version = workflow.get("version") or 1
+        if int(expected_version) != int(current_version):
+            raise WorkflowError(
+                "Workflow was updated by someone else "
+                f"(now version {current_version}, your edit was based on "
+                f"version {expected_version}). Reload and reapply your changes.",
+                status_code=409,
+            )
 
     if "dag_definition" in update_data and update_data["dag_definition"]:
         errors = await validate_dag_with_workspace(

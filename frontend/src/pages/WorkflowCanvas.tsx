@@ -21,7 +21,7 @@ import {
 } from '@/services/graphql'
 import { useCanvasStore } from '@/stores/canvas'
 import { useConfirmStore } from '@/stores/confirmStore'
-import { apiErrorMessage, type WorkflowExecution } from '@/types/api'
+import { apiErrorMessage, isApiError, type WorkflowExecution } from '@/types/api'
 import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
 import { getApiBaseUrl } from '@/utils/runtimeEnv'
@@ -45,6 +45,21 @@ function TriggerDetails({ wsId, workflow }: { wsId: string; workflow: WF }) {
   const [copied, setCopied] = useState<string | null>(null)
   const [webhookPath, setWebhookPath] = useState<string | null>(null)
   const type = (workflow.trigger_type || 'manual').toLowerCase()
+
+  // The webhook token is Admin-only, so the button is only offered to
+  // callers who can use it. While the check loads the button stays
+  // (the common admin case never flashes); once it answers false the
+  // button is replaced by a note instead of a 403 toast.
+  const { data: webhookAccess } = useQuery({
+    queryKey: keys.webhookAccess(wsId, workflow.id),
+    queryFn: () =>
+      api
+        .get<{ can_manage_webhook?: boolean }>(`/workspaces/${wsId}/workflows/${workflow.id}/webhook-access`)
+        .then((r) => r.data),
+    enabled: type === 'webhook',
+    staleTime: 5 * 60_000,
+  })
+  const canManageWebhook = webhookAccess ? webhookAccess.can_manage_webhook !== false : true
 
   const getToken = useMutation({
     mutationFn: () =>
@@ -86,7 +101,7 @@ function TriggerDetails({ wsId, workflow }: { wsId: string; workflow: WF }) {
               {copied === 'webhook-test' ? '✓ Copied' : 'Copy test URL'}
             </button>
           </>
-        ) : (
+        ) : canManageWebhook ? (
           <button
             type="button"
             onClick={() => getToken.mutate()}
@@ -95,6 +110,8 @@ function TriggerDetails({ wsId, workflow }: { wsId: string; workflow: WF }) {
           >
             {getToken.isPending ? 'Generating…' : 'Get webhook URL'}
           </button>
+        ) : (
+          <span className="text-xs text-surface-500">Webhook URL needs a workspace Admin.</span>
         )}
       </>
     )
@@ -155,6 +172,16 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   // a new error shows it again.
   const [autosaveNoteDismissedFor, setAutosaveNoteDismissedFor] = useState<string | null>(null)
   const saveRef = useRef<() => void>(() => {})
+  // Latest workflow version this tab knows about: every save sends
+  // it as expected_version, and every successful PATCH (save or pin)
+  // moves it to the version the server returned, so a save is never
+  // based on a version this tab already overwrote.
+  const versionRef = useRef(workflow.version ?? 1)
+  useEffect(() => {
+    if (workflow.version != null && workflow.version > versionRef.current) {
+      versionRef.current = workflow.version
+    }
+  }, [workflow.version])
 
   // ── C7 run mode: a watched test run, polled every 2s until terminal.
   const [activeExecutionId, setActiveExecutionId] = useState<string | null>(null)
@@ -236,13 +263,32 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
 
   const saveMutation = useMutation({
     mutationFn: (dag: DagDefinition) =>
-      api.patch(`/workspaces/${wsId}/workflows/${workflow.id}`, { dag_definition: dag }).then((r) => r.data),
-    onSuccess: () => {
+      api
+        .patch(`/workspaces/${wsId}/workflows/${workflow.id}`, {
+          dag_definition: dag,
+          expected_version: versionRef.current,
+        })
+        .then((r) => r.data),
+    onSuccess: (data) => {
+      if (typeof data?.version === 'number') versionRef.current = data.version
       markSaved()
       qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
       toast.success('Canvas saved', 'The workflow DAG is updated.')
     },
-    onError: (err: unknown) => toast.error('Could not save canvas', apiErrorMessage(err)),
+    onError: (err: unknown) => {
+      if (isApiError(err) && err.response?.status === 409) {
+        // Another tab or user saved a newer version. Refresh the
+        // workflow so the next save is based on it; the canvas keeps
+        // the user's unsaved edits, it never reloads under them.
+        qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
+        toast.error(
+          'Canvas changed elsewhere',
+          'Someone saved a newer version of this workflow. Reload the page, then reapply your changes.',
+        )
+        return
+      }
+      toast.error('Could not save canvas', apiErrorMessage(err))
+    },
   })
 
   // Template apply (C8): a template built for another trigger switches
@@ -525,14 +571,15 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   }, [])
 
   const rerunNode = useMutation({
-    mutationFn: (nodeId: string) =>
+    mutationFn: ({ nodeId, inputOverride }: { nodeId: string; inputOverride?: Record<string, unknown> | null }) =>
       runCanvasSingleNode({
         workspaceId: wsId,
         workflowId: workflow.id,
         executionId: (activeExecution?.id || lastRun?.id) as string,
         nodeId,
+        ...(inputOverride ? { inputOverride } : {}),
       }),
-    onMutate: (nodeId: string) => setRerunningNodeId(nodeId),
+    onMutate: ({ nodeId }) => setRerunningNodeId(nodeId),
     onSettled: () => setRerunningNodeId(null),
     onSuccess: (execution) => {
       toast.success('Node re-run started', 'Upstream outputs are replayed, only this node onward runs.')
@@ -561,10 +608,12 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
       return api
         .patch(`/workspaces/${wsId}/workflows/${workflow.id}`, {
           dag_definition: { ...dag, pinData },
+          expected_version: versionRef.current,
         })
         .then((r) => r.data)
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
+      if (typeof data?.version === 'number') versionRef.current = data.version
       qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
     },
     onError: (err: unknown) => toast.error('Could not save pin', apiErrorMessage(err)),
@@ -946,7 +995,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             version: workflow.version,
           }}
           runExecution={inspectorExecution}
-          onRerunNode={(nodeId) => rerunNode.mutate(nodeId)}
+          onRerunNode={(nodeId, inputOverride) => rerunNode.mutate({ nodeId, inputOverride })}
           rerunningNodeId={rerunningNodeId}
           pinnedOutputs={
             ((workflow.dag_definition as { pinData?: Record<string, unknown> } | undefined)?.pinData as
