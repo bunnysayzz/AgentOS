@@ -23,7 +23,14 @@ export default function McpCalls() {
   const callList: Call[] = Array.isArray(callsQuery.data) ? callsQuery.data : []
   const totalTokens = callList.reduce((s, c) => s + (c.prompt_tokens || 0) + (c.completion_tokens || 0), 0)
   const totalCost = callList.reduce((s, c) => s + (c.cost_usd || 0), 0)
-  const recentCalls = callList.slice(-5).reverse()
+  // Newest call by created_at: the list below renders callList in the
+  // same newest-first order the API returns, so the card must read the
+  // same head row. The old code took callList.slice(-5).reverse(), which
+  // is the five OLDEST rows, so the card showed the oldest call.
+  const latestCall = callList.reduce<Call | undefined>(
+    (max, c) => (!max || (c.created_at || '') > (max.created_at || '') ? c : max),
+    undefined,
+  )
 
   return (
     <div className="grid gap-3">
@@ -31,7 +38,7 @@ export default function McpCalls() {
         <StatCard icon={PhoneIcon} label="Total Calls" value={callList.length} sub="all time" color="from-primary-500 to-primary-600" />
         <StatCard icon={ActivityIcon} label="Total Tokens" value={totalTokens.toLocaleString()} sub="in + out" color="from-amber-500 to-amber-600" />
         <StatCard icon={DollarSignIcon} label="Total Cost" value={fmtUsd(totalCost)} sub={`avg ${callList.length ? (totalCost / callList.length).toFixed(6) : '0.000000'}/call`} color="from-emerald-500 to-emerald-600" />
-        <StatCard icon={ClockIcon} label="Latest Call" value={recentCalls.length > 0 ? recentCalls[0].created_at?.slice(0, 10) : '-'} sub={recentCalls[0]?.model_name || 'no activity yet'} color="from-sky-500 to-sky-600" />
+        <StatCard icon={ClockIcon} label="Latest Call" value={latestCall ? latestCall.created_at?.slice(0, 10) : '-'} sub={latestCall?.model_name || 'no activity yet'} color="from-sky-500 to-sky-600" />
       </div>
 
       {callsQuery.isLoading ? (

@@ -74,6 +74,30 @@ describe('McpCalls', () => {
     expect(screen.getByText('Success')).toBeInTheDocument()
   }, 15_000)
 
+  it('shows the newest call in the Latest Call card, not the oldest', async () => {
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.endsWith('/mcp/calls'))
+        return Promise.resolve({
+          // Newest first, as the API returns them.
+          data: [
+            { id: 'c3', model_name: 'deepseek-chat', provider: 'deepseek', prompt_tokens: 10, completion_tokens: 5, cost_usd: 0.0001, created_at: '2026-12-08T10:00:00Z', status: 'error' },
+            { id: 'c2', model_name: 'gpt-4o', provider: 'openai', prompt_tokens: 20, completion_tokens: 10, cost_usd: 0.0002, created_at: '2026-12-07T12:00:00Z', status: 'success' },
+            { id: 'c1', model_name: 'gpt-4o-mini', provider: 'openai', prompt_tokens: 100, completion_tokens: 50, cost_usd: 0.0001, created_at: '2026-12-07T00:00:00Z', status: 'success' },
+          ],
+        })
+      return Promise.resolve({ data: [] })
+    })
+    queryClient.clear()
+    renderWithClient(<McpCalls />)
+    await screen.findByText(/15 tokens/, {}, { timeout: 10_000 })
+    // Newest model + date show twice: the call row and the Latest Call card.
+    expect(screen.getAllByText('deepseek-chat')).toHaveLength(2)
+    expect(screen.getAllByText('2026-12-08')).toHaveLength(2)
+    // Oldest date shows only in its own row, never in the card.
+    expect(screen.getAllByText('2026-12-07')).toHaveLength(2)
+    expect(screen.getByText('Failed')).toBeInTheDocument()
+  }, 15_000)
+
   it('points at the Playground when there are no calls', async () => {
     ;(api.get as any).mockResolvedValue({ data: [] })
     queryClient.clear()
