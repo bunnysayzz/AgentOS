@@ -9,7 +9,8 @@ except Web Search and Web Extract (Tavily first, Exa as the multi-hop
 fallback, DuckDuckGo last with no key; the keyed ones
 read their key from the workspace Secrets at call time), GitHub
 Search (public repos and issues need no token; code search needs a
-GITHUB_TOKEN secret), and Send Email (deployment SMTP setting, off
+GITHUB_TOKEN secret; file contents reads one file or lists one
+directory), and Send Email (deployment SMTP setting, off
 unless configured).
 
 The three workspace tools the demo seed binds to its demo agents
@@ -28,6 +29,7 @@ failures and report permanent ones the same way it does for HTTP tools.
 """
 
 import ast
+import base64
 import json
 import logging
 import operator
@@ -281,6 +283,7 @@ _search_counts: dict[str, int] = {}
 def reset_search_budgets() -> None:
     """Clear the per-run search counters (tests)."""
     _search_counts.clear()
+    _github_code_search_counts.clear()
 
 
 def _search_budget_error(execution_id: str | None) -> dict | None:
@@ -730,14 +733,229 @@ async def _extract_exa(url: str, max_chars: int, api_key: str) -> dict | None:
 
 
 # ─── GitHub search ──────────────────────────────────────────────
-# Public repositories and issues search need no token (60 requests an
-# hour unauthenticated). Code search needs auth, so it reads the
-# workspace GITHUB_TOKEN secret and fails with a clear message when
-# there is none, instead of returning GitHub's 401. A token also
-# lifts the rate limit for the other kinds, so it is used whenever
-# the workspace has one.
+# Three operations behind one tool, matching the official MCP
+# server's split: search_repositories, search_code, and
+# get_file_contents (kind "file_contents" here, same slug, so the
+# seeded public row and every agent bound to it keep working).
+#
+# Public repositories and issues search need no token (10 requests a
+# minute unauthenticated, 30 with one). Code search needs auth, so it
+# reads the workspace GITHUB_TOKEN secret and fails with a clear
+# message when there is none, instead of returning GitHub's 401. A
+# token also lifts the rate limit for the other kinds, so it is used
+# whenever the workspace has one. The token is a fine-grained PAT
+# with no permissions: that is enough for /search/code.
+#
+# Code search is the binding constraint (10/min), so a run gets at
+# most 3 code searches; repositories, issues and file reads do not
+# count against it. Queries are validated before they reach GitHub
+# (max 256 chars, max 5 AND/OR/NOT, code search needs a real term),
+# and GitHub's own failures come back in plain language: 422 means
+# no access to a repo in the query, 403/429 names the reset time
+# from the rate-limit headers instead of a generic failure.
 
-_GITHUB_SEARCH_KINDS = {"repositories", "issues", "code"}
+_GITHUB_SEARCH_KINDS = {"repositories", "issues", "code", "file_contents"}
+
+_GITHUB_SORTS = {
+    "repositories": {"stars", "forks", "help-wanted-issues", "updated"},
+    "issues": {"comments", "created", "updated"},
+    "code": {"indexed"},
+}
+
+_GITHUB_QUERY_MAX_CHARS = 256
+_GITHUB_QUERY_MAX_OPERATORS = 5
+
+# How many code searches one run may make. The GitHub limit is
+# 10/min, so one looping agent would burn it for everyone.
+MAX_CODE_SEARCHES_PER_RUN = 3
+
+# File text returned to the model, capped so one huge file cannot
+# flood the run. Larger files come back truncated, flagged as such.
+_GITHUB_FILE_MAX_CHARS = 100_000
+
+_github_code_search_counts: dict[str, int] = {}
+
+_OPERATOR_RE = re.compile(r"\b(?:AND|OR|NOT)\b", re.IGNORECASE)
+_QUALIFIER_RE = re.compile(r"(?:^|\s)[a-z][a-z0-9_-]*:[^\s]+", re.IGNORECASE)
+
+
+def _github_query_problem(query: str, kind: str) -> str | None:
+    """The validation problem with a search query, else None."""
+    if len(query) > _GITHUB_QUERY_MAX_CHARS:
+        return (
+            f"github-search query is too long "
+            f"({len(query)} characters, max {_GITHUB_QUERY_MAX_CHARS})"
+        )
+    if len(_OPERATOR_RE.findall(query)) > _GITHUB_QUERY_MAX_OPERATORS:
+        return "github-search query has too many AND/OR/NOT operators (max 5)"
+    if kind == "code":
+        # Strip qualifiers (repo:, language:, path:, in:, ...) and
+        # operators: a code search needs a real search term left.
+        terms = _OPERATOR_RE.sub(" ", _QUALIFIER_RE.sub(" ", query)).strip()
+        if not terms:
+            return (
+                "github-search code search needs a search term, not only "
+                "qualifiers like repo: or language:"
+            )
+    return None
+
+
+def _github_code_budget_error(execution_id: str | None) -> dict | None:
+    """The budget error when this run already used its code searches, else None."""
+    if not execution_id:
+        return None
+    if _github_code_search_counts.get(execution_id, 0) >= MAX_CODE_SEARCHES_PER_RUN:
+        return {
+            "ok": False,
+            "error": (
+                "GitHub code search budget for this run is used up "
+                f"({MAX_CODE_SEARCHES_PER_RUN} code searches per run). "
+                "Continue with the results already gathered."
+            ),
+            "budget_exceeded": True,
+        }
+    return None
+
+
+def _count_github_code_search(execution_id: str | None) -> None:
+    """Count one code search against this run's budget."""
+    if not execution_id:
+        return
+    if (
+        execution_id not in _github_code_search_counts
+        and len(_github_code_search_counts) >= _MAX_TRACKED_SEARCH_RUNS
+    ):
+        _github_code_search_counts.pop(next(iter(_github_code_search_counts)))
+    _github_code_search_counts[execution_id] = (
+        _github_code_search_counts.get(execution_id, 0) + 1
+    )
+
+
+def _resp_headers(resp) -> dict:
+    """Response headers lower-cased, tolerant of test doubles."""
+    return {
+        str(k).lower(): str(v)
+        for k, v in dict(getattr(resp, "headers", {}) or {}).items()
+    }
+
+
+def _github_reset_iso(headers: dict) -> str | None:
+    """The X-RateLimit-Reset header as an ISO timestamp, else None."""
+    try:
+        return datetime.fromtimestamp(
+            int(headers.get("x-ratelimit-reset")), tz=timezone.utc
+        ).isoformat()
+    except (TypeError, ValueError):
+        return None
+
+
+def _github_rate_limit_error(headers: dict, what: str = "search") -> dict:
+    """A 403/429 surfaced as a rate limit with its reset time.
+
+    Deliberately no ``retryable`` flag: the run retry layer treats
+    it as "try again", and retrying immediately only hits the same
+    wall. The message names the reset time when GitHub gives one.
+    """
+    limit = headers.get("x-ratelimit-limit")
+    remaining = headers.get("x-ratelimit-remaining")
+    reset_at = _github_reset_iso(headers)
+    detail = f"GitHub {what} rate limit reached"
+    if limit:
+        detail += f" ({limit} per minute)"
+    if remaining is not None:
+        detail += f", {remaining} left"
+    detail += "."
+    if reset_at:
+        when = reset_at[11:16]
+        detail += f" It resets at {when} UTC."
+    detail += " Add a GITHUB_TOKEN secret to raise it, or wait for the reset."
+    result: dict = {
+        "ok": False,
+        "error": detail,
+        "rate_limited": True,
+    }
+    if reset_at:
+        result["reset_at"] = reset_at
+    return result
+
+
+async def _github_token(ctx: dict | None) -> str | None:
+    """The workspace GITHUB_TOKEN secret, resolved at call time."""
+    db = (ctx or {}).get("db")
+    workspace_id = (ctx or {}).get("workspace_id")
+    if db is None or not workspace_id:
+        return None
+    from app.services import secret_service
+
+    return await secret_service.get_secret_value_by_slug(
+        db, workspace_id, "GITHUB_TOKEN"
+    )
+
+
+async def test_github_connection(db, workspace_id: str) -> dict:
+    """One cheap repository search against the workspace token.
+
+    Reports the search quota from the response headers (30/min
+    authenticated, 10/min without a token) plus whether a token is
+    set, so the Secrets page Test connection button can show it.
+    Never returns the token. Code search has its own tighter limit
+    (10/min), reported alongside.
+    """
+    token = await _github_token({"db": db, "workspace_id": workspace_id})
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "AgentOS/1.0"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.get(
+                "https://api.github.com/search/repositories",
+                params={"q": "stars:>0", "per_page": 1},
+                headers=headers,
+            )
+            if resp.status_code == 401:
+                return {
+                    "ok": False,
+                    "error": (
+                        "GitHub rejected the GITHUB_TOKEN secret. "
+                        "Check the token on the Secrets page."
+                    ),
+                }
+            if resp.status_code in (403, 429):
+                return _github_rate_limit_error(_resp_headers(resp))
+            resp.raise_for_status()
+            payload = resp.json()
+    except httpx.HTTPStatusError as exc:
+        return {
+            "ok": False,
+            "error": f"github connection test failed: HTTP {exc.response.status_code}",
+        }
+    except Exception as exc:  # noqa: BLE001 - network failure is a retryable tool error
+        logger.warning("github-search connection test failed: %s", exc)
+        return {
+            "ok": False,
+            "error": f"github connection test failed: {exc}",
+            "retryable": True,
+        }
+    hdrs = _resp_headers(resp)
+    try:
+        limit = int(hdrs.get("x-ratelimit-limit"))
+    except (TypeError, ValueError):
+        limit = 30 if token else 10
+    try:
+        remaining = int(hdrs.get("x-ratelimit-remaining"))
+    except (TypeError, ValueError):
+        remaining = None
+    return {
+        "ok": True,
+        "data": {
+            "authenticated": bool(token),
+            "search_per_minute": limit,
+            "remaining": remaining,
+            "reset_at": _github_reset_iso(hdrs),
+            "code_search_per_minute": 10,
+            "total_count": payload.get("total_count", 0),
+        },
+    }
 
 
 def _github_search_item(kind: str, item: dict) -> dict:
@@ -758,38 +976,171 @@ def _github_search_item(kind: str, item: dict) -> dict:
             "repository": "/".join(parts[-2:]) if len(parts) >= 2 else "",
         }
     repo = item.get("repository") or {}
-    return {
+    out = {
         "name": item.get("name") or "",
         "path": item.get("path") or "",
         "repository": repo.get("full_name") or "",
         "url": item.get("html_url") or "",
     }
+    # text-match fragments so the agent can see the matching lines
+    # without reading the whole file.
+    matches = [
+        str(tm.get("fragment") or "")
+        for tm in (item.get("text_matches") or [])
+        if isinstance(tm, dict) and tm.get("fragment")
+    ]
+    if matches:
+        out["matches"] = matches[:2]
+    return out
+
+
+async def _github_file_contents(params: dict, ctx: dict | None = None) -> dict:
+    """Read one file (or list one directory) from a GitHub repo.
+
+    GET /repos/{owner}/{repo}/contents/{path}. Public repos work
+    without a token; the workspace token is used when one is set, so
+    private repos the token can read work too. File text is capped
+    and flagged truncated, so one huge file cannot flood the run.
+    """
+    repository = str(params.get("repository") or "").strip()
+    path = str(params.get("path") or "").strip().lstrip("/")
+    if not repository:
+        return {
+            "ok": False,
+            "error": "github-search file_contents needs a 'repository' argument (owner/repo)",
+        }
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        return {
+            "ok": False,
+            "error": f"github-search repository must look like owner/repo, got '{repository}'",
+        }
+    if not path:
+        return {"ok": False, "error": "github-search file_contents needs a 'path' argument"}
+    if ".." in path.split("/"):
+        return {"ok": False, "error": "github-search path must not contain .."}
+    token = await _github_token(ctx)
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "AgentOS/1.0"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.get(
+                f"https://api.github.com/repos/{repository}/contents/{path}",
+                headers=headers,
+            )
+            if resp.status_code == 404:
+                return {
+                    "ok": False,
+                    "error": f"No file or folder at {path} in {repository}.",
+                }
+            if resp.status_code == 401:
+                return {
+                    "ok": False,
+                    "error": (
+                        "GitHub rejected the GITHUB_TOKEN secret. "
+                        "Check the token on the Secrets page."
+                    ),
+                }
+            if resp.status_code in (403, 429):
+                return _github_rate_limit_error(_resp_headers(resp), "request")
+            resp.raise_for_status()
+            payload = resp.json()
+    except httpx.HTTPStatusError as exc:
+        return {
+            "ok": False,
+            "error": f"github file read failed: HTTP {exc.response.status_code}",
+        }
+    except Exception as exc:  # noqa: BLE001 - network failure is a retryable tool error
+        logger.warning("github-search file read failed for %r: %s", path, exc)
+        return {"ok": False, "error": f"github file read failed: {exc}", "retryable": True}
+    if isinstance(payload, list):
+        return {
+            "ok": True,
+            "data": {
+                "repository": repository,
+                "path": path,
+                "type": "directory",
+                "entries": [
+                    {
+                        "name": entry.get("name") or "",
+                        "path": entry.get("path") or "",
+                        "type": entry.get("type") or "",
+                        "size": entry.get("size") or 0,
+                    }
+                    for entry in payload
+                    if isinstance(entry, dict)
+                ],
+            },
+        }
+    if not isinstance(payload, dict) or payload.get("type") != "file":
+        return {
+            "ok": False,
+            "error": f"{path} in {repository} is not a readable file.",
+        }
+    if payload.get("encoding") != "base64" or not payload.get("content"):
+        return {
+            "ok": False,
+            "error": f"GitHub gave no readable content for {path}.",
+        }
+    try:
+        raw = base64.b64decode(payload["content"], validate=False)
+        text = raw.decode("utf-8")
+    except Exception:  # noqa: BLE001 - binary content is a tool error, not a crash
+        return {
+            "ok": False,
+            "error": f"{path} in {repository} is not a text file.",
+        }
+    truncated = len(text) > _GITHUB_FILE_MAX_CHARS
+    return {
+        "ok": True,
+        "data": {
+            "repository": repository,
+            "path": path,
+            "type": "file",
+            "size_bytes": payload.get("size") or len(raw),
+            "content": text[:_GITHUB_FILE_MAX_CHARS],
+            "truncated": truncated,
+        },
+    }
 
 
 async def _github_search(params: dict, ctx: dict | None = None) -> dict:
-    query = str(params.get("query") or "").strip()
-    if not query:
-        return {"ok": False, "error": "github-search needs a 'query' argument"}
     kind = str(params.get("kind") or "repositories").strip().lower()
     if kind not in _GITHUB_SEARCH_KINDS:
         return {
             "ok": False,
-            "error": f"github-search kind must be one of repositories, issues, code, got '{kind}'",
+            "error": (
+                "github-search kind must be one of repositories, issues, "
+                f"code, file_contents, got '{kind}'"
+            ),
+        }
+    if kind == "file_contents":
+        return await _github_file_contents(params, ctx)
+    query = str(params.get("query") or "").strip()
+    if not query:
+        return {"ok": False, "error": "github-search needs a 'query' argument"}
+    problem = _github_query_problem(query, kind)
+    if problem:
+        return {"ok": False, "error": problem}
+    sort = str(params.get("sort") or "").strip().lower()
+    if sort and sort not in _GITHUB_SORTS[kind]:
+        allowed = ", ".join(sorted(_GITHUB_SORTS[kind]))
+        return {
+            "ok": False,
+            "error": f"github-search sort for {kind} must be one of {allowed}, got '{sort}'",
         }
     try:
         max_results = int(params.get("max_results") or 5)
     except (TypeError, ValueError):
         max_results = 5
     max_results = max(1, min(max_results, 10))
-    db = (ctx or {}).get("db")
-    workspace_id = (ctx or {}).get("workspace_id")
-    token = None
-    if db is not None and workspace_id:
-        from app.services import secret_service
-
-        token = await secret_service.get_secret_value_by_slug(
-            db, workspace_id, "GITHUB_TOKEN"
-        )
+    execution_id = (ctx or {}).get("execution_id")
+    if kind == "code":
+        budget_error = _github_code_budget_error(execution_id)
+        if budget_error is not None:
+            return budget_error
+        _count_github_code_search(execution_id)
+    token = await _github_token(ctx)
     if kind == "code" and not token:
         return {
             "ok": False,
@@ -798,24 +1149,46 @@ async def _github_search(params: dict, ctx: dict | None = None) -> dict:
                 "the GITHUB_TOKEN secret on the Secrets page."
             ),
         }
-    headers = {"Accept": "application/vnd.github+json", "User-Agent": "AgentOS/1.0"}
+    headers = {
+        "Accept": (
+            "application/vnd.github.text-match+json"
+            if kind == "code"
+            else "application/vnd.github+json"
+        ),
+        "User-Agent": "AgentOS/1.0",
+    }
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    search_params: dict = {"q": query, "per_page": max_results}
+    if sort:
+        search_params["sort"] = sort
+        search_params["order"] = "desc"
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             resp = await client.get(
                 f"https://api.github.com/search/{kind}",
-                params={"q": query, "per_page": max_results},
+                params=search_params,
                 headers=headers,
             )
-            if resp.status_code == 403:
+            if resp.status_code == 401:
                 return {
                     "ok": False,
                     "error": (
-                        "GitHub search rate limit reached. Add a GITHUB_TOKEN "
-                        "secret to raise it, or try again later."
+                        "GitHub rejected the GITHUB_TOKEN secret. "
+                        "Check the token on the Secrets page."
                     ),
                 }
+            if resp.status_code == 422:
+                return {
+                    "ok": False,
+                    "error": (
+                        "GitHub could not run that query: no access to one "
+                        "of the repos in it, or a qualifier it does not "
+                        "accept. Narrow the query to repos your token can read."
+                    ),
+                }
+            if resp.status_code in (403, 429):
+                return _github_rate_limit_error(_resp_headers(resp))
             resp.raise_for_status()
             payload = resp.json()
     except httpx.HTTPStatusError as exc:
@@ -828,14 +1201,17 @@ async def _github_search(params: dict, ctx: dict | None = None) -> dict:
         for item in payload.get("items") or []
         if isinstance(item, dict)
     ]
-    return {
-        "ok": True,
-        "data": {
-            "kind": kind,
-            "total_count": payload.get("total_count", len(items)),
-            "items": items[:max_results],
-        },
+    data: dict = {
+        "kind": kind,
+        "total_count": payload.get("total_count", len(items)),
+        "items": items[:max_results],
     }
+    if payload.get("incomplete_results"):
+        data["note"] = (
+            "GitHub timed out before finishing: these results may be "
+            "partial. Narrow the query with repo: or language: and try again."
+        )
+    return {"ok": True, "data": data}
 
 
 # ─── Write code ─────────────────────────────────────────────────
