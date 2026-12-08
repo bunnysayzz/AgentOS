@@ -168,6 +168,40 @@ async def test_seed_public_content_is_idempotent(db_session: FirestoreDB):
 
 
 @pytest.mark.asyncio
+async def test_seed_heals_stale_public_tool_rows(db_session: FirestoreDB):
+    """A soft-deleted or invalid public tool row no longer blocks the seed.
+
+    Regression for live: Web Search shipped in code but never appeared
+    in the Tools tab because a stale row held its slug while failing
+    validation (or sitting soft-deleted), so the seed skipped it and
+    the lists dropped it.
+    """
+    await demo_service.seed_public_content(db_session)
+    row = await tool_service.get_tool_by_slug(db_session, "web-search")
+    assert row is not None
+    row["deleted_at"] = "2026-12-08T10:00:00+00:00"
+    db_session.set("tools", row["id"], dict(row))
+    assert await tool_service.get_tool_by_slug(db_session, "web-search") is None
+    calc = await tool_service.get_tool_by_slug(db_session, "calculator")
+    del calc["version"]
+    db_session.set("tools", calc["id"], dict(calc))
+
+    created = await demo_service.seed_public_content(db_session)
+    assert "web-search" in created["tools_created"]
+    assert "calculator" in (created.get("tools_repaired") or [])
+
+    healed = await tool_service.get_tool_by_slug(db_session, "web-search")
+    assert healed is not None
+    assert not healed.get("deleted_at")
+    fixed_calc = await tool_service.get_tool_by_slug(db_session, "calculator")
+    assert fixed_calc is not None
+    assert fixed_calc.get("version") == 1
+    # No stale duplicate lingers behind the fresh row.
+    rows = db_session.query("tools", "slug", "web-search")
+    assert len(rows) == 1
+
+
+@pytest.mark.asyncio
 async def test_config_js_serves_runtime_values_without_secrets(
     client: AsyncClient, monkeypatch
 ):
