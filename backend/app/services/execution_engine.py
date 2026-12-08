@@ -2617,7 +2617,13 @@ async def _run_workflow_team(
             trigger_source=await _trigger_source_for_execution(execution),
         )
         if result.get("status") != "completed":
-            raise RuntimeError(result.get("error") or "team run failed")
+            # A parked team run reports paused / awaiting_approval
+            # honestly now (no error attached); keep the failure message
+            # informative instead of a bare "team run failed".
+            raise RuntimeError(
+                result.get("error")
+                or f"team run ended with status '{result.get('status')}'"
+            )
         content = result.get("output") or ""
         total_usage = result.get("total_usage") or {}
     except Exception as exc:
@@ -3087,7 +3093,7 @@ async def _notify_workflow_finished(
         return
     from app.services import outbound_webhooks
 
-    event = "run.completed" if status == "completed" else "run.failed"
+    event = outbound_webhooks.run_event_for_status(status)
     try:
         await outbound_webhooks.notify_run_finished(
             db, str(workspace_id), event,

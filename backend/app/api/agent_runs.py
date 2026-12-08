@@ -156,7 +156,7 @@ async def _notify_run_finished(db: AnyDB, agent: dict, result: dict) -> None:
     if not workspace_id:
         return
     status = result.get("status")
-    event = "run.completed" if status == "completed" else "run.failed"
+    event = outbound_webhooks.run_event_for_status(status)
     try:
         await outbound_webhooks.notify_run_finished(
             db, str(workspace_id), event, dict(result, agent_id=str(agent.get("id") or "")),
@@ -224,19 +224,48 @@ async def create_run(
     if body.mode == "stream":
         async def _event_source():
             last_terminal = None
-            async for event in agent_runtime.run_agent_stream(
-                db, agent, body.input,
-                session_id=body.session_id, user_id=user_id,
-                budget_overrides=_budget_overrides(body),
-                trigger_source=body.trigger_source,
-            ):
-                if event.get("type") in ("run_completed", "run_failed"):
-                    last_terminal = event
-                name = _SSE_EVENT_NAMES.get(event.get("type") or "", "RunFailed")
-                payload = json.dumps(event, default=str)
-                yield f"event: {name}\ndata: {payload}\n\n"
-            if last_terminal is not None:
-                await _notify_run_finished(db, agent, last_terminal)
+            run_id = None
+            notified = False
+            try:
+                async for event in agent_runtime.run_agent_stream(
+                    db, agent, body.input,
+                    session_id=body.session_id, user_id=user_id,
+                    budget_overrides=_budget_overrides(body),
+                    trigger_source=body.trigger_source,
+                ):
+                    if event.get("run_id"):
+                        run_id = event.get("run_id")
+                    if event.get("type") in ("run_completed", "run_failed", "run_paused"):
+                        last_terminal = event
+                    name = _SSE_EVENT_NAMES.get(event.get("type") or "", "RunFailed")
+                    payload = json.dumps(event, default=str)
+                    yield f"event: {name}\ndata: {payload}\n\n"
+                if last_terminal is not None:
+                    await _notify_run_finished(db, agent, last_terminal)
+                    notified = True
+            finally:
+                # Client went away mid-stream (cancel or close): the
+                # generator already finished the row as cancelled with
+                # a telemetry event. Fan the webhook out too when the
+                # normal path above never got to notify. Best-effort:
+                # cleanup never raises out of the stream.
+                if not notified and run_id is not None:
+                    try:
+                        fresh = await run_store.get_run(db, str(run_id))
+                        if fresh is not None and fresh.get("status") == "cancelled":
+                            await _notify_run_finished(db, agent, {
+                                "run_id": str(run_id),
+                                "status": "cancelled",
+                                "error": fresh.get("error_message"),
+                                "usage": {
+                                    "prompt_tokens": fresh.get("prompt_tokens") or 0,
+                                    "completion_tokens": fresh.get("completion_tokens") or 0,
+                                    "total_tokens": fresh.get("total_tokens") or 0,
+                                    "cost_usd": fresh.get("cost_usd") or 0.0,
+                                },
+                            })
+                    except BaseException:  # noqa: BLE001 - disconnect notify never fails the run
+                        pass
 
         return StreamingResponse(_event_source(), media_type="text/event-stream")
 
@@ -397,19 +426,19 @@ async def cancel_run(
     db: AnyDB = Depends(get_db),
 ):
     """Cancel a run. A pending run is cancelled at once; a running run is
-    flagged and stops before its next LLM call."""
+    flagged and stops before its next LLM call; a paused or
+    approval-parked run is cancelled at once too, instead of sitting
+    parked forever with the flag set and nobody to consume it. The
+    endpoint reports what happened: a run cancelled at once comes back
+    with status cancelled, and its webhook goes out as run.cancelled."""
     agent = await _get_agent_or_404(db, workspace, agent_id)
     run = await _get_run_or_404(db, agent, run_id)
-    if run.get("status") in ("completed", "failed", "cancelled"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Run is already {run.get('status')}",
-        )
-    run["cancel_requested"] = True
-    if run.get("status") == "pending":
-        run_store.finish_run(db, run, "cancelled", error_message="Run cancelled.")
-    else:
-        run_store.save_run(db, run)
+    try:
+        outcome = await agent_runtime.request_run_cancel(db, run, agent)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    if outcome == "cancelled":
+        await _notify_run_finished(db, agent, run_store.public_run(run))
     return run_store.public_run(run)
 
 

@@ -6,8 +6,9 @@ env, a completed run exports one root span plus one span per step to
 the injected in-memory exporter (no real collector); the endpoint and
 headers come from env only, never from stored settings; a failed run
 still exports its spans with an error status; a cancelled run exports;
-a paused run does not (not terminal); a broken exporter never breaks
-the run; the toggle lives in the settings inventory and defaults off.
+a paused or approval-parked run exports too, so it shows up in the
+trace backend at once; a broken exporter never breaks the run;
+the toggle lives in the settings inventory and defaults off.
 """
 
 import pytest
@@ -178,12 +179,27 @@ class TestOnExportsSpans:
         assert root.attributes["agentos.status"] == "cancelled"
         assert root.status.status_code == StatusCode.UNSET
 
-    async def test_paused_run_exports_nothing(
+    async def test_paused_run_exports(
         self, db_session: FirestoreDB, monkeypatch
     ):
         mem = _enable(db_session, monkeypatch)
         await _run_with_steps(db_session, status="paused")
-        assert list(mem.get_finished_spans()) == []
+        spans = mem.get_finished_spans()
+        assert len(spans) == 3
+        root = next(s for s in spans if s.name == "agent.run")
+        assert root.attributes["agentos.status"] == "paused"
+        assert root.status.status_code == StatusCode.UNSET
+
+    async def test_awaiting_approval_run_exports(
+        self, db_session: FirestoreDB, monkeypatch
+    ):
+        mem = _enable(db_session, monkeypatch)
+        await _run_with_steps(db_session, status="awaiting_approval")
+        spans = mem.get_finished_spans()
+        assert len(spans) == 3
+        root = next(s for s in spans if s.name == "agent.run")
+        assert root.attributes["agentos.status"] == "awaiting_approval"
+        assert root.status.status_code == StatusCode.UNSET
 
     async def test_run_content_never_lands_on_spans(
         self, db_session: FirestoreDB, monkeypatch

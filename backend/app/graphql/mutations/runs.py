@@ -66,16 +66,18 @@ async def resolve_cancel_run(
     require_signed_in(ctx)
     workspace = await require_workspace(ctx, str(workspace_id), "write")
     run = await _run_in_workspace(ctx, workspace, id)
-    if str(run.get("status") or "") in {"completed", "failed", "cancelled"}:
-        raise _bad_input(f"Run is already {run.get('status')}")
-    status = str(run.get("status") or "")
-    run["cancel_requested"] = True
-    if status == "pending":
-        run = run_store.finish_run(
-            ctx.db, run, "cancelled", error_message="Run cancelled."
-        )
-    else:
-        run = run_store.save_run(ctx.db, run)
+    agent = await agent_service.get_agent_by_id(
+        ctx.db, str(run.get("agent_id") or "")
+    )
+    try:
+        outcome = await agent_runtime.request_run_cancel(ctx.db, run, agent)
+    except ValueError as exc:
+        raise _bad_input(str(exc))
+    if outcome == "cancelled":
+        from app.api.agent_runs import _notify_run_finished
+
+        if agent is not None:
+            await _notify_run_finished(ctx.db, agent, run_store.public_run(run))
     return Run.from_public(run_store.public_run(run))
 
 
@@ -91,7 +93,7 @@ async def resolve_continue_run(
     workspace = await require_workspace(ctx, str(workspace_id), "write")
     run = await _run_in_workspace(ctx, workspace, id)
     body = build_input(ContinueRun, set_fields(input))
-    if run.get("awaiting_approval") and body.decision is None:
+    if str(run.get("status") or "") == "awaiting_approval" and body.decision is None:
         raise _bad_input(
             "Run is waiting for an approval decision: "
             "send {decision: approve|reject|edit}."

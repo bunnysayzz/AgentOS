@@ -1,7 +1,7 @@
 """Outbound webhook subscriptions: signed run-event and budget-alert delivery.
 
 A workspace subscribes a URL to run events (``run.completed``,
-``run.failed``) and ``budget_alert``. Every delivery is signed with
+``run.failed``, ``run.paused``, ``run.cancelled``) and ``budget_alert``. Every delivery is signed with
 HMAC-SHA256 over ``<timestamp>.<body>`` using a secret generated per
 subscription: the secret is returned once at creation (and on rotate)
 and never again. Each delivery attempt is logged with its status, so a
@@ -26,7 +26,25 @@ from app.services.webhook_debugger import _is_safe_url
 logger = logging.getLogger(__name__)
 
 
-EVENTS = ("run.completed", "run.failed", "budget_alert")
+EVENTS = ("run.completed", "run.failed", "run.paused", "run.cancelled", "budget_alert")
+
+# Run status -> webhook event. One mapping for every run path (agent,
+# team, orchestrator, workflow): a paused run is run.paused and a
+# cancelled run is run.cancelled, never run.failed, so subscribers can
+# tell a run that parked from one that broke. Unknown statuses fall
+# back to run.failed, the same as before.
+RUN_EVENT_FOR_STATUS = {
+    "completed": "run.completed",
+    "failed": "run.failed",
+    "cancelled": "run.cancelled",
+    "paused": "run.paused",
+    "awaiting_approval": "run.paused",
+}
+
+
+def run_event_for_status(status: str | None) -> str:
+    """Webhook event name for a run status."""
+    return RUN_EVENT_FOR_STATUS.get(status or "", "run.failed")
 
 MAX_ATTEMPTS = 5
 # Retry backoff: 60s, 120s, 240s, 480s, capped at 1h.
@@ -242,14 +260,15 @@ async def notify_run_finished(
     """Fan one finished run out to every subscription listening for it.
 
     The one fan-out every run path calls on completion and on failure
-    (agent, team, orchestrator, workflow). ``event_type`` is exactly
-    ``run.completed`` or ``run.failed``; ``run`` is the run result or
-    row, carrying ``run_id`` (or ``id``), ``status``, ``output`` and
-    ``error``, plus whichever of ``agent_id``, ``team_id``,
-    ``orchestrator_id``, ``workflow_id`` or ``execution_id`` identifies
-    what ran. Best-effort: a dead subscriber never fails the run.
+    (agent, team, orchestrator, workflow). ``event_type`` is one of
+    ``run.completed``, ``run.failed``, ``run.paused`` or
+    ``run.cancelled``; ``run`` is the run result or row, carrying
+    ``run_id`` (or ``id``), ``status``, ``output`` and ``error``, plus
+    whichever of ``agent_id``, ``team_id``, ``orchestrator_id``,
+    ``workflow_id`` or ``execution_id`` identifies what ran.
+    Best-effort: a dead subscriber never fails the run.
     """
-    if event_type not in ("run.completed", "run.failed"):
+    if event_type not in ("run.completed", "run.failed", "run.paused", "run.cancelled"):
         raise ValueError(f"unknown run event '{event_type}'")
     payload: dict = {
         "event": event_type,

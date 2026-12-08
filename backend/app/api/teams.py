@@ -238,7 +238,7 @@ async def _notify_team_run_finished(db: AnyDB, team: dict, result: dict) -> None
     if not workspace_id:
         return
     status = result.get("status")
-    event = "run.completed" if status == "completed" else "run.failed"
+    event = outbound_webhooks.run_event_for_status(status)
     try:
         await outbound_webhooks.notify_run_finished(
             db, str(workspace_id), event, dict(result, team_id=str(team.get("id") or "")),
@@ -502,6 +502,41 @@ async def continue_team_run(
         decision=decision,
     )
     return _envelope(result)
+
+
+@router.post("/{team_id}/runs/{run_id}/cancel")
+async def cancel_team_run(
+    team_id: UUID,
+    run_id: UUID,
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    db: AnyDB = Depends(get_db),
+):
+    """Cancel a team run. Same contract as the single-agent cancel: a
+    pending or parked run ends at once as cancelled, a running run is
+    flagged and stops before its next turn. In-flight member runs are
+    cancelled too, so the team stops spending instead of finishing
+    delegations after the parent is gone. A run cancelled at once
+    comes back with status cancelled, and its webhook goes out as
+    run.cancelled."""
+    team = await _get_team_or_404(db, workspace, team_id)
+    run = await run_store.get_run(db, str(run_id))
+    if (
+        run is None
+        or str(run.get("team_id") or "") != str(team["id"])
+        or run.get("parent_run_id")
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Team run not found")
+    supervisor = await _get_supervisor_agent(db, team)
+    try:
+        outcome = await agent_runtime.request_run_cancel(db, run, supervisor)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    await agent_runtime.cancel_child_runs(db, str(run["id"]))
+    if outcome == "cancelled":
+        await _notify_team_run_finished(
+            db, team, dict(run_store.public_run(run), team_id=str(team["id"])),
+        )
+    return run_store.public_run(run)
 
 
 # ─── Inbound webhook token ──────────────────────────

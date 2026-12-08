@@ -1,10 +1,10 @@
 """OpenTelemetry export of finished run traces (T21, G20).
 
-A finished run (completed, failed or cancelled) becomes one root span
-plus one child span per run step, sent to any OTel collector (Langfuse
-speaks OTLP, so it works there too). Off by default: with the toggle
-off no provider is built, no span is created, and runs behave exactly
-as before.
+A finished or parked run (completed, failed, cancelled, paused,
+awaiting_approval) becomes one root span plus one child span per run
+step, sent to any OTel collector (Langfuse speaks OTLP, so it works
+there too). Off by default: with the toggle off no provider is built,
+no span is created, and runs behave exactly as before.
 
 Settings, and where each one lives:
 
@@ -50,10 +50,11 @@ from app.core.collections import RUN_STEPS
 logger = logging.getLogger(__name__)
 
 SERVICE_NAME = "agentos"
-# Only terminal runs export: a paused or approval-parked run is not
-# finished yet, and exporting it would emit a second trace for the
-# same run when it resumes and finishes.
-TERMINAL_STATUSES = ("completed", "failed", "cancelled")
+# Finished and parked runs export: a paused or approval-parked run is
+# visible in the trace backend at once, and a run that later resumes
+# and finishes exports a second span carrying its final status, told
+# apart by the status attribute.
+TERMINAL_STATUSES = ("completed", "failed", "cancelled", "paused", "awaiting_approval")
 ERROR_MESSAGE_MAX_CHARS = 500
 
 # Module state: the provider/exporter built by configure_otel, plus
@@ -267,7 +268,7 @@ def _step_attrs(step: dict) -> dict:
 
 
 def export_run_trace(db, run: dict, steps: list[dict] | None = None) -> int:
-    """Export one finished run as a root span plus a span per step.
+    """Export one finished or parked run as a root span plus a span per step.
 
     Returns the number of spans exported (0 when disabled, skipped,
     or on any failure). Never raises: a broken exporter must never

@@ -472,10 +472,14 @@ def finish_run(
     # Final totals come from the ledger, not from the step sums the
     # row used to carry: a finished run reports its ledger spend.
     refresh_run_usage(db, run)
-    # T21 (G20): a terminal run exports its trace as OTel spans. Best
-    # effort only: export never raises, and with the toggle off it is
-    # a no-op, so runs behave exactly as before when OTel is off.
-    if status in ("completed", "failed", "cancelled"):
+    # T21 (G20): a finished or parked run exports its trace as OTel
+    # spans. Best effort only: export never raises, and with the toggle
+    # off it is a no-op, so runs behave exactly as before when OTel is
+    # off. Parked runs (paused, awaiting_approval) export too: a run
+    # that parks is visible in the trace backend at once, and a run
+    # that later resumes and finishes exports a second span carrying
+    # its final status, told apart by the status attribute.
+    if status in ("completed", "failed", "cancelled", "paused", "awaiting_approval"):
         try:
             from app.services import otel_export
 
