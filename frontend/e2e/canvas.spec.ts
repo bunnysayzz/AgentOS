@@ -117,7 +117,10 @@ test.describe('workflow canvas', () => {
     await expect(page.getByTestId('canvas-node-trigger')).toBeVisible()
     await expect.poll(nodeCount).toBe(before + 2)
     // The added agent node and the condition node are there by name.
-    await expect(page.getByText('Condition (IF)').first()).toBeVisible()
+    // Scoped to the flow nodes: the palette carries the same label,
+    // and below 1400px it collapses to icons, so the palette label is
+    // hidden and .first() would pick it over the node.
+    await expect(page.locator('.react-flow__node', { hasText: 'Condition (IF)' }).first()).toBeVisible()
   })
 
   test('overview shows the trigger settings card', async ({ page }) => {

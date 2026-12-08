@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react'
 import { ReactFlow, ReactFlowProvider } from '@xyflow/react'
 import { NodeCard, TriggerNode } from './NodeCard'
 import { CanvasEdge } from './EdgeLabel'
-import type { CanvasNode, CanvasEdge as CanvasEdgeType } from '@/types/canvas'
+import type { CanvasNode, CanvasNodeData, CanvasEdge as CanvasEdgeType } from '@/types/canvas'
 
 function renderFlow(nodes: CanvasNode[], edges: CanvasEdgeType[] = []) {
   return render(
@@ -29,6 +29,7 @@ function node(
   config: Record<string, unknown> = {},
   errors: string[] = [],
   run?: { status: string; tokens?: number | null; cost?: number | null; error?: string | null; durationMs?: number | null },
+  dataExtra: Partial<CanvasNodeData> = {},
 ): CanvasNode {
   return {
     id,
@@ -43,8 +44,13 @@ function node(
       errors,
       warnings: [],
       run,
+      ...dataExtra,
     },
   }
+}
+
+function classTokens(el: HTMLElement): string[] {
+  return el.className.split(/\s+/)
 }
 
 describe('NodeCard', () => {
@@ -60,8 +66,9 @@ describe('NodeCard', () => {
       node('ap1', 'approval', 'Manager approval', { message: 'Approve?' }),
     ])
     for (const name of ['Research Analyst', 'Support Team', 'Slack', 'Brief', 'Is a manager?', 'For each ticket', 'Weekly Digest', 'Manager approval']) {
-      // The name renders twice per node (header + label below the node).
-      expect(screen.getAllByText(name).length).toBeGreaterThanOrEqual(1)
+      // V-P1-1: the name renders once per node, inside the card header.
+      // The old caption below the node repeated it.
+      expect(screen.getAllByText(name)).toHaveLength(1)
     }
   })
 
@@ -97,8 +104,10 @@ describe('NodeCard', () => {
     expect(screen.getByTestId('subslot-model-a1')).toHaveTextContent('agent default')
     expect(screen.getByTestId('subslot-memory-a1')).toHaveTextContent('agent default')
     expect(screen.getByTestId('subslot-tools-a1')).toHaveTextContent('agent default')
-    // Set slots show their values.
-    expect(screen.getByTestId('subslot-model-a2')).toHaveTextContent('anthropic / claude-sonnet-4-5')
+    // Set slots show their values. The model pill shows the model
+    // name in full (V-P2-2); the provider rides in the tooltip.
+    expect(screen.getByTestId('subslot-model-a2')).toHaveTextContent('claude-sonnet-4-5')
+    expect(screen.getByTestId('subslot-model-a2')).toHaveAttribute('title', 'anthropic / claude-sonnet-4-5')
     expect(screen.getByTestId('subslot-memory-a2')).toHaveTextContent('off')
     expect(screen.getByTestId('subslot-tools-a2')).toHaveTextContent('none')
     // Sub-slots are agent-only: a tool node has none.
@@ -127,7 +136,11 @@ describe('NodeCard', () => {
     ])
     expect(screen.getByTestId('canvas-node-trigger')).toBeInTheDocument()
     expect(screen.getByText('Manual trigger')).toBeInTheDocument()
-    expect(screen.getByText('manual trigger')).toBeInTheDocument()
+    // V-P2-4: one trigger line only. The old "manual trigger" line
+    // inside the card and the floating "Trigger" caption below it are
+    // gone.
+    expect(screen.queryByText('manual trigger')).not.toBeInTheDocument()
+    expect(screen.queryByText('Trigger')).not.toBeInTheDocument()
   })
 
   it('renders true/false labels on a condition node and its edges', () => {
@@ -224,5 +237,50 @@ describe('NodeCard', () => {
     expect(screen.getByTestId('duplicate-a1')).toBeInTheDocument()
     expect(screen.getByTestId('duplicate-a1')).toHaveAttribute('aria-label', 'Duplicate Research')
     expect(screen.getByTestId('delete-a1')).toBeInTheDocument()
+  })
+
+  it('V-P2-1: disabled, unconfigured, and stale nodes each look different', () => {
+    renderFlow([
+      node('d1', 'tool', 'Disabled tool', { tool_id: 't1' }, [], undefined, { disabled: true }),
+      node('u1', 'tool', 'Unset tool', {}),
+      node('s1', 'tool', 'Stale tool', { tool_id: 't1' }, [], undefined, {
+        warnings: ['disconnected (no incoming or outgoing edges)'],
+      }),
+      node('h1', 'tool', 'Healthy tool', { tool_id: 't1' }),
+    ])
+    expect(classTokens(screen.getByTestId('canvas-node-d1'))).toContain('border-dashed')
+    expect(classTokens(screen.getByTestId('canvas-node-u1'))).toContain('opacity-60')
+    expect(classTokens(screen.getByTestId('canvas-node-s1'))).toContain('border-l-amber-400')
+    const healthy = classTokens(screen.getByTestId('canvas-node-h1'))
+    expect(healthy).not.toContain('border-dashed')
+    expect(healthy).not.toContain('opacity-60')
+    expect(healthy).not.toContain('border-l-amber-400')
+  })
+
+  it('V-P0-2 / V-P1-3: switch labels stay inside the node and handles spread out', () => {
+    renderFlow([
+      node('s1', 'switch', 'Size switch', {
+        cases: [
+          { label: 'needs_manager_approval', expression: { operator: 'equals', left: '{{input.size}}', right: 'big' } },
+          { label: 'small', expression: { operator: 'equals', left: '{{input.size}}', right: 'small' } },
+          { label: 'medium', expression: { operator: 'equals', left: '{{input.size}}', right: 'medium' } },
+        ],
+      }),
+    ])
+    // 3 cases + default = 4 handles, card grows to 5 * 28px so the
+    // handles sit 28px apart instead of touching on a 59px card.
+    expect(screen.getByTestId('canvas-node-s1').style.minHeight).toBe('140px')
+    const label = screen.getByTitle('needs_manager_approval')
+    expect(classTokens(label)).toContain('truncate')
+    expect(classTokens(label)).toContain('max-w-[40px]')
+  })
+
+  it('V-P2-9: node controls show on a selected node, not only on hover', () => {
+    const selected = node('a1', 'agent', 'Research', { agent_id: 'a1' })
+    renderFlow([{ ...selected, selected: true }, node('a2', 'agent', 'Other', { agent_id: 'a2' })])
+    expect(classTokens(screen.getByTestId('duplicate-a1'))).toContain('opacity-100')
+    expect(classTokens(screen.getByTestId('delete-a1'))).toContain('opacity-100')
+    expect(classTokens(screen.getByTestId('add-after-a1'))).toContain('opacity-100')
+    expect(classTokens(screen.getByTestId('duplicate-a2'))).not.toContain('opacity-100')
   })
 })

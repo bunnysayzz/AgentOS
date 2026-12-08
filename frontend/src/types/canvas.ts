@@ -138,10 +138,19 @@ export const ROW_GAP = 130
  */
 export const AGENT_ROW_PITCH = 200
 export const PLAIN_ROW_PITCH = 110
+/**
+ * Switch cards grow with their case count (V-P1-3): one handle per
+ * case plus default at a 28px pitch, so a 4-handle card is 140px and
+ * a 6-handle card 196px. The switch pitch covers up to 6 handles.
+ */
+export const SWITCH_ROW_PITCH = 200
 
 /** Vertical space one node of this type occupies in a layout column. */
 export function rowPitchForNodeType(ntype: string | null | undefined): number {
-  return canonicalType(ntype) === 'agent' ? AGENT_ROW_PITCH : PLAIN_ROW_PITCH
+  const canonical = canonicalType(ntype)
+  if (canonical === 'agent') return AGENT_ROW_PITCH
+  if (canonical === 'switch') return SWITCH_ROW_PITCH
+  return PLAIN_ROW_PITCH
 }
 
 /** Condition operators the backend accepts (mirrors workflow_service). */

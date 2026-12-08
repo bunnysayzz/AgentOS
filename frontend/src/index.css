@@ -422,6 +422,22 @@
     background: #111111;
     color: #ffffff;
   }
+
+  /* ─── Canvas label colors - status text on nodes and edges ───
+     The bright 400 steps read on the dark canvas; in light mode they
+     are about 1.6:1 on white, so the light theme uses the darker 600
+     steps instead (V-P1-11). The Tailwind dark: variant follows the
+     OS, not the app theme, so this hooks :root.light, the class the
+     theme toggle sets on <html>. */
+  .canvas-label-amber { color: #fbbf24; }
+  .canvas-label-emerald { color: #34d399; }
+  .canvas-label-red { color: #f87171; }
+  .canvas-label-violet { color: #a78bfa; }
+
+  :root.light .canvas-label-amber { color: #b45309; }
+  :root.light .canvas-label-emerald { color: #047857; }
+  :root.light .canvas-label-red { color: #b91c1c; }
+  :root.light .canvas-label-violet { color: #6d28d9; }
 }
 
 @layer utilities {
