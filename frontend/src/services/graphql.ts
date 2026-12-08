@@ -922,9 +922,16 @@ export interface TelemetryStatsRow {
   events_by_type: Record<string, number>
 }
 
+// The dashboard window, in one place: usage cards, recent runs and
+// telemetry all read the last 7 days, while the Budget page reads the
+// calendar month. The two windows disagree by design near a month
+// boundary, so the dashboard labels say "last 7 days" and the Budget
+// page says "this month" instead of silently showing different totals.
+export const DASHBOARD_WINDOW_DAYS = 7
+
 export const TELEMETRY_STATS_QUERY = gql`
-  query TelemetryStats($workspaceId: ID!) {
-    telemetryStats(workspaceId: $workspaceId, days: 7) {
+  query TelemetryStats($workspaceId: ID!, $days: Int) {
+    telemetryStats(workspaceId: $workspaceId, days: $days) {
       totalEvents
       errors
       totalCostUsd
@@ -937,13 +944,13 @@ export const TELEMETRY_STATS_QUERY = gql`
   }
 `
 
-/** Telemetry stats (7d). REST twin: GET /workspaces/{id}/events/stats. */
+/** Telemetry stats (dashboard window). REST twin: GET /workspaces/{id}/events/stats. */
 export async function fetchTelemetryStats(
   variables: TelemetryStatsQueryVariables,
 ): Promise<TelemetryStatsRow> {
   const data = await requestGraphQL<TelemetryStatsQuery>(
     TELEMETRY_STATS_QUERY,
-    variables,
+    { ...variables, days: DASHBOARD_WINDOW_DAYS },
   )
   const s = data.telemetryStats
   return {
@@ -1333,10 +1340,10 @@ export interface BudgetCheckRow {
   }
   monthly: CostDataRow
   daily: CostDataRow
-  alerts: Array<{ type: string; limit: number; current: number; pct: number }>
+  alerts: Array<{ type: string; limit: number; current: number; pct?: number; agent_id?: string; user_id?: string }>
   blocked: boolean
-  per_agent?: Array<{ agent_id: string; limit: number; spent: number; blocked: boolean }>
-  per_user?: Array<{ user_id: string; limit: number; spent: number; blocked: boolean }>
+  per_agent?: Array<{ agent_id: string; name: string; limit: number; spent: number; blocked: boolean }>
+  per_user?: Array<{ user_id: string; name: string; limit: number; spent: number; blocked: boolean }>
 }
 
 export interface CostDataRow {
@@ -1373,16 +1380,20 @@ export const BUDGET_QUERY = gql`
         limit
         current
         pct
+        agentId
+        userId
       }
       blocked
       perAgent {
         agentId
+        name
         limit
         spent
         blocked
       }
       perUser {
         userId
+        name
         limit
         spent
         blocked
@@ -1422,17 +1433,21 @@ export async function fetchBudget(
       type: a.type,
       limit: a.limit ?? 0,
       current: a.current ?? 0,
-      pct: a.pct ?? 0,
+      pct: a.pct ?? undefined,
+      agent_id: a.agentId ?? undefined,
+      user_id: a.userId ?? undefined,
     })),
     blocked: b.blocked,
     per_agent: b.perAgent.map((p) => ({
       agent_id: p.agentId,
+      name: p.name,
       limit: p.limit,
       spent: p.spent,
       blocked: p.blocked,
     })),
     per_user: b.perUser.map((p) => ({
       user_id: p.userId,
+      name: p.name,
       limit: p.limit,
       spent: p.spent,
       blocked: p.blocked,
@@ -1465,8 +1480,8 @@ export async function fetchCostSummary(
 export interface CostBreakdownRow {
   total_cost_usd: number
   total_calls: number
-  by_agent: Array<{ agent_id: string; calls: number; tokens: number; cost_usd: number }>
-  by_user: Array<{ user_id: string; calls: number; tokens: number; cost_usd: number }>
+  by_agent: Array<{ agent_id: string; name: string; calls: number; tokens: number; cost_usd: number }>
+  by_user: Array<{ user_id: string; name: string; calls: number; tokens: number; cost_usd: number }>
 }
 
 export const COST_BREAKDOWN_QUERY = gql`
@@ -1476,12 +1491,14 @@ export const COST_BREAKDOWN_QUERY = gql`
       totalCalls
       byAgent {
         agentId
+        name
         calls
         tokens
         costUsd
       }
       byUser {
         userId
+        name
         calls
         tokens
         costUsd
@@ -1504,12 +1521,14 @@ export async function fetchCostBreakdown(
     total_calls: b.totalCalls,
     by_agent: b.byAgent.map((r) => ({
       agent_id: r.agentId,
+      name: r.name,
       calls: r.calls,
       tokens: r.tokens,
       cost_usd: r.costUsd,
     })),
     by_user: b.byUser.map((r) => ({
       user_id: r.userId,
+      name: r.name,
       calls: r.calls,
       tokens: r.tokens,
       cost_usd: r.costUsd,

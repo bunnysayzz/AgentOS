@@ -2,7 +2,25 @@
 
 import re
 
-from app.core.collections import MEMBERS, RUN_SCHEDULES, WORKSPACES
+from app.core.collections import (
+    AGENTS,
+    AGENT_TEAMS,
+    ARTIFACTS,
+    EVAL_RUNS,
+    EVAL_SUITES,
+    LLM_CALLS,
+    MEMBERS,
+    MEMORY,
+    ORCHESTRATORS,
+    PROMPTS,
+    RUN_SCHEDULES,
+    RUNS,
+    SECRETS,
+    SUBSCRIPTIONS,
+    TOOLS,
+    WORKFLOWS,
+    WORKSPACES,
+)
 from app.core.config import settings
 from app.core.db import AnyDB, now_iso, stamp
 from app.core.enums import MembershipRole
@@ -280,6 +298,11 @@ async def delete_workspace(db: AnyDB, workspace: dict) -> None:
     longer see or disable. The scheduler tick also skips schedules on
     deleted workspaces, so a schedule created before this cascade
     existed still cannot fire.
+
+    Every other child row goes with it too (agents, tools, prompts,
+    runs, the cost ledger, memories, secrets, artifacts, teams,
+    orchestrators, workflows, evals, webhook subscriptions): they used
+    to stay live and listable after the workspace was gone.
     """
     deleted_at = now_iso()
     workspace["deleted_at"] = deleted_at
@@ -292,6 +315,33 @@ async def delete_workspace(db: AnyDB, workspace: dict) -> None:
         schedule["last_error"] = "workspace is deleted"
         schedule["updated_at"] = deleted_at
         db.set(RUN_SCHEDULES, schedule["id"], schedule)
+    for collection in _CHILD_COLLECTIONS:
+        for row in db.query(collection, "workspace_id", str(workspace["id"])):
+            if row.get("deleted_at"):
+                continue
+            row["deleted_at"] = deleted_at
+            row["updated_at"] = deleted_at
+            db.set(collection, row["id"], row)
+
+
+# Child rows that belong to a workspace and die with it. Schedules are
+# retired separately above (they also get disabled and an error note).
+_CHILD_COLLECTIONS = (
+    AGENTS,
+    TOOLS,
+    PROMPTS,
+    RUNS,
+    LLM_CALLS,
+    MEMORY,
+    SECRETS,
+    ARTIFACTS,
+    AGENT_TEAMS,
+    ORCHESTRATORS,
+    WORKFLOWS,
+    EVAL_SUITES,
+    EVAL_RUNS,
+    SUBSCRIPTIONS,
+)
 
 
 # ─── Membership Operations ───────────────────────────

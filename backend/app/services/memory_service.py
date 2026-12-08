@@ -1,7 +1,7 @@
 """Memory Engine service - CRUD, keyword search, session management (Firestore)."""
 
-from app.core.collections import MEMORY
-from app.core.db import AnyDB, stamp
+from app.core.collections import AGENTS, MEMORY
+from app.core.db import AnyDB, normalize_iso, stamp
 from app.schemas.memory import MemoryEntryCreate
 
 # ─── Errors ──────────────────────────────────────────
@@ -48,12 +48,20 @@ async def list_session_memory(
     session_id: str,
     agent_id: str | None = None,
     limit: int = 100,
+    workspace_id: str | None = None,
 ) -> list[dict]:
-    """Get all memory entries for a conversation session."""
+    """Get all memory entries for a conversation session.
+
+    Scoped to the workspace: session ids are caller-chosen strings,
+    so an unscoped query hands one workspace's session to any other
+    workspace that guesses the id.
+    """
     rows = [r for r in db.query(MEMORY, "session_id", session_id) if not r.get("deleted_at")]
+    if workspace_id:
+        rows = [r for r in rows if str(r.get("workspace_id") or "") == str(workspace_id)]
     if agent_id:
         rows = [r for r in rows if str(r.get("agent_id") or "") == str(agent_id)]
-    rows.sort(key=lambda r: r.get("created_at") or "")
+    rows.sort(key=lambda r: normalize_iso(r.get("created_at")))
     return rows[:limit]
 
 
@@ -64,12 +72,20 @@ async def list_agent_memory(
     page: int = 1,
     page_size: int = 50,
 ) -> tuple[list[dict], int]:
-    """List all memory for an agent."""
+    """List all memory for an agent.
+
+    A deleted agent has no listable memory: its rows are pruned at
+    delete time, and this guard covers rows that predate the prune,
+    so a deleted agent's memories never surface by id again.
+    """
+    agent = db.get(AGENTS, str(agent_id))
+    if agent is not None and agent.get("deleted_at"):
+        return [], 0
     rows = [
         r for r in db.query(MEMORY, "agent_id", str(agent_id))
         if (memory_type is None or r.get("memory_type") == memory_type)
     ]
-    rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+    rows.sort(key=lambda r: normalize_iso(r.get("created_at")), reverse=True)
     total = len(rows)
     start = (page - 1) * page_size
     return rows[start : start + page_size], total
@@ -88,7 +104,7 @@ async def list_workspace_memory(
         if (agent_id is None or str(r.get("agent_id") or "") == str(agent_id))
         and (memory_type is None or r.get("memory_type") == memory_type)
     ]
-    rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+    rows.sort(key=lambda r: normalize_iso(r.get("created_at")), reverse=True)
     return rows[:limit]
 
 
@@ -109,7 +125,7 @@ async def list_workspace_sessions(
         r for r in db.query(MEMORY, "workspace_id", str(workspace_id))
         if not r.get("deleted_at") and r.get("session_id")
     ]
-    rows.sort(key=lambda r: r.get("created_at") or "")
+    rows.sort(key=lambda r: normalize_iso(r.get("created_at")))
     by_session: dict[str, dict] = {}
     for r in rows:
         sid = str(r.get("session_id"))
@@ -140,7 +156,7 @@ async def list_workspace_sessions(
                 cur["preview"] = str(first.get("content")).strip()[:140]
         cur["agent_ids"] = sorted(cur["agent_ids"])
         summaries.append(cur)
-    summaries.sort(key=lambda s: s.get("last_created_at") or "", reverse=True)
+    summaries.sort(key=lambda s: normalize_iso(s.get("last_created_at")), reverse=True)
     return summaries[:limit]
 
 
@@ -148,9 +164,28 @@ async def delete_entry(db: AnyDB, entry: dict) -> None:
     db.delete(MEMORY, entry["id"])
 
 
-async def clear_session(db: AnyDB, session_id: str) -> int:
-    """Clear all memory for a session. Returns count of deleted entries."""
+async def delete_agent_memories(db: AnyDB, agent_id: str) -> int:
+    """Prune every memory row an agent wrote.
+
+    Called from agent delete: a deleted agent's memories stay
+    listable by agent id otherwise, long after the agent is gone.
+    Returns the number of rows removed.
+    """
+    rows = db.query(MEMORY, "agent_id", str(agent_id))
+    for entry in rows:
+        db.delete(MEMORY, entry["id"])
+    return len(rows)
+
+
+async def clear_session(db: AnyDB, session_id: str, workspace_id: str | None = None) -> int:
+    """Clear all memory for a session. Returns count of deleted entries.
+
+    Scoped to the workspace: without it, clearing a session id in one
+    workspace wipes the same-named session everywhere else.
+    """
     entries = [r for r in db.query(MEMORY, "session_id", session_id)]
+    if workspace_id:
+        entries = [r for r in entries if str(r.get("workspace_id") or "") == str(workspace_id)]
     for entry in entries:
         db.delete(MEMORY, entry["id"])
     return len(entries)
@@ -167,8 +202,16 @@ async def search_memory(
     memory_type: str | None = None,
     limit: int = 10,
 ) -> list[dict]:
-    """Simple keyword-based memory search (no vector embeddings yet)."""
-    rows = [r for r in db.query(MEMORY) if not r.get("deleted_at")]
+    """Simple keyword-based memory search (no vector embeddings yet).
+
+    The workspace filter is pushed into the query, not applied in
+    Python afterwards: the old code scanned the whole collection and
+    filtered after, so a big instance paid a full scan per search.
+    """
+    if workspace_id:
+        rows = [r for r in db.query(MEMORY, "workspace_id", str(workspace_id)) if not r.get("deleted_at")]
+    else:
+        rows = [r for r in db.query(MEMORY) if not r.get("deleted_at")]
 
     search_terms = query.lower().split()
     if search_terms:
@@ -176,19 +219,19 @@ async def search_memory(
             r for r in rows
             if all(term in (r.get("content") or "").lower() for term in search_terms)
         ]
-    if workspace_id:
-        rows = [r for r in rows if str(r.get("workspace_id") or "") == str(workspace_id)]
     if agent_id:
         rows = [r for r in rows if str(r.get("agent_id") or "") == str(agent_id)]
     if memory_type:
         rows = [r for r in rows if r.get("memory_type") == memory_type]
 
-    # importance desc (None treated as lowest), then created desc
+    # importance desc (None treated as lowest), then created desc.
+    # Unrated rows sort last: the tuple leads with "has a score", so
+    # with reverse=True a scored row always beats an unscored one.
     rows.sort(
         key=lambda r: (
-            r.get("importance_score") is None,
+            r.get("importance_score") is not None,
             r.get("importance_score") or 0,
-            r.get("created_at") or "",
+            normalize_iso(r.get("created_at")),
         ),
         reverse=True,
     )
@@ -308,7 +351,7 @@ async def _consolidate(
     """
     if len(rows) <= max_entries:
         return {"deleted": 0, "summarized": False, "summary_entry_id": None}
-    rows.sort(key=lambda r: r.get("created_at") or "")
+    rows.sort(key=lambda r: normalize_iso(r.get("created_at")))
     to_delete = rows[: len(rows) - max_entries]
     summary = await _summarise_entries(db, to_delete, workspace_id)
     summary_entry_id = None
@@ -340,12 +383,21 @@ async def consolidate_session_memory(
     session_id: str,
     agent_id: str | None = None,
     max_entries: int = 50,
+    workspace_id: str | None = None,
 ) -> dict:
-    """Summarise then trim a session's oldest entries past max_entries."""
+    """Summarise then trim a session's oldest entries past max_entries.
+
+    Scoped to the workspace: the session id alone is not a boundary,
+    so without the filter one workspace's consolidation prunes another
+    workspace's session with the same id.
+    """
     rows = [r for r in db.query(MEMORY, "session_id", session_id)]
+    if workspace_id:
+        rows = [r for r in rows if str(r.get("workspace_id") or "") == str(workspace_id)]
     if agent_id:
         rows = [r for r in rows if str(r.get("agent_id") or "") == str(agent_id)]
-    workspace_id = rows[0].get("workspace_id") if rows else None
+    if workspace_id is None:
+        workspace_id = rows[0].get("workspace_id") if rows else None
     return await _consolidate(db, rows, workspace_id, session_id, max_entries)
 
 
@@ -366,7 +418,7 @@ async def consolidate_workspace_memory(
     rows.sort(key=lambda r: (
         r.get("importance_score") is not None,
         r.get("importance_score") or 0,
-        r.get("created_at") or "",
+        normalize_iso(r.get("created_at")),
     ))
     overflow = rows[: max(0, len(rows) - max_entries)]
     if not overflow:

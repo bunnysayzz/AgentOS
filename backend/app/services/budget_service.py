@@ -2,8 +2,8 @@
 
 from datetime import datetime, timedelta, timezone
 
-from app.core.collections import LLM_CALLS, WORKSPACES
-from app.core.db import AnyDB
+from app.core.collections import AGENTS, LLM_CALLS, USERS, WORKSPACES
+from app.core.db import AnyDB, normalize_iso
 
 # Key on the workspace budget settings that records which alert state was
 # last delivered, so webhook notifications fire once per threshold crossing
@@ -91,53 +91,89 @@ def update_budget_settings(db: AnyDB, workspace_id: str, budget_in: dict) -> dic
     return updated_budget
 
 
+# ─── Display names ────────────────────────────────────
+
+def _agent_display_name(db: AnyDB, agent_id: str | None) -> str:
+    """Human name for a breakdown/cap row, never a bare UUID.
+
+    The ledger only stores ids, so the Budget page used to render raw
+    UUIDs. Deleted agents keep their rows but read as deleted; rows
+    recorded before agent ids were stamped land under "unknown".
+    """
+    if not agent_id or agent_id == "unknown":
+        return "Unknown agent"
+    row = db.get(AGENTS, str(agent_id))
+    if row is None:
+        return "Unknown agent"
+    if row.get("deleted_at"):
+        return "Deleted agent"
+    return row.get("name") or "Unnamed agent"
+
+
+def _user_display_name(db: AnyDB, user_id: str | None) -> str:
+    """Human name for a breakdown/cap row, never a bare UUID."""
+    if not user_id or user_id == "unknown":
+        return "Unknown user"
+    row = db.get(USERS, str(user_id))
+    if row is None:
+        return "Unknown user"
+    if row.get("deleted_at"):
+        return "Deleted user"
+    return (
+        row.get("full_name")
+        or row.get("username")
+        or row.get("email")
+        or "Unknown user"
+    )
+
+
 # ─── Cost Tracking ────────────────────────────────────
 
 def get_period_costs(db: AnyDB, workspace_id: str, period: str = "monthly") -> dict:
     """Get cost breakdown for a workspace."""
-    now = datetime.now(timezone.utc)
-    
-    if period == "monthly":
-        start_of_period = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        period_label = now.strftime("%Y-%m")
-    elif period == "daily":
-        start_of_period = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        period_label = now.strftime("%Y-%m-%d")
-    else:
-        start_of_period = now - timedelta(days=30)
-        period_label = "30d"
-    
-    # Query the LLM-call ledger for this workspace in the period
-    start_iso = start_of_period.isoformat()
+    start_of_period, period_label = _period_start(period)
+    rows = _rows_in_period(db, workspace_id, period)
+    return _summarize_rows(rows, period, period_label, start_of_period)
+
+
+def _summarize_rows(rows: list[dict], period: str, period_label: str, start_of_period: datetime) -> dict:
+    """Totals + by-model split for already-scanned ledger rows.
+
+    The rows arrive pre-filtered (in period, not failed, dated), so a
+    caller that already holds them - check_budget - summarises from
+    the same scan instead of reading the ledger again.
+    """
+    # Both sides go through normalize_iso: live rows carry a Z suffix
+    # while stamp() used to write +00:00, and a raw string compare of
+    # the two formats misorders rows inside the same second.
+    start_iso = normalize_iso(start_of_period.isoformat())
     total_cost = 0.0
     total_calls = 0
     total_tokens = 0
     by_model = {}
-    
-    for call in db.query(LLM_CALLS, "workspace_id", workspace_id):
-        call_time = call.get("created_at", "")
-        if call_time and call_time >= start_iso:
-            # Failed calls never reached a provider: 0 tokens, $0. The
-            # row stays in the ledger for observability, but it is not
-            # spend, so the summary must not list it as a call (a failed
-            # chat once showed up here as google/gpt-4o-mini, 1 call,
-            # 0 tokens, $0.000000).
-            if call.get("is_error"):
-                continue
-            cost = call.get("cost_usd") or 0
-            total_cost += cost
-            total_calls += 1
-            total_tokens += (call.get("prompt_tokens") or 0) + (call.get("completion_tokens") or 0)
-            
-            model = call.get("model_name", "unknown")
-            provider = call.get("provider", "unknown")
-            key = f"{provider}/{model}"
-            if key not in by_model:
-                by_model[key] = {"calls": 0, "tokens": 0, "cost_usd": 0.0}
-            by_model[key]["calls"] += 1
-            by_model[key]["tokens"] += (call.get("prompt_tokens") or 0) + (call.get("completion_tokens") or 0)
-            by_model[key]["cost_usd"] += cost
-    
+
+    for call in rows:
+        # Failed calls never reached a provider: 0 tokens, $0. The row
+        # stays in the ledger for observability, but it is not spend,
+        # so the summary must not list it as a call (a failed chat
+        # once showed up here as google/gpt-4o-mini, 1 call, 0 tokens,
+        # $0.000000).
+        if call.get("is_error"):
+            continue
+        cost = call.get("cost_usd") or 0
+        total_cost += cost
+        total_calls += 1
+        total_tokens += (call.get("prompt_tokens") or 0) + (call.get("completion_tokens") or 0)
+
+        model = call.get("model_name", "unknown")
+        provider = call.get("provider", "unknown")
+        key = f"{provider}/{model}"
+        if key not in by_model:
+            by_model[key] = {"calls": 0, "tokens": 0, "cost_usd": 0.0}
+        by_model[key]["calls"] += 1
+        by_model[key]["tokens"] += (call.get("prompt_tokens") or 0) + (call.get("completion_tokens") or 0)
+        by_model[key]["cost_usd"] += cost
+
     return {
         "period": period,
         "period_label": period_label,
@@ -170,10 +206,11 @@ def _rows_in_period(db: AnyDB, workspace_id: str, period: str = "monthly") -> li
     disagreed about the same ledger.
     """
     start_of_period, _ = _period_start(period)
-    start_iso = start_of_period.isoformat()
+    start_iso = normalize_iso(start_of_period.isoformat())
     return [
         call for call in db.query(LLM_CALLS, "workspace_id", workspace_id)
-        if call.get("created_at") and call["created_at"] >= start_iso
+        if normalize_iso(call.get("created_at")) >= start_iso
+        and call.get("created_at")
         and not call.get("is_error")
     ]
 
@@ -202,9 +239,15 @@ def get_cost_breakdown(db: AnyDB, workspace_id: str, period: str = "monthly") ->
             entry["calls"] += 1
             entry["tokens"] += tokens
             entry["cost_usd"] += cost
-    def _sorted(bucket: dict, id_key: str) -> list[dict]:
+    def _sorted(bucket: dict, id_key: str, name_for) -> list[dict]:
         rows = [
-            {id_key: key, "calls": v["calls"], "tokens": v["tokens"], "cost_usd": round(v["cost_usd"], 6)}
+            {
+                id_key: key,
+                "name": name_for(db, key),
+                "calls": v["calls"],
+                "tokens": v["tokens"],
+                "cost_usd": round(v["cost_usd"], 6),
+            }
             for key, v in bucket.items()
         ]
         rows.sort(key=lambda r: r["cost_usd"], reverse=True)
@@ -212,36 +255,57 @@ def get_cost_breakdown(db: AnyDB, workspace_id: str, period: str = "monthly") ->
     return {
         "period": period,
         "period_label": period_label,
-        "start_date": start_of_period.isoformat(),
+        "start_date": normalize_iso(start_of_period.isoformat()),
         "total_cost_usd": round(total_cost, 6),
         "total_calls": total_calls,
-        "by_agent": _sorted(by_agent, "agent_id"),
-        "by_user": _sorted(by_user, "user_id"),
+        "by_agent": _sorted(by_agent, "agent_id", _agent_display_name),
+        "by_user": _sorted(by_user, "user_id", _user_display_name),
     }
 
 
-def get_agent_spend(db: AnyDB, workspace_id: str, agent_id: str, period: str = "monthly") -> float:
-    """What one agent spent in the period, from the llm_calls ledger."""
+def get_agent_spend(db: AnyDB, workspace_id: str, agent_id: str, period: str = "monthly", rows: list[dict] | None = None) -> float:
+    """What one agent spent in the period, from the llm_calls ledger.
+
+    Pass the period rows when the caller already scanned the ledger
+    (check_budget does): a fresh scan per cap is what made one budget
+    check re-read the whole ledger 2 + 2N times.
+    """
+    if rows is None:
+        rows = _rows_in_period(db, workspace_id, period)
     return round(sum(
         (call.get("cost_usd") or 0)
-        for call in _rows_in_period(db, workspace_id, period)
+        for call in rows
         if str(call.get("agent_id") or "") == str(agent_id)
     ), 6)
 
 
-def get_user_spend(db: AnyDB, workspace_id: str, user_id: str, period: str = "monthly") -> float:
-    """What one user spent in the period, from the llm_calls ledger."""
+def get_user_spend(db: AnyDB, workspace_id: str, user_id: str, period: str = "monthly", rows: list[dict] | None = None) -> float:
+    """What one user spent in the period, from the llm_calls ledger.
+
+    Same reuse deal as :func:`get_agent_spend`: pass the rows the
+    caller already has instead of scanning again.
+    """
+    if rows is None:
+        rows = _rows_in_period(db, workspace_id, period)
     return round(sum(
         (call.get("cost_usd") or 0)
-        for call in _rows_in_period(db, workspace_id, period)
+        for call in rows
         if str(call.get("user_id") or "") == str(user_id)
     ), 6)
 
 
 def check_budget(db: AnyDB, workspace_id: str) -> dict:
-    """Check if workspace is over/at budget. Returns status + details."""
+    """Check if workspace is over/at budget. Returns status + details.
+
+    Two ledger scans total, one per period: the monthly rows are
+    scanned once and reused for the monthly totals and for every
+    per-agent and per-user cap, instead of one fresh full scan per
+    cap (the old shape re-read the ledger 2 + 2N times per call).
+    """
     budget = get_budget_settings(db, workspace_id)
-    monthly = get_period_costs(db, workspace_id, "monthly")
+    monthly_start, monthly_label = _period_start("monthly")
+    monthly_rows = _rows_in_period(db, workspace_id, "monthly")
+    monthly = _summarize_rows(monthly_rows, "monthly", monthly_label, monthly_start)
     daily = get_period_costs(db, workspace_id, "daily")
     
     alerts = []
@@ -274,17 +338,19 @@ def check_budget(db: AnyDB, workspace_id: str) -> dict:
     # Per-agent and per-user caps: each binds only its own agent/user.
     # They never block the whole workspace; enforcement lives in the
     # guardrail reservation, this is the read side for the Budget page.
+    # Spend comes from the monthly rows scanned once above, not a fresh
+    # ledger read per cap.
     per_agent = []
     for agent_id, limit in (budget.get("per_agent_limits") or {}).items():
-        spent = get_agent_spend(db, workspace_id, agent_id, "monthly")
-        entry = {"agent_id": agent_id, "limit": limit, "spent": spent, "blocked": spent >= float(limit)}
+        spent = get_agent_spend(db, workspace_id, agent_id, "monthly", rows=monthly_rows)
+        entry = {"agent_id": agent_id, "name": _agent_display_name(db, agent_id), "limit": limit, "spent": spent, "blocked": spent >= float(limit)}
         per_agent.append(entry)
         if entry["blocked"]:
             alerts.append({"type": "agent_budget_exceeded", "agent_id": agent_id, "limit": limit, "current": spent})
     per_user = []
     for user_id, limit in (budget.get("per_user_limits") or {}).items():
-        spent = get_user_spend(db, workspace_id, user_id, "monthly")
-        entry = {"user_id": user_id, "limit": limit, "spent": spent, "blocked": spent >= float(limit)}
+        spent = get_user_spend(db, workspace_id, user_id, "monthly", rows=monthly_rows)
+        entry = {"user_id": user_id, "name": _user_display_name(db, user_id), "limit": limit, "spent": spent, "blocked": spent >= float(limit)}
         per_user.append(entry)
         if entry["blocked"]:
             alerts.append({"type": "user_budget_exceeded", "user_id": user_id, "limit": limit, "current": spent})

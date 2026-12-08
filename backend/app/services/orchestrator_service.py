@@ -192,11 +192,54 @@ async def create_orchestrator(
     return orchestrator
 
 
+async def refresh_members(db: AnyDB, orchestrator: dict) -> dict:
+    """Refresh stored member/supervisor names from the live agents.
+
+    Members carry a denormalized agent_name snapshot from validation
+    time, so a renamed agent kept showing its old name in every list,
+    and a deleted agent kept sitting in the list until the next run
+    failed on it. A read refreshes both: live names win, deleted
+    members drop out (order reindexed), and the supervisor slot clears
+    when its agent is gone. Persisted only when something changed.
+    """
+    workspace_id = str(orchestrator.get("workspace_id") or "")
+    changed = False
+    taken: set[str] = set()
+    members: list[dict] = []
+    for member in orchestrator.get("members") or []:
+        agent = await agent_service.get_agent_by_id(db, str(member.get("agent_id") or ""))
+        if agent is None or str(agent.get("workspace_id") or "") != workspace_id:
+            changed = True
+            continue
+        name = agent.get("name")
+        tool_name = delegate_tool_name(name or "member", taken)
+        if member.get("agent_name") != name or member.get("tool_name") != tool_name:
+            changed = True
+        members.append({**member, "agent_name": name, "tool_name": tool_name})
+    if changed:
+        for index, member in enumerate(members):
+            member["order"] = index
+        orchestrator["members"] = members
+    supervisor_id = orchestrator.get("supervisor_agent_id")
+    if supervisor_id:
+        supervisor = await agent_service.get_agent_by_id(db, str(supervisor_id))
+        if supervisor is None or str(supervisor.get("workspace_id") or "") != workspace_id:
+            orchestrator["supervisor_agent_id"] = None
+            orchestrator["supervisor_agent_name"] = None
+            changed = True
+        elif orchestrator.get("supervisor_agent_name") != supervisor.get("name"):
+            orchestrator["supervisor_agent_name"] = supervisor.get("name")
+            changed = True
+    if changed:
+        db.set(ORCHESTRATORS, orchestrator["id"], orchestrator)
+    return orchestrator
+
+
 async def get_orchestrator_by_id(db: AnyDB, orchestrator_id: str) -> dict | None:
     orchestrator = db.get(ORCHESTRATORS, str(orchestrator_id))
     if orchestrator is None or orchestrator.get("deleted_at"):
         return None
-    return orchestrator
+    return await refresh_members(db, orchestrator)
 
 
 async def get_orchestrator_by_name(db: AnyDB, workspace_id: str, name: str) -> dict | None:
@@ -217,7 +260,8 @@ async def list_workspace_orchestrators(
     rows.sort(key=lambda r: (r.get("updated_at") or "", r.get("created_at") or ""), reverse=True)
     total = len(rows)
     start = (page - 1) * page_size
-    return rows[start : start + page_size], total
+    page_rows = rows[start : start + page_size]
+    return [await refresh_members(db, row) for row in page_rows], total
 
 
 async def update_orchestrator(db: AnyDB, orchestrator: dict, patch: dict) -> dict:

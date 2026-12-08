@@ -22,6 +22,8 @@ interface BudgetSettings {
   alert_threshold_pct: number
   hard_limit: boolean
   alert_webhook: string | null
+  per_agent_limits?: Record<string, number>
+  per_user_limits?: Record<string, number>
 }
 
 interface CostData {
@@ -32,6 +34,7 @@ interface CostData {
 }
 
 interface BreakdownRow {
+  name: string
   calls: number
   tokens: number
   cost_usd: number
@@ -44,14 +47,31 @@ interface CostBreakdown {
   by_user: Array<BreakdownRow & { user_id: string }>
 }
 
+interface CapEntry {
+  limit: number
+  spent: number
+  blocked: boolean
+}
+
 interface BudgetCheck {
   budget: BudgetSettings
   monthly: CostData
   daily: CostData
-  alerts: Array<{ type: string; limit: number; current: number; pct: number }>
+  alerts: Array<{ type: string; limit: number; current: number; pct?: number; agent_id?: string; user_id?: string }>
   blocked: boolean
-  per_agent?: Array<{ agent_id: string; limit: number; spent: number; blocked: boolean }>
-  per_user?: Array<{ user_id: string; limit: number; spent: number; blocked: boolean }>
+  per_agent?: Array<CapEntry & { agent_id: string; name: string }>
+  per_user?: Array<CapEntry & { user_id: string; name: string }>
+}
+
+// Alert types carry their scope in the name (monthly_*, daily_*,
+// agent_*, user_*); the old label called anything non-monthly
+// "Daily", so a blown per-agent cap read as a daily alert.
+function alertLabel(alert: { type: string }): string {
+  if (alert.type.includes('monthly')) return 'Monthly'
+  if (alert.type.includes('daily')) return 'Daily'
+  if (alert.type.includes('agent')) return 'Agent'
+  if (alert.type.includes('user')) return 'User'
+  return 'Budget'
 }
 
 // One formatter for every dollar figure on this page: the headline
@@ -90,7 +110,22 @@ function BudgetContent({ wsId }: { wsId: string }) {
     alert_threshold_pct: 80,
     hard_limit: false,
     alert_webhook: null,
+    per_agent_limits: {},
+    per_user_limits: {},
   })
+  // Agent list for the per-agent cap picker in the modal. A cap needs
+  // an agent to bind to; the select below only offers agents without
+  // a cap yet.
+  const [newAgentCapId, setNewAgentCapId] = useState('')
+  const [newAgentCapLimit, setNewAgentCapLimit] = useState('')
+  const { data: agentsData } = useQuery({
+    queryKey: keys.agents(wsId),
+    queryFn: () => api.get(`/workspaces/${wsId}/agents/`).then((r) => r.data),
+    enabled: !!wsId,
+  })
+  const agents: Array<{ id: string; name: string }> = Array.isArray(agentsData)
+    ? agentsData
+    : (agentsData?.agents ?? [])
 
   const { data: budgetData, isLoading } = useQuery({
     queryKey: keys.budget(wsId),
@@ -161,8 +196,37 @@ function BudgetContent({ wsId }: { wsId: string }) {
       alert_threshold_pct: current?.alert_threshold_pct ?? 80,
       hard_limit: current?.hard_limit ?? false,
       alert_webhook: current?.alert_webhook ?? null,
+      per_agent_limits: Object.fromEntries(
+        (budget?.per_agent ?? []).map((c) => [c.agent_id, c.limit]),
+      ),
+      per_user_limits: Object.fromEntries(
+        (budget?.per_user ?? []).map((c) => [c.user_id, c.limit]),
+      ),
     })
     setEditing(true)
+  }
+
+  // Per-agent cap edits in the modal, kept in the form until Save.
+  const setAgentCap = (agentId: string, limit: number | null) =>
+    setForm((f) => {
+      const next = { ...(f.per_agent_limits ?? {}) }
+      if (limit === null || Number.isNaN(limit)) delete next[agentId]
+      else next[agentId] = limit
+      return { ...f, per_agent_limits: next }
+    })
+  const setUserCap = (userId: string, limit: number | null) =>
+    setForm((f) => {
+      const next = { ...(f.per_user_limits ?? {}) }
+      if (limit === null || Number.isNaN(limit)) delete next[userId]
+      else next[userId] = limit
+      return { ...f, per_user_limits: next }
+    })
+  const addAgentCap = () => {
+    const limit = Number(newAgentCapLimit)
+    if (!newAgentCapId || !Number.isFinite(limit) || limit <= 0) return
+    setAgentCap(newAgentCapId, limit)
+    setNewAgentCapId('')
+    setNewAgentCapLimit('')
   }
 
   // One click applies the demo cap ($25/month, $5/day, hard limit on)
@@ -184,6 +248,14 @@ function BudgetContent({ wsId }: { wsId: string }) {
         }
       />
 
+      {/* The demo workspace carries its own cap ($25/month, $5/day,
+          hard limit on), set at seed time and not editable here. A
+          signed-in user can never see the demo workspace's numbers in
+          this UI, so this line is the only trace of it. */}
+      <p className="text-xs text-surface-500">
+        Demo workspace: capped at $25/month and $5/day, hard limit on.
+      </p>
+
       {/* Alerts Banner */}
       {budget?.alerts && budget.alerts.length > 0 && (
         <div className={cn(
@@ -196,11 +268,19 @@ function BudgetContent({ wsId }: { wsId: string }) {
               <p className={cn('font-medium', budget.blocked ? 'text-red-300' : 'text-amber-300')}>
                 {budget.blocked ? 'Budget exceeded - calls blocked' : 'Budget warning'}
               </p>
-              {budget.alerts.map((alert, i) => (
-                <p key={i} className="text-sm text-surface-400 mt-1">
-                  {alert.type.includes('monthly') ? 'Monthly' : 'Daily'}: {formatSpend(alert.current)} / ${alert.limit} ({alert.pct}%)
-                </p>
-              ))}
+              {budget.alerts.map((alert, i) => {
+                const capName = alert.agent_id
+                  ? (budget.per_agent ?? []).find((c) => c.agent_id === alert.agent_id)?.name
+                  : alert.user_id
+                    ? (budget.per_user ?? []).find((c) => c.user_id === alert.user_id)?.name
+                    : undefined
+                return (
+                  <p key={i} className="text-sm text-surface-400 mt-1">
+                    {alertLabel(alert)}{capName ? ` (${capName})` : ''}: {formatSpend(alert.current)} / ${alert.limit}
+                    {alert.pct != null ? ` (${alert.pct}%)` : ''}
+                  </p>
+                )
+              })}
             </div>
           </div>
         </div>
@@ -318,7 +398,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
               {costBreakdown.by_agent.map((row) => (
                 <div key={row.agent_id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50">
                   <div className="flex items-center gap-3">
-                    <span className="text-sm font-medium">{row.agent_id}</span>
+                    <span className="text-sm font-medium">{row.name || row.agent_id}</span>
                     <span className="chip text-[10px]">{row.calls} calls</span>
                   </div>
                   <div className="text-right">
@@ -338,7 +418,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
               {costBreakdown.by_user.map((row) => (
                 <div key={row.user_id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50">
                   <div className="flex items-center gap-3">
-                    <span className="text-sm font-medium">{row.user_id}</span>
+                    <span className="text-sm font-medium">{row.name || row.user_id}</span>
                     <span className="chip text-[10px]">{row.calls} calls</span>
                   </div>
                   <div className="text-right">
@@ -351,6 +431,61 @@ function BudgetContent({ wsId }: { wsId: string }) {
           </div>
         </div>
       )}
+
+      {/* Per-agent and per-user caps: monthly limits that bind one
+          agent or user only. They used to be API-only and invisible
+          here even though the page already fetched them; the limits
+          are edited in Configure Budget below. */}
+      {(budget?.per_agent?.length || budget?.per_user?.length) ? (
+        <div className="grid md:grid-cols-2 gap-6">
+          <div className="glass-panel p-5">
+            <h3 className="font-medium mb-3 flex items-center gap-2">
+              <DollarSignIcon size={16} className="text-emerald-400" />
+              Per-Agent Caps (This Month)
+            </h3>
+            <div className="space-y-2">
+              {(budget.per_agent ?? []).map((cap) => (
+                <div key={cap.agent_id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50">
+                  <div className="flex items-center gap-3">
+                    <span className="text-sm font-medium">{cap.name || cap.agent_id}</span>
+                    {cap.blocked && <span className="chip text-[10px] !text-red-300 !border-red-500/30">blocked</span>}
+                  </div>
+                  <div className="text-right">
+                    <p className="text-sm font-medium">{formatSpend(cap.spent)} / ${cap.limit}</p>
+                    <p className="text-xs text-surface-500">spent / limit</p>
+                  </div>
+                </div>
+              ))}
+              {(budget.per_agent ?? []).length === 0 && (
+                <p className="text-sm text-surface-500">No per-agent caps set.</p>
+              )}
+            </div>
+          </div>
+          <div className="glass-panel p-5">
+            <h3 className="font-medium mb-3 flex items-center gap-2">
+              <DollarSignIcon size={16} className="text-emerald-400" />
+              Per-User Caps (This Month)
+            </h3>
+            <div className="space-y-2">
+              {(budget.per_user ?? []).map((cap) => (
+                <div key={cap.user_id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50">
+                  <div className="flex items-center gap-3">
+                    <span className="text-sm font-medium">{cap.name || cap.user_id}</span>
+                    {cap.blocked && <span className="chip text-[10px] !text-red-300 !border-red-500/30">blocked</span>}
+                  </div>
+                  <div className="text-right">
+                    <p className="text-sm font-medium">{formatSpend(cap.spent)} / ${cap.limit}</p>
+                    <p className="text-xs text-surface-500">spent / limit</p>
+                  </div>
+                </div>
+              ))}
+              {(budget.per_user ?? []).length === 0 && (
+                <p className="text-sm text-surface-500">No per-user caps set.</p>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {/* Budget Configuration Modal */}
       {editing && (
@@ -462,6 +597,90 @@ function BudgetContent({ wsId }: { wsId: string }) {
                   className="input-field"
                 />
                 <p className="text-xs text-surface-500 mt-1">POST budget alerts to this URL</p>
+              </div>
+
+              {/* Per-agent caps: a monthly limit that binds one agent
+                  only. Other agents keep running when one hits its cap;
+                  enforcement is the guardrail reservation, this is the
+                  control for it. */}
+              <div>
+                <label className="block text-sm font-medium text-surface-300 mb-1.5">Per-Agent Caps ($/month)</label>
+                <div className="space-y-2">
+                  {Object.entries(form.per_agent_limits ?? {}).map(([agentId, limit]) => (
+                    <div key={agentId} className="flex items-center gap-2">
+                      <span className="text-sm flex-1 truncate">
+                        {agents.find((a) => a.id === agentId)?.name ?? (budget?.per_agent ?? []).find((c) => c.agent_id === agentId)?.name ?? agentId}
+                      </span>
+                      <input
+                        type="number"
+                        aria-label={`Cap for ${agentId}`}
+                        value={limit}
+                        min="0"
+                        step="0.01"
+                        onChange={(e) => setAgentCap(agentId, e.target.value ? Number(e.target.value) : null)}
+                        className="input-field w-28"
+                      />
+                      <button type="button" onClick={() => setAgentCap(agentId, null)} className="btn-secondary !px-2 !py-1 text-xs">Remove</button>
+                    </div>
+                  ))}
+                  <div className="flex items-center gap-2">
+                    <select
+                      aria-label="Agent to cap"
+                      value={newAgentCapId}
+                      onChange={(e) => setNewAgentCapId(e.target.value)}
+                      className="input-field flex-1"
+                    >
+                      <option value="">Add an agent…</option>
+                      {agents
+                        .filter((a) => !(a.id in (form.per_agent_limits ?? {})))
+                        .map((a) => (
+                          <option key={a.id} value={a.id}>{a.name}</option>
+                        ))}
+                    </select>
+                    <input
+                      type="number"
+                      aria-label="New cap limit"
+                      placeholder="$"
+                      value={newAgentCapLimit}
+                      min="0"
+                      step="0.01"
+                      onChange={(e) => setNewAgentCapLimit(e.target.value)}
+                      className="input-field w-28"
+                    />
+                    <button type="button" onClick={addAgentCap} disabled={!newAgentCapId || !newAgentCapLimit} className="btn-secondary !px-2 !py-1 text-xs">Add</button>
+                  </div>
+                </div>
+                <p className="text-xs text-surface-500 mt-1">A capped agent is blocked at its own limit; everyone else keeps running.</p>
+              </div>
+
+              {/* Per-user caps: same shape as per-agent. Adding a new
+                  user cap needs a member picker the UI does not have
+                  yet, so new user caps are still API-only; existing
+                  ones are editable here. */}
+              <div>
+                <label className="block text-sm font-medium text-surface-300 mb-1.5">Per-User Caps ($/month)</label>
+                <div className="space-y-2">
+                  {Object.entries(form.per_user_limits ?? {}).map(([userId, limit]) => (
+                    <div key={userId} className="flex items-center gap-2">
+                      <span className="text-sm flex-1 truncate">
+                        {(budget?.per_user ?? []).find((c) => c.user_id === userId)?.name ?? userId}
+                      </span>
+                      <input
+                        type="number"
+                        aria-label={`Cap for ${userId}`}
+                        value={limit}
+                        min="0"
+                        step="0.01"
+                        onChange={(e) => setUserCap(userId, e.target.value ? Number(e.target.value) : null)}
+                        className="input-field w-28"
+                      />
+                      <button type="button" onClick={() => setUserCap(userId, null)} className="btn-secondary !px-2 !py-1 text-xs">Remove</button>
+                    </div>
+                  ))}
+                  {Object.keys(form.per_user_limits ?? {}).length === 0 && (
+                    <p className="text-xs text-surface-500">No per-user caps set.</p>
+                  )}
+                </div>
               </div>
         </CreateModal>
       )}

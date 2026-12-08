@@ -209,6 +209,7 @@ export type AgentCostEntry = {
   agentId: Scalars['String']['output'];
   calls: Scalars['Int']['output'];
   costUsd: Scalars['Float']['output'];
+  name: Scalars['String']['output'];
   tokens: Scalars['Int']['output'];
 };
 
@@ -2093,12 +2094,14 @@ export type PerAgentLimit = {
   agentId: Scalars['String']['output'];
   blocked: Scalars['Boolean']['output'];
   limit: Scalars['Float']['output'];
+  name: Scalars['String']['output'];
   spent: Scalars['Float']['output'];
 };
 
 export type PerUserLimit = {
   blocked: Scalars['Boolean']['output'];
   limit: Scalars['Float']['output'];
+  name: Scalars['String']['output'];
   spent: Scalars['Float']['output'];
   userId: Scalars['String']['output'];
 };
@@ -3620,6 +3623,7 @@ export type User = {
 export type UserCostEntry = {
   calls: Scalars['Int']['output'];
   costUsd: Scalars['Float']['output'];
+  name: Scalars['String']['output'];
   tokens: Scalars['Int']['output'];
   userId: Scalars['String']['output'];
 };

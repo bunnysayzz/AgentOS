@@ -48,6 +48,22 @@ async def test_gallery_is_public_and_empty_for_guests(client):
     assert resp.json() == []
 
 
+async def test_signed_in_user_never_sees_demo_agents_in_gallery(client, auth_headers):
+    """Demo agents are for guests only: a signed-in user sees none of
+    them in the gallery, while a guest still sees them (authored by
+    AgentOS, not @anonymous)."""
+    resp = await client.get("/api/v1/demo/workspace")
+    assert resp.status_code == 200, resp.text
+
+    guest_rows = (await client.get("/api/v1/gallery/")).json()
+    demo_rows = [r for r in guest_rows if r["workspace_name"] == "Demo Workspace"]
+    assert demo_rows, "demo seed should publish demo agents for guests"
+    assert all(r["author_username"] == "AgentOS" for r in demo_rows)
+
+    signed_in_rows = (await client.get("/api/v1/gallery/", headers=auth_headers)).json()
+    assert all(r["workspace_name"] != "Demo Workspace" for r in signed_in_rows)
+
+
 async def test_cannot_publish_a_draft_agent(client, auth_headers, test_workspace):
     """Only ACTIVE agents may be published to the public gallery."""
     agent = await _create_agent(client, auth_headers, test_workspace["id"])

@@ -188,6 +188,7 @@ type Agent {
 
 type AgentCostEntry {
   agentId: String!
+  name: String!
   calls: Int!
   tokens: Int!
   costUsd: Float!
@@ -1455,6 +1456,7 @@ type PageInfo {
 
 type PerAgentLimit {
   agentId: String!
+  name: String!
   limit: Float!
   spent: Float!
   blocked: Boolean!
@@ -1462,6 +1464,7 @@ type PerAgentLimit {
 
 type PerUserLimit {
   userId: String!
+  name: String!
   limit: Float!
   spent: Float!
   blocked: Boolean!
@@ -2316,6 +2319,7 @@ type User {
 
 type UserCostEntry {
   userId: String!
+  name: String!
   calls: Int!
   tokens: Int!
   costUsd: Float!

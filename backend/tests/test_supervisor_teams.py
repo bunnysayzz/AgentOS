@@ -446,3 +446,29 @@ class TestWorkflowTeamNode:
         results = (done.get("output_data") or {}).get("results") or {}
         assert results["t1"]["response"] == "Team brief done."
         assert results["t1"]["child_runs"][0]["agent_name"] == "Researcher"
+
+
+class TestTeamMemberNamesStayLive:
+    async def test_rename_refreshes_member_name_and_delete_prunes(
+        self, client, auth_headers, setup
+    ):
+        """Same deal as orchestrators: a renamed member shows its new
+        name, a deleted member drops out of the list."""
+        await _create_team(client, auth_headers, setup)
+        resp = await client.patch(
+            f"/api/v1/workspaces/{setup['ws']['id']}/agents/{setup['researcher']['id']}",
+            json={"name": "Deep Researcher"},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        resp = await client.delete(
+            f"/api/v1/workspaces/{setup['ws']['id']}/agents/{setup['writer']['id']}",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 204, resp.text
+        resp = await client.get(_teams_url(setup), headers=auth_headers)
+        assert resp.status_code == 200, resp.text
+        rows = resp.json()["teams"]
+        assert len(rows) == 1
+        names = [m["agent_name"] for m in rows[0]["members"]]
+        assert names == ["Deep Researcher"]

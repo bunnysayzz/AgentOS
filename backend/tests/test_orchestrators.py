@@ -655,3 +655,44 @@ class TestNumbersAgree:
         )
         assert stats.status_code == 200, stats.text
         assert stats.json()["workspace"]["run_count"] == 1 + len(child_ids)
+
+
+class TestMemberNamesStayLive:
+    async def test_rename_refreshes_member_name_on_list(
+        self, client, auth_headers, setup
+    ):
+        """A renamed member agent shows its new name in the list: the
+        stored agent_name snapshot is refreshed on read."""
+        orch = await _create_orchestrator(client, auth_headers, setup)
+        resp = await client.patch(
+            f"/api/v1/workspaces/{setup['ws']['id']}/agents/{setup['researcher']['id']}",
+            json={"name": "Deep Researcher"},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        resp = await client.get(_orchestrators_url(setup), headers=auth_headers)
+        assert resp.status_code == 200, resp.text
+        rows = resp.json()["orchestrators"]
+        assert len(rows) == 1
+        names = [m["agent_name"] for m in rows[0]["members"]]
+        assert "Deep Researcher" in names
+        assert "Researcher" not in names
+
+    async def test_delete_prunes_member_from_list(
+        self, client, auth_headers, setup
+    ):
+        """Deleting a member agent drops it from the member list, so
+        the next run does not fail on the ghost."""
+        orch = await _create_orchestrator(client, auth_headers, setup)
+        resp = await client.delete(
+            f"/api/v1/workspaces/{setup['ws']['id']}/agents/{setup['writer']['id']}",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 204, resp.text
+        resp = await client.get(_orchestrators_url(setup), headers=auth_headers)
+        assert resp.status_code == 200, resp.text
+        rows = resp.json()["orchestrators"]
+        assert len(rows) == 1
+        member_ids = [m["agent_id"] for m in rows[0]["members"]]
+        assert setup["writer"]["id"] not in member_ids
+        assert setup["researcher"]["id"] in member_ids

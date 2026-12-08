@@ -242,7 +242,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                   </p>
                 )}
                 <p className="text-sm text-[var(--hatch-widget-muted)]">
-                  Members: {orchestrator.members.map((m) => m.agent_name ?? agentName(m.agent_id)).join(', ')}
+                  Members: {orchestrator.members.map((m) => agents.find((a) => a.id === m.agent_id)?.name ?? m.agent_name ?? m.agent_id).join(', ')}
                 </p>
                 <p className="text-xs text-[var(--hatch-widget-muted)]">
                   {orchestrator.strategy} strategy, max {orchestrator.max_handoffs} handoffs per run

@@ -7,7 +7,12 @@ import Budget from './Budget'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 
 vi.mock('@/services/api', () => ({
-  default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+  default: {
+    get: vi.fn(() => Promise.resolve({ data: [] })),
+    post: vi.fn(),
+    patch: vi.fn(),
+    delete: vi.fn(),
+  },
 }))
 
 // The Budget page reads through the GraphQL client: mock the fetchers
@@ -28,15 +33,19 @@ const queryClient = new QueryClient({
 const EMPTY_COSTS = { total_cost_usd: 0, total_calls: 0, total_tokens: 0, by_model: {} }
 const EMPTY_BREAKDOWN = { total_cost_usd: 0, total_calls: 0, by_agent: [], by_user: [] }
 
-function mockBudget(budget: Record<string, unknown>, blocked = false) {
+function mockBudget(
+  budget: Record<string, unknown>,
+  blocked = false,
+  caps: { per_agent?: unknown[]; per_user?: unknown[] } = {},
+) {
   ;(fetchBudget as any).mockResolvedValue({
     budget,
     monthly: EMPTY_COSTS,
     daily: EMPTY_COSTS,
     alerts: [],
     blocked,
-    per_agent: [],
-    per_user: [],
+    per_agent: caps.per_agent ?? [],
+    per_user: caps.per_user ?? [],
   })
   ;(fetchCostSummary as any).mockResolvedValue(EMPTY_COSTS)
   ;(fetchCostBreakdown as any).mockResolvedValue(EMPTY_BREAKDOWN)
@@ -218,6 +227,106 @@ describe('Budget configure modal', () => {
       expect((api as any).patch).toHaveBeenCalledWith(
         '/workspaces/ws-1/budget',
         expect.objectContaining({ monthly_limit_usd: 25, daily_limit_usd: 5, hard_limit: true }),
+      ),
+    )
+  })
+})
+
+describe('Budget names, caps and alert labels', () => {
+  beforeEach(() => {
+    ;(api as any).patch?.mockResolvedValue?.({ data: {} })
+  })
+
+  it('cost breakdown shows agent and user names, not raw UUIDs', async () => {
+    mockBudget({
+      monthly_limit_usd: 25,
+      daily_limit_usd: 5,
+      alert_threshold_pct: 80,
+      hard_limit: true,
+      alert_webhook: null,
+    })
+    ;(fetchCostBreakdown as any).mockResolvedValue({
+      total_cost_usd: 0.02,
+      total_calls: 2,
+      by_agent: [{ agent_id: 'agent-uuid-1', name: 'Researcher', calls: 1, tokens: 50, cost_usd: 0.01 }],
+      by_user: [{ user_id: 'user-uuid-1', name: 'Test User', calls: 1, tokens: 50, cost_usd: 0.01 }],
+    })
+    renderBudget()
+    await waitFor(() => expect(screen.getByText('Researcher')).toBeInTheDocument())
+    expect(screen.getByText('Test User')).toBeInTheDocument()
+    expect(screen.queryByText('agent-uuid-1')).not.toBeInTheDocument()
+    expect(screen.queryByText('user-uuid-1')).not.toBeInTheDocument()
+  })
+
+  it('per-agent and per-user caps render with spent vs limit', async () => {
+    mockBudget(
+      {
+        monthly_limit_usd: 25,
+        daily_limit_usd: 5,
+        alert_threshold_pct: 80,
+        hard_limit: true,
+        alert_webhook: null,
+      },
+      false,
+      {
+        per_agent: [{ agent_id: 'a1', name: 'Researcher', limit: 5, spent: 1, blocked: false }],
+        per_user: [{ user_id: 'u1', name: 'Test User', limit: 5, spent: 5, blocked: true }],
+      },
+    )
+    renderBudget()
+    await waitFor(() => expect(screen.getByText('Per-Agent Caps (This Month)')).toBeInTheDocument())
+    expect(screen.getByText('Per-User Caps (This Month)')).toBeInTheDocument()
+    expect(screen.getByText('Researcher')).toBeInTheDocument()
+    expect(screen.getByText('Test User')).toBeInTheDocument()
+    expect(screen.getByText('blocked')).toBeInTheDocument()
+  })
+
+  it('a blown per-agent cap is labelled Agent, never Daily', async () => {
+    ;(fetchBudget as any).mockResolvedValue({
+      budget: {
+        monthly_limit_usd: 25,
+        daily_limit_usd: 5,
+        alert_threshold_pct: 80,
+        hard_limit: true,
+        alert_webhook: null,
+      },
+      monthly: EMPTY_COSTS,
+      daily: EMPTY_COSTS,
+      alerts: [{ type: 'agent_budget_exceeded', agent_id: 'a1', limit: 5, current: 5 }],
+      blocked: false,
+      per_agent: [{ agent_id: 'a1', name: 'Researcher', limit: 5, spent: 5, blocked: true }],
+      per_user: [],
+    })
+    renderBudget()
+    await waitFor(() => expect(screen.getByText(/Agent \(Researcher\)/)).toBeInTheDocument())
+    expect(screen.queryByText(/Daily:/)).not.toBeInTheDocument()
+  })
+
+  it('the modal edits an existing per-agent cap and saves it', async () => {
+    mockBudget(
+      {
+        monthly_limit_usd: 25,
+        daily_limit_usd: 5,
+        alert_threshold_pct: 80,
+        hard_limit: true,
+        alert_webhook: null,
+      },
+      false,
+      {
+        per_agent: [{ agent_id: 'a1', name: 'Researcher', limit: 5, spent: 1, blocked: false }],
+      },
+    )
+    const user = userEvent.setup()
+    renderBudget()
+    await user.click(await screen.findByRole('button', { name: /configure budget/i }))
+    const capInput = await screen.findByLabelText('Cap for a1')
+    await user.clear(capInput)
+    await user.type(capInput, '8')
+    await user.click(screen.getByRole('button', { name: /save budget/i }))
+    await waitFor(() =>
+      expect((api as any).patch).toHaveBeenCalledWith(
+        '/workspaces/ws-1/budget',
+        expect.objectContaining({ per_agent_limits: { a1: 8 } }),
       ),
     )
   })

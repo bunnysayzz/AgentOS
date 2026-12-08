@@ -9,6 +9,7 @@ import {
 } from '@/components/Icons'
 import api from '@/services/api'
 import {
+  DASHBOARD_WINDOW_DAYS,
   fetchDashboardStats,
   isGraphQLUnauthenticatedError,
 } from '@/services/graphql'
@@ -377,12 +378,12 @@ export default function Dashboard() {
       try {
         d = await fetchDashboardStats({
           workspaceId: selectedWorkspaceId ?? null,
-          days: 7,
+          days: DASHBOARD_WINDOW_DAYS,
         })
       } catch (err) {
         if (isGraphQLUnauthenticatedError(err)) throw err
         graphqlError = err
-        const params: Record<string, string | number> = { days: 7 }
+        const params: Record<string, string | number> = { days: DASHBOARD_WINDOW_DAYS }
         if (selectedWorkspaceId && UUID_RE.test(selectedWorkspaceId)) {
           params.workspace_id = selectedWorkspaceId
         }
@@ -616,11 +617,11 @@ export default function Dashboard() {
   const platformCards = [
     {
       label: 'LLM Calls', icon: ActivityIcon, color: 'text-sky-400',
-      value: usageCalls, sub: `in the last 7 days · ${usageScope}`, path: '/telemetry',
+      value: usageCalls, sub: `in the last ${DASHBOARD_WINDOW_DAYS} days · ${usageScope}`, path: '/telemetry',
     },
     {
       label: 'Tokens Processed', icon: CpuIcon, color: 'text-amber-400',
-      value: usageTokens, sub: `7-day total · ${usageScope}`, path: '/telemetry',
+      value: usageTokens, sub: `${DASHBOARD_WINDOW_DAYS}-day total · ${usageScope}`, path: '/telemetry',
     },
     {
       label: 'Configured Providers', icon: GlobeIcon, color: 'text-emerald-400',
@@ -628,7 +629,7 @@ export default function Dashboard() {
     },
     {
       label: 'Total Spend', icon: DollarSignIcon, color: 'text-rose-400',
-      value: usageCost > 0 ? `$${usageCost.toFixed(6)}` : '$0', sub: `7-day total · ${usageScope}`, path: '/budget',
+      value: usageCost > 0 ? `$${usageCost.toFixed(6)}` : '$0', sub: `${DASHBOARD_WINDOW_DAYS}-day total · ${usageScope}`, path: '/budget',
     },
   ]
 
@@ -1038,7 +1039,7 @@ export default function Dashboard() {
             <div className="flex items-center gap-2 mb-3">
               <h2 className="microlabel">Usage & Providers</h2>
               <span className="h-px flex-1 bg-white/[0.06]" />
-              <span className="chip">last 7 days · {usageScope}</span>
+              <span className="chip">last {DASHBOARD_WINDOW_DAYS} days · {usageScope}</span>
             </div>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               {platformCards.map((card) => (

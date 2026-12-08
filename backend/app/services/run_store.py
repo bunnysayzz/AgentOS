@@ -21,7 +21,7 @@ summary (truncated) so a runaway tool cannot blow up the trace.
 import copy
 import logging
 
-from app.core.collections import LLM_CALLS, RUN_STEPS, RUNS
+from app.core.collections import AGENTS, LLM_CALLS, RUN_STEPS, RUNS
 from app.core.db import AnyDB, AttrDict, now_iso, stamp
 
 logger = logging.getLogger(__name__)
@@ -40,6 +40,37 @@ RUN_STATUSES = ("pending", "running", "completed", "failed", "cancelled", "pause
 # "schedule" is set by the scheduler, "api" by an external caller that
 # says so in the request body, "webhook" by a webhook trigger.
 TRIGGER_SOURCES = ("manual", "api", "schedule", "webhook")
+
+
+def resolve_agent_name(db: AnyDB, run: dict) -> str | None:
+    """Live agent name for a run row, falling back to its snapshot.
+
+    Runs snapshot agent_name at creation, so a renamed agent kept its
+    old name on Dashboard Recent Runs and in RunInspector. The live
+    row wins when the agent still exists; a deleted agent keeps the
+    snapshot instead of going blank.
+    """
+    agent_id = run.get("agent_id")
+    if agent_id:
+        agent = db.get(AGENTS, str(agent_id))
+        if agent is not None and not agent.get("deleted_at"):
+            return agent.get("name") or run.get("agent_name")
+    return run.get("agent_name")
+
+
+def with_live_agent_names(db: AnyDB, runs: list[dict]) -> list[dict]:
+    """Copies of run rows with the live agent name resolved.
+
+    Copies, not the stored rows: the in-memory store hands out the
+    same dict objects it stores, so writing the name back would
+    rewrite the snapshot itself.
+    """
+    resolved = []
+    for run in runs:
+        copy_row = dict(run)
+        copy_row["agent_name"] = resolve_agent_name(db, run)
+        resolved.append(copy_row)
+    return resolved
 
 
 def normalize_trigger_source(value: str | None) -> str:
@@ -604,20 +635,28 @@ async def list_runs(
     rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
     total = len(rows)
     start = (page - 1) * page_size
-    return rows[start : start + page_size], total
+    page_rows = rows[start : start + page_size]
+    # Live agent names, not the creation-time snapshot: a renamed agent
+    # kept its old name in every run list otherwise.
+    return with_live_agent_names(db, page_rows), total
 
 
-def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict] | None = None) -> dict:
+def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict] | None = None, db: AnyDB | None = None) -> dict:
     """The trace shape the API returns: run + every step in order.
 
     ``child_runs`` is a list of already-public child runs (supervisor
     sub-runs); pass it when the caller has expanded the children, so a
     parent trace shows each sub-run with its own tokens and cost.
+
+    Pass ``db`` on single-run reads: the agent name resolves live
+    instead of showing the creation-time snapshot. List reads resolve
+    in :func:`list_runs` already, so they do not need it here.
     """
+    agent_name = resolve_agent_name(db, run) if db is not None else run.get("agent_name")
     return {
         "run_id": str(run["id"]),
         "agent_id": str(run.get("agent_id") or ""),
-        "agent_name": run.get("agent_name"),
+        "agent_name": agent_name,
         "agent_version": run.get("agent_version"),
         "prompt_id": run.get("prompt_id"),
         "prompt_version": run.get("prompt_version"),

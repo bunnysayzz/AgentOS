@@ -174,11 +174,54 @@ async def create_team(
     return team
 
 
+async def refresh_members(db: AnyDB, team: dict) -> dict:
+    """Refresh stored member/supervisor names from the live agents.
+
+    Same deal as the orchestrator refresh: members carry a
+    denormalized agent_name snapshot from validation time, so a rename
+    showed stale names and a deleted member sat in the list until the
+    next run failed on it. Live names win, deleted members drop out
+    (order reindexed), and the supervisor slot clears when its agent
+    is gone. Persisted only when something changed.
+    """
+    workspace_id = str(team.get("workspace_id") or "")
+    changed = False
+    taken: set[str] = set()
+    members: list[dict] = []
+    for member in team.get("members") or []:
+        agent = await agent_service.get_agent_by_id(db, str(member.get("agent_id") or ""))
+        if agent is None or str(agent.get("workspace_id") or "") != workspace_id:
+            changed = True
+            continue
+        name = agent.get("name")
+        tool_name = delegate_tool_name(name or "member", taken)
+        if member.get("agent_name") != name or member.get("tool_name") != tool_name:
+            changed = True
+        members.append({**member, "agent_name": name, "tool_name": tool_name})
+    if changed:
+        for index, member in enumerate(members):
+            member["order"] = index
+        team["members"] = members
+    supervisor_id = team.get("supervisor_agent_id")
+    if supervisor_id:
+        supervisor = await agent_service.get_agent_by_id(db, str(supervisor_id))
+        if supervisor is None or str(supervisor.get("workspace_id") or "") != workspace_id:
+            team["supervisor_agent_id"] = None
+            team["supervisor_agent_name"] = None
+            changed = True
+        elif team.get("supervisor_agent_name") != supervisor.get("name"):
+            team["supervisor_agent_name"] = supervisor.get("name")
+            changed = True
+    if changed:
+        db.set(AGENT_TEAMS, team["id"], team)
+    return team
+
+
 async def get_team_by_id(db: AnyDB, team_id: str) -> dict | None:
     team = db.get(AGENT_TEAMS, str(team_id))
     if team is None or team.get("deleted_at"):
         return None
-    return team
+    return await refresh_members(db, team)
 
 
 async def get_team_by_name(db: AnyDB, workspace_id: str, name: str) -> dict | None:
@@ -199,7 +242,8 @@ async def list_workspace_teams(
     rows.sort(key=lambda r: (r.get("updated_at") or "", r.get("created_at") or ""), reverse=True)
     total = len(rows)
     start = (page - 1) * page_size
-    return rows[start : start + page_size], total
+    page_rows = rows[start : start + page_size]
+    return [await refresh_members(db, row) for row in page_rows], total
 
 
 async def update_team(db: AnyDB, team: dict, patch: dict) -> dict:

@@ -18,6 +18,7 @@ vi.mock('@/services/api', () => ({
 // fallback tests can tell an auth failure (no REST retry) apart from a
 // transport failure (REST retry).
 vi.mock('@/services/graphql', () => ({
+  DASHBOARD_WINDOW_DAYS: 7,
   fetchDashboardStats: vi.fn(),
   isGraphQLUnauthenticatedError: (err: unknown) =>
     (err as { response?: { status?: number } })?.response?.status === 401,
