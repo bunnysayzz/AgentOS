@@ -34,7 +34,8 @@ import TemplatePicker from '@/components/canvas/TemplatePicker'
 import type { CanvasTemplate } from '@/components/canvas/templates'
 import { NodeCard, TriggerNode } from '@/components/canvas/NodeCard'
 import { CanvasEdge } from '@/components/canvas/EdgeLabel'
-import { rowPitchForNodeType, sameDag, type DagDefinition } from '@/types/canvas'
+import { boundRefName, useRefOptions } from '@/components/canvas/refOptions'
+import { NODE_WIDTH, rowPitchForNodeType, sameDag, type DagDefinition } from '@/types/canvas'
 import type { WF } from './WorkflowDetail'
 import { keys } from '@/api/keys'
 
@@ -329,6 +330,8 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const pasteNode = useCanvasStore((s) => s.pasteNode)
   const applyTemplate = useCanvasStore((s) => s.applyTemplate)
   const selectNode = useCanvasStore((s) => s.selectNode)
+  const nudgeNode = useCanvasStore((s) => s.nudgeNode)
+  const setPendingConnectionFrom = useCanvasStore((s) => s.setPendingConnectionFrom)
   const connectNodes = useCanvasStore((s) => s.connectNodes)
   const applyAutoLayout = useCanvasStore((s) => s.applyAutoLayout)
   const undo = useCanvasStore((s) => s.undo)
@@ -562,9 +565,9 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   }, [dirty, navigate])
 
   // Keyboard: Delete removes the node, Ctrl+Z / Ctrl+Shift+Z undo/redo,
-  // Ctrl+D duplicates, Ctrl+C / Ctrl+V copy/paste. There is no manual
-  // save: autosave above is the only save path. Never fires inside a
-  // text field.
+  // Ctrl+D duplicates, Ctrl+C / Ctrl+V copy/paste, arrow keys nudge the
+  // selected node (10px, 1px with Shift). There is no manual save:
+  // autosave above is the only save path. Never fires inside a text field.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
@@ -595,11 +598,20 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           e.preventDefault()
           removeNode(sel)
         }
+      } else if (e.key.startsWith('Arrow')) {
+        const sel = useCanvasStore.getState().selectedNodeId
+        if (sel) {
+          e.preventDefault()
+          const step = e.shiftKey ? 1 : 10
+          const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
+          const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
+          nudgeNode(sel, dx, dy)
+        }
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [undo, redo, duplicateNode, copyNode, pasteNode, removeNode])
+  }, [undo, redo, duplicateNode, copyNode, pasteNode, removeNode, nudgeNode])
 
   const onConnect = useCallback(
     (connection: Connection) => {
@@ -614,8 +626,12 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
       e.preventDefault()
       const type = e.dataTransfer.getData('application/agentos-node-type')
       if (!type) return
+      const hadPending = !!useCanvasStore.getState().pendingConnectionFrom
       const position = reactFlow.screenToFlowPosition({ x: e.clientX, y: e.clientY })
-      addNode(type, position)
+      const id = addNode(type, position)
+      if (!id && hadPending) {
+        toast.error('Could not connect', 'The node to connect after is gone. Pick a node on the canvas and try again.')
+      }
     },
     [reactFlow, addNode],
   )
@@ -633,6 +649,11 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           setPaletteOpen(false)
           return
         }
+        // The source is gone (deleted after the `+` click): a plain
+        // add here would strand a disconnected node, so add nothing.
+        setPendingConnectionFrom(null)
+        toast.error('Could not connect', 'The node to connect after is gone. Pick a node on the canvas and try again.')
+        return
       }
       // Plain add: pane centre, stepped down by a full row pitch per
       // node (V-P1-7). The old (count % 5) * 40px nudge still overlapped
@@ -649,7 +670,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
       // closes it so the user sees the node land on the canvas.
       setPaletteOpen(false)
     },
-    [reactFlow, addNode],
+    [reactFlow, addNode, setPendingConnectionFrom],
   )
 
   // Tidy Up (V-P1-6): re-lay the graph out, then fit the viewport to
@@ -675,30 +696,41 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     return map
   }, [activeExecution])
 
+  // Bound-ref names for the node cards (issue 17): the same workspace
+  // lists the inspector pickers read, shared through the query cache,
+  // so no extra requests. Merged at render time only, never into the
+  // stored DAG.
+  const refOptions = useRefOptions(wsId)
+
   const displayNodes = useMemo(() => {
-    if (!runMode || runNodeById.size === 0) return nodes
     return nodes.map((n) => {
-      const rn = runNodeById.get(n.id)
-      if (!rn) return n
+      const boundName = boundRefName(n.data.nodeType, n.data.config || {}, refOptions)
+      const rn = runMode ? runNodeById.get(n.id) : undefined
+      if (!boundName && !rn) return n
       const tokens =
-        rn.prompt_tokens != null || rn.completion_tokens != null
+        rn && (rn.prompt_tokens != null || rn.completion_tokens != null)
           ? (rn.prompt_tokens ?? 0) + (rn.completion_tokens ?? 0)
           : null
       return {
         ...n,
         data: {
           ...n.data,
-          run: {
-            status: rn.status,
-            tokens,
-            cost: rn.cost_usd,
-            error: rn.error_message,
-            durationMs: rn.duration_ms,
-          },
+          ...(boundName ? { boundName } : {}),
+          ...(rn
+            ? {
+                run: {
+                  status: rn.status,
+                  tokens,
+                  cost: rn.cost_usd,
+                  error: rn.error_message,
+                  durationMs: rn.duration_ms,
+                },
+              }
+            : {}),
         },
       }
     })
-  }, [nodes, runNodeById, runMode])
+  }, [nodes, runNodeById, runMode, refOptions])
 
   // Empty canvas = only the trigger node. Used for the fitView cap
   // below and the empty-state hint: one shared check, not two.
@@ -712,6 +744,24 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const inspectorOverlayOpen = narrowCanvas && (!belowLg || inspectorOpen)
   const minimapClearance = testDrawerOpen ? 336 : inspectorOverlayOpen ? 304 : 0
   const minimapStyle = minimapClearance > 0 ? { right: minimapClearance } : undefined
+
+  // When the inspector floats as an overlay (narrow canvas), a node
+  // selected near the right edge ends up under the panel, with its `+`
+  // stub unreachable. Pan just far enough to bring the node's right
+  // edge back into the visible strip; zoom and vertical position stay
+  // put. Runs only on selection / overlay change, never mid-drag.
+  useEffect(() => {
+    if (!inspectorOverlayOpen || !selectedNodeId) return
+    const node = useCanvasStore.getState().nodes.find((n) => n.id === selectedNodeId)
+    const el = wrapperRef.current
+    if (!node || !el) return
+    const vp = reactFlow.getViewport()
+    const nodeRight = (node.position.x + NODE_WIDTH) * vp.zoom + vp.x
+    const visibleRight = el.clientWidth - 288
+    const overflow = nodeRight - visibleRight
+    if (overflow <= 0) return
+    reactFlow.setViewport({ x: vp.x - overflow - 8, y: vp.y, zoom: vp.zoom })
+  }, [selectedNodeId, inspectorOverlayOpen, reactFlow])
 
   const runTerminal =
     !!activeExecution && ['completed', 'failed', 'cancelled'].includes(activeExecution.status)
@@ -1227,6 +1277,14 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           nodeTypes={registry || []}
           overlayOpen={inspectorOpen}
           onCloseOverlay={() => setInspectorOpen(false)}
+          onAddNodeAfter={(id) => {
+            // The inspector never sits under itself: the add control
+            // here stays reachable when the canvas `+` stub is covered
+            // by this panel at the right edge. Below lg the palette is
+            // an overlay too, so open it for the pick.
+            setPendingConnectionFrom(id)
+            setPaletteOpen(true)
+          }}
           workflow={{
             id: workflow.id,
             name: workflow.name,
@@ -1253,7 +1311,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
       <p className="text-[11px] text-surface-500">
         The canvas edits the stored DAG; the engine runs the same DAG. Autosave runs 2s after the last change and
         saves valid edits; a disconnected node only warns, it never blocks saving. Delete removes the selected node,
-        Ctrl+D duplicates it, Ctrl+C / Ctrl+V copy and paste it.
+        Ctrl+D duplicates it, Ctrl+C / Ctrl+V copy and paste it, arrow keys nudge it (Shift for 1px).
       </p>
       {templatePickerOpen && (
         <TemplatePicker

@@ -117,6 +117,12 @@ export interface CanvasNodeData extends Record<string, unknown> {
     error?: string | null
     durationMs?: number | null
   }
+  /**
+   * Display name of the bound ref (agent, team, tool, ...), resolved
+   * at render time from the workspace lists. Display-only: never
+   * stored in the DAG, never part of the dirty check.
+   */
+  boundName?: string | null
 }
 
 export type CanvasNode = Node<CanvasNodeData, 'canvas' | 'trigger'>

@@ -128,6 +128,72 @@ describe('canvas visual fixes (V)', () => {
   // map mirrors GROUP_BORDER.
 })
 
+describe('launch canvas fixes (17-21)', () => {
+  const singleAgentDag = () => ({
+    nodes: [{ id: 'a', type: 'agent', name: 'A', config: { agent_id: 'a1' } }],
+    edges: [{ source: 'trigger', target: 'a' }],
+  })
+
+  it('17: the node card shows the bound agent name', async () => {
+    vi.mocked(api.get).mockImplementation((url: string) =>
+      Promise.resolve({
+        data: url.includes('/agents/') ? [{ id: 'a1', name: 'Web Researcher' }] : [],
+      }),
+    )
+    try {
+      await renderCanvas(workflowWithDag(singleAgentDag()))
+      await waitFor(() =>
+        expect(screen.getByTitle('Agent · Web Researcher')).toBeInTheDocument(),
+      )
+    } finally {
+      vi.mocked(api.get).mockReset()
+      vi.mocked(api.get).mockResolvedValue({ data: [] })
+    }
+  })
+
+  it('19: the + stub creates the next node connected to its source', async () => {
+    await renderCanvas(workflowWithDag(singleAgentDag()))
+    fireEvent.click(screen.getByTestId('add-after-a'))
+    expect(await screen.findByTestId('canvas-pick-node-banner')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('palette-node-agent'))
+    const state = useCanvasStore.getState()
+    const added = state.nodes.filter((n) => n.id !== 'trigger' && n.id !== 'a')
+    expect(added).toHaveLength(1)
+    expect(state.edges.some((e) => e.source === 'a' && e.target === added[0].id)).toBe(true)
+    expect(state.pendingConnectionFrom).toBeNull()
+  })
+
+  it('18: the inspector offers Add node after, which arms the connect pick', async () => {
+    await renderCanvas(workflowWithDag(singleAgentDag()))
+    act(() => {
+      useCanvasStore.getState().selectNode('a')
+    })
+    fireEvent.click(await screen.findByTestId('inspector-add-after'))
+    expect(useCanvasStore.getState().pendingConnectionFrom).toBe('a')
+    expect(await screen.findByTestId('canvas-pick-node-banner')).toBeInTheDocument()
+  })
+
+  it('21: arrow keys nudge the selected node', async () => {
+    await renderCanvas(workflowWithDag(singleAgentDag()))
+    const before = useCanvasStore.getState().nodes.find((n) => n.id === 'a')!.position
+    act(() => {
+      useCanvasStore.getState().selectNode('a')
+    })
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    const moved = useCanvasStore.getState().nodes.find((n) => n.id === 'a')!.position
+    expect(moved.x).toBe(before.x + 10)
+    expect(moved.y).toBe(before.y)
+    fireEvent.keyDown(window, { key: 'ArrowUp', shiftKey: true })
+    expect(useCanvasStore.getState().nodes.find((n) => n.id === 'a')!.position.y).toBe(before.y - 1)
+    // No selection: arrow keys move nothing and do not throw.
+    act(() => {
+      useCanvasStore.getState().selectNode(null)
+    })
+    fireEvent.keyDown(window, { key: 'ArrowLeft' })
+    expect(useCanvasStore.getState().nodes.find((n) => n.id === 'a')!.position.x).toBe(before.x + 10)
+  })
+})
+
 describe('canvas save with a disconnected node (W-P0-2)', () => {
   it('a disconnected node warns but does not block autosave', async () => {
     await renderCanvas(

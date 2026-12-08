@@ -63,6 +63,11 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
     : []
   const border = GROUP_BORDER[d.group || ''] || 'border-l-surface-600'
   const status = hasError ? errors[0] : configuredSummary(d)
+  // The bound ref's name reads the wiring off the canvas: "Agent ·
+  // Web Researcher" instead of the bare "Agent · agent bound". The
+  // summary stays as the fallback until the name resolves (or when
+  // nothing is bound yet).
+  const detail = d.boundName ? `${d.label} · ${d.boundName}` : `${d.label} · ${status}`
   const subSlots = isAgent ? agentSubSlots(cfg) : null
   // V-P2-1: disabled, unconfigured, and stale nodes must read
   // differently at a glance. Unconfigured = the summary says nothing
@@ -120,7 +125,8 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
         position={Position.Left}
         id="in"
         data-testid={`target-${id}`}
-        className="!w-3 !h-3 !bg-surface-400 !border-surface-900"
+        title="Drop a connection here"
+        className="!w-4 !h-4 !bg-surface-400 !border-surface-900 cursor-crosshair hover:!bg-primary-300"
       />
       <div className="flex items-center gap-2 px-3 pt-2.5">
         <span className="text-primary-400 shrink-0">
@@ -150,8 +156,8 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
       </div>
       <div className="px-3 pb-2.5 pt-0.5">
         {showDetail && (
-          <p className="text-[11px] text-surface-500 truncate" title={status}>
-            {d.label} · {status}
+          <p className="text-[11px] text-surface-500 truncate" title={detail}>
+            {detail}
           </p>
         )}
         {showDetail && run && (
@@ -194,7 +200,8 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
             id="true"
             data-testid={`source-${id}-true`}
             style={{ top: '32%' }}
-            className="!w-3 !h-3 !bg-emerald-400 !border-surface-900"
+            title="Drag from here to connect"
+            className="!w-4 !h-4 !bg-emerald-400 !border-surface-900 cursor-crosshair hover:!bg-emerald-300"
           />
           <Handle
             type="source"
@@ -202,7 +209,8 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
             id="false"
             data-testid={`source-${id}-false`}
             style={{ top: '68%' }}
-            className="!w-3 !h-3 !bg-red-400 !border-surface-900"
+            title="Drag from here to connect"
+            className="!w-4 !h-4 !bg-red-400 !border-surface-900 cursor-crosshair hover:!bg-red-300"
           />
           {/* V-P2-3: labels sit on their handles (same top percent,
               vertically centered), not 4px off. V-P2-6: hidden below
@@ -224,7 +232,8 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
                 id={label}
                 data-testid={`source-${id}-${label}`}
                 style={{ top: `${((i + 1) * 100) / (switchHandles.length + 1)}%` }}
-                className="!w-3 !h-3 !bg-amber-400 !border-surface-900"
+                title="Drag from here to connect"
+                className="!w-4 !h-4 !bg-amber-400 !border-surface-900 cursor-crosshair hover:!bg-amber-300"
               />
               {/* V-P0-2: labels stay inside the node bounds. The column
                   gap is 80px and the label starts 36px past the node
@@ -248,12 +257,16 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
           position={Position.Right}
           id="out"
           data-testid={`source-${id}`}
-          className="!w-3 !h-3 !bg-surface-400 !border-surface-900"
+          title="Drag from here to connect"
+          className="!w-4 !h-4 !bg-surface-400 !border-surface-900 cursor-crosshair hover:!bg-primary-300"
         />
       )}
       {/* `+` stub: pick the next node, auto-wired from this one. Shown
           on hover and on selected nodes: hover does not exist on touch
-          (V-P2-9), but tapping a node selects it. */}
+          (V-P2-9), but tapping a node selects it. It sits inside the
+          node bounds (bottom-right corner), not sticking out past the
+          right edge: out there the inspector overlay covers it on a
+          chain that reaches the right edge of the canvas. */}
       <button
         type="button"
         aria-label={`Add node after ${d.name}`}
@@ -263,7 +276,7 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
           setPendingConnectionFrom(id)
         }}
         className={cn(
-          'absolute -right-3 top-[calc(100%-8px)] -translate-y-1/2 w-6 h-6 rounded-full border border-surface-600 bg-surface-800 text-surface-300 hover:text-white hover:border-primary-400 hover:bg-primary-500/20 text-sm leading-none opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity',
+          'absolute right-2 top-[calc(100%-8px)] -translate-y-1/2 w-6 h-6 rounded-full border border-surface-600 bg-surface-800 text-surface-300 hover:text-white hover:border-primary-400 hover:bg-primary-500/20 text-sm leading-none opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity',
           selected && 'opacity-100',
         )}
       >
@@ -448,7 +461,8 @@ export function TriggerNode({ data }: NodeProps) {
         position={Position.Right}
         id="out"
         data-testid="source-trigger"
-        className="!w-3 !h-3 !bg-amber-400 !border-surface-900"
+        title="Drag from here to connect"
+        className="!w-4 !h-4 !bg-amber-400 !border-surface-900 cursor-crosshair hover:!bg-amber-300"
       />
       <button
         type="button"
@@ -458,7 +472,7 @@ export function TriggerNode({ data }: NodeProps) {
           e.stopPropagation()
           useCanvasStore.getState().setPendingConnectionFrom(TRIGGER_NODE_ID)
         }}
-        className="absolute -right-3 top-[calc(100%-8px)] -translate-y-1/2 w-6 h-6 rounded-full border border-surface-600 bg-surface-800 text-surface-300 hover:text-white hover:border-primary-400 hover:bg-primary-500/20 text-sm leading-none"
+        className="absolute right-2 top-[calc(100%-8px)] -translate-y-1/2 w-6 h-6 rounded-full border border-surface-600 bg-surface-800 text-surface-300 hover:text-white hover:border-primary-400 hover:bg-primary-500/20 text-sm leading-none"
       >
         +
       </button>
