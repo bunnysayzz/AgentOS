@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
@@ -14,6 +13,7 @@ import TabBar, { type TabItem } from '@/components/TabBar'
 import { SkeletonCard } from '@/components/Skeleton'
 import ExecutionGraphView from '@/components/ExecutionGraphView'
 import WorkflowCanvas from '@/pages/WorkflowCanvas'
+import { TriggerSettings } from '@/components/canvas/NodeInspector'
 import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
 import { apiErrorMessage, type ExecutionGraph, type WorkflowExecution } from '@/types/api'
@@ -43,55 +43,6 @@ export const WORKFLOW_STATUS_COLORS: Record<string, string> = {
   pending: 'text-amber-400 bg-amber-500/10 border-amber-500/20',
   paused: 'text-surface-400 bg-surface-800 border-surface-700/30',
   awaiting_approval: 'text-primary-400 bg-primary-500/10 border-primary-500/20',
-}
-
-function WebhookPanel({ wsId, workflowId }: { wsId: string; workflowId: string }) {
-  const [token, setToken] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
-
-  const getToken = useMutation({
-    mutationFn: () => api.get<{ webhook_path?: string }>(`/workspaces/${wsId}/workflows/${workflowId}/webhook-token`).then((r) => r.data),
-    onSuccess: (data) => setToken(data.webhook_path || ''),
-    onError: (err: unknown) => toast.error('Webhook token', apiErrorMessage(err, 'Could not load webhook URL (Admin role required)')),
-  })
-
-  const copy = async () => {
-    if (!token) return
-    const url = `${window.location.origin}${token}`
-    try {
-      await navigator.clipboard.writeText(url)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch { /* clipboard unavailable */ }
-  }
-
-  return (
-    <div className="glass-panel p-4">
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="min-w-0">
-          <p className="text-sm font-medium flex items-center gap-2">
-            <span className="text-[10px] font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-full px-2 py-0.5">WEBHOOK</span>
-            Inbound trigger URL
-          </p>
-          <p className="text-xs text-surface-500 mt-1 break-all font-mono">
-            {token ? `${window.location.origin}${token}` : 'Generate a token to get the URL. POST any JSON body to it to fire this workflow.'}
-          </p>
-        </div>
-        <div className="flex items-center gap-2 flex-shrink-0">
-          {!token && (
-            <button onClick={() => getToken.mutate()} disabled={getToken.isPending} className="btn-primary text-xs py-1.5 px-3">
-              {getToken.isPending ? 'Generating…' : 'Generate URL'}
-            </button>
-          )}
-          {token && (
-            <button onClick={copy} className="btn-secondary text-xs py-1.5 px-3">
-              {copied ? '✓ Copied' : 'Copy URL'}
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  )
 }
 
 type WorkflowTab = 'overview' | 'canvas' | 'executions'
@@ -281,36 +232,14 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
 
       {tab === 'overview' && (
         <div className="space-y-6">
-          {wf.trigger_type === 'webhook' && (
-            <WebhookPanel wsId={wsId} workflowId={wf.id} />
-          )}
-          {wf.trigger_type === 'schedule' && (
-            <div className="glass-panel p-4 text-sm flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="text-[10px] font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-full px-2 py-0.5">SCHEDULE</span>
-              <span className="text-surface-500">Cron:</span>
-              <code className="font-mono text-primary-400">{wf.schedule_cron || '-'}</code>
-              <span className="text-xs text-surface-500">runs while the service is online (checked every 60s)</span>
-            </div>
-          )}
-          {wf.trigger_type !== 'webhook' && wf.trigger_type !== 'schedule' && (
-            <div className="glass-panel p-5">
-              <h3 className="font-medium mb-1">Manual trigger</h3>
-              <p className="text-sm text-surface-500">
-                This workflow runs when you start it from here. Switch to the Executions tab to run a test or view past runs.
-              </p>
-              <button onClick={() => testRun()} disabled={testing} className="btn-primary flex items-center gap-2 text-sm mt-4">
-                <PlayIcon size={14} />{testing ? 'Starting test run…' : 'Test run'}
-              </button>
-            </div>
-          )}
           <div className="glass-panel p-5">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="font-medium">Edit</h3>
-              <span className="text-xs text-surface-500">The canvas is the editor</span>
+              <h3 className="font-medium">Trigger</h3>
+              <span className="chip text-xs">{wf.trigger_type || 'manual'}</span>
             </div>
-            <p className="text-sm text-surface-500">
-              This workflow is edited on the Canvas tab. Switch there to add nodes, connect them,
-              and run a test.
+            <TriggerSettings wsId={wsId} workflow={wf} />
+            <p className="text-sm text-surface-500 mt-4">
+              Nodes are edited on the Canvas tab.
             </p>
             <button onClick={() => setTab('canvas')} className="btn-primary text-sm mt-4">
               Open canvas

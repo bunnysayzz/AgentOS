@@ -66,7 +66,7 @@ describe('AgentDetail - MCP tools in the picker', () => {
     expect(screen.getByText('Fake Search: search')).toBeInTheDocument()
     expect(screen.getByText('Calculator')).toBeInTheDocument()
     expect(screen.getByText('Fake Search: fetch')).toBeInTheDocument()
-    expect(screen.queryByText('No tools assigned. Select tools below to assign them.')).not.toBeInTheDocument()
+    expect(screen.queryByText('No tools assigned yet. Add your first tool below.')).not.toBeInTheDocument()
   })
 
   it('assigning an MCP tool patches the agent with the mcp: id', async () => {
@@ -99,6 +99,8 @@ describe('AgentDetail - MCP tools in the picker', () => {
         description: 'test agent',
         system_prompt: '',
         model_name: 'llama-3.3-70b-versatile',
+        // No prompt bound: follow latest (null pin).
+        prompt_version: null,
         config: { memory_mode: 'workspace', memory_enabled: true },
       }),
     )

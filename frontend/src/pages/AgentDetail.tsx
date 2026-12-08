@@ -7,7 +7,7 @@ import {
   Trash2Icon, CheckIcon, XIcon, PlusIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
-import { apiErrorMessage, apiErrorDetail, AgentConfig, AgentExecution, SecretSummary } from '@/types/api'
+import { apiErrorMessage, apiErrorDetail, AgentConfig, AgentExecution, PromptVersion, SecretSummary } from '@/types/api'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { useIsGuest } from '@/utils/guest'
@@ -69,7 +69,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   const isGuest = useIsGuest()
   const [chatAgent, setChatAgent] = useState<DemoAgent | null>(null)
   const [showEdit, setShowEdit] = useState(false)
-  const [editForm, setEditForm] = useState({ name: '', description: '', model_name: '', system_prompt: '', memory_mode: 'off' })
+  const [editForm, setEditForm] = useState({ name: '', description: '', model_name: '', system_prompt: '', memory_mode: 'off', prompt_version: '' })
   const { id: agentId, workspaceId: paramWsId } = useParams<{ id?: string; workspaceId?: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const tabParam = searchParams.get('tab')
@@ -173,6 +173,8 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
         description: d.description,
         system_prompt: d.system_prompt,
         model_name: d.model_name,
+        // '' = follow the prompt's latest version; a number pins it.
+        prompt_version: d.prompt_version ? Number(d.prompt_version) : null,
         config: { ...agent?.config, memory_mode: d.memory_mode, memory_enabled: d.memory_mode !== 'off' },
       }).then((r) => r.data),
     onSuccess: () => {
@@ -217,6 +219,20 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
 
   const list: Agent[] = Array.isArray(agents) ? agents : []
   const execList: AgentExecution[] = Array.isArray(executions) ? executions : []
+
+  // ── Prompt versions for the edit form: pinning lives here, not in
+  // the create form. Loaded only while editing a prompt-bound agent.
+  const editTarget = list.find((a) => a.id === agentId)
+  const { data: editPromptVersionsData } = useQuery({
+    queryKey: keys.promptVersions(editTarget?.prompt_id ?? null),
+    queryFn: () =>
+      api.get<PromptVersion[]>(`/prompts/${editTarget!.prompt_id}/versions`).then((r) => r.data),
+    enabled: showEdit && !!editTarget?.prompt_id,
+    staleTime: 5 * 60_000,
+  })
+  const editPromptVersions: PromptVersion[] = Array.isArray(editPromptVersionsData)
+    ? [...editPromptVersionsData].sort((a, b) => (b.version ?? 0) - (a.version ?? 0))
+    : []
   const toolsList: Tool[] = [
     ...(Array.isArray(availableTools) ? availableTools : []),
     ...(Array.isArray(availableMcpTools) ? availableMcpTools : []),
@@ -282,6 +298,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
                   model_name: agent.model_name,
                   system_prompt: agent.system_prompt ?? '',
                   memory_mode: agent.config?.memory_mode || 'off',
+                  prompt_version: agent.prompt_version ? String(agent.prompt_version) : '',
                 })
                 setShowEdit(true)
               }}
@@ -452,10 +469,10 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
               Assigned Tools ({assignedTools.length})
             </h3>
             {assignedTools.length === 0 && unassignedTools.length === 0 && (
-              <p className="text-sm text-surface-500 py-3">No tools available. Create tools in the Tools page first.</p>
+              <p className="text-sm text-surface-500 py-3">No tools yet. Add your first tool on the <Link to="/tools" className="text-primary-400 hover:text-primary-300">Tools page</Link>.</p>
             )}
             {assignedTools.length === 0 && unassignedTools.length > 0 && (
-              <p className="text-sm text-surface-500 py-3">No tools assigned. Select tools below to assign them.</p>
+              <p className="text-sm text-surface-500 py-3">No tools assigned yet. Add your first tool below.</p>
             )}
             {assignedTools.length > 0 && (
               <div className="space-y-2 mb-4">
@@ -619,7 +636,23 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
             {agent.model_provider && <p className="text-[11px] text-surface-500 mt-1">Provider: {agent.model_provider}</p>}
           </div>
           <div><label className="block text-sm font-medium text-surface-300 mb-1.5">System Prompt</label><textarea placeholder="You are a helpful assistant..." value={editForm.system_prompt} onChange={(e) => setEditForm({ ...editForm, system_prompt: e.target.value })} className="input-field min-h-[80px] resize-none font-mono text-sm" rows={3} disabled={!!agent.prompt_id} /></div>
-          {!!agent.prompt_id && <p className="text-[11px] text-surface-500 -mt-2">Bound to a prompt template - the agent runs that prompt version, not this text.</p>}
+          {!!agent.prompt_id && <p className="text-[11px] text-surface-500 -mt-2">Bound to a prompt template - the agent runs that prompt, not this text.</p>}
+          {!!agent.prompt_id && editPromptVersions.length > 0 && (
+            <div>
+              <label className="block text-sm font-medium text-surface-300 mb-1.5">Prompt version</label>
+              <select
+                value={editForm.prompt_version}
+                onChange={(e) => setEditForm({ ...editForm, prompt_version: e.target.value })}
+                className="select-field"
+              >
+                <option value="">Latest - follow new versions</option>
+                {editPromptVersions.map((v) => (
+                  <option key={v.version} value={String(v.version)}>v{v.version}{v.commit_message ? ` - ${v.commit_message}` : ''}</option>
+                ))}
+              </select>
+              <p className="text-[11px] text-surface-500 mt-1">Pin a version to freeze the prompt, or follow latest. The trace shows which version ran.</p>
+            </div>
+          )}
           <div>
             <label htmlFor="edit-memory-mode" className="block text-sm font-medium text-surface-300 mb-1.5">Memory</label>
             <select

@@ -345,8 +345,9 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   }, [dirty, navigate])
 
   // Keyboard: Delete removes the node, Ctrl+Z / Ctrl+Shift+Z undo/redo,
-  // Ctrl+D duplicates, Ctrl+C / Ctrl+V copy/paste, Ctrl+S saves. Never
-  // fires inside a text field.
+  // Ctrl+D duplicates, Ctrl+C / Ctrl+V copy/paste. There is no manual
+  // save: autosave above is the only save path. Never fires inside a
+  // text field.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
@@ -354,10 +355,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         return
       }
       const mod = e.metaKey || e.ctrlKey
-      if (mod && e.key.toLowerCase() === 's') {
-        e.preventDefault()
-        saveRef.current()
-      } else if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault()
         undo()
       } else if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) {
@@ -598,7 +596,8 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
 
   return (
     <div className="space-y-3" data-testid="workflow-canvas">
-      {/* Top bar: trigger badge, dirty state, save, run/test, tidy up. */}
+      {/* Top bar: trigger badge, dirty state, run/test, tidy up.
+          Saving is autosave only: 2s after the last change. */}
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-[10px] font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-full px-2 py-0.5 uppercase">
           {workflow.trigger_type || 'manual'} trigger
@@ -684,16 +683,6 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             data-testid="canvas-run-test"
           >
             <PlayIcon size={13} /> Run / Test
-          </button>
-          <button
-            type="button"
-            onClick={() => save()}
-            disabled={!dirty || validationErrors.length > 0 || saveMutation.isPending}
-            title={validationErrors.length > 0 ? firstError : 'Save the canvas DAG'}
-            className="btn-primary text-xs py-1.5 px-3 disabled:opacity-40"
-            data-testid="canvas-save"
-          >
-            {saveMutation.isPending ? 'Saving…' : 'Save'}
           </button>
         </div>
       </div>

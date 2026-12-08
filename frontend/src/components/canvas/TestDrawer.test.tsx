@@ -15,6 +15,7 @@ vi.mock('@/services/graphql', () => ({
 }))
 
 import api from '@/services/api'
+import { executeCanvasWorkflow, startCanvasWorkflow } from '@/services/graphql'
 
 const workflow = {
   id: 'wf-1',
@@ -79,7 +80,7 @@ describe('TestDrawer', () => {
     expect(screen.getByTestId('test-drawer-preflight')).toHaveTextContent('Monthly remaining: $23.5000')
   })
 
-  it('lists write nodes and keeps Run disabled until they are confirmed', async () => {
+  it('lists write nodes and keeps Run disabled until the one checkbox is ticked', async () => {
     ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
       if (url.includes('test-preflight')) {
         return Promise.resolve({
@@ -95,8 +96,47 @@ describe('TestDrawer', () => {
     expect(screen.getByTestId('test-drawer-write-nodes')).toHaveTextContent('Notify')
     const run = screen.getByTestId('test-drawer-run')
     expect(run).toBeDisabled()
-    await userEvent.click(screen.getByTestId('test-drawer-confirm-writes'))
+    await userEvent.click(screen.getByTestId('test-drawer-deliver-for-real'))
     expect(run).toBeEnabled()
+    // Slack-only run: the box confirms the writes, but real delivery
+    // stays off (test-target-or-skip), so the run never fires the
+    // real webhook from a test.
+    ;(executeCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'exec-1' })
+    ;(startCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({})
+    await userEvent.click(run)
+    await waitFor(() => expect(executeCanvasWorkflow).toHaveBeenCalled())
+    expect(executeCanvasWorkflow).toHaveBeenCalledWith(
+      expect.objectContaining({ deliverForReal: false }),
+    )
+  })
+
+  it('prefills the test inbox with the signed-in user email for email deliveries', async () => {
+    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
+      if (url.includes('test-preflight')) {
+        return Promise.resolve({
+          data: preflight({
+            write_nodes: [{ node_id: 'd1', node_type: 'deliver', name: 'Email me', channel: 'email' }],
+          }),
+        })
+      }
+      if (url.includes('/auth/me')) return Promise.resolve({ data: { email: 'me@example.com' } })
+      return Promise.resolve({ data: { fields: [] } })
+    })
+    renderDrawer()
+    await waitFor(() => expect(screen.getByTestId('test-drawer-deliver-email')).toBeInTheDocument())
+    expect(screen.getByTestId('test-drawer-deliver-email')).toHaveValue('me@example.com')
+    // Still blocked until the single checkbox is ticked.
+    expect(screen.getByTestId('test-drawer-run')).toBeDisabled()
+    await userEvent.click(screen.getByTestId('test-drawer-deliver-for-real'))
+    expect(screen.getByTestId('test-drawer-run')).toBeEnabled()
+    // Email run: the box sends for real, to the prefilled inbox.
+    ;(executeCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'exec-1' })
+    ;(startCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({})
+    await userEvent.click(screen.getByTestId('test-drawer-run'))
+    await waitFor(() => expect(executeCanvasWorkflow).toHaveBeenCalled())
+    expect(executeCanvasWorkflow).toHaveBeenCalledWith(
+      expect.objectContaining({ deliverForReal: true, deliverEmailTo: 'me@example.com' }),
+    )
   })
 
   it('disables Run with the block reason when the preflight is blocked', async () => {

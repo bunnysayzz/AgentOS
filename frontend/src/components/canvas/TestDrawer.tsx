@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { apiErrorMessage } from '@/types/api'
@@ -74,10 +74,27 @@ export default function TestDrawer({
   const [inputJson, setInputJson] = useState(initialJson)
   const [jsonError, setJsonError] = useState<string | null>(null)
   const [formValues, setFormValues] = useState<Record<string, unknown>>({})
-  const [confirmed, setConfirmed] = useState(false)
+  // One checkbox for the whole write confirmation: checking it means
+  // "send deliveries for real, to this test inbox". Default off, so a
+  // test run stubs deliveries unless you opt in here.
   const [deliverForReal, setDeliverForReal] = useState(false)
   const [deliverEmailTo, setDeliverEmailTo] = useState('')
   const [lastRunId, setLastRunId] = useState<string | null>(null)
+
+  // Prefill the test inbox with the signed-in user's own email.
+  const { data: me } = useQuery({
+    queryKey: keys.currentUser,
+    queryFn: () => api.get<{ email: string }>('/auth/me').then((r) => r.data),
+    staleTime: 10 * 60_000,
+    retry: false,
+  })
+  const emailPrefilled = useRef(false)
+  useEffect(() => {
+    if (!emailPrefilled.current && me?.email) {
+      emailPrefilled.current = true
+      setDeliverEmailTo(me.email)
+    }
+  }, [me])
 
   const { data: preflight, isError: preflightError } = useQuery({
     queryKey: keys.testPreflight(wsId, workflow.id),
@@ -102,7 +119,9 @@ export default function TestDrawer({
   const deliverNodes = writeNodes.filter((n) => n.node_type === 'deliver')
   const emailDeliverNodes = deliverNodes.filter((n) => (n.channel || '').toLowerCase() === 'email')
   const blocked = !!preflight?.blocked
-  const needsConfirmation = writeNodes.length > 0 && !confirmed
+  // The single checkbox is the confirmation for any write node: the
+  // run only goes ahead for real once you have ticked it.
+  const needsConfirmation = writeNodes.length > 0 && !deliverForReal
   const needsEmail = deliverForReal && emailDeliverNodes.length > 0 && !deliverEmailTo.trim()
 
   const run = useMutation({
@@ -111,12 +130,16 @@ export default function TestDrawer({
       // move until it is started, so start it right away. If the start
       // fails the execution stays pending and can be started from the
       // Executions tab instead.
+      // Real delivery only ever goes to the email test inbox: a checked
+      // box on a Slack/webhook node would fire the real webhook from a
+      // test run (the template placeholder target fails the run), so
+      // those stay on test-target-or-skip like any other test run.
       const execution = await executeCanvasWorkflow({
         workspaceId: wsId,
         id: workflow.id,
         inputData,
         isTest: true,
-        deliverForReal,
+        deliverForReal: deliverForReal && emailDeliverNodes.length > 0,
         deliverEmailTo: deliverEmailTo.trim() || undefined,
       })
       await startCanvasWorkflow({ workspaceId: wsId, id: execution.id })
@@ -344,28 +367,16 @@ export default function TestDrawer({
           <label className="flex items-start gap-2 text-surface-300 cursor-pointer">
             <input
               type="checkbox"
-              checked={confirmed}
-              onChange={(e) => setConfirmed(e.target.checked)}
+              checked={deliverForReal}
+              onChange={(e) => setDeliverForReal(e.target.checked)}
               className="h-4 w-4 mt-0.5"
-              data-testid="test-drawer-confirm-writes"
+              data-testid="test-drawer-deliver-for-real"
             />
-            <span>I understand — this run will call {writeNodes.map((n) => n.name).join(', ')}.</span>
+            <span>Send deliveries for real, to this test inbox (otherwise deliveries are stubbed).</span>
           </label>
-          {deliverNodes.length > 0 && (
-            <label className="flex items-start gap-2 text-surface-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={deliverForReal}
-                onChange={(e) => setDeliverForReal(e.target.checked)}
-                className="h-4 w-4 mt-0.5"
-                data-testid="test-drawer-deliver-for-real"
-              />
-              <span>Send for real in this test run (otherwise deliveries go to the test target or are skipped).</span>
-            </label>
-          )}
-          {deliverForReal && emailDeliverNodes.length > 0 && (
+          {emailDeliverNodes.length > 0 && (
             <label className="block">
-              <span className="text-surface-300">Email address for this test run</span>
+              <span className="text-surface-300">Test inbox</span>
               <input
                 type="email"
                 value={deliverEmailTo}
@@ -405,7 +416,7 @@ export default function TestDrawer({
             Test run started: <span className="font-mono">{lastRunId.slice(0, 12)}…</span>
           </p>
           <p className="text-surface-500 mt-1">
-            Deliveries were stubbed unless you confirmed them for this run. Watch the nodes light up on the canvas.
+            Deliveries were stubbed unless you sent them for real in this run. Watch the nodes light up on the canvas.
           </p>
         </div>
       )}
