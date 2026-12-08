@@ -44,7 +44,7 @@ describe('Login page legal links', () => {
     )
     // The login page shows a google-checking spinner briefly; the form
     // renders after checkGoogleRedirect calls onNoRedirect (stubbed sync).
-    const signIn = await screen.findByRole('button', { name: /sign in/i })
+    const signIn = await screen.findByRole('button', { name: /^sign in$/i })
     expect(signIn).toBeInTheDocument()
     // The minimalist redesign removed the terms agreement line, so the
     // login page no longer links to Terms or Privacy.
