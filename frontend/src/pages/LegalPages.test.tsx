@@ -16,8 +16,22 @@ describe('Terms page', () => {
     expect(screen.getByText('1. Acceptance of Terms')).toBeInTheDocument()
     expect(screen.getByText('8. Fees & Plans')).toBeInTheDocument()
     expect(screen.getByText('11. Limitation of Liability')).toBeInTheDocument()
+    // All 14 sections kept
+    expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(14)
     // Cross-link to privacy
     expect(screen.getByRole('link', { name: /privacy policy/i })).toBeInTheDocument()
+  })
+
+  it('uses the login card shell with the current date and a back link', () => {
+    render(
+      <MemoryRouter>
+        <Terms />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('Last updated: December 2026')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /back to agentos/i })).toHaveAttribute('href', '/')
+    // Logo tile from the shared auth card, linking home
+    expect(screen.getByRole('link', { name: /agentos studio - home/i })).toHaveAttribute('href', '/')
   })
 })
 
@@ -31,7 +45,21 @@ describe('Privacy page', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Privacy Policy')
     expect(screen.getByText('8. Your Rights (GDPR & CCPA)')).toBeInTheDocument()
     expect(screen.getByText('7. Data Retention')).toBeInTheDocument()
+    // All 12 sections kept
+    expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(12)
     expect(screen.getByRole('link', { name: /terms of service/i })).toBeInTheDocument()
+  })
+
+  it('uses the login card shell with the current date and a back link', () => {
+    render(
+      <MemoryRouter>
+        <Privacy />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('Last updated: December 2026')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /back to agentos/i })).toHaveAttribute('href', '/')
+    // Logo tile from the shared auth card, linking home
+    expect(screen.getByRole('link', { name: /agentos studio - home/i })).toHaveAttribute('href', '/')
   })
 })
 
