@@ -71,10 +71,14 @@ async def get_dashboard_stats(
         # provider attempts are not calls: their rows carry estimated
         # tokens for a call that never happened.
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        demo_calls = [
-            r for r in db.query_since(mcp_service.LLM_CALLS, "workspace_id", ws_id, cutoff)
-            if not r.get("is_error")
-        ]
+        demo_rows = db.query_since(mcp_service.LLM_CALLS, "workspace_id", ws_id, cutoff)
+        # Failed provider attempts are not calls: their rows carry estimated
+        # tokens for a call that never happened. They are counted
+        # separately (failed_call_count) instead of silently dropped, so
+        # the dashboard can say how many attempts failed instead of
+        # showing a clean 0 next to failed runs.
+        demo_calls = [r for r in demo_rows if not r.get("is_error")]
+        demo_failed_calls = len(demo_rows) - len(demo_calls)
         demo_call_count = len(demo_calls)
         demo_tokens = sum(r.get("total_tokens") or 0 for r in demo_calls)
         demo_cost = float(sum(r.get("cost_usd") or 0 for r in demo_calls))
@@ -91,6 +95,7 @@ async def get_dashboard_stats(
             "workspace_count": 1,
             "model_count": len(models),
             "call_count": demo_call_count,
+            "failed_call_count": demo_failed_calls,
             "total_tokens": demo_tokens,
             "total_cost_usd": round(demo_cost, 6),
             "key_count": 0,
@@ -118,6 +123,9 @@ async def get_dashboard_stats(
     for ws in workspaces:
         calls.extend(db.query_since(mcp_service.LLM_CALLS, "workspace_id", str(ws["id"]), cutoff))
     # Failed provider attempts are not calls (see the demo path above).
+    # Counted separately, never silently dropped: the dashboard labels
+    # them instead of showing a clean total next to failed runs.
+    failed_call_count = sum(1 for r in calls if r.get("is_error"))
     calls = [r for r in calls if not r.get("is_error")]
     call_count = len(calls)
     total_tokens = sum(r.get("total_tokens") or 0 for r in calls)
@@ -180,6 +188,7 @@ async def get_dashboard_stats(
         "demo_workspace": None,
         "model_count": model_count,
         "call_count": call_count,
+        "failed_call_count": failed_call_count,
         "total_tokens": total_tokens,
         "total_cost_usd": round(total_cost, 6),
         "key_count": key_count,
@@ -189,6 +198,19 @@ async def get_dashboard_stats(
     }
 
 
+async def _count_live(db: AnyDB, coll: str, ws_id: str) -> int:
+    """Live rows in one workspace: the same predicate the list pages use.
+
+    The list services all filter soft-deleted rows (``deleted_at``), but
+    the raw ``db.count`` aggregate does not, so a deleted prompt,
+    artifact, agent, workflow or secret kept inflating the dashboard
+    tally after the list page had already dropped it. Count the live
+    rows here, so the aggregate and the list can never disagree.
+    """
+    rows = await asyncio.to_thread(db.query, coll, "workspace_id", str(ws_id))
+    return sum(1 for r in rows if not r.get("deleted_at"))
+
+
 async def get_workspace_resource_counts(db: AnyDB, ws_id: str) -> dict:
     """Resource counts for one workspace, matching what the list pages show.
 
@@ -196,7 +218,10 @@ async def get_workspace_resource_counts(db: AnyDB, ws_id: str) -> dict:
     tools + public tools), not a raw workspace_id count - the Tools page
     lists both, so a raw count disagrees with it on screen. Team count
     uses the same query the Teams page lists from, so the dashboard card
-    and the Teams page can never disagree.
+    and the Teams page can never disagree. Every other count is the
+    live-row count (:func:`_count_live`), not the raw collection count:
+    the list pages drop soft-deleted rows, and the dashboard used to
+    keep counting them.
     """
     from app.services import (
         agent_service,
@@ -213,11 +238,11 @@ async def get_workspace_resource_counts(db: AnyDB, ws_id: str) -> dict:
         await asyncio.gather(
             asyncio.to_thread(asyncio.run, agent_team_service.list_workspace_teams(db, str(ws_id))),
             asyncio.to_thread(asyncio.run, tool_service.count_workspace_tools(db, str(ws_id))),
-            asyncio.to_thread(db.count, agent_service.AGENTS, "workspace_id", str(ws_id)),
-            asyncio.to_thread(db.count, workflow_service.WORKFLOWS, "workspace_id", str(ws_id)),
-            asyncio.to_thread(db.count, prompt_service.PROMPTS, "workspace_id", str(ws_id)),
-            asyncio.to_thread(db.count, "secrets", "workspace_id", str(ws_id)),
-            asyncio.to_thread(db.count, artifact_service.ARTIFACTS, "workspace_id", str(ws_id)),
+            asyncio.to_thread(asyncio.run, _count_live(db, agent_service.AGENTS, str(ws_id))),
+            asyncio.to_thread(asyncio.run, _count_live(db, workflow_service.WORKFLOWS, str(ws_id))),
+            asyncio.to_thread(asyncio.run, _count_live(db, prompt_service.PROMPTS, str(ws_id))),
+            asyncio.to_thread(asyncio.run, _count_live(db, "secrets", str(ws_id))),
+            asyncio.to_thread(asyncio.run, _count_live(db, artifact_service.ARTIFACTS, str(ws_id))),
         )
     )
 
@@ -266,6 +291,10 @@ async def _workspace_stats(
         asyncio.to_thread(db.count, run_store.RUNS, "workspace_id", str(ws_id)),
     )
     # Failed provider attempts are not calls (see get_dashboard_stats).
+    # Counted separately, never silently dropped: the usage cards label
+    # them and a failed recent run shows its failed attempts next to
+    # its 0 tokens instead of looking like a run that never happened.
+    failed_call_count = sum(1 for r in calls if r.get("is_error"))
     calls = [r for r in calls if not r.get("is_error")]
 
     # Per-run usage from the ledger, one sum per recent run: the run
@@ -284,6 +313,7 @@ async def _workspace_stats(
             if r.get("severity") in ("error", "critical")
         ),
         "call_count": len(calls),
+        "failed_call_count": failed_call_count,
         "total_tokens": sum(r.get("total_tokens") or 0 for r in calls),
         "total_cost_usd": round(float(sum(r.get("cost_usd") or 0 for r in calls)), 6),
         "run_count": run_count,
@@ -296,6 +326,7 @@ async def _workspace_stats(
                 "model": (r.get("_model") or ""),
                 "total_tokens": usage["total_tokens"],
                 "cost_usd": usage["cost_usd"],
+                "failed_calls": usage["failed_call_count"],
                 "created_at": r.get("created_at"),
             }
             for r, usage in zip(recent_runs, recent_usage)
@@ -310,6 +341,7 @@ def _empty_stats() -> dict:
         "workspace_count": 0,
         "model_count": 0,
         "call_count": 0,
+        "failed_call_count": 0,
         "total_tokens": 0,
         "total_cost_usd": 0.0,
         "key_count": 0,

@@ -149,6 +149,79 @@ async def test_workspace_stats_match_list_pages(
     assert ws["recent_runs"][0]["total_tokens"] == 291
     assert ws["recent_runs"][0]["cost_usd"] == pytest.approx(0.013)
 
+    # B3: soft-deleted rows are dropped by the list pages, so the
+    # dashboard tally must drop them too - the raw aggregate used to
+    # keep counting a deleted prompt / artifact after the list had
+    # already hidden it, so the cards disagreed with the lists.
+    db_session.add(
+        "prompts",
+        stamp({
+            "workspace_id": ws_a, "name": "Prompt Deleted",
+            "slug": "prompt-deleted", "deleted_at": now_iso(),
+        }),
+    )
+    db_session.add(
+        "artifacts",
+        stamp({
+            "workspace_id": ws_a, "name": "Artifact Deleted",
+            "deleted_at": now_iso(),
+        }),
+    )
+    # B3: a failed run is invisible in usage unless it is counted: the
+    # failed provider attempt carries estimated tokens for a call that
+    # never happened, so it stays out of the token total, but it must
+    # show up as a failed call instead of vanishing.
+    failed_run = {
+        "workspace_id": ws_a,
+        "agent_id": str(agent["id"]),
+        "agent_name": "Agent One",
+        "status": "failed",
+        "total_tokens": 0,
+        "cost_usd": 0.0,
+    }
+    db_session.add("agent_runs", stamp(failed_run))
+    db_session.add(
+        "llm_calls",
+        stamp({
+            "workspace_id": ws_a,
+            "agent_id": str(agent["id"]),
+            "model_name": "deepseek/deepseek-v4-flash",
+            "prompt_tokens": 250,
+            "completion_tokens": 250,
+            "total_tokens": 500,
+            "cost_usd": 0.0,
+            "is_error": True,
+            "trace_id": str(failed_run["id"]),
+        }),
+    )
+    stats_a2 = (
+        await client.get(
+            f"/api/v1/dashboard/stats?workspace_id={ws_a}&days=7",
+            headers=auth_headers,
+        )
+    ).json()
+    ws2 = stats_a2["workspace"]
+    # The deleted rows change nothing: the tally still equals the lists.
+    assert ws2["prompt_count"] == len(prompts.json()) == 1
+    artifacts = await client.get(
+        f"/api/v1/workspaces/{ws_a}/artifacts", headers=auth_headers
+    )
+    assert ws2["artifact_count"] == len(artifacts.json()) == 0
+    # The phantom 500 estimated tokens stay out of every total, but
+    # the failed attempt is counted and labelled, top level and
+    # workspace block alike, and the failed run shows its failed call
+    # next to its 0 tokens instead of looking like it never ran.
+    assert ws2["call_count"] == 2
+    assert ws2["failed_call_count"] == 1
+    assert stats_a2["failed_call_count"] == 1
+    assert ws2["total_tokens"] == 291
+    failed = next(r for r in ws2["recent_runs"] if r["status"] == "failed")
+    assert failed["total_tokens"] == 0
+    assert failed["failed_calls"] == 1
+    completed = next(r for r in ws2["recent_runs"] if r["status"] == "completed")
+    assert completed["total_tokens"] == 291
+    assert completed["failed_calls"] == 0
+
     # Workspace B shows zeros and none of A's runs or calls leak in.
     stats_b = (
         await client.get(

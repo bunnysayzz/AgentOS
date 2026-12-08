@@ -309,15 +309,15 @@ class TestWorkspacesParity:
 DASHBOARD_STATS_QUERY = """
 query DashboardStats($workspaceId: ID, $days: Int) {
   dashboardStats(workspaceId: $workspaceId, days: $days) {
-    workspaceCount modelCount callCount totalTokens totalCostUsd keyCount
+    workspaceCount modelCount callCount failedCallCount totalTokens totalCostUsd keyCount
     configuredProviders firstWs isGuest isDemo demoAvailable
     demoWorkspace { id name }
     workspaces { id name role createdAt }
     workspace {
       agentCount workflowCount promptCount toolCount teamCount secretCount
-      artifactCount telemetryEvents telemetryErrors callCount totalTokens
+      artifactCount telemetryEvents telemetryErrors callCount failedCallCount totalTokens
       totalCostUsd runCount
-      recentRuns { runId agentId agentName status model totalTokens costUsd createdAt }
+      recentRuns { runId agentId agentName status model totalTokens costUsd failedCalls createdAt }
     }
   }
 }
@@ -363,6 +363,7 @@ def _assert_dashboard_matches(rest: dict, gql: dict) -> None:
     assert gql["workspaceCount"] == rest["workspace_count"]
     assert gql["modelCount"] == rest["model_count"]
     assert gql["callCount"] == rest["call_count"]
+    assert gql["failedCallCount"] == rest["failed_call_count"]
     assert gql["totalTokens"] == rest["total_tokens"]
     assert gql["totalCostUsd"] == rest["total_cost_usd"]
     assert gql["keyCount"] == rest["key_count"]
@@ -398,6 +399,7 @@ def _assert_dashboard_matches(rest: dict, gql: dict) -> None:
     assert ws["telemetryEvents"] == rest_ws["telemetry_events"]
     assert ws["telemetryErrors"] == rest_ws["telemetry_errors"]
     assert ws["callCount"] == rest_ws["call_count"]
+    assert ws["failedCallCount"] == rest_ws["failed_call_count"]
     assert ws["totalTokens"] == rest_ws["total_tokens"]
     assert ws["totalCostUsd"] == rest_ws["total_cost_usd"]
     assert ws["runCount"] == rest_ws["run_count"]
@@ -411,6 +413,7 @@ def _assert_dashboard_matches(rest: dict, gql: dict) -> None:
         assert gql_r["model"] == rest_r["model"]
         assert gql_r["totalTokens"] == rest_r["total_tokens"]
         assert gql_r["costUsd"] == rest_r["cost_usd"]
+        assert gql_r["failedCalls"] == rest_r["failed_calls"]
 
 
 class TestDashboardParity:

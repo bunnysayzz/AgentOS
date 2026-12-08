@@ -421,14 +421,19 @@ def ledger_usage(db: AnyDB, run_id: str) -> dict:
     call that never happened, and the per-provider fallback rows
     carry zeros, so skipping them keeps phantom tokens out of the
     run row, the dashboard tokens and the budget tokens. A run with
-    no model calls sums to zero.
+    no model calls sums to zero. The failed attempts are counted
+    separately (``failed_call_count``) instead of dropped: a failed
+    run reads 0 tokens but the dashboard can still say it attempted
+    calls, so the failure stays visible instead of invisible.
     """
     prompt_tokens = 0
     completion_tokens = 0
     total_tokens = 0
     cost_usd = 0.0
+    failed_call_count = 0
     for row in db.query(LLM_CALLS, "trace_id", str(run_id)):
         if row.get("is_error"):
+            failed_call_count += 1
             continue
         prompt_tokens += int(row.get("prompt_tokens") or 0)
         completion_tokens += int(row.get("completion_tokens") or 0)
@@ -443,6 +448,7 @@ def ledger_usage(db: AnyDB, run_id: str) -> dict:
         "completion_tokens": completion_tokens,
         "total_tokens": total_tokens,
         "cost_usd": round(cost_usd, 6),
+        "failed_call_count": failed_call_count,
     }
 
 

@@ -519,6 +519,7 @@ type DashboardStats {
   demoWorkspace: DashboardDemoWorkspace
   modelCount: Int!
   callCount: Int!
+  failedCallCount: Int!
   totalTokens: Int!
   totalCostUsd: Float!
   keyCount: Int!
@@ -795,6 +796,7 @@ enum ExecutionStatus {
   FAILED
   CANCELLED
   PAUSED
+  AWAITING_APPROVAL
 }
 
 type ExecutionTrace {
@@ -1725,6 +1727,7 @@ type RecentRun {
   model: String!
   totalTokens: Int!
   costUsd: Float!
+  failedCalls: Int!
   createdAt: DateTime
 }
 
@@ -2637,6 +2640,7 @@ type WorkspaceDashboardStats {
   telemetryEvents: Int!
   telemetryErrors: Int!
   callCount: Int!
+  failedCallCount: Int!
   totalTokens: Int!
   totalCostUsd: Float!
   runCount: Int!

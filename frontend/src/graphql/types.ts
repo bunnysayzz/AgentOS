@@ -527,6 +527,7 @@ export type DashboardStats = {
   configuredProviders: Scalars['Int']['output'];
   demoAvailable: Scalars['Boolean']['output'];
   demoWorkspace?: Maybe<DashboardDemoWorkspace>;
+  failedCallCount: Scalars['Int']['output'];
   firstWs?: Maybe<Scalars['ID']['output']>;
   isDemo: Scalars['Boolean']['output'];
   isGuest: Scalars['Boolean']['output'];
@@ -790,6 +791,7 @@ export type EventSeverity =
   | 'WARNING';
 
 export type ExecutionStatus =
+  | 'AWAITING_APPROVAL'
   | 'CANCELLED'
   | 'COMPLETED'
   | 'FAILED'
@@ -3022,6 +3024,7 @@ export type RecentRun = {
   agentName?: Maybe<Scalars['String']['output']>;
   costUsd: Scalars['Float']['output'];
   createdAt?: Maybe<Scalars['DateTime']['output']>;
+  failedCalls: Scalars['Int']['output'];
   model: Scalars['String']['output'];
   runId: Scalars['ID']['output'];
   status?: Maybe<Scalars['String']['output']>;
@@ -3966,6 +3969,7 @@ export type WorkspaceDashboardStats = {
   agentCount: Scalars['Int']['output'];
   artifactCount: Scalars['Int']['output'];
   callCount: Scalars['Int']['output'];
+  failedCallCount: Scalars['Int']['output'];
   promptCount: Scalars['Int']['output'];
   recentRuns: Array<RecentRun>;
   runCount: Scalars['Int']['output'];
