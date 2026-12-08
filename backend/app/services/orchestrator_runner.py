@@ -544,6 +544,12 @@ async def run_orchestrator(
     """
     strategy = orchestrator.get("strategy") or "supervisor"
     if strategy == "supervisor":
+        if not orchestrator.get("supervisor_agent_id"):
+            # The supervisor was deleted and dropped on update: the
+            # strategy stays supervisor by design, so the run fails
+            # here, clearly, instead of dying inside the team loop
+            # on a supervisor that no longer exists.
+            raise OrchestratorRunError("supervisor deleted, rebind a supervisor")
         result = await supervisor_service.run_team(
             db, orchestrator, input_text,
             session_id=session_id,

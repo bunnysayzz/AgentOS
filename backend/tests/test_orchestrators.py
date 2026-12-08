@@ -792,3 +792,77 @@ class TestRetryOnlyOnGenuineFailure:
         assert len(body["child_runs"]) == 2
         assert {c["agent_name"] for c in body["child_runs"]} == {"Researcher", "Writer"}
         assert {c["status"] for c in body["child_runs"]} == {"failed"}
+
+
+class TestUpdateDropsDeletedAgents:
+    """An edit flow sends the stored member list back: agents deleted
+    since the last edit are dropped instead of refusing the update,
+    and the strategy is never rewritten for a deleted supervisor."""
+
+    async def test_update_drops_deleted_member(self, client, auth_headers, setup):
+        orch = await _create_orchestrator(client, auth_headers, setup, strategy="supervisor")
+        resp = await client.delete(
+            f"/api/v1/workspaces/{setup['ws']['id']}/agents/{setup['writer']['id']}",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        stored = await client.get(f"{_orchestrators_url(setup)}/{orch['id']}", headers=auth_headers)
+        assert stored.status_code == 200, stored.text
+        updated = await client.patch(
+            f"{_orchestrators_url(setup)}/{orch['id']}",
+            json={"members": stored.json()["members"]},
+            headers=auth_headers,
+        )
+        assert updated.status_code == 200, updated.text
+        body = updated.json()
+        assert [m["agent_id"] for m in body["members"]] == [setup["researcher"]["id"]]
+        assert body["strategy"] == "supervisor"
+        assert body["supervisor_agent_id"] == setup["supervisor"]["id"]
+        assert body["supervisor_deleted"] is False
+
+    async def test_update_drops_deleted_supervisor_keeps_strategy(self, client, auth_headers, setup):
+        orch = await _create_orchestrator(client, auth_headers, setup, strategy="supervisor")
+        resp = await client.delete(
+            f"/api/v1/workspaces/{setup['ws']['id']}/agents/{setup['supervisor']['id']}",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        stored = await client.get(f"{_orchestrators_url(setup)}/{orch['id']}", headers=auth_headers)
+        assert stored.status_code == 200, stored.text
+        updated = await client.patch(
+            f"{_orchestrators_url(setup)}/{orch['id']}",
+            json={"members": stored.json()["members"]},
+            headers=auth_headers,
+        )
+        assert updated.status_code == 200, updated.text
+        body = updated.json()
+        assert body["strategy"] == "supervisor"
+        assert body["supervisor_agent_id"] is None
+        assert body["supervisor_deleted"] is True
+        assert len(body["members"]) == 2
+
+    async def test_supervisor_run_without_supervisor_fails_clearly(
+        self, client, auth_headers, setup
+    ):
+        orch = await _create_orchestrator(client, auth_headers, setup, strategy="supervisor")
+        resp = await client.delete(
+            f"/api/v1/workspaces/{setup['ws']['id']}/agents/{setup['supervisor']['id']}",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        stored = await client.get(f"{_orchestrators_url(setup)}/{orch['id']}", headers=auth_headers)
+        assert stored.status_code == 200, stored.text
+        updated = await client.patch(
+            f"{_orchestrators_url(setup)}/{orch['id']}",
+            json={"members": stored.json()["members"]},
+            headers=auth_headers,
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["supervisor_agent_id"] is None
+        run = await client.post(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs",
+            json={"input": "Write a short brief on fusion energy."},
+            headers=auth_headers,
+        )
+        assert run.status_code == 400, run.text
+        assert run.json()["detail"] == "supervisor deleted, rebind a supervisor"
