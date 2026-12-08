@@ -507,6 +507,12 @@ export default function ChatInterface({
       let streamError: string | null = null
       let pausedInfo: { runId: string; tool?: string } | null = null
       let emitted = false
+      // Final text from run_completed, when the run sends one. The
+      // streamed deltas paint the bubble live, but the completed
+      // output is authoritative: if a delta was lost or truncated,
+      // the bubble ends up short with no recovery unless it is
+      // reconciled with this.
+      let completedOutput: string | null = null
 
       const appendNow = (text: string) => {
         if (!text) return
@@ -570,6 +576,9 @@ export default function ChatInterface({
                 }
                 if (payload.type === 'run_started' || payload.type === 'run_completed') {
                   if (payload.session_id) sessionIdRef.current = payload.session_id
+                }
+                if (payload.type === 'run_completed' && typeof payload.output === 'string' && payload.output) {
+                  completedOutput = payload.output
                 } else if (payload.type === 'model_delta') {
                   tokenQueue += payload.content || ''
                   scheduleFlush()
@@ -603,6 +612,15 @@ export default function ChatInterface({
         }
       }
       flushNow()
+
+      if (completedOutput != null && !pausedInfo?.runId) {
+        // Reconcile the bubble with the run's final output. The
+        // streamed text stays as-is when the run sends no output
+        // (or pauses for approval, which overwrites the bubble
+        // with the pause notice below instead).
+        const finalText = completedOutput
+        setMessages((prev) => prev.map((m) => m.id === assistantId ? { ...m, content: finalText } : m))
+      }
 
       if (pausedInfo?.runId) {
         const tool = pausedInfo.tool

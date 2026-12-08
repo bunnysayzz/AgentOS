@@ -196,6 +196,12 @@ def sanitize_tool_output(result):
 # read, so they never need approval on their own.
 _WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
+# Builtin tools that write: write-code stores an artifact row,
+# send-email sends mail. Every other builtin only reads, so the
+# workflow layer's read-only list (workflow_service) agrees: these
+# two are the ones it asks about before a test run calls them.
+_WRITE_BUILTIN_SLUGS = {"write-code", "send-email"}
+
 _SECRET_KEY_HINTS = ("api_key", "apikey", "token", "secret", "password", "passwd", "auth", "credential", "private_key")
 
 
@@ -232,9 +238,12 @@ def is_destructive_tool(tool: dict) -> bool:
 
     Decided from the tool itself, not the agent: an explicit flag or
     MCP ``destructiveHint`` wins, then the HTTP method (POST/PUT/PATCH/
-    DELETE write, GET/HEAD read). Builtin tools are all read-only. An
-    MCP tool with no annotations is not gated here: the server did not
-    mark it, so the per-agent approval list is the way to gate it.
+    DELETE write, GET/HEAD read). Most builtin tools are read-only,
+    but ``write-code`` writes an artifact row and ``send-email`` sends
+    mail, so those two are destructive like any other write tool.
+    An MCP tool with no annotations is destructive by default: the
+    server did not mark it safe, so the approval gate asks first and
+    only ``readOnlyHint: true`` exempts it.
     """
     if tool.get("destructive") is True:
         return True
@@ -247,10 +256,10 @@ def is_destructive_tool(tool: dict) -> bool:
     from app.services import builtin_tools
 
     if builtin_tools.is_builtin_tool(tool):
-        return False
+        return (tool.get("slug") or "") in _WRITE_BUILTIN_SLUGS
     parameters = tool.get("parameters") or {}
     if parameters.get("mcp_server_id"):
-        return False
+        return True
     method = str(parameters.get("method") or "GET").upper()
     return method in _WRITE_METHODS
 

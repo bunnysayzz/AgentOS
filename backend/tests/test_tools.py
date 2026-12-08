@@ -134,3 +134,29 @@ class TestToolCRUD:
         resp = await client.get(f"/api/v1/tools/{tool['id']}/executions", headers=auth_headers)
         assert resp.status_code == 200
         assert resp.json() == []
+
+
+class TestToolExecuteApproval:
+    async def test_destructive_tool_execute_refuses_without_approval(self, client, auth_headers, test_workspace):
+        # Same gate as the MCP direct-execute path: a POST tool has
+        # no run and no approver on this endpoint, so it is refused
+        # before any HTTP call goes out.
+        tool = (
+            await client.post(
+                f"/api/v1/workspaces/{test_workspace['id']}/tools",
+                json={
+                    "name": "Create Booking",
+                    "slug": "create-booking",
+                    "source": "https://example.test/api",
+                    "parameters": {"method": "POST", "url_template": "/bookings"},
+                },
+                headers=auth_headers,
+            )
+        ).json()
+        resp = await client.post(
+            f"/api/v1/workspaces/{test_workspace['id']}/tools/{tool['id']}/execute",
+            json={"args": {"name": "Azhar"}},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 403
+        assert "approval" in resp.json()["detail"].lower()

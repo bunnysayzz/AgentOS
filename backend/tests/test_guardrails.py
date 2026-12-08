@@ -237,6 +237,14 @@ class TestDestructiveDetection:
     def test_builtin_never_destructive(self):
         assert guardrails.is_destructive_tool({"slug": "calculator", "source": "builtin"}) is False
 
+    def test_write_builtins_are_destructive(self):
+        # write-code stores an artifact row, send-email sends mail:
+        # the workflow layer's own read-only list excludes both, so
+        # the guardrail must not exempt them either.
+        assert guardrails.is_destructive_tool({"slug": "write-code", "source": "builtin"}) is True
+        assert guardrails.is_destructive_tool({"slug": "send-email", "source": "builtin"}) is True
+        assert guardrails.requires_approval({"slug": "write-code", "source": "builtin"}, None)[0] is True
+
     def test_annotations_win(self):
         assert guardrails.is_destructive_tool(
             {"parameters": {"mcp_server_id": "s"}, "annotations": {"destructiveHint": True}}
@@ -244,8 +252,13 @@ class TestDestructiveDetection:
         assert guardrails.is_destructive_tool(
             {"parameters": {"method": "POST"}, "annotations": {"readOnlyHint": True}}
         ) is False
-        # An MCP tool with no annotations is not gated on its own.
-        assert guardrails.is_destructive_tool({"parameters": {"mcp_server_id": "s"}}) is False
+        # An MCP tool with no annotations is gated by default: only
+        # an explicit readOnlyHint exempts it.
+        assert guardrails.is_destructive_tool({"parameters": {"mcp_server_id": "s"}}) is True
+        assert guardrails.is_destructive_tool(
+            {"parameters": {"mcp_server_id": "s"}, "annotations": {"readOnlyHint": True}}
+        ) is False
+        assert guardrails.requires_approval({"parameters": {"mcp_server_id": "s"}}, None)[0] is True
 
     def test_requires_approval_modes(self):
         post = {"slug": "create-booking", "parameters": {"method": "POST"}}

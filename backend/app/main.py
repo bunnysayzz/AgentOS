@@ -690,7 +690,7 @@ def _mcp_html_page(origin: str) -> str:
   "mcpServers": {
     "agentos": {
       "url": "__MCP_URL__",
-      "transport": "http",
+      "type": "http",
       "headers": {
         "Authorization": "Bearer YOUR_API_KEY"
       }
