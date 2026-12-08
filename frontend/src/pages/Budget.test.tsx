@@ -17,14 +17,16 @@ vi.mock('@/services/api', () => ({
 
 // The Budget page reads through the GraphQL client: mock the fetchers
 // at the module boundary with the row shape the real client returns.
+// The headline stats come off the budget query itself, which already
+// returns the monthly/daily totals, so there is no separate
+// cost-summary fetch on this page.
 vi.mock('@/services/graphql', () => ({
   fetchBudget: vi.fn(),
   fetchCostBreakdown: vi.fn(),
-  fetchCostSummary: vi.fn(),
 }))
 
 import api from '@/services/api'
-import { fetchBudget, fetchCostBreakdown, fetchCostSummary } from '@/services/graphql'
+import { fetchBudget, fetchCostBreakdown } from '@/services/graphql'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
@@ -37,17 +39,18 @@ function mockBudget(
   budget: Record<string, unknown>,
   blocked = false,
   caps: { per_agent?: unknown[]; per_user?: unknown[] } = {},
+  monthly: Record<string, unknown> = EMPTY_COSTS,
+  daily: Record<string, unknown> = EMPTY_COSTS,
 ) {
   ;(fetchBudget as any).mockResolvedValue({
     budget,
-    monthly: EMPTY_COSTS,
-    daily: EMPTY_COSTS,
+    monthly,
+    daily,
     alerts: [],
     blocked,
     per_agent: caps.per_agent ?? [],
     per_user: caps.per_user ?? [],
   })
-  ;(fetchCostSummary as any).mockResolvedValue(EMPTY_COSTS)
   ;(fetchCostBreakdown as any).mockResolvedValue(EMPTY_BREAKDOWN)
 }
 
@@ -111,8 +114,8 @@ describe('Budget status card', () => {
   })
 })
 
-describe('Budget spend formatting', () => {
-  it('headline and breakdown agree: sub-cent spend reads $0.00 in both', async () => {
+describe('Budget cap line (B8)', () => {
+  it('a workspace with no budget reads its own state, never the demo cap', async () => {
     mockBudget({
       monthly_limit_usd: null,
       daily_limit_usd: null,
@@ -120,13 +123,92 @@ describe('Budget spend formatting', () => {
       hard_limit: false,
       alert_webhook: null,
     })
-    // The audit's case: a $0.000019 run while the headline said $0.0000.
-    ;(fetchCostSummary as any).mockResolvedValue({
-      total_cost_usd: 0.00002,
-      total_calls: 1,
-      total_tokens: 119,
-      by_model: { 'agentrouter/deepseek/deepseek-v4-flash': { calls: 1, tokens: 119, cost_usd: 0.000019 } },
+    renderBudget()
+    await waitFor(() => expect(screen.getByText('No budget configured')).toBeInTheDocument())
+    expect(screen.getByText('No budget cap set for this workspace.')).toBeInTheDocument()
+    expect(screen.queryByText(/Demo workspace/)).not.toBeInTheDocument()
+  })
+
+  it('a workspace with limits reads its own cap', async () => {
+    mockBudget({
+      monthly_limit_usd: 25,
+      daily_limit_usd: 5,
+      alert_threshold_pct: 80,
+      hard_limit: true,
+      alert_webhook: null,
     })
+    renderBudget()
+    await waitFor(() =>
+      expect(screen.getByText('Capped at $25/month and $5/day, hard limit on.')).toBeInTheDocument(),
+    )
+    expect(screen.queryByText(/Demo workspace/)).not.toBeInTheDocument()
+  })
+
+  it('a monthly-only cap names just the monthly limit', async () => {
+    mockBudget({
+      monthly_limit_usd: 10,
+      daily_limit_usd: null,
+      alert_threshold_pct: 80,
+      hard_limit: false,
+      alert_webhook: null,
+    })
+    renderBudget()
+    await waitFor(() =>
+      expect(screen.getByText('Capped at $10/month, hard limit off.')).toBeInTheDocument(),
+    )
+  })
+})
+
+describe('Budget headline counts (B8)', () => {
+  it('calls card shows a dash while loading, never a false 0, then the real count', async () => {
+    let resolveBudget!: (v: unknown) => void
+    const budgetPromise = new Promise((resolve) => {
+      resolveBudget = resolve
+    })
+    ;(fetchBudget as any).mockReturnValue(budgetPromise)
+    ;(fetchCostBreakdown as any).mockResolvedValue(EMPTY_BREAKDOWN)
+    renderBudget()
+    const label = screen.getByText('Calls This Month')
+    expect(label.previousElementSibling?.textContent).toBe('—')
+    resolveBudget({
+      budget: {
+        monthly_limit_usd: null,
+        daily_limit_usd: null,
+        alert_threshold_pct: 80,
+        hard_limit: false,
+        alert_webhook: null,
+      },
+      monthly: { total_cost_usd: 0.00002, total_calls: 1, total_tokens: 119, by_model: {} },
+      daily: EMPTY_COSTS,
+      alerts: [],
+      blocked: false,
+      per_agent: [],
+      per_user: [],
+    })
+    await waitFor(() => expect(label.previousElementSibling?.textContent).toBe('1'))
+  })
+})
+
+describe('Budget spend formatting', () => {
+  it('headline and breakdown agree: sub-cent spend reads $0.00 in both', async () => {
+    // The audit's case: a $0.000019 run while the headline said $0.0000.
+    mockBudget(
+      {
+        monthly_limit_usd: null,
+        daily_limit_usd: null,
+        alert_threshold_pct: 80,
+        hard_limit: false,
+        alert_webhook: null,
+      },
+      false,
+      {},
+      {
+        total_cost_usd: 0.00002,
+        total_calls: 1,
+        total_tokens: 119,
+        by_model: { 'agentrouter/deepseek/deepseek-v4-flash': { calls: 1, tokens: 119, cost_usd: 0.000019 } },
+      },
+    )
     renderBudget()
     await waitFor(() => expect(screen.getByText('agentrouter/deepseek/deepseek-v4-flash')).toBeInTheDocument())
     // This Month, Today, and the by-model row all read $0.00.
@@ -136,19 +218,23 @@ describe('Budget spend formatting', () => {
   })
 
   it('past $0.01 the headline shows real precision', async () => {
-    mockBudget({
-      monthly_limit_usd: null,
-      daily_limit_usd: null,
-      alert_threshold_pct: 80,
-      hard_limit: false,
-      alert_webhook: null,
-    })
-    ;(fetchCostSummary as any).mockResolvedValue({
-      total_cost_usd: 0.02,
-      total_calls: 1,
-      total_tokens: 119,
-      by_model: { 'agentrouter/deepseek/deepseek-v4-flash': { calls: 1, tokens: 119, cost_usd: 0.02 } },
-    })
+    mockBudget(
+      {
+        monthly_limit_usd: null,
+        daily_limit_usd: null,
+        alert_threshold_pct: 80,
+        hard_limit: false,
+        alert_webhook: null,
+      },
+      false,
+      {},
+      {
+        total_cost_usd: 0.02,
+        total_calls: 1,
+        total_tokens: 119,
+        by_model: { 'agentrouter/deepseek/deepseek-v4-flash': { calls: 1, tokens: 119, cost_usd: 0.02 } },
+      },
+    )
     renderBudget()
     await waitFor(() => expect(screen.getByText('agentrouter/deepseek/deepseek-v4-flash')).toBeInTheDocument())
     expect(screen.getAllByText('$0.02').length).toBeGreaterThan(0)
@@ -211,7 +297,7 @@ describe('Budget configure modal', () => {
     )
   })
 
-  it('empty state names the demo default and sets it in one click', async () => {
+  it('empty state offers the $25/month cap in one click', async () => {
     mockBudget({
       monthly_limit_usd: null,
       daily_limit_usd: null,
@@ -221,7 +307,7 @@ describe('Budget configure modal', () => {
     })
     const user = userEvent.setup()
     renderBudget()
-    expect(await screen.findByText('Demo workspaces cap at $25/month. Set the same for this workspace')).toBeInTheDocument()
+    expect(await screen.findByText('Set a spending limit for this workspace to control costs')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /set the \$25\/month cap/i }))
     await waitFor(() =>
       expect((api as any).patch).toHaveBeenCalledWith(
