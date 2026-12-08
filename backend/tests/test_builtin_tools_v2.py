@@ -1,5 +1,5 @@
 """Built-in tools v2 tests (PR 2): upgraded web search (Tavily, then
-Brave, then DuckDuckGo), GitHub search, and write-code, each with an
+Exa, then DuckDuckGo), web extract, GitHub search, and write-code, each with an
 interconnection test that binds the tool to an agent, runs the agent,
 and asserts the tool was called and the result came back.
 
@@ -57,6 +57,7 @@ class FakeSearchClient:
     calls: ClassVar[list] = []
     fail_hosts: ClassVar[set] = set()
     status_overrides: ClassVar[dict] = {}
+    empty_hosts: ClassVar[set] = set()
 
     def __init__(self, *args, **kwargs):
         self.calls = []
@@ -81,15 +82,28 @@ class FakeSearchClient:
             raise httpx.ConnectError(f"cannot reach {host}", request=None)
         status = FakeSearchClient.status_overrides.get(host, 200)
         text = "" if status == 200 else "API rate limit exceeded"
-        if "tavily.com" in url:
+        if host in FakeSearchClient.empty_hosts:
+            payload = {"results": []}
+        elif "tavily.com/extract" in url:
+            payload = {"results": [
+                {"url": "https://example.com/page", "title": "Page Title",
+                 "raw_content": "tavily page text"},
+            ]}
+        elif "tavily.com" in url:
             payload = {"results": [
                 {"title": "Tavily Hit", "url": "https://example.com/t", "content": "tavily snippet"},
                 {"title": "Tavily Two", "url": "https://example.com/t2", "content": "second hit"},
             ]}
-        elif "search.brave.com" in url:
-            payload = {"web": {"results": [
-                {"title": "Brave Hit", "url": "https://example.com/b", "description": "brave snippet"},
-            ]}}
+        elif "exa.ai/contents" in url:
+            payload = {"results": [
+                {"url": "https://example.com/page", "title": "Page Title",
+                 "text": "exa page text"},
+            ]}
+        elif "exa.ai" in url:
+            payload = {"results": [
+                {"title": "Exa Hit", "url": "https://example.com/e", "text": "exa snippet"},
+                {"title": "Exa Two", "url": "https://example.com/e2", "text": "second exa hit"},
+            ]}
         elif "duckduckgo.com" in url:
             payload = {
                 "AbstractText": "ddg abstract",
@@ -131,6 +145,8 @@ def _reset_fake(monkeypatch):
     FakeSearchClient.calls = []
     FakeSearchClient.fail_hosts = set()
     FakeSearchClient.status_overrides = {}
+    FakeSearchClient.empty_hosts = set()
+    builtin_tools.reset_search_budgets()
     monkeypatch.setattr(httpx, "AsyncClient", FakeSearchClient)
     yield
 
@@ -170,18 +186,87 @@ class TestWebSearchChain:
         assert FakeSearchClient.calls[0]["url"] == "https://api.tavily.com/search"
         assert FakeSearchClient.calls[0]["json"]["api_key"] == "tvly-test"
 
-    async def test_tavily_failure_falls_through_to_brave(self, db_session, ws):
+    async def test_tavily_failure_falls_through_to_exa(self, db_session, ws):
         await _set_secret(db_session, ws["id"], "TAVILY_API_KEY", "tvly-test")
-        await _set_secret(db_session, ws["id"], "BRAVE_API_KEY", "brv-test")
+        await _set_secret(db_session, ws["id"], "EXA_API_KEY", "exa-test")
         FakeSearchClient.fail_hosts = {"api.tavily.com"}
         out = await builtin_tools.execute_builtin(
             {"slug": "web-search"}, {"query": "fusion"}, db=db_session, workspace_id=str(ws["id"])
         )
         assert out["ok"] is True
-        assert out["data"]["provider"] == "brave"
-        assert out["data"]["results"][0]["snippet"] == "brave snippet"
-        brave_call = next(c for c in FakeSearchClient.calls if "brave.com" in c["url"])
-        assert brave_call["headers"]["X-Subscription-Token"] == "brv-test"
+        assert out["data"]["provider"] == "exa"
+        assert out["data"]["results"][0]["snippet"] == "exa snippet"
+        exa_call = next(c for c in FakeSearchClient.calls if "exa.ai" in c["url"])
+        assert exa_call["headers"]["x-api-key"] == "exa-test"
+
+    async def test_tavily_empty_results_fall_through_to_exa(self, db_session, ws):
+        await _set_secret(db_session, ws["id"], "TAVILY_API_KEY", "tvly-test")
+        await _set_secret(db_session, ws["id"], "EXA_API_KEY", "exa-test")
+        FakeSearchClient.empty_hosts = {"api.tavily.com"}
+        out = await builtin_tools.execute_builtin(
+            {"slug": "web-search"}, {"query": "fusion"}, db=db_session, workspace_id=str(ws["id"])
+        )
+        assert out["ok"] is True
+        assert out["data"]["provider"] == "exa"
+
+    async def test_tavily_quota_is_a_quota_error_not_a_fallback(self, db_session, ws):
+        await _set_secret(db_session, ws["id"], "TAVILY_API_KEY", "tvly-test")
+        FakeSearchClient.status_overrides = {"api.tavily.com": 429}
+        out = await builtin_tools.execute_builtin(
+            {"slug": "web-search"}, {"query": "fusion"}, db=db_session, workspace_id=str(ws["id"])
+        )
+        assert out["ok"] is False
+        assert out.get("quota_exhausted") is True
+        assert out.get("retryable") is not True
+        assert "quota" in out["error"].lower()
+        assert all("duckduckgo.com" not in c["url"] for c in FakeSearchClient.calls)
+
+    async def test_both_providers_quota_reports_the_last_one(self, db_session, ws):
+        await _set_secret(db_session, ws["id"], "TAVILY_API_KEY", "tvly-test")
+        await _set_secret(db_session, ws["id"], "EXA_API_KEY", "exa-test")
+        FakeSearchClient.status_overrides = {"api.tavily.com": 429, "api.exa.ai": 429}
+        out = await builtin_tools.execute_builtin(
+            {"slug": "web-search"}, {"query": "fusion"}, db=db_session, workspace_id=str(ws["id"])
+        )
+        assert out["ok"] is False
+        assert out.get("quota_exhausted") is True
+        assert "Exa" in out["error"]
+
+    async def test_provider_exa_pinned_uses_exa_only(self, db_session, ws):
+        await _set_secret(db_session, ws["id"], "TAVILY_API_KEY", "tvly-test")
+        await _set_secret(db_session, ws["id"], "EXA_API_KEY", "exa-test")
+        out = await builtin_tools.execute_builtin(
+            {"slug": "web-search"}, {"query": "fusion", "provider": "exa"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is True
+        assert out["data"]["provider"] == "exa"
+        assert all("tavily.com" not in c["url"] for c in FakeSearchClient.calls)
+
+    async def test_provider_tavily_without_key_names_the_secret(self, db_session, ws):
+        out = await builtin_tools.execute_builtin(
+            {"slug": "web-search"}, {"query": "fusion", "provider": "tavily"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is False
+        assert "TAVILY_API_KEY" in out["error"]
+        assert FakeSearchClient.calls == []
+
+    async def test_search_depth_advanced_reaches_tavily(self, db_session, ws):
+        await _set_secret(db_session, ws["id"], "TAVILY_API_KEY", "tvly-test")
+        out = await builtin_tools.execute_builtin(
+            {"slug": "web-search"}, {"query": "fusion", "search_depth": "advanced"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is True
+        assert FakeSearchClient.calls[0]["json"]["search_depth"] == "advanced"
+
+    async def test_bad_provider_errors(self, db_session, ws):
+        out = await builtin_tools.execute_builtin(
+            {"slug": "web-search"}, {"query": "fusion", "provider": "brave"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is False
 
     async def test_no_keys_falls_back_to_duckduckgo(self, db_session, ws):
         out = await builtin_tools.execute_builtin(
@@ -206,6 +291,121 @@ class TestWebSearchChain:
             {"slug": "web-search"}, {"query": "  "}, db=db_session, workspace_id=str(ws["id"])
         )
         assert out["ok"] is False
+
+
+# ─── Web extract ────────────────────────────────────────────────────
+
+
+class TestWebExtract:
+    async def test_extract_via_tavily(self, db_session, ws):
+        await _set_secret(db_session, ws["id"], "TAVILY_API_KEY", "tvly-test")
+        out = await builtin_tools.execute_builtin(
+            {"slug": "web-extract"}, {"url": "https://example.com/page"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is True
+        assert out["data"]["provider"] == "tavily"
+        assert out["data"]["text"] == "tavily page text"
+        assert out["data"]["url"] == "https://example.com/page"
+        assert FakeSearchClient.calls[0]["url"] == "https://api.tavily.com/extract"
+
+    async def test_extract_falls_through_to_exa(self, db_session, ws):
+        await _set_secret(db_session, ws["id"], "TAVILY_API_KEY", "tvly-test")
+        await _set_secret(db_session, ws["id"], "EXA_API_KEY", "exa-test")
+        FakeSearchClient.fail_hosts = {"api.tavily.com"}
+        out = await builtin_tools.execute_builtin(
+            {"slug": "web-extract"}, {"url": "https://example.com/page"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is True
+        assert out["data"]["provider"] == "exa"
+        assert out["data"]["text"] == "exa page text"
+
+    async def test_extract_without_keys_names_both_secrets(self, db_session, ws):
+        out = await builtin_tools.execute_builtin(
+            {"slug": "web-extract"}, {"url": "https://example.com/page"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is False
+        assert "TAVILY_API_KEY" in out["error"]
+        assert "EXA_API_KEY" in out["error"]
+        assert FakeSearchClient.calls == []
+
+    async def test_extract_quota_is_a_quota_error(self, db_session, ws):
+        await _set_secret(db_session, ws["id"], "TAVILY_API_KEY", "tvly-test")
+        FakeSearchClient.status_overrides = {"api.tavily.com": 429}
+        out = await builtin_tools.execute_builtin(
+            {"slug": "web-extract"}, {"url": "https://example.com/page"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is False
+        assert out.get("quota_exhausted") is True
+
+    async def test_extract_rejects_non_http_url(self, db_session, ws):
+        out = await builtin_tools.execute_builtin(
+            {"slug": "web-extract"}, {"url": "ftp://example.com/page"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is False
+        assert FakeSearchClient.calls == []
+
+
+# ─── Per-run search budget ──────────────────────────────────────────
+
+
+class TestSearchBudget:
+    async def test_five_searches_then_blocked(self, db_session, ws):
+        await _set_secret(db_session, ws["id"], "TAVILY_API_KEY", "tvly-test")
+        run_id = "run-budget-1"
+        for _ in range(5):
+            out = await builtin_tools.execute_builtin(
+                {"slug": "web-search"}, {"query": "fusion"},
+                db=db_session, workspace_id=str(ws["id"]), execution_id=run_id,
+            )
+            assert out["ok"] is True
+        out = await builtin_tools.execute_builtin(
+            {"slug": "web-search"}, {"query": "fusion"},
+            db=db_session, workspace_id=str(ws["id"]), execution_id=run_id,
+        )
+        assert out["ok"] is False
+        assert out.get("budget_exceeded") is True
+        assert "5 searches" in out["error"]
+        assert len(FakeSearchClient.calls) == 5
+
+    async def test_extract_counts_toward_the_same_budget(self, db_session, ws):
+        await _set_secret(db_session, ws["id"], "TAVILY_API_KEY", "tvly-test")
+        run_id = "run-budget-2"
+        for _ in range(4):
+            out = await builtin_tools.execute_builtin(
+                {"slug": "web-search"}, {"query": "fusion"},
+                db=db_session, workspace_id=str(ws["id"]), execution_id=run_id,
+            )
+            assert out["ok"] is True
+        out = await builtin_tools.execute_builtin(
+            {"slug": "web-extract"}, {"url": "https://example.com/page"},
+            db=db_session, workspace_id=str(ws["id"]), execution_id=run_id,
+        )
+        assert out["ok"] is True
+        out = await builtin_tools.execute_builtin(
+            {"slug": "web-search"}, {"query": "fusion"},
+            db=db_session, workspace_id=str(ws["id"]), execution_id=run_id,
+        )
+        assert out["ok"] is False
+        assert out.get("budget_exceeded") is True
+
+    async def test_budget_is_per_run(self, db_session, ws):
+        await _set_secret(db_session, ws["id"], "TAVILY_API_KEY", "tvly-test")
+        for _ in range(5):
+            out = await builtin_tools.execute_builtin(
+                {"slug": "web-search"}, {"query": "fusion"},
+                db=db_session, workspace_id=str(ws["id"]), execution_id="run-a",
+            )
+            assert out["ok"] is True
+        out = await builtin_tools.execute_builtin(
+            {"slug": "web-search"}, {"query": "fusion"},
+            db=db_session, workspace_id=str(ws["id"]), execution_id="run-b",
+        )
+        assert out["ok"] is True
 
 
 # ─── GitHub search ────────────────────────────────────────────────
@@ -327,9 +527,30 @@ class TestWriteCode:
         created = await demo_service.seed_public_content(db_session)
         assert "github-search" in created["tools_created"]
         assert "write-code" in created["tools_created"]
-        for slug in ("github-search", "write-code", "web-search"):
+        assert "web-extract" in created["tools_created"]
+        for slug in ("github-search", "write-code", "web-search", "web-extract"):
             row = await tool_service.get_tool_by_slug(db_session, slug)
             assert row is not None, slug
+
+    async def test_seed_refreshes_old_web_search_schema(self, db_session):
+        await demo_service.seed_public_content(db_session)
+        row = await tool_service.get_tool_by_slug(db_session, "web-search")
+        assert row is not None
+        # Simulate a store seeded before the provider options existed.
+        row["schema_definition"] = {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search phrase"},
+                "max_results": {"type": "integer", "description": "Max results"},
+            },
+            "required": ["query"],
+        }
+        db_session.set("tools", row["id"], dict(row))
+        created = await demo_service.seed_public_content(db_session)
+        assert "web-search" in created.get("tools_refreshed", [])
+        refreshed = await tool_service.get_tool_by_slug(db_session, "web-search")
+        assert "provider" in refreshed["schema_definition"]["properties"]
+        assert "search_depth" in refreshed["schema_definition"]["properties"]
 
 
 # ─── Interconnection: bind to an agent, run, result comes back ─────
@@ -442,3 +663,4 @@ class TestBuiltinToolsInAgentRun:
         assert rows[0]["name"] == "hello.py"
         stored = await artifact_service.read_artifact_bytes(db_session, rows[0])
         assert stored == b"print('hi')\n"
+
