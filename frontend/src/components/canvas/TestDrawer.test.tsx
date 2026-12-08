@@ -169,4 +169,63 @@ describe('TestDrawer', () => {
       JSON.stringify({ topic: 'c7 debug' }, null, 2),
     )
   })
+
+  it('defaults to text mode and wraps plain text as { input } on run', async () => {
+    const user = userEvent.setup()
+    ;(executeCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'exec-1' })
+    ;(startCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({})
+    renderDrawer()
+    await waitFor(() => expect(screen.getByTestId('test-drawer-preflight')).toBeInTheDocument())
+    expect(screen.getByTestId('test-drawer-input-mode-text')).toHaveAttribute('aria-pressed', 'true')
+    await user.type(screen.getByTestId('test-drawer-input'), 'Customer asks for a refund')
+    await user.click(screen.getByTestId('test-drawer-run'))
+    await waitFor(() => expect(executeCanvasWorkflow).toHaveBeenCalled())
+    expect(executeCanvasWorkflow).toHaveBeenCalledWith(
+      expect.objectContaining({ inputData: { input: 'Customer asks for a refund' } }),
+    )
+  })
+
+  it('JSON mode still sends the object as-is', async () => {
+    const user = userEvent.setup()
+    ;(executeCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'exec-1' })
+    ;(startCanvasWorkflow as ReturnType<typeof vi.fn>).mockResolvedValue({})
+    renderDrawer()
+    await waitFor(() => expect(screen.getByTestId('test-drawer-preflight')).toBeInTheDocument())
+    await user.click(screen.getByTestId('test-drawer-input-mode-json'))
+    const input = screen.getByTestId('test-drawer-input')
+    expect(input).toHaveValue('{}')
+    await user.clear(input)
+    await user.type(input, '{"topic": "billing"}')
+    await user.click(screen.getByTestId('test-drawer-run'))
+    await waitFor(() => expect(executeCanvasWorkflow).toHaveBeenCalled())
+    expect(executeCanvasWorkflow).toHaveBeenCalledWith(
+      expect.objectContaining({ inputData: { topic: 'billing' } }),
+    )
+  })
+
+  it('switching between Text and JSON keeps the message', async () => {
+    const user = userEvent.setup()
+    renderDrawer()
+    await waitFor(() => expect(screen.getByTestId('test-drawer-preflight')).toBeInTheDocument())
+    await user.type(screen.getByTestId('test-drawer-input'), 'hello there')
+    await user.click(screen.getByTestId('test-drawer-input-mode-json'))
+    expect(screen.getByTestId('test-drawer-input')).toHaveValue(
+      JSON.stringify({ input: 'hello there' }, null, 2),
+    )
+    await user.click(screen.getByTestId('test-drawer-input-mode-text'))
+    expect(screen.getByTestId('test-drawer-input')).toHaveValue('hello there')
+  })
+
+  it('prefills text mode from a sample that is just an input string', async () => {
+    renderDrawer({
+      workflow: {
+        ...workflow,
+        trigger_config: { sample_input: { input: 'sample ticket' } },
+      },
+    })
+    await waitFor(() => expect(screen.getByTestId('test-drawer-preflight')).toBeInTheDocument())
+    expect(screen.getByTestId('test-drawer-input-mode-text')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('test-drawer-input')).toHaveValue('sample ticket')
+  })
 })
+
