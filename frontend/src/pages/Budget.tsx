@@ -338,7 +338,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
       )}
 
       {/* Cost Overview Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="card">
           <DollarSignIcon size={18} className="text-emerald-400 mb-2" />
           <p className="text-2xl font-bold">{formatSpend(monthly?.total_cost_usd ?? 0)}</p>

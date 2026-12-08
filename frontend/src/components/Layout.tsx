@@ -26,6 +26,12 @@ export default function Layout() {
   const theme = useUIStore((s) => s.theme)
   const toggleTheme = useUIStore((s) => s.toggleTheme)
   const location = useLocation()
+  // The workflow canvas is a tab of the workflow detail page (and the
+  // default tab, so no ?tab= param means canvas). Used below to keep
+  // the floating theme toggle off the canvas minimap.
+  const canvasTabParam = new URLSearchParams(location.search).get('tab')
+  const isCanvasTab =
+    /\/workflows\/[^/]+$/.test(location.pathname) && (canvasTabParam === null || canvasTabParam === 'canvas')
   const { selectedWorkspaceId, setSelectedWorkspace } = useWorkspaceStore()
   const isGuest = useIsGuest()
 
@@ -172,7 +178,10 @@ export default function Layout() {
         </div>
       </main>
 
-      {/* Floating theme toggle - bottom-right corner */}
+      {/* Floating theme toggle - bottom-right corner. Hidden on the
+          canvas tab: the canvas is the default workflow tab and its
+          minimap sits in the same corner, so the toggle covered it. */}
+      {!isCanvasTab && (
       <button
         onClick={toggleTheme}
         className="fixed bottom-6 right-6 z-50 w-11 h-11 rounded-full bg-surface-800 border border-surface-700/30 flex items-center justify-center text-surface-400 hover:text-surface-200 hover:bg-surface-700 shadow-lg hover:shadow-xl transition-all duration-200 active:scale-95"
@@ -181,6 +190,7 @@ export default function Layout() {
       >
         {theme === 'dark' ? <SunIcon size={18} /> : <MoonIcon size={18} />}
       </button>
+      )}
 
       {/* Global overlays */}
       <ToastContainer />

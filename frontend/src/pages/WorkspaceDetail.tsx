@@ -370,7 +370,7 @@ export default function WorkspaceDetail() {
       {/* Domain Tabs */}
       <div>
         <h2 className="text-sm font-semibold text-surface-400 uppercase tracking-wider mb-3">Workspace Domains</h2>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           {/* The Members tab has no page of its own: it scrolls to the
               members section further down this page. It used to link
               to this same page, a no-op click. Guests never see the
@@ -384,7 +384,7 @@ export default function WorkspaceDetail() {
                 className="card flex items-center gap-3 group text-left"
               >
                 <tab.icon className="w-4.5 h-4.5 text-surface-400 group-hover:text-primary-400 transition-colors flex-shrink-0" size={18} />
-                <span className="text-sm text-surface-300 group-hover:text-white transition-colors">
+                <span className="text-sm text-surface-300 group-hover:text-white transition-colors min-w-0 truncate" title={tab.label}>
                   {tab.label}
                 </span>
               </button>
@@ -395,7 +395,7 @@ export default function WorkspaceDetail() {
                 className="card flex items-center gap-3 group"
               >
                 <tab.icon className="w-4.5 h-4.5 text-surface-400 group-hover:text-primary-400 transition-colors flex-shrink-0" size={18} />
-                <span className="text-sm text-surface-300 group-hover:text-white transition-colors">
+                <span className="text-sm text-surface-300 group-hover:text-white transition-colors min-w-0 truncate" title={tab.label}>
                   {tab.label}
                 </span>
               </Link>

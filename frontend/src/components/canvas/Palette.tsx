@@ -12,6 +12,12 @@ interface PaletteProps {
   /** Run mode: palette stays mounted (so the canvas pane never shifts
       width) but nothing in it can be picked or dragged. */
   disabled?: boolean
+  /** Below lg the palette floats over the canvas instead of sitting
+      beside it (otherwise palette + inspector leave the canvas pane
+      zero width). The parent toggles this; it only applies below lg. */
+  overlayOpen?: boolean
+  /** Close the overlay below lg. */
+  onCloseOverlay?: () => void
 }
 
 /**
@@ -20,7 +26,7 @@ interface PaletteProps {
  * C4 types flip to available when their runners land. Click adds the
  * node at the canvas centre; drag it onto the canvas to place it.
  */
-export default function Palette({ nodeTypes, onPick, disabled = false }: PaletteProps) {
+export default function Palette({ nodeTypes, onPick, disabled = false, overlayOpen = true, onCloseOverlay }: PaletteProps) {
   const [query, setQuery] = useState('')
   // Typing stays urgent, filtering is deferred: the input never lags
   // behind keystrokes while the list re-filters.
@@ -44,22 +50,39 @@ export default function Palette({ nodeTypes, onPick, disabled = false }: Palette
     <div
       className={cn(
         'w-60 shrink-0 border-r border-surface-800 bg-surface-900/50 flex flex-col min-h-0',
+        // Below lg the palette is an overlay drawer over the canvas
+        // pane, not a flex sibling: side by side it leaves the pane
+        // zero width at 375/768px and under one node at 1024px.
+        'max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-30 max-lg:shadow-2xl max-lg:bg-surface-900',
+        !overlayOpen && 'max-lg:hidden',
         disabled && 'opacity-50 pointer-events-none',
       )}
       aria-disabled={disabled || undefined}
     >
       <div className="p-3 border-b border-surface-800">
-        <div className="relative">
-          <SearchIcon size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-surface-500" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search nodes…"
-            aria-label="Search nodes"
-            disabled={disabled}
-            className="input-field w-full pl-8 py-1.5 text-sm"
-          />
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 min-w-0">
+            <SearchIcon size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-surface-500" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search nodes…"
+              aria-label="Search nodes"
+              disabled={disabled}
+              className="input-field w-full pl-8 py-1.5 text-sm"
+            />
+          </div>
+          {onCloseOverlay && (
+            <button
+              type="button"
+              onClick={onCloseOverlay}
+              className="lg:hidden text-surface-400 hover:text-white text-sm shrink-0 px-1"
+              aria-label="Close node palette"
+            >
+              ✕
+            </button>
+          )}
         </div>
         {pendingConnectionFrom && (
           <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-primary-500/10 border border-primary-500/30 px-2.5 py-1.5">

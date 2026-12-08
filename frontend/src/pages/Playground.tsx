@@ -281,7 +281,7 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
           supervises through one supervisor. */}
       <div className="glass-panel p-4 space-y-3">
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex rounded-xl border border-surface-700/40 overflow-hidden" role="tablist" aria-label="What to test">
+          <div className="flex flex-wrap rounded-xl border border-surface-700/40 overflow-hidden" role="tablist" aria-label="What to test">
             <button
               type="button"
               role="tab"
@@ -363,7 +363,7 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
           }
         />
       ) : selected ? (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px] items-start">
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px] items-start">
           <ChatInterface
             key={`${kind}-${selected.id}`}
             workspaceId={wsId}

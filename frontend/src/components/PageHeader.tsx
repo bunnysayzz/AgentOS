@@ -26,7 +26,7 @@ export default function PageHeader({ title, subtitle, icon, actions, right, work
         )}
         <div className="min-w-0">
           <h1 className="text-[32px] leading-tight font-extrabold tracking-[-0.02em] text-surface-100 truncate">{title}</h1>
-          {subtitle && <p className="text-surface-500 text-sm mt-0.5 truncate">{subtitle}</p>}
+          {subtitle && <p className="text-surface-500 text-sm mt-0.5">{subtitle}</p>}
         </div>
       </div>
       {/* The actions row must shrink with the container (min-w-0) so its

@@ -443,7 +443,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                       checked={form.member_ids.includes(a.id)}
                       onChange={() => toggleMember(a.id)}
                     />
-                    <span className="truncate">{a.name}</span>
+                    <span className="min-w-0 truncate">{a.name}</span>
                   </label>
                 ))}
             </div>

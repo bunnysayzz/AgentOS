@@ -273,8 +273,8 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
       <button onClick={() => navigate(backPath)} className="inline-flex items-center gap-1.5 text-sm text-surface-400 hover:text-surface-200 transition-colors">
         <ArrowLeftIcon size={14} />Back to agents
       </button>
-      <div className="flex items-start justify-between">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold">{agent.name}</h1>
           <p className="text-surface-400 text-sm mt-1">{agent.description || 'No description'}</p>
         </div>

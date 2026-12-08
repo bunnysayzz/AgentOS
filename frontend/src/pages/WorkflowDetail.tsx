@@ -246,7 +246,7 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
             </button>
           </div>
           {execList.length > 0 && (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="card"><ActivityIcon size={18} className="text-primary-400 mb-2" /><p className="text-2xl font-bold">{execList.length}</p><p className="text-xs text-surface-500">Total Executions</p></div>
               <div className="card"><CheckIcon size={18} className="text-emerald-400 mb-2" /><p className="text-2xl font-bold">{completedCount}</p><p className="text-xs text-surface-500">Completed</p></div>
               <div className="card"><AlertTriangleIcon size={18} className={cn('mb-2', failedCount > 0 ? 'text-red-400' : 'text-surface-500')} /><p className="text-2xl font-bold">{failedCount}</p><p className="text-xs text-surface-500">Failed</p></div>
