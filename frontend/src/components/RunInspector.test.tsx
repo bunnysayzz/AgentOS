@@ -84,4 +84,24 @@ describe('RunInspector telemetry link', () => {
     expect(screen.getByText('Paused, waiting for approval')).toBeInTheDocument()
     expect(screen.queryByTestId('run-inspector-approve')).not.toBeInTheDocument()
   })
+
+  it('says the stored trace is missing when its fetch failed', () => {
+    render(
+      <MemoryRouter>
+        <RunInspector
+          runId="run-abc-123"
+          status="completed"
+          usage={{ prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost_usd: 0.001 }}
+          liveEvents={[{ type: 'run_completed', run_id: 'run-abc-123', status: 'completed' }]}
+          trace={null}
+          traceLoading={false}
+          traceFailed
+          targetLabel="an agent"
+        />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText('Full trace unavailable, showing live events.')).toBeInTheDocument()
+    expect(screen.queryByText('Stored trace')).not.toBeInTheDocument()
+  })
 })

@@ -309,6 +309,47 @@ describe('Playground', () => {
     })
   }, 30000)
 
+  it('switching kind keeps the last-picked target of each kind', async () => {
+    const user = userEvent.setup()
+    renderPlayground()
+    const agentSelect = await screen.findByLabelText('Agent to test')
+    await waitFor(() => expect(agentSelect).toHaveValue('agent-1'))
+    // Pick the second agent, then switch away and back: the second
+    // agent is still picked instead of resetting to the first.
+    await user.selectOptions(agentSelect, 'agent-2')
+    await waitFor(() => expect(agentSelect).toHaveValue('agent-2'))
+    await user.click(screen.getByRole('tab', { name: /^Orchestrator$/ }))
+    await screen.findByLabelText('Orchestrator to test')
+    await user.click(screen.getByRole('tab', { name: /^Agent$/ }))
+    const agentSelectAgain = await screen.findByLabelText('Agent to test')
+    await waitFor(() => expect(agentSelectAgain).toHaveValue('agent-2'))
+  }, 30000)
+
+  it('says so in the inspector when the stored trace fetch fails', async () => {
+    const user = userEvent.setup()
+    const fetchMock = vi.mocked(fetch)
+    fetchMock.mockResolvedValue(sseResponse(agentFrames))
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1/agents/agent-1/runs/run-1') return Promise.reject(new Error('trace store down'))
+      if (url === '/workspaces/ws1/agents/') return Promise.resolve({ data: agentList })
+      if (url === '/workspaces/ws1/orchestrators') return Promise.resolve({ data: { orchestrators: orchestratorList, total: 1 } })
+      if (url === '/workspaces/ws1/teams') return Promise.resolve({ data: { teams: teamList, total: 1 } })
+      return Promise.resolve({ data: [] })
+    })
+    renderPlayground()
+    await screen.findByPlaceholderText('Type a message...')
+
+    await user.type(screen.getByPlaceholderText('Type a message...'), 'hello')
+    await user.click(screen.getByRole('button', { name: 'Send message' }))
+
+    const inspector = await screen.findByTestId('run-inspector')
+    // The streamed events are still the record of the run, with a
+    // note that the stored trace did not load.
+    expect(await within(inspector).findByText('150 tokens')).toBeInTheDocument()
+    expect(await within(inspector).findByText('Full trace unavailable, showing live events.')).toBeInTheDocument()
+    expect(within(inspector).queryByText('Stored trace')).not.toBeInTheDocument()
+  }, 30000)
+
   it('shows the create-agent empty state when the workspace has no agents', async () => {
     ;(api.get as any).mockImplementation((url: string) => {
       if (url === '/workspaces/ws1/agents/') return Promise.resolve({ data: [] })

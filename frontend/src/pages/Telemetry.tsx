@@ -12,7 +12,6 @@ import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import EmptyState from '@/components/EmptyState'
 import TabBar, { type TabItem } from '@/components/TabBar'
 import McpCalls from '@/components/mcp/McpCalls'
-import McpCosts from '@/components/mcp/McpCosts'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
 
@@ -47,15 +46,15 @@ const actionBadge = (a: string) => cn(
 interface Event { id: string; event_name: string; event_type: string; severity: string; duration_ms?: number; cost_usd?: number; created_at: string }
 interface AuditLog { id: string; action: string; resource_type: string; resource_id?: string; created_at: string }
 
-type TelemetryTab = 'stats' | 'events' | 'audit' | 'calls' | 'costs'
+type TelemetryTab = 'stats' | 'events' | 'audit' | 'calls'
 
 const TELEMETRY_TABS: TabItem<TelemetryTab>[] = [
   { id: 'stats', label: 'Stats', icon: BarChart3Icon },
   { id: 'events', label: 'Events', icon: ActivityIcon },
   { id: 'audit', label: 'Audit Log', icon: ListOrderedIcon },
-  // Moved from the MCP page: calls are events, costs are spend.
+  // Moved from the MCP page: calls are events. Costs are spend, and
+  // spend lives on the Budget page now, not a tab here.
   { id: 'calls', label: 'Calls', icon: PhoneIcon },
-  { id: 'costs', label: 'Costs', icon: DollarSignIcon },
 ]
 
 export default function Telemetry() {
@@ -69,10 +68,12 @@ export default function Telemetry() {
 
 function TelemetryContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
-  // Tab lives in the URL so old /mcp?tab=calls and ?tab=costs links
-  // land here instead of a blank page.
+  // Tab lives in the URL so old /mcp?tab=calls links land here
+  // instead of a blank page. An old ?tab=costs link lands on a
+  // pointer to the Budget page, where spend lives now.
   const [searchParams, setSearchParams] = useSearchParams()
   const requested = searchParams.get('tab')
+  const requestedCosts = requested === 'costs'
   const tab: TelemetryTab = TELEMETRY_TABS.some((t) => t.id === requested) ? (requested as TelemetryTab) : 'stats'
   // Per-run deep link (?run=<run_id>, e.g. from RunInspector): the events
   // list is filtered to that run's events (standalone runs carry the run
@@ -145,9 +146,23 @@ function TelemetryContent({ wsId }: { wsId: string }) {
 
       {tab === 'calls' && <McpCalls />}
 
-      {tab === 'costs' && <McpCosts />}
+      {requestedCosts && (
+        <div className="glass-panel p-5">
+          <h3 className="font-medium mb-1 flex items-center gap-2">
+            <DollarSignIcon size={16} className="text-emerald-400" />
+            Spend moved to Budget
+          </h3>
+          <p className="text-sm text-surface-400 mb-4">
+            Costs used to live on this tab. The Budget page is the one home for spend now: limits, alerts, and the breakdown by model.
+          </p>
+          <Link to="/budget" className="btn-primary inline-flex items-center gap-2">
+            <DollarSignIcon size={15} />
+            Open Budget
+          </Link>
+        </div>
+      )}
 
-      {tab === 'stats' && (
+      {tab === 'stats' && !requestedCosts && (
         <div>
           {statsLoading ? (
             // Same six-card grid as the loaded stats, so the page does
@@ -162,7 +177,13 @@ function TelemetryContent({ wsId }: { wsId: string }) {
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-6">
                 <div className="card"><ActivityIcon size={18} className="text-primary-400 mb-2" /><p className="text-2xl font-bold">{stats.total_events}</p><p className="text-xs text-surface-500">Events (7d)</p></div>
                 <div className="card"><AlertTriangleIcon size={18} className="text-red-400 mb-2" /><p className="text-2xl font-bold">{stats.errors}</p><p className="text-xs text-surface-500">Errors (7d)</p></div>
-                <div className="card"><DollarSignIcon size={18} className="text-emerald-400 mb-2" /><p className="text-2xl font-bold">${stats.total_cost_usd?.toFixed(4) || '0'}</p><p className="text-xs text-surface-500">Total Cost (7d)</p></div>
+                {/* Spend lives on the Budget page now: this card links
+                    there instead of showing a second cost total. */}
+                <Link to="/budget" className="card hover:border-emerald-500/40 transition-colors">
+                  <DollarSignIcon size={18} className="text-emerald-400 mb-2" />
+                  <p className="text-2xl font-bold">Budget</p>
+                  <p className="text-xs text-surface-500">Spend, limits &amp; alerts</p>
+                </Link>
                 <div className="card"><ClockIcon size={18} className="text-amber-400 mb-2" /><p className="text-2xl font-bold">{stats.avg_duration_ms?.toFixed(0) || '0'}ms</p><p className="text-xs text-surface-500">Avg Duration</p></div>
                 <div className="card"><ListOrderedIcon size={18} className="text-sky-400 mb-2" /><p className="text-2xl font-bold">{stats.agent_runs ?? 0}</p><p className="text-xs text-surface-500">Agent Runs (7d)</p></div>
                 <div className="card"><ActivityIcon size={18} className="text-violet-400 mb-2" /><p className="text-2xl font-bold">{(stats.llm_calls ?? 0).toLocaleString()}</p><p className="text-xs text-surface-500">LLM Calls · {(stats.total_tokens ?? 0).toLocaleString()} tokens (7d)</p></div>

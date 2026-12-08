@@ -125,6 +125,49 @@ describe('Prompts create form', () => {
   })
 })
 
+describe('Prompts version restore', () => {
+  beforeEach(() => {
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: false, is_superuser: false, email_verified: true } as never })
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(fetchPrompts as any).mockResolvedValue([
+      { id: 'p1', name: 'Code Review Notes', slug: 'code-review', description: 'Review feedback', current_version: 2, created_at: '2026-08-02T10:00:00Z' },
+    ])
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
+      if (url === '/prompts/p1/versions') return Promise.resolve({ data: [
+        { id: 'v2', version: 2, content: 'You are a strict reviewer.', commit_message: 'Stricter tone', created_at: '2026-08-03T10:00:00Z' },
+        { id: 'v1', version: 1, content: 'Review this diff: {{diff}}', commit_message: 'Initial version', created_at: '2026-08-02T10:00:00Z' },
+      ] })
+      if (url === '/prompts/p1/versions/2') return Promise.resolve({ data: { id: 'v2', version: 2, content: 'You are a strict reviewer.', commit_message: 'Stricter tone', created_at: '2026-08-03T10:00:00Z' } })
+      if (url === '/prompts/p1/versions/1') return Promise.resolve({ data: { id: 'v1', version: 1, content: 'Review this diff: {{diff}}', commit_message: 'Initial version', created_at: '2026-08-02T10:00:00Z' } })
+      return Promise.resolve({ data: [] })
+    })
+    ;(api.post as any).mockResolvedValue({ data: {} })
+  })
+
+  it('each older version row has one Restore button, no confirm dialog', async () => {
+    const user = userEvent.setup()
+    renderPrompts()
+
+    await user.click(await screen.findByText('Code Review Notes'))
+    expect(await screen.findByText('Version History')).toBeInTheDocument()
+
+    // Only the older version gets a Restore button; the current one
+    // has nothing to restore to.
+    const restoreButtons = screen.getAllByRole('button', { name: /restore this version/i })
+    expect(restoreButtons).toHaveLength(1)
+
+    await user.click(restoreButtons[0])
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/prompts/p1/rollback/1'),
+    )
+    // No confirm dialog pops up on the way.
+    expect(screen.queryByText(/rollback to v1/i)).not.toBeInTheDocument()
+  }, 15000)
+})
+
 describe('Prompts detail page', () => {
   beforeEach(() => {
     useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })

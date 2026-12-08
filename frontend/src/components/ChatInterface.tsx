@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import api from '@/services/api'
-import { apiErrorMessage } from '@/types/api'
+import { apiErrorMessage, type ModelListResponse } from '@/types/api'
 import { useIsGuest } from '@/utils/guest'
 import { cn } from '@/utils/cn'
 import { SendIcon, StopIcon, BotIcon, UserIcon, Trash2Icon, ChevronDownIcon, CopyIcon, CheckIcon } from '@/components/Icons'
@@ -88,38 +88,9 @@ interface ChatInterfaceProps {
   placeholder?: string
 }
 
-// Provider → available models mapping
-const PROVIDER_MODELS: Record<string, string[]> = {
-  openai: ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'o1-preview', 'o1-mini', 'gpt-3.5-turbo'],
-  anthropic: ['claude-3-5-sonnet', 'claude-3-5-haiku-20241022', 'claude-3-opus', 'claude-3-haiku'],
-  google: ['gemini-2.0-flash', 'gemini-1.5-pro', 'gemini-1.5-flash', 'gemini-2.5-pro-preview-05-06'],
-  // Groq retired every model that used to be listed here (llama-3.3-70b-versatile
-  // and llama-3.1-8b-instant shut down 2026-08-16, mixtral-8x7b-32768 and
-  // gemma2-9b-it earlier). gpt-oss-120b / gpt-oss-20b are Groq's replacements.
-  groq: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
-  deepseek: ['deepseek-chat', 'deepseek-reasoner'],
-  agentrouter: ['deepseek/deepseek-v4-flash', 'deepseek/deepseek-v4-chat'],
-  mistral: ['open-mistral-nemo', 'mistral-large-latest', 'mistral-small-latest'],
-  openrouter: ['meta-llama/llama-3.3-70b-instruct:free', 'openai/gpt-4o-mini', 'anthropic/claude-3.5-sonnet'],
-  cerebras: ['llama-3.3-70b', 'llama-3.1-8b'],
-  huggingface: ['meta-llama/Llama-3.3-70B-Instruct', 'meta-llama/Llama-3.1-8B-Instruct'],
-  nvidia_nim: ['meta/llama-3.1-8b-instruct', 'meta/llama-3.3-70b-instruct'],
-  togetherai: ['meta-llama/Llama-3.3-70B-Instruct-Turbo', 'meta-llama/Meta-Llama-3.1-70B-Instruct-Turbo'],
-  fireworks: ['accounts/fireworks/models/llama-v3p3-70b-instruct'],
-  deepinfra: ['meta-llama/Meta-Llama-3.1-70B-Instruct'],
-  ollama: ['llama3.2', 'llama3.1', 'mistral', 'codellama'],
-  xai: ['grok-2-1212', 'grok-2-mini'],
-  novita: ['meta-llama/llama-3.3-70b-instruct'],
-  perplexity: ['sonar-pro', 'sonar-small-online'],
-  sambanova: ['Meta-Llama-3.3-70B-Instruct'],
-  hyperbolic: ['meta-llama/Meta-Llama-3.1-70B-Instruct'],
-  github_models: ['gpt-4o-mini', 'gpt-4o', 'gpt-4-turbo'],
-  moonshotai: ['moonshot-v1-128k'],
-  upstage: ['solar-pro-2-preview'],
-  nebius: ['meta-llama/Meta-Llama-3.1-70B-Instruct'],
-  llmapi: ['gpt-4o', 'gpt-4o-mini'],
-}
-
+// Provider labels for the picker. The model list is live (see below):
+// a static provider to model map went stale before, Groq retired
+// models it still listed.
 const PROVIDER_LABELS: Record<string, string> = {
   openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google Gemini',
   groq: 'Groq', mistral: 'Mistral', deepseek: 'DeepSeek',
@@ -134,10 +105,6 @@ const PROVIDER_LABELS: Record<string, string> = {
 
 function getProviderLabel(provider: string): string {
   return PROVIDER_LABELS[provider] || provider.replace(/_/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase())
-}
-
-function getModelsForProvider(provider: string): string[] {
-  return PROVIDER_MODELS[provider] || []
 }
 
 // ─── Finished-markdown renderer ──────────────────────────────────────
@@ -224,6 +191,9 @@ export default function ChatInterface({
   const [input, setInput] = useState('')
   const [selectedProvider, setSelectedProvider] = useState<string>('')
   const [selectedModel, setSelectedModel] = useState(defaultModel)
+  // The reader picked a model by hand (select or free text): the
+  // auto-pick below must not clobber it when the live list lands.
+  const userPickedModel = useRef(false)
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   // Stick-to-bottom: true only when the reader is already at the latest
@@ -357,6 +327,18 @@ export default function ChatInterface({
     return [...byProvider.values()].filter((p) => p.is_configured)
   }, [providers, workspaceProviders])
 
+  // Model picker: the live /mcp/models list for the selected provider,
+  // the same source the agent create form uses. No static map.
+  const { data: modelList } = useQuery({
+    queryKey: keys.mcpModels(selectedProvider),
+    queryFn: () => api.get<ModelListResponse>('/mcp/models', { params: { provider: selectedProvider } }).then((r) => r.data),
+    enabled: showProviderSelector && !!selectedProvider,
+    staleTime: 5 * 60_000,
+  })
+  const apiModels: string[] = Array.isArray(modelList?.models)
+    ? modelList.models.map((m) => m.model_name).filter(Boolean)
+    : []
+
   // A failed fetch used to render exactly like "no provider configured",
   // so a blip during sign-in (or a cold dyno timeout) left the chat
   // dead with a message blaming the user's setup. Keep the three states
@@ -372,23 +354,32 @@ export default function ChatInterface({
       const first = providerList[0]
       setSelectedProvider(first.provider)
       if (first.default_model) setSelectedModel(first.default_model)
-      else {
-        const models = getModelsForProvider(first.provider)
-        if (models.length > 0) setSelectedModel(models[0])
-      }
+      // No default: the auto-pick below takes the first live model
+      // once /mcp/models answers for this provider.
     }
   }, [providerList, selectedProvider])
 
+  // First live model wins when the provider names no default and the
+  // reader has not picked one: the picker never offers a model the
+  // provider cannot serve. A stale default once posted gpt-4o-mini
+  // to Google, which rejected it and left a 0-token row in the ledger.
+  useEffect(() => {
+    if (!selectedProvider || apiModels.length === 0) return
+    if (userPickedModel.current) return
+    const config = providerList.find((p) => p.provider === selectedProvider)
+    if (config?.default_model) return
+    if (!apiModels.includes(selectedModel)) setSelectedModel(apiModels[0])
+  }, [apiModels, selectedProvider, providerList, selectedModel])
+
   const handleProviderChange = (provider: string) => {
     setSelectedProvider(provider)
+    userPickedModel.current = false
     const config = providerList.find((p) => p.provider === provider)
     if (config?.default_model) {
       setSelectedModel(config.default_model)
-    } else {
-      const models = getModelsForProvider(provider)
-      if (models.length > 0) setSelectedModel(models[0])
-      else setSelectedModel('')
     }
+    // No default: the auto-pick above takes the first live model once
+    // the list for the new provider loads.
   }
 
   const handleListScroll = () => {
@@ -678,7 +669,11 @@ export default function ChatInterface({
   // input never waits on the provider list.
   const chatReady = isRunChat || hasProviders
   const currentConfig = providerList.find((p) => p.provider === selectedProvider)
-  const availableModels = getModelsForProvider(selectedProvider)
+  // Live models first; the configured default and the current pick stay
+  // in the list so a selection never vanishes from its own dropdown.
+  const availableModels = Array.from(new Set(
+    [...apiModels, currentConfig?.default_model, selectedModel].filter((m): m is string => !!m),
+  ))
   const isResponding = pendingId !== null
   const isGuest = useIsGuest()
 
@@ -724,12 +719,14 @@ export default function ChatInterface({
             <span className="text-surface-700 text-xs select-none flex-shrink-0">/</span>
             {/* Model: truncated names (deepseek/deepseek-v4-flash) show the
                 full name on hover via title, and the field shrinks on
-                phones instead of pushing the clear button onto its own row. */}
-            {availableModels.length > 0 ? (
+                phones instead of pushing the clear button onto its own row.
+                No live list yet (still loading, or the provider has none
+                registered) means free text, same as before. */}
+            {apiModels.length > 0 ? (
               <div className="relative min-w-0 max-w-[150px] sm:max-w-[240px]">
                 <select
                   value={selectedModel}
-                  onChange={(e) => setSelectedModel(e.target.value)}
+                  onChange={(e) => { userPickedModel.current = true; setSelectedModel(e.target.value) }}
                   aria-label="Model"
                   title={selectedModel}
                   className="appearance-none h-7 w-full bg-surface-900/70 border border-surface-700/30 hover:border-surface-600/50 rounded-lg pl-2.5 pr-6 text-xs font-mono text-primary-300/90 cursor-pointer transition-all focus:outline-none focus:border-primary-500/50 truncate"
@@ -744,7 +741,7 @@ export default function ChatInterface({
               <input
                 type="text"
                 value={selectedModel}
-                onChange={(e) => setSelectedModel(e.target.value)}
+                onChange={(e) => { userPickedModel.current = true; setSelectedModel(e.target.value) }}
                 placeholder={currentConfig?.default_model || 'model name'}
                 aria-label="Model"
                 title={selectedModel}

@@ -23,9 +23,9 @@ function LocationDisplay() {
   return <div data-testid="location">{location.pathname}</div>
 }
 
-function renderSelector() {
+function renderSelector(initialEntries: string[] = ['/agents']) {
   return render(
-    <MemoryRouter initialEntries={['/agents']}>
+    <MemoryRouter initialEntries={initialEntries}>
       <QueryClientProvider client={queryClient}>
         <LocationDisplay />
         <WorkspaceSelector />
@@ -178,7 +178,7 @@ describe('WorkspaceSelector', () => {
     expect(screen.getByText('View all workspaces')).toBeInTheDocument()
   })
 
-  it('lands on the dashboard when switching from another page', async () => {
+  it('stays on the same page when switching from another page', async () => {
     ;(api.get as any).mockResolvedValue({
       data: [
         { id: 'ws-1', name: 'Alpha' },
@@ -194,7 +194,27 @@ describe('WorkspaceSelector', () => {
 
     expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('ws-2')
     await waitFor(() => {
-      expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/)
+      expect(screen.getByTestId('location')).toHaveTextContent('/agents')
+    })
+  })
+
+  it('rewrites only a workspace-scoped URL when switching', async () => {
+    ;(api.get as any).mockResolvedValue({
+      data: [
+        { id: 'ws-1', name: 'Alpha' },
+        { id: 'ws-2', name: 'Beta' },
+      ],
+    })
+    const user = userEvent.setup()
+    renderSelector(['/workspaces/ws-1/agents'])
+
+    expect(screen.getByTestId('location')).toHaveTextContent('/workspaces/ws-1/agents')
+    await user.click(await screen.findByRole('button', { name: /select workspace/i }))
+    await user.click(await screen.findByText('Beta'))
+
+    expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('ws-2')
+    await waitFor(() => {
+      expect(screen.getByTestId('location')).toHaveTextContent('/workspaces/ws-2/agents')
     })
   })
 
@@ -206,7 +226,7 @@ describe('WorkspaceSelector', () => {
     renderSelector()
 
     // No gear before a workspace is selected.
-    expect(screen.queryByRole('button', { name: /workspace settings/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /workspace members/i })).not.toBeInTheDocument()
 
     await user.click(await screen.findByRole('button', { name: /select workspace/i }))
     expect(await screen.findByText('New workspace')).toBeInTheDocument()
@@ -221,7 +241,7 @@ describe('WorkspaceSelector', () => {
     // opens that workspace's management page.
     await user.click(await screen.findByRole('button', { name: /select workspace/i }))
     await user.click(await screen.findByText('Alpha'))
-    const gear = await screen.findByRole('button', { name: /workspace settings/i })
+    const gear = await screen.findByRole('button', { name: /workspace members & details/i })
     await user.click(gear)
     await waitFor(() => {
       expect(screen.getByTestId('location')).toHaveTextContent('/workspaces/ws-1')

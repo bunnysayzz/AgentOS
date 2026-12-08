@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
@@ -167,8 +167,13 @@ describe('ChatInterface', () => {
   it('shows the full model name as a tooltip when the select truncates it', async () => {
     // Long model names (deepseek/deepseek-v4-flash) are truncated in the
     // narrow select; the full name must be reachable on hover.
-    ;(api.get as any).mockResolvedValue({
-      data: [{ provider: 'agentrouter', default_model: 'deepseek/deepseek-v4-flash', is_configured: true }],
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (typeof url === 'string' && url.startsWith('/mcp/models')) {
+        return Promise.resolve({ data: { models: [{ model_name: 'deepseek/deepseek-v4-flash' }] } })
+      }
+      return Promise.resolve({
+        data: [{ provider: 'agentrouter', default_model: 'deepseek/deepseek-v4-flash', is_configured: true }],
+      })
     })
     renderChat()
     // Wait for the provider load to pick the agentrouter default model.
@@ -176,9 +181,30 @@ describe('ChatInterface', () => {
     // yet) and is replaced by the select once the provider loads, so
     // re-query the label after the value settles.
     await screen.findByDisplayValue('deepseek/deepseek-v4-flash')
+    // The field starts as a text input and becomes the select once the
+    // live model list lands; wait for the select before asserting on it.
+    await waitFor(() => expect(screen.getByLabelText('Model').tagName).toBe('SELECT'))
     const modelSelect = screen.getByLabelText('Model')
     expect(modelSelect).toHaveAttribute('title', 'deepseek/deepseek-v4-flash')
     expect(modelSelect).toHaveDisplayValue('deepseek/deepseek-v4-flash')
+  })
+
+  it('lists live models from /mcp/models instead of a hardcoded map', async () => {
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (typeof url === 'string' && url.startsWith('/mcp/models')) {
+        return Promise.resolve({ data: { models: [{ model_name: 'gpt-4o' }, { model_name: 'gpt-4-turbo' }] } })
+      }
+      return Promise.resolve({
+        data: [{ provider: 'openai', default_model: null, is_configured: true }],
+      })
+    })
+    renderChat()
+    // No configured default, and the chat's fallback model is not in
+    // the live list: the first live model is picked, not a hardcoded one.
+    await screen.findByDisplayValue('gpt-4o')
+    await waitFor(() => expect(screen.getByLabelText('Model').tagName).toBe('SELECT'))
+    const modelSelect = screen.getByLabelText('Model')
+    expect(modelSelect).toHaveDisplayValue('gpt-4o')
   })
 
   it('lets the message input shrink inside its flex row', async () => {

@@ -12,7 +12,6 @@ import CreateModal from '@/components/CreateModal'
 import { SkeletonCard } from '@/components/Skeleton'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
-import { confirm } from '@/stores/confirmStore'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
 
@@ -166,7 +165,9 @@ function PromptsContent({ wsId }: { wsId: string }) {
           <div className="glass-panel p-5">
             <pre className="text-sm text-surface-300 whitespace-pre-wrap font-mono">{versionContent.content || '(empty)'}</pre>
           </div>
-          <button onClick={() => confirm.warning('Rollback Prompt?',`Rollback to v${viewVersion}? This will create a new version from this point.`,async () => rollback(viewVersion))} className="btn-secondary flex items-center gap-2 text-sm"><RotateCcwIcon size={14} />Rollback to v{viewVersion}</button>
+          {viewVersion !== p.current_version && (
+            <button onClick={() => rollback(viewVersion)} className="btn-secondary flex items-center gap-2 text-sm"><RotateCcwIcon size={14} />Restore this version</button>
+          )}
         </div>
       )
     }
@@ -207,7 +208,15 @@ function PromptsContent({ wsId }: { wsId: string }) {
                   <span className="text-sm">{v.commit_message || `Version ${v.version}`}</span>
                 </div>
                 <div className="flex items-center gap-1">
-                  <button onClick={(e) => { e.stopPropagation(); confirm.warning('Rollback?',`Rollback to v${v.version}? This will create a new version.`,async () => rollback(v.version)) }} className="p-1.5 rounded-lg text-surface-500 hover:text-amber-400 hover:bg-amber-500/10 transition-all" title={`Rollback to v${v.version}`}><RotateCcwIcon size={12} /></button>
+                  {v.version !== p.current_version && (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); rollback(v.version) }}
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-amber-400 hover:bg-amber-500/10 transition-all"
+                    >
+                      <RotateCcwIcon size={12} />
+                      Restore this version
+                    </button>
+                  )}
                   <EyeIcon size={14} className="text-surface-500" />
                 </div>
               </div>

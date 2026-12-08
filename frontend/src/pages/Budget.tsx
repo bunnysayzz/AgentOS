@@ -54,6 +54,22 @@ interface BudgetCheck {
   per_user?: Array<{ user_id: string; limit: number; spent: number; blocked: boolean }>
 }
 
+// One formatter for every dollar figure on this page: the headline
+// cards, the usage bars, the alerts, and the breakdowns must never
+// disagree about the same spend. Below $0.01 the number is noise, so
+// it reads $0.00; past that it shows real precision (up to 6 places,
+// trailing zeros trimmed).
+function formatSpend(n: number): string {
+  if (!Number.isFinite(n) || n < 0.01) return '$0.00'
+  const text = n.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')
+  const decimals = text.split('.')[1]?.length ?? 0
+  return '$' + (decimals < 2 ? n.toFixed(2) : text)
+}
+
+// The demo workspace cap, offered as a one-click preset wherever this
+// page lets a workspace set its limits.
+const DEMO_CAP = { monthly_limit_usd: 25, daily_limit_usd: 5, hard_limit: true }
+
 export default function Budget() {
   const wsId = useWorkspaceId()
   return (
@@ -66,9 +82,11 @@ export default function Budget() {
 function BudgetContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const [editing, setEditing] = useState(false)
+  // Prefilled to the demo default: a workspace with no budget yet
+  // starts from $25/month, $5/day instead of blank fields.
   const [form, setForm] = useState<BudgetSettings>({
-    monthly_limit_usd: null,
-    daily_limit_usd: null,
+    monthly_limit_usd: 25,
+    daily_limit_usd: 5,
     alert_threshold_pct: 80,
     hard_limit: false,
     alert_webhook: null,
@@ -134,9 +152,22 @@ function BudgetContent({ wsId }: { wsId: string }) {
   const dailyPct = dailyLimit && daily ? (daily.total_cost_usd / dailyLimit) * 100 : 0
 
   const startEdit = () => {
-    setForm(budget?.budget || form)
+    // Existing limits stay; anything unset prefills to the demo
+    // default instead of a blank field.
+    const current = budget?.budget
+    setForm({
+      monthly_limit_usd: current?.monthly_limit_usd ?? DEMO_CAP.monthly_limit_usd,
+      daily_limit_usd: current?.daily_limit_usd ?? DEMO_CAP.daily_limit_usd,
+      alert_threshold_pct: current?.alert_threshold_pct ?? 80,
+      hard_limit: current?.hard_limit ?? false,
+      alert_webhook: current?.alert_webhook ?? null,
+    })
     setEditing(true)
   }
+
+  // One click applies the demo cap ($25/month, $5/day, hard limit on)
+  // without opening the form: the empty state and the modal share it.
+  const applyDemoCap = () => updateBudget({ ...form, ...DEMO_CAP })
 
   return (
     <div className="space-y-6">
@@ -167,7 +198,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
               </p>
               {budget.alerts.map((alert, i) => (
                 <p key={i} className="text-sm text-surface-400 mt-1">
-                  {alert.type.includes('monthly') ? 'Monthly' : 'Daily'}: ${alert.current.toFixed(4)} / ${alert.limit} ({alert.pct}%)
+                  {alert.type.includes('monthly') ? 'Monthly' : 'Daily'}: {formatSpend(alert.current)} / ${alert.limit} ({alert.pct}%)
                 </p>
               ))}
             </div>
@@ -179,12 +210,12 @@ function BudgetContent({ wsId }: { wsId: string }) {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="card">
           <DollarSignIcon size={18} className="text-emerald-400 mb-2" />
-          <p className="text-2xl font-bold">${monthly?.total_cost_usd?.toFixed(4) || '0'}</p>
+          <p className="text-2xl font-bold">{formatSpend(monthly?.total_cost_usd ?? 0)}</p>
           <p className="text-xs text-surface-500">This Month</p>
         </div>
         <div className="card">
           <DollarSignIcon size={18} className="text-amber-400 mb-2" />
-          <p className="text-2xl font-bold">${daily?.total_cost_usd?.toFixed(4) || '0'}</p>
+          <p className="text-2xl font-bold">{formatSpend(daily?.total_cost_usd ?? 0)}</p>
           <p className="text-xs text-surface-500">Today</p>
         </div>
         <div className="card">
@@ -208,7 +239,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
               Monthly Usage
             </h3>
             <span className="text-sm text-surface-400">
-              ${monthly?.total_cost_usd?.toFixed(4) || '0'} / ${monthlyLimit}
+              {formatSpend(monthly?.total_cost_usd ?? 0)} / ${monthlyLimit}
             </span>
           </div>
           <div className="h-3 rounded-full bg-surface-800 overflow-hidden">
@@ -233,7 +264,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
               Daily Usage
             </h3>
             <span className="text-sm text-surface-400">
-              ${daily?.total_cost_usd?.toFixed(4) || '0'} / ${dailyLimit}
+              {formatSpend(daily?.total_cost_usd ?? 0)} / ${dailyLimit}
             </span>
           </div>
           <div className="h-3 rounded-full bg-surface-800 overflow-hidden">
@@ -266,7 +297,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
                     <span className="chip text-[10px]">{data.calls} calls</span>
                   </div>
                   <div className="text-right">
-                    <p className="text-sm font-medium">${data.cost_usd.toFixed(6)}</p>
+                    <p className="text-sm font-medium">{formatSpend(data.cost_usd)}</p>
                     <p className="text-xs text-surface-500">{data.tokens.toLocaleString()} tokens</p>
                   </div>
                 </div>
@@ -291,7 +322,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
                     <span className="chip text-[10px]">{row.calls} calls</span>
                   </div>
                   <div className="text-right">
-                    <p className="text-sm font-medium">${row.cost_usd.toFixed(6)}</p>
+                    <p className="text-sm font-medium">{formatSpend(row.cost_usd)}</p>
                     <p className="text-xs text-surface-500">{row.tokens.toLocaleString()} tokens</p>
                   </div>
                 </div>
@@ -311,7 +342,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
                     <span className="chip text-[10px]">{row.calls} calls</span>
                   </div>
                   <div className="text-right">
-                    <p className="text-sm font-medium">${row.cost_usd.toFixed(6)}</p>
+                    <p className="text-sm font-medium">{formatSpend(row.cost_usd)}</p>
                     <p className="text-xs text-surface-500">{row.tokens.toLocaleString()} tokens</p>
                   </div>
                 </div>
@@ -340,6 +371,16 @@ function BudgetContent({ wsId }: { wsId: string }) {
             </>
           }
         >
+              {/* One click sets the demo cap: $25/month, $5/day, hard
+                  limit on. The fields below stay for a custom limit. */}
+              <button
+                onClick={applyDemoCap}
+                disabled={isPending}
+                className="btn-secondary w-full flex items-center justify-center gap-2 text-sm"
+              >
+                <DollarSignIcon size={16} />Set a $25/month cap
+              </button>
+
               {/* Monthly Limit */}
               <div>
                 <label className="block text-sm font-medium text-surface-300 mb-1.5">Monthly Spending Limit ($)</label>
@@ -371,18 +412,22 @@ function BudgetContent({ wsId }: { wsId: string }) {
               {/* Alert Threshold */}
               <div>
                 <label className="block text-sm font-medium text-surface-300 mb-1.5">Alert at {form.alert_threshold_pct}% of budget</label>
-                <input
-                  type="range"
-                  min="1"
-                  max="100"
-                  value={form.alert_threshold_pct}
-                  onChange={(e) => setForm({ ...form, alert_threshold_pct: Number(e.target.value) })}
-                  className="w-full"
-                />
-                <div className="flex justify-between text-xs text-surface-500 mt-1">
-                  <span>1%</span>
-                  <span>50%</span>
-                  <span>100%</span>
+                <div className="flex gap-2">
+                  {[50, 80, 100].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => setForm({ ...form, alert_threshold_pct: pct })}
+                      className={cn(
+                        'px-4 py-1.5 rounded-lg text-xs font-medium border transition-all',
+                        form.alert_threshold_pct === pct
+                          ? 'bg-primary-500/20 text-primary-400 border-primary-500/30'
+                          : 'bg-surface-800/50 text-surface-400 border-surface-700/30 hover:bg-surface-800',
+                      )}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -406,17 +451,6 @@ function BudgetContent({ wsId }: { wsId: string }) {
                 </button>
               </div>
 
-              {/* Email alerts are not available: the app has no SMTP
-                  transport, so no email field is collected. Webhook alerts
-                  below are the supported path. */}
-              <div className="p-3 rounded-xl bg-surface-800/50 border border-surface-700/50">
-                <p className="text-sm font-medium">Email alerts not available</p>
-                <p className="text-xs text-surface-500 mt-0.5">
-                  This deployment has no SMTP configured, so budget alerts cannot be emailed.
-                  Use the webhook URL below instead.
-                </p>
-              </div>
-
               {/* Webhook URL */}
               <div>
                 <label className="block text-sm font-medium text-surface-300 mb-1.5">Alert Webhook URL</label>
@@ -437,8 +471,8 @@ function BudgetContent({ wsId }: { wsId: string }) {
         <EmptyState
           icon={<DollarSignIcon size={24} />}
           title="No budget configured"
-          description="Set spending limits to avoid unexpected costs"
-          action={<button onClick={startEdit} className="btn-primary">Configure Budget</button>}
+          description="Demo workspaces cap at $25/month. Set the same for this workspace"
+          action={<button onClick={applyDemoCap} className="btn-primary">Set the $25/month cap</button>}
         />
       )}
     </div>

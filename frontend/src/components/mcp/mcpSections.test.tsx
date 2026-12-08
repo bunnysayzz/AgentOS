@@ -4,7 +4,6 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import ModelCatalog from './ModelCatalog'
 import McpCalls from './McpCalls'
-import McpCosts from './McpCosts'
 
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -81,29 +80,5 @@ describe('McpCalls', () => {
     renderWithClient(<McpCalls />)
     expect(await screen.findByText('No calls yet', {}, { timeout: 10_000 })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Open Playground/ })).toHaveAttribute('href', '/playground')
-  }, 15_000)
-})
-
-describe('McpCosts', () => {
-  beforeEach(() => {
-    queryClient.clear()
-    vi.clearAllMocks()
-    ;(api.get as any).mockImplementation((url: string) => {
-      if (url.endsWith('/mcp/calls'))
-        return Promise.resolve({
-          data: [
-            { id: 'c1', model_name: 'gpt-4o-mini', provider: 'openai', prompt_tokens: 100, completion_tokens: 50, cost_usd: 0.0001, created_at: '2026-12-06T00:00:00Z', status: 'success' },
-            { id: 'c2', model_name: 'gpt-4o-mini', provider: 'openai', prompt_tokens: 200, completion_tokens: 100, cost_usd: 0.0002, created_at: '2026-12-06T01:00:00Z', status: 'success' },
-          ],
-        })
-      return Promise.resolve({ data: [] })
-    })
-  })
-
-  it('shows lifetime spend and spend by model', async () => {
-    renderWithClient(<McpCosts />)
-    expect(await screen.findByText('Spend by model', {}, { timeout: 10_000 })).toBeInTheDocument()
-    expect(screen.getByText('gpt-4o-mini')).toBeInTheDocument()
-    expect(screen.getByText(/2 calls · 450 tok/)).toBeInTheDocument()
   }, 15_000)
 })

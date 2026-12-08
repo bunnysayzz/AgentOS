@@ -2342,7 +2342,10 @@ async def get_cost_summary(
     """
     if workspace_ids is None and workspace_id is not None:
         workspace_ids = [str(workspace_id)]
-    rows = _cost_rows_for(db, workspace_ids, days)
+    # Failed calls never reached a provider: 0 tokens, $0. The rows stay
+    # in the ledger (and in /mcp/calls, with their error status), but
+    # they are not spend, so the cost aggregates skip them.
+    rows = [r for r in _cost_rows_for(db, workspace_ids, days) if not r.get("is_error")]
 
     total_calls = len(rows)
     total_prompt = sum(r.get("prompt_tokens") or 0 for r in rows)
@@ -2368,7 +2371,8 @@ async def get_cost_by_provider(
     """Get cost breakdown by LLM provider."""
     if workspace_ids is None and workspace_id is not None:
         workspace_ids = [str(workspace_id)]
-    rows = _cost_rows_for(db, workspace_ids, days)
+    # Failed calls are not spend; see get_cost_summary.
+    rows = [r for r in _cost_rows_for(db, workspace_ids, days) if not r.get("is_error")]
     agg: dict[str, dict] = {}
     for r in rows:
         prov = r.get("provider") or "unknown"
@@ -2391,7 +2395,8 @@ async def get_cost_by_model(
     """Get cost breakdown by model."""
     if workspace_ids is None and workspace_id is not None:
         workspace_ids = [str(workspace_id)]
-    rows = _cost_rows_for(db, workspace_ids, days)
+    # Failed calls are not spend; see get_cost_summary.
+    rows = [r for r in _cost_rows_for(db, workspace_ids, days) if not r.get("is_error")]
     agg: dict[tuple, dict] = {}
     for r in rows:
         key = (r.get("model_name") or "unknown", r.get("provider") or "unknown")
