@@ -11,7 +11,7 @@ import { CheckCircleIcon, CopyIcon, GlobeIcon, KeyIcon } from '@/components/Icon
  * GET /mcp/tools and GET /mcp/models. A self-hosted instance shows its
  * own URL, not the public demo's.
  */
-export default function McpServerSection() {
+export default function McpServerSection({ createdKey = null }: { createdKey?: string | null }) {
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   const mcpUrl = `${origin}/mcp`
   const [copied, setCopied] = useState(false)
@@ -76,7 +76,7 @@ export default function McpServerSection() {
         </div>
       </div>
 
-      <ApiKeyGuide createdKey={null} />
+      <ApiKeyGuide createdKey={createdKey} />
     </div>
   )
 }

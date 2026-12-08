@@ -109,12 +109,11 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   const agentRuns: PublicRun[] = Array.isArray(agentRunsData?.runs) ? agentRunsData.runs : []
 
   // ── Available tools for binding ──
-  // Registered tools plus the workspace's MCP tools: enabled MCP
-  // servers expose their tools here too, so a user can bind one
-  // specific MCP tool to an agent instead of getting every enabled
-  // server's tools by default. An mcp: id already in tool_ids matches
-  // a row in this merged list, so assigned MCP tools show up and can
-  // be unassigned.
+  // Registered workspace tools only. MCP tools live on the Tools page:
+  // an MCP tool is bound to an agent by first saving it there as a
+  // workspace tool (ToolForm, MCP kind), then picking it here. The one
+  // exception is an MCP tool already bound to this agent: it stays
+  // listed under Assigned so it can be removed.
   const { data: availableTools } = useQuery({
     queryKey: keys.tools(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/tools`).then((r) => r.data),
@@ -193,19 +192,13 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
     onError: (err: unknown) => toast.error('Failed to update tools', apiErrorDetail(err)),
   })
 
-  // ── Secret injection mutation ──
-  const { mutate: injectSecret } = useMutation({
-    mutationFn: ({ agentId: id, secret_id }: { agentId: string; secret_id: string }) => {
-      const agent = list.find((a) => a.id === id)
-      const injectedSecrets = agent?.config?.injected_secrets || []
-      return api.patch(`/workspaces/${wsId}/agents/${id}`, {
-        config: { ...agent?.config, injected_secrets: [...injectedSecrets, secret_id] }
-      }).then((r) => r.data)
-    },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.agents(wsId) }); toast.success('Secret injected', 'Secret has been injected into the agent.') },
-    onError: (err: unknown) => toast.error('Failed to inject secret', apiErrorDetail(err)),
-  })
-
+  // ── Secret injection is gone: secrets work by {{secrets.NAME}} refs
+  // in tool auth and agent instructions, resolved server-side at run
+  // time. Nothing on the backend ever read the injected_secrets list
+  // stored here (only the clone path popped it), so removing the
+  // inject button changes no run behavior. What is left is a read-only
+  // view of refs an agent already carries, with a remove button to
+  // clean them up.
   const { mutate: removeInjectedSecret } = useMutation({
     mutationFn: ({ agentId: id, secret_id }: { agentId: string; secret_id: string }) => {
       const agent = list.find((a) => a.id === id)
@@ -235,7 +228,11 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
     : []
   const toolsList: Tool[] = [
     ...(Array.isArray(availableTools) ? availableTools : []),
-    ...(Array.isArray(availableMcpTools) ? availableMcpTools : []),
+    // Already-bound MCP tools only, so they can be unassigned. Fresh
+    // MCP bindings go through the Tools page.
+    ...(Array.isArray(availableMcpTools) ? availableMcpTools : []).filter((t: Tool) =>
+      (list.find((a) => a.id === agentId)?.tool_ids || []).includes(t.id),
+    ),
   ]
   const secretsList: SecretSummary[] = Array.isArray(availableSecrets) ? availableSecrets : []
 
@@ -268,7 +265,6 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
 
   const injectedSecretIds: string[] = agent.config?.injected_secrets || []
   const injectedSecrets = secretsList.filter((s) => injectedSecretIds.includes(s.id))
-  const unassignedSecrets = secretsList.filter((s) => !injectedSecretIds.includes(s.id))
 
   const memoryMode: string = agent.config?.memory_mode || 'off'
 
@@ -516,56 +512,45 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
                     </button>
                   ))}
                 </div>
+                <p className="text-xs text-surface-500 mt-3">
+                  MCP tools live on the <Link to="/tools" className="text-primary-400 hover:text-primary-300">Tools page</Link>: save one there first, then assign it here.
+                </p>
               </>
             )}
           </div>
 
-          {/* ── Secret Injection ── */}
+          {/* ── Secrets, by reference ── */}
           <div className="glass-panel p-5">
             <h3 className="font-medium mb-3 flex items-center gap-2">
               <KeyIcon size={16} className="text-amber-400" />
-              Injected Secrets ({injectedSecrets.length})
+              Secrets ({injectedSecrets.length})
             </h3>
-            {injectedSecrets.length === 0 && unassignedSecrets.length === 0 && (
-              <p className="text-sm text-surface-500 py-3">No secrets available. Create secrets in the Secrets page first.</p>
-            )}
-            {injectedSecrets.length === 0 && unassignedSecrets.length > 0 && (
-              <p className="text-sm text-surface-500 py-3">No secrets injected. Click a secret below to inject it into this agent.</p>
-            )}
-            {injectedSecrets.length > 0 && (
-              <div className="space-y-2 mb-4">
-                {injectedSecrets.map((sec) => (
-                  <div key={sec.id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-amber-500/5 border border-amber-500/10">
-                    <div className="flex items-center gap-3">
-                      <KeyIcon size={14} className="text-amber-400" />
-                      <span className="text-sm font-medium">{sec.name}</span>
-                      <span className="chip text-[10px]">{sec.environment || 'any'}</span>
-                    </div>
-                    <button
-                      onClick={() => removeInjectedSecret({ agentId: agent.id, secret_id: sec.id })}
-                      className="p-1.5 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
-                      title="Remove secret"
-                    >
-                      <Trash2Icon size={12} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-            {unassignedSecrets.length > 0 && (
+            <p className="text-sm text-surface-500 mb-3">
+              Secrets are no longer injected into agents. Use a <code className="font-mono text-surface-300">{'{{secrets.NAME}}'}</code> ref
+              in a tool&apos;s auth or in the agent&apos;s instructions instead: the value is filled in on the server at run time only.
+              Manage them on the <Link to="/secrets" className="text-primary-400 hover:text-primary-300">Secrets page</Link>.
+            </p>
+            {injectedSecrets.length === 0 ? (
+              <p className="text-sm text-surface-500 py-3">No secrets attached to this agent. If an older agent still lists one below, it was stored before refs existed and is not read at run time; remove it to clean up.</p>
+            ) : (
               <>
-                <p className="text-xs text-surface-500 mb-2">Available secrets | click to inject:</p>
-                <div className="flex flex-wrap gap-2">
-                  {unassignedSecrets.map((sec) => (
-                    <button
-                      key={sec.id}
-                      onClick={() => injectSecret({ agentId: agent.id, secret_id: sec.id })}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-800 border border-surface-700/30 hover:bg-surface-700 hover:border-amber-500/30 transition-all text-xs"
-                    >
-                      <PlusIcon size={10} className="text-amber-400" />
-                      {sec.name}
-                      <span className="text-surface-500">/{sec.slug}</span>
-                    </button>
+                <p className="text-xs text-surface-500 mb-2">Attached before refs existed — kept as refs, not read at run time:</p>
+                <div className="space-y-2 mb-4">
+                  {injectedSecrets.map((sec) => (
+                    <div key={sec.id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-amber-500/5 border border-amber-500/10">
+                      <div className="flex items-center gap-3">
+                        <KeyIcon size={14} className="text-amber-400" />
+                        <span className="text-sm font-medium">{sec.name}</span>
+                        <code className="text-xs text-surface-500 font-mono">{`{{secrets.${sec.slug}}}`}</code>
+                      </div>
+                      <button
+                        onClick={() => removeInjectedSecret({ agentId: agent.id, secret_id: sec.id })}
+                        className="p-1.5 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
+                        title="Remove secret"
+                      >
+                        <Trash2Icon size={12} />
+                      </button>
+                    </div>
                   ))}
                 </div>
               </>

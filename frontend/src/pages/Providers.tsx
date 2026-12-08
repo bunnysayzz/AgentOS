@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import api from '@/services/api'
 import { KeyIcon } from '@/components/Icons'
 import PageHeader from '@/components/PageHeader'
@@ -181,6 +181,10 @@ export default function Providers() {
         title="LLM Providers"
         subtitle="Add API keys for AI providers. We auto-detect the provider & model."
       />
+
+      <p className="text-xs text-surface-500 -mt-3">
+        Not sure which key goes where? <Link to="/keys" className="text-primary-400 hover:text-primary-300">Keys &amp; Secrets</Link> explains all four kinds.
+      </p>
 
       <AddProviderForm
         apiKeyInput={apiKeyInput}

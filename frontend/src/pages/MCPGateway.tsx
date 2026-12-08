@@ -1,12 +1,11 @@
 import { useState } from 'react'
-import { Navigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowRightIcon, CopyIcon, DatabaseIcon, GlobeIcon, PlusIcon, ServerIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
 import CustomMcpServers, { type MarketplacePrefill } from '@/components/mcp/CustomMcpServers'
-import McpServerSection from '@/components/mcp/McpServerSection'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { useWorkspaces } from '@/api/workspaces'
 import PageHeader from '@/components/PageHeader'
@@ -23,25 +22,27 @@ interface MarketplaceServer {
   url: string | null; transport: string; auth_type: string; tools: string[];
 }
 
-type TabId = 'servers' | 'agentos'
+type TabId = 'servers'
 
-// Two directions, kept apart on purpose. "Your servers" is what MCP
-// means here: external MCP servers the user connects to, so their tools
-// reach agents in this workspace. "AgentOS server" is the other way:
-// external clients connecting TO AgentOS, with a key from Settings.
+// One direction only. "Your servers" is what MCP means here: external
+// MCP servers the user connects to, so their tools reach agents in
+// this workspace. The other direction, external clients connecting TO
+// AgentOS, lives in Settings > API Keys, where external access already
+// lives (the key for it comes from there too).
 const TABS: TabItem<TabId>[] = [
   { id: 'servers', label: 'Your servers', icon: DatabaseIcon },
-  { id: 'agentos', label: 'AgentOS server', icon: ServerIcon },
 ]
 
 // Old tabs moved out: chat lives in the Playground, models on the
-// Providers page, calls and costs on Telemetry. Old deep links redirect
-// to the new home instead of landing on a blank page.
+// Providers page, calls and costs on Telemetry, and the AgentOS server
+// instructions in Settings > API Keys. Old deep links redirect to the
+// new home instead of landing on a blank page.
 const MOVED_TABS: Record<string, string> = {
   chat: '/playground',
   models: '/providers?section=models',
   calls: '/telemetry?tab=calls',
   costs: '/telemetry?tab=costs',
+  agentos: '/settings?tab=api-keys',
 }
 
 const CATEGORY_COLORS: Record<string, string> = {
@@ -123,21 +124,10 @@ export default function MCPGateway() {
       {/* Tabs - shared animated pill treatment */}
       <TabBar tabs={TABS} active={tab} onChange={(t) => setSearchParams({ tab: t })} ariaLabel="MCP sections" />
 
-      {/* ── AGENTOS SERVER ── */}
-      {tab === 'agentos' && (
-        <div className="space-y-4">
-          {/* JSX strips the space at the end of a source line before an
-              element, so the spaces before the highlighted spans must be
-              explicit {' '} or the words run together ("connectingto"). */}
-          <p className="text-sm text-surface-400">
-            This is the other direction: external clients connecting{' '}
-            <span className="text-surface-200 font-medium">to AgentOS</span>. Your own servers live on the{' '}
-            <span className="text-surface-200 font-medium">Your servers</span> tab. The key for this server comes from
-            Settings &gt; API Keys.
-          </p>
-          <McpServerSection />
-        </div>
-      )}
+      <p className="text-xs text-surface-500 -mt-2">
+        Connecting an external client to AgentOS instead? That lives in{' '}
+        <Link to="/settings?tab=api-keys" className="text-primary-400 hover:text-primary-300">Settings &gt; API Keys</Link>.
+      </p>
 
       {/* ── YOUR SERVERS ── */}
       {tab === 'servers' && (

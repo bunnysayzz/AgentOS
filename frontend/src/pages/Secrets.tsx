@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { KeyIcon, PlusIcon, Trash2Icon } from '@/components/Icons'
 import api from '@/services/api'
@@ -12,6 +13,17 @@ import { confirm } from '@/stores/confirmStore'
 import { keys } from '@/api/keys'
 
 interface Secret { id: string; name: string; slug: string; description?: string; environment?: string; provider?: string; created_at: string }
+
+// The slug is made from the name, never typed: same underscore style
+// the backend falls back to when no slug is sent.
+function slugifySecret(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+  return slug || 'secret'
+}
 
 export default function Secrets() {
   const wsId = useWorkspaceId()
@@ -81,6 +93,10 @@ function SecretsContent({ wsId }: { wsId: string }) {
         workspacePicker
         actions={<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Secret</button>}
       />
+
+      <p className="text-xs text-surface-500 -mt-3">
+        All keys and secrets in one place: <Link to="/keys" className="text-primary-400 hover:text-primary-300">Keys &amp; Secrets</Link> explains which kind goes where.
+      </p>
 
       {/* How secrets are used: by reference, resolved server-side only */}
       <div className="rounded-2xl bg-surface-800/50 border border-surface-700/50 p-4">
@@ -185,14 +201,13 @@ function SecretsContent({ wsId }: { wsId: string }) {
           footer={
             <>
               <button onClick={() => setShowCreate(false)} className="btn-secondary flex-1">Cancel</button>
-              <button onClick={() => create(form)} disabled={!form.name.trim() || !form.value.trim() || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
+              <button onClick={() => create({ ...form, slug: slugifySecret(form.name) })} disabled={!form.name.trim() || !form.value.trim() || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
                 {creating ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><PlusIcon size={16} />Add</>}
               </button>
             </>
           }
         >
-              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label><input type="text" placeholder="OpenAI API KeyIcon" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input-field" /></div>
-              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Slug</label><input type="text" placeholder="openai-key" value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} className="input-field" /></div>
+              <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label><input type="text" placeholder="OpenAI API Key" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input-field" />{form.name.trim() && <p className="text-xs text-surface-500 mt-1">Saved as <code className="font-mono">{`{{secrets.${slugifySecret(form.name)}}}`}</code>. The slug is made from the name.</p>}</div>
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Value <span className="text-red-400">*encrypted at rest</span></label><input type="password" placeholder="sk-..." value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })} className="input-field" /></div>
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Environment</label><select value={form.environment} onChange={(e) => setForm({ ...form, environment: e.target.value })} className="input-field"><option value="">Any</option><option value="development">Development</option><option value="staging">Staging</option><option value="production">Production</option></select></div>
         </CreateModal>

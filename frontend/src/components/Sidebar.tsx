@@ -83,8 +83,10 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     // Profile and API Keys moved into the one Settings page (tabs);
     // Admin Settings is its Admin tab. Providers and Secrets stay
     // here: they are their own surfaces, not settings sections.
+    // Keys & Secrets is the map that says which kind goes where.
     label: 'Access',
     items: [
+      { label: 'Keys & Secrets', path: '/keys', icon: KeyIcon, signedInOnly: true },
       { label: 'Providers', path: '/providers', icon: GlobeIcon, signedInOnly: true },
       { label: 'Secrets', path: '/secrets', icon: KeyIcon, signedInOnly: true },
     ],

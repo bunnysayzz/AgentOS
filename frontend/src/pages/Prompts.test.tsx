@@ -93,6 +93,38 @@ describe('Prompts new version', () => {
   })
 })
 
+describe('Prompts create form', () => {
+  beforeEach(() => {
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: false, is_superuser: false, email_verified: true } as never })
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(fetchPrompts as any).mockResolvedValue(promptList)
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
+      return Promise.resolve({ data: [] })
+    })
+    ;(api.post as any).mockResolvedValue({ data: { id: 'p2', name: 'My Prompt', slug: 'my_prompt', current_version: 1, created_at: '2026-08-02T00:00:00Z' } })
+  })
+
+  it('has no slug field and sends a slug made from the name', async () => {
+    const user = userEvent.setup()
+    renderPrompts()
+    await user.click(await screen.findByText('New Prompt'))
+    expect(screen.getByText('Create Prompt')).toBeInTheDocument()
+    expect(screen.queryByText('Slug')).not.toBeInTheDocument()
+    await user.type(screen.getByPlaceholderText('My Prompt'), 'My Prompt')
+    await user.type(screen.getByPlaceholderText(/You are a \{\{role\}\} assistant/), 'Be helpful.')
+    await user.click(screen.getByRole('button', { name: 'Create' }))
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        '/workspaces/ws1/prompts',
+        expect.objectContaining({ name: 'My Prompt', slug: 'my_prompt' }),
+      ),
+    )
+  })
+})
+
 describe('Prompts detail page', () => {
   beforeEach(() => {
     useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
