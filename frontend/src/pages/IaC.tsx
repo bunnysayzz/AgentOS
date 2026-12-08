@@ -237,7 +237,7 @@ function IaCContent({ wsId }: { wsId: string }) {
           </>
         ) : (
           <div className="py-8 text-center">
-            <ServerIcon className="w-10 h-10 text-surface-600 mx-auto mb-2" />
+            <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-surface-800 border border-surface-700/50 flex items-center justify-center"><ServerIcon size={28} className="text-surface-500" /></div>
             <p className="text-surface-500 text-sm">No resources to export, or export not yet loaded</p>
           </div>
         )}

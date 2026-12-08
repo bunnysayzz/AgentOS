@@ -280,7 +280,7 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
           duplicateNode(id)
         }}
         className={cn(
-          'absolute -top-2 right-4 w-5 h-5 rounded-full bg-surface-700 text-surface-200 text-xs leading-none opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity hover:bg-surface-600',
+          'absolute -top-2 right-4 w-7 h-7 rounded-full bg-surface-700 text-surface-200 text-xs leading-none opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity hover:bg-surface-600',
           selected && 'opacity-100',
         )}
       >
@@ -296,7 +296,7 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
           removeNode(id)
         }}
         className={cn(
-          'absolute -top-2 -right-2 w-5 h-5 rounded-full bg-red-500/90 text-white text-xs leading-none opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity',
+          'absolute -top-2 -right-2 w-7 h-7 rounded-full bg-red-500/90 text-white text-xs leading-none opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity',
           selected && 'opacity-100',
         )}
       >
@@ -429,7 +429,7 @@ export function TriggerNode({ data }: NodeProps) {
   const d = data as unknown as CanvasNodeData
   return (
     <div
-      className="relative w-[180px] rounded-xl border border-amber-500/50 bg-amber-500/10 shadow-lg px-3 py-2.5"
+      className="relative w-[220px] rounded-xl border border-amber-500/50 bg-amber-500/10 shadow-lg px-3 py-2.5"
       data-testid="canvas-node-trigger"
     >
       <div className="flex items-center gap-2">

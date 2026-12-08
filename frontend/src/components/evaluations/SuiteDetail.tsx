@@ -32,7 +32,7 @@ export default function SuiteDetail({
     <div className="glass-panel p-5">
       {!suite ? (
         <div className="py-12 text-center">
-          <EyeIcon className="w-10 h-10 text-surface-600 mx-auto mb-2" />
+          <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-surface-800 border border-surface-700/50 flex items-center justify-center"><EyeIcon size={28} className="text-surface-500" /></div>
           <p className="text-surface-500 text-sm">Select a suite to manage test cases and runs</p>
         </div>
       ) : (

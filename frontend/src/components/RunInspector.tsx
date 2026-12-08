@@ -176,7 +176,7 @@ export default function RunInspector({
           <button
             onClick={copyRunId}
             title="Copy full run id"
-            className="icon-btn !w-6 !h-6"
+            className="icon-btn"
           >
             {copied ? <CheckIcon size={12} className="text-emerald-400" /> : <CopyIcon size={12} />}
           </button>

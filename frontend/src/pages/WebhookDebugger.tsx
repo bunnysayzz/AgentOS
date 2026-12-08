@@ -202,7 +202,7 @@ function WebhookDebuggerContent({ wsId }: { wsId: string }) {
 
           {logList.length === 0 ? (
             <div className="py-8 text-center">
-              <WebhookIcon className="w-10 h-10 text-surface-600 mx-auto mb-2" />
+              <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-surface-800 border border-surface-700/50 flex items-center justify-center"><WebhookIcon size={28} className="text-surface-500" /></div>
               <p className="text-surface-500 text-sm">No webhook logs yet</p>
               <p className="text-xs text-surface-600 mt-1 mb-4">Send a test webhook to see logs here</p>
               <button onClick={() => setShowTestPanel(true)} className="btn-primary inline-flex items-center gap-2">
@@ -376,7 +376,7 @@ function WebhookDebuggerContent({ wsId }: { wsId: string }) {
             </div>
           ) : (
             <div className="py-12 text-center">
-              <EyeIcon className="w-10 h-10 text-surface-600 mx-auto mb-2" />
+              <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-surface-800 border border-surface-700/50 flex items-center justify-center"><EyeIcon size={28} className="text-surface-500" /></div>
               <p className="text-surface-500 text-sm">Select a log to view details</p>
             </div>
           )}

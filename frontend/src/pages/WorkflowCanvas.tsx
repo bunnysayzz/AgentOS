@@ -935,7 +935,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
                 type="button"
                 onClick={() => approveRun.mutate('approve')}
                 disabled={approveRun.isPending}
-                className="btn-primary text-xs py-1 px-3 disabled:opacity-40"
+                className="btn-primary text-xs py-1.5 px-3 disabled:opacity-40"
                 data-testid="canvas-run-approve"
               >
                 Approve
@@ -944,7 +944,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
                 type="button"
                 onClick={() => approveRun.mutate('reject')}
                 disabled={approveRun.isPending}
-                className="btn-secondary text-xs py-1 px-3 disabled:opacity-40"
+                className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
                 data-testid="canvas-run-reject"
               >
                 Reject
@@ -955,7 +955,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             <button
               type="button"
               onClick={debugRun}
-              className="btn-secondary text-xs py-1 px-3"
+              className="btn-secondary text-xs py-1.5 px-3"
               data-testid="canvas-debug-run"
             >
               Debug this run
@@ -968,7 +968,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           >
             View trace
           </Link>
-          <button type="button" onClick={stopWatching} className="btn-secondary text-xs py-1 px-3 ml-auto">
+          <button type="button" onClick={stopWatching} className="btn-secondary text-xs py-1.5 px-3 ml-auto">
             Stop watching
           </button>
         </div>
@@ -989,7 +989,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
 
       <div className="relative flex flex-1 min-h-0 rounded-xl border border-surface-600 overflow-hidden bg-surface-950">
         {/* The palette stays mounted in run mode, disabled: unmounting
-            it widened the canvas pane by its 240px and every node
+            it widened the canvas pane by its 288px and every node
             jumped left mid-run, while the user watches them light up. */}
         <Palette
           nodeTypes={registry || []}

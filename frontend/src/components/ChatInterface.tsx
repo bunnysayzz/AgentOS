@@ -5,7 +5,7 @@ import api from '@/services/api'
 import { apiErrorMessage, type ModelListResponse } from '@/types/api'
 import { useIsGuest } from '@/utils/guest'
 import { cn } from '@/utils/cn'
-import { SendIcon, StopIcon, BotIcon, UserIcon, Trash2Icon, ChevronDownIcon, CopyIcon, CheckIcon } from '@/components/Icons'
+import { SendIcon, StopIcon, BotIcon, UserIcon, Trash2Icon, CopyIcon, CheckIcon } from '@/components/Icons'
 import { toast } from '@/stores/toastStore'
 import Markdown from 'react-markdown'
 import { buildMcpStreamUrl, buildRunCancelPath, buildRunContinuePath, buildRunPath, buildRunStreamUrl, openStream, type RunChatKind } from '@/api/streaming'
@@ -750,19 +750,18 @@ export default function ChatInterface({
         {hasProviders && !isRunChat && (
           <div className="flex items-center gap-1.5 min-w-0">
             {/* Provider */}
-            <div className="relative flex-shrink-0">
+            <div className="relative flex-shrink-0 w-[130px]">
               <select
                 value={selectedProvider}
                 onChange={(e) => handleProviderChange(e.target.value)}
                 aria-label="Provider"
                 title={getProviderLabel(selectedProvider)}
-                className="appearance-none h-7 max-w-[130px] bg-surface-900/70 border border-surface-700/30 hover:border-surface-600/50 rounded-lg pl-2.5 pr-6 text-xs font-medium text-surface-200 cursor-pointer transition-all focus:outline-none focus:border-primary-500/50 truncate"
+                className="select-field"
               >
                 {providerList.map((p) => (
                   <option key={p.provider} value={p.provider}>{getProviderLabel(p.provider)}</option>
                 ))}
               </select>
-              <ChevronDownIcon size={11} className="absolute right-1.5 top-1/2 -translate-y-1/2 text-surface-500 pointer-events-none" />
             </div>
             <span className="text-surface-700 text-xs select-none flex-shrink-0">/</span>
             {/* Model: truncated names (deepseek/deepseek-v4-flash) show the
@@ -771,30 +770,31 @@ export default function ChatInterface({
                 No live list yet (still loading, or the provider has none
                 registered) means free text, same as before. */}
             {apiModels.length > 0 ? (
-              <div className="relative min-w-0 max-w-[150px] sm:max-w-[240px]">
+              <div className="relative min-w-0 w-[150px] sm:w-[240px]">
                 <select
                   value={selectedModel}
                   onChange={(e) => { userPickedModel.current = true; setSelectedModel(e.target.value) }}
                   aria-label="Model"
                   title={selectedModel}
-                  className="appearance-none h-7 w-full bg-surface-900/70 border border-surface-700/30 hover:border-surface-600/50 rounded-lg pl-2.5 pr-6 text-xs font-mono text-primary-300/90 cursor-pointer transition-all focus:outline-none focus:border-primary-500/50 truncate"
+                  className="select-field font-mono"
                 >
                   {availableModels.map((m) => (
                     <option key={m} value={m}>{m}</option>
                   ))}
                 </select>
-                <ChevronDownIcon size={11} className="absolute right-1.5 top-1/2 -translate-y-1/2 text-surface-500 pointer-events-none" />
               </div>
             ) : (
-              <input
-                type="text"
-                value={selectedModel}
-                onChange={(e) => { userPickedModel.current = true; setSelectedModel(e.target.value) }}
-                placeholder={currentConfig?.default_model || 'model name'}
-                aria-label="Model"
-                title={selectedModel}
-                className="w-[140px] h-7 bg-surface-900/70 border border-surface-700/30 hover:border-surface-600/50 rounded-lg px-2.5 text-xs font-mono text-primary-300/90 placeholder:text-surface-600 focus:outline-none focus:border-primary-500/50 transition-all truncate"
-              />
+              <div className="w-[140px] flex-shrink-0">
+                <input
+                  type="text"
+                  value={selectedModel}
+                  onChange={(e) => { userPickedModel.current = true; setSelectedModel(e.target.value) }}
+                  placeholder={currentConfig?.default_model || 'model name'}
+                  aria-label="Model"
+                  title={selectedModel}
+                  className="input-field font-mono"
+                />
+              </div>
             )}
             <button onClick={clearChat} className="icon-btn flex-shrink-0" title="Clear chat">
               <Trash2Icon size={14} />
@@ -884,7 +884,7 @@ export default function ChatInterface({
               {msg.role === 'assistant' && !msg.is_error && msg.content && msg.id !== 'welcome' && pendingId !== msg.id && (
                 <button
                   onClick={() => handleCopy(msg.id, msg.content)}
-                  className="absolute top-2 right-2 opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 icon-btn !w-7 !h-7"
+                  className="absolute top-2 right-2 opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 icon-btn"
                   title="Copy message"
                 >
                   {copiedId === msg.id ? <CheckIcon size={13} className="text-emerald-400" /> : <CopyIcon size={13} />}

@@ -248,7 +248,7 @@ export default function Setup() {
         <div className="text-center">
           <LogoIcon size={36} className="mx-auto mb-4" />
           <p className="microlabel mb-2">AgentOS Studio · first-run setup</p>
-          <h1 className="text-3xl font-semibold tracking-tight">Set up this instance</h1>
+          <h1 className="text-[32px] font-extrabold tracking-tight">Set up this instance</h1>
           <p className="text-surface-400 text-sm mt-2">
             Pick how this install should behave. Everything here can be changed later in the Admin UI - nothing is
             baked in.
@@ -436,12 +436,12 @@ export default function Setup() {
 
         <div className="flex items-center gap-3">
           {step > 0 && (
-            <button onClick={back} className="btn-secondary flex-1 py-3">Back</button>
+            <button onClick={back} className="btn-secondary flex-1">Back</button>
           )}
           {step < STEP_TITLES.length - 1 ? (
-            <button onClick={next} className="btn-primary flex-1 py-3">Next: {STEP_TITLES[step + 1]}</button>
+            <button onClick={next} className="btn-primary flex-1">Next: {STEP_TITLES[step + 1]}</button>
           ) : (
-            <button onClick={submit} disabled={saving} className="btn-primary flex-1 flex items-center justify-center gap-2 py-3">
+            <button onClick={submit} disabled={saving} className="btn-primary flex-1 flex items-center justify-center gap-2">
               {saving ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <CheckIcon size={16} />}
               {saving ? 'Creating instance…' : 'Create instance'}
             </button>

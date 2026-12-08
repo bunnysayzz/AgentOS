@@ -336,7 +336,7 @@ export default function AdminTab() {
             aria-label={meta.label}
             disabled={info.locked}
             onClick={() => set(key, !value)}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-start flex-shrink-0 disabled:opacity-40"
+            className="min-h-[36px] min-w-[44px] flex items-center justify-start flex-shrink-0 disabled:opacity-40"
           >
             <span className={`w-11 h-6 rounded-full transition-colors flex items-center flex-shrink-0 ${value ? 'bg-primary-500 justify-end' : 'bg-surface-700 justify-start'}`}>
               <span className="block w-5 h-5 rounded-full bg-white shadow mx-0.5" />
@@ -396,7 +396,7 @@ export default function AdminTab() {
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search settings by name or description"
           aria-label="Search settings"
-          className="input-field w-full rounded-full min-h-[44px]"
+          className="input-field w-full"
         />
         <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by section">
           {['All', ...SECTIONS.map((s) => s.title)].map((title) => (
@@ -405,7 +405,7 @@ export default function AdminTab() {
               type="button"
               onClick={() => setActiveSection(title)}
               aria-pressed={activeSection === title}
-              className={`min-h-[36px] px-3.5 rounded-full border text-sm transition-colors ${activeSection === title ? 'bg-primary-500 text-surface-950 border-primary-500 font-medium' : 'bg-surface-900/50 text-surface-300 border-surface-700/40 hover:text-surface-100'}`}
+              className={`px-4 py-2 rounded-xl border text-sm transition-colors ${activeSection === title ? 'bg-primary-500 text-surface-950 border-primary-500 font-medium' : 'bg-surface-900/50 text-surface-300 border-surface-700/40 hover:text-surface-100'}`}
             >
               {title}
             </button>

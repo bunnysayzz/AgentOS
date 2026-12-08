@@ -354,7 +354,7 @@ function ABTestingContent({ wsId }: { wsId: string }) {
         <div className="glass-panel p-5">
           {!selectedTest ? (
             <div className="py-12 text-center">
-              <EyeIcon className="w-10 h-10 text-surface-600 mx-auto mb-2" />
+              <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-surface-800 border border-surface-700/50 flex items-center justify-center"><EyeIcon size={28} className="text-surface-500" /></div>
               <p className="text-surface-500 text-sm">Select a test to see variant results</p>
             </div>
           ) : (
@@ -386,7 +386,7 @@ function ABTestingContent({ wsId }: { wsId: string }) {
               ) : (
                 <div className="space-y-3">
                   {variantStats.map((stats) => (
-                    <div key={stats.variant.id} className="p-4 rounded-xl bg-surface-800/50 border border-surface-700/30">
+                    <div key={stats.variant.id} className="p-5 rounded-2xl bg-surface-800/50 border border-surface-700/30">
                       <div className="flex items-center justify-between mb-3">
                         <div className="flex items-center gap-2">
                           <p className="text-sm font-medium text-surface-200">{stats.variant.name}</p>

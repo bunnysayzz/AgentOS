@@ -747,7 +747,7 @@ export default function Dashboard() {
             <div className="flex-1 min-w-0">
               <motion.div className="flex items-center gap-3 mb-4" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.2, duration: 0.4 }}>
                 <motion.div
-                  className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#16151a] to-[#08080b] border border-primary-600/40 flex items-center justify-center shadow-lg shadow-primary-500/25 flex-shrink-0"
+                  className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#16151a] to-[#08080b] border border-primary-600/40 flex items-center justify-center shadow-lg shadow-primary-500/25 flex-shrink-0"
                   whileHover={{ scale: 1.05, rotate: 5 }}
                   transition={{ type: 'spring', stiffness: 300, damping: 20 }}
                 >
@@ -763,7 +763,7 @@ export default function Dashboard() {
                 Explore everything. Nothing is hidden; your data waits for you.
               </motion.p>
               <motion.div className="flex flex-wrap items-center gap-3 mt-6" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.6 }}>
-                <Link to="/login" className="btn-primary inline-flex items-center gap-2 px-5 py-2.5">
+                <Link to="/login" className="btn-primary inline-flex items-center gap-2">
                   <LogInIcon size={16} />
                   Sign in to save your work
                 </Link>
@@ -799,7 +799,7 @@ export default function Dashboard() {
         <div className="glass-panel p-5 sm:p-6">
           <div className="flex flex-col sm:flex-row sm:items-center gap-5">
             <div className="flex items-center gap-4 min-w-0 flex-1">
-              <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center shadow-lg shadow-primary-500/30 flex-shrink-0">
+              <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center shadow-lg shadow-primary-500/30 flex-shrink-0">
                 <LogoIcon size={22} className="text-white" />
               </div>
               <div className="min-w-0">
@@ -892,7 +892,7 @@ export default function Dashboard() {
                 <div className={cn('w-10 h-10 rounded-xl bg-gradient-to-br flex items-center justify-center shadow-lg shadow-black/20 mb-4', card.color)}>
                   <card.icon size={18} className="text-white" />
                 </div>
-                <p className="text-3xl font-semibold tracking-tight text-surface-100 tabular-nums">{card.value.toLocaleString()}</p>
+                <p className="text-2xl font-semibold tracking-tight text-surface-100 tabular-nums">{card.value.toLocaleString()}</p>
                 <p className="text-sm font-medium text-surface-200 mt-1.5">{card.label}</p>
                 <p className="text-xs text-surface-500 mt-0.5">in the demo workspace</p>
               </Link>
@@ -907,7 +907,7 @@ export default function Dashboard() {
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {demoWorkspace.published_agents.map((agent) => (
-                  <div key={agent.id} className="flex items-center gap-3 p-4 rounded-xl bg-surface-800/50 border border-surface-700/30">
+                  <div key={agent.id} className="flex items-center gap-3 p-5 rounded-2xl bg-surface-800/50 border border-surface-700/30">
                     <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center flex-shrink-0">
                       <BotIcon size={18} className="text-emerald-400" />
                     </div>
@@ -934,7 +934,7 @@ export default function Dashboard() {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="microlabel mb-1.5">dashboard · {todayLong}</p>
-            <h1 className="text-2xl font-bold tracking-tight text-surface-100">Overview</h1>
+            <h1 className="text-[32px] font-extrabold tracking-tight text-surface-100">Overview</h1>
             <p className="text-surface-400 text-sm mt-0.5">
               {established ? 'Here\'s what\'s happening across your studio.' : 'Finish setting up your studio.'}
             </p>
@@ -999,7 +999,7 @@ export default function Dashboard() {
               <Link
                 key={step.key}
                 to={step.path}
-                className="group flex items-start gap-3 p-4 rounded-xl bg-surface-800/50 border border-surface-700/30 hover:border-primary-500/30 hover:bg-surface-800 transition-all duration-200"
+                className="group flex items-start gap-3 p-5 rounded-2xl bg-surface-800/50 border border-surface-700/30 hover:border-primary-500/30 hover:bg-surface-800 transition-all duration-200"
               >
                 <div
                   className={cn(
@@ -1048,7 +1048,7 @@ export default function Dashboard() {
                     </div>
                     <ArrowRightIcon size={15} className="text-surface-600 group-hover:text-primary-400 group-hover:translate-x-1 transition-all duration-200" />
                   </div>
-                  <p className="text-3xl font-semibold tracking-tight text-surface-100 tabular-nums">
+                  <p className="text-2xl font-semibold tracking-tight text-surface-100 tabular-nums">
                     {typeof card.value === 'number' ? card.value.toLocaleString() : card.value}
                   </p>
                   <p className="text-sm font-medium text-surface-200 mt-1.5">{card.label}</p>
@@ -1099,19 +1099,19 @@ export default function Dashboard() {
                 </Link>
               </div>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="rounded-xl bg-surface-800/40 border border-surface-700/25 p-4">
+                <div className="rounded-2xl bg-surface-800/40 border border-surface-700/25 p-5">
                   <p className="text-2xl font-bold text-surface-100 tabular-nums">{wsStats.telemetryEvents}</p>
                   <p className="text-xs text-surface-500 mt-1">Events (7d)</p>
                 </div>
-                <div className="rounded-xl bg-surface-800/40 border border-surface-700/25 p-4">
+                <div className="rounded-2xl bg-surface-800/40 border border-surface-700/25 p-5">
                   <p className="text-2xl font-bold text-red-400 tabular-nums">{wsStats.telemetryErrors}</p>
                   <p className="text-xs text-surface-500 mt-1">Errors (7d)</p>
                 </div>
-                <div className="rounded-xl bg-surface-800/40 border border-surface-700/25 p-4">
+                <div className="rounded-2xl bg-surface-800/40 border border-surface-700/25 p-5">
                   <p className="text-2xl font-bold text-surface-100 tabular-nums">{usageTokens.toLocaleString()}</p>
                   <p className="text-xs text-surface-500 mt-1">Tokens (7d)</p>
                 </div>
-                <div className="rounded-xl bg-surface-800/40 border border-surface-700/25 p-4">
+                <div className="rounded-2xl bg-surface-800/40 border border-surface-700/25 p-5">
                   <p className="text-2xl font-bold text-emerald-400 tabular-nums">{usageCost > 0 ? `$${usageCost.toFixed(4)}` : '$0'}</p>
                   <p className="text-xs text-surface-500 mt-1">Spend (7d)</p>
                 </div>

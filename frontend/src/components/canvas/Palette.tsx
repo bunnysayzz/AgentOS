@@ -55,7 +55,7 @@ export default function Palette({ nodeTypes, onPick, disabled = false, overlayOp
         // their title tooltip and drag still works. Below lg the
         // responsive overlay drawer owns the palette, so the rail only
         // applies from lg up.
-        'w-60 shrink-0 border-r border-surface-600 bg-surface-900/50 flex flex-col min-h-0',
+        'w-72 shrink-0 border-r border-surface-600 bg-surface-900/50 flex flex-col min-h-0',
         'lg:max-[1400px]:w-14',
         // Below lg the palette is an overlay drawer over the canvas
         // pane, not a flex sibling: side by side it leaves the pane

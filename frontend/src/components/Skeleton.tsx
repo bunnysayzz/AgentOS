@@ -71,7 +71,7 @@ export function SkeletonPage() {
           <Skeleton className="h-7 w-48" />
           <Skeleton className="h-4 w-72" />
         </div>
-        <Skeleton className="h-10 w-32 rounded-xl" />
+        <Skeleton className="h-9 w-32 rounded-xl" />
       </div>
 
       {/* Stats cards */}
@@ -96,7 +96,7 @@ function SkeletonHeader() {
         <Skeleton className="h-7 w-48" />
         <Skeleton className="h-4 w-72" />
       </div>
-      <Skeleton className="h-10 w-32 rounded-xl" />
+      <Skeleton className="h-9 w-32 rounded-xl" />
     </div>
   )
 }
@@ -147,8 +147,8 @@ export function SkeletonGraphs() {
         ))}
       </div>
       <div className="flex gap-2">
-        <Skeleton className="h-10 flex-1 rounded-xl" />
-        <Skeleton className="h-10 w-28 rounded-xl" />
+        <Skeleton className="h-9 flex-1 rounded-xl" />
+        <Skeleton className="h-9 w-28 rounded-xl" />
       </div>
       <div className="glass-panel p-5">
         <Skeleton className="h-96 w-full" />

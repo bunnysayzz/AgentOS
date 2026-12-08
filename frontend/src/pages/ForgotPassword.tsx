@@ -75,7 +75,7 @@ export default function ForgotPassword() {
                 type="button"
                 onClick={handleResend}
                 disabled={resending}
-                className="btn-primary w-full flex items-center justify-center gap-2 py-2.5"
+                className="btn-primary w-full flex items-center justify-center gap-2"
               >
                 <RefreshCwIcon size={15} className={resending ? 'animate-spin' : ''} />
                 {resending ? 'Resending…' : 'Resend email'}
@@ -116,7 +116,7 @@ export default function ForgotPassword() {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="btn-primary w-full flex items-center justify-center gap-2 py-2.5"
+                  className="btn-primary w-full flex items-center justify-center gap-2"
                 >
                   {loading ? (
                     <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />

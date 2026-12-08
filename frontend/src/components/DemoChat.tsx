@@ -76,7 +76,7 @@ export default function DemoChat({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={onClose}>
       <div
-        className="w-full max-w-lg solid-panel p-5 flex flex-col max-h-[80vh]"
+        className="w-full max-w-lg solid-panel p-6 flex flex-col max-h-[80vh]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3 mb-1">
@@ -91,7 +91,7 @@ export default function DemoChat({
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="text-surface-500 hover:text-surface-300 flex-shrink-0" aria-label="Close chat">
+          <button onClick={onClose} className="p-1.5 rounded-lg text-surface-500 hover:text-surface-200 hover:bg-surface-800 transition-all flex-shrink-0" aria-label="Close chat">
             <XIcon size={18} />
           </button>
         </div>

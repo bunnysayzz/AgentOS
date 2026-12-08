@@ -304,7 +304,7 @@ export default function WorkspaceDetail() {
                 </button>
               </form>
             ) : (
-              <h1 className="text-2xl font-bold flex items-center gap-2 break-words">
+              <h1 className="text-[32px] font-extrabold flex items-center gap-2 break-words">
                 {workspace.name}
                 {canManage && (
                   <button onClick={startRename} className="icon-btn" title="Rename workspace">

@@ -279,7 +279,7 @@ export default function CommandPalette() {
               )}
               {groups.map((g) => (
                 <div key={g.group} className="mb-1">
-                  <p className="microlabel px-4 pt-2 pb-1.5" style={{ fontSize: '9px' }}>
+                  <p className="microlabel px-4 pt-2 pb-1.5">
                     {g.group}
                   </p>
                   {g.items.map((item) => {
@@ -291,7 +291,7 @@ export default function CommandPalette() {
                         onClick={item.action}
                         onMouseEnter={() => setActive(flatIdx)}
                         className={cn(
-                          'w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors duration-100',
+                          'w-full flex items-center gap-3 px-4 py-2 text-left transition-colors duration-100',
                           active === flatIdx
                             ? 'bg-primary-500/10 text-surface-100'
                             : 'text-surface-400',
@@ -343,7 +343,7 @@ export function CommandPaletteTrigger() {
   return (
     <button
       onClick={paletteOpen}
-      className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 text-surface-400 hover:text-surface-200 hover:bg-surface-800/60 border border-surface-700/20 bg-surface-900/40"
+      className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-all duration-200 text-surface-400 hover:text-surface-200 hover:bg-surface-800/60 border border-surface-700/20 bg-surface-900/40"
     >
       <SearchIcon size={16} />
       <span className="flex-1 text-left">Search…</span>

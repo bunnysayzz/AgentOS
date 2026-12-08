@@ -98,7 +98,7 @@ export default function Gallery() {
           <GlobeIcon size={13} />
           Community agent gallery
         </div>
-        <h1 className="text-2xl font-bold">Gallery</h1>
+        <h1 className="text-[32px] font-extrabold">Gallery</h1>
         <p className="text-surface-400 text-sm mt-1">
           Browse agents built by the community, inspect their system prompts, and clone
           any of them into your workspace with one click.
@@ -310,7 +310,7 @@ export default function Gallery() {
                 <button
                   onClick={() => clone(detail.id)}
                   disabled={cloning}
-                  className="btn-primary flex-1 flex items-center justify-center gap-2 !py-2.5"
+                  className="btn-primary flex-1 flex items-center justify-center gap-2"
                 >
                   {cloning ? (
                     <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
@@ -331,7 +331,7 @@ export default function Gallery() {
                   </button>
                   <button
                     onClick={() => handleUse(detail)}
-                    className="btn-primary flex-1 flex items-center justify-center gap-2 !py-2.5"
+                    className="btn-primary flex-1 flex items-center justify-center gap-2"
                   >
                     <LogInIcon size={15} />
                     Sign in to clone this agent

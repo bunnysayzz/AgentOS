@@ -294,7 +294,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
       </button>
       <div className="flex items-start justify-between">
         <div>
-          <h1 className="text-2xl font-bold">{agent.name}</h1>
+          <h1 className="text-[32px] font-extrabold">{agent.name}</h1>
           <p className="text-surface-400 text-sm mt-1">{agent.description || 'No description'}</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap justify-end">
@@ -361,7 +361,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
           modal below. Signed-in users get the full chat interface. */}
       {agentDetailTab === 'chat' && isGuest ? (
         <div className="glass-panel p-6 text-center">
-          <BotIcon className="w-10 h-10 text-surface-600 mx-auto mb-2" />
+          <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-surface-800 border border-surface-700/50 flex items-center justify-center"><BotIcon size={28} className="text-surface-500" /></div>
           <p className="text-surface-400 text-sm">Guest chat runs on the demo provider key - capped, and every run is traced.</p>
           <button
             onClick={() => setChatAgent({ id: agent.id, name: agent.name, description: agent.description ?? null, model_provider: agent.model_provider ?? 'agentrouter', model_name: agent.model_name })}
@@ -425,7 +425,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
           )}
           {execList.length === 0 ? (
             <div className="py-8 text-center">
-              <BotIcon className="w-10 h-10 text-surface-600 mx-auto mb-2" />
+              <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-surface-800 border border-surface-700/50 flex items-center justify-center"><BotIcon size={28} className="text-surface-500" /></div>
               <p className="text-surface-500 text-sm">No executions yet. Click "Execute" to start one.</p>
             </div>
           ) : (

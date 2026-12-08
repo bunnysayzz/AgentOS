@@ -146,7 +146,7 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
       <button
         onClick={() => setOpen(!open)}
         className={cn(
-          'flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm transition-all duration-200',
+          'flex items-center gap-2.5 px-3 h-9 rounded-xl text-sm transition-all duration-200',
           'bg-surface-900/60 border border-surface-700/30 hover:border-surface-600/60 text-surface-200',
           collapsed ? 'w-full justify-center px-1' : 'flex-1 min-w-0',
         )}
@@ -491,7 +491,7 @@ export default function Sidebar() {
               <button
                 onClick={() => navigate('/settings')}
                 className={cn(
-                  'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-200 mb-1',
+                  'w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200 mb-1',
                   'text-surface-400 hover:text-surface-200 hover:bg-surface-800/50',
                   collapsed && 'justify-center px-2',
                 )}
@@ -505,7 +505,7 @@ export default function Sidebar() {
                 <button
                   onClick={handleSignOut}
                   className={cn(
-                    'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-200',
+                    'w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200',
                     'text-surface-400 hover:text-red-400 hover:bg-red-500/10',
                     collapsed && 'justify-center px-2',
                   )}
@@ -527,14 +527,14 @@ export default function Sidebar() {
               )}
               <Link
                 to="/login"
-                className="btn-primary w-full flex items-center justify-center gap-2 !py-2.5"
+                className="btn-primary w-full flex items-center justify-center gap-2"
               >
                 <LogInIcon size={16} />
                 {!collapsed && <span>Sign in</span>}
               </Link>
               <Link
                 to="/register"
-                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-[13px] font-medium bg-surface-800/60 hover:bg-surface-800 border border-surface-700/40 text-surface-200 transition-all duration-200"
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-[13px] font-medium bg-surface-800/60 hover:bg-surface-800 border border-surface-700/40 text-surface-200 transition-all duration-200"
               >
                 <UserPlusIcon size={16} />
                 {!collapsed && <span>Create account</span>}

@@ -274,13 +274,13 @@ function PromptsContent({ wsId }: { wsId: string }) {
               Render
             </button>
             {renderError && (
-              <div className="mt-3 p-4 rounded-xl bg-red-500/10 border border-red-500/30">
+              <div className="mt-3 p-5 rounded-2xl bg-red-500/10 border border-red-500/30">
                 <p className="text-xs text-red-400 mb-1">Render failed</p>
                 <p className="text-sm text-red-300">{renderError}</p>
               </div>
             )}
             {renderResult && (
-              <div className="mt-3 p-4 rounded-xl bg-surface-800/50 border border-surface-700/30">
+              <div className="mt-3 p-5 rounded-2xl bg-surface-800/50 border border-surface-700/30">
                 <p className="text-xs text-surface-400 mb-2">Rendered Output</p>
                 <pre className="text-sm text-surface-200 whitespace-pre-wrap font-mono">{renderResult}</pre>
               </div>

@@ -156,7 +156,9 @@ export default function Layout() {
         'md:ml-[var(--sidebar-width)]',
         'pt-14 md:pt-0',
       )}>
-        {/* Content caps at 1280px and stays centered. */}
+        {/* Content caps at 1280px and stays centered. Form-style pages
+              (Settings, Invites, Privacy, Terms) use max-w-3xl (768px)
+              instead, on purpose: long forms stay readable at one width. */}
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8">
           {/* Page transitions - enter fade only, no exit animation.
               The old AnimatePresence mode="popLayout" popped the leaving
