@@ -28,6 +28,7 @@ from app.schemas.tool import (
 )
 from app.services import (
     agent_runtime,
+    builtin_tools,
     circuit_breaker,
     custom_mcp_service,
     tool_registry,
@@ -283,6 +284,21 @@ async def execute_tool_endpoint(
         cost_usd=0.0,
         execution_id=execution_id,
     )
+
+
+@router.post("/workspaces/{workspace_id}/tools/github-search/test-connection")
+async def test_github_search_connection(
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
+):
+    """Test the GitHub search connection for this workspace (Member+).
+
+    One cheap repository search against the workspace GITHUB_TOKEN
+    secret, reporting the search quota from GitHub's rate-limit
+    headers. The token itself is never returned. Works without a
+    token too (public search, 10/min) so the button can show that.
+    """
+    return await builtin_tools.test_github_connection(db, str(workspace.id))
 
 
 @router.post(

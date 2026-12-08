@@ -506,21 +506,35 @@ PUBLIC_TOOLS: list[ToolCreate] = [
     ToolCreate(
         name="GitHub Search",
         slug="github-search",
-        description="Search public GitHub repositories, issues, or code.",
+        description=(
+            "Search GitHub repositories, issues, or code, or read one file "
+            "from a repo. Code search needs a GITHUB_TOKEN workspace secret "
+            "(a fine-grained token with no permissions is enough); public "
+            "repos and issues work without one. A run gets at most 3 code "
+            "searches. Use kind file_contents with repository owner/repo "
+            "and path to read a file after a code search finds it."
+        ),
         tool_type="builtin",
         source="builtin",
         schema_definition={
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Search phrase"},
+                "query": {"type": "string", "description": "Search phrase (max 256 characters, max 5 AND/OR/NOT)"},
                 "kind": {
                     "type": "string",
-                    "description": "repositories, issues, or code",
-                    "enum": ["repositories", "issues", "code"],
+                    "description": "repositories, issues, code, or file_contents (read one file or list one directory)",
+                    "enum": ["repositories", "issues", "code", "file_contents"],
                 },
                 "max_results": {"type": "integer", "description": "Max results to return"},
+                "sort": {
+                    "type": "string",
+                    "description": "repositories: stars, forks, help-wanted-issues, updated. issues: comments, created, updated. code: indexed.",
+                    "enum": ["stars", "forks", "help-wanted-issues", "updated", "comments", "created", "indexed"],
+                },
+                "repository": {"type": "string", "description": "owner/repo, for kind file_contents"},
+                "path": {"type": "string", "description": "File or directory path in the repo, for kind file_contents"},
             },
-            "required": ["query"],
+            "required": [],
         },
         parameters=None,
         auth_type="none",
@@ -710,6 +724,24 @@ async def seed_public_content(db: AnyDB) -> dict:
         row["updated_at"] = now_iso()
         db.set(TOOLS, row["id"], dict(row))
         created.setdefault("tools_refreshed", []).append("web-search")
+    # Same for github-search: a live store seeded before file_contents,
+    # sort, and the per-kind params existed keeps the old schema (no
+    # file_contents in the kind enum), so the model can never read a
+    # file it found. Refresh only rows that predate the new kind.
+    for row in db.query(TOOLS):
+        if row.get("slug") != "github-search" or row.get("deleted_at"):
+            continue
+        stored_schema = row.get("schema_definition") or {}
+        stored_props = stored_schema.get("properties") or {}
+        kind_enum = (stored_props.get("kind") or {}).get("enum") or []
+        if "file_contents" in kind_enum:
+            continue
+        github_search = next(t for t in PUBLIC_TOOLS if t.slug == "github-search")
+        row["schema_definition"] = github_search.schema_definition
+        row["description"] = github_search.description
+        row["updated_at"] = now_iso()
+        db.set(TOOLS, row["id"], dict(row))
+        created.setdefault("tools_refreshed", []).append("github-search")
     existing_prompts = {r.get("slug") for r in db.query(PROMPTS)}
     for prompt in PUBLIC_PROMPTS:
         if prompt.slug in existing_prompts:

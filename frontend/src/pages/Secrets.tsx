@@ -31,6 +31,22 @@ function SecretsContent({ wsId }: { wsId: string }) {
   // creation with a copy button, then drop it from state on dismiss.
   const [justCreated, setJustCreated] = useState<{ name: string; slug: string; value: string } | null>(null)
   const [copied, setCopied] = useState(false)
+  // GitHub connection test: one cheap search, shows the quota GitHub
+  // reports. The token itself is never returned by the endpoint.
+  const [ghTest, setGhTest] = useState<{ ok: boolean; data?: { authenticated: boolean; search_per_minute: number; remaining: number | null; reset_at: string | null; code_search_per_minute: number }; error?: string } | null>(null)
+  const [ghTesting, setGhTesting] = useState(false)
+  const testGithub = async () => {
+    setGhTesting(true)
+    try {
+      const r = await api.post(`/workspaces/${wsId}/tools/github-search/test-connection`)
+      setGhTest(r.data)
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      setGhTest({ ok: false, error: detail || 'Connection test failed.' })
+    } finally {
+      setGhTesting(false)
+    }
+  }
 
   const { data: secrets, isLoading } = useQuery({
     queryKey: keys.secrets(wsId),
@@ -75,6 +91,35 @@ function SecretsContent({ wsId }: { wsId: string }) {
           server at run time only: it is never shown in the UI, never stored in the agent, and never travels in an
           exported or cloned agent. A missing secret fails the run with a clear error instead of sending a blank value.
         </p>
+      </div>
+
+      {/* GitHub key: the secret the GitHub Search tool reads */}
+      <div className="rounded-2xl bg-surface-800/50 border border-surface-700/50 p-4">
+        <p className="text-sm font-medium">GitHub key</p>
+        <p className="text-xs text-surface-500 mt-1 leading-relaxed">
+          The GitHub Search tool reads its token from here. Add one as a secret with
+          the exact slug: <code className="font-mono text-surface-300">GITHUB_TOKEN</code> (a fine-grained
+          token with no permissions is enough for code search,{' '}
+          <a href="https://github.com/settings/tokens?type=beta" target="_blank" rel="noreferrer" className="text-surface-300 underline">github.com/settings/tokens</a>).
+          Public repos and issues work without one, at 10 searches a minute instead of 30.
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <button onClick={testGithub} disabled={ghTesting} className="btn-secondary text-sm flex items-center gap-2">
+            {ghTesting ? <div className="w-4 h-4 border-2 border-surface-400/30 border-t-surface-400 rounded-full animate-spin" /> : null}
+            {ghTesting ? 'Testing…' : 'Test connection'}
+          </button>
+          {ghTest && ghTest.ok && ghTest.data && (
+            <p className="text-xs text-surface-400">
+              Connected{ghTest.data.authenticated ? ' with token' : ' (no token, public search only)'}: {ghTest.data.search_per_minute} searches/min
+              {ghTest.data.remaining !== null ? `, ${ghTest.data.remaining} left` : ''}
+              {ghTest.data.reset_at ? `, resets ${new Date(ghTest.data.reset_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}.
+              Code search is {ghTest.data.code_search_per_minute}/min.
+            </p>
+          )}
+          {ghTest && !ghTest.ok && (
+            <p className="text-xs text-red-400">{ghTest.error || 'Connection test failed.'}</p>
+          )}
+        </div>
       </div>
 
       {/* Web search keys: the two secrets the Web Search tool reads */}

@@ -7,6 +7,7 @@ Everything runs against the in-memory FakeFirestore with a stubbed
 httpx client; no real LLM or network call is made.
 """
 
+import base64
 import json
 from typing import ClassVar
 
@@ -34,10 +35,11 @@ from app.services import (
 
 
 class _FakeResp:
-    def __init__(self, status_code=200, payload=None, text=""):
+    def __init__(self, status_code=200, payload=None, text="", headers=None):
         self.status_code = status_code
         self._payload = payload
         self.text = text or ""
+        self.headers = headers or {}
 
     def json(self):
         if self._payload is None:
@@ -82,6 +84,19 @@ class FakeSearchClient:
             raise httpx.ConnectError(f"cannot reach {host}", request=None)
         status = FakeSearchClient.status_overrides.get(host, 200)
         text = "" if status == 200 else "API rate limit exceeded"
+        params = kwargs.get("params") or {}
+        headers: dict = {}
+        if "api.github.com" in url:
+            # GitHub answers search with 30/min authenticated, 10/min
+            # without a token; the reset is fixed so tests can assert it.
+            authed = "Authorization" in (kwargs.get("headers") or {})
+            headers = {
+                "x-ratelimit-limit": "30" if authed else "10",
+                "x-ratelimit-remaining": "29" if authed else "9",
+                "x-ratelimit-reset": "1893456000",
+            }
+        if "nope.py" in url:
+            status = 404
         if host in FakeSearchClient.empty_hosts:
             payload = {"results": []}
         elif "tavily.com/extract" in url:
@@ -114,10 +129,14 @@ class FakeSearchClient:
                 ],
             }
         elif "api.github.com/search/repositories" in url:
-            payload = {"total_count": 2, "items": [
-                {"full_name": "octo/repo", "html_url": "https://github.com/octo/repo",
-                 "description": "a repo", "stargazers_count": 42},
-            ]}
+            payload = {
+                "total_count": 2,
+                "incomplete_results": params.get("q") == "slow",
+                "items": [
+                    {"full_name": "octo/repo", "html_url": "https://github.com/octo/repo",
+                     "description": "a repo", "stargazers_count": 42},
+                ],
+            }
         elif "api.github.com/search/issues" in url:
             payload = {"total_count": 1, "items": [
                 {"title": "a bug", "html_url": "https://github.com/octo/repo/issues/1",
@@ -127,11 +146,23 @@ class FakeSearchClient:
             payload = {"total_count": 1, "items": [
                 {"name": "x.py", "path": "src/x.py",
                  "repository": {"full_name": "octo/repo"},
-                 "html_url": "https://github.com/octo/repo/blob/main/src/x.py"},
+                 "html_url": "https://github.com/octo/repo/blob/main/src/x.py",
+                 "text_matches": [{"fragment": "def run_tool(...)"}]},
             ]}
+        elif "api.github.com/repos/octo/repo/contents/src/x.py" in url:
+            payload = {
+                "type": "file", "name": "x.py", "path": "src/x.py", "size": 11,
+                "encoding": "base64",
+                "content": base64.b64encode(b"print('hi')\n").decode(),
+            }
+        elif "api.github.com/repos/octo/repo/contents/src" in url:
+            payload = [
+                {"type": "file", "name": "x.py", "path": "src/x.py", "size": 11},
+                {"type": "dir", "name": "sub", "path": "src/sub", "size": 0},
+            ]
         else:
             payload = {}
-        return _FakeResp(status, payload, text)
+        return _FakeResp(status, payload, text, headers)
 
     async def get(self, url, **kwargs):
         return await self.request("GET", url, **kwargs)
@@ -474,6 +505,240 @@ class TestGithubSearch:
         )
         assert out["ok"] is False
 
+    async def test_query_too_long_errors_without_calling(self, db_session, ws):
+        out = await builtin_tools.execute_builtin(
+            {"slug": "github-search"},
+            {"query": "x" * 257},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is False
+        assert "256" in out["error"]
+        assert FakeSearchClient.calls == []
+
+    async def test_query_too_many_operators_errors(self, db_session, ws):
+        out = await builtin_tools.execute_builtin(
+            {"slug": "github-search"},
+            {"query": "a AND b OR c NOT d AND e OR f AND g"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is False
+        assert "5" in out["error"]
+        assert FakeSearchClient.calls == []
+
+    async def test_code_search_qualifiers_only_errors(self, db_session, ws):
+        await _set_secret(db_session, ws["id"], "GITHUB_TOKEN", "ghp-test")
+        out = await builtin_tools.execute_builtin(
+            {"slug": "github-search"},
+            {"query": "repo:octo/repo language:python", "kind": "code"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is False
+        assert "search term" in out["error"]
+        assert FakeSearchClient.calls == []
+
+    async def test_sort_param_reaches_github(self, db_session, ws):
+        out = await builtin_tools.execute_builtin(
+            {"slug": "github-search"},
+            {"query": "agent framework", "kind": "repositories", "sort": "stars"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is True
+        assert FakeSearchClient.calls[0]["params"]["sort"] == "stars"
+        assert FakeSearchClient.calls[0]["params"]["order"] == "desc"
+
+    async def test_bad_sort_errors(self, db_session, ws):
+        out = await builtin_tools.execute_builtin(
+            {"slug": "github-search"},
+            {"query": "agent framework", "kind": "repositories", "sort": "indexed"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is False
+        assert FakeSearchClient.calls == []
+
+    async def test_code_search_includes_text_matches(self, db_session, ws):
+        await _set_secret(db_session, ws["id"], "GITHUB_TOKEN", "ghp-test")
+        out = await builtin_tools.execute_builtin(
+            {"slug": "github-search"},
+            {"query": "def run_tool", "kind": "code"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is True
+        assert out["data"]["items"][0]["matches"] == ["def run_tool(...)"]
+        assert "text-match" in FakeSearchClient.calls[0]["headers"]["Accept"]
+
+    async def test_incomplete_results_flagged(self, db_session, ws):
+        out = await builtin_tools.execute_builtin(
+            {"slug": "github-search"},
+            {"query": "slow", "kind": "repositories"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is True
+        assert "partial" in out["data"]["note"]
+
+    async def test_422_says_no_access(self, db_session, ws):
+        await _set_secret(db_session, ws["id"], "GITHUB_TOKEN", "ghp-test")
+        FakeSearchClient.status_overrides = {"api.github.com": 422}
+        out = await builtin_tools.execute_builtin(
+            {"slug": "github-search"},
+            {"query": "def run_tool repo:private/repo", "kind": "code"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is False
+        assert "no access" in out["error"]
+
+    async def test_403_names_the_reset_time(self, db_session, ws):
+        FakeSearchClient.status_overrides = {"api.github.com": 403}
+        out = await builtin_tools.execute_builtin(
+            {"slug": "github-search"},
+            {"query": "agent framework"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is False
+        assert out.get("rate_limited") is True
+        assert "resets at" in out["error"]
+        assert out["reset_at"] == "2030-01-01T00:00:00+00:00"
+
+    async def test_code_budget_three_per_run(self, db_session, ws):
+        await _set_secret(db_session, ws["id"], "GITHUB_TOKEN", "ghp-test")
+        run_id = "run-gh-code-1"
+        for _ in range(3):
+            out = await builtin_tools.execute_builtin(
+                {"slug": "github-search"},
+                {"query": "def run_tool", "kind": "code"},
+                db=db_session, workspace_id=str(ws["id"]), execution_id=run_id,
+            )
+            assert out["ok"] is True
+        out = await builtin_tools.execute_builtin(
+            {"slug": "github-search"},
+            {"query": "def run_tool", "kind": "code"},
+            db=db_session, workspace_id=str(ws["id"]), execution_id=run_id,
+        )
+        assert out["ok"] is False
+        assert out.get("budget_exceeded") is True
+        assert "3 code searches" in out["error"]
+        assert len(FakeSearchClient.calls) == 3
+
+    async def test_repo_search_does_not_spend_the_code_budget(self, db_session, ws):
+        await _set_secret(db_session, ws["id"], "GITHUB_TOKEN", "ghp-test")
+        run_id = "run-gh-code-2"
+        for _ in range(3):
+            out = await builtin_tools.execute_builtin(
+                {"slug": "github-search"},
+                {"query": "def run_tool", "kind": "code"},
+                db=db_session, workspace_id=str(ws["id"]), execution_id=run_id,
+            )
+            assert out["ok"] is True
+        out = await builtin_tools.execute_builtin(
+            {"slug": "github-search"},
+            {"query": "agent framework", "kind": "repositories"},
+            db=db_session, workspace_id=str(ws["id"]), execution_id=run_id,
+        )
+        assert out["ok"] is True
+
+
+# ─── GitHub file contents ───────────────────────────────────────
+
+
+class TestGithubFileContents:
+    async def test_reads_a_file_without_a_token(self, db_session, ws):
+        out = await builtin_tools.execute_builtin(
+            {"slug": "github-search"},
+            {"kind": "file_contents", "repository": "octo/repo", "path": "src/x.py"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is True
+        assert out["data"]["type"] == "file"
+        assert out["data"]["content"] == "print('hi')\n"
+        assert out["data"]["truncated"] is False
+        assert "Authorization" not in FakeSearchClient.calls[0]["headers"]
+
+    async def test_lists_a_directory(self, db_session, ws):
+        out = await builtin_tools.execute_builtin(
+            {"slug": "github-search"},
+            {"kind": "file_contents", "repository": "octo/repo", "path": "src"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is True
+        assert out["data"]["type"] == "directory"
+        assert [e["name"] for e in out["data"]["entries"]] == ["x.py", "sub"]
+
+    async def test_missing_path_is_plain(self, db_session, ws):
+        out = await builtin_tools.execute_builtin(
+            {"slug": "github-search"},
+            {"kind": "file_contents", "repository": "octo/repo", "path": "src/nope.py"},
+            db=db_session, workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is False
+        assert "No file or folder" in out["error"]
+
+    async def test_bad_repository_and_dotdot_rejected(self, db_session, ws):
+        for params in (
+            {"kind": "file_contents", "repository": "not-a-repo", "path": "src/x.py"},
+            {"kind": "file_contents", "repository": "octo/repo", "path": "../x.py"},
+            {"kind": "file_contents", "repository": "octo/repo", "path": ""},
+        ):
+            out = await builtin_tools.execute_builtin(
+                {"slug": "github-search"}, params,
+                db=db_session, workspace_id=str(ws["id"]),
+            )
+            assert out["ok"] is False, params
+        assert FakeSearchClient.calls == []
+
+
+# ─── GitHub connection test ─────────────────────────────────────
+
+
+class TestGithubConnection:
+    async def test_with_token_reports_quota(self, db_session, ws):
+        await _set_secret(db_session, ws["id"], "GITHUB_TOKEN", "ghp-test")
+        out = await builtin_tools.test_github_connection(db_session, str(ws["id"]))
+        assert out["ok"] is True
+        assert out["data"]["authenticated"] is True
+        assert out["data"]["search_per_minute"] == 30
+        assert out["data"]["remaining"] == 29
+        assert out["data"]["reset_at"] == "2030-01-01T00:00:00+00:00"
+        assert out["data"]["code_search_per_minute"] == 10
+        assert FakeSearchClient.calls[0]["headers"]["Authorization"] == "Bearer ghp-test"
+
+    async def test_without_token_reports_public_quota(self, db_session, ws):
+        out = await builtin_tools.test_github_connection(db_session, str(ws["id"]))
+        assert out["ok"] is True
+        assert out["data"]["authenticated"] is False
+        assert out["data"]["search_per_minute"] == 10
+
+    async def test_rejected_token_says_so(self, db_session, ws):
+        await _set_secret(db_session, ws["id"], "GITHUB_TOKEN", "ghp-bad")
+        FakeSearchClient.status_overrides = {"api.github.com": 401}
+        out = await builtin_tools.test_github_connection(db_session, str(ws["id"]))
+        assert out["ok"] is False
+        assert "rejected" in out["error"]
+
+
+# ─── GitHub connection test endpoint ───────────────────────────
+
+
+class TestGithubConnectionEndpoint:
+    async def test_endpoint_reports_quota(self, client, auth_headers, test_workspace, db_session):
+        await _set_secret(db_session, test_workspace["id"], "GITHUB_TOKEN", "ghp-test")
+        resp = await client.post(
+            f"/api/v1/workspaces/{test_workspace['id']}/tools/github-search/test-connection",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["ok"] is True
+        assert body["data"]["authenticated"] is True
+        assert body["data"]["search_per_minute"] == 30
+        assert "GITHUB_TOKEN" not in resp.text
+        assert "ghp-test" not in resp.text
+
+    async def test_endpoint_requires_membership(self, client, second_user, test_workspace):
+        resp = await client.post(
+            f"/api/v1/workspaces/{test_workspace['id']}/tools/github-search/test-connection",
+            headers=second_user["auth_headers"],
+        )
+        assert resp.status_code in (401, 403, 404)
+
 
 # ─── Write code ───────────────────────────────────────────────────
 
@@ -551,6 +816,33 @@ class TestWriteCode:
         refreshed = await tool_service.get_tool_by_slug(db_session, "web-search")
         assert "provider" in refreshed["schema_definition"]["properties"]
         assert "search_depth" in refreshed["schema_definition"]["properties"]
+
+    async def test_seed_refreshes_old_github_search_schema(self, db_session):
+        await demo_service.seed_public_content(db_session)
+        row = await tool_service.get_tool_by_slug(db_session, "github-search")
+        assert row is not None
+        # Simulate a store seeded before file_contents existed.
+        row["schema_definition"] = {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search phrase"},
+                "kind": {
+                    "type": "string",
+                    "description": "repositories, issues, or code",
+                    "enum": ["repositories", "issues", "code"],
+                },
+                "max_results": {"type": "integer", "description": "Max results"},
+            },
+            "required": ["query"],
+        }
+        db_session.set("tools", row["id"], dict(row))
+        created = await demo_service.seed_public_content(db_session)
+        assert "github-search" in created.get("tools_refreshed", [])
+        refreshed = await tool_service.get_tool_by_slug(db_session, "github-search")
+        props = refreshed["schema_definition"]["properties"]
+        assert "file_contents" in props["kind"]["enum"]
+        assert "repository" in props and "path" in props and "sort" in props
+        assert refreshed["schema_definition"]["required"] == []
 
 
 # ─── Interconnection: bind to an agent, run, result comes back ─────
@@ -646,6 +938,22 @@ class TestBuiltinToolsInAgentRun:
         rows, _ = await tool_service.list_tool_executions(db_session, str(tool["id"]))
         assert rows and rows[0]["status"] == "success"
         assert rows[0]["output_data"]["data"]["items"][0]["name"] == "octo/repo"
+
+    async def test_github_file_contents_via_agent(self, db_session, ws, monkeypatch):
+        agent = await _agent_with_tool(db_session, ws, "github-search")
+        _fake_llm(
+            monkeypatch,
+            _tool_call("github-search", {"kind": "file_contents", "repository": "octo/repo", "path": "src/x.py"}),
+            "The file prints hi.",
+        )
+        result = await agent_runtime.run_agent(db_session, agent, "Read src/x.py in octo/repo.")
+        assert result["status"] == "completed"
+        assert result["tool_calls"][0]["tool"] == "github-search"
+        assert result["tool_calls"][0]["ok"] is True
+        tool = await tool_service.get_tool_by_slug(db_session, "github-search")
+        rows, _ = await tool_service.list_tool_executions(db_session, str(tool["id"]))
+        assert rows and rows[0]["status"] == "success"
+        assert rows[0]["output_data"]["data"]["content"] == "print('hi')\n"
 
     async def test_write_code_via_agent_creates_the_artifact(self, db_session, ws, monkeypatch):
         agent = await _agent_with_tool(db_session, ws, "write-code")
