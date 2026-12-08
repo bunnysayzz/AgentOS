@@ -339,6 +339,14 @@ describe('ChatInterface', () => {
     // already ends in /api/v1, so the URL doubled the prefix, 404d, and
     // every run chat silently fell back to sync. The old assertion only
     // checked stringContaining, which the doubled URL also satisfied.
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:8000/api/v1/workspaces/ws-1/agents/agent-1/runs',
+      expect.objectContaining({ method: 'POST' }),
+    )
+    expect(fetchMock.mock.calls[0][0]).not.toContain('/api/v1/api/v1')
+    vi.unstubAllGlobals()
+  })
+
   it('reconciles the bubble with run_completed output, not just the streamed deltas', async () => {
     // A lost or truncated delta must not leave a short reply: the
     // run's final output is authoritative, so the bubble ends up
