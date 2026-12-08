@@ -105,3 +105,105 @@ describe('RunInspector telemetry link', () => {
     expect(screen.queryByText('Stored trace')).not.toBeInTheDocument()
   })
 })
+
+describe('RunInspector header usage', () => {
+  const failedTrace = {
+    run_id: 'run-abc-123',
+    status: 'failed',
+    steps: [
+      {
+        seq: 1,
+        kind: 'model',
+        name: 'model turn 1',
+        status: 'completed',
+        prompt_tokens: 90,
+        completion_tokens: 18,
+        cost_usd: 0,
+      },
+    ],
+  }
+
+  it('shows the stored trace total when the live run row says 0 (failed run)', () => {
+    render(
+      <MemoryRouter>
+        <RunInspector
+          runId="run-abc-123"
+          status="failed"
+          usage={{ prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, cost_usd: 0 }}
+          liveEvents={[{ type: 'run_failed', run_id: 'run-abc-123', status: 'failed', error: 'All providers unavailable' }]}
+          trace={failedTrace}
+          traceLoading={false}
+          targetLabel="an agent"
+        />
+      </MemoryRouter>,
+    )
+
+    const header = screen.getByTestId('run-usage')
+    expect(header).toHaveTextContent('108 tokens')
+    expect(header).toHaveTextContent('90 in · 18 out')
+  })
+
+  it('keeps the live usage when no trace is stored yet', () => {
+    render(
+      <MemoryRouter>
+        <RunInspector
+          runId="run-abc-123"
+          status="completed"
+          usage={{ prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost_usd: 0.001 }}
+          liveEvents={[]}
+          trace={null}
+          traceLoading={false}
+          targetLabel="an agent"
+        />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByTestId('run-usage')).toHaveTextContent('15 tokens')
+  })
+
+  it('keeps the live cost even when step costs sum differently', () => {
+    render(
+      <MemoryRouter>
+        <RunInspector
+          runId="run-abc-123"
+          status="completed"
+          usage={{ prompt_tokens: 100, completion_tokens: 50, total_tokens: 150, cost_usd: 0.002 }}
+          liveEvents={[{ type: 'run_completed', run_id: 'run-abc-123', status: 'completed' }]}
+          trace={{
+            run_id: 'run-abc-123',
+            status: 'completed',
+            usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150, cost_usd: 0.002 },
+            steps: [
+              { seq: 1, kind: 'tool', name: 'web-search', status: 'completed', prompt_tokens: 40, completion_tokens: 10, cost_usd: 0.001 },
+              { seq: 2, kind: 'model', name: 'model turn 1', status: 'completed', prompt_tokens: 60, completion_tokens: 40, cost_usd: 0.0005 },
+            ],
+          }}
+          traceLoading={false}
+          targetLabel="an agent"
+        />
+      </MemoryRouter>,
+    )
+
+    const header = screen.getByTestId('run-usage')
+    expect(header).toHaveTextContent('150 tokens')
+    expect(header).toHaveTextContent('$0.00200')
+  })
+
+  it('keeps the live usage when the stored trace has no steps', () => {
+    render(
+      <MemoryRouter>
+        <RunInspector
+          runId="run-abc-123"
+          status="failed"
+          usage={{ prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cost_usd: 0.001 }}
+          liveEvents={[]}
+          trace={{ run_id: 'run-abc-123', status: 'failed', steps: [] }}
+          traceLoading={false}
+          targetLabel="an agent"
+        />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByTestId('run-usage')).toHaveTextContent('15 tokens')
+  })
+})

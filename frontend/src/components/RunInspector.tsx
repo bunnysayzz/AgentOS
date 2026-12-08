@@ -138,6 +138,33 @@ export default function RunInspector({
   const isPaused = status === 'paused' || status === 'awaiting_approval'
   const shortId = runId ? runId.slice(0, 8) : null
 
+  // The header token counts come from the stored trace once it is
+  // in, not from the live event. The live event carries the run row,
+  // and the run row only counts ledger rows for calls that really
+  // happened: a failed provider attempt (AgentRouter 502, all
+  // providers unavailable) leaves the row at 0 even though the stored
+  // trace kept the turn's tokens, so the header read 0 while the
+  // trace below it read 108. Summing the trace steps here keeps the
+  // header and the trace in agreement, failed runs included. Cost
+  // stays the live number: the ledger is the single source of truth
+  // for cost, and step costs do not sum to the run cost. No trace
+  // yet, or a trace with no steps, keeps the live numbers.
+  const displayUsage = useMemo<RunUsage | null>(() => {
+    if (usage === null || traceSteps.length === 0) return usage
+    let prompt_tokens = 0
+    let completion_tokens = 0
+    for (const step of traceSteps) {
+      prompt_tokens += step.prompt_tokens ?? 0
+      completion_tokens += step.completion_tokens ?? 0
+    }
+    return {
+      prompt_tokens,
+      completion_tokens,
+      total_tokens: prompt_tokens + completion_tokens,
+      cost_usd: usage.cost_usd,
+    }
+  }, [traceSteps, usage])
+
   const copyRunId = async () => {
     if (!runId) return
     try { await navigator.clipboard.writeText(runId) } catch { return }
@@ -218,14 +245,14 @@ export default function RunInspector({
         </div>
       )}
 
-      {usage && (
+      {displayUsage && (
         <div className="flex items-center gap-4 text-sm flex-wrap" data-testid="run-usage">
-          <span>{usage.total_tokens} tokens</span>
+          <span>{displayUsage.total_tokens} tokens</span>
           <span className="text-surface-500">
-            {usage.prompt_tokens} in · {usage.completion_tokens} out
+            {displayUsage.prompt_tokens} in · {displayUsage.completion_tokens} out
           </span>
           <span>
-            <strong className="text-surface-100">${Number(usage.cost_usd || 0).toFixed(5)}</strong>
+            <strong className="text-surface-100">${Number(displayUsage.cost_usd || 0).toFixed(5)}</strong>
           </span>
         </div>
       )}
