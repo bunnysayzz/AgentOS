@@ -672,7 +672,7 @@ export default function ChatInterface({
   // Live models first; the configured default and the current pick stay
   // in the list so a selection never vanishes from its own dropdown.
   const availableModels = Array.from(new Set(
-    [...apiModels, currentConfig?.default_model, selectedModel].filter(Boolean),
+    [...apiModels, currentConfig?.default_model, selectedModel].filter((m): m is string => !!m),
   ))
   const isResponding = pendingId !== null
   const isGuest = useIsGuest()
