@@ -1391,6 +1391,7 @@ type Orchestrator {
   createdBy: String
   createdAt: DateTime!
   updatedAt: DateTime
+  supervisorDeleted: Boolean!
 }
 
 type OrchestratorCountedConnection {
@@ -1428,6 +1429,7 @@ type OrchestratorMember {
   description: String
   agentName: String
   toolName: String
+  deleted: Boolean!
   agent: Agent
 }
 

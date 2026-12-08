@@ -2030,6 +2030,7 @@ export type Orchestrator = {
   strategy: Scalars['String']['output'];
   supervisorAgentId?: Maybe<Scalars['ID']['output']>;
   supervisorAgentName?: Maybe<Scalars['String']['output']>;
+  supervisorDeleted: Scalars['Boolean']['output'];
   updatedAt?: Maybe<Scalars['DateTime']['output']>;
   workspaceId: Scalars['ID']['output'];
 };
@@ -2064,6 +2065,7 @@ export type OrchestratorMember = {
   agent?: Maybe<Agent>;
   agentId: Scalars['ID']['output'];
   agentName?: Maybe<Scalars['String']['output']>;
+  deleted: Scalars['Boolean']['output'];
   description?: Maybe<Scalars['String']['output']>;
   order: Scalars['Int']['output'];
   role: Scalars['String']['output'];

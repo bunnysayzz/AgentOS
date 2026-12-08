@@ -31,6 +31,7 @@ class OrchestratorMember:
     description: str | None
     agent_name: str | None
     tool_name: str | None
+    deleted: bool = False
 
     @strawberry.field
     async def agent(
@@ -54,6 +55,7 @@ class OrchestratorMember:
             description=row.get("description"),
             agent_name=row.get("agent_name"),
             tool_name=row.get("tool_name"),
+            deleted=bool(row.get("deleted")),
         )
 
 
@@ -81,6 +83,7 @@ class Orchestrator:
     created_by: str | None
     created_at: datetime
     updated_at: datetime | None
+    supervisor_deleted: bool = False
 
     @staticmethod
     def from_row(row: dict) -> "Orchestrator":
@@ -93,6 +96,7 @@ class Orchestrator:
             if row.get("supervisor_agent_id")
             else None,
             supervisor_agent_name=row.get("supervisor_agent_name"),
+            supervisor_deleted=bool(row.get("supervisor_deleted")),
             members=_members(row.get("members")),
             strategy=str(row.get("strategy") or "supervisor"),
             max_handoffs=int(row.get("max_handoffs") or 10),

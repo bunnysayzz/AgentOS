@@ -16,9 +16,12 @@ An Orchestrator runs its members three ways, and all three are real:
 
 The rules that hold in all three strategies, same as teams:
 
-- a failing member fails its task, not the whole run: one retry, then
-  the failure is recorded and the run goes on. The run only fails if
-  every member fails.
+- a failing member fails its task, not the whole run: one retry on a
+  genuine failure, then the failure is recorded and the run goes on.
+  A member that failed because every provider was down, or because a
+  guardrail stopped it, is not retried: a second attempt would fail
+  the same way, and the run would delegate every member twice. The
+  run only fails if every member fails.
 - each member run is a first-class run in the trace store, linked by
   ``parent_run_id`` on the child and ``child_run_ids`` on the parent,
   with per-child tokens and cost. One parent telemetry event plus one
@@ -224,6 +227,31 @@ async def _parent_cancel_requested(db: AnyDB, run: dict) -> bool:
     return bool(fresh.get("cancel_requested")) or fresh.get("status") == "cancelled"
 
 
+def _retryable_failure(summary: dict) -> bool:
+    """True when a failed member is worth one retry.
+
+    A provider outage is not a member failure: the member never got
+    to attempt its task, and an immediate retry hits the same dead
+    gateway. Same for a guardrail stop: the budget is spent, or the
+    input is blocked, and the retry would hit the same wall with the
+    same input (the guardrail contract is "the caller reports it,
+    never retries"). Retrying those doubled every delegation in a
+    run during the AgentRouter outage: 7 members, 14 handoffs, all
+    failing the same way. Only a genuine member failure, one a
+    second attempt might clear, is retried.
+    """
+    error = summary.get("error") or ""
+    if agent_runtime._is_all_providers_error(error):
+        return False
+    if error.startswith("Input blocked by the input guardrail"):
+        return False
+    if "would be exceeded by the next model call" in error:
+        return False
+    if error.startswith("run hit the max "):
+        return False
+    return True
+
+
 async def _run_member_with_retry(
     db: AnyDB,
     run: dict,
@@ -239,19 +267,25 @@ async def _run_member_with_retry(
 
     Returns (summaries, attempts): one summary per attempt, so the
     envelope's child_runs lists every child run the trace holds and
-    total_usage always equals the trace totals. Only a failed member
-    is retried. A parked member (paused or awaiting_approval) is never
-    retried with a fresh run: the parked run stays the one to
-    continue, and a fresh run would orphan it. A cancelled member is
-    not retried either: something cancelled it on purpose, and a
-    fresh run would undo that.
+    total_usage always equals the trace totals. Only a genuinely
+    failed member is retried: a provider outage or guardrail stop is
+    recorded as-is, never retried, so a run never delegates a member
+    twice for a failure a second attempt cannot fix. A parked member
+    (paused or awaiting_approval) is never retried with a fresh run:
+    the parked run stays the one to continue, and a fresh run would
+    orphan it. A cancelled member is not retried either: something
+    cancelled it on purpose, and a fresh run would undo that.
     """
     summaries = [await _run_member(
         db, run, orchestrator, member, member_input,
         user_id, budget_overrides, trigger_source,
     )]
     attempts = 1
-    while summaries[-1].get("status") == "failed" and attempts <= max_retries:
+    while (
+        summaries[-1].get("status") == "failed"
+        and _retryable_failure(summaries[-1])
+        and attempts <= max_retries
+    ):
         attempts += 1
         summaries.append(await _run_member(
             db, run, orchestrator, member, member_input,
@@ -411,8 +445,11 @@ async def _run_parallel(
     """All members at once on the same input, then combined.
 
     Returns (final_output, error, child_runs, member_attempts,
-    parked_status). Failed members are retried once, sequentially,
-    then recorded as failures and the run synthesizes from the rest.
+    parked_status). Genuinely failed members are retried once,
+    sequentially, then recorded as failures and the run synthesizes
+    from the rest: a provider outage or guardrail stop is not
+    retried, so a run never delegates a member twice for a failure
+    a second attempt cannot fix.
     Only a run where every member failed is a failed run. A parked
     member (paused or awaiting_approval) parks the parent too instead
     of being retried with a fresh run, and a parent cancelled mid-run
@@ -432,13 +469,18 @@ async def _run_parallel(
     first_pass = await asyncio.gather(*[_once(m) for m in members])
     all_summaries: list[dict] = list(first_pass)
     latest: dict[str, dict] = {m["agent_id"]: s for m, s in zip(members, first_pass)}
-    # Retries run sequentially after the gather, one per failed member.
-    # Only failed members retry: a parked member keeps its parked run,
-    # and a cancelled member stays cancelled.
+    # Retries run sequentially after the gather, one per genuinely
+    # failed member. Only genuinely failed members retry: a parked
+    # member keeps its parked run, and a cancelled member stays
+    # cancelled. A provider outage or guardrail stop is not retried.
     for member in members:
         summary = latest[member["agent_id"]]
         retries = 0
-        while summary.get("status") == "failed" and retries < max_retries:
+        while (
+            summary.get("status") == "failed"
+            and _retryable_failure(summary)
+            and retries < max_retries
+        ):
             retries += 1
             attempts += 1
             summary = await _run_member(

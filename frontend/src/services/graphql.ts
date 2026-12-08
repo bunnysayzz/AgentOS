@@ -378,6 +378,7 @@ export interface ListOrchestratorMember {
   description?: string
   tool_name?: string
   order?: number
+  deleted?: boolean
 }
 
 export interface ListOrchestrator {
@@ -386,6 +387,7 @@ export interface ListOrchestrator {
   description?: string
   supervisor_agent_id?: string | null
   supervisor_agent_name?: string | null
+  supervisor_deleted?: boolean
   members: ListOrchestratorMember[]
   strategy: string
   max_handoffs: number
@@ -403,6 +405,7 @@ export const ORCHESTRATORS_QUERY = gql`
           description
           supervisorAgentId
           supervisorAgentName
+          supervisorDeleted
           members {
             agentId
             agentName
@@ -410,6 +413,7 @@ export const ORCHESTRATORS_QUERY = gql`
             description
             toolName
             order
+            deleted
           }
           strategy
           maxHandoffs
@@ -437,6 +441,7 @@ export async function fetchOrchestrators(
       description: n.description ?? undefined,
       supervisor_agent_id: n.supervisorAgentId ?? null,
       supervisor_agent_name: n.supervisorAgentName ?? undefined,
+      supervisor_deleted: n.supervisorDeleted ?? false,
       members: n.members.map((m) => ({
         agent_id: m.agentId,
         agent_name: m.agentName ?? undefined,
@@ -444,6 +449,7 @@ export async function fetchOrchestrators(
         description: m.description ?? undefined,
         tool_name: m.toolName ?? undefined,
         order: m.order,
+        deleted: m.deleted ?? false,
       })),
       strategy: n.strategy,
       max_handoffs: n.maxHandoffs,

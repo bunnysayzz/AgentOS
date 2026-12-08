@@ -56,6 +56,7 @@ def public_orchestrator(orchestrator: dict) -> dict:
         "description": orchestrator.get("description"),
         "supervisor_agent_id": str(orchestrator.get("supervisor_agent_id") or "") or None,
         "supervisor_agent_name": orchestrator.get("supervisor_agent_name"),
+        "supervisor_deleted": bool(orchestrator.get("supervisor_deleted")),
         "members": list(orchestrator.get("members") or []),
         "strategy": orchestrator.get("strategy") or "supervisor",
         "max_handoffs": orchestrator.get("max_handoffs") or DEFAULT_MAX_HANDOFFS,
@@ -196,11 +197,15 @@ async def refresh_members(db: AnyDB, orchestrator: dict) -> dict:
     """Refresh stored member/supervisor names from the live agents.
 
     Members carry a denormalized agent_name snapshot from validation
-    time, so a renamed agent kept showing its old name in every list,
-    and a deleted agent kept sitting in the list until the next run
-    failed on it. A read refreshes both: live names win, deleted
-    members drop out (order reindexed), and the supervisor slot clears
-    when its agent is gone. Persisted only when something changed.
+    time, so a renamed agent kept showing its old name in every list.
+    A read refreshes both: live names win. A deleted member is NOT
+    dropped: the card keeps showing its stored name, flagged deleted,
+    so deleting agents never rewrites the orchestrator, empties its
+    member list, or touches its stored strategy (which is set at
+    create time, never derived from the members). A run still fails
+    fast on the ghost instead of silently running the survivors.
+    Same for the supervisor slot: the id and name stay as stored,
+    flagged deleted. Persisted only when something changed.
     """
     workspace_id = str(orchestrator.get("workspace_id") or "")
     changed = False
@@ -209,13 +214,25 @@ async def refresh_members(db: AnyDB, orchestrator: dict) -> dict:
     for member in orchestrator.get("members") or []:
         agent = await agent_service.get_agent_by_id(db, str(member.get("agent_id") or ""))
         if agent is None or str(agent.get("workspace_id") or "") != workspace_id:
-            changed = True
+            # Deleted member: keep the stored row as the record of
+            # what the orchestrator was, flagged, never dropped.
+            if not member.get("deleted"):
+                changed = True
+            if member.get("tool_name"):
+                taken.add(str(member["tool_name"]))
+            members.append({**member, "deleted": True})
             continue
         name = agent.get("name")
         tool_name = delegate_tool_name(name or "member", taken)
-        if member.get("agent_name") != name or member.get("tool_name") != tool_name:
+        live = {**member, "agent_name": name, "tool_name": tool_name}
+        live.pop("deleted", None)
+        if (
+            member.get("agent_name") != name
+            or member.get("tool_name") != tool_name
+            or member.get("deleted")
+        ):
             changed = True
-        members.append({**member, "agent_name": name, "tool_name": tool_name})
+        members.append(live)
     if changed:
         for index, member in enumerate(members):
             member["order"] = index
@@ -224,11 +241,17 @@ async def refresh_members(db: AnyDB, orchestrator: dict) -> dict:
     if supervisor_id:
         supervisor = await agent_service.get_agent_by_id(db, str(supervisor_id))
         if supervisor is None or str(supervisor.get("workspace_id") or "") != workspace_id:
-            orchestrator["supervisor_agent_id"] = None
-            orchestrator["supervisor_agent_name"] = None
-            changed = True
-        elif orchestrator.get("supervisor_agent_name") != supervisor.get("name"):
+            # Deleted supervisor: the id and name stay as stored,
+            # flagged, so the card keeps showing who it was.
+            if not orchestrator.get("supervisor_deleted"):
+                orchestrator["supervisor_deleted"] = True
+                changed = True
+        elif (
+            orchestrator.get("supervisor_agent_name") != supervisor.get("name")
+            or orchestrator.get("supervisor_deleted")
+        ):
             orchestrator["supervisor_agent_name"] = supervisor.get("name")
+            orchestrator.pop("supervisor_deleted", None)
             changed = True
     if changed:
         db.set(ORCHESTRATORS, orchestrator["id"], orchestrator)

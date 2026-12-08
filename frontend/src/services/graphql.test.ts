@@ -252,9 +252,9 @@ describe('PR 9 list fetchers', () => {
           {
             node: {
               id: 'o1', name: 'Flow', description: null,
-              supervisorAgentId: 'a1', supervisorAgentName: 'Boss',
+              supervisorAgentId: 'a1', supervisorAgentName: 'Boss', supervisorDeleted: false,
               members: [
-                { agentId: 'a2', agentName: 'Worker', role: 'worker', description: null, toolName: 'delegate_to_worker', order: 0 },
+                { agentId: 'a2', agentName: 'Worker', role: 'worker', description: null, toolName: 'delegate_to_worker', order: 0, deleted: false },
               ],
               strategy: 'sequential', maxHandoffs: 5, maxRetriesPerMember: 1,
               createdAt: '2026-01-01T00:00:00Z',
@@ -267,9 +267,10 @@ describe('PR 9 list fetchers', () => {
     const rows = await fetchOrchestrators({ workspaceId: 'ws-1' })
 
     expect(rows[0].members).toEqual([
-      { agent_id: 'a2', agent_name: 'Worker', role: 'worker', description: undefined, tool_name: 'delegate_to_worker', order: 0 },
+      { agent_id: 'a2', agent_name: 'Worker', role: 'worker', description: undefined, tool_name: 'delegate_to_worker', order: 0, deleted: false },
     ])
     expect(rows[0].supervisor_agent_name).toBe('Boss')
+    expect(rows[0].supervisor_deleted).toBe(false)
   })
 
   it('fetchTeams maps the routing mode', async () => {

@@ -270,6 +270,34 @@ describe('Orchestrators', () => {
     expect(await screen.findByText('canvas for wf-new')).toBeInTheDocument()
   })
 
+  it('shows deleted members by stored name and keeps the strategy', async () => {
+    // Every member agent and the supervisor are gone, so the agents
+    // list is empty: the card must still show the stored names, not
+    // an empty Members line, and the strategy stays supervisor.
+    ;(fetchOrchestrators as any).mockResolvedValue([
+      {
+        id: 'orch-1', name: 'Support Triage', description: 'old squad',
+        supervisor_agent_id: 'agent-sup', supervisor_agent_name: 'Support Hero', supervisor_deleted: true,
+        members: [
+          { agent_id: 'agent-res', agent_name: 'Researcher', role: 'researcher', tool_name: 'delegate_to_researcher', order: 0, deleted: true },
+          { agent_id: 'agent-wri', agent_name: 'Writer', role: 'writer', tool_name: 'delegate_to_writer', order: 1, deleted: true },
+        ],
+        strategy: 'supervisor', max_handoffs: 10, max_retries_per_member: 1,
+        created_at: '2026-12-06T00:00:00Z',
+      },
+    ])
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
+      if (url === '/workspaces/ws1/agents/') return Promise.resolve({ data: [] })
+      return Promise.resolve({ data: [] })
+    })
+    renderOrchestrators()
+    expect(await screen.findByText('Support Triage', {}, { timeout: 10000 })).toBeInTheDocument()
+    expect(screen.getByText(/supervisor strategy/)).toBeInTheDocument()
+    expect(screen.getByText(/Members: Researcher \(deleted\), Writer \(deleted\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Supervisor: Support Hero \(deleted\)/)).toBeInTheDocument()
+  })
+
   it('a newly created orchestrator shows its detail at once, no reload needed', async () => {
     const user = userEvent.setup()
     // The refetch after create returns the server list with the new
