@@ -128,6 +128,10 @@ export interface CanvasStore {
   /** Per-node non-blocking warnings, keyed by node id. */
   nodeWarnings: Record<string, string[]>
   dirty: boolean
+  /** True once loadDag has run for the current workflow. The canvas
+      starts with no nodes, which reads as empty until the DAG loads;
+      the empty state is gated on this so it never flashes on load. */
+  loaded: boolean
   /** Node id whose `+` stub was clicked; the palette connects from it. */
   pendingConnectionFrom: string | null
   /** Registry entries loaded for the current workspace (for validation). */
@@ -255,6 +259,7 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
     nodeErrors: {},
     nodeWarnings: {},
     dirty: false,
+    loaded: false,
     pendingConnectionFrom: null,
     nodeTypes: [],
     canUndo: false,
@@ -285,6 +290,7 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
         nodeErrors: result.nodeErrors,
         nodeWarnings: result.nodeWarnings,
         dirty: false,
+        loaded: true,
         canUndo: false,
         canRedo: false,
       })
@@ -635,6 +641,7 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
         nodeErrors: {},
         nodeWarnings: {},
         dirty: false,
+        loaded: false,
         pendingConnectionFrom: null,
         nodeTypes: [],
         extraDag: {},

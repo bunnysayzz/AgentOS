@@ -5,9 +5,12 @@ import {
   flowToDag,
   autoLayout,
   validateDagClient,
+  sameDag,
   AGENT_ROW_PITCH,
   PLAIN_ROW_PITCH,
   SWITCH_ROW_PITCH,
+  NODE_WIDTH,
+  NODE_HEIGHT,
   rowPitchForNodeType,
   type DagDefinition,
   type NodeTypeEntry,
@@ -104,6 +107,34 @@ describe('dagToFlow / flowToDag', () => {
     const b = positions.get('b')!
     expect(b.x).toBeGreaterThan(111)
   })
+
+  it('seeds measured dimensions so fitView sees every node before DOM measurement', () => {
+    const { nodes } = dagToFlow(SEEDED_DAG, REGISTRY, 'manual')
+    // React Flow only fits nodes it has measured, and measurement lands
+    // a frame after mount. Without these seeds a fit on fresh nodes
+    // drops every unmeasured node from its bounds.
+    expect(nodes.find((n) => n.id === 'trigger')!.measured).toEqual({ width: 180, height: NODE_HEIGHT })
+    for (const id of ['classify', 'respond', 'summarize']) {
+      expect(nodes.find((n) => n.id === id)!.measured).toEqual({ width: NODE_WIDTH, height: AGENT_ROW_PITCH })
+    }
+    const plain = dagToFlow(
+      { nodes: [{ id: 't', type: 'tool', name: 'T', config: { tool_id: 't1' } }], edges: [] },
+      REGISTRY,
+    ).nodes.find((n) => n.id === 't')!
+    expect(plain.measured).toEqual({ width: NODE_WIDTH, height: PLAIN_ROW_PITCH })
+  })
+})
+
+describe('sameDag', () => {
+  it('ignores key order but not content', () => {
+    const a = { nodes: [{ id: 'x', type: 'agent', position: { x: 1, y: 2 } }], edges: [] }
+    const b = { edges: [], nodes: [{ position: { y: 2, x: 1 }, type: 'agent', id: 'x' }] }
+    expect(sameDag(a, b)).toBe(true)
+    expect(
+      sameDag(a, { nodes: [{ id: 'x', type: 'agent', position: { x: 1, y: 3 } }], edges: [] }),
+    ).toBe(false)
+    expect(sameDag(a, { nodes: [], edges: [] })).toBe(false)
+  })
 })
 
 describe('validateDagClient', () => {
@@ -190,8 +221,10 @@ describe('validateDagClient', () => {
 describe('canvas store', () => {
   it('loads a seeded DAG clean (not dirty, no errors)', () => {
     const s = useCanvasStore.getState()
+    expect(s.loaded).toBe(false)
     s.loadDag(SEEDED_DAG, REGISTRY, 'manual')
     const after = useCanvasStore.getState()
+    expect(after.loaded).toBe(true)
     expect(after.nodes).toHaveLength(4)
     expect(after.edges).toHaveLength(3)
     expect(after.dirty).toBe(false)
