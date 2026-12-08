@@ -14,6 +14,7 @@ import CreateModal from '@/components/CreateModal'
 import RunList, { type PublicRun } from '@/components/RunList'
 import RunSchedules from '@/components/RunSchedules'
 import { SkeletonCard } from '@/components/Skeleton'
+import { ListErrorCard, StaleBadge } from '@/components/StaleBadge'
 import { toast } from '@/stores/toastStore'
 import { apiErrorMessage } from '@/types/api'
 import { keys } from '@/api/keys'
@@ -121,7 +122,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
   const [runInput, setRunInput] = useState('')
   const [runResult, setRunResult] = useState<OrchestratorRunResult | null>(null)
 
-  const { data: orchestratorsData, isLoading } = useQuery({
+  const { data: orchestratorsData, isLoading, isError, refetch } = useQuery({
     queryKey: keys.orchestrators(wsId),
     queryFn: () => fetchOrchestrators({ workspaceId: wsId }),
     enabled: !!wsId,
@@ -309,8 +310,11 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
         Members must be agents. An orchestrator cannot be a member of another orchestrator.
       </p>
 
+      {isError && orchestrators.length > 0 && <StaleBadge onRetry={refetch} />}
       {isLoading ? (
         <div className="grid gap-4 md:grid-cols-2"><SkeletonCard /><SkeletonCard /></div>
+      ) : isError && orchestrators.length === 0 ? (
+        <ListErrorCard title="Could not load orchestrators" onRetry={refetch} />
       ) : orchestrators.length === 0 ? (
         <EmptyState
           icon={<BotIcon size={24} />}

@@ -10,6 +10,7 @@ import { truncateAtWord } from '@/utils/truncate'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import { SkeletonCard } from '@/components/Skeleton'
+import { ListErrorCard, StaleBadge } from '@/components/StaleBadge'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import TabBar, { type TabItem } from '@/components/TabBar'
@@ -153,13 +154,13 @@ function ToolsContent({ wsId }: { wsId: string }) {
     runTest(args)
   }
 
-  const { data: workspaceTools, isLoading: wsLoading } = useQuery({
+  const { data: workspaceTools, isLoading: wsLoading, isError: wsError, refetch: refetchWorkspace } = useQuery({
     queryKey: keys.tools(wsId, showDisabled),
     queryFn: () => fetchTools({ workspaceId: wsId, includeInactive: showDisabled ? true : null }),
     enabled: !!wsId && tab === 'workspace',
   })
 
-  const { data: publicTools, isLoading: pubLoading } = useQuery({
+  const { data: publicTools, isLoading: pubLoading, isError: pubError, refetch: refetchPublic } = useQuery({
     queryKey: keys.publicTools,
     queryFn: () => fetchPublicTools(),
     enabled: tab === 'public',
@@ -278,6 +279,8 @@ function ToolsContent({ wsId }: { wsId: string }) {
     t.server_name.toLowerCase().includes(search.toLowerCase())
   )
   const isLoading = tab === 'workspace' ? wsLoading : pubLoading
+  const isError = tab === 'workspace' ? wsError : pubError
+  const refetchList = tab === 'workspace' ? refetchWorkspace : refetchPublic
   const shownCount = filtered.length + filteredMcp.length
 
 
@@ -439,8 +442,11 @@ function ToolsContent({ wsId }: { wsId: string }) {
         )}
       </div>
 
+      {isError && shownCount > 0 && <StaleBadge onRetry={refetchList} />}
       {isLoading ? (
         <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
+      ) : isError && shownCount === 0 ? (
+        <ListErrorCard title="Could not load tools" onRetry={refetchList} />
       ) : shownCount === 0 ? (
         <EmptyState
           icon={<WrenchIcon size={24} />}
