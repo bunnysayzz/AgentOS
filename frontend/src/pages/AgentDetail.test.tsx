@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import AgentDetail from './AgentDetail'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useAuthStore } from '@/stores/authStore'
+import { useConfirmStore } from '@/stores/confirmStore'
 
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn(), patch: vi.fn() },
@@ -114,6 +115,31 @@ describe('AgentDetail - MCP tools live on the Tools page, not the picker', () =>
         prompt_version: null,
         config: { memory_mode: 'workspace', memory_enabled: true },
       }),
+    )
+  })
+
+  it('shows a Delete button on fresh load for an admin, and confirming deletes the agent', async () => {
+    const user = userEvent.setup()
+    // Owner role, so the Admin-gated Delete button renders.
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
+      if (url === '/workspaces/ws1/agents/') return Promise.resolve({ data: agents })
+      if (url === '/workspaces/ws1/tools') return Promise.resolve({ data: registeredTools })
+      if (url === '/workspaces/ws1/mcp-tools') return Promise.resolve({ data: mcpTools })
+      return Promise.resolve({ data: [] })
+    })
+    renderDetail()
+    // Present on fresh load, next to Edit, once the agent row loads.
+    const deleteButton = await screen.findByRole('button', { name: 'Delete' })
+    expect(deleteButton).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument()
+    await user.click(deleteButton)
+    // Confirm dialog (global store): confirm it and the delete goes out.
+    const options = useConfirmStore.getState().options
+    expect(options?.title).toBe('Delete agent?')
+    await options?.onConfirm()
+    await waitFor(() =>
+      expect(api.delete).toHaveBeenCalledWith('/workspaces/ws1/agents/agent-1'),
     )
   })
 

@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  BotIcon, GlobeIcon, PlusIcon,
+  BotIcon, GlobeIcon, PlusIcon, Trash2Icon,
 } from '@/components/Icons'
 import { useIsGuest } from '@/utils/guest'
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 import { fetchSetupStatus } from '@/services/demo'
 import api from '@/services/api'
 import { fetchAgents } from '@/services/graphql'
@@ -16,6 +17,7 @@ import { SkeletonCard } from '@/components/Skeleton'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { toast } from '@/stores/toastStore'
+import { confirm } from '@/stores/confirmStore'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
 
@@ -76,6 +78,7 @@ export default function Agents() {
 function AgentsContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const isGuest = useIsGuest()
+  const { canAdmin } = useWorkspaceRole(wsId)
   const navigate = useNavigate()
 
   // The detail page reads the same agents cache: put the created row
@@ -246,6 +249,19 @@ function AgentsContent({ wsId }: { wsId: string }) {
       toast.error('Could not update gallery', apiErrorMessage(err, 'Failed to update the gallery.')),
   })
 
+  // ── Delete an agent ──
+  // Same confirm-then-delete as the Tools page, Admin only. The list
+  // had no delete control at all, same as the detail page.
+  const { mutate: deleteAgent } = useMutation({
+    mutationFn: (agentId: string) => api.delete(`/workspaces/${wsId}/agents/${agentId}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      toast.success('Agent deleted', 'The agent was deleted.')
+    },
+    onError: (err: unknown) => toast.error('Could not delete agent', apiErrorMessage(err)),
+  })
+
   // ── Connect the first provider, inline in this form ──
   // Same PUT the Providers page uses; no key detection here, the
   // provider is picked explicitly above.
@@ -356,21 +372,33 @@ function AgentsContent({ wsId }: { wsId: string }) {
                 <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500/25 to-primary-700/25 border border-primary-500/15 flex items-center justify-center shadow-lg shadow-primary-500/10">
                   <BotIcon size={20} className="text-primary-400" />
                 </div>
-                {/* Publish toggle - signed-in owners only; guests never
-                    publish to the gallery (login-required, with reason). */}
+                {/* Publish toggle + delete - signed-in owners only; guests never
+                    publish to the gallery (login-required, with reason), and
+                    delete needs Admin (the API enforces it). */}
                 {!isGuest && (
-                  <button
-                    onClick={(e) => { e.stopPropagation(); togglePublish({ id: agent.id, publish: !agent.published }) }}
-                    className={cn(
-                      'p-2 rounded-lg transition-all',
-                      agent.published
-                        ? 'text-primary-300 bg-primary-500/10 border border-primary-500/25'
-                        : 'text-surface-500 hover:text-primary-400 hover:bg-surface-800 border border-transparent',
+                  <div className="flex items-center gap-1">
+                    {canAdmin && (
+                      <button
+                        onClick={(e) => { e.stopPropagation(); confirm.danger('Delete agent?', `Delete "${agent.name}"? This cannot be undone.`, async () => deleteAgent(agent.id)) }}
+                        className="p-2 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
+                        title="Delete agent"
+                      >
+                        <Trash2Icon size={15} />
+                      </button>
                     )}
-                    title={agent.published ? 'Unpublish from gallery' : 'Publish to community gallery'}
-                  >
-                    <GlobeIcon size={15} />
-                  </button>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); togglePublish({ id: agent.id, publish: !agent.published }) }}
+                      className={cn(
+                        'p-2 rounded-lg transition-all',
+                        agent.published
+                          ? 'text-primary-300 bg-primary-500/10 border border-primary-500/25'
+                          : 'text-surface-500 hover:text-primary-400 hover:bg-surface-800 border border-transparent',
+                      )}
+                      title={agent.published ? 'Unpublish from gallery' : 'Publish to community gallery'}
+                    >
+                      <GlobeIcon size={15} />
+                    </button>
+                  </div>
                 )}
               </div>
 
