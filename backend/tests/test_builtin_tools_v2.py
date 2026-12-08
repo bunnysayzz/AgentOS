@@ -14,7 +14,7 @@ from typing import ClassVar
 import httpx
 import pytest
 
-from app.core.db import FirestoreDB
+from app.core.db import FirestoreDB, now_iso
 from app.core.enums import AgentStatus
 from app.schemas.agent import AgentCreate
 from app.schemas.secret import SecretCreate
@@ -955,7 +955,12 @@ class TestBuiltinToolsInAgentRun:
         assert rows and rows[0]["status"] == "success"
         assert rows[0]["output_data"]["data"]["content"] == "print('hi')\n"
 
-    async def test_write_code_via_agent_creates_the_artifact(self, db_session, ws, monkeypatch):
+    async def test_write_code_via_agent_pauses_for_approval_then_creates_the_artifact(
+        self, db_session, ws, monkeypatch
+    ):
+        # write-code writes an artifact, so an agent run pauses for
+        # approval before it executes, like any other write tool.
+        # The artifact only appears after the approval.
         agent = await _agent_with_tool(db_session, ws, "write-code")
         _fake_llm(
             monkeypatch,
@@ -963,9 +968,21 @@ class TestBuiltinToolsInAgentRun:
             "Wrote hello.py.",
         )
         result = await agent_runtime.run_agent(db_session, agent, "Write hello.py that prints hi.")
-        assert result["status"] == "completed"
-        assert result["tool_calls"][0]["tool"] == "write-code"
-        assert result["tool_calls"][0]["ok"] is True
+        assert result["status"] == "awaiting_approval"
+        assert result["pending_approval"]["tool"] == "write-code"
+        assert db_session.query("artifacts", "workspace_id", str(ws["id"])) == []
+
+        run = await run_store.get_run(db_session, result["run_id"])
+        resumed = await agent_runtime.continue_run(
+            db_session,
+            run,
+            agent,
+            user_id="user-1",
+            decision={"decision": "approve", "decided_by": "user-1", "decided_at": now_iso()},
+        )
+        assert resumed["status"] == "completed"
+        assert resumed["tool_calls"][0]["tool"] == "write-code"
+        assert resumed["tool_calls"][0]["ok"] is True
         rows = db_session.query("artifacts", "workspace_id", str(ws["id"]))
         assert len(rows) == 1
         assert rows[0]["name"] == "hello.py"

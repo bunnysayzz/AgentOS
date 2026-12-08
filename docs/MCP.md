@@ -34,17 +34,17 @@ saying where to create a key.
 
 ### Tools
 
-Every tool takes an explicit `workspace_id` (except `chat`). List
-workspaces first to discover IDs.
+Every tool takes a `workspace_id`; `chat` and `list_tools` take an
+optional one. List workspaces first to discover IDs.
 
 | Tool | What it does |
 | --- | --- |
 | `list_workspaces` | List workspaces (id, name, slug, description) |
 | `list_agents` | List agents in a workspace (id, name, model, status) |
 | `run_agent` | Run an agent by name with input, wait for the result (status, response, tokens, cost) |
-| `list_tools` | List tools in a workspace (or all, with no `workspace_id`) |
+| `list_tools` | List tools in a workspace (or public tools only, with no `workspace_id`) |
 | `execute_tool` | Run a tool by name with params |
-| `chat` | One chat completion (`message`, `model` default `gpt-4o-mini`, optional `system_prompt`) |
+| `chat` | One chat completion (`message`, `model` default `gpt-4o-mini`, optional `system_prompt`, optional `workspace_id`) |
 | `memory_search` | Search workspace memory |
 | `memory_store` | Store a memory entry in a workspace |
 
@@ -79,6 +79,7 @@ python -m app.services.mcp_server
 {
   "mcpServers": {
     "agentos": {
+      "type": "http",
       "url": "http://localhost:8000/mcp",
       "headers": { "Authorization": "Bearer <your agos_ key>" }
     }

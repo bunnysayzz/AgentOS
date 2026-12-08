@@ -6,7 +6,8 @@ MCP Inspector…) over the **Streamable HTTP** transport (mounted at ``/mcp`` by
 
 Authentication for the HTTP transport is enforced by an ASGI middleware in
 ``app.main`` (Bearer API key, or ``MCP_ACCESS_TOKEN`` when configured). Tools
-take an explicit ``workspace_id`` - list workspaces first to discover them.
+take a ``workspace_id`` - ``chat`` and ``list_tools`` take an optional one.
+List workspaces first to discover them.
 
 Every tool is async and opens its own storage handle via make_db()
 (SQLite in local mode, Firestore otherwise), so no request-scoped

@@ -31,6 +31,7 @@ from app.services import (
     builtin_tools,
     circuit_breaker,
     custom_mcp_service,
+    guardrails,
     tool_registry,
     tool_service,
 )
@@ -252,15 +253,31 @@ async def execute_tool_endpoint(
     """Execute one tool directly (Member+), without an agent run.
 
     Resolves through the one registry: a registered tool id, or an
-    MCP synthetic id (``mcp:{server}:{name}``). Arguments are validated
-    against the tool schema first (400 lists the problems). The call
-    goes through the tool runner's retry + circuit breaker, so the
-    response carries the attempts it took. cost_usd is 0: tools carry
-    no price, only model calls do.
+    MCP synthetic id (``mcp:{server}:{name}``). Destructive tools are
+    refused here (403): this path has no run and no approver, so they
+    run through an agent instead, where the approval gate can ask
+    first. Arguments are validated against the tool schema next (400
+    lists the problems). The call goes through the tool runner's retry
+    + circuit breaker, so the response carries the attempts it took.
+    cost_usd is 0: tools carry no price, only model calls do.
     """
     tool = await tool_registry.resolve_tool(db, str(workspace.id), tool_id)
     if tool is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tool not found")
+    # Same gate as the MCP direct-execute path: a destructive tool
+    # has no run and no approver here, so it is refused instead of
+    # run. Run it through an agent, where the approval gate can ask
+    # first, or list it on the agent's approval list.
+    needs, reason = guardrails.requires_approval(tool, None)
+    if needs:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"Tool '{tool.get('slug') or tool.get('name')}' is destructive ({reason}) "
+                "and needs approval. Run it through an agent instead: POST "
+                ".../agents/{agent_id}/runs, then approve at .../runs/{run_id}/continue."
+            ),
+        )
     problems = agent_runtime.validate_tool_args(tool, body.args or {})
     if problems:
         raise HTTPException(

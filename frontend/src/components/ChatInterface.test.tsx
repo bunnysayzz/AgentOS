@@ -346,4 +346,39 @@ describe('ChatInterface', () => {
     expect(fetchMock.mock.calls[0][0]).not.toContain('/api/v1/api/v1')
     vi.unstubAllGlobals()
   })
+
+  it('reconciles the bubble with run_completed output, not just the streamed deltas', async () => {
+    // A lost or truncated delta must not leave a short reply: the
+    // run's final output is authoritative, so the bubble ends up
+    // showing it even when the streamed text says something else.
+    const sse = [
+      'event: RunStarted\ndata: {"type":"run_started","run_id":"run-9","session_id":"sess-9"}\n\n',
+      'event: ModelDelta\ndata: {"type":"model_delta","content":"Hello "}\n\n',
+      'event: ModelDelta\ndata: {"type":"model_delta","content":"back!"}\n\n',
+      'event: RunCompleted\ndata: {"type":"run_completed","run_id":"run-9","session_id":"sess-9","status":"completed","output":"Hello world, this is the final text."}\n\n',
+    ].join('')
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(sse))
+        controller.close()
+      },
+    })
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, body: stream })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <ChatInterface title="Agent Chat" placeholder="Type a message..." workspaceId="ws-1" agentId="agent-1" showProviderSelector={false} />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    const input = await screen.findByPlaceholderText('Type a message...')
+    await user.type(input, 'hi{enter}')
+
+    expect(await screen.findByText('Hello world, this is the final text.')).toBeInTheDocument()
+    expect(screen.queryByText('Hello back!')).not.toBeInTheDocument()
+    vi.unstubAllGlobals()
+  })
 })
