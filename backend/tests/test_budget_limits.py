@@ -12,6 +12,7 @@ from app.services import budget_service, demo_service, mcp_service
 def _record_call(
     db: FirestoreDB, workspace_id: str, cost: float = 0.25, tokens: int = 100,
     *, is_error: bool = False, provider: str | None = None, model_name: str | None = None,
+    agent_id: str | None = None, user_id: str | None = None,
 ) -> dict:
     """Insert an LLM call directly into the ledger (as the gateway would).
 
@@ -20,7 +21,8 @@ def _record_call(
     """
     call = stamp({
         "workspace_id": str(workspace_id),
-        "agent_id": None,
+        "agent_id": agent_id,
+        "user_id": user_id,
         "execution_id": None,
         "provider": provider or LLMProvider.OPENAI.value,
         "model_name": model_name or "gpt-4o",
@@ -72,6 +74,50 @@ class TestBudgetTracksLedger:
         assert data["monthly"]["total_tokens"] == 1000
         assert data["daily"]["total_cost_usd"] == 1.25
         assert data["monthly"]["by_model"] == {"openai/gpt-4o": {"calls": 1, "tokens": 1000, "cost_usd": 1.25}}
+
+    async def test_cost_breakdown_shows_names_not_uuids(
+        self, client, auth_headers, test_user, test_workspace, firestore_client
+    ):
+        """Cost by Agent / Cost by User render names, never raw UUIDs."""
+        db = FirestoreDB(client=firestore_client)
+        agent = (
+            await client.post(
+                f"/api/v1/workspaces/{test_workspace['id']}/agents/",
+                json={"name": "Researcher", "model_name": "gpt-4o"},
+                headers=auth_headers,
+            )
+        ).json()
+        _record_call(
+            db, test_workspace["id"], cost=1.0,
+            agent_id=agent["id"], user_id=test_user["id"],
+        )
+        _record_call(db, test_workspace["id"], cost=0.5)
+
+        resp = await client.get(
+            f"/api/v1/workspaces/{test_workspace['id']}/budget/costs/breakdown",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        by_agent = {row["agent_id"]: row for row in resp.json()["by_agent"]}
+        assert by_agent[agent["id"]]["name"] == "Researcher"
+        assert by_agent["unknown"]["name"] == "Unknown agent"
+        by_user = {row["user_id"]: row for row in resp.json()["by_user"]}
+        assert by_user[test_user["id"]]["name"] == "Test User"
+        assert by_user["unknown"]["name"] == "Unknown user"
+
+        # Per-agent cap entries carry the name too.
+        await _set_budget(
+            client, test_workspace["id"], auth_headers,
+            per_agent_limits={agent["id"]: 5},
+        )
+        resp = await client.get(
+            f"/api/v1/workspaces/{test_workspace['id']}/budget", headers=auth_headers
+        )
+        assert resp.status_code == 200, resp.text
+        per_agent = resp.json()["per_agent"]
+        assert len(per_agent) == 1
+        assert per_agent[0]["name"] == "Researcher"
+        assert per_agent[0]["spent"] == 1.0
 
     async def test_failed_call_is_not_spend(
         self, client, auth_headers, test_workspace, firestore_client

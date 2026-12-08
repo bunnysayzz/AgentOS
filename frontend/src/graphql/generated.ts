@@ -101,6 +101,7 @@ export type TelemetryEventsQuery = { telemetryEvents: { edges: Array<{ node: { i
 
 export type TelemetryStatsQueryVariables = Exact<{
   workspaceId: string | number;
+  days?: number | null | undefined;
 }>;
 
 
@@ -150,7 +151,7 @@ export type BudgetQueryVariables = Exact<{
 }>;
 
 
-export type BudgetQuery = { budget: { blocked: boolean, budget: { monthlyLimitUsd: number | null, dailyLimitUsd: number | null, alertThresholdPct: number, hardLimit: boolean, alertWebhook: string | null }, monthly: { totalCostUsd: number, totalCalls: number, totalTokens: number, byModel: unknown }, daily: { totalCostUsd: number, totalCalls: number, totalTokens: number, byModel: unknown }, alerts: Array<{ type: string, limit: number | null, current: number | null, pct: number | null }>, perAgent: Array<{ agentId: string, limit: number, spent: number, blocked: boolean }>, perUser: Array<{ userId: string, limit: number, spent: number, blocked: boolean }> } };
+export type BudgetQuery = { budget: { blocked: boolean, budget: { monthlyLimitUsd: number | null, dailyLimitUsd: number | null, alertThresholdPct: number, hardLimit: boolean, alertWebhook: string | null }, monthly: { totalCostUsd: number, totalCalls: number, totalTokens: number, byModel: unknown }, daily: { totalCostUsd: number, totalCalls: number, totalTokens: number, byModel: unknown }, alerts: Array<{ type: string, limit: number | null, current: number | null, pct: number | null, agentId: string | null, userId: string | null }>, perAgent: Array<{ agentId: string, name: string, limit: number, spent: number, blocked: boolean }>, perUser: Array<{ userId: string, name: string, limit: number, spent: number, blocked: boolean }> } };
 
 export type CostSummaryQueryVariables = Exact<{
   workspaceId: string | number;
@@ -166,7 +167,7 @@ export type CostBreakdownQueryVariables = Exact<{
 }>;
 
 
-export type CostBreakdownQuery = { costBreakdown: { totalCostUsd: number, totalCalls: number, byAgent: Array<{ agentId: string, calls: number, tokens: number, costUsd: number }>, byUser: Array<{ userId: string, calls: number, tokens: number, costUsd: number }> } };
+export type CostBreakdownQuery = { costBreakdown: { totalCostUsd: number, totalCalls: number, byAgent: Array<{ agentId: string, name: string, calls: number, tokens: number, costUsd: number }>, byUser: Array<{ userId: string, name: string, calls: number, tokens: number, costUsd: number }> } };
 
 export type EvalSuitesQueryVariables = Exact<{
   workspaceId: string | number;

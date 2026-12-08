@@ -1,14 +1,17 @@
 """AgentOS Studio - FastAPI Application Entry Point."""
 
 import asyncio
+import logging
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+
+logger = logging.getLogger(__name__)
 
 from app.api import router as api_router
 from app.core.collections import DEPLOYMENT_SETTINGS
@@ -572,6 +575,22 @@ app = FastAPI(
     description="Production-grade IDE for agentic AI systems",
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception):
+    """Unhandled route errors answer JSON, not a plain-text 500.
+
+    Starlette's default 500 body is plain text, so the dashboard error
+    card could never show the server message for a genuine 500. This
+    matches the {"detail": ...} shape the HTTPException paths already
+    use, so one error card covers both. HTTPException never reaches
+    here: FastAPI handles it first. The message stays generic on
+    purpose; the stack trace goes to the server log, not the client.
+    """
+    logger.exception("unhandled error on %s %s", request.method, request.url.path)
+    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+
 
 # CORS middleware
 app.add_middleware(

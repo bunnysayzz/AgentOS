@@ -330,7 +330,7 @@ async def get_run(
     agent = await _get_agent_or_404(db, workspace, agent_id)
     run = await _get_run_or_404(db, agent, run_id)
     steps = await run_store.list_steps(db, str(run["id"]))
-    return run_store.public_run(run, steps)
+    return run_store.public_run(run, steps, db=db)
 
 
 # ─── Re-attach to a run's stream ────────────────────────────────

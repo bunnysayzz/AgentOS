@@ -160,3 +160,92 @@ class TestMemorySessionList:
         )
         assert resp.status_code == 200
         assert resp.json() == []
+
+
+class TestMemoryAccessControl:
+    async def test_other_user_cannot_read_or_delete_entry_by_id(
+        self, client, auth_headers, second_user, test_workspace
+    ):
+        entry = (
+            await client.post(
+                f"/api/v1/workspaces/{test_workspace['id']}/memory",
+                json={"role": "user", "content": "private fact", "session_id": "s1"},
+                headers=auth_headers,
+            )
+        ).json()
+        other_headers = second_user["auth_headers"]
+        resp = await client.get(f"/api/v1/memory/{entry['id']}", headers=other_headers)
+        assert resp.status_code == 404
+        resp = await client.delete(f"/api/v1/memory/{entry['id']}", headers=other_headers)
+        assert resp.status_code == 404
+        # Still there for the owner: the refused delete changed nothing.
+        resp = await client.get(f"/api/v1/memory/{entry['id']}", headers=auth_headers)
+        assert resp.status_code == 200
+        assert resp.json()["content"] == "private fact"
+
+    async def test_session_endpoints_are_workspace_scoped(
+        self, client, auth_headers, second_user, test_workspace
+    ):
+        # Same session id in two workspaces: neither side sees the other.
+        await client.post(
+            f"/api/v1/workspaces/{test_workspace['id']}/memory",
+            json={"role": "user", "content": "ws1 entry", "session_id": "shared"},
+            headers=auth_headers,
+        )
+        other_ws = (
+            await client.post(
+                "/api/v1/workspaces/", json={"name": "Other"},
+                headers=second_user["auth_headers"],
+            )
+        ).json()
+        await client.post(
+            f"/api/v1/workspaces/{other_ws['id']}/memory",
+            json={"role": "user", "content": "ws2 entry", "session_id": "shared"},
+            headers=second_user["auth_headers"],
+        )
+        resp = await client.get(
+            f"/api/v1/workspaces/{other_ws['id']}/memory/sessions/shared",
+            headers=second_user["auth_headers"],
+        )
+        assert [e["content"] for e in resp.json()] == ["ws2 entry"]
+        # Clearing in ws1 leaves ws2 alone.
+        resp = await client.delete(
+            f"/api/v1/workspaces/{test_workspace['id']}/memory/sessions/shared",
+            headers=auth_headers,
+        )
+        assert resp.json()["deleted"] == 1
+        resp = await client.get(
+            f"/api/v1/workspaces/{other_ws['id']}/memory/sessions/shared",
+            headers=second_user["auth_headers"],
+        )
+        assert [e["content"] for e in resp.json()] == ["ws2 entry"]
+
+    async def test_search_ranks_unrated_entries_last(
+        self, client, auth_headers, test_workspace, db_session
+    ):
+        from app.services import memory_service
+
+        ids = []
+        for content in ["alpha one", "alpha two", "alpha three"]:
+            entry = (
+                await client.post(
+                    f"/api/v1/workspaces/{test_workspace['id']}/memory",
+                    json={"role": "user", "content": content, "session_id": "s1"},
+                    headers=auth_headers,
+                )
+            ).json()
+            ids.append(entry["id"])
+        # Middle importance on the first, low on the second, unrated third.
+        await memory_service.update_importance(db_session, ids[0], 0.5)
+        await memory_service.update_importance(db_session, ids[1], 0.1)
+        resp = await client.get(
+            f"/api/v1/workspaces/{test_workspace['id']}/memory/search",
+            params={"q": "alpha"},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        assert [e["content"] for e in resp.json()] == [
+            "alpha one",
+            "alpha two",
+            "alpha three",
+        ]

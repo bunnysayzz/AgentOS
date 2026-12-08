@@ -80,6 +80,7 @@ class PerAgentLimit:
     """One agent's monthly cap and spend."""
 
     agent_id: str
+    name: str
     limit: float
     spent: float
     blocked: bool
@@ -88,6 +89,7 @@ class PerAgentLimit:
     def from_row(row: dict) -> "PerAgentLimit":
         return PerAgentLimit(
             agent_id=str(row.get("agent_id") or ""),
+            name=str(row.get("name") or ""),
             limit=float(row.get("limit") or 0.0),
             spent=float(row.get("spent") or 0.0),
             blocked=bool(row.get("blocked", False)),
@@ -99,6 +101,7 @@ class PerUserLimit:
     """One user's monthly cap and spend."""
 
     user_id: str
+    name: str
     limit: float
     spent: float
     blocked: bool
@@ -107,6 +110,7 @@ class PerUserLimit:
     def from_row(row: dict) -> "PerUserLimit":
         return PerUserLimit(
             user_id=str(row.get("user_id") or ""),
+            name=str(row.get("name") or ""),
             limit=float(row.get("limit") or 0.0),
             spent=float(row.get("spent") or 0.0),
             blocked=bool(row.get("blocked", False)),
@@ -172,6 +176,7 @@ class AgentCostEntry:
     """Cost for one agent in a breakdown."""
 
     agent_id: str
+    name: str
     calls: int
     tokens: int
     cost_usd: float
@@ -180,6 +185,7 @@ class AgentCostEntry:
     def from_row(row: dict) -> "AgentCostEntry":
         return AgentCostEntry(
             agent_id=str(row.get("agent_id") or ""),
+            name=str(row.get("name") or ""),
             calls=int(row.get("calls") or 0),
             tokens=int(row.get("tokens") or 0),
             cost_usd=float(row.get("cost_usd") or 0.0),
@@ -191,6 +197,7 @@ class UserCostEntry:
     """Cost for one user in a breakdown."""
 
     user_id: str
+    name: str
     calls: int
     tokens: int
     cost_usd: float
@@ -199,6 +206,7 @@ class UserCostEntry:
     def from_row(row: dict) -> "UserCostEntry":
         return UserCostEntry(
             user_id=str(row.get("user_id") or ""),
+            name=str(row.get("name") or ""),
             calls=int(row.get("calls") or 0),
             tokens=int(row.get("tokens") or 0),
             cost_usd=float(row.get("cost_usd") or 0.0),

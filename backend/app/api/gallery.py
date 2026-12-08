@@ -69,7 +69,10 @@ async def list_gallery(
             headers={"WWW-Authenticate": "Bearer"},
         )
     agents, total = await agent_service.list_published_agents(
-        db, page=page, page_size=page_size
+        db, page=page, page_size=page_size,
+        # Signed-in callers never see the demo workspace, on any page.
+        # Guests still get the demo gallery.
+        include_demo=is_guest_user(current_user),
     )
     return [GalleryAgentResponse.model_validate(a) for a in agents]
 

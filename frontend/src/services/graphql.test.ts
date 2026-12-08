@@ -622,7 +622,7 @@ describe('PR 9 list fetchers', () => {
         daily: { totalCostUsd: 0.2, totalCalls: 2, totalTokens: 100, byModel: {} },
         alerts: [{ type: 'monthly', limit: 25, current: 1.5, pct: 6 }],
         blocked: false,
-        perAgent: [{ agentId: 'a1', limit: 5, spent: 1, blocked: false }],
+        perAgent: [{ agentId: 'a1', name: 'Researcher', limit: 5, spent: 1, blocked: false }],
         perUser: [],
       },
     })
@@ -632,7 +632,7 @@ describe('PR 9 list fetchers', () => {
     mockRequest.mockResolvedValueOnce({
       costBreakdown: {
         totalCostUsd: 1.5, totalCalls: 10,
-        byAgent: [{ agentId: 'a1', calls: 10, tokens: 500, costUsd: 1.5 }],
+        byAgent: [{ agentId: 'a1', name: 'Researcher', calls: 10, tokens: 500, costUsd: 1.5 }],
         byUser: [],
       },
     })
@@ -641,9 +641,10 @@ describe('PR 9 list fetchers', () => {
     expect(budget.monthly.total_cost_usd).toBe(1.5)
     expect(budget.budget.hard_limit).toBe(true)
     expect(budget.alerts).toEqual([{ type: 'monthly', limit: 25, current: 1.5, pct: 6 }])
+    expect(budget.per_agent).toEqual([{ agent_id: 'a1', name: 'Researcher', limit: 5, spent: 1, blocked: false }])
     expect(await fetchCostSummary({ workspaceId: 'ws-1', period: 'monthly' })).toMatchObject({ total_calls: 10 })
     const breakdown = await fetchCostBreakdown({ workspaceId: 'ws-1', period: 'monthly' })
-    expect(breakdown.by_agent).toEqual([{ agent_id: 'a1', calls: 10, tokens: 500, cost_usd: 1.5 }])
+    expect(breakdown.by_agent).toEqual([{ agent_id: 'a1', name: 'Researcher', calls: 10, tokens: 500, cost_usd: 1.5 }])
   })
 
   it('fetchEvalSuites and fetchEvalRuns map their rows', async () => {

@@ -86,7 +86,7 @@ async def get_session_memory(
 ):
     """Get all memory for a conversation session."""
     entries = await memory_service.list_session_memory(
-        db, session_id, agent_id=agent_id
+        db, session_id, agent_id=agent_id, workspace_id=workspace.id
     )
     return [MemoryEntryResponse.model_validate(e) for e in entries]
 
@@ -121,7 +121,7 @@ async def clear_session_memory(
     db: AnyDB = Depends(get_db),
 ):
     """Clear all memory for a session (Member+)."""
-    count = await memory_service.clear_session(db, session_id)
+    count = await memory_service.clear_session(db, session_id, workspace_id=workspace.id)
     return {"deleted": count, "session_id": session_id}
 
 
@@ -146,7 +146,8 @@ async def consolidate_memory(
     """
     if session_id:
         result = await memory_service.consolidate_session_memory(
-            db, session_id, agent_id=agent_id, max_entries=max_entries
+            db, session_id, agent_id=agent_id, max_entries=max_entries,
+            workspace_id=workspace.id,
         )
     else:
         result = await memory_service.consolidate_workspace_memory(
@@ -164,10 +165,17 @@ async def get_memory_entry(
     db: AnyDB = Depends(get_db),
     current_user: UserRow = Depends(get_current_active_user),
 ):
-    """Get a specific memory entry."""
+    """Get a specific memory entry.
+
+    The entry's own workspace gates the read: without the membership
+    check any signed-in user could read any other user's entry by id.
+    A non-member gets the same 404 as a missing entry, so the check
+    never confirms whether the id exists.
+    """
     entry = await memory_service.get_entry(db, entry_id)
     if entry is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Memory entry not found")
+    await _require_entry_workspace_access(db, current_user, entry)
     return MemoryEntryResponse.model_validate(entry)
 
 
@@ -180,9 +188,39 @@ async def delete_memory_entry(
     db: AnyDB = Depends(get_db),
     current_user: UserRow = Depends(get_current_active_user),
 ):
-    """Delete a specific memory entry."""
+    """Delete a specific memory entry (workspace Member+)."""
     entry = await memory_service.get_entry(db, entry_id)
     if entry is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Memory entry not found")
+    await _require_entry_workspace_access(
+        db, current_user, entry, minimum_role=MembershipRole.MEMBER
+    )
     await memory_service.delete_entry(db, entry)
     return None
+
+
+async def _require_entry_workspace_access(
+    db: AnyDB,
+    current_user: UserRow,
+    entry: dict,
+    minimum_role: MembershipRole | None = None,
+) -> None:
+    """Membership check for a by-id memory entry.
+
+    Maps a denied or missing workspace to 404: the by-id endpoints
+    must not confirm an entry exists to someone who cannot see its
+    workspace. Entries with no workspace stamped fail closed.
+    """
+    workspace_id = entry.get("workspace_id")
+    if not workspace_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Memory entry not found")
+    try:
+        await require_workspace_access(
+            db, current_user, str(workspace_id), minimum_role=minimum_role
+        )
+    except HTTPException as exc:
+        if exc.status_code in (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Memory entry not found"
+            ) from exc
+        raise

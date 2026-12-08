@@ -185,8 +185,8 @@ async def _parent_run_trace(db: AnyDB, run: dict) -> dict:
         if child is None:
             continue
         child_steps = await run_store.list_steps(db, str(child["id"]))
-        child_runs.append(run_store.public_run(child, child_steps))
-    return run_store.public_run(run, steps, child_runs=child_runs)
+        child_runs.append(run_store.public_run(child, child_steps, db=db))
+    return run_store.public_run(run, steps, child_runs=child_runs, db=db)
 
 
 async def run_team(

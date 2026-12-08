@@ -60,8 +60,35 @@ def new_id() -> str:
 
 
 def now_iso() -> str:
-    """Current UTC time as an ISO-8601 string (lexicographically sortable)."""
-    return datetime.now(timezone.utc).isoformat()
+    """Current UTC time as an ISO-8601 string (lexicographically sortable).
+
+    One format everywhere: the ``Z`` suffix. Rows written before this
+    landed carry ``+00:00`` instead, and a bare string compare of the
+    two formats misorders rows inside the same second (``Z`` sorts
+    after ``.``), so every compare goes through :func:`normalize_iso`.
+    """
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def normalize_iso(value: str | None) -> str:
+    """Rewrite an ISO timestamp to the one canonical form (``Z`` suffix).
+
+    Accepts ``+00:00`` rows, ``Z`` rows, and naive values (read as
+    UTC); unparseable or empty values come back as ``""`` so they sort
+    before any real timestamp instead of raising mid-query.
+    """
+    if not value:
+        return ""
+    text = str(value).strip()
+    if not text:
+        return ""
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def stamp(payload: dict) -> dict:

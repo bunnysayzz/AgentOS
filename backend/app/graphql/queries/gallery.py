@@ -49,7 +49,10 @@ async def resolve_gallery_agents(
     _check_gallery_public(ctx)
     rows, total = await fetch_all(
         lambda page, page_size: agent_service.list_published_agents(
-            ctx.db, page=page, page_size=page_size
+            ctx.db, page=page, page_size=page_size,
+            # Signed-in callers never see the demo workspace, on any
+            # page. Guests still get the demo gallery.
+            include_demo=ctx.is_guest,
         )
     )
     return build_connection(

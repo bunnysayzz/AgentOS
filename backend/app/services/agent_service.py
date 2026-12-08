@@ -7,11 +7,11 @@ import uuid
 from datetime import datetime, timezone
 
 from app.core import deployment
-from app.core.collections import AGENTS, GALLERY_SNAPSHOTS
+from app.core.collections import AGENTS, AGENT_TEAMS, GALLERY_SNAPSHOTS, ORCHESTRATORS, WORKSPACES
 from app.core.db import AnyDB, now_iso, stamp
 from app.core.enums import AgentStatus, ExecutionStatus
 from app.schemas.agent import AgentCreate, AgentExecutionCreate, AgentUpdate
-from app.services import auth_service, run_store, workspace_service
+from app.services import auth_service, memory_service, run_store, workspace_service
 
 # Fields frozen into a gallery snapshot at publish time: everything the
 # gallery serves and a clone copies. Anything not listed here (status,
@@ -304,6 +304,43 @@ async def delete_agent(db: AnyDB, agent: dict) -> None:
     # A deleted agent leaves the gallery too: drop its snapshots so no
     # frozen copy keeps serving after the live row is gone.
     _delete_snapshots(db, agent["id"])
+    # Its memories go with it: the rows stay listable by agent id
+    # otherwise, long after the agent is gone.
+    await memory_service.delete_agent_memories(db, agent["id"])
+    # And it leaves every orchestrator and team member list in the
+    # workspace, so the next run does not fail on a ghost member.
+    _prune_deleted_member(db, agent)
+
+
+def _prune_deleted_member(db: AnyDB, agent: dict) -> None:
+    """Drop a deleted agent from orchestrator/team member lists.
+
+    Validation only blocks adding deleted members; nothing pruned the
+    ones already listed, so the next run failed hard on the ghost. The
+    supervisor slot is cleared too when the deleted agent held it.
+    Member order is reindexed so the list stays gapless.
+    """
+    agent_id = str(agent["id"])
+    workspace_id = str(agent.get("workspace_id") or "")
+    for collection in (ORCHESTRATORS, AGENT_TEAMS):
+        for row in db.query(collection, "workspace_id", workspace_id):
+            if row.get("deleted_at"):
+                continue
+            members = [
+                m for m in (row.get("members") or [])
+                if str(m.get("agent_id") or "") != agent_id
+            ]
+            changed = len(members) != len(row.get("members") or [])
+            if str(row.get("supervisor_agent_id") or "") == agent_id:
+                row["supervisor_agent_id"] = None
+                row["supervisor_agent_name"] = None
+                changed = True
+            if not changed:
+                continue
+            for index, member in enumerate(members):
+                member["order"] = index
+            row["members"] = members
+            db.set(collection, row["id"], row)
 
 
 # ─── Gallery (publish / unpublish / clone) ─────────────
@@ -423,6 +460,15 @@ async def set_published(db: AnyDB, agent: dict, published: bool) -> dict:
     return agent
 
 
+def _is_demo_agent(db: AnyDB, agent: dict) -> bool:
+    """True when the agent lives in the public demo workspace."""
+    workspace_id = agent.get("workspace_id")
+    if not workspace_id:
+        return False
+    ws = db.get(WORKSPACES, str(workspace_id))
+    return bool(ws and ws.get("is_demo"))
+
+
 def _enrich_gallery_agent(db: AnyDB, agent: dict) -> dict:
     """Attach public metadata (author username, workspace name) to an agent."""
     ws = None
@@ -432,14 +478,20 @@ def _enrich_gallery_agent(db: AnyDB, agent: dict) -> dict:
     if ws and ws.get("owner_id"):
         owner = auth_service.get_user_by_id(db, ws["owner_id"]) or {}
     enriched = dict(agent)
-    enriched["author_username"] = (owner or {}).get("username") or "anonymous"
+    if ws and ws.get("is_demo"):
+        # The demo workspace owner is synthetic (demo-owner, no user
+        # row), so the lookup below falls back to "anonymous" for every
+        # demo agent. Demo agents are AgentOS's own.
+        enriched["author_username"] = "AgentOS"
+    else:
+        enriched["author_username"] = (owner or {}).get("username") or "anonymous"
     enriched["workspace_name"] = (ws or {}).get("name") or "Unknown workspace"
     enriched["tool_count"] = len(agent.get("tool_ids") or [])
     return enriched
 
 
 async def list_published_agents(
-    db: AnyDB, page: int = 1, page_size: int = 24
+    db: AnyDB, page: int = 1, page_size: int = 24, include_demo: bool = True
 ) -> tuple[list[dict], int]:
     """List all published agents (newest first) with author info.
 
@@ -447,8 +499,14 @@ async def list_published_agents(
     soft-deletes are filtered out in Python. What each row serves is the
     frozen snapshot, never the live row: editing a published agent does
     not move what the gallery shows until the next publish.
+
+    ``include_demo`` is False for signed-in callers: the demo workspace
+    must never be shown to a logged-in user on any page, and the gallery
+    is no exception. Guests still see the demo agents.
     """
     rows = [r for r in db.query(AGENTS, "published", True) if not r.get("deleted_at")]
+    if not include_demo:
+        rows = [r for r in rows if not _is_demo_agent(db, r)]
     views = []
     for r in rows:
         view = _published_view(db, r)
