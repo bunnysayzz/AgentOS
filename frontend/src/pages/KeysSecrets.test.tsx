@@ -42,7 +42,7 @@ describe('KeysSecrets', () => {
 
   it('labels the four kinds and links each to its home', async () => {
     renderPage()
-    expect(await screen.findByText('Keys & Secrets')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Keys & Secrets' })).toBeInTheDocument()
     expect(screen.getByText('Provider keys')).toBeInTheDocument()
     expect(screen.getByText('Workspace secrets')).toBeInTheDocument()
     expect(screen.getByText('MCP server keys')).toBeInTheDocument()
