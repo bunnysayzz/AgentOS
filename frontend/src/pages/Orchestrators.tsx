@@ -25,6 +25,7 @@ interface OrchestratorMember {
   description?: string
   tool_name?: string
   order?: number
+  deleted?: boolean
 }
 
 interface Orchestrator {
@@ -33,6 +34,7 @@ interface Orchestrator {
   description?: string
   supervisor_agent_id?: string | null
   supervisor_agent_name?: string | null
+  supervisor_deleted?: boolean
   members: OrchestratorMember[]
   strategy: string
   max_handoffs: number
@@ -219,6 +221,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
           description: data.description,
           supervisor_agent_id: data.supervisor_agent_id ?? null,
           supervisor_agent_name: data.supervisor_agent_name ?? undefined,
+          supervisor_deleted: data.supervisor_deleted ?? false,
           members: (data.members ?? []).map((m) => ({
             agent_id: m.agent_id,
             agent_name: m.agent_name,
@@ -226,6 +229,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
             description: m.description,
             tool_name: m.tool_name,
             order: m.order,
+            deleted: m.deleted ?? false,
           })),
           strategy: data.strategy,
           max_handoffs: data.max_handoffs,
@@ -330,11 +334,15 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                 )}
                 {orchestrator.supervisor_agent_id && (
                   <p className="mt-1 text-sm">
-                    Supervisor: {agentName(orchestrator.supervisor_agent_id)}
+                    Supervisor: {orchestrator.supervisor_agent_name ?? agentName(orchestrator.supervisor_agent_id)}
+                    {orchestrator.supervisor_deleted ? ' (deleted)' : ''}
                   </p>
                 )}
                 <p className="text-sm text-[var(--hatch-widget-muted)]">
-                  Members: {orchestrator.members.map((m) => agents.find((a) => a.id === m.agent_id)?.name ?? m.agent_name ?? m.agent_id).join(', ')}
+                  Members: {orchestrator.members.map((m) => {
+                    const name = agents.find((a) => a.id === m.agent_id)?.name ?? m.agent_name ?? m.agent_id
+                    return m.deleted ? `${name} (deleted)` : name
+                  }).join(', ')}
                 </p>
                 <p className="text-xs text-[var(--hatch-widget-muted)]">
                   {orchestrator.strategy} strategy, max {orchestrator.max_handoffs} handoffs per run

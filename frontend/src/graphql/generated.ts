@@ -31,7 +31,7 @@ export type OrchestratorsQueryVariables = Exact<{
 }>;
 
 
-export type OrchestratorsQuery = { orchestrators: { edges: Array<{ node: { id: string, name: string, description: string | null, supervisorAgentId: string | null, supervisorAgentName: string | null, strategy: string, maxHandoffs: number, maxRetriesPerMember: number, createdAt: string, members: Array<{ agentId: string, agentName: string | null, role: string, description: string | null, toolName: string | null, order: number }> } }> } };
+export type OrchestratorsQuery = { orchestrators: { edges: Array<{ node: { id: string, name: string, description: string | null, supervisorAgentId: string | null, supervisorAgentName: string | null, supervisorDeleted: boolean, strategy: string, maxHandoffs: number, maxRetriesPerMember: number, createdAt: string, members: Array<{ agentId: string, agentName: string | null, role: string, description: string | null, toolName: string | null, order: number, deleted: boolean }> } }> } };
 
 export type TeamsQueryVariables = Exact<{
   workspaceId: string | number;

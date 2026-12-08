@@ -117,6 +117,9 @@ def _install_gateway(monkeypatch, raw_script, plain_script, recorded=None):
 
     When ``recorded`` is given, every plain request is appended to it
     first, so a test can assert what a member was actually asked.
+    A script entry that is an exception is raised instead of
+    returned, so a test can make a member fail with a genuine error
+    (a failed model call) rather than a scripted error reply.
     """
     raw_calls = {"n": 0}
     plain_calls = {"n": 0}
@@ -125,6 +128,8 @@ def _install_gateway(monkeypatch, raw_script, plain_script, recorded=None):
         raw_calls["n"] += 1
         assert raw_calls["n"] <= len(raw_script), f"unexpected raw call {raw_calls['n']}"
         resp = raw_script[raw_calls["n"] - 1]
+        if isinstance(resp, BaseException):
+            raise resp
         record_ledger_row(db, request, resp, kwargs)
         return resp
 
@@ -134,6 +139,8 @@ def _install_gateway(monkeypatch, raw_script, plain_script, recorded=None):
         plain_calls["n"] += 1
         assert plain_calls["n"] <= len(plain_script), f"unexpected plain call {plain_calls['n']}"
         resp = plain_script[plain_calls["n"] - 1]
+        if isinstance(resp, BaseException):
+            raise resp
         record_ledger_row(db, request, resp, kwargs)
         return resp
 
@@ -479,7 +486,10 @@ class TestSequentialStrategy:
             monkeypatch,
             raw_script=[],
             plain_script=[
-                _plain_response("\u26a0\ufe0f All providers unavailable for this request."),
+                # A genuine member failure (the model call itself
+                # blew up), not a provider outage: only that kind
+                # is worth one retry.
+                RuntimeError("model blew up"),
                 _plain_response("Fusion facts: ITER first plasma planned for the 2030s."),
                 _plain_response("Draft: fusion energy is making steady progress."),
             ],
@@ -506,7 +516,6 @@ class TestSequentialStrategy:
             raw_script=[],
             plain_script=[
                 _plain_response("\u26a0\ufe0f All providers unavailable for this request."),
-                _plain_response("\u26a0\ufe0f All providers unavailable for this request."),
                 _plain_response("Draft from general knowledge only."),
             ],
             recorded=recorded,
@@ -520,10 +529,12 @@ class TestSequentialStrategy:
         body = resp.json()
         assert body["status"] == "completed", body
         assert body["output"] == "Draft from general knowledge only."
-        assert [c["status"] for c in body["child_runs"]] == ["failed", "failed", "completed"]
+        # The researcher failed once and was not retried: a provider
+        # outage is not a retryable failure. The writer still ran.
+        assert [c["status"] for c in body["child_runs"]] == ["failed", "completed"]
         # The writer was told the research failed, and still ran.
-        assert "failed" in _request_text(recorded[2]).lower()
-        assert "Research fusion energy" in _request_text(recorded[2])
+        assert "failed" in _request_text(recorded[1]).lower()
+        assert "Research fusion energy" in _request_text(recorded[1])
 
 
 class TestParallelStrategy:
@@ -580,10 +591,10 @@ class TestParallelStrategy:
     ):
         orch = await _create_orchestrator(client, auth_headers, setup, strategy="parallel", with_supervisor=True)
         _install_role_gateway(monkeypatch, {
-            # The researcher fails both attempts (one retry), the
-            # writer succeeds, and the synthesis runs on what is left.
+            # The researcher fails once (a provider outage is not
+            # retried), the writer succeeds, and the synthesis runs
+            # on what is left.
             "researcher": [
-                _plain_response("\u26a0\ufe0f All providers unavailable for this request."),
                 _plain_response("\u26a0\ufe0f All providers unavailable for this request."),
             ],
             "writer": [_plain_response("Draft: fusion energy is making steady progress.")],
@@ -599,12 +610,12 @@ class TestParallelStrategy:
         body = resp.json()
         assert body["status"] == "completed", body
         assert "writer only" in (body["output"] or "")
-        # First pass in member order, then the retry appended after it.
+        # First pass in member order, then the synthesis.
         assert [c["status"] for c in body["child_runs"]] == [
-            "failed", "completed", "failed", "completed",
+            "failed", "completed", "completed",
         ]
         assert [c["agent_name"] for c in body["child_runs"]] == [
-            "Researcher", "Writer", "Researcher", "Coordinator",
+            "Researcher", "Writer", "Coordinator",
         ]
 
 
@@ -678,11 +689,12 @@ class TestMemberNamesStayLive:
         assert "Deep Researcher" in names
         assert "Researcher" not in names
 
-    async def test_delete_prunes_member_from_list(
+    async def test_delete_keeps_member_as_deleted_placeholder(
         self, client, auth_headers, setup
     ):
-        """Deleting a member agent drops it from the member list, so
-        the next run does not fail on the ghost."""
+        """Deleting a member agent keeps it in the member list as a
+        deleted placeholder: the card keeps showing its stored name,
+        and the stored strategy is untouched."""
         orch = await _create_orchestrator(client, auth_headers, setup)
         resp = await client.delete(
             f"/api/v1/workspaces/{setup['ws']['id']}/agents/{setup['writer']['id']}",
@@ -693,6 +705,90 @@ class TestMemberNamesStayLive:
         assert resp.status_code == 200, resp.text
         rows = resp.json()["orchestrators"]
         assert len(rows) == 1
-        member_ids = [m["agent_id"] for m in rows[0]["members"]]
-        assert setup["writer"]["id"] not in member_ids
-        assert setup["researcher"]["id"] in member_ids
+        assert rows[0]["strategy"] == "supervisor"
+        members = rows[0]["members"]
+        assert [m["agent_id"] for m in members] == [
+            setup["researcher"]["id"],
+            setup["writer"]["id"],
+        ]
+        writer = next(m for m in members if m["agent_id"] == setup["writer"]["id"])
+        assert writer["agent_name"] == "Writer"
+        assert writer["deleted"] is True
+        researcher = next(m for m in members if m["agent_id"] == setup["researcher"]["id"])
+        assert researcher.get("deleted") is not True
+
+    async def test_delete_keeps_supervisor_slot_and_strategy(
+        self, client, auth_headers, setup
+    ):
+        """Deleting the supervisor agent keeps its id and stored name
+        on the card, flagged deleted, and the strategy stays
+        supervisor: deleting members never rewrites the strategy."""
+        orch = await _create_orchestrator(client, auth_headers, setup)
+        resp = await client.delete(
+            f"/api/v1/workspaces/{setup['ws']['id']}/agents/{setup['supervisor']['id']}",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 204, resp.text
+        resp = await client.get(_orchestrators_url(setup), headers=auth_headers)
+        assert resp.status_code == 200, resp.text
+        rows = resp.json()["orchestrators"]
+        assert len(rows) == 1
+        assert rows[0]["strategy"] == "supervisor"
+        assert rows[0]["supervisor_agent_id"] == setup["supervisor"]["id"]
+        assert rows[0]["supervisor_agent_name"] == "Coordinator"
+        assert rows[0]["supervisor_deleted"] is True
+        assert len(rows[0]["members"]) == 2
+
+
+class TestRetryOnlyOnGenuineFailure:
+    """A provider outage is not a member failure: the member never
+    ran, and an immediate retry hits the same dead gateway. Each
+    member is delegated exactly once per run in that case (7 members,
+    7 handoffs, not 14); only a genuine failure is retried."""
+
+    async def test_sequential_provider_outage_delegates_each_member_once(
+        self, client, auth_headers, setup, monkeypatch
+    ):
+        orch = await _create_orchestrator(client, auth_headers, setup, strategy="sequential", with_supervisor=False)
+        _install_gateway(
+            monkeypatch,
+            raw_script=[],
+            plain_script=[
+                _plain_response("\u26a0\ufe0f All providers unavailable for this request."),
+                _plain_response("\u26a0\ufe0f All providers unavailable for this request."),
+            ],
+        )
+        resp = await client.post(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs",
+            json={"input": "Research fusion energy, then write a short brief."},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "failed", body
+        assert body["error"] == "all members failed", body
+        assert body["handoffs"] == 2, body
+        assert [c["agent_name"] for c in body["child_runs"]] == ["Researcher", "Writer"]
+        assert [c["status"] for c in body["child_runs"]] == ["failed", "failed"]
+
+    async def test_parallel_provider_outage_delegates_each_member_once(
+        self, client, auth_headers, setup, monkeypatch
+    ):
+        orch = await _create_orchestrator(client, auth_headers, setup, strategy="parallel", with_supervisor=False)
+        _install_role_gateway(monkeypatch, {
+            "researcher": [_plain_response("\u26a0\ufe0f All providers unavailable for this request.")],
+            "writer": [_plain_response("\u26a0\ufe0f All providers unavailable for this request.")],
+        })
+        resp = await client.post(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs",
+            json={"input": "Give me fusion energy facts and a short draft."},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "failed", body
+        assert body["error"] == "all members failed", body
+        assert body["handoffs"] == 2, body
+        assert len(body["child_runs"]) == 2
+        assert {c["agent_name"] for c in body["child_runs"]} == {"Researcher", "Writer"}
+        assert {c["status"] for c in body["child_runs"]} == {"failed"}
