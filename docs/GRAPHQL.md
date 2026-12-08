@@ -175,8 +175,7 @@ problem.
 
 ## What stays on REST
 
-Anything not in the schema belongs here. The full list, with reasons,
-is in `~/agentos-graphql/ARCHITECTURE.md` section 6; the short version:
+Anything not in the schema stays on REST. The short version:
 
 - Run start and run streaming (`POST .../runs`, `GET .../runs/{id}/stream`):
   long-running work in sync, SSE stream, and background modes. A

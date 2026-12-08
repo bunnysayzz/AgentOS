@@ -6,9 +6,10 @@ data model, and auth flow.
 
 ## Install and run
 
-- Local dev (shared mode, Firebase): [README: Quick start](../README.md#quick-start-local-dev)
-- Local mode, no Firebase and no account: [README: Run locally with no Firebase / no account](../README.md#run-locally-with-no-firebase--no-account)
-- Deploy on Render: [README: Deploy on Render](../README.md#deploy-on-render-one-service-one-url)
+- Local mode, no Firebase and no account: [README: Quick start](../README.md#fastest-path-local-mode-no-firebase-no-account)
+- Shared mode, multi-user with Firebase: [README: Quick start](../README.md#shared-mode-multi-user-with-firebase)
+- Deploy (Render, Docker, Railway, Fly.io): [README: Deploy](../README.md#deploy) and [DEPLOYMENT.md](DEPLOYMENT.md)
+- Storage backends (Firestore, SQLite, Postgres, MySQL, MongoDB): [STORAGE_BACKENDS.md](STORAGE_BACKENDS.md)
 - Contributing, checks, and PR process: [CONTRIBUTING](../CONTRIBUTING.md)
 
 ## Auth modes

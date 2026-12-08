@@ -13,7 +13,9 @@ UI polish, and code.
 
 ## Local setup
 
-Prereqs: Python 3.11+, Node 20+, and a Firebase project with Firestore + Auth.
+Prereqs: Python 3.11+, Node 20+. A Firebase project with Firestore + Auth
+is only needed for shared mode; local mode needs no Firebase (see the
+README quick start).
 
 ```bash
 # Backend (terminal 1)
@@ -26,7 +28,7 @@ uvicorn app.main:app --reload --port 8000
 # Frontend (terminal 2)
 cd frontend
 npm install
-cp .env.example .env            # fill in VITE_API_URL + Firebase web config
+cp .env.example .env            # fill in the VITE_FIREBASE_* web config for Google Sign-In
 npm run dev                     # → http://localhost:5173
 ```
 

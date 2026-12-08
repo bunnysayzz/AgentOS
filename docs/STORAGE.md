@@ -17,7 +17,7 @@ plainly instead of pretending otherwise.
 
 ## Configuration
 
-Precedence, like every other deployment setting: env var > `agentos.config.yaml`
+Precedence, like every other deployment setting: env var > `agentos.yaml`
 > Admin UI saved value > default.
 
 | Setting | Env var | Default |
@@ -31,7 +31,7 @@ Precedence, like every other deployment setting: env var > `agentos.config.yaml`
 | Addressing style | `S3_ADDRESSING_STYLE` (`auto` \| `path` \| `virtual`) | `auto` |
 | Key prefix | `S3_KEY_PREFIX` | `agentos/` |
 
-In `agentos.config.yaml` the same keys are `storage_provider`,
+In `agentos.yaml` the same keys are `storage_provider`,
 `s3_endpoint_url`, `s3_bucket_name`, `s3_region_name`, `s3_access_key_id`,
 `s3_addressing_style`, `s3_key_prefix` (plus `s3_secret_access_key`,
 though env is the preferred place for the secret).
