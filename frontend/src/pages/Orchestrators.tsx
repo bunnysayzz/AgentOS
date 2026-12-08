@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { BotIcon, EditIcon, PlayIcon, PlusIcon } from '@/components/Icons'
+import { BotIcon, EditIcon, PlayIcon, PlusIcon, Trash2Icon } from '@/components/Icons'
 import api from '@/services/api'
 import { fetchOrchestrators, fetchWorkflows, type ListOrchestrator } from '@/services/graphql'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 import { useIsGuest } from '@/utils/guest'
+import { confirm } from '@/stores/confirmStore'
 import type { WF } from '@/pages/WorkflowDetail'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import PageHeader from '@/components/PageHeader'
@@ -115,6 +117,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
   const { workspaceId: paramWsId } = useParams<{ workspaceId?: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const isGuest = useIsGuest()
+  const { canWrite } = useWorkspaceRole(wsId)
   const [showCreate, setShowCreate] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [form, setForm] = useState(DEFAULT_FORM)
@@ -264,6 +267,27 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
     onError: (err: unknown) => toast.error('Could not run orchestrator', apiErrorMessage(err)),
   })
 
+  // ── Delete an orchestrator ──
+  // The backend endpoint existed all along; the page just never
+  // called it, so the card had no delete control and selecting it
+  // only opened the run panel. Member+ may delete (the API enforces
+  // it); guests never see the button. Deleting the selected one
+  // clears the detail panel instead of leaving it pointing at a
+  // row that is gone.
+  const { mutate: deleteOrchestrator, isPending: deleting } = useMutation({
+    mutationFn: (id: string) => api.delete(`/workspaces/${wsId}/orchestrators/${id}`),
+    onSuccess: (_data, id) => {
+      qc.invalidateQueries({ queryKey: keys.orchestrators(wsId) })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      if (selectedId === id) {
+        setSelectedId(null)
+        setRunResult(null)
+      }
+      toast.success('Orchestrator deleted', 'The orchestrator was deleted.')
+    },
+    onError: (err: unknown) => toast.error('Could not delete orchestrator', apiErrorMessage(err)),
+  })
+
   // Runs for the selected orchestrator, newest first, with trigger source.
   const { data: orchestratorRunsData } = useQuery({
     queryKey: keys.orchestratorRuns(wsId, selectedId),
@@ -326,13 +350,34 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="space-y-3">
             {orchestrators.map((orchestrator) => (
-              <button
+              <div
                 key={orchestrator.id}
-                type="button"
+                role="button"
+                tabIndex={0}
                 onClick={() => { setSelectedId(orchestrator.id); setRunResult(null) }}
-                className={`card w-full text-left ${selectedId === orchestrator.id ? 'ring-2 ring-[var(--hatch-widget-accent)]' : ''}`}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    setSelectedId(orchestrator.id)
+                    setRunResult(null)
+                  }
+                }}
+                className={`card w-full cursor-pointer text-left ${selectedId === orchestrator.id ? 'ring-2 ring-[var(--hatch-widget-accent)]' : ''}`}
               >
-                <div className="font-medium">{orchestrator.name}</div>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="font-medium">{orchestrator.name}</div>
+                  {canWrite && (
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); confirm.danger('Delete orchestrator?', `Delete "${orchestrator.name}"? This cannot be undone.`, async () => deleteOrchestrator(orchestrator.id), 'Delete orchestrator') }}
+                      className="shrink-0 p-1.5 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
+                      title="Delete orchestrator"
+                      aria-label={`Delete ${orchestrator.name}`}
+                    >
+                      <Trash2Icon size={15} />
+                    </button>
+                  )}
+                </div>
                 {orchestrator.description && (
                   <p className="text-sm text-[var(--hatch-widget-muted)]">{orchestrator.description}</p>
                 )}
@@ -351,7 +396,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                 <p className="text-xs text-[var(--hatch-widget-muted)]">
                   {orchestrator.strategy} strategy, max {orchestrator.max_handoffs} handoffs per run
                 </p>
-              </button>
+              </div>
             ))}
           </div>
 
@@ -390,6 +435,16 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                 >
                   <EditIcon size={14} /> {openingCanvas ? 'Opening…' : 'Edit in canvas'}
                 </button>
+                {canWrite && (
+                  <button
+                    type="button"
+                    className="btn-secondary flex items-center gap-2 text-sm text-red-400 hover:text-red-300"
+                    disabled={deleting}
+                    onClick={() => confirm.danger('Delete orchestrator?', `Delete "${selected.name}"? This cannot be undone.`, async () => deleteOrchestrator(selected.id), 'Delete orchestrator')}
+                  >
+                    <Trash2Icon size={14} /> {deleting ? 'Deleting…' : 'Delete'}
+                  </button>
+                )}
               </div>
               {runResult && (
                 <div className="space-y-3">

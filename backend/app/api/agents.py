@@ -145,15 +145,25 @@ async def update_agent(
     return AgentResponse.model_validate(agent)
 
 
-@router.delete("/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{agent_id}", status_code=status.HTTP_200_OK)
 async def delete_agent(
     agent: dict = Depends(get_agent_or_404),
     workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: AnyDB = Depends(get_db),
 ):
-    """Delete an agent (Admin+)."""
-    await agent_service.delete_agent(db, agent)
-    return None
+    """Delete an agent (Admin+).
+
+    200, not 204: the body names the workflows left with nodes bound
+    to this agent, so the client can warn about the orphaned nodes
+    instead of the delete looking clean while a workflow quietly
+    breaks. No affected workflows means an empty list.
+    """
+    affected = await agent_service.delete_agent(db, agent)
+    return {
+        "deleted": True,
+        "agent_id": str(agent["id"]),
+        "affected_workflows": affected,
+    }
 
 
 # ─── Gallery publishing ───────────────────────────────

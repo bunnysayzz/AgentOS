@@ -279,12 +279,13 @@ class TestAgentMutations:
             f"""mutation {{
               deleteAgent(workspaceId: "{test_workspace["id"]}",
                 id: "{agent['id']}") {{
-                success agent {{ id name status }}
+                success affectedWorkflows agent {{ id name status }}
               }}
             }}""",
             auth_headers,
         )
         assert data["deleteAgent"]["success"] is True
+        assert data["deleteAgent"]["affectedWorkflows"] == []
         assert data["deleteAgent"]["agent"]["id"] == agent["id"]
         body = await _gql(
             client,

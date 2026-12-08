@@ -252,9 +252,14 @@ function AgentsContent({ wsId }: { wsId: string }) {
 
   // ── Delete an agent ──
   // Same confirm-then-delete as the Tools page, Admin only. The list
-  // had no delete control at all, same as the detail page.
+  // had no delete control at all, same as the detail page. The delete
+  // answers which workflows are left with nodes bound to this agent:
+  // those nodes are flagged orphaned on the canvas, and the toast
+  // names the workflows instead of the delete looking clean while a
+  // workflow quietly breaks.
   const { mutate: deleteAgent } = useMutation({
-    mutationFn: (agentId: string) => api.delete(`/workspaces/${wsId}/agents/${agentId}`),
+    mutationFn: (agentId: string) =>
+      api.delete(`/workspaces/${wsId}/agents/${agentId}`).then((r) => r.data),
     // Drop the row from the list at once (same optimistic pattern as
     // PR #218 for workspaces and PR #243 elsewhere): invalidate-only
     // left the deleted agent in the list and the count until the
@@ -273,11 +278,20 @@ function AgentsContent({ wsId }: { wsId: string }) {
       if (ctx?.previous) qc.setQueryData(keys.agents(wsId), ctx.previous)
       toast.error('Could not delete agent', apiErrorMessage(err))
     },
-    onSuccess: () => {
-      toast.success('Agent deleted', 'The agent was deleted.')
+    onSuccess: (data) => {
+      const affected = (data?.affected_workflows ?? []) as { name: string }[]
+      if (affected.length > 0) {
+        toast.warning(
+          'Agent deleted',
+          `Its nodes in ${affected.map((w) => `"${w.name}"`).join(', ')} are now orphaned - rebind or delete them on the canvas.`,
+        )
+      } else {
+        toast.success('Agent deleted', 'The agent was deleted.')
+      }
     },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+      qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
       qc.invalidateQueries({ queryKey: keys.dashboardStats() })
     },
   })

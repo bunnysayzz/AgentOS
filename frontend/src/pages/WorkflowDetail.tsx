@@ -2,10 +2,12 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   ActivityIcon, AlertTriangleIcon, ArrowLeftIcon, CheckIcon, ChevronRightIcon,
-  EyeIcon, LayersIcon, PauseIcon, PlayIcon, RefreshCwIcon, StopIcon, WorkflowIcon,
+  EyeIcon, LayersIcon, PauseIcon, PlayIcon, RefreshCwIcon, StopIcon, Trash2Icon, WorkflowIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
+import { confirm } from '@/stores/confirmStore'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
@@ -65,6 +67,7 @@ export default function WorkflowDetail() {
 function WorkflowDetailContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
+  const { canAdmin } = useWorkspaceRole(wsId)
   const { id: workflowId, workspaceId: paramWsId } = useParams<{ id?: string; workspaceId?: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const { data: workflows, isLoading } = useQuery({
@@ -138,6 +141,22 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
     mutationFn: () => api.post<WorkflowExecution>(`/workspaces/${wsId}/workflows/${workflowId}/execute`).then((r) => r.data),
     onSuccess: () => invalidateExecs(),
     onError: (err: unknown) => toast.error('Execute failed', apiErrorMessage(err)),
+  })
+
+  // ── Delete the whole workflow ──
+  // Same endpoint as the list row; this one sits in the header so it
+  // is reachable from every tab, canvas included. Admin only (the
+  // API enforces it). Success lands back on the list: the detail
+  // page has nothing to show for a deleted workflow.
+  const { mutate: deleteWorkflow, isPending: deleting } = useMutation({
+    mutationFn: () => api.delete(`/workspaces/${wsId}/workflows/${workflowId}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      toast.success('Workflow deleted', `"${wf?.name ?? 'Workflow'}" was deleted.`)
+      navigate(backPath)
+    },
+    onError: (err: unknown) => toast.error('Could not delete workflow', apiErrorMessage(err)),
   })
 
   const execMutations = {
@@ -225,6 +244,16 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
           <>
             <span className={cn('chip', wf.status === 'active' ? 'text-emerald-400 bg-emerald-500/10' : 'text-surface-400')}>{wf.status}</span>
             <span className="chip text-xs">{wf.trigger_type || 'manual'}</span>
+            {canAdmin && (
+              <button
+                type="button"
+                onClick={() => confirm.danger('Delete workflow?', `Delete "${wf.name}"? This cannot be undone.`, async () => deleteWorkflow(), 'Delete workflow')}
+                disabled={deleting}
+                className="btn-secondary flex items-center gap-2 text-sm text-red-400 hover:text-red-300"
+              >
+                <Trash2Icon size={14} /> {deleting ? 'Deleting…' : 'Delete'}
+              </button>
+            )}
           </>
         }
       />

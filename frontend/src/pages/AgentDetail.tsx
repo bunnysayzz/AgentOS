@@ -259,9 +259,11 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   // ── Delete this agent ──
   // The backend endpoint existed all along; the page just never
   // called it, so the header showed Edit and no Delete. Same
-  // confirm-then-delete as the Tools page, Admin only.
+  // confirm-then-delete as the Tools page, Admin only. The delete
+  // answers which workflows are left with orphaned nodes, and the
+  // toast names them.
   const { mutate: deleteAgent, isPending: deleting } = useMutation({
-    mutationFn: () => api.delete(`/workspaces/${wsId}/agents/${agentId}`),
+    mutationFn: () => api.delete(`/workspaces/${wsId}/agents/${agentId}`).then((r) => r.data),
     // Same optimistic removal as the list page: drop the row from
     // the shared agents cache at once, so a back navigation never
     // shows the deleted agent while the refetch is in flight.
@@ -277,12 +279,21 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
       if (ctx?.previous) qc.setQueryData(keys.agents(wsId), ctx.previous)
       toast.error('Could not delete agent', apiErrorMessage(err))
     },
-    onSuccess: () => {
-      toast.success('Agent deleted', 'The agent was deleted.')
+    onSuccess: (data) => {
+      const affected = (data?.affected_workflows ?? []) as { name: string }[]
+      if (affected.length > 0) {
+        toast.warning(
+          'Agent deleted',
+          `Its nodes in ${affected.map((w) => `"${w.name}"`).join(', ')} are now orphaned - rebind or delete them on the canvas.`,
+        )
+      } else {
+        toast.success('Agent deleted', 'The agent was deleted.')
+      }
       navigate(backPath)
     },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+      qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
       qc.invalidateQueries({ queryKey: keys.dashboardStats() })
     },
   })

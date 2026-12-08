@@ -496,6 +496,31 @@ describe('disconnected nodes warn, never block save (W-P0-2 / C-P2-1)', () => {
     expect(result.nodeErrors.c).toContain("condition node: unknown operator 'bogus'")
   })
 
+  it('validateDagClient warns on a node whose agent was deleted, but still lets it save', () => {
+    const dag: DagDefinition = {
+      nodes: [
+        { id: 'a', type: 'agent', name: 'A', config: { agent_id: 'a1', agent_deleted: true } },
+        { id: 'b', type: 'agent', name: 'B', config: { agent_id: 'a2' } },
+      ],
+      edges: [
+        { source: 'trigger', target: 'a' },
+        { source: 'a', target: 'b' },
+      ],
+    }
+    const result = validateDagClient(dag, REGISTRY)
+    // A warning, never an error: the workflow must still save so the
+    // node can be rebound or deleted on the canvas.
+    expect(result.nodeErrors.a).toBeUndefined()
+    expect(result.errors).toEqual([])
+    expect(result.nodeWarnings.a).toContain(
+      'agent was deleted - rebind this node to a live agent or delete it',
+    )
+    expect(result.warnings).toContain(
+      "Node 'A': agent was deleted - rebind it to a live agent or delete it",
+    )
+    expect(result.nodeWarnings.b).toBeUndefined()
+  })
+
   it('store keeps a disconnected node saveable and surfaces the warning', () => {
     const s = useCanvasStore.getState()
     s.loadDag(

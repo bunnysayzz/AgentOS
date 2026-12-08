@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime, timezone
 
 from app.core import deployment
-from app.core.collections import AGENTS, AGENT_TEAMS, GALLERY_SNAPSHOTS, ORCHESTRATORS, WORKSPACES
+from app.core.collections import AGENTS, AGENT_TEAMS, GALLERY_SNAPSHOTS, ORCHESTRATORS, WORKFLOWS, WORKSPACES
 from app.core.db import AnyDB, now_iso, stamp
 from app.core.enums import AgentStatus, ExecutionStatus
 from app.schemas.agent import AgentCreate, AgentExecutionCreate, AgentUpdate
@@ -294,8 +294,16 @@ async def update_agent(db: AnyDB, agent: dict, agent_in: AgentUpdate) -> dict:
     return agent
 
 
-async def delete_agent(db: AnyDB, agent: dict) -> None:
-    """Soft-delete an agent."""
+async def delete_agent(db: AnyDB, agent: dict) -> list[dict]:
+    """Soft-delete an agent.
+
+    Returns the workflows left with nodes bound to it, so the caller
+    can warn about them: [{id, name, nodes: [node names]}]. The nodes
+    themselves are marked, not removed: deleting them silently would
+    rewrite the workflow behind the user's back, while a marked node
+    shows up visibly orphaned on the canvas until it is rebound or
+    deleted there.
+    """
     agent["deleted_at"] = now_iso()
     agent["status"] = AgentStatus.ARCHIVED.value
     agent["published"] = False
@@ -312,6 +320,52 @@ async def delete_agent(db: AnyDB, agent: dict) -> None:
     # And it leaves every orchestrator and team member list in the
     # workspace, so the next run does not fail on a ghost member.
     _prune_deleted_member(db, agent)
+    # Workflow nodes are the one place it is NOT pruned: an agent node
+    # only holds the id in its config, so without this the workflow
+    # keeps pointing at a deleted agent and fails at run time with
+    # nothing on the canvas saying why.
+    return _mark_deleted_agent_workflow_nodes(db, agent)
+
+
+def _mark_deleted_agent_workflow_nodes(db: AnyDB, agent: dict) -> list[dict]:
+    """Flag workflow nodes bound to a deleted agent.
+
+    Walks every live workflow in the workspace, including loop and
+    iteration bodies, and sets ``config.agent_deleted`` on agent and
+    agent_call nodes whose ``config.agent_id`` is the deleted agent.
+    The agent id stays in the config so the node still says which
+    agent it lost, and a later save that rebinds the node to a live
+    agent clears the flag (see workflow_service.update_workflow).
+    """
+    agent_id = str(agent["id"])
+    workspace_id = str(agent.get("workspace_id") or "")
+    affected: list[dict] = []
+    for row in db.query(WORKFLOWS, "workspace_id", workspace_id):
+        if row.get("deleted_at"):
+            continue
+        dag = row.get("dag_definition") or {}
+        orphaned: list[str] = []
+
+        def walk(nodes: list) -> None:
+            for node in nodes or []:
+                if not isinstance(node, dict):
+                    continue
+                ntype = str(node.get("type") or "").lower()
+                config = node.get("config") or {}
+                if ntype in ("agent", "agent_call"):
+                    if str(config.get("agent_id") or "") == agent_id:
+                        config["agent_deleted"] = True
+                        node["config"] = config
+                        orphaned.append(str(node.get("name") or node.get("id") or "agent node"))
+                elif ntype in ("loop", "iteration"):
+                    walk(config.get("nodes") or [])
+
+        walk(dag.get("nodes") or [])
+        if orphaned:
+            row["dag_definition"] = dag
+            db.set(WORKFLOWS, row["id"], row)
+            affected.append({"id": str(row["id"]), "name": str(row.get("name") or row["id"]), "nodes": orphaned})
+    return affected
 
 
 def _prune_deleted_member(db: AnyDB, agent: dict) -> None:

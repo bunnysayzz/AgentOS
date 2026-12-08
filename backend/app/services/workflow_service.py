@@ -287,6 +287,34 @@ async def _validate_orchestrator_nodes(
     await check(nodes)
 
 
+async def _clear_rebound_agent_flags(db: AnyDB, dag: dict) -> None:
+    """Drop stale ``agent_deleted`` flags from rebound nodes.
+
+    ``agent_service.delete_agent`` marks every node bound to the
+    deleted agent; when a later save rebinds a node to a live agent
+    the flag would otherwise keep warning about a ghost that is
+    gone. Nodes still bound to a deleted (or missing) agent keep
+    the flag, so the canvas keeps warning about them. Loop and
+    iteration bodies are walked too, same as the marking pass.
+    """
+
+    async def walk(nodes: list) -> None:
+        for node in nodes or []:
+            if not isinstance(node, dict):
+                continue
+            ntype = str(node.get("type") or "").lower()
+            config = node.get("config") or {}
+            if ntype in ("agent", "agent_call"):
+                if config.get("agent_deleted") and config.get("agent_id"):
+                    agent = await agent_service.get_agent_by_id(db, str(config["agent_id"]))
+                    if agent is not None:
+                        config.pop("agent_deleted", None)
+            elif ntype in ("loop", "iteration"):
+                await walk(config.get("nodes") or [])
+
+    await walk((dag or {}).get("nodes") or [])
+
+
 async def validate_dag_with_workspace(
     db: AnyDB, workspace_id: str, dag: dict | None
 ) -> list[str]:
@@ -719,6 +747,10 @@ async def update_workflow(db: AnyDB, workflow: dict, wf_in: WorkflowUpdate) -> d
         )
         if errors:
             raise InvalidDAGError("; ".join(errors))
+        # A node rebound to a live agent drops its deleted-agent flag
+        # (see _clear_rebound_agent_flags); a node still bound to a
+        # deleted agent keeps it, so the canvas keeps warning.
+        await _clear_rebound_agent_flags(db, update_data["dag_definition"])
         workflow["version"] = (workflow.get("version") or 1) + 1
     if "schedule_cron" in update_data and update_data["schedule_cron"]:
         from app.core.scheduler import validate_cron
