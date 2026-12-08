@@ -8,7 +8,7 @@ import { useIsGuest } from '@/utils/guest'
 import { fetchSetupStatus } from '@/services/demo'
 import api from '@/services/api'
 import { fetchAgents } from '@/services/graphql'
-import { apiErrorMessage, AgentConfig, ModelListResponse, PromptVersion } from '@/types/api'
+import { apiErrorMessage, AgentConfig, ModelListResponse } from '@/types/api'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
@@ -36,8 +36,9 @@ interface ProviderConfig {
   base_url: string | null
 }
 
-// Fallback when no provider is configured yet: the well-known providers
-// with their default models (same defaults as the backend metadata).
+// Provider list for the inline connect step (same defaults as the
+// backend metadata). No longer a fallback for the dropdowns: with no
+// key configured the form shows the connect step instead.
 const KNOWN_PROVIDERS: { provider: string; label: string; default_model: string }[] = [
   { provider: 'openai', label: 'OpenAI', default_model: 'gpt-4o' },
   { provider: 'anthropic', label: 'Anthropic', default_model: 'claude-3-5-sonnet-20241022' },
@@ -57,12 +58,6 @@ function providerLabel(provider: string): string {
   return KNOWN_PROVIDERS.find((p) => p.provider === provider)?.label
     || provider.replace(/_/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase())
 }
-
-const MEMORY_OPTIONS = [
-  { value: 'off', label: 'Off - no memory', desc: 'Each chat starts fresh.' },
-  { value: 'workspace', label: 'Workspace memory', desc: 'Shared across sessions in this workspace.' },
-  { value: 'session', label: 'Session memory', desc: 'Remembered within one chat session.' },
-]
 
 const DEFAULT_FORM = {
   name: '', description: '', system_prompt: '',
@@ -85,10 +80,11 @@ function AgentsContent({ wsId }: { wsId: string }) {
   const [showCreate, setShowCreate] = useState(false)
   const [form, setForm] = useState(DEFAULT_FORM)
   const [promptId, setPromptId] = useState('')
-  // '' = follow the prompt's current version; a number pins that version.
-  const [promptVersion, setPromptVersion] = useState('')
-  const [promptVersions, setPromptVersions] = useState<PromptVersion[]>([])
-  const [promptLoading, setPromptLoading] = useState(false)
+  // Inline provider connect (shown when nothing is configured yet):
+  // provider + key for the first connection, from the same known list.
+  const [connectProvider, setConnectProvider] = useState('openai')
+  const [connectKey, setConnectKey] = useState('')
+  const [connectError, setConnectError] = useState('')
   const [searchParams, setSearchParams] = useSearchParams()
 
   // Deep links: /agents?open=<id> (old Gallery clone link) now routes to
@@ -142,13 +138,29 @@ function AgentsContent({ wsId }: { wsId: string }) {
   })
   const configList: ProviderConfig[] = Array.isArray(providerConfigs) ? providerConfigs : []
   const configured = configList.filter((c) => c.is_configured)
-  const providerOptions = configured.length > 0
-    ? configured.map((c) => ({
-        provider: c.provider,
-        label: providerLabel(c.provider),
-        default_model: c.default_model || DEFAULT_MODELS[c.provider] || 'gpt-4o',
-      }))
-    : KNOWN_PROVIDERS
+  // No fallback list: offering all 8 known providers when none has a
+  // key lets you build an agent that cannot run. With nothing
+  // configured the form shows the connect step instead (below).
+  const providerOptions = configured.map((c) => ({
+    provider: c.provider,
+    label: providerLabel(c.provider),
+    default_model: c.default_model || DEFAULT_MODELS[c.provider] || 'gpt-4o',
+  }))
+  const noProvider = configured.length === 0 && !providersLoading && !providersError
+
+  // First configured provider wins as the form default when the
+  // current pick is not configured at all (the old hardcoded openai
+  // default may not be in the list). The guard stops it looping: once
+  // the pick is in the list, this does nothing.
+  useEffect(() => {
+    if (providersLoading) return
+    const list: ProviderConfig[] = Array.isArray(providerConfigs) ? providerConfigs : []
+    const cfg = list.filter((c) => c.is_configured)
+    if (cfg.length === 0) return
+    if (cfg.some((c) => c.provider === form.model_provider)) return
+    const first = cfg[0]
+    setForm((f) => ({ ...f, model_provider: first.provider, model_name: first.default_model || DEFAULT_MODELS[first.provider] || 'gpt-4o' }))
+  }, [providerConfigs, providersLoading, form.model_provider])
 
   // ── Model picker: live models for the selected provider ──
   const { data: modelList } = useQuery({
@@ -184,30 +196,11 @@ function AgentsContent({ wsId }: { wsId: string }) {
     setForm((f) => ({ ...f, model_provider: provider, model_name: def }))
   }
 
-  // Picking a prompt binds the agent to it: the agent runs that
-  // prompt version's content, and the trace records which version
-  // ran. Nothing is copied into the system prompt box.
-  const handlePromptChange = async (id: string) => {
+  // Picking a prompt binds the agent to it: the agent always follows
+  // the prompt's latest version (pinning lives on the detail page).
+  // Nothing is copied into the system prompt box.
+  const handlePromptChange = (id: string) => {
     setPromptId(id)
-    setPromptVersion('')
-    if (!id) {
-      setPromptVersions([])
-      return
-    }
-    setPromptLoading(true)
-    try {
-      const { data } = await api.get<PromptVersion[]>(`/prompts/${id}/versions`)
-      const versions: PromptVersion[] = Array.isArray(data) ? data : []
-      versions.sort((a, b) => (b.version ?? 0) - (a.version ?? 0))
-      setPromptVersions(versions)
-      if (versions.length === 0) {
-        toast.error('Prompt has no content', 'That prompt has no saved version yet.')
-      }
-    } catch (err: unknown) {
-      toast.error('Could not load prompt', apiErrorMessage(err, 'Failed to load the prompt versions.'))
-    } finally {
-      setPromptLoading(false)
-    }
   }
 
   // ── Gallery publish / unpublish ──
@@ -224,18 +217,42 @@ function AgentsContent({ wsId }: { wsId: string }) {
       toast.error('Could not update gallery', apiErrorMessage(err, 'Failed to update the gallery.')),
   })
 
+  // ── Connect the first provider, inline in this form ──
+  // Same PUT the Providers page uses; no key detection here, the
+  // provider is picked explicitly above.
+  const { mutate: connectProviderKey, isPending: connecting } = useMutation({
+    mutationFn: () =>
+      api.put(`/mcp/providers/${connectProvider}`, {
+        provider: connectProvider,
+        api_key: connectKey.trim(),
+        base_url: null,
+        default_model: null,
+      }).then((r) => r.data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.providerConfigs })
+      const def = DEFAULT_MODELS[connectProvider] || 'gpt-4o'
+      setForm((f) => ({ ...f, model_provider: connectProvider, model_name: def }))
+      setConnectKey('')
+      setConnectError('')
+      toast.success('Provider connected', `${providerLabel(connectProvider)} is ready - pick a model and create the agent.`)
+    },
+    onError: (err: unknown) => setConnectError(apiErrorMessage(err, 'Could not save that key.')),
+  })
+
   const { mutate: create, isPending: creating } = useMutation({
     mutationFn: (d: typeof form) => api.post<AgentCreateResult>(`/workspaces/${wsId}/agents/`, {
       name: d.name,
       description: d.description,
       system_prompt: d.system_prompt,
       prompt_id: promptId || null,
-      prompt_version: promptVersion ? Number(promptVersion) : null,
+      // Always follow the prompt's latest version; pinning is offered
+      // on the agent detail page, not here.
+      prompt_version: null,
       model_provider: d.model_provider,
       model_name: d.model_name,
-      // Memory mode is stored on the agent config (free-form dict the
-      // backend persists); the detail view surfaces it.
-      config: { memory_mode: d.memory_mode, memory_enabled: d.memory_mode !== 'off' },
+      // Workspace memory is on for every new agent; the select is gone
+      // from this form, the detail page is where it changes.
+      config: { memory_mode: 'workspace', memory_enabled: true },
     }).then((r) => r.data),
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: keys.agents(wsId) })
@@ -243,12 +260,11 @@ function AgentsContent({ wsId }: { wsId: string }) {
       setShowCreate(false)
       setForm(DEFAULT_FORM)
       setPromptId('')
-      setPromptVersion('')
-      setPromptVersions([])
-      // Continue the story: land on the new agent's detail page, ready to chat.
+      // Land on the Tools tab so the first thing you see is adding a
+      // tool, not an empty chat.
       const newId = data?.id || data?.agent?.id
-      if (newId) navigate(`/agents/${newId}`)
-      toast.success('Agent created', `"${data?.name || form.name}" is ready. Configure it or start chatting.`)
+      if (newId) navigate(`/agents/${newId}?tab=tools`)
+      toast.success('Agent created', `"${data?.name || form.name}" is ready. Add its first tool.`)
     },
   })
 
@@ -268,8 +284,8 @@ function AgentsContent({ wsId }: { wsId: string }) {
       qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       setShowCreate(false)
       const newId = data?.id || data?.agent?.id
-      if (newId) navigate(`/agents/${newId}`)
-      toast.success('Agent created', 'Template agent added to your workspace.')
+      if (newId) navigate(`/agents/${newId}?tab=tools`)
+      toast.success('Agent created', 'Template agent added to your workspace. Add its first tool.')
     },
     onError: (err: unknown) =>
       toast.error('Could not create agent', apiErrorMessage(err, 'Failed to create from template.')),
@@ -360,11 +376,11 @@ function AgentsContent({ wsId }: { wsId: string }) {
         <CreateModal
           title="Create Agent"
           wide
-          onClose={() => { setShowCreate(false); setForm(DEFAULT_FORM); setPromptId(''); setPromptVersion(''); setPromptVersions([]) }}
+          onClose={() => { setShowCreate(false); setForm(DEFAULT_FORM); setPromptId(''); setConnectKey(''); setConnectError('') }}
           footer={
             <>
-              <button onClick={() => { setShowCreate(false); setForm(DEFAULT_FORM); setPromptId(''); setPromptVersion(''); setPromptVersions([]) }} className="btn-secondary flex-1">Cancel</button>
-              <button onClick={() => create(form)} disabled={!form.name.trim() || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
+              <button onClick={() => { setShowCreate(false); setForm(DEFAULT_FORM); setPromptId(''); setConnectKey(''); setConnectError('') }} className="btn-secondary flex-1">Cancel</button>
+              <button onClick={() => create(form)} disabled={!form.name.trim() || creating || noProvider} title={noProvider ? 'Connect a provider first' : undefined} className="btn-primary flex-1 flex items-center justify-center gap-2">
                 {creating ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><PlusIcon size={16} />Create</>}
               </button>
             </>
@@ -405,6 +421,52 @@ function AgentsContent({ wsId }: { wsId: string }) {
 
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label><input type="text" placeholder="My Agent" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input-field" /></div>
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Description</label><textarea placeholder="What does this agent do?" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="input-field min-h-[60px] resize-none" rows={2} /></div>
+              {/* No provider configured yet: one step, connect a provider
+                  first, right here. The Provider/Model dropdowns stay
+                  hidden until there is a key to run on, so the form can
+                  never build an agent that cannot run. While the fetch
+                  loads or fails, the dropdowns show as before instead
+                  of blaming the user's setup for a network blip. */}
+              {noProvider ? (
+                <div className="rounded-xl border border-primary-500/25 bg-primary-500/5 p-4 space-y-3">
+                  <p className="text-sm font-medium text-surface-200">Connect a provider first</p>
+                  <p className="text-xs text-surface-500">An agent needs a provider key to run. Paste one and this form carries on.</p>
+                  <div>
+                    <label className="block text-sm font-medium text-surface-300 mb-1.5">Provider</label>
+                    <select
+                      value={connectProvider}
+                      onChange={(e) => setConnectProvider(e.target.value)}
+                      className="select-field"
+                    >
+                      {KNOWN_PROVIDERS.map((p) => (
+                        <option key={p.provider} value={p.provider}>{p.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-surface-300 mb-1.5">API key</label>
+                    <input
+                      type="password"
+                      placeholder="Paste your API key"
+                      value={connectKey}
+                      onChange={(e) => setConnectKey(e.target.value)}
+                      className="input-field"
+                    />
+                  </div>
+                  {connectError && <p className="text-xs text-red-400">{connectError}</p>}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => connectProviderKey()}
+                      disabled={connectKey.trim().length < 3 || connecting}
+                      className="btn-primary text-sm disabled:opacity-40"
+                    >
+                      {connecting ? 'Connecting…' : 'Connect provider'}
+                    </button>
+                    <Link to="/providers" className="text-xs text-primary-400 hover:text-primary-300">All providers &rarr;</Link>
+                  </div>
+                </div>
+              ) : (
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-sm font-medium text-surface-300 mb-1.5">Provider</label>
@@ -417,14 +479,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
                       <option key={p.provider} value={p.provider}>{p.label}</option>
                     ))}
                   </select>
-                  {/* The "no provider" hint only fires once the fetch
-                      actually came back empty. While it loads, or if it
-                      fails, the hint would blame the user's setup for a
-                      network blip, same trap as the chat input had. */}
-                  {configured.length === 0 && !providersLoading && !providersError && (
-                    <p className="text-[11px] text-surface-500 mt-1">No provider configured yet - add a key in <Link to="/providers" className="text-primary-400 hover:text-primary-300">Providers</Link>.</p>
-                  )}
-                  {configured.length === 0 && providersError && (
+                  {providersError && (
                     <p className="text-[11px] text-surface-500 mt-1">Could not load providers - reopen the form to retry.</p>
                   )}
                 </div>
@@ -441,54 +496,23 @@ function AgentsContent({ wsId }: { wsId: string }) {
                   </select>
                 </div>
               </div>
+              )}
               <div>
                 <label className="block text-sm font-medium text-surface-300 mb-1.5">Prompt template <span className="text-surface-500 font-normal">(optional)</span></label>
                 <select
                   value={promptId}
                   onChange={(e) => handlePromptChange(e.target.value)}
                   className="select-field"
-                  disabled={promptLoading}
                 >
                   <option value="">No template - write your own prompt</option>
                   {promptList.map((p) => (
                     <option key={p.id} value={p.id}>{p.name}</option>
                   ))}
                 </select>
-                {promptLoading && <p className="text-[11px] text-surface-500 mt-1">Loading prompt versions…</p>}
-                {promptId && promptVersions.length > 0 && (
-                  <div className="mt-2">
-                    <label className="block text-sm font-medium text-surface-300 mb-1.5">Version</label>
-                    <select
-                      value={promptVersion}
-                      onChange={(e) => setPromptVersion(e.target.value)}
-                      className="select-field"
-                    >
-                      <option value="">Latest - follow new versions</option>
-                      {promptVersions.map((v) => (
-                        <option key={v.version} value={String(v.version)}>v{v.version}{v.commit_message ? ` - ${v.commit_message}` : ''}</option>
-                      ))}
-                    </select>
-                    <p className="text-[11px] text-surface-500 mt-1">The agent runs this prompt version. The trace shows which version ran.</p>
-                  </div>
-                )}
+                {promptId && <p className="text-[11px] text-surface-500 mt-1">Bound to a prompt template - the agent follows its latest version.</p>}
               </div>
               <div><label className="block text-sm font-medium text-surface-300 mb-1.5">System Prompt</label><textarea placeholder="You are a helpful assistant..." value={form.system_prompt} onChange={(e) => setForm({ ...form, system_prompt: e.target.value })} className="input-field min-h-[80px] resize-none font-mono text-sm" rows={3} disabled={!!promptId} /></div>
-              {!!promptId && <p className="text-[11px] text-surface-500 -mt-2">Bound to a prompt template - the agent runs that prompt version, not this text.</p>}
-              <div>
-                <label className="block text-sm font-medium text-surface-300 mb-1.5">Memory</label>
-                <select
-                  value={form.memory_mode}
-                  onChange={(e) => setForm({ ...form, memory_mode: e.target.value })}
-                  className="select-field"
-                >
-                  {MEMORY_OPTIONS.map((m) => (
-                    <option key={m.value} value={m.value}>{m.label}</option>
-                  ))}
-                </select>
-                <p className="text-[11px] text-surface-500 mt-1">
-                  {MEMORY_OPTIONS.find((m) => m.value === form.memory_mode)?.desc}
-                </p>
-              </div>
+              {!!promptId && <p className="text-[11px] text-surface-500 -mt-2">Bound to a prompt template - the agent runs that prompt, not this text.</p>}
         </CreateModal>
       )}
     </div>

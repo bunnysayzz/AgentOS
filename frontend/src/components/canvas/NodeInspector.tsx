@@ -9,6 +9,7 @@ import { useCanvasStore } from '@/stores/canvas'
 import { normalizeSwitchCases } from '@/utils/switchCases'
 import type { NodeTypeEntry } from '@/types/canvas'
 import CanvasHelp from '@/components/canvas/CanvasHelp'
+import { CRON_PRESETS } from '@/components/cronPresets'
 import { getProviderLabel, type ProviderConfig } from '@/components/providers/types'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
@@ -477,9 +478,131 @@ function AgentSubSlots({
   )
 }
 
-/** Config fields rendered by the dedicated sub-slot sections, not the
-    generic schema renderer, on agent nodes. */
-const SUBSLOT_FIELDS = new Set(['model_override', 'memory', 'tool_ids'])
+/** The rest of the agent node's config: behind the Advanced section,
+    not in the primary view. */
+const AGENT_ADVANCED_FIELDS = new Set([
+  'store_memory', 'max_tokens_per_call', 'router', 'scenarios', 'tools_requiring_approval',
+])
+
+/** Agent node inspector: agent + input up front, the rest behind
+    Advanced. The input offers one-click fills from the trigger or
+    the previous node's output instead of a bare template box. */
+function AgentNodeFields({
+  node,
+  config,
+  setField,
+  props,
+  options,
+  providers,
+  focusSlot,
+  workflow,
+}: {
+  node: import('@/types/canvas').CanvasNode
+  config: Record<string, unknown>
+  setField: (key: string, value: unknown) => void
+  props: Record<string, Record<string, unknown>>
+  options: Record<string, RefOption[]>
+  providers: ProviderConfig[]
+  focusSlot: 'model' | 'memory' | 'tools' | null
+  workflow: WorkflowSummary
+}) {
+  const nodes = useCanvasStore((s) => s.nodes)
+  const edges = useCanvasStore((s) => s.edges)
+  // Open Advanced on first sight when something is already set there,
+  // so an existing config is never hidden behind a closed section.
+  const [advancedOpen, setAdvancedOpen] = useState(() => {
+    if (config.model_override !== undefined || config.memory !== undefined || config.tool_ids !== undefined) return true
+    return [...AGENT_ADVANCED_FIELDS].some((k) => config[k] !== undefined)
+  })
+
+  const inputValue = typeof config.input === 'string' ? config.input : ''
+  const triggerType = (workflow.trigger_type || 'manual').toLowerCase()
+  const formFields = workflow.trigger_config?.fields || []
+  const prefillOptions: { label: string; value: string }[] =
+    triggerType === 'form' && formFields.length > 0
+      ? formFields.map((f) => ({ label: `Trigger: ${f.name}`, value: `{{trigger.form.${f.name}}}` }))
+      : [{ label: 'Trigger input', value: '{{trigger.input}}' }]
+  for (const e of edges) {
+    if (e.target !== node.id || e.source === 'trigger') continue
+    const src = nodes.find((n) => n.id === e.source)
+    if (src) prefillOptions.push({ label: `${src.data.name || src.id} output`, value: `{{${src.id}.response}}` })
+  }
+
+  return (
+    <>
+      {props.agent_id && (
+        <SchemaField
+          fieldKey="agent_id"
+          prop={props.agent_id}
+          value={config.agent_id}
+          onChange={(v) => setField('agent_id', v)}
+          options={options.agent || []}
+        />
+      )}
+      {props.input && (
+        <div>
+          <SchemaField
+            fieldKey="input"
+            prop={props.input}
+            value={config.input}
+            onChange={(v) => setField('input', v)}
+            options={[]}
+          />
+          {inputValue === '' && (
+            <div className="flex flex-wrap gap-1.5 mt-1.5">
+              <span className="text-[11px] text-surface-500 self-center">Fill from:</span>
+              {prefillOptions.map((o) => (
+                <button
+                  key={o.value}
+                  type="button"
+                  onClick={() => setField('input', o.value)}
+                  className="chip hover:bg-surface-700 text-[11px]"
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      <div className="rounded-lg border border-surface-700/50">
+        <button
+          type="button"
+          onClick={() => setAdvancedOpen((v) => !v)}
+          className="w-full flex items-center justify-between px-3 py-2 text-xs font-medium text-surface-300"
+          aria-expanded={advancedOpen}
+          data-testid="inspector-advanced-toggle"
+        >
+          <span>Advanced: model, memory, approvals</span>
+          <span>{advancedOpen ? '▾' : '▸'}</span>
+        </button>
+        {advancedOpen && (
+          <div className="px-3 pb-3 pt-1 space-y-4">
+            <AgentSubSlots
+              config={config}
+              setField={setField}
+              toolOptions={options.tool}
+              providers={providers}
+              focusSlot={focusSlot}
+            />
+            {Object.entries(props)
+              .filter(([key]) => AGENT_ADVANCED_FIELDS.has(key))
+              .map(([key, prop]) => (
+                <SchemaField
+                  key={key}
+                  fieldKey={key}
+                  prop={prop}
+                  value={config[key]}
+                  onChange={(v) => setField(key, v)}
+                  options={options[REF_PICKERS[key]] || []}
+                />
+              ))}
+          </div>
+        )}
+      </div>
+    </>
+  )
+}
 
 export interface FormField {
   name: string
@@ -507,8 +630,11 @@ const FORM_FIELD_TYPES = ['text', 'number', 'email', 'textarea', 'select', 'chec
  * cron editor with timezone, webhook URL (copy only), API curl.
  * The rotate button stays hidden until T11 (webhook token rotation)
  * lands; until then the URL is shown read-only.
+ *
+ * Exported for the workflow Overview tab, which shows the same
+ * settings where the trigger badge already is.
  */
-function TriggerSettings({ wsId, workflow }: { wsId: string; workflow: WorkflowSummary }) {
+export function TriggerSettings({ wsId, workflow }: { wsId: string; workflow: WorkflowSummary }) {
   const qc = useQueryClient()
   const [copied, setCopied] = useState<string | null>(null)
   const [webhookPath, setWebhookPath] = useState<string | null>(null)
@@ -710,8 +836,20 @@ function TriggerSettings({ wsId, workflow }: { wsId: string; workflow: WorkflowS
 
       {type === 'schedule' && (
         <div className="space-y-2">
+          <div className="flex flex-wrap gap-2">
+            {CRON_PRESETS.map((p) => (
+              <button
+                key={p.cron}
+                type="button"
+                onClick={() => setCron(p.cron)}
+                className="chip hover:bg-surface-700"
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
           <label className="block">
-            <span className="text-xs font-medium text-surface-300">Cron (5 fields)</span>
+            <span className="text-xs font-medium text-surface-300">Custom cron (advanced)</span>
             <input
               type="text"
               value={cron}
@@ -944,18 +1082,19 @@ export default function NodeInspector({
       {Object.keys(props).length === 0 && node.data.nodeType !== 'agent' && (
         <p className="text-xs text-surface-500">This node type has no configurable fields.</p>
       )}
-      {node.data.nodeType === 'agent' && (
-        <AgentSubSlots
+      {node.data.nodeType === 'agent' ? (
+        <AgentNodeFields
+          node={node}
           config={config}
           setField={setField}
-          toolOptions={options.tool}
+          props={props as Record<string, Record<string, unknown>>}
+          options={options}
           providers={providers}
           focusSlot={selectedSubSlot}
+          workflow={workflow}
         />
-      )}
-      {Object.entries(props)
-        .filter(([key]) => !(node.data.nodeType === 'agent' && SUBSLOT_FIELDS.has(key)))
-        .map(([key, prop]) => (
+      ) : (
+        Object.entries(props).map(([key, prop]) => (
           <SchemaField
             key={key}
             fieldKey={key}
@@ -964,7 +1103,8 @@ export default function NodeInspector({
             onChange={(v) => setField(key, v)}
             options={options[REF_PICKERS[key]] || []}
           />
-        ))}
+        ))
+      )}
 
       {/* C7: last run for this node, from the finished watched run. */}
       {runExecution &&

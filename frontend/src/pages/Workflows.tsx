@@ -14,6 +14,7 @@ import { toast } from '@/stores/toastStore'
 import { apiErrorMessage } from '@/types/api'
 import type { WF } from '@/pages/WorkflowDetail'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
+import { CRON_PRESETS } from '@/components/cronPresets'
 
 const DEFAULT_FORM = { name: '', description: '', trigger_type: 'manual', schedule_cron: '' }
 import { useIsGuest } from '@/utils/guest'
@@ -130,11 +131,25 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
               <option value="manual">Manual | run from this page</option>
               <option value="webhook">Webhook | fire via HTTP POST</option>
               <option value="schedule">Schedule | run on a cron</option>
+              <option value="form">Form | run from a public form</option>
             </select>
           </div>
           {form.trigger_type === 'schedule' && (
             <div>
-              <label className="block text-sm font-medium text-surface-300 mb-1.5">Cron Expression</label>
+              <label className="block text-sm font-medium text-surface-300 mb-1.5">Schedule</label>
+              <div className="flex flex-wrap gap-2 mb-2">
+                {CRON_PRESETS.map((p) => (
+                  <button
+                    key={p.cron}
+                    type="button"
+                    onClick={() => setForm({ ...form, schedule_cron: p.cron })}
+                    className="chip hover:bg-surface-700"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <label className="block text-sm font-medium text-surface-300 mb-1.5">Custom cron (advanced)</label>
               <input type="text" placeholder="0 8 * * *" value={form.schedule_cron} onChange={(e) => setForm({ ...form, schedule_cron: e.target.value })} className="input-field font-mono" />
               <p className="text-xs text-surface-500 mt-1">5 fields: minute hour day-of-month month day-of-week (UTC)</p>
             </div>

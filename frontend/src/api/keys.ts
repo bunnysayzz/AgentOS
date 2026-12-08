@@ -95,6 +95,7 @@ export const keys = {
   dashboardStats: (wsId?: QueryKeyId) =>
     (wsId === undefined ? ['dashboard-stats'] as const : ['dashboard-stats', wsId] as const),
   profile: ['profile'] as const,
+  currentUser: ['current-user'] as const,
   apiKeys: ['api-keys'] as const,
   twofaStatus: ['twofa-status'] as const,
   myInvites: ['my-invites'] as const,

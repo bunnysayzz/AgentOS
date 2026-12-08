@@ -68,7 +68,7 @@ export default function TemplatePicker({
       )}
       {selected && hasNodes && (
         <p className="text-xs text-amber-400 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2" data-testid="template-replace-warning">
-          This replaces the current canvas. Undo brings it back.
+          Replace current nodes? This replaces the current canvas. Undo brings it back.
         </p>
       )}
       <div className="flex gap-3 pt-2">

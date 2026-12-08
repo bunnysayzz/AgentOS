@@ -92,7 +92,7 @@ beforeEach(() => {
 })
 
 describe('canvas save with a disconnected node (W-P0-2)', () => {
-  it('a disconnected node warns but does not block Save', async () => {
+  it('a disconnected node warns but does not block autosave', async () => {
     await renderCanvas(
       workflowWithDag({
         nodes: [
@@ -111,13 +111,16 @@ describe('canvas save with a disconnected node (W-P0-2)', () => {
     // Amber warning dot on the node, no red error dot.
     expect(screen.getByTestId('node-warning-d')).toBeInTheDocument()
     expect(screen.queryByTestId('node-error-d')).not.toBeInTheDocument()
-    // Make an edit so the canvas is dirty: Save must be enabled.
+    // Make an edit so the canvas is dirty: autosave must fire (there
+    // is no Save button any more) and the Saved indicator must show.
     act(() => {
       useCanvasStore.getState().updateNode('d', { name: 'D renamed' })
     })
+    await waitFor(() => expect(apiPatch).toHaveBeenCalled(), { timeout: 6000 })
     await waitFor(() =>
-      expect(screen.getByTestId('canvas-save')).toBeEnabled(),
+      expect(screen.getByText('Saved', { exact: true })).toBeInTheDocument(),
     )
+    expect(screen.queryByTestId('canvas-save')).not.toBeInTheDocument()
   })
 
   it('autosave fires 2s after a change with a disconnected node present', async () => {
@@ -210,7 +213,7 @@ describe('canvas save with a disconnected node (W-P0-2)', () => {
     expect(screen.queryByTestId('workflow-canvas')).not.toBeInTheDocument()
   })
 
-  it('a hard error shows a dismissible autosave-paused notice and blocks Save', async () => {
+  it('a hard error shows a dismissible autosave-paused notice and blocks autosave', async () => {
     await renderCanvas(
       workflowWithDag({
         nodes: [{ id: 't', type: 'tool', name: 'Slack', config: {} }],
@@ -229,7 +232,7 @@ describe('canvas save with a disconnected node (W-P0-2)', () => {
     expect(screen.getByTestId('autosave-paused-notice')).toHaveTextContent(
       'Autosave is paused',
     )
-    expect(screen.getByTestId('canvas-save')).toBeDisabled()
+    expect(screen.queryByTestId('canvas-save')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByTestId('autosave-paused-notice')).not.toBeInTheDocument()
     // No autosave while the hard error stands.

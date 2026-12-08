@@ -5,6 +5,7 @@ import api from '@/services/api'
 import { toast } from '@/stores/toastStore'
 import { apiErrorMessage } from '@/types/api'
 import { keys } from '@/api/keys'
+import { CRON_PRESETS } from '@/components/cronPresets'
 
 export interface RunSchedule {
   id: string
@@ -37,15 +38,6 @@ const TIMEZONES = [
   'Asia/Singapore',
   'Asia/Tokyo',
   'Australia/Sydney',
-]
-
-const CRON_PRESETS = [
-  { label: 'Every minute', cron: '* * * * *' },
-  { label: 'Hourly', cron: '0 * * * *' },
-  { label: 'Daily at 9am', cron: '0 9 * * *' },
-  { label: 'Weekdays at 9am', cron: '0 9 * * 1-5' },
-  { label: 'Mondays at 9am', cron: '0 9 * * 1' },
-  { label: '1st of the month, 9am', cron: '0 9 1 * *' },
 ]
 
 function formatWhen(iso: string | null | undefined): string {
