@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import TestDrawer from './TestDrawer'
@@ -194,8 +194,9 @@ describe('TestDrawer', () => {
     await user.click(screen.getByTestId('test-drawer-input-mode-json'))
     const input = screen.getByTestId('test-drawer-input')
     expect(input).toHaveValue('{}')
-    await user.clear(input)
-    await user.type(input, '{"topic": "billing"}')
+    // userEvent.type parses {…} as key descriptors, so set JSON text
+    // with a plain change event instead.
+    fireEvent.change(input, { target: { value: '{"topic": "billing"}' } })
     await user.click(screen.getByTestId('test-drawer-run'))
     await waitFor(() => expect(executeCanvasWorkflow).toHaveBeenCalled())
     expect(executeCanvasWorkflow).toHaveBeenCalledWith(
