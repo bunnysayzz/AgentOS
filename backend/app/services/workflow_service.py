@@ -988,6 +988,7 @@ async def create_execution(
 # safe default is to ask.
 READ_ONLY_BUILTIN_TOOL_SLUGS = frozenset({
     "web-search",
+    "web-extract",
     "calculator",
     "current-datetime",
     "uuid-generator",

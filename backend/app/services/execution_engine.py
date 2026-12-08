@@ -516,7 +516,8 @@ async def _run_tool_once(
         # URL" because source is the literal string "builtin".
         if builtin_tools.is_builtin_tool(tool):
             output = await builtin_tools.execute_builtin(
-                tool, params, db=db, workspace_id=workspace_id
+                tool, params, db=db, workspace_id=workspace_id,
+                execution_id=execution_id,
             )
             if output.get("ok"):
                 tool_exec = await tool_service.complete_tool_execution(db, tool_exec, output_data=output)

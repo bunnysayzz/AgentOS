@@ -1,11 +1,12 @@
 """Builtin tool executors.
 
-The nine seeded public tools (Web Search, Calculator, Current Date and
+The nine seeded public tools (Web Search, Web Extract, Calculator, Current Date and
 Time, UUID Generator, JSON Formatter, Word Counter, GitHub Search,
 Write Code, Send Email) are offered to the model but ``run_tool`` used to have no builtin branch, so every call
 failed with "has no resolvable source URL". These executors run locally
 in-process: no external credentials, no stored secrets, no network call
-except Web Search (Tavily, then Brave, then DuckDuckGo; the keyed ones
+except Web Search and Web Extract (Tavily first, Exa as the multi-hop
+fallback, DuckDuckGo last with no key; the keyed ones
 read their key from the workspace Secrets at call time), GitHub
 Search (public repos and issues need no token; code search needs a
 GITHUB_TOKEN secret), and Send Email (deployment SMTP setting, off
@@ -44,6 +45,7 @@ logger = logging.getLogger(__name__)
 
 _BUILTIN_SLUGS = {
     "web-search",
+    "web-extract",
     "calculator",
     "current-datetime",
     "uuid-generator",
@@ -247,19 +249,107 @@ def _word_counter(params: dict, ctx: dict | None = None) -> dict:
     }
 
 
-# ─── Web search (DuckDuckGo instant answer, no key) ────────────────
+# ─── Web search (Tavily first, Exa for multi-hop, DuckDuckGo last) ──
+# Tavily is the primary: the most agent-native contract (search +
+# extract on one credit pool, 1,000 free credits a month, no card).
+# Exa is the fallback for multi-hop or comparison questions, where one
+# Nov 2026 benchmark found Tavily's default single search weak (18%
+# multi-hop accuracy vs Exa 50%): when Tavily comes back empty the
+# search is retried on Exa before giving up. Brave is deliberately not
+# in the chain: it has had no free plan since Feb 2026 (card required).
+# DuckDuckGo instant-answer needs no key and is the last resort, so
+# search still answers something with no key configured at all.
+#
+# Keys are BYOK: the workspace brings TAVILY_API_KEY / EXA_API_KEY as
+# Secrets, resolved at call time, never hardcoded, never logged.
+# A 429 from a provider is a quota error, not a generic failure, and it
+# is not retried: retrying an exhausted monthly allowance just burns
+# the run. The per-run budget (5 searches, search + extract together)
+# is counted per execution id, so one run cannot loop on search
+# forever; the model is told to continue with what it already has.
+
+MAX_WEB_SEARCHES_PER_RUN = 5
+
+# How many execution ids the budget counter keeps before it starts
+# forgetting the oldest ones. Runs are short-lived; this is only a
+# guard against unbounded growth, not a cache.
+_MAX_TRACKED_SEARCH_RUNS = 1000
+
+_search_counts: dict[str, int] = {}
+
+
+def reset_search_budgets() -> None:
+    """Clear the per-run search counters (tests)."""
+    _search_counts.clear()
+
+
+def _search_budget_error(execution_id: str | None) -> dict | None:
+    """The budget error when this run already used its searches, else None."""
+    if not execution_id:
+        return None
+    if _search_counts.get(execution_id, 0) >= MAX_WEB_SEARCHES_PER_RUN:
+        return {
+            "ok": False,
+            "error": (
+                f"Web search budget for this run is used up "
+                f"({MAX_WEB_SEARCHES_PER_RUN} searches per run). "
+                "Continue with the results already gathered."
+            ),
+            "budget_exceeded": True,
+        }
+    return None
+
+
+def _count_search(execution_id: str | None) -> None:
+    """Count one search or extract against this run's budget."""
+    if not execution_id:
+        return
+    if (
+        execution_id not in _search_counts
+        and len(_search_counts) >= _MAX_TRACKED_SEARCH_RUNS
+    ):
+        _search_counts.pop(next(iter(_search_counts)))
+    _search_counts[execution_id] = _search_counts.get(execution_id, 0) + 1
+
+
+def _quota_error(provider: str) -> dict:
+    """A 429 surfaced as quota-exhausted, never as a generic failure.
+
+    Deliberately no "HTTP 429" in the message and no ``retryable`` flag:
+    the run retry layer treats both as "try again", and retrying an
+    exhausted monthly allowance only burns the run.
+    """
+    return {
+        "ok": False,
+        "error": (
+            f"Web search quota exhausted on {provider}: the free monthly "
+            "allowance is used up. Add a key for the other provider as a "
+            "workspace secret (TAVILY_API_KEY or EXA_API_KEY), or try again "
+            "after the allowance resets."
+        ),
+        "quota_exhausted": True,
+    }
+
+
+def _search_error(provider: str) -> dict:
+    """A pinned-provider failure: honest, and worth one retry."""
+    return {
+        "ok": False,
+        "error": f"{provider} search failed, try again.",
+        "retryable": True,
+    }
 
 
 async def _web_search(params: dict, ctx: dict | None = None) -> dict:
-    """Search the web: Tavily, then Brave, then DuckDuckGo.
+    """Search the web: Tavily, then Exa, then DuckDuckGo.
 
-    The keyed providers run first when the workspace has their key in
-    Secrets (TAVILY_API_KEY, BRAVE_API_KEY), resolved at call time, so
-    a missing key just skips that provider instead of failing the
-    search. DuckDuckGo instant-answer needs no key and is the last
-    resort; it often returns zero real results, which is why the
-    keyed providers come first. Every provider returns the same
-    shape: {query, results: [{title, url, snippet}], provider}.
+    ``provider`` picks one provider ("tavily" or "exa") or "auto", the
+    default chain. In auto mode a Tavily failure or an empty Tavily
+    result falls through to Exa, and a 429 on every keyed provider
+    comes back as a quota error instead of silently degrading to the
+    no-key fallback. Every provider returns the same shape:
+    {query, results: [{title, url, snippet}], provider}, so the URLs
+    double as citations for the answer.
     """
     query = str(params.get("query") or "").strip()
     if not query:
@@ -269,29 +359,95 @@ async def _web_search(params: dict, ctx: dict | None = None) -> dict:
     except (TypeError, ValueError):
         max_results = 5
     max_results = max(1, min(max_results, 10))
+    provider = str(params.get("provider") or "auto").strip().lower()
+    if provider not in ("auto", "tavily", "exa"):
+        return {
+            "ok": False,
+            "error": f"web-search provider must be auto, tavily, or exa, got '{provider}'",
+        }
+    search_depth = str(params.get("search_depth") or "basic").strip().lower()
+    if search_depth not in ("basic", "advanced"):
+        return {
+            "ok": False,
+            "error": f"web-search search_depth must be basic or advanced, got '{search_depth}'",
+        }
+    execution_id = (ctx or {}).get("execution_id")
+    budget_error = _search_budget_error(execution_id)
+    if budget_error is not None:
+        return budget_error
+    _count_search(execution_id)
     db = (ctx or {}).get("db")
     workspace_id = (ctx or {}).get("workspace_id")
+    tavily_key = exa_key = None
     if db is not None and workspace_id:
         from app.services import secret_service
 
         tavily_key = await secret_service.get_secret_value_by_slug(
             db, workspace_id, "TAVILY_API_KEY"
         )
-        if tavily_key:
-            result = await _search_tavily(query, max_results, tavily_key)
-            if result is not None:
-                return result
-        brave_key = await secret_service.get_secret_value_by_slug(
-            db, workspace_id, "BRAVE_API_KEY"
+        exa_key = await secret_service.get_secret_value_by_slug(
+            db, workspace_id, "EXA_API_KEY"
         )
-        if brave_key:
-            result = await _search_brave(query, max_results, brave_key)
-            if result is not None:
-                return result
-    return await _search_duckduckgo(query, max_results)
+    if provider == "tavily":
+        if not tavily_key:
+            return {
+                "ok": False,
+                "error": (
+                    "web-search with provider tavily needs a Tavily key. "
+                    "Add one as the TAVILY_API_KEY secret on the Secrets page."
+                ),
+            }
+        result = await _search_tavily(query, max_results, tavily_key, search_depth)
+        return result if result is not None else _search_error("Tavily")
+    if provider == "exa":
+        if not exa_key:
+            return {
+                "ok": False,
+                "error": (
+                    "web-search with provider exa needs an Exa key. "
+                    "Add one as the EXA_API_KEY secret on the Secrets page."
+                ),
+            }
+        result = await _search_exa(query, max_results, exa_key)
+        return result if result is not None else _search_error("Exa")
+    quota_error: dict | None = None
+    empty_ok: dict | None = None
+    if tavily_key:
+        result = await _search_tavily(query, max_results, tavily_key, search_depth)
+        if result is not None:
+            if result.get("ok"):
+                results = (result.get("data") or {}).get("results") or []
+                if results:
+                    return result
+                # Thin Tavily result: retry on Exa before giving up.
+                empty_ok = result
+            elif result.get("quota_exhausted"):
+                quota_error = result
+    if exa_key:
+        result = await _search_exa(query, max_results, exa_key)
+        if result is not None:
+            if result.get("ok"):
+                results = (result.get("data") or {}).get("results") or []
+                if results:
+                    return result
+                empty_ok = result
+            if result.get("quota_exhausted"):
+                quota_error = result
+    if quota_error is not None:
+        # Every keyed provider answered quota-exhausted: say so instead
+        # of silently degrading to the no-key fallback.
+        return quota_error
+    ddg = await _search_duckduckgo(query, max_results)
+    if ddg.get("ok") or empty_ok is None:
+        return ddg
+    # The no-key fallback failed but a keyed provider already answered
+    # honestly with zero results: the empty answer beats the error.
+    return empty_ok
 
 
-async def _search_tavily(query: str, max_results: int, api_key: str) -> dict | None:
+async def _search_tavily(
+    query: str, max_results: int, api_key: str, search_depth: str = "basic"
+) -> dict | None:
     """One Tavily search. None when Tavily fails, so the caller falls through."""
     try:
         async with httpx.AsyncClient(timeout=10) as client:
@@ -301,10 +457,12 @@ async def _search_tavily(query: str, max_results: int, api_key: str) -> dict | N
                     "api_key": api_key,
                     "query": query,
                     "max_results": max_results,
-                    "search_depth": "basic",
+                    "search_depth": search_depth,
                 },
                 headers={"User-Agent": "AgentOS/1.0"},
             )
+            if resp.status_code == 429:
+                return _quota_error("Tavily")
             resp.raise_for_status()
             payload = resp.json()
     except Exception as exc:  # noqa: BLE001 - provider failure falls through
@@ -329,31 +487,37 @@ async def _search_tavily(query: str, max_results: int, api_key: str) -> dict | N
     }
 
 
-async def _search_brave(query: str, max_results: int, api_key: str) -> dict | None:
-    """One Brave search. None when Brave fails, so the caller falls through."""
+async def _search_exa(query: str, max_results: int, api_key: str) -> dict | None:
+    """One Exa search. None when Exa fails, so the caller falls through."""
     try:
         async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.get(
-                "https://api.search.brave.com/res/v1/web/search",
-                params={"q": query, "count": max_results},
+            resp = await client.post(
+                "https://api.exa.ai/search",
+                json={
+                    "query": query,
+                    "numResults": max_results,
+                    "type": "auto",
+                },
                 headers={
-                    "X-Subscription-Token": api_key,
-                    "Accept": "application/json",
+                    "x-api-key": api_key,
+                    "Content-Type": "application/json",
                     "User-Agent": "AgentOS/1.0",
                 },
             )
+            if resp.status_code == 429:
+                return _quota_error("Exa")
             resp.raise_for_status()
             payload = resp.json()
     except Exception as exc:  # noqa: BLE001 - provider failure falls through
-        logger.warning("web-search Brave failed for %r: %s", query, exc)
+        logger.warning("web-search Exa failed for %r: %s", query, exc)
         return None
     results = [
         {
             "title": item.get("title") or "",
             "url": item.get("url") or "",
-            "snippet": item.get("description") or "",
+            "snippet": item.get("text") or "",
         }
-        for item in (payload.get("web") or {}).get("results") or []
+        for item in payload.get("results") or []
         if isinstance(item, dict)
     ]
     return {
@@ -361,7 +525,7 @@ async def _search_brave(query: str, max_results: int, api_key: str) -> dict | No
         "data": {
             "query": query,
             "results": results[:max_results],
-            "provider": "brave",
+            "provider": "exa",
         },
     }
 
@@ -410,6 +574,158 @@ async def _search_duckduckgo(query: str, max_results: int) -> dict:
     return {
         "ok": True,
         "data": {"query": query, "results": results[:max_results], "provider": "duckduckgo"},
+    }
+
+
+# ─── Web extract (read one page as text) ────────────────────────────
+# The second half of multi-hop search: search finds the promising
+# URLs, extract reads one, then the agent searches again with what it
+# learned. Tavily Extract first, Exa Contents as the fallback; both
+# fetch the page on the provider's side, so AgentOS itself never
+# fetches an agent-chosen URL. No key for either provider is a clear
+# config error naming both secrets, never a fake empty page.
+
+_EXTRACT_MAX_CHARS = 20000
+_EXTRACT_DEFAULT_CHARS = 8000
+
+
+async def _web_extract(params: dict, ctx: dict | None = None) -> dict:
+    """Fetch one page as text, with the source URL for citation."""
+    url = str(params.get("url") or "").strip()
+    if not url:
+        return {"ok": False, "error": "web-extract needs a 'url' argument"}
+    if not url.lower().startswith(("http://", "https://")):
+        return {"ok": False, "error": f"web-extract url must start with http:// or https://, got '{url}'"}
+    try:
+        max_chars = int(params.get("max_chars") or _EXTRACT_DEFAULT_CHARS)
+    except (TypeError, ValueError):
+        max_chars = _EXTRACT_DEFAULT_CHARS
+    max_chars = max(1, min(max_chars, _EXTRACT_MAX_CHARS))
+    query = str(params.get("query") or "").strip()
+    execution_id = (ctx or {}).get("execution_id")
+    budget_error = _search_budget_error(execution_id)
+    if budget_error is not None:
+        return budget_error
+    _count_search(execution_id)
+    db = (ctx or {}).get("db")
+    workspace_id = (ctx or {}).get("workspace_id")
+    tavily_key = exa_key = None
+    if db is not None and workspace_id:
+        from app.services import secret_service
+
+        tavily_key = await secret_service.get_secret_value_by_slug(
+            db, workspace_id, "TAVILY_API_KEY"
+        )
+        exa_key = await secret_service.get_secret_value_by_slug(
+            db, workspace_id, "EXA_API_KEY"
+        )
+    if not tavily_key and not exa_key:
+        return {
+            "ok": False,
+            "error": (
+                "web-extract needs a search key. Add one as the "
+                "TAVILY_API_KEY or EXA_API_KEY secret on the Secrets page."
+            ),
+        }
+    quota_error: dict | None = None
+    if tavily_key:
+        result = await _extract_tavily(url, query, max_chars, tavily_key)
+        if result is not None:
+            if result.get("ok"):
+                return result
+            if result.get("quota_exhausted"):
+                quota_error = result
+    if exa_key:
+        result = await _extract_exa(url, max_chars, exa_key)
+        if result is not None:
+            if result.get("ok"):
+                return result
+            if result.get("quota_exhausted"):
+                quota_error = result
+    if quota_error is not None:
+        return quota_error
+    return {"ok": False, "error": "web extract failed, try again.", "retryable": True}
+
+
+async def _extract_tavily(
+    url: str, query: str, max_chars: int, api_key: str
+) -> dict | None:
+    """One Tavily extract. None when Tavily fails, so the caller falls through."""
+    body: dict = {
+        "api_key": api_key,
+        "urls": [url],
+        "extract_depth": "basic",
+    }
+    if query:
+        body["query"] = query
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(
+                "https://api.tavily.com/extract",
+                json=body,
+                headers={"User-Agent": "AgentOS/1.0"},
+            )
+            if resp.status_code == 429:
+                return _quota_error("Tavily")
+            resp.raise_for_status()
+            payload = resp.json()
+    except Exception as exc:  # noqa: BLE001 - provider failure falls through
+        logger.warning("web-extract Tavily failed for %r: %s", url, exc)
+        return None
+    items = payload.get("results") or []
+    if not items or not isinstance(items[0], dict):
+        return None
+    text = str(items[0].get("raw_content") or "").strip()
+    if not text:
+        return None
+    return {
+        "ok": True,
+        "data": {
+            "url": url,
+            "title": items[0].get("title") or "",
+            "text": text[:max_chars],
+            "provider": "tavily",
+        },
+    }
+
+
+async def _extract_exa(url: str, max_chars: int, api_key: str) -> dict | None:
+    """One Exa contents fetch. None when Exa fails, so the caller falls through."""
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(
+                "https://api.exa.ai/contents",
+                json={
+                    "urls": [url],
+                    "text": {"maxCharacters": max_chars},
+                },
+                headers={
+                    "x-api-key": api_key,
+                    "Content-Type": "application/json",
+                    "User-Agent": "AgentOS/1.0",
+                },
+            )
+            if resp.status_code == 429:
+                return _quota_error("Exa")
+            resp.raise_for_status()
+            payload = resp.json()
+    except Exception as exc:  # noqa: BLE001 - provider failure falls through
+        logger.warning("web-extract Exa failed for %r: %s", url, exc)
+        return None
+    items = payload.get("results") or []
+    if not items or not isinstance(items[0], dict):
+        return None
+    text = str(items[0].get("text") or "").strip()
+    if not text:
+        return None
+    return {
+        "ok": True,
+        "data": {
+            "url": url,
+            "title": items[0].get("title") or "",
+            "text": text[:max_chars],
+            "provider": "exa",
+        },
     }
 
 
@@ -758,6 +1074,7 @@ def _workspace_base_slug(slug: str) -> str | None:
 
 _BUILTIN_EXECUTORS = {
     "web-search": _web_search,
+    "web-extract": _web_extract,
     "calculator": _calculator,
     "current-datetime": _current_datetime,
     "uuid-generator": _uuid_generator,
@@ -774,6 +1091,7 @@ async def execute_builtin(
     params: dict | None = None,
     db=None,
     workspace_id: str | None = None,
+    execution_id: str | None = None,
 ) -> dict:
     """Run a seeded builtin tool. Unknown slugs fail, never crash.
 
@@ -782,13 +1100,14 @@ async def execute_builtin(
     orders from it, the search executors read provider keys from that
     workspace's Secrets, and the write executors store artifacts
     there. Public tools carry no workspace of their own, so callers
-    pass the run's workspace. Executors that need no context ignore
-    ``ctx``.
+    pass the run's workspace. ``execution_id`` scopes the web search
+    budget to one run; without it (a manual test click) no budget
+    applies. Executors that need no context ignore ``ctx``.
     """
     slug = tool.get("slug") or ""
     executor = _BUILTIN_EXECUTORS.get(slug)
     if executor is not None:
-        ctx = {"db": db, "workspace_id": workspace_id}
+        ctx = {"db": db, "workspace_id": workspace_id, "execution_id": execution_id}
         result = executor(params or {}, ctx)
         if hasattr(result, "__await__"):
             result = await result

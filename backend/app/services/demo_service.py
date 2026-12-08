@@ -355,7 +355,13 @@ PUBLIC_TOOLS: list[ToolCreate] = [
     ToolCreate(
         name="Web Search",
         slug="web-search",
-        description="Search the web and return the top results with sources.",
+        description=(
+            "Search the web and return the top results with source URLs for citations. "
+            "Tavily first, Exa for multi-hop or comparison questions where one search "
+            "rarely settles it. Needs a TAVILY_API_KEY or EXA_API_KEY workspace secret; "
+            "without one it falls back to a no-key search with thin results. "
+            "Use web-extract to read a full page, then search again with what it said."
+        ),
         tool_type="builtin",
         source="builtin",
         schema_definition={
@@ -363,8 +369,43 @@ PUBLIC_TOOLS: list[ToolCreate] = [
             "properties": {
                 "query": {"type": "string", "description": "Search phrase"},
                 "max_results": {"type": "integer", "description": "Max results to return"},
+                "provider": {
+                    "type": "string",
+                    "description": "auto (Tavily, then Exa), tavily, or exa. Pick exa for multi-hop or comparison questions.",
+                    "enum": ["auto", "tavily", "exa"],
+                },
+                "search_depth": {
+                    "type": "string",
+                    "description": "basic (1 credit) or advanced (2 credits, deeper). Only used by Tavily.",
+                    "enum": ["basic", "advanced"],
+                },
             },
             "required": ["query"],
+        },
+        parameters=None,
+        auth_type="none",
+        is_public=True,
+        tags=["search", "web"],
+    ),
+    ToolCreate(
+        name="Web Extract",
+        slug="web-extract",
+        description=(
+            "Read one web page as text, with its URL for citation. "
+            "The second half of multi-hop search: web-search finds the promising URLs, "
+            "this reads one, then search again with what it said. "
+            "Needs a TAVILY_API_KEY or EXA_API_KEY workspace secret."
+        ),
+        tool_type="builtin",
+        source="builtin",
+        schema_definition={
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "Page URL, starting with http:// or https://"},
+                "query": {"type": "string", "description": "Optional question to focus the extraction on"},
+                "max_chars": {"type": "integer", "description": "Max characters of page text to return (default 8000, max 20000)"},
+            },
+            "required": ["url"],
         },
         parameters=None,
         auth_type="none",
@@ -604,6 +645,23 @@ async def seed_public_content(db: AnyDB) -> dict:
             continue
         await tool_service.create_tool(db, tool, workspace_id=None)
         created["tools_created"].append(tool.slug)
+    # One-time refresh: a live store seeded before the provider options
+    # existed keeps the old web-search schema (no provider/search_depth),
+    # so the model can never ask for Exa. Refresh only rows that predate
+    # the options; a row that already has them is left alone.
+    for row in db.query(TOOLS):
+        if row.get("slug") != "web-search" or row.get("deleted_at"):
+            continue
+        stored_schema = row.get("schema_definition") or {}
+        stored_props = stored_schema.get("properties") or {}
+        if "provider" in stored_props:
+            continue
+        web_search = next(t for t in PUBLIC_TOOLS if t.slug == "web-search")
+        row["schema_definition"] = web_search.schema_definition
+        row["description"] = web_search.description
+        row["updated_at"] = now_iso()
+        db.set(TOOLS, row["id"], dict(row))
+        created.setdefault("tools_refreshed", []).append("web-search")
     existing_prompts = {r.get("slug") for r in db.query(PROMPTS)}
     for prompt in PUBLIC_PROMPTS:
         if prompt.slug in existing_prompts:

@@ -77,6 +77,19 @@ function SecretsContent({ wsId }: { wsId: string }) {
         </p>
       </div>
 
+      {/* Web search keys: the two secrets the Web Search tool reads */}
+      <div className="rounded-2xl bg-surface-800/50 border border-surface-700/50 p-4">
+        <p className="text-sm font-medium">Web search keys</p>
+        <p className="text-xs text-surface-500 mt-1 leading-relaxed">
+          The Web Search and Web Extract tools read their keys from here, nothing else. Add one as a secret with
+          the exact slug: <code className="font-mono text-surface-300">TAVILY_API_KEY</code> (free 1,000 credits a month,{' '}
+          <a href="https://tavily.com" target="_blank" rel="noreferrer" className="text-surface-300 underline">tavily.com</a>) or{' '}
+          <code className="font-mono text-surface-300">EXA_API_KEY</code> (free $10 a month,{' '}
+          <a href="https://exa.ai" target="_blank" rel="noreferrer" className="text-surface-300 underline">exa.ai</a>).
+          With no key, search falls back to a no-key provider with thin results.
+        </p>
+      </div>
+
       {/* Show-once: the value is never returned by the API again */}
       {justCreated && (
         <div className="rounded-2xl bg-amber-500/10 border border-amber-500/30 p-4 space-y-2">

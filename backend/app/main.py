@@ -88,6 +88,7 @@ async def lifespan(app: FastAPI):
     """
     warmup_tasks = [
         _spawn_bounded_warmup("model registry seed", _seed_models_sync),
+        _spawn_bounded_warmup("public content seed", _seed_public_content_sync),
         _spawn_bounded_warmup("execution reaper", _reap_sync),
         _spawn_bounded_warmup("agentrouter provider seed", _seed_agentrouter_sync),
         _spawn_bounded_warmup("deployment bootstrap", _deployment_bootstrap_sync),
@@ -270,6 +271,27 @@ def _seed_models_sync() -> None:
         _asyncio.run(seed_default_models(make_db()))
     except Exception as e:
         print(f"⚠️  Model registry seed skipped: {e}")
+
+
+def _seed_public_content_sync() -> None:
+    """Best-effort seed of the public builtin tools and prompts.
+
+    Idempotent: only rows missing from the store are created, and the
+    web-search schema is refreshed once when it predates the provider
+    options. This is what carries a new public tool to an existing
+    deploy: the demo seed only runs when a demo workspace is created,
+    so without this a tool added in code never reaches a live database
+    (that is how Web Search shipped in code but never showed up in the
+    agent Tools tab).
+    """
+    import asyncio as _asyncio
+
+    try:
+        from app.services import demo_service
+
+        _asyncio.run(demo_service.seed_public_content(make_db()))
+    except Exception as e:
+        print(f"⚠️  Public content seed skipped: {e}")
 
 
 def _seed_agentrouter_sync() -> None:
