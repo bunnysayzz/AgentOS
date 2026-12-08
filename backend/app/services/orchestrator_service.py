@@ -82,6 +82,18 @@ def _validate_strategy(strategy: str | None) -> str:
     return value
 
 
+def _agent_row(db: AnyDB, agent_id: str) -> dict | None:
+    """Load the stored agent row, deleted or not.
+
+    ``agent_service.get_agent_by_id`` hides soft-deleted agents (it
+    returns None for them), so it cannot tell a deleted agent from
+    one that never existed. Validation needs the distinction: a
+    deleted agent is dropped on update and refused on create, while
+    a nonexistent one is refused everywhere.
+    """
+    return db.get(agent_service.AGENTS, str(agent_id))
+
+
 async def _validate_supervisor(
     db: AnyDB, workspace_id: str, supervisor_agent_id: str | None, strategy: str,
     drop_deleted: bool = False, allow_missing: bool = False,
@@ -102,7 +114,7 @@ async def _validate_supervisor(
                 "a supervisor-strategy orchestrator needs a supervisor agent"
             )
         return None
-    supervisor = await agent_service.get_agent_by_id(db, str(supervisor_agent_id))
+    supervisor = _agent_row(db, supervisor_agent_id)
     if supervisor is None or str(supervisor.get("workspace_id") or "") != str(workspace_id):
         raise OrchestratorValidationError("supervisor agent not found in this workspace")
     if supervisor.get("deleted_at"):
@@ -145,7 +157,7 @@ async def _validate_members(
         if agent_id in seen:
             raise OrchestratorValidationError(f"agent {agent_id} is listed twice as a member")
         seen.add(agent_id)
-        agent = await agent_service.get_agent_by_id(db, agent_id)
+        agent = _agent_row(db, agent_id)
         if agent is None or str(agent.get("workspace_id") or "") != str(workspace_id):
             # Naming an orchestrator is nesting, and nesting stays
             # refused: say so plainly instead of "not found".
@@ -342,10 +354,11 @@ async def update_orchestrator(db: AnyDB, orchestrator: dict, patch: dict) -> dic
     if "supervisor_agent_id" in patch or "members" in patch or "strategy" in patch:
         # A supervisor whose agent was deleted is dropped, not
         # refused: the orchestrator keeps its strategy and stays
-        # flagged until a live supervisor is bound.
+        # flagged until a live supervisor is bound. The raw row is
+        # read here because get_agent_by_id hides deleted agents.
         supervisor_dropped = False
         if supervisor_id:
-            existing = await agent_service.get_agent_by_id(db, str(supervisor_id))
+            existing = _agent_row(db, supervisor_id)
             if (
                 existing is not None
                 and str(existing.get("workspace_id") or "") == workspace_id
