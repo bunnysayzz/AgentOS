@@ -569,7 +569,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         nodeId,
         ...(inputOverride ? { inputOverride } : {}),
       }),
-    onMutate: ({ nodeId }: { nodeId: string }) => setRerunningNodeId(nodeId),
+    onMutate: ({ nodeId }) => setRerunningNodeId(nodeId),
     onSettled: () => setRerunningNodeId(null),
     onSuccess: (execution) => {
       toast.success('Node re-run started', 'Upstream outputs are replayed, only this node onward runs.')
