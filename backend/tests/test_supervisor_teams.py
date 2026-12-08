@@ -465,7 +465,9 @@ class TestTeamMemberNamesStayLive:
             f"/api/v1/workspaces/{setup['ws']['id']}/agents/{setup['writer']['id']}",
             headers=auth_headers,
         )
-        assert resp.status_code == 204, resp.text
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["deleted"] is True
+        assert resp.json()["affected_workflows"] == []
         resp = await client.get(_teams_url(setup), headers=auth_headers)
         assert resp.status_code == 200, resp.text
         rows = resp.json()["teams"]
