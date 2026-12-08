@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { CheckIcon, CopyIcon, LayersIcon, MessageSquareIcon, SearchIcon, Trash2Icon } from '@/components/Icons'
+import { LayersIcon, MessageSquareIcon, SearchIcon, Trash2Icon } from '@/components/Icons'
 import api from '@/services/api'
 import { fetchMemorySearch, fetchMemorySessionEntries, fetchMemorySessions } from '@/services/graphql'
 import { useIsGuest } from '@/utils/guest'
@@ -19,8 +19,6 @@ interface Entry { id: string; session_id: string; role: string; content: string;
 interface SessionSummary { session_id: string; entry_count: number; first_created_at: string | null; last_created_at: string | null; agent_ids: string[]; preview: string | null }
 
 interface AgentRef { id: string; name: string }
-
-const importanceOf = (e: Entry) => Number(e.importance_score ?? e.importance ?? 0)
 
 export default function Memory() {
   const wsId = useWorkspaceId()
@@ -72,18 +70,6 @@ function MemoryContent({ wsId }: { wsId: string }) {
   const agentLabel = (s: SessionSummary) => {
     const names = s.agent_ids.map((id) => agentNames.get(id) || 'Unknown agent').filter(Boolean)
     return names.length > 0 ? [...new Set(names)].join(', ') : 'No agent'
-  }
-
-  const [copiedId, setCopiedId] = useState<string | null>(null)
-  const copySessionId = async (id: string) => {
-    try {
-      await navigator.clipboard.writeText(id)
-      setCopiedId(id)
-      toast.success('Session ID copied', 'Paste it anywhere you need the ID.')
-      window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500)
-    } catch {
-      toast.error('Copy failed', 'Select the ID and copy it manually.')
-    }
   }
 
   const { mutate: clearSession } = useMutation({
@@ -153,7 +139,7 @@ function MemoryContent({ wsId }: { wsId: string }) {
           <div className="mt-4 space-y-2 max-h-60 overflow-y-auto">
             {searchList.map((e) => (
               <div key={e.id} className="py-2 px-3 rounded-xl bg-surface-800/50">
-                <div className="flex items-center gap-2 mb-1"><span className={cn('chip text-[10px]', e.role === 'assistant' ? 'text-emerald-400' : 'text-primary-400')}>{e.role}</span><span className="text-[10px] text-surface-500">{e.memory_type}</span>{importanceOf(e) > 0 && <span className="text-[10px] text-amber-400">★ {importanceOf(e).toFixed(1)}</span>}</div>
+                <div className="flex items-center gap-2 mb-1"><span className={cn('chip text-[10px]', e.role === 'assistant' ? 'text-emerald-400' : 'text-primary-400')}>{e.role}</span><span className="text-[10px] text-surface-500">{e.memory_type}</span></div>
                 <p className="text-sm text-surface-300 line-clamp-2">{e.content}</p>
               </div>
             ))}
@@ -171,7 +157,7 @@ function MemoryContent({ wsId }: { wsId: string }) {
               {!isGuest && (
               <button onClick={() => consolidate()} disabled={consolidating} className="btn-secondary flex items-center gap-1 text-xs">
                 {consolidating ? <div className="w-3 h-3 border-2 border-surface-400/30 border-t-surface-400 rounded-full animate-spin" /> : <LayersIcon size={14} />}
-                Compress
+                Compress old entries (keeps the last 50, summarises the rest)
               </button>
               )}
               {!isGuest && <button onClick={() => confirm.danger('Clear Session?','This will permanently delete all memory entries for this session.',async () => clearSession())} className="btn-secondary flex items-center gap-1 text-red-400 hover:text-red-300"><Trash2Icon size={14} />Clear</button>}
@@ -199,46 +185,18 @@ function MemoryContent({ wsId }: { wsId: string }) {
                     : 'bg-surface-800/50 border-surface-700/30 hover:border-surface-600',
                 )}
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-sm text-surface-200 truncate">{s.preview || s.session_id}</p>
-                    <p className="text-[11px] text-surface-500 mt-1">
-                      {agentLabel(s)} · {s.entry_count} {s.entry_count === 1 ? 'entry' : 'entries'}
-                      {s.last_created_at && ` · last ${new Date(s.last_created_at).toLocaleString()}`}
-                    </p>
-                  </div>
-                  <button
-                    onClick={(e) => { e.stopPropagation(); copySessionId(s.session_id) }}
-                    className="shrink-0 flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-mono text-surface-400 bg-surface-800/80 border border-surface-700/30 hover:text-surface-200"
-                    title="Copy full session ID"
-                    aria-label={`Copy session ID ${s.session_id}`}
-                  >
-                    {copiedId === s.session_id ? <CheckIcon size={12} className="text-emerald-400" /> : <CopyIcon size={12} />}
-                    <span className="max-w-24 truncate">{s.session_id}</span>
-                  </button>
+                <div className="min-w-0">
+                  <p className="text-sm text-surface-200 truncate">{s.preview || 'Untitled session'}</p>
+                  <p className="text-[11px] text-surface-500 mt-1">
+                    {agentLabel(s)} · {s.entry_count} {s.entry_count === 1 ? 'entry' : 'entries'}
+                    {s.first_created_at && ` · started ${new Date(s.first_created_at).toLocaleString()}`}
+                  </p>
                 </div>
               </div>
             ))}
           </div>
         )}
 
-        <div>
-          <input
-            type="text"
-            placeholder="Jump to a session by ID..."
-            value={sessionId}
-            onChange={(e) => setSessionId(e.target.value)}
-            className="input-field w-full"
-            aria-label="Jump to a session by ID"
-          />
-          <p className="text-[11px] text-surface-500 mt-2">
-            {sessionList.length > 0
-              ? 'Session IDs are created by agent chats and the demo seed. Pick a session above, or paste an ID here to open it.'
-              : sessionsLoading
-                ? 'Session IDs are created by agent chats and the demo seed.'
-                : 'Session IDs are created by agent chats and the demo seed. No sessions here yet, run an agent chat to create one, or paste an ID above to open it.'}
-          </p>
-        </div>
         {sessionId && !isGuest && (
           <div className="flex gap-2 mb-4">
             <input type="text" placeholder="Type a message to add to memory..." value={newEntry} onChange={(e) => setNewEntry(e.target.value)} className="input-field flex-1"
@@ -260,7 +218,6 @@ function MemoryContent({ wsId }: { wsId: string }) {
                 <div className="flex items-center gap-2 mb-1 pr-4">
                   <span className={cn('chip text-[10px]', e.role === 'assistant' ? 'text-emerald-400 bg-emerald-500/10' : 'text-primary-400 bg-primary-500/10')}>{e.role}</span>
                   <span className="text-[10px] text-surface-500">{e.memory_type}</span>
-                  {importanceOf(e) > 0 && <span className="text-[10px] text-amber-400">★ {importanceOf(e).toFixed(1)}</span>}
                 </div>
                 <p className="text-sm text-surface-300 whitespace-pre-wrap">{e.content}</p>
                 {!isGuest && (

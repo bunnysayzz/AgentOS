@@ -9,7 +9,7 @@ import { isLocalMode } from '@/utils/localMode'
 import { firebaseAuth, firebaseSignOut } from '@/services/firebase'
 import { CommandPaletteTrigger } from '@/components/CommandPalette'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { serverLogout } from '@/services/api'
+import api, { serverLogout } from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useSelectedWorkspace, useWorkspaceList } from '@/api/workspaces'
 import { useIsGuest } from '@/utils/guest'
@@ -38,7 +38,7 @@ function useMediaQuery(query: string): boolean {
   return matches
 }
 
-const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon: React.FC<IconProps>; signedInOnly?: boolean }[] }[] = [
+const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon: React.FC<IconProps>; signedInOnly?: boolean; advanced?: boolean; superuserOnly?: boolean }[] }[] = [
   {
     label: 'Overview',
     items: [
@@ -62,7 +62,7 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     items: [
       { label: 'Memory', path: '/memory', icon: BrainIcon },
       { label: 'Artifacts', path: '/artifacts', icon: ArchiveIcon },
-      { label: 'Graphs', path: '/graphs', icon: GitBranchIcon },
+      { label: 'Graphs', path: '/graphs', icon: GitBranchIcon, advanced: true },
       { label: 'Telemetry', path: '/telemetry', icon: ActivityIcon },
     ],
   },
@@ -72,17 +72,17 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
       { label: 'Playground', path: '/playground', icon: PlayIcon },
       // Sign-in-only pages: guests would only bounce to login after the
       // click, so the entries stay hidden for them instead.
-      { label: 'Evaluations', path: '/evaluations', icon: BarChart3Icon, signedInOnly: true },
-      { label: 'A/B Testing', path: '/ab-testing', icon: TrendingUpIcon, signedInOnly: true },
-      { label: 'Infrastructure', path: '/iac', icon: ServerIcon, signedInOnly: true },
-      { label: 'Webhook Debugger', path: '/webhook-debugger', icon: WebhookIcon, signedInOnly: true },
+      { label: 'Evaluations', path: '/evaluations', icon: BarChart3Icon, signedInOnly: true, advanced: true },
+      { label: 'A/B Testing', path: '/ab-testing', icon: TrendingUpIcon, signedInOnly: true, advanced: true },
+      { label: 'Infrastructure', path: '/iac', icon: ServerIcon, signedInOnly: true, advanced: true },
+      { label: 'Webhook Debugger', path: '/webhook-debugger', icon: WebhookIcon, signedInOnly: true, advanced: true },
       { label: 'Budget', path: '/budget', icon: WalletIcon, signedInOnly: true },
     ],
   },
   {
     // Profile and API Keys moved into the one Settings page (tabs);
-    // Admin Settings is its Admin tab. Providers and Secrets stay
-    // here: they are their own surfaces, not settings sections.
+    // Admin has its own sidebar entry below. Providers and Secrets
+    // stay here: they are their own surfaces, not settings sections.
     // Keys & Secrets is the map that says which kind goes where.
     label: 'Access',
     items: [
@@ -91,12 +91,21 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
       { label: 'Secrets', path: '/secrets', icon: KeyIcon, signedInOnly: true },
     ],
   },
+  {
+    // Deployment config is not user settings: it lives on its own
+    // page, and only superusers ever see the entry.
+    label: 'Admin',
+    items: [
+      { label: 'Admin', path: '/admin', icon: ServerIcon, signedInOnly: true, superuserOnly: true },
+    ],
+  },
 ]
 
 // Workspace switcher embedded in the sidebar (collapsed → chevron only)
 function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
   const [open, setOpen] = useState(false)
   const navigate = useNavigate()
+  const location = useLocation()
   const { id: selectedWorkspaceId, name: selectedWorkspaceName } = useSelectedWorkspace()
   const { setSelectedWorkspace } = useWorkspaceStore()
   const isGuest = useIsGuest()
@@ -118,13 +127,18 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
 
   if (list.length === 0) return null
 
-  // Switching workspace always lands on that workspace's dashboard,
-  // even from another page - never leave the old page behind with the
-  // workspace silently changed underneath it.
+  // Switching workspace stays on the same page: every page reads the
+  // selected workspace from the store and refetches under it, so
+  // navigating away just loses the user's place. Only a
+  // workspace-scoped URL carries the old workspace id, so only that
+  // needs rewriting to the new one.
   const handleSelect = (ws: { id: string; name: string }) => {
     setSelectedWorkspace(ws.id, isGuest ? 'guest' : 'signed-in')
     setOpen(false)
-    navigate('/')
+    const scoped = location.pathname.match(/^\/workspaces\/[^/]+(\/.*)?$/)
+    if (scoped) {
+      navigate(`/workspaces/${ws.id}${scoped[1] ?? ''}`)
+    }
   }
 
   return (
@@ -154,16 +168,17 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
         )}
       </button>
 
-      {/* Workspace settings: opens the current workspace's management
-          page. Hidden when collapsed (no room) - the top-bar selector
-          carries the same gear. The demo workspace stays read-only
-          there; its management actions already 403. */}
+      {/* Workspace members & details: opens the current workspace's
+          management page (members, invites, rename). Hidden when
+          collapsed (no room) - the top-bar selector carries the same
+          gear. The demo workspace stays read-only there; its
+          management actions already 403. */}
       {!collapsed && selectedWorkspaceId && (
         <button
           onClick={() => navigate(`/workspaces/${selectedWorkspaceId}`)}
           className="w-9 h-9 flex-shrink-0 flex items-center justify-center rounded-xl bg-surface-900/60 border border-surface-700/30 hover:border-surface-600/60 text-surface-400 hover:text-surface-200 transition-all duration-200"
-          title="Workspace settings"
-          aria-label="Workspace settings"
+          title="Workspace members & details"
+          aria-label="Workspace members & details"
         >
           <SettingsIcon size={16} />
         </button>
@@ -226,6 +241,7 @@ export default function Sidebar() {
   const { sidebarCollapsed: collapsed, toggleSidebar, mobileSidebarOpen, setMobileSidebarOpen } = useUIStore()
   const clearAuth = useAuthStore((s) => s.clearAuth)
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
+  const user = useAuthStore((s) => s.user)
   const clearSelectedWorkspace = useWorkspaceStore((s) => s.clearSelectedWorkspace)
   const queryClient = useQueryClient()
   // Instance brand from setup status (name + tagline from Admin Settings).
@@ -244,8 +260,31 @@ export default function Sidebar() {
   const isGuest = useIsGuest()
   const visibleSections = NAV_SECTIONS.map((section) => ({
     ...section,
-    items: section.items.filter((item) => !item.signedInOnly || !isGuest),
+    items: section.items.filter(
+      (item) => (!item.signedInOnly || !isGuest) && (!item.superuserOnly || user?.isSuperuser),
+    ),
   })).filter((section) => section.items.length > 0)
+
+  // Advanced pages (Evaluations, A/B Testing, Infrastructure, Webhook
+  // Debugger, Graphs) hide under one "More" group until the workspace
+  // has its first agent: five expert pages on day one is noise. The
+  // agents list shares its query key with the Agents page, so this is
+  // a cache hit once that page has loaded.
+  const { id: selectedWorkspaceId } = useSelectedWorkspace()
+  const { data: agentsData } = useQuery({
+    queryKey: keys.agents(selectedWorkspaceId),
+    queryFn: () => api.get(`/workspaces/${selectedWorkspaceId}/agents/`).then((r) => r.data),
+    enabled: !!selectedWorkspaceId,
+  })
+  const hasAgents = Array.isArray(agentsData) && agentsData.length > 0
+  const [moreOpen, setMoreOpen] = useState(false)
+  const shownSections = visibleSections.map((section) => ({
+    ...section,
+    items: section.items.filter((item) => hasAgents || !item.advanced),
+  })).filter((section) => section.items.length > 0)
+  const moreItems = hasAgents
+    ? []
+    : visibleSections.flatMap((section) => section.items.filter((item) => item.advanced))
 
   // Active-state matching that understands both URL forms of a page:
   // the global route (/agents) and the workspace-scoped twin
@@ -254,6 +293,36 @@ export default function Sidebar() {
     if (pathname === itemPath) return true
     const scoped = pathname.match(/^\/workspaces\/[^/]+(?:\/(.+))?$/)
     return scoped ? itemPath === `/${scoped[1] || ''}` : false
+  }
+
+  const renderNavItem = (item: { label: string; path: string; icon: React.FC<IconProps> }) => {
+    const active = isNavItemActive(item.path, location.pathname)
+    return (
+      <NavLink
+        key={item.path}
+        to={item.path}
+        aria-current={active ? 'page' : undefined}
+        className={cn(
+          'group relative flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200',
+          active
+            ? 'nav-active'
+            : 'text-surface-400 hover:text-surface-100 hover:bg-surface-800/60 active:scale-[0.98]',
+          collapsed && 'justify-center px-2',
+        )}
+      >
+        <>
+          {/* Active accent bar */}
+          {active && !collapsed && (
+            <span className="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-5 rounded-full bg-primary-500" />
+          )}
+          <item.icon
+            className="w-[18px] h-[18px] flex-shrink-0 transition-colors"
+            size={18}
+          />
+          {!collapsed && <span className="truncate">{item.label}</span>}
+        </>
+      </NavLink>
+    )
   }
 
   const handleSignOut = async () => {
@@ -362,7 +431,7 @@ export default function Sidebar() {
 
         {/* Navigation */}
         <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-4">
-          {visibleSections.map((section) => (
+          {shownSections.map((section) => (
             <div key={section.label}>
               {!collapsed && (
                 <p className="microlabel px-3 mb-1.5">
@@ -370,38 +439,37 @@ export default function Sidebar() {
                 </p>
               )}
               <div className="space-y-0.5">
-                {section.items.map((item) => {
-                  const active = isNavItemActive(item.path, location.pathname)
-                  return (
-                    <NavLink
-                      key={item.path}
-                      to={item.path}
-                      aria-current={active ? 'page' : undefined}
-                      className={cn(
-                        'group relative flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200',
-                        active
-                          ? 'nav-active'
-                          : 'text-surface-400 hover:text-surface-100 hover:bg-surface-800/60 active:scale-[0.98]',
-                        collapsed && 'justify-center px-2',
-                      )}
-                    >
-                      <>
-                        {/* Active accent bar */}
-                        {active && !collapsed && (
-                          <span className="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-5 rounded-full bg-primary-500" />
-                        )}
-                        <item.icon
-                          className="w-[18px] h-[18px] flex-shrink-0 transition-colors"
-                          size={18}
-                        />
-                        {!collapsed && <span className="truncate">{item.label}</span>}
-                      </>
-                    </NavLink>
-                  )
-                })}
+                {section.items.map((item) => renderNavItem(item))}
               </div>
             </div>
           ))}
+          {moreItems.length > 0 && (
+            <div>
+              {!collapsed && (
+                <p className="microlabel px-3 mb-1.5">
+                  More
+                </p>
+              )}
+              <div className="space-y-0.5">
+                <button
+                  onClick={() => setMoreOpen(!moreOpen)}
+                  aria-expanded={moreOpen}
+                  className={cn(
+                    'w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200',
+                    'text-surface-400 hover:text-surface-100 hover:bg-surface-800/60 active:scale-[0.98]',
+                    collapsed && 'justify-center px-2',
+                  )}
+                >
+                  <ChevronDownIcon
+                    size={18}
+                    className={cn('w-[18px] h-[18px] flex-shrink-0 transition-transform', moreOpen && 'rotate-180')}
+                  />
+                  {!collapsed && <span className="truncate">More</span>}
+                </button>
+                {moreOpen && moreItems.map((item) => renderNavItem(item))}
+              </div>
+            </div>
+          )}
         </nav>
 
         {/* Footer */}

@@ -139,4 +139,25 @@ describe('AdminSettings flagship page', () => {
     expect(toggle).toHaveAttribute('aria-checked', 'false')
     expect(screen.getByText('Unsaved changes - apply immediately, no restart.')).toBeVisible()
   })
+
+  it('shows a source badge only when a field is locked by env or file', async () => {
+    ;(fetchDeploymentSettings as any).mockResolvedValue({
+      mode: 'shared', mode_source: 'default', mode_change_note: '',
+      auth_mode: 'first-admin', storage_backend: 'firestore',
+      persistent_config: true, setup_completed: true, admin_email: 'admin@example.com',
+      settings: {
+        ...SETTINGS,
+        guest_enabled: { value: true, source: 'env', locked: true },
+        demo_enabled: { value: true, source: 'file', locked: true },
+      },
+      audit: [],
+    })
+    renderSettings()
+    await waitFor(() => expect(screen.getByText('Minimum password length')).toBeVisible())
+    // Only the env/file-locked fields carry a source badge now.
+    expect(screen.getByText('env')).toBeVisible()
+    expect(screen.getByText('file')).toBeVisible()
+    expect(screen.queryByText('default')).not.toBeInTheDocument()
+    expect(screen.queryByText('saved')).not.toBeInTheDocument()
+  })
 })

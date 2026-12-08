@@ -80,7 +80,7 @@ describe('Sidebar brand link', () => {
     expect(screen.queryByText('Workflows')).not.toBeInTheDocument()
   })
 
-  it('switcher dropdown has New workspace and View all, and switching lands on the dashboard', async () => {
+  it('switcher dropdown has New workspace and View all, and switching stays on the same page', async () => {
     ;(api.get as any).mockResolvedValue({
       data: [
         { id: 'ws-1', name: 'Alpha' },
@@ -95,13 +95,16 @@ describe('Sidebar brand link', () => {
     expect(screen.getByText('View all workspaces')).toBeInTheDocument()
 
     await user.click(await screen.findByText('Beta'))
+    // Staying put: the page was /agents, switching workspace must not
+    // drop the user on the dashboard.
     await waitFor(() => {
-      expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/)
+      expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('ws-2')
     })
+    expect(screen.getByTestId('location')).toHaveTextContent('/agents')
 
     // Gear appears once a workspace is selected and opens its
     // management page.
-    const gear = await screen.findByRole('button', { name: /workspace settings/i })
+    const gear = await screen.findByRole('button', { name: /workspace members & details/i })
     await user.click(gear)
     await waitFor(() => {
       expect(screen.getByTestId('location')).toHaveTextContent('/workspaces/ws-2')
@@ -146,11 +149,39 @@ describe('Sidebar brand link', () => {
   })
 
   it('shows the eight sign-in-only entries for signed-in users', async () => {
+    // Advanced entries only sit in their sections once the workspace
+    // has its first agent, so seed one agent for the sidebar query.
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1' })
+    ;(api.get as any).mockImplementation((url: string) =>
+      url.includes('/agents/')
+        ? Promise.resolve({ data: [{ id: 'a-1', name: 'Agent' }] })
+        : Promise.resolve({ data: [] }),
+    )
     renderSidebar()
 
     await screen.findByText('Dashboard')
-    for (const label of ['Evaluations', 'A/B Testing', 'Infrastructure', 'Webhook Debugger', 'Budget', 'Providers', 'Secrets', 'Keys & Secrets']) {
+    // The advanced entries only appear once the agents query resolves:
+    // wait for the first one instead of racing it.
+    expect(await screen.findByText('Evaluations')).toBeInTheDocument()
+    for (const label of ['A/B Testing', 'Infrastructure', 'Webhook Debugger', 'Budget', 'Providers', 'Secrets', 'Keys & Secrets']) {
       expect(screen.getByText(label)).toBeInTheDocument()
+    }
+  })
+
+  it('hides advanced entries under More until the workspace has its first agent', async () => {
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1' })
+    ;(api.get as any).mockImplementation(() => Promise.resolve({ data: [] }))
+    const user = userEvent.setup()
+    renderSidebar()
+
+    await screen.findByText('Dashboard')
+    for (const label of ['Evaluations', 'A/B Testing', 'Infrastructure', 'Webhook Debugger', 'Graphs']) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument()
+    }
+    // One More toggle holds them all, collapsed by default.
+    await user.click(screen.getByRole('button', { name: /^more$/i }))
+    for (const label of ['Evaluations', 'A/B Testing', 'Infrastructure', 'Webhook Debugger', 'Graphs']) {
+      expect(await screen.findByText(label)).toBeInTheDocument()
     }
   })
 

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -91,74 +91,14 @@ describe('WorkspaceDetail - members', () => {
     expect(memberSelect).not.toBeDisabled()
   })
 
-  it('adds a member by email: looks up the user then sends a lowercase role', async () => {
-    ;(api.post as any).mockResolvedValue({ data: { user_id: 'u-friend', role: 'member' } })
-
-    const user = userEvent.setup()
+  it('has one invite form and no add-member dialog', async () => {
+    // One invite form: the email invite row is the only way to add
+    // people now, the add-member dialog is gone.
     renderDetail()
 
-    await user.click(await screen.findByRole('button', { name: /^add$/i }))
-    const modal = await screen.findByTestId('add-member-modal')
-
-    await user.type(within(modal).getByPlaceholderText('team@example.com'), 'friend@example.com')
-    await user.click(within(modal).getByRole('button', { name: /^add$/i }))
-
-    await waitFor(() => {
-      // Resolved the email via lookup, then POSTed with the resolved id and a
-      // LOWERCASE role (the uppercase payload used to 422 silently).
-      expect(api.get).toHaveBeenCalledWith('/users/lookup', { params: { email: 'friend@example.com' } })
-      expect(api.post).toHaveBeenCalledWith('/workspaces/ws-1/members', {
-        user_id: 'u-friend',
-        role: 'member',
-      })
-    })
-  })
-
-  it('accepts a raw UUID directly without a lookup (even with {braces})', async () => {
-    ;(api.post as any).mockResolvedValue({ data: { user_id: 'ed0dffdf-bf32-4655-bf95-7caacb9b6383', role: 'member' } })
-
-    const user = userEvent.setup()
-    renderDetail()
-
-    await user.click(await screen.findByRole('button', { name: /^add$/i }))
-    const modal = await screen.findByTestId('add-member-modal')
-
-    // user.type would interpret {…} as key syntax - set the value directly.
-    fireEvent.change(within(modal).getByPlaceholderText('team@example.com'), {
-      target: { value: '{ed0dffdf-bf32-4655-bf95-7caacb9b6383}' },
-    })
-    await user.click(within(modal).getByRole('button', { name: /^add$/i }))
-
-    await waitFor(() => {
-      expect(api.get).not.toHaveBeenCalledWith('/users/lookup', expect.anything())
-      expect(api.post).toHaveBeenCalledWith('/workspaces/ws-1/members', {
-        user_id: 'ed0dffdf-bf32-4655-bf95-7caacb9b6383',
-        role: 'member',
-      })
-    })
-  })
-
-  it('shows a clear error when the email has no account', async () => {
-    ;(api.get as any).mockImplementation((url: string) => {
-      if (url === '/workspaces/ws-1') return Promise.resolve({ data: { id: 'ws-1', name: 'My Workspace', role: 'owner' } })
-      if (url === '/workspaces/ws-1/members') return Promise.resolve({ data: [] })
-      if (url === '/users/lookup') {
-        return Promise.reject({ response: { status: 404, data: { detail: 'No account found with that email' } } })
-      }
-      return Promise.resolve({ data: [] })
-    })
-
-    const user = userEvent.setup()
-    renderDetail()
-
-    await user.click(await screen.findByRole('button', { name: /^add$/i }))
-    const modal = await screen.findByTestId('add-member-modal')
-
-    await user.type(within(modal).getByPlaceholderText('team@example.com'), 'ghost@example.com')
-    await user.click(within(modal).getByRole('button', { name: /^add$/i }))
-
-    expect(await within(modal).findByText(/no account found with that email/i)).toBeInTheDocument()
-    expect(api.post).not.toHaveBeenCalled()
+    expect(await screen.findByLabelText('Invite email')).toBeInTheDocument()
+    expect(screen.queryByTestId('add-member-modal')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^add$/i })).not.toBeInTheDocument()
   })
 })
 

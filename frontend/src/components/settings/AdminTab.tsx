@@ -12,10 +12,13 @@ import { keys } from '@/api/keys'
 
 /** Admin Settings: deployment posture, editable live.
  *
- * Every setting shows its source badge (env / file / saved / default),
- * its locked state, and an honest status badge: Live means the setting is
- * actually enforced somewhere in the app, Not available means the control
- * does not exist yet in this build. No setting here is a fake control.
+ * A setting shows a source badge only when it is locked by env or
+ * file; saved, default and local-mode values are the normal state and
+ * carry no badge, so a badge always means "locked, change it
+ * elsewhere". Every setting still shows its locked state and an
+ * honest status badge: Live means the setting is actually enforced
+ * somewhere in the app, Not available means the control does not
+ * exist yet in this build. No setting here is a fake control.
  * Changes apply immediately, no restart, no file edit (LibreChat /
  * Open WebUI pattern). Secrets never appear here - keys live in env only.
  * SSO and 2FA are live: the Single sign-on section configures OIDC
@@ -71,9 +74,6 @@ const SECTIONS: { title: string; desc: string; keys: string[] }[] = [
 const SOURCE_BADGE: Record<string, string> = {
   env: 'bg-sky-500/10 text-sky-400 border-sky-500/30',
   file: 'bg-primary-500/10 text-primary-400 border-primary-500/30',
-  saved: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30',
-  default: 'bg-surface-700/40 text-surface-400 border-surface-600/30',
-  'local-mode': 'bg-amber-500/10 text-amber-400 border-amber-500/30',
 }
 
 /** Object storage: local disk (default) or any S3-compatible bucket
@@ -144,9 +144,11 @@ function ObjectStorageSection() {
       <div className="min-w-0">
         <p className="text-sm font-medium flex items-center gap-2 flex-wrap">
           <span className="min-w-0 break-words">{label}</span>
-          <span className={`text-[10px] px-2 py-0.5 rounded-full border whitespace-nowrap ${SOURCE_BADGE[data.sources[key] ?? 'default']}`}>
-            {data.sources[key] ?? 'default'}
-          </span>
+          {(data.sources[key] === 'env' || data.sources[key] === 'file') && (
+            <span className={`text-[10px] px-2 py-0.5 rounded-full border whitespace-nowrap ${SOURCE_BADGE[data.sources[key]]}`}>
+              {data.sources[key]}
+            </span>
+          )}
           {locked(key) && <span className="text-[10px] px-2 py-0.5 rounded-full border bg-red-500/10 text-red-400 border-red-500/30 whitespace-nowrap">env/file locked</span>}
         </p>
         <p className="text-xs text-surface-500 mt-0.5 break-words">{desc}</p>
@@ -315,9 +317,11 @@ export default function AdminTab() {
           <p className="text-sm font-medium flex items-center gap-2 flex-wrap">
             <span className="min-w-0 break-words">{meta.label}</span>
             <span className="text-[10px] px-2 py-0.5 rounded-full border bg-emerald-500/10 text-emerald-400 border-emerald-500/30 whitespace-nowrap">Live</span>
-            <span className={`text-[10px] px-2 py-0.5 rounded-full border whitespace-nowrap ${SOURCE_BADGE[info.source] ?? SOURCE_BADGE.default}`}>
-              {info.source}
-            </span>
+            {(info.source === 'env' || info.source === 'file') && (
+              <span className={`text-[10px] px-2 py-0.5 rounded-full border whitespace-nowrap ${SOURCE_BADGE[info.source]}`}>
+                {info.source}
+              </span>
+            )}
             {info.locked && <span className="text-[10px] px-2 py-0.5 rounded-full border bg-red-500/10 text-red-400 border-red-500/30 whitespace-nowrap">env/file locked</span>}
           </p>
           <p className="text-xs text-surface-500 mt-0.5 break-words">{meta.desc}</p>
