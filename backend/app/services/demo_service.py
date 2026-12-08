@@ -650,12 +650,40 @@ async def seed_public_content(db: AnyDB) -> dict:
         created["tools_repaired"] = [
             row["slug"] for row in repair["rows"] if row["action"] == "repaired"
         ]
-    live_tools = {
-        r.get("slug") for r in db.query(TOOLS) if not r.get("deleted_at")
+    rows = db.query(TOOLS)
+    taken_slugs = {r.get("slug") for r in rows if not r.get("deleted_at")}
+    live_public_slugs = {
+        r.get("slug") for r in rows
+        if r.get("is_public") and not r.get("deleted_at")
     }
     for tool in PUBLIC_TOOLS:
-        if tool.slug in live_tools:
+        if tool.slug in live_public_slugs:
             continue
+        # A workspace-scoped row can squat a public slug: it is live, so
+        # the seed used to skip creating the public row, but it never
+        # appears in the public list. Public slugs are reserved globally
+        # (create_tool enforces this for new tools), so move the squatter
+        # aside. Renaming keeps its id, so agents bound to it keep working.
+        for row in rows:
+            if (
+                row.get("slug") != tool.slug
+                or row.get("deleted_at")
+                or row.get("is_public")
+            ):
+                continue
+            base = f"{tool.slug}-ws-{str(row.get('workspace_id') or 'global')[:8]}"
+            new_slug = base
+            n = 2
+            while new_slug in taken_slugs:
+                new_slug = f"{base}-{n}"
+                n += 1
+            row["slug"] = new_slug
+            row["updated_at"] = now_iso()
+            db.set(TOOLS, row["id"], dict(row))
+            taken_slugs.add(new_slug)
+            created.setdefault("tools_renamed", []).append(
+                {"slug": tool.slug, "new_slug": new_slug, "id": str(row["id"])}
+            )
         # A soft-deleted row with this slug would otherwise linger next
         # to the fresh one; drop it so the slug has exactly one live row.
         for row in db.query(TOOLS, "slug", tool.slug):
@@ -663,6 +691,8 @@ async def seed_public_content(db: AnyDB) -> dict:
                 db.delete(TOOLS, str(row["id"]))
         await tool_service.create_tool(db, tool, workspace_id=None)
         created["tools_created"].append(tool.slug)
+        taken_slugs.add(tool.slug)
+        live_public_slugs.add(tool.slug)
     # One-time refresh: a live store seeded before the provider options
     # existed keeps the old web-search schema (no provider/search_depth),
     # so the model can never ask for Exa. Refresh only rows that predate

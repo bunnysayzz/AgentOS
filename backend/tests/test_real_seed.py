@@ -8,6 +8,8 @@ runtime Firebase config endpoint.
 
 from pathlib import Path
 
+import uuid
+
 import pytest
 import yaml
 from httpx import AsyncClient
@@ -199,6 +201,49 @@ async def test_seed_heals_stale_public_tool_rows(db_session: FirestoreDB):
     # No stale duplicate lingers behind the fresh row.
     rows = db_session.query("tools", "slug", "web-search")
     assert len(rows) == 1
+
+
+@pytest.mark.asyncio
+async def test_seed_moves_workspace_squatter_aside(db_session: FirestoreDB):
+    """A workspace tool squatting a public slug moves aside for the public row.
+
+    Regression for live: a workspace-scoped row held slug "web-search",
+    so the seed skipped the public row while the public list never showed
+    it. Renaming keeps the squatter's id, so agents bound to it keep working.
+    """
+    squatter_id = str(uuid.uuid4())
+    ws_id = str(uuid.uuid4())
+    db_session.set("tools", squatter_id, {
+        "id": squatter_id,
+        "workspace_id": ws_id,
+        "name": "Web Search",
+        "slug": "web-search",
+        "description": "Workspace copy of web search.",
+        "tool_type": "custom",
+        "source": "https://example.com/search",
+        "schema_definition": {"type": "object", "properties": {"query": {"type": "string"}}},
+        "auth_type": "none",
+        "is_public": False,
+        "is_active": True,
+        "version": 1,
+        "created_at": "2026-12-08T10:00:00+00:00",
+        "updated_at": "2026-12-08T10:00:00+00:00",
+    })
+    created = await demo_service.seed_public_content(db_session)
+    assert "web-search" in created["tools_created"]
+    renamed = created.get("tools_renamed") or []
+    assert len(renamed) == 1
+    assert renamed[0]["slug"] == "web-search"
+    assert renamed[0]["id"] == squatter_id
+    squatter = db_session.get("tools", squatter_id)
+    assert squatter is not None
+    assert squatter["slug"] == renamed[0]["new_slug"]
+    assert squatter["slug"] != "web-search"
+    assert squatter["slug"].startswith("web-search-ws-")
+    public = await tool_service.get_tool_by_slug(db_session, "web-search")
+    assert public is not None
+    assert public["is_public"] is True
+    assert public["id"] != squatter_id
 
 
 @pytest.mark.asyncio
