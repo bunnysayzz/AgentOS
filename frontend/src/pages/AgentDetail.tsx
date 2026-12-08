@@ -199,11 +199,43 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   })
 
   // ── Tool binding mutation ──
+  // One tool per call, as an add/remove op, not a full tool_ids list
+  // built from the render: two quick clicks used to build both
+  // PATCHes from the same stale render, so the second assign
+  // overwrote the first and one tool was lost. The payload is now
+  // derived from the live cache inside mutationFn (which runs after
+  // the optimistic update below), and the cache updates at once so
+  // the Assigned count moves with the click instead of waiting for
+  // the refetch. Same optimistic pattern as PR #218 / #243.
   const { mutate: updateAgentTools } = useMutation({
-    mutationFn: ({ agentId: id, tool_ids }: { agentId: string; tool_ids: string[] }) =>
-      api.patch(`/workspaces/${wsId}/agents/${id}`, { tool_ids }).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.agents(wsId) }); toast.success('Tools updated', 'Agent tools have been updated.') },
-    onError: (err: unknown) => toast.error('Failed to update tools', apiErrorDetail(err)),
+    mutationFn: ({ agentId: id, addToolId, removeToolId }: { agentId: string; addToolId?: string; removeToolId?: string }) => {
+      const cached = qc.getQueryData<Agent[]>(keys.agents(wsId))
+      const current = cached?.find((a) => a.id === id)?.tool_ids ?? agentToolIds
+      let next = [...current]
+      if (addToolId && !next.includes(addToolId)) next.push(addToolId)
+      if (removeToolId) next = next.filter((t) => t !== removeToolId)
+      return api.patch(`/workspaces/${wsId}/agents/${id}`, { tool_ids: next }).then((r) => r.data)
+    },
+    onMutate: async ({ agentId: id, addToolId, removeToolId }) => {
+      await qc.cancelQueries({ queryKey: keys.agents(wsId) })
+      const previous = qc.getQueryData<Agent[]>(keys.agents(wsId))
+      qc.setQueryData<Agent[]>(keys.agents(wsId), (old) =>
+        (old ?? []).map((a) => {
+          if (a.id !== id) return a
+          let next = [...(a.tool_ids ?? [])]
+          if (addToolId && !next.includes(addToolId)) next.push(addToolId)
+          if (removeToolId) next = next.filter((t) => t !== removeToolId)
+          return { ...a, tool_ids: next }
+        }),
+      )
+      return { previous }
+    },
+    onError: (err, _vars, ctx) => {
+      if (ctx?.previous) qc.setQueryData(keys.agents(wsId), ctx.previous)
+      toast.error('Failed to update tools', apiErrorDetail(err))
+    },
+    onSuccess: () => { toast.success('Tools updated', 'Agent tools have been updated.') },
+    onSettled: () => { qc.invalidateQueries({ queryKey: keys.agents(wsId) }) },
   })
 
   // ── Secret injection is gone: secrets work by {{secrets.NAME}} refs
@@ -230,13 +262,29 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   // confirm-then-delete as the Tools page, Admin only.
   const { mutate: deleteAgent, isPending: deleting } = useMutation({
     mutationFn: () => api.delete(`/workspaces/${wsId}/agents/${agentId}`),
+    // Same optimistic removal as the list page: drop the row from
+    // the shared agents cache at once, so a back navigation never
+    // shows the deleted agent while the refetch is in flight.
+    onMutate: async () => {
+      await qc.cancelQueries({ queryKey: keys.agents(wsId) })
+      const previous = qc.getQueryData<Agent[]>(keys.agents(wsId))
+      qc.setQueryData<Agent[]>(keys.agents(wsId), (old) =>
+        (old ?? []).filter((a) => a.id !== agentId),
+      )
+      return { previous }
+    },
+    onError: (err, _vars, ctx) => {
+      if (ctx?.previous) qc.setQueryData(keys.agents(wsId), ctx.previous)
+      toast.error('Could not delete agent', apiErrorMessage(err))
+    },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: keys.agents(wsId) })
-      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       toast.success('Agent deleted', 'The agent was deleted.')
       navigate(backPath)
     },
-    onError: (err: unknown) => toast.error('Could not delete agent', apiErrorMessage(err)),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+    },
   })
 
   const list: Agent[] = Array.isArray(agents) ? agents : []
@@ -344,7 +392,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
             <button
               type="button"
               disabled={deleting}
-              onClick={() => confirm.danger('Delete agent?', `Delete "${agent.name}"? This cannot be undone.`, async () => deleteAgent())}
+              onClick={() => confirm.danger('Delete agent?', `Delete "${agent.name}"? This cannot be undone.`, async () => deleteAgent(), 'Delete Agent')}
               className="btn-secondary flex items-center gap-2 text-sm py-1.5 px-3 text-red-400 hover:text-red-300"
             >
               <Trash2Icon size={14} /> Delete
@@ -552,7 +600,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
                     <button
                       onClick={() => updateAgentTools({
                         agentId: agent.id,
-                        tool_ids: agentToolIds.filter((id) => id !== tool.id)
+                        removeToolId: tool.id
                       })}
                       className="p-1.5 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
                       title="Remove tool"
@@ -572,7 +620,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
                       key={tool.id}
                       onClick={() => updateAgentTools({
                         agentId: agent.id,
-                        tool_ids: [...agentToolIds, tool.id]
+                        addToolId: tool.id
                       })}
                       className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-800 border border-surface-700/30 hover:bg-surface-700 hover:border-primary-500/30 transition-all text-xs"
                     >

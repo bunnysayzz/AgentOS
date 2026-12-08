@@ -254,12 +254,31 @@ function AgentsContent({ wsId }: { wsId: string }) {
   // had no delete control at all, same as the detail page.
   const { mutate: deleteAgent } = useMutation({
     mutationFn: (agentId: string) => api.delete(`/workspaces/${wsId}/agents/${agentId}`),
+    // Drop the row from the list at once (same optimistic pattern as
+    // PR #218 for workspaces and PR #243 elsewhere): invalidate-only
+    // left the deleted agent in the list and the count until the
+    // refetch came back, and a slow or failed refetch left it there
+    // until a reload. The refetch below still runs, the server stays
+    // the source of truth.
+    onMutate: async (agentId) => {
+      await qc.cancelQueries({ queryKey: keys.agents(wsId) })
+      const previous = qc.getQueryData<Agent[]>(keys.agents(wsId))
+      qc.setQueryData<Agent[]>(keys.agents(wsId), (old) =>
+        (old ?? []).filter((a) => a.id !== agentId),
+      )
+      return { previous }
+    },
+    onError: (err, _agentId, ctx) => {
+      if (ctx?.previous) qc.setQueryData(keys.agents(wsId), ctx.previous)
+      toast.error('Could not delete agent', apiErrorMessage(err))
+    },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: keys.agents(wsId) })
-      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       toast.success('Agent deleted', 'The agent was deleted.')
     },
-    onError: (err: unknown) => toast.error('Could not delete agent', apiErrorMessage(err)),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+    },
   })
 
   // ── Connect the first provider, inline in this form ──
@@ -379,7 +398,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
                   <div className="flex items-center gap-1">
                     {canAdmin && (
                       <button
-                        onClick={(e) => { e.stopPropagation(); confirm.danger('Delete agent?', `Delete "${agent.name}"? This cannot be undone.`, async () => deleteAgent(agent.id)) }}
+                        onClick={(e) => { e.stopPropagation(); confirm.danger('Delete agent?', `Delete "${agent.name}"? This cannot be undone.`, async () => deleteAgent(agent.id), 'Delete Agent') }}
                         className="p-2 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
                         title="Delete agent"
                       >
@@ -577,3 +596,4 @@ function AgentsContent({ wsId }: { wsId: string }) {
     </div>
   )
 }
+
