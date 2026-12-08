@@ -392,7 +392,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
             <button
               type="button"
               disabled={deleting}
-              onClick={() => confirm.danger('Delete agent?', `Delete "${agent.name}"? This cannot be undone.`, async () => deleteAgent(), 'Delete Agent')}
+              onClick={() => confirm.danger('Delete agent?', `Delete "${agent.name}"? This cannot be undone. Its memory stays in the workspace under Memory.`, async () => deleteAgent(), 'Delete Agent')}
               className="btn-secondary flex items-center gap-2 text-sm py-1.5 px-3 text-red-400 hover:text-red-300"
             >
               <Trash2Icon size={14} /> Delete
@@ -777,3 +777,4 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
     </div>
   )
 }
+

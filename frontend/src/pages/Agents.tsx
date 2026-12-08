@@ -398,7 +398,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
                   <div className="flex items-center gap-1">
                     {canAdmin && (
                       <button
-                        onClick={(e) => { e.stopPropagation(); confirm.danger('Delete agent?', `Delete "${agent.name}"? This cannot be undone.`, async () => deleteAgent(agent.id), 'Delete Agent') }}
+                        onClick={(e) => { e.stopPropagation(); confirm.danger('Delete agent?', `Delete "${agent.name}"? This cannot be undone. Its memory stays in the workspace under Memory.`, async () => deleteAgent(agent.id), 'Delete Agent') }}
                         className="p-2 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
                         title="Delete agent"
                       >
@@ -596,4 +596,5 @@ function AgentsContent({ wsId }: { wsId: string }) {
     </div>
   )
 }
+
 
