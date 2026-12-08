@@ -8,6 +8,7 @@ import { SkeletonPage } from '@/components/Skeleton'
 import { uploadAvatar, firebaseAuth, resendVerificationEmail, reloadFirebaseUser, firebaseSignOut, deleteAvatar } from '@/services/firebase'
 import { confirm } from '@/stores/confirmStore'
 import { apiErrorMessage } from '@/types/api'
+import { describeFailure } from '@/utils/apiError'
 import ProfileForm from '@/components/profile/ProfileForm'
 import DangerZone from '@/components/profile/DangerZone'
 import type { UserProfile } from '@/components/profile/types'
@@ -38,7 +39,12 @@ export default function ProfileTab() {
   const [verifyBusy, setVerifyBusy] = useState(false)
   const [verifyMessage, setVerifyMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
 
-  const { data: profile, isLoading, isError, refetch, isFetching } = useProfile()
+  const { data: profile, isLoading, isError, error: profileError, refetch, isFetching } = useProfile()
+
+  // The server reason behind a failed refresh, for the banner: the
+  // same describeFailure the dashboard error card uses, so a 500 with
+  // a detail reads as one instead of a bare "couldn't refresh".
+  const profileFailure = isError ? describeFailure('Profile', profileError) : undefined
 
   // Fallback profile assembled from the auth store (kept in sync on login
   // and after profile saves), so the tab is never blank even if the API
@@ -52,7 +58,12 @@ export default function ProfileTab() {
         avatar_url: storeUser.avatarUrl || null,
         is_active: true,
         is_superuser: !!storeUser.isSuperuser,
-        is_verified: true,
+        // Never claim verified from the login snapshot: the store holds
+        // no verification state at all. The live Firebase check below
+        // takes precedence whenever it knows; unknown reads as not
+        // verified, so the verification prompt shows instead of a
+        // wrong green tick.
+        is_verified: firebaseAuth?.currentUser?.emailVerified ?? false,
         last_login_at: null,
         created_at: '',
         updated_at: null,
@@ -231,6 +242,7 @@ export default function ProfileTab() {
         onResendVerification={() => { void handleResendVerification() }}
         onRefreshVerification={() => { void handleRefreshVerification() }}
         fetchError={isError}
+        fetchErrorDetail={profileFailure}
         retrying={isFetching}
         onRetry={() => { void refetch() }}
         savePending={updateMutation.isPending}

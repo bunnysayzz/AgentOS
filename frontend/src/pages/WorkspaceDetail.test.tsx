@@ -294,6 +294,37 @@ describe('WorkspaceDetail - overview stats', () => {
     expect(api.get).toHaveBeenCalledWith('/workspaces/ws-1/stats')
   })
 
+  it('shows an error with the server reason and a Retry button when stats fail, not a stuck ellipsis', async () => {
+    // Regression: a failed stats request left all four counts on "…"
+    // forever, with no error and no retry.
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws-1') {
+        return Promise.resolve({ data: { id: 'ws-1', name: 'My Workspace', description: null, role: 'owner', member_count: 2 } })
+      }
+      if (url === '/workspaces/ws-1/members') {
+        return Promise.resolve({ data: [] })
+      }
+      if (url === '/workspaces/ws-1/stats') {
+        return Promise.reject({ response: { status: 500, data: { detail: 'Stats store is down' } } })
+      }
+      return Promise.resolve({ data: [] })
+    })
+    const user = userEvent.setup()
+    renderDetail()
+
+    expect(await screen.findByText(/Could not load the workspace counts/)).toBeInTheDocument()
+    expect(screen.getByText(/Stats store is down/)).toBeInTheDocument()
+    expect(screen.getByText(/\(500\)/)).toBeInTheDocument()
+    // Failed, not pending: a dash, never the pending ellipsis.
+    expect(screen.getByTestId('stat-agents')).toHaveTextContent('–')
+    expect(screen.getByTestId('stat-workflows')).toHaveTextContent('–')
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(api.get).toHaveBeenCalledWith('/workspaces/ws-1/stats')
+    })
+  })
+
   it('treats a signed-in viewer without a membership as a read-only guest', async () => {
     // A workspace detail with no role (non-member view) must not show
     // member UI (Add member button and all) that 403s.
@@ -333,6 +364,17 @@ describe('WorkspaceDetail - domain tabs', () => {
     for (const [label, href] of tabs) {
       expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', href)
     }
+  })
+
+  it('Members is a button that scrolls to the members section, not a link to the same page', async () => {
+    // Regression: the Members tab linked to /workspaces/:id, the page
+    // already open, so clicking it did nothing.
+    renderDetail()
+
+    await screen.findByText('My Workspace')
+    expect(screen.getByRole('button', { name: 'Members' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Members' })).not.toBeInTheDocument()
+    expect(document.getElementById('members-section')).toBeInTheDocument()
   })
 })
 

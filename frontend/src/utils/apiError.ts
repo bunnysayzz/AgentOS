@@ -56,12 +56,32 @@ export interface FailureDetail {
 
 const GENERIC_AXIOS_MESSAGE_RE = /^Request failed with status code \d+$/
 
+/** True when the error is a request that never got an answer because it
+ * was aborted or timed out: the GraphQL client aborts at 10s, axios
+ * times out, and both surface as a bare "aborted" with no status. */
+export function isAbortOrTimeoutError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false
+  const name = (error as { name?: unknown }).name
+  if (name === 'AbortError' || name === 'TimeoutError') return true
+  const code = (error as { code?: unknown }).code
+  if (code === 'ECONNABORTED' || code === 'ERR_CANCELED') return true
+  const message = error instanceof Error ? error.message : ''
+  return /timeout of \d+ms exceeded/i.test(message) || /aborted/i.test(message)
+}
 /** Describe one failed request for display: the HTTP status when the
  * server answered, and the server's own message (FastAPI `detail`,
  * GraphQL `errors[0].message`, or the error's message). A bare axios
  * "Request failed with status code N" adds nothing next to the status
  * itself, so it is dropped. */
 export function describeFailure(source: string, error: unknown): FailureDetail {
+  // An aborted or timed-out request never got a server answer, so there
+  // is no status and no server message to show: the raw error text
+  // ("The user aborted a request.", "timeout of 10000ms exceeded")
+  // says nothing useful. Say it timed out and the server may still be
+  // waking up instead.
+  if (isAbortOrTimeoutError(error)) {
+    return { source, message: 'The request timed out. The server may still be waking up, try again.' }
+  }
   const status = apiErrorStatus(error)
   let message = apiErrorDetail(error) || errorMessage(error)
   if (!message) {
