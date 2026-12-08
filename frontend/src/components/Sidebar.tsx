@@ -289,10 +289,18 @@ export default function Sidebar() {
   // Active-state matching that understands both URL forms of a page:
   // the global route (/agents) and the workspace-scoped twin
   // (/workspaces/:id/agents) that Workspace detail cards link to.
+  // A detail page counts as its section too (/agents/:id is still
+  // Agents), so opening a record never leaves the sidebar blank or
+  // lights up a neighbour entry. Workflow pages have no sidebar entry
+  // by design, so they highlight nothing.
   const isNavItemActive = (itemPath: string, pathname: string) => {
-    if (pathname === itemPath) return true
+    // Segment-boundary prefix match: /agents matches /agents/:id but
+    // never /agents-foo.
+    const under = (path: string) => path === itemPath || path.startsWith(`${itemPath}/`)
+    if (under(pathname)) return true
     const scoped = pathname.match(/^\/workspaces\/[^/]+(?:\/(.+))?$/)
-    return scoped ? itemPath === `/${scoped[1] || ''}` : false
+    if (!scoped) return false
+    return under(`/${scoped[1] || ''}`)
   }
 
   const renderNavItem = (item: { label: string; path: string; icon: React.FC<IconProps> }) => {
@@ -552,3 +560,4 @@ export default function Sidebar() {
     </>
   )
 }
+

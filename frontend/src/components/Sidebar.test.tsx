@@ -27,9 +27,9 @@ function LocationDisplay() {
   return <div data-testid="location">{location.pathname}</div>
 }
 
-function renderSidebar() {
+function renderSidebar(initialPath = '/agents') {
   return render(
-    <MemoryRouter initialEntries={['/agents']}>
+    <MemoryRouter initialEntries={[initialPath]}>
       <QueryClientProvider client={queryClient}>
         <LocationDisplay />
         <Sidebar />
@@ -185,6 +185,33 @@ describe('Sidebar brand link', () => {
     }
   })
 
+  it('highlights Agents on an agent detail page, not a neighbour entry', async () => {
+    renderSidebar('/agents/a-1')
+
+    const agents = await screen.findByRole('link', { name: 'Agents' })
+    expect(agents).toHaveClass('nav-active')
+    expect(agents).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: 'Orchestrators' })).not.toHaveClass('nav-active')
+  })
+
+  it('highlights no sidebar entry on workflow pages', async () => {
+    // Workflows have no sidebar entry by design, so the workflow page
+    // must not light up some other section instead.
+    renderSidebar('/workflows/wf-1')
+
+    await screen.findByText('Dashboard')
+    const active = screen.getAllByRole('link').filter((l) => l.className.includes('nav-active'))
+    expect(active).toHaveLength(0)
+  })
+
+  it('highlights no sidebar entry on workspace-scoped workflow pages', async () => {
+    renderSidebar('/workspaces/ws-1/workflows/wf-1')
+
+    await screen.findByText('Dashboard')
+    const active = screen.getAllByRole('link').filter((l) => l.className.includes('nav-active'))
+    expect(active).toHaveLength(0)
+  })
+
   it('switcher dropdown is a solid panel, not glass', async () => {
     // Regression: the dropdown used glass-panel, 50% transparent in
     // dark mode, so page content showed through it. Floating surfaces
@@ -206,3 +233,4 @@ describe('Sidebar brand link', () => {
     expect(panel!.className).not.toContain('glass-panel')
   })
 })
+

@@ -64,14 +64,44 @@ export default function TestDrawer({
   const triggerType = (workflow.trigger_type || 'manual').toLowerCase()
   const sampleInput = (workflow.trigger_config as { sample_input?: Record<string, unknown> } | null)?.sample_input
 
+  // Plain text is a first-class trigger input: a user should be able to
+  // type a ticket or message as text and have it wrapped into the
+  // trigger payload, instead of hand-writing JSON. The engine unwraps
+  // the "input" key back to plain text downstream, so {"input": text}
+  // is the payload shape text mode produces. JSON mode is unchanged.
+  const TEXT_KEYS = ['input', 'message', 'task', 'prompt']
+  const extractText = (payload: Record<string, unknown> | null | undefined): string | null => {
+    if (!payload) return null
+    if (typeof payload.input === 'string') return payload.input
+    for (const key of TEXT_KEYS.slice(1)) {
+      if (typeof payload[key] === 'string' && Object.keys(payload).length === 1) {
+        return payload[key] as string
+      }
+    }
+    return null
+  }
+
+  const initialPayload = (): Record<string, unknown> | null => {
+    if (debug) return debug.input ?? {}
+    if (sampleInput) return sampleInput
+    if (triggerType === 'webhook' && lastInput) return lastInput
+    return null
+  }
+
   const initialJson = () => {
-    if (debug) return JSON.stringify(debug.input ?? {}, null, 2)
-    if (sampleInput) return JSON.stringify(sampleInput, null, 2)
-    if (triggerType === 'webhook' && lastInput) return JSON.stringify(lastInput, null, 2)
-    return '{}'
+    const payload = initialPayload()
+    return payload ? JSON.stringify(payload, null, 2) : '{}'
   }
 
   const [inputJson, setInputJson] = useState(initialJson)
+  const [inputMode, setInputMode] = useState<'text' | 'json'>(() => {
+    // Text first when the starting payload is empty or already just a
+    // plain message; JSON when it carries a richer object.
+    const payload = initialPayload()
+    if (!payload) return 'text'
+    return extractText(payload) !== null ? 'text' : 'json'
+  })
+  const [inputText, setInputText] = useState(() => extractText(initialPayload()) ?? '')
   const [jsonError, setJsonError] = useState<string | null>(null)
   const [formValues, setFormValues] = useState<Record<string, unknown>>({})
   // One checkbox for the whole write confirmation: checking it means
@@ -169,6 +199,9 @@ export default function TestDrawer({
 
   const parseInput = (): Record<string, unknown> | null => {
     if (triggerType === 'form') return { ...formValues }
+    if (inputMode === 'text') {
+      return inputText.trim() ? { input: inputText } : {}
+    }
     try {
       const parsed = JSON.parse(inputJson || '{}')
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -181,6 +214,29 @@ export default function TestDrawer({
     }
   }
 
+  const switchMode = (mode: 'text' | 'json') => {
+    if (mode === inputMode) return
+    if (mode === 'text') {
+      // Carry the JSON payload across when it is just a plain message;
+      // otherwise keep the raw JSON as the text so nothing is lost.
+      try {
+        const parsed = JSON.parse(inputJson || '{}')
+        const text =
+          parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+            ? extractText(parsed as Record<string, unknown>)
+            : null
+        setInputText(text ?? inputJson)
+      } catch {
+        setInputText(inputJson)
+      }
+      setJsonError(null)
+    } else {
+      setInputJson(inputText.trim() ? JSON.stringify({ input: inputText }, null, 2) : '{}')
+      setJsonError(null)
+    }
+    setInputMode(mode)
+  }
+
   const startRun = () => {
     const inputData = parseInput()
     if (inputData === null) return
@@ -191,6 +247,7 @@ export default function TestDrawer({
   const useSample = () => {
     if (!sampleInput) return
     setInputJson(JSON.stringify(sampleInput, null, 2))
+    setInputText(extractText(sampleInput) ?? '')
     setJsonError(null)
   }
 
@@ -297,18 +354,64 @@ export default function TestDrawer({
           ))}
         </div>
       ) : (
-        <label className="block">
-          <span className="text-xs font-medium text-surface-300">
-            Trigger input (JSON){triggerType === 'webhook' ? ' — last received payload' : ''}
-          </span>
-          <textarea
-            value={inputJson}
-            onChange={(e) => setInputJson(e.target.value)}
-            rows={8}
-            className="input-field w-full mt-1 py-1.5 text-sm font-mono"
-            data-testid="test-drawer-input"
-          />
-        </label>
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-surface-300">
+              Trigger input{triggerType === 'webhook' ? ' — last received payload' : ''}
+            </span>
+            <span className="inline-flex rounded-lg border border-surface-700/60 p-0.5" role="group" aria-label="Trigger input format">
+              <button
+                type="button"
+                onClick={() => switchMode('text')}
+                aria-pressed={inputMode === 'text'}
+                data-testid="test-drawer-input-mode-text"
+                className={
+                  inputMode === 'text'
+                    ? 'px-2.5 py-1 text-xs rounded-md bg-surface-700 text-white'
+                    : 'px-2.5 py-1 text-xs rounded-md text-surface-400 hover:text-surface-200'
+                }
+              >
+                Text
+              </button>
+              <button
+                type="button"
+                onClick={() => switchMode('json')}
+                aria-pressed={inputMode === 'json'}
+                data-testid="test-drawer-input-mode-json"
+                className={
+                  inputMode === 'json'
+                    ? 'px-2.5 py-1 text-xs rounded-md bg-surface-700 text-white'
+                    : 'px-2.5 py-1 text-xs rounded-md text-surface-400 hover:text-surface-200'
+                }
+              >
+                JSON
+              </button>
+            </span>
+          </div>
+          {inputMode === 'text' ? (
+            <textarea
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+              rows={8}
+              placeholder={'Type a message, e.g. "Customer asks for a refund on order 123"'}
+              className="input-field w-full mt-1 py-1.5 text-sm"
+              data-testid="test-drawer-input"
+            />
+          ) : (
+            <textarea
+              value={inputJson}
+              onChange={(e) => setInputJson(e.target.value)}
+              rows={8}
+              className="input-field w-full mt-1 py-1.5 text-sm font-mono"
+              data-testid="test-drawer-input"
+            />
+          )}
+          {inputMode === 'text' && (
+            <p className="text-xs text-surface-500">
+              {'Sent as {"input": "your text"} — the workflow reads it as plain text.'}
+            </p>
+          )}
+        </div>
       )}
       {jsonError && <p className="text-xs text-red-400">{jsonError}</p>}
 
@@ -423,3 +526,4 @@ export default function TestDrawer({
     </div>
   )
 }
+
