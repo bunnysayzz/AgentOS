@@ -2,13 +2,12 @@ import { useSearchParams } from 'react-router-dom'
 import { useAuthStore } from '@/stores/authStore'
 import PageHeader from '@/components/PageHeader'
 import TabBar, { type TabItem } from '@/components/TabBar'
-import { UserIcon, ShieldIcon, KeyIcon, ServerIcon } from '@/components/Icons'
+import { UserIcon, ShieldIcon, KeyIcon } from '@/components/Icons'
 import ProfileTab from '@/components/settings/ProfileTab'
 import SecurityTab from '@/components/settings/SecurityTab'
 import ApiKeysTab from '@/components/settings/ApiKeysTab'
-import AdminTab from '@/components/settings/AdminTab'
 
-export type SettingsTab = 'profile' | 'security' | 'api-keys' | 'admin'
+export type SettingsTab = 'profile' | 'security' | 'api-keys'
 
 /** One Settings surface for the whole app. Sections are data, not
  * hand-rolled markup: to add a section, add one entry to SECTIONS
@@ -28,13 +27,8 @@ const SECTIONS: SettingsSection[] = [
   { key: 'profile', label: 'Profile', icon: UserIcon, component: ProfileTab },
   { key: 'security', label: 'Security', icon: ShieldIcon, component: SecurityTab },
   { key: 'api-keys', label: 'API Keys', icon: KeyIcon, component: ApiKeysTab },
-  {
-    key: 'admin',
-    label: 'Admin',
-    icon: ServerIcon,
-    component: AdminTab,
-    visible: (user) => !!user?.isSuperuser,
-  },
+  // Admin is not a tab here any more: deployment config lives on its
+  // own /admin page, linked from the sidebar for superusers only.
 ]
 
 export default function Settings() {
@@ -49,7 +43,7 @@ export default function Settings() {
 
   return (
     <div className="max-w-3xl mx-auto space-y-6 min-w-0">
-      <PageHeader title="Settings" subtitle="Your profile, security, API keys and instance settings" />
+      <PageHeader title="Settings" subtitle="Your profile, security and API keys" />
 
       <TabBar
         tabs={visible.map((s) => ({ id: s.key, label: s.label, icon: s.icon }))}

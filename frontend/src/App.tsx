@@ -91,6 +91,7 @@ const Budget = lazy(() => import('@/pages/Budget'))
 const WebhookDebugger = lazy(() => import('@/pages/WebhookDebugger'))
 const Evaluations = lazy(() => import('@/pages/Evaluations'))
 const ABTesting = lazy(() => import('@/pages/ABTesting'))
+const Admin = lazy(() => import('@/pages/Admin'))
 const IaC = lazy(() => import('@/pages/IaC'))
 const Setup = lazy(() => import('@/pages/Setup'))
 const InviteAccept = lazy(() => import('@/pages/InviteAccept'))
@@ -112,9 +113,11 @@ const Settings = lazy(() => import('@/pages/Settings'))
 // user with no token, so these render under ProtectedRoute only, with no
 // RequireAuth gate. Single list, rendered gated or ungated below.
 const ACCOUNT_ROUTES: { path: string; element: ReactNode }[] = [
-  // One Settings surface with tabs (profile, security, api-keys,
-  // admin). The old URLs stay as aliases that land on the right tab.
+  // One Settings surface with tabs (profile, security, api-keys).
+  // Admin is its own page, not a tab. The old URLs stay as aliases
+  // that land on the right tab.
   { path: '/settings', element: <Settings /> },
+  { path: '/admin', element: <Admin /> },
   { path: '/profile', element: <Navigate to="/settings?tab=profile" replace /> },
   { path: '/api-keys', element: <Navigate to="/settings?tab=api-keys" replace /> },
   { path: '/secrets', element: <Secrets /> },
@@ -130,7 +133,7 @@ const ACCOUNT_ROUTES: { path: string; element: ReactNode }[] = [
   { path: '/workspaces/:workspaceId/ab-testing', element: <ABTesting /> },
   { path: '/iac', element: <IaC /> },
   { path: '/workspaces/:workspaceId/iac', element: <IaC /> },
-  { path: '/admin/settings', element: <Navigate to="/settings?tab=admin" replace /> },
+  { path: '/admin/settings', element: <Navigate to="/admin" replace /> },
 ]
 
 // Fail-closed first-run gate (client side of the server 409): in

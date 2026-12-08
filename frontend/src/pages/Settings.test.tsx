@@ -162,13 +162,13 @@ describe('Settings - one surface, tabbed', () => {
     expect(screen.queryByRole('tab', { name: 'Admin' })).not.toBeInTheDocument()
   })
 
-  it('shows the Admin tab for superusers with all 27 settings', async () => {
+  it('has no Admin tab for superusers either - Admin lives on its own page now', async () => {
     useAuthStore.setState({
       user: { id: 'u1', email: 'a@b.com', username: 'ab', fullName: 'Ada B', avatarUrl: undefined, isSuperuser: true },
     })
     renderSettings('/settings?tab=admin')
-    expect(await screen.findByRole('heading', { level: 2, name: 'Admin Settings' })).toBeInTheDocument()
-    expect(screen.getByText('Showing 27 of 27 settings.')).toBeInTheDocument()
+    expect(await screen.findByText('Danger Zone')).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Admin' })).not.toBeInTheDocument()
   })
 
   it('falls back to Profile for an unknown tab', async () => {

@@ -53,7 +53,7 @@ describe('Memory', () => {
     vi.clearAllMocks()
   })
 
-  it('lists sessions from the server with preview, agent, count and full ID', async () => {
+  it('lists sessions from the server with preview, agent, count and date, and no raw IDs', async () => {
     ;(fetchMemorySessions as any).mockResolvedValue(sessionSummaries)
     ;(api.get as any).mockImplementation((url: string) => {
       if (url.endsWith('/agents/')) return Promise.resolve({ data: agents })
@@ -66,15 +66,15 @@ describe('Memory', () => {
     expect(screen.getByText('Older session')).toBeInTheDocument()
     expect(screen.getByText(/Research Analyst · 2 entries/)).toBeInTheDocument()
     expect(screen.getByText(/No agent · 1 entry/)).toBeInTheDocument()
-    // Full IDs are visible (copyable), not truncated to 12 chars.
-    expect(screen.getByText('sess-aaaa1111')).toBeInTheDocument()
-    expect(screen.getByText('sess-bbbb2222')).toBeInTheDocument()
-    expect(screen.getByLabelText('Copy session ID sess-aaaa1111')).toBeInTheDocument()
-    // Sessions exist, so the hint may point at the list above.
-    expect(screen.getByText(/Pick a session above/)).toBeInTheDocument()
+    // Sessions are titled by their first message and date, never by
+    // ID: no raw UUID and no copy button anywhere on the row.
+    expect(screen.queryByText('sess-aaaa1111')).not.toBeInTheDocument()
+    expect(screen.queryByText('sess-bbbb2222')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/Copy session ID/)).not.toBeInTheDocument()
+    expect(screen.getByText(/started 8\/2\/2026/)).toBeInTheDocument()
   })
 
-  it('opens a session by clicking its row and shows importance stars', async () => {
+  it('opens a session by clicking its row, with no importance stars', async () => {
     const user = userEvent.setup()
     ;(fetchMemorySessions as any).mockResolvedValue(sessionSummaries)
     ;(fetchMemorySessionEntries as any).mockResolvedValue(sessionEntries)
@@ -87,7 +87,10 @@ describe('Memory', () => {
 
     await user.click(await screen.findByText('First message'))
 
-    expect(await screen.findByText(/★ 0.4/)).toBeInTheDocument()
+    // The entry renders (row title + entry content), and the star
+    // score is gone: it explained nothing and was not actionable.
+    expect(screen.getAllByText('First message')).toHaveLength(2)
+    expect(screen.queryByText(/★/)).not.toBeInTheDocument()
     await waitFor(() =>
       expect(fetchMemorySessionEntries).toHaveBeenCalledWith({ workspaceId: 'ws1', sessionId: 'sess-aaaa1111' }),
     )
@@ -103,11 +106,9 @@ describe('Memory', () => {
     renderMemory()
 
     expect(await screen.findByText(/No sessions yet/)).toBeInTheDocument()
-    expect(screen.getByPlaceholderText(/Jump to a session by ID/)).toBeInTheDocument()
-    expect(screen.getByText(/Session IDs are created by agent chats/)).toBeInTheDocument()
-    // No session list exists in the empty state, so the hint must not
-    // tell the user to pick a session above.
-    expect(screen.queryByText(/Pick a session above/)).not.toBeInTheDocument()
-    expect(screen.getByText(/No sessions here yet/)).toBeInTheDocument()
+    // No ID box any more: sessions are picked from the list above,
+    // never pasted in.
+    expect(screen.queryByPlaceholderText(/Jump to a session by ID/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Session IDs are created by agent chats/)).not.toBeInTheDocument()
   })
 })

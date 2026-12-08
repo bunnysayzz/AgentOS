@@ -28,7 +28,6 @@ export default function ProfileTab() {
   const [email, setEmail] = useState('')
   const [avatarUrl, setAvatarUrl] = useState('')
   const [avatarUploading, setAvatarUploading] = useState(false)
-  const [selectedFile, setSelectedFile] = useState<File | null>(null)
   // Note: email is intentionally NOT editable here. It's owned by Firebase
   // Auth (single source of truth) - changing the Firestore doc without the
   // ID token would desync them and auto-create a duplicate account on login.
@@ -84,38 +83,42 @@ export default function ProfileTab() {
       toast.error('File too large', 'Please select an image smaller than 5MB.')
       return
     }
-    // Preview locally first, upload to Firebase Storage on save
+    // Preview locally, then upload straight away: picking a picture
+    // is the whole action, there is no second save step for the avatar.
     const reader = new FileReader()
     reader.onloadend = () => {
       if (typeof reader.result === 'string') {
         setAvatarUrl(reader.result)
-        setSelectedFile(file)
-        toast.success('Image selected', 'Click Save Changes to upload your new profile picture.')
       }
     }
     reader.readAsDataURL(file)
+    setAvatarUploading(true)
+    try {
+      const url = await uploadAvatar(file)
+      setAvatarUrl(url)
+      if (display?.id) {
+        const res = await api.patch(`/users/${display.id}`, { avatar_url: url })
+        const u = res.data
+        setUser({ id: u.id, email: u.email, username: u.username, fullName: u.full_name, avatarUrl: u.avatar_url })
+        qc.invalidateQueries({ queryKey: keys.profile })
+      }
+      toast.success('Profile picture updated', 'Your new avatar is live.')
+    } catch (err: unknown) {
+      toast.error('Upload failed', apiErrorMessage(err, 'Could not upload your profile picture.'))
+    } finally {
+      setAvatarUploading(false)
+    }
   }
 
-  // Update profile
+  // Update profile. The avatar uploads the moment it is picked
+  // (handleImageUpload), so saving here only ever sends the name and
+  // the already-live avatar URL, never a file.
   const updateMutation = useMutation({
     mutationFn: async (data: { full_name?: string; email?: string; avatar_url?: string }) => {
-      // If a new avatar was picked, upload it to Firebase Storage first and
-      // persist the resulting download URL (not a base64 blob).
-      let payload = data
-      if (selectedFile) {
-        setAvatarUploading(true)
-        try {
-          const url = await uploadAvatar(selectedFile)
-          payload = { ...data, avatar_url: url }
-        } finally {
-          setAvatarUploading(false)
-        }
-      }
-      return api.patch(`/users/${display?.id}`, payload)
+      return api.patch(`/users/${display?.id}`, data)
     },
     onSuccess: (res) => {
       const u = res.data
-      setSelectedFile(null)
       setUser({ id: u.id, email: u.email, username: u.username, fullName: u.full_name, avatarUrl: u.avatar_url })
       toast.success('Profile updated', 'Your profile has been saved.')
       qc.invalidateQueries({ queryKey: keys.profile })

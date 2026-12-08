@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tansta
 import { Link, useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import {
-  ActivityIcon, ArchiveIcon, ArrowRightIcon, BotIcon, BrainIcon,
+  ActivityIcon, ArchiveIcon, ArrowRightIcon, BotIcon,
   CheckIcon, CheckCircleIcon, CpuIcon, FileTextIcon, GlobeIcon, KeyIcon, LogInIcon, LogoIcon,
   RocketIcon, SparklesIcon, UsersIcon, WorkflowIcon, WrenchIcon, DollarSignIcon,
 } from '@/components/Icons'
@@ -223,17 +223,6 @@ const QUICK_ACTIONS = [
   { label: 'New Tool', icon: WrenchIcon, color: 'text-rose-400', path: '/tools?new=1' },
 ]
 
-const DOMAIN_LINKS = [
-  { label: 'MCP', icon: CpuIcon, path: '/mcp', desc: 'Connect external MCP servers, use their tools', color: 'text-sky-400' },
-  { label: 'Prompt Registry', icon: FileTextIcon, path: '/prompts', desc: 'Versioned prompt templates', color: 'text-amber-400' },
-  { label: 'Secrets Manager', icon: KeyIcon, path: '/secrets', desc: 'Encrypted credential storage', color: 'text-rose-400' },
-  { label: 'Artifact Store', icon: ArchiveIcon, path: '/artifacts', desc: 'Versioned asset tracking', color: 'text-primary-400' },
-  { label: 'Telemetry', icon: ActivityIcon, path: '/telemetry', desc: 'Events, audit logs & stats', color: 'text-emerald-400' },
-  { label: 'API Keys', icon: KeyIcon, path: '/settings?tab=api-keys', desc: 'Programmatic access management', color: 'text-amber-400' },
-  { label: 'Providers', icon: GlobeIcon, path: '/providers', desc: 'AI provider configuration', color: 'text-sky-400' },
-  { label: 'Memory', icon: BrainIcon, path: '/memory', desc: 'Conversation & session memory', color: 'text-pink-400' },
-]
-
 // One stable skeleton while stats load - the dashboard never flashes a
 // half-built grid that later swaps to a different layout.
 function DashboardSkeleton() {
@@ -255,12 +244,14 @@ function DashboardSkeleton() {
   )
 }
 
-// Quick Actions + All Domains need no stats at all, so they render
-// while the stats query is still in flight too: the loading branch
-// shows them under the skeleton instead of a bare page, and the
-// loaded page renders the same component. Nothing here depends on
-// the query, so both paths stay in sync by construction.
-function DashboardStaticSections({ isGuest, isAuthenticated }: { isGuest: boolean; isAuthenticated: boolean }) {
+// Quick Actions need no stats at all, so they render while the stats
+// query is still in flight too: the loading branch shows them under
+// the skeleton instead of a bare page, and the loaded page renders
+// the same component. Nothing here depends on the query, so both
+// paths stay in sync by construction. The old All Domains card grid
+// is gone: it duplicated the sidebar link for link, so the sidebar
+// is the one place to find those pages now.
+function DashboardStaticSections({ isGuest }: { isGuest: boolean }) {
   return (
     <>
       <div className="glass-panel p-6">
@@ -277,30 +268,6 @@ function DashboardStaticSections({ isGuest, isAuthenticated }: { isGuest: boolea
             >
               <action.icon size={20} className={cn(action.color, 'group-hover:scale-110 transition-transform duration-200')} />
               <span className="text-xs text-surface-400 group-hover:text-surface-200 text-center leading-tight">{action.label}</span>
-            </Link>
-          ))}
-        </div>
-      </div>
-
-      <div>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="microlabel">{isAuthenticated ? 'All Domains' : 'Explore the platform'}</h2>
-          <span className="h-px flex-1 mx-4 bg-white/[0.06]" />
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {DOMAIN_LINKS.map((domain) => (
-            <Link
-              key={domain.path}
-              to={domain.path}
-              className="card flex items-start gap-4 group hover:border-primary-500/30 hover:-translate-y-0.5 hover:shadow-glass transition-all duration-200"
-            >
-              <div className="w-10 h-10 rounded-xl bg-surface-800/80 flex items-center justify-center flex-shrink-0 group-hover:bg-primary-500/10 group-hover:border group-hover:border-primary-500/25 transition-all duration-200">
-                <domain.icon className={cn('w-5 h-5 text-surface-400', `group-hover:${domain.color}`)} />
-              </div>
-              <div className="min-w-0">
-                <p className="font-medium text-sm group-hover:text-primary-400 transition-colors duration-200">{domain.label}</p>
-                <p className="text-xs text-surface-500 mt-0.5">{domain.desc}</p>
-              </div>
             </Link>
           ))}
         </div>
@@ -541,7 +508,7 @@ export default function Dashboard() {
     return (
       <div className="space-y-8">
         <DashboardSkeleton />
-        <DashboardStaticSections isGuest={isGuest} isAuthenticated={isAuthenticated} />
+        <DashboardStaticSections isGuest={isGuest} />
       </div>
     )
   }
@@ -565,13 +532,6 @@ export default function Dashboard() {
   const established = isAuthenticated && !isNewUser
   // No workspace yet (guest or brand-new user): the compact empty state
   // below is the onboarding entry point, not a marketing hero.
-
-  // Invite step: the members/invites reads that used to feed this
-  // went away with the REST stats calls, and the invites surface gets
-  // its GraphQL query in PR 6. The checklist only shows for new users
-  // with no workspaces, who have no members or pending invites yet,
-  // so the step reads as pending until then.
-  const inviteStepDone = false
 
   const checklistSteps = [
     {
@@ -597,12 +557,6 @@ export default function Dashboard() {
       desc: 'Chain steps & approvals into automations',
       icon: WorkflowIcon, color: 'text-primary-400', path: '/workflows?new=1',
       done: (wsStats?.workflowCount ?? 0) > 0,
-    },
-    {
-      key: 'invite', label: 'Invite a teammate',
-      desc: 'Send them the invite link, they join in one click',
-      icon: UsersIcon, color: 'text-amber-400', path: wsId ? `/workspaces/${wsId}` : '/workspaces',
-      done: inviteStepDone,
     },
   ]
   const stepsDone = checklistSteps.filter((s) => s.done).length
@@ -1163,7 +1117,7 @@ export default function Dashboard() {
       )}
 
       {/* ── Quick Actions + All Domains - no stats needed ────────── */}
-      <DashboardStaticSections isGuest={isGuest} isAuthenticated={isAuthenticated} />
+      <DashboardStaticSections isGuest={isGuest} />
     </div>
   )
 }

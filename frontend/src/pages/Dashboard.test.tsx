@@ -104,9 +104,10 @@ describe('Dashboard - guest mode', () => {
     expect(screen.queryByText('Usage & Providers')).not.toBeInTheDocument()
     expect(screen.queryByText('Resources')).not.toBeInTheDocument()
 
-    // Feature discovery remains
-    expect(screen.getByText('Explore the platform')).toBeInTheDocument()
-    expect(screen.getByText('MCP', { exact: true })).toBeInTheDocument()
+    // The All Domains card grid is gone: the sidebar already lists
+    // all of it, so the dashboard keeps only Quick Actions.
+    expect(screen.queryByText('Explore the platform')).not.toBeInTheDocument()
+    expect(screen.queryByText('MCP', { exact: true })).not.toBeInTheDocument()
   }, 15_000)
 
   it('hides the New Workspace quick action for guests', async () => {
@@ -117,16 +118,6 @@ describe('Dashboard - guest mode', () => {
 
     expect(screen.queryByText('New Workspace')).not.toBeInTheDocument()
     expect(screen.getByText('New Agent')).toBeInTheDocument()
-  }, 15_000)
-
-  it('links the domain cards to the right pages', async () => {
-    renderDashboard()
-    const heading = await screen.findByRole('heading', { level: 1 }, { timeout: 10_000 })
-    expect(heading.textContent).toMatch(/Try the demo workspace/i)
-
-    expect(screen.getByRole('link', { name: /connect external mcp servers/i })).toHaveAttribute('href', '/mcp')
-    expect(screen.getByRole('link', { name: /prompt registry/i })).toHaveAttribute('href', '/prompts')
-    expect(screen.getByRole('link', { name: /artifact store/i })).toHaveAttribute('href', '/artifacts')
   }, 15_000)
 })
 

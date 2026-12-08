@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ActivityIcon, ArchiveIcon, ArrowLeftIcon, BarChart3Icon, BotIcon, BrainIcon, CheckIcon, EditIcon, FileTextIcon, GitBranchIcon, KeyIcon, MailIcon, PlusIcon, ServerIcon, SettingsIcon, Trash2Icon, TrendingUpIcon, UserCogIcon, UserMinusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon } from '@/components/Icons'
+import { ActivityIcon, ArchiveIcon, ArrowLeftIcon, BarChart3Icon, BotIcon, BrainIcon, CheckIcon, EditIcon, FileTextIcon, GitBranchIcon, KeyIcon, MailIcon, ServerIcon, SettingsIcon, Trash2Icon, TrendingUpIcon, UserMinusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon } from '@/components/Icons'
 import api from '@/services/api'
-import { apiErrorMessage, isApiError } from '@/types/api'
+import { apiErrorMessage } from '@/types/api'
 import { confirm } from '@/stores/confirmStore'
 import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
-import CreateModal from '@/components/CreateModal'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useWorkspaces, type WorkspaceListItem } from '@/api/workspaces'
 import { useIsGuest } from '@/utils/guest'
@@ -44,19 +43,13 @@ export default function WorkspaceDetail() {
   const setSelectedWorkspace = useWorkspaceStore((s) => s.setSelectedWorkspace)
   const isGuest = useIsGuest()
   const clearSelectedWorkspace = useWorkspaceStore((s) => s.clearSelectedWorkspace)
-  const [showAddMember, setShowAddMember] = useState(false)
   const [editingName, setEditingName] = useState(false)
   const [renameValue, setRenameValue] = useState('')
-  const [newMemberUserId, setNewMemberUserId] = useState('')
-  const [newMemberRole, setNewMemberRole] = useState('member')
   const [inviteEmail, setInviteEmail] = useState('')
   const [inviteRole, setInviteRole] = useState('member')
   const [inviteError, setInviteError] = useState('')
   const [createdInviteLink, setCreatedInviteLink] = useState('')
   const [linkCopied, setLinkCopied] = useState(false)
-  const [addError, setAddError] = useState('')
-  const [lookingUp, setLookingUp] = useState(false)
-  const [addedLabel, setAddedLabel] = useState('')
 
   const { data: workspace, isLoading } = useQuery({
     queryKey: keys.workspace(workspaceId),
@@ -154,25 +147,6 @@ export default function WorkspaceDetail() {
     enabled: !!workspaceId,
   })
 
-  const { mutate: addMember, isPending: addPending } = useMutation({
-    mutationFn: (payload: { user_id: string; role: string }) =>
-      api.post(`/workspaces/${workspaceId}/members`, payload).then((r) => r.data),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: keys.workspaceMembers(workspaceId) })
-      qc.invalidateQueries({ queryKey: keys.workspace(workspaceId) })
-      setShowAddMember(false)
-      setNewMemberUserId('')
-      setNewMemberRole('member')
-      setAddError('')
-      toast.success('Member added', `${addedLabel} now has access to this workspace.`)
-    },
-    onError: (err: unknown) => {
-      // Surface backend errors - previously the request failed silently
-      // (404 unknown user, 409 already a member, 403 not an admin).
-      setAddError(apiErrorMessage(err, 'Could not add the member.'))
-    },
-  })
-
   const { mutate: removeMember } = useMutation({
     mutationFn: (userId: string) => api.delete(`/workspaces/${workspaceId}/members/${userId}`),
     onSuccess: () => {
@@ -249,39 +223,6 @@ export default function WorkspaceDetail() {
       `Permanently delete "${workspace?.name}" and everything inside it? This cannot be undone.`,
       async () => deleteWorkspace(),
     )
-  }
-
-  /**
-   * Add a member. The field accepts either a raw user UUID (advanced) or an
-   * email address, which is resolved via the API first - no guessing IDs.
-   */
-  const handleAddMember = async () => {
-    const value = newMemberUserId.trim()
-    if (!value) return
-    setAddError('')
-    setLookingUp(true)
-    try {
-      // Tolerate {braces} around a pasted UUID.
-      const normalized = value.replace(/[{}]/g, '')
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(normalized)
-      let targetId = normalized
-      if (!isUuid) {
-        const { data: u } = await api.get('/users/lookup', { params: { email: value } })
-        targetId = u.id
-        setAddedLabel(u.email || u.username || targetId)
-      } else {
-        setAddedLabel(normalized)
-      }
-      addMember({ user_id: targetId, role: newMemberRole })
-    } catch (err: unknown) {
-      if (isApiError(err) && err.response?.status === 404) {
-        setAddError('No account found with that email. Ask them to sign in once, then try again.')
-      } else {
-        setAddError(apiErrorMessage(err, 'Could not resolve that email or user ID.'))
-      }
-    } finally {
-      setLookingUp(false)
-    }
   }
 
   if (isLoading) {
@@ -424,28 +365,16 @@ export default function WorkspaceDetail() {
 
       {/* Members Section - members only; guests never manage members, and
           a signed-in viewer of the demo workspace has no membership, so
-          the panel (and its Add button) stays hidden for them too. */}
+          the panel stays hidden for them too. */}
       {myRole !== 'guest' && (
       <div className="glass-panel p-5">
-        <div className="flex items-center justify-between mb-3">
+        <div className="mb-3">
           <h3 className="font-medium flex items-center gap-2"><UsersIcon size={16} />Members ({memberList.length})</h3>
-          <button
-            onClick={() => { setShowAddMember(true); setAddError('') }}
-            className="btn-primary flex items-center gap-1.5 text-xs py-1.5 px-3"
-          >
-            <PlusIcon size={12} />Add
-          </button>
         </div>
         <div className="space-y-2">
           {memberList.length === 0 ? (
             <div className="py-4 text-center">
-              <p className="text-sm text-surface-500">No members yet. Add the first member.</p>
-              <button
-                onClick={() => { setShowAddMember(true); setAddError('') }}
-                className="btn-primary inline-flex items-center gap-2 mt-3"
-              >
-                <PlusIcon size={14} />Add Member
-              </button>
+              <p className="text-sm text-surface-500">No members yet. Invite someone below to add them.</p>
             </div>
           ) : (
             memberList.map((m) => (
@@ -603,59 +532,6 @@ export default function WorkspaceDetail() {
         </div>
       )}
 
-      {/* Add Member Modal */}
-      {showAddMember && (
-        <CreateModal
-          title="Add Member"
-          testId="add-member-modal"
-          onClose={() => setShowAddMember(false)}
-          footer={
-            <>
-              <button onClick={() => setShowAddMember(false)} className="btn-secondary flex-1">Cancel</button>
-              <button
-                onClick={handleAddMember}
-                disabled={!newMemberUserId.trim() || lookingUp || addPending}
-                className="btn-primary flex-1 flex items-center justify-center gap-2"
-              >
-                {lookingUp || addPending ? (
-                  <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                ) : (
-                  <UserCogIcon size={14} />
-                )}
-                {lookingUp || addPending ? 'Adding…' : 'Add'}
-              </button>
-            </>
-          }
-        >
-              <div>
-                <label className="block text-sm font-medium text-surface-300 mb-1.5">Email or User ID</label>
-                <input
-                  type="text"
-                  placeholder="team@example.com"
-                  value={newMemberUserId}
-                  onChange={(e) => setNewMemberUserId(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddMember() } }}
-                  className="input-field"
-                />
-                <p className="text-xs text-surface-500 mt-1.5">
-                  Type their email, or paste the account ID from their Settings → Account ID.
-                </p>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-surface-300 mb-1.5">Role</label>
-                <select value={newMemberRole} onChange={(e) => setNewMemberRole(e.target.value)} className="input-field">
-                  <option value="viewer">Viewer</option>
-                  <option value="member">Member</option>
-                  <option value="admin">Admin</option>
-                </select>
-              </div>
-              {addError && (
-                <div className="px-3 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
-                  {addError}
-                </div>
-              )}
-        </CreateModal>
-      )}
     </div>
   )
 }
