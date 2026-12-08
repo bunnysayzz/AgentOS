@@ -831,9 +831,6 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             // Bare fitView zoomed it to the 2x cap (~360px wide).
             // Non-empty canvases keep the 2x cap.
             fitViewOptions={{ padding: 0.2, maxZoom: isEmptyCanvas ? 1 : 2 }}
-            // Cull off-screen nodes instead of rendering the whole DAG
-            // every frame; the canvas stays smooth on big workflows.
-            onlyRenderVisibleElements
             colorMode="dark"
             proOptions={{ hideAttribution: false }}
           >
