@@ -131,7 +131,7 @@ function SchemaField({
         <select
           value={found ? current : ''}
           onChange={(e) => onChange(e.target.value || undefined)}
-          className="input-field w-full mt-1 py-1.5 text-sm"
+          className="input-field w-full mt-1 text-sm"
           data-testid={`inspector-field-${fieldKey}`}
         >
           <option value="">Pick a {pickerKind}…</option>
@@ -154,7 +154,7 @@ function SchemaField({
         <select
           value={typeof value === 'string' ? value : ''}
           onChange={(e) => onChange(e.target.value || undefined)}
-          className="input-field w-full mt-1 py-1.5 text-sm"
+          className="input-field w-full mt-1 text-sm"
           data-testid={`inspector-field-${fieldKey}`}
         >
           <option value="">—</option>
@@ -196,7 +196,7 @@ function SchemaField({
             const v = e.target.value === '' ? undefined : Number(e.target.value)
             onChange(Number.isNaN(v as number) ? undefined : v)
           }}
-          className="input-field w-full mt-1 py-1.5 text-sm"
+          className="input-field w-full mt-1 text-sm"
           data-testid={`inspector-field-${fieldKey}`}
         />
         {description && <span className="text-[11px] text-surface-500">{description}</span>}
@@ -227,7 +227,7 @@ function SchemaField({
         value={typeof value === 'string' ? value : ''}
         onChange={(e) => onChange(e.target.value || undefined)}
         placeholder={description || label}
-        className="input-field w-full mt-1 py-1.5 text-sm"
+        className="input-field w-full mt-1 text-sm"
         data-testid={`inspector-field-${fieldKey}`}
       />
       {description && <span className="text-[11px] text-surface-500">{description}</span>}
@@ -275,7 +275,7 @@ function JsonField({
           }
         }}
         placeholder={placeholder}
-        className={cn('input-field w-full mt-1 py-1.5 text-sm font-mono', error && 'border-red-500/60')}
+        className={cn('input-field w-full mt-1 text-sm font-mono', error && 'border-red-500/60')}
         data-testid={`inspector-field-${fieldKey}`}
       />
       {error ? (
@@ -347,7 +347,7 @@ function AgentSubSlots({
             <select
               value={provider}
               onChange={(e) => setOverride({ provider: e.target.value || undefined })}
-              className="input-field w-full py-1.5 text-sm"
+              className="input-field w-full text-sm"
               data-testid="inspector-subslot-model-provider"
               aria-label="Model provider"
             >
@@ -370,7 +370,7 @@ function AgentSubSlots({
               value={typeof override.model === 'string' ? override.model : ''}
               onChange={(e) => setOverride({ model: e.target.value || undefined })}
               placeholder={providerRow?.default_model || 'Model name'}
-              className="input-field w-full py-1.5 text-sm"
+              className="input-field w-full text-sm"
               data-testid="inspector-subslot-model-name"
               aria-label="Model name"
             />
@@ -407,7 +407,7 @@ function AgentSubSlots({
               setMemory({ max_turns: v === undefined || Number.isNaN(v) ? undefined : v })
             }}
             placeholder="10"
-            className="input-field w-full mt-1 py-1.5 text-sm"
+            className="input-field w-full mt-1 text-sm"
             data-testid="inspector-subslot-memory-max-turns"
           />
         </label>
@@ -758,7 +758,7 @@ export function TriggerSettings({ wsId, workflow }: { wsId: string; workflow: Wo
         <select
           value={type}
           onChange={(e) => setType(e.target.value)}
-          className="input-field w-full mt-1 py-1.5 text-sm"
+          className="input-field w-full mt-1 text-sm"
           data-testid="trigger-type-select"
         >
           {TRIGGER_TYPES.map((t) => (
@@ -871,7 +871,7 @@ export function TriggerSettings({ wsId, workflow }: { wsId: string; workflow: Wo
               value={cron}
               onChange={(e) => setCron(e.target.value)}
               placeholder="0 9 * * *"
-              className="input-field w-full mt-1 py-1.5 text-sm font-mono"
+              className="input-field w-full mt-1 text-sm font-mono"
               aria-label="Cron expression"
             />
           </label>
@@ -882,7 +882,7 @@ export function TriggerSettings({ wsId, workflow }: { wsId: string; workflow: Wo
               value={timezone}
               onChange={(e) => setTimezone(e.target.value)}
               placeholder="UTC"
-              className="input-field w-full mt-1 py-1.5 text-sm"
+              className="input-field w-full mt-1 text-sm"
               aria-label="Timezone"
             />
           </label>
@@ -1175,7 +1175,7 @@ export default function NodeInspector({
           type="text"
           value={node.data.name}
           onChange={(e) => updateNode(node.id, { name: e.target.value })}
-          className="input-field w-full mt-1 py-1.5 text-sm font-medium"
+          className="input-field w-full mt-1 text-sm font-medium"
           aria-label="Node name"
           data-testid="inspector-node-name"
         />

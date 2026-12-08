@@ -261,7 +261,7 @@ export default function TestDrawer({
 
   return (
     <div
-      className="absolute right-0 top-0 bottom-0 w-80 max-w-full max-xl:w-72 border-l border-surface-600 bg-surface-900 shadow-xl p-4 space-y-4 overflow-y-auto z-40"
+      className="absolute right-0 top-0 bottom-0 w-72 max-w-full max-xl:w-72 border-l border-surface-600 bg-surface-900 shadow-xl p-4 space-y-4 overflow-y-auto z-40"
       data-testid="test-drawer"
     >
       <div className="flex items-center justify-between">
@@ -309,14 +309,14 @@ export default function TestDrawer({
                   value={String(formValues[field.name] ?? '')}
                   onChange={(e) => setFormValues((v) => ({ ...v, [field.name]: e.target.value }))}
                   rows={3}
-                  className="input-field w-full mt-1 py-1.5 text-sm"
+                  className="input-field w-full mt-1 text-sm"
                   data-testid={`test-drawer-field-${field.name}`}
                 />
               ) : field.type === 'select' ? (
                 <select
                   value={String(formValues[field.name] ?? '')}
                   onChange={(e) => setFormValues((v) => ({ ...v, [field.name]: e.target.value }))}
-                  className="input-field w-full mt-1 py-1.5 text-sm"
+                  className="input-field w-full mt-1 text-sm"
                   data-testid={`test-drawer-field-${field.name}`}
                 >
                   <option value="">Select…</option>
@@ -346,7 +346,7 @@ export default function TestDrawer({
                       [field.name]: field.type === 'number' ? (e.target.value === '' ? '' : Number(e.target.value)) : e.target.value,
                     }))
                   }
-                  className="input-field w-full mt-1 py-1.5 text-sm"
+                  className="input-field w-full mt-1 text-sm"
                   data-testid={`test-drawer-field-${field.name}`}
                 />
               )}
@@ -394,7 +394,7 @@ export default function TestDrawer({
               onChange={(e) => setInputText(e.target.value)}
               rows={8}
               placeholder={'Type a message, e.g. "Customer asks for a refund on order 123"'}
-              className="input-field w-full mt-1 py-1.5 text-sm"
+              className="input-field w-full mt-1 text-sm"
               data-testid="test-drawer-input"
             />
           ) : (
@@ -402,7 +402,7 @@ export default function TestDrawer({
               value={inputJson}
               onChange={(e) => setInputJson(e.target.value)}
               rows={8}
-              className="input-field w-full mt-1 py-1.5 text-sm font-mono"
+              className="input-field w-full mt-1 text-sm font-mono"
               data-testid="test-drawer-input"
             />
           )}
@@ -485,7 +485,7 @@ export default function TestDrawer({
                 value={deliverEmailTo}
                 onChange={(e) => setDeliverEmailTo(e.target.value)}
                 placeholder="test inbox — email never goes to a real address without this"
-                className="input-field w-full mt-1 py-1.5 text-sm"
+                className="input-field w-full mt-1 text-sm"
                 data-testid="test-drawer-deliver-email"
               />
             </label>

@@ -13,7 +13,7 @@ import EmptyState from '@/components/EmptyState'
 import ChatInterface, { type RunEvent } from '@/components/ChatInterface'
 import RunInspector, { type RunUsage } from '@/components/RunInspector'
 import type { PublicRun } from '@/components/RunList'
-import { cn } from '@/utils/cn'
+import TabBar from '@/components/TabBar'
 import { BotIcon, GitBranchIcon, LogInIcon, PlayIcon, UsersIcon } from '@/components/Icons'
 import { keys } from '@/api/keys'
 
@@ -281,50 +281,24 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
           supervises through one supervisor. */}
       <div className="glass-panel p-4 space-y-3">
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex flex-wrap rounded-xl border border-surface-700/40 overflow-hidden" role="tablist" aria-label="What to test">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={kind === 'agent'}
-              onClick={() => pickKind('agent')}
-              className={cn(
-                'px-4 py-2 text-sm font-medium transition-colors',
-                kind === 'agent' ? 'bg-primary-500 text-[#111111]' : 'text-surface-300 hover:bg-surface-800',
-              )}
-            >
-              Agent
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={kind === 'orchestrator'}
-              onClick={() => pickKind('orchestrator')}
-              className={cn(
-                'px-4 py-2 text-sm font-medium transition-colors',
-                kind === 'orchestrator' ? 'bg-primary-500 text-[#111111]' : 'text-surface-300 hover:bg-surface-800',
-              )}
-            >
-              Orchestrator
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={kind === 'team'}
-              onClick={() => pickKind('team')}
-              className={cn(
-                'px-4 py-2 text-sm font-medium transition-colors',
-                kind === 'team' ? 'bg-primary-500 text-[#111111]' : 'text-surface-300 hover:bg-surface-800',
-              )}
-            >
-              Super-agent (Team)
-            </button>
+          <div className="flex-1 min-w-[260px]">
+            <TabBar
+              tabs={[
+                { id: 'agent', label: 'Agent', icon: BotIcon },
+                { id: 'orchestrator', label: 'Orchestrator', icon: GitBranchIcon },
+                { id: 'team', label: 'Super-agent (Team)', icon: UsersIcon },
+              ]}
+              active={kind}
+              onChange={pickKind}
+              ariaLabel="What to test"
+            />
           </div>
           <select
             value={selected?.id ?? ''}
             onChange={(e) => setSelectedId(e.target.value || null)}
             aria-label={kind === 'agent' ? 'Agent to test' : kind === 'orchestrator' ? 'Orchestrator to test' : 'Team to test'}
             disabled={list.length === 0}
-            className="flex-1 min-w-[180px] h-10 bg-surface-900/70 border border-surface-700/30 rounded-xl px-3 text-sm text-surface-100 focus:outline-none focus:border-primary-500/50 disabled:opacity-50"
+            className="select-field flex-1 min-w-[180px] disabled:opacity-50"
           >
             {list.length === 0 && <option value="">{listsLoading ? 'Loading…' : 'None yet'}</option>}
             {list.map((t) => (

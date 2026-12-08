@@ -50,7 +50,7 @@ export default function WorkspaceSelector() {
     <div className="relative flex items-center gap-1.5">
       <button
         onClick={() => setOpen(!open)}
-        className="flex items-center gap-2 px-3 py-2 rounded-xl bg-surface-800 border border-surface-700/50 hover:border-surface-600 text-sm text-surface-200 transition-all duration-200"
+        className="flex items-center gap-2 px-3 h-9 rounded-xl bg-surface-800 border border-surface-700/50 hover:border-surface-600 text-sm text-surface-200 transition-all duration-200"
       >
         <span className="truncate max-w-[160px]">
           {selectedWorkspaceName || 'Select workspace'}

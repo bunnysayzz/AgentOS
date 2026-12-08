@@ -310,7 +310,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
       {/* Alerts Banner */}
       {budget?.alerts && budget.alerts.length > 0 && (
         <div className={cn(
-          'p-4 rounded-xl border',
+          'p-5 rounded-2xl border',
           budget.blocked ? 'bg-red-500/10 border-red-500/30' : 'bg-amber-500/10 border-amber-500/30',
         )}>
           <div className="flex items-center gap-3">

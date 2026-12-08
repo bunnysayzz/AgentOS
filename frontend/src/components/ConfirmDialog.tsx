@@ -88,7 +88,7 @@ export default function ConfirmDialog() {
             </div>
             <button
               onClick={handleCancel}
-              className="flex-shrink-0 p-1 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-colors"
+              className="flex-shrink-0 p-1.5 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-colors"
             >
               <XIcon size={16} />
             </button>
@@ -105,7 +105,7 @@ export default function ConfirmDialog() {
             <button
               onClick={handleConfirm}
               disabled={loading}
-              className={cn('px-4 py-2 rounded-xl font-medium text-sm transition-all duration-200', styles.button)}
+              className={cn('px-4 py-2 rounded-full font-medium text-sm transition-all duration-200', styles.button)}
             >
               {loading ? (
                 <span className="flex items-center gap-2">

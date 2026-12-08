@@ -85,7 +85,7 @@ export default function WorkflowForm() {
       <div className="w-full max-w-lg space-y-6">
         <div>
           <p className="text-[11px] font-mono uppercase tracking-[0.3em] text-primary-400">AgentOS</p>
-          <h1 className="text-2xl font-bold mt-1">{data.workflow_name}</h1>
+          <h1 className="text-[32px] font-extrabold mt-1">{data.workflow_name}</h1>
         </div>
         <form
           className="space-y-4"

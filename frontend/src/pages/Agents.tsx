@@ -353,7 +353,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
             >
               {/* Top row: icon tile + publish toggle */}
               <div className="flex items-start justify-between mb-4">
-                <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-primary-500/25 to-primary-700/25 border border-primary-500/15 flex items-center justify-center shadow-lg shadow-primary-500/10">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500/25 to-primary-700/25 border border-primary-500/15 flex items-center justify-center shadow-lg shadow-primary-500/10">
                   <BotIcon size={20} className="text-primary-400" />
                 </div>
                 {/* Publish toggle - signed-in owners only; guests never

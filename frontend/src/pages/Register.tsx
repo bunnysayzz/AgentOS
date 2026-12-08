@@ -295,7 +295,7 @@ export default function Register() {
             </div>
 
             <button type="submit" disabled={loading}
-              className="btn-primary w-full flex items-center justify-center gap-2 py-2.5">
+              className="btn-primary w-full flex items-center justify-center gap-2">
               {loading ? (
                 <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
               ) : (
