@@ -74,9 +74,29 @@ function MemoryContent({ wsId }: { wsId: string }) {
 
   const { mutate: clearSession } = useMutation({
     mutationFn: () => api.delete(`/workspaces/${wsId}/memory/sessions/${sessionId}`),
-    onSuccess: () => {
+    // Optimistic clear: the entries and the session row leave the
+    // caches at once, come back if the delete fails. The invalidate
+    // still refetches so the server wins.
+    onMutate: async () => {
+      await qc.cancelQueries({ queryKey: keys.sessionMemory(wsId, sessionId) })
+      await qc.cancelQueries({ queryKey: keys.memorySessions(wsId) })
+      const previousEntries = qc.getQueryData<Entry[]>(keys.sessionMemory(wsId, sessionId))
+      const previousSessions = qc.getQueryData<SessionSummary[]>(keys.memorySessions(wsId))
+      qc.setQueryData<Entry[]>(keys.sessionMemory(wsId, sessionId), [])
+      qc.setQueryData<SessionSummary[]>(keys.memorySessions(wsId), (old) =>
+        Array.isArray(old) ? old.filter((s) => s.session_id !== sessionId) : old,
+      )
+      return { previousEntries, previousSessions }
+    },
+    onError: (_e, _vars, context) => {
+      if (context?.previousEntries) qc.setQueryData(keys.sessionMemory(wsId, sessionId), context.previousEntries)
+      if (context?.previousSessions) qc.setQueryData(keys.memorySessions(wsId), context.previousSessions)
+    },
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sessionId) })
       qc.invalidateQueries({ queryKey: keys.memorySessions(wsId) })
+    },
+    onSuccess: () => {
       setSessionId('')
     },
   })
@@ -85,18 +105,52 @@ function MemoryContent({ wsId }: { wsId: string }) {
     mutationFn: (content: string) => api.post(`/workspaces/${wsId}/memory`, {
       session_id: sessionId, role: 'user', content, memory_type: 'conversation'
     }).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sessionId) }); setNewEntry('') },
+    onSuccess: (data) => {
+      // The new entry shows at once, not when the refetch lands:
+      // same pattern as the workspace create (#218).
+      if (data?.id) {
+        const row: Entry = {
+          id: String(data.id),
+          session_id: String(data.session_id ?? sessionId),
+          role: String(data.role ?? 'user'),
+          content: String(data.content ?? ''),
+          memory_type: String(data.memory_type ?? 'conversation'),
+          importance_score: typeof data.importance_score === 'number' ? data.importance_score : undefined,
+          created_at: typeof data.created_at === 'string' ? data.created_at : new Date().toISOString(),
+        }
+        qc.setQueryData<Entry[]>(keys.sessionMemory(wsId, sessionId), (old) => {
+          const list = Array.isArray(old) ? old : []
+          return list.some((e) => e.id === row.id) ? list : [...list, row]
+        })
+      }
+      qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sessionId) }); setNewEntry('')
+    },
     onError: (err: unknown) => { const msg = apiErrorMessage(err, 'Failed to save entry'); console.error(msg); },
   })
 
   const { mutate: deleteEntry } = useMutation({
     mutationFn: (entryId: string) => api.delete(`/memory/${entryId}`),
-    onSuccess: () => {
+    // Optimistic delete: the entry leaves the list at once, comes
+    // back if the delete fails.
+    onMutate: async (entryId) => {
+      await qc.cancelQueries({ queryKey: keys.sessionMemory(wsId, sessionId) })
+      const previous = qc.getQueryData<Entry[]>(keys.sessionMemory(wsId, sessionId))
+      qc.setQueryData<Entry[]>(keys.sessionMemory(wsId, sessionId), (old) =>
+        Array.isArray(old) ? old.filter((e) => e.id !== entryId) : old,
+      )
+      return { previous }
+    },
+    onError: (err: unknown, _vars, context) => {
+      if (context?.previous) qc.setQueryData(keys.sessionMemory(wsId, sessionId), context.previous)
+      toast.error('Delete failed', apiErrorDetail(err))
+    },
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sessionId) })
       qc.invalidateQueries({ queryKey: keys.memorySessions(wsId) })
+    },
+    onSuccess: () => {
       toast.success('Entry deleted', 'Memory entry removed.')
     },
-    onError: (err: unknown) => toast.error('Delete failed', apiErrorDetail(err)),
   })
 
   const { mutate: consolidate, isPending: consolidating } = useMutation({

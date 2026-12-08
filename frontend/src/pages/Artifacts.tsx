@@ -90,7 +90,21 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
       if (d.content) metadata = { ...(metadata || {}), content: d.content }
       return api.post(`/workspaces/${wsId}/artifacts/`, { name: d.name, content_type: d.content_type, metadata }).then((r) => r.data)
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.artifacts(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); setShowCreate(false); setForm({ name: '', content_type: 'application/octet-stream', metadata: '', content: '' }) },
+    onSuccess: (data) => {
+      // The new row lands in the list cache at once, not when the
+      // refetch happens to land: same pattern as the workspace create
+      // (#218). Only when it matches the active type filter, so a
+      // filtered list never shows a row that does not belong. The
+      // invalidate below still refetches so the server stays the
+      // source of truth.
+      if (data?.id && (!filterType || data.content_type === filterType)) {
+        qc.setQueryData<Artifact[]>(keys.artifacts(wsId, filterType), (old) => {
+          const list = Array.isArray(old) ? old : []
+          return list.some((a) => a.id === data.id) ? list : [...list, data]
+        })
+      }
+      qc.invalidateQueries({ queryKey: keys.artifacts(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); setShowCreate(false); setForm({ name: '', content_type: 'application/octet-stream', metadata: '', content: '' })
+    },
   })
 
   const { mutate: uploadFile } = useMutation({

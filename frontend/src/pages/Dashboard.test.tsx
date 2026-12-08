@@ -452,6 +452,25 @@ describe('Dashboard - stats fallback', () => {
     ).toBeInTheDocument()
   }, 15_000)
 
+  it('says the request timed out when both transports abort, not a generic abort message', async () => {
+    // Regression: an aborted request (GraphQL 10s abort, axios
+    // timeout) showed "The user aborted a request." with no status,
+    // which says nothing about what went wrong.
+    const abortError = new Error('The user aborted a request.')
+    abortError.name = 'AbortError'
+    ;(fetchDashboardStats as any).mockRejectedValue(abortError)
+    ;(api.get as any).mockRejectedValue({ code: 'ECONNABORTED', message: 'timeout of 10000ms exceeded' })
+
+    renderDashboard()
+
+    expect(await screen.findByText('Could not load the dashboard', {}, { timeout: 10_000 })).toBeInTheDocument()
+    const timedOut = await screen.findAllByText(/The request timed out\. The server may still be waking up, try again\./, {}, { timeout: 10_000 })
+    expect(timedOut.length).toBeGreaterThan(0)
+    expect(screen.queryByText(/The user aborted a request/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/timeout of 10000ms exceeded/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  }, 15_000)
+
   it('names the failing requests, status codes and server message on a quota failure, with the reset time', async () => {
     // The live Dec 7 failure: demo workspace 503 with the quota detail,
     // dashboard stats 500. The card must say that, not just "could not

@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ActivityIcon, ArchiveIcon, ArrowLeftIcon, BarChart3Icon, BotIcon, BrainIcon, CheckIcon, EditIcon, FileTextIcon, GitBranchIcon, KeyIcon, MailIcon, ServerIcon, SettingsIcon, Trash2Icon, TrendingUpIcon, UserMinusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { apiErrorMessage } from '@/types/api'
+import { describeFailure } from '@/utils/apiError'
 import { confirm } from '@/stores/confirmStore'
 import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
@@ -141,11 +142,16 @@ export default function WorkspaceDetail() {
   // stats endpoint is guest-readable (demo workspace only) and counts the
   // same way the list pages do, so the cards agree with what you see when
   // you open each tab.
-  const { data: stats } = useQuery({
+  const { data: stats, isError: statsError, error: statsFailure, refetch: refetchStats } = useQuery({
     queryKey: keys.workspaceStats(workspaceId),
     queryFn: () => api.get(`/workspaces/${workspaceId}/stats`).then((r) => r.data),
     enabled: !!workspaceId,
   })
+  // The counts used to sit on "…" forever when the stats request
+  // failed: the pending placeholder doubled as the failure state, so
+  // there was no error and no retry. The cards below show a dash once
+  // the request has failed, and the banner here says why, with Retry.
+  const statsFailureDetail = statsError ? describeFailure('Workspace stats', statsFailure) : undefined
 
   const { mutate: removeMember } = useMutation({
     mutationFn: (userId: string) => api.delete(`/workspaces/${workspaceId}/members/${userId}`),
@@ -320,26 +326,43 @@ export default function WorkspaceDetail() {
       {/* Quick Stats - real counts from /workspaces/:id/stats. While the
           stats load, an ellipsis (not a dash) marks the value as pending:
           the old hardcoded "-" read as "no data" next to content that
-          actually exists. */}
+          actually exists. A failed stats request shows a dash instead,
+          plus the error banner below with the reason and a Retry. */}
+      {statsError && (
+        <div className="rounded-xl bg-red-500/10 border border-red-500/20 px-4 py-3 text-sm flex flex-wrap items-center gap-3" role="alert">
+          <span className="flex-1 min-w-0 text-red-300">
+            Could not load the workspace counts
+            {statsFailureDetail?.status != null ? ` (${statsFailureDetail.status})` : ''}
+            {statsFailureDetail?.message ? `: ${statsFailureDetail.message}` : ''}.
+          </span>
+          <button
+            type="button"
+            onClick={() => { void refetchStats() }}
+            className="px-3 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-200 text-xs font-semibold transition-colors flex-shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="card">
           <BotIcon className="w-5 h-5 text-emerald-400 mb-2" />
-          <p data-testid="stat-agents" className="text-lg font-semibold">{typeof stats?.agent_count === 'number' ? stats.agent_count : '…'}</p>
+          <p data-testid="stat-agents" className="text-lg font-semibold">{typeof stats?.agent_count === 'number' ? stats.agent_count : statsError ? '–' : '…'}</p>
           <p className="text-xs text-surface-500">Agents</p>
         </div>
         <div className="card">
           <WorkflowIcon className="w-5 h-5 text-primary-400 mb-2" />
-          <p data-testid="stat-workflows" className="text-lg font-semibold">{typeof stats?.workflow_count === 'number' ? stats.workflow_count : '…'}</p>
+          <p data-testid="stat-workflows" className="text-lg font-semibold">{typeof stats?.workflow_count === 'number' ? stats.workflow_count : statsError ? '–' : '…'}</p>
           <p className="text-xs text-surface-500">Workflows</p>
         </div>
         <div className="card">
           <UsersIcon className="w-5 h-5 text-primary-400 mb-2" />
-          <p data-testid="stat-members" className="text-lg font-semibold">{typeof stats?.member_count === 'number' ? stats.member_count : '…'}</p>
+          <p data-testid="stat-members" className="text-lg font-semibold">{typeof stats?.member_count === 'number' ? stats.member_count : statsError ? '–' : '…'}</p>
           <p className="text-xs text-surface-500">Members</p>
         </div>
         <div className="card">
           <KeyIcon className="w-5 h-5 text-amber-400 mb-2" />
-          <p data-testid="stat-secrets" className="text-lg font-semibold">{typeof stats?.secret_count === 'number' ? stats.secret_count : '…'}</p>
+          <p data-testid="stat-secrets" className="text-lg font-semibold">{typeof stats?.secret_count === 'number' ? stats.secret_count : statsError ? '–' : '…'}</p>
           <p className="text-xs text-surface-500">Secrets</p>
         </div>
       </div>
@@ -348,17 +371,35 @@ export default function WorkspaceDetail() {
       <div>
         <h2 className="text-sm font-semibold text-surface-400 uppercase tracking-wider mb-3">Workspace Domains</h2>
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
-          {tabs.filter((t) => t.key !== 'overview').map((tab) => (
-            <Link
-              key={tab.key}
-              to={`/workspaces/${workspaceId}${tab.path || ''}`}
-              className="card flex items-center gap-3 group"
-            >
-              <tab.icon className="w-4.5 h-4.5 text-surface-400 group-hover:text-primary-400 transition-colors flex-shrink-0" size={18} />
-              <span className="text-sm text-surface-300 group-hover:text-white transition-colors">
-                {tab.label}
-              </span>
-            </Link>
+          {/* The Members tab has no page of its own: it scrolls to the
+              members section further down this page. It used to link
+              to this same page, a no-op click. Guests never see the
+              members section, so the tab is hidden for them too. */}
+          {tabs.filter((t) => t.key !== 'overview' && !(t.key === 'members' && myRole === 'guest')).map((tab) => (
+            tab.key === 'members' ? (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => document.getElementById('members-section')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })}
+                className="card flex items-center gap-3 group text-left"
+              >
+                <tab.icon className="w-4.5 h-4.5 text-surface-400 group-hover:text-primary-400 transition-colors flex-shrink-0" size={18} />
+                <span className="text-sm text-surface-300 group-hover:text-white transition-colors">
+                  {tab.label}
+                </span>
+              </button>
+            ) : (
+              <Link
+                key={tab.key}
+                to={`/workspaces/${workspaceId}${tab.path || ''}`}
+                className="card flex items-center gap-3 group"
+              >
+                <tab.icon className="w-4.5 h-4.5 text-surface-400 group-hover:text-primary-400 transition-colors flex-shrink-0" size={18} />
+                <span className="text-sm text-surface-300 group-hover:text-white transition-colors">
+                  {tab.label}
+                </span>
+              </Link>
+            )
           ))}
         </div>
       </div>
@@ -367,7 +408,7 @@ export default function WorkspaceDetail() {
           a signed-in viewer of the demo workspace has no membership, so
           the panel stays hidden for them too. */}
       {myRole !== 'guest' && (
-      <div className="glass-panel p-5">
+      <div id="members-section" className="glass-panel p-5">
         <div className="mb-3">
           <h3 className="font-medium flex items-center gap-2"><UsersIcon size={16} />Members ({memberList.length})</h3>
         </div>

@@ -1,5 +1,6 @@
 import { CameraIcon, MailIcon, RefreshCwIcon, SaveIcon } from '@/components/Icons'
 import type { UserProfile } from '@/components/profile/types'
+import type { FailureDetail } from '@/utils/apiError'
 
 interface ProfileFormProps {
   /** Undefined while the profile is still loading / failed with no fallback. */
@@ -16,6 +17,8 @@ interface ProfileFormProps {
   onResendVerification: () => void
   onRefreshVerification: () => void
   fetchError: boolean
+  /** Server reason behind a failed refresh, when known: status and message. */
+  fetchErrorDetail?: FailureDetail
   retrying: boolean
   onRetry: () => void
   savePending: boolean
@@ -27,7 +30,7 @@ export default function ProfileForm({
   display, fullName, onFullNameChange, email, avatarUrl, avatarUploading,
   onImageUpload, isVerified, verifyBusy, verifyMessage,
   onResendVerification, onRefreshVerification,
-  fetchError, retrying, onRetry, savePending, onSubmit,
+  fetchError, fetchErrorDetail, retrying, onRetry, savePending, onSubmit,
 }: ProfileFormProps) {
   return (
     <>
@@ -36,6 +39,12 @@ export default function ProfileForm({
         <div className="flex flex-wrap items-center gap-3 px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-300 text-sm">
           <span className="flex-1 min-w-0">
             Couldn't refresh your profile from the server. Showing your saved info. Changes you make here will still be applied.
+            {fetchErrorDetail && (fetchErrorDetail.status != null || fetchErrorDetail.message) && (
+              <span className="block text-amber-200/80 mt-1">
+                {fetchErrorDetail.status != null ? `Status ${fetchErrorDetail.status}` : 'Request failed'}
+                {fetchErrorDetail.message ? `: ${fetchErrorDetail.message}` : ''}
+              </span>
+            )}
           </span>
           <button
             type="button"

@@ -68,7 +68,26 @@ function SecretsContent({ wsId }: { wsId: string }) {
 
   const { mutate: create, isPending: creating } = useMutation({
     mutationFn: (d: typeof form) => api.post(`/workspaces/${wsId}/secrets/`, d).then((r) => r.data),
-    onSuccess: (_data, vars) => {
+    onSuccess: (data, vars) => {
+      // The new row lands in the list cache at once, not when the
+      // refetch happens to land: same pattern as the workspace create
+      // (#218). The invalidate below still refetches so the server
+      // stays the source of truth.
+      if (data?.id) {
+        const row: Secret = {
+          id: String(data.id),
+          name: String(data.name ?? vars.name),
+          slug: String(data.slug ?? vars.slug ?? slugifySecret(vars.name)),
+          description: (data.description as string | undefined) ?? vars.description,
+          environment: (data.environment as string | undefined) ?? vars.environment,
+          provider: (data.provider as string | undefined) ?? vars.provider,
+          created_at: typeof data.created_at === 'string' ? data.created_at : new Date().toISOString(),
+        }
+        qc.setQueryData<Secret[]>(keys.secrets(wsId), (old) => {
+          const list = Array.isArray(old) ? old : []
+          return list.some((s) => s.id === row.id) ? list : [...list, row]
+        })
+      }
       qc.invalidateQueries({ queryKey: keys.secrets(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() });
       setShowCreate(false);
       setJustCreated({ name: vars.name, slug: vars.slug || vars.name.toLowerCase().replace(/[^a-z0-9_]/g, '_'), value: vars.value });
@@ -79,7 +98,21 @@ function SecretsContent({ wsId }: { wsId: string }) {
 
   const { mutate: remove } = useMutation({
     mutationFn: (id: string) => api.delete(`/workspaces/${wsId}/secrets/${id}`),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.secrets(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }) },
+    // Optimistic delete: the row leaves the list at once, comes back
+    // if the delete fails. The invalidate still refetches so the
+    // server wins.
+    onMutate: async (id) => {
+      await qc.cancelQueries({ queryKey: keys.secrets(wsId) })
+      const previous = qc.getQueryData<Secret[]>(keys.secrets(wsId))
+      qc.setQueryData<Secret[]>(keys.secrets(wsId), (old) =>
+        Array.isArray(old) ? old.filter((s) => s.id !== id) : old,
+      )
+      return { previous }
+    },
+    onError: (_e, _vars, context) => {
+      if (context?.previous) qc.setQueryData(keys.secrets(wsId), context.previous)
+    },
+    onSettled: () => { qc.invalidateQueries({ queryKey: keys.secrets(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }) },
   })
 
   const list: Secret[] = Array.isArray(secrets) ? secrets : []

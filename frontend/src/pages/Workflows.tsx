@@ -61,6 +61,16 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
   const { mutate: create, isPending: creating } = useMutation({
     mutationFn: (d: typeof form) => api.post<WF>(`/workspaces/${wsId}/workflows/`, { ...d }).then((r) => r.data),
     onSuccess: (data) => {
+      // The new row lands in the list cache at once, not when the
+      // refetch happens to land: same pattern as the workspace create
+      // (#218). The invalidate below still refetches so the server
+      // stays the source of truth.
+      if (data?.id) {
+        qc.setQueryData<WF[]>(keys.workflows(wsId), (old) => {
+          const list = Array.isArray(old) ? old : []
+          return list.some((w) => w.id === data.id) ? list : [...list, data]
+        })
+      }
       qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
       qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       setShowCreate(false)
