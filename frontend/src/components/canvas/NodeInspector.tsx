@@ -14,6 +14,7 @@ import { getProviderLabel, type ProviderConfig } from '@/components/providers/ty
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
 
+
 interface RefOption {
   id: string
   name: string
@@ -1091,8 +1092,14 @@ export default function NodeInspector({
   // sibling: side by side with the palette it leaves the pane zero
   // width at 375/768px and under one node at 1024px.
   const panelClass = cn(
-    'w-72 shrink-0 border-l border-surface-800 bg-surface-900/50 p-4 space-y-4 overflow-y-auto',
+    // V-P2-13: surface-600 keeps the panel edge visible in light mode,
+    // where surface-800 is nearly white.
+    'w-72 shrink-0 border-l border-surface-600 bg-surface-900/50 p-4 space-y-4 overflow-y-auto',
     'max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl max-lg:bg-surface-900',
+    // V-P1-9: from lg to 1400px the panel floats as an overlay instead
+    // of squeezing the canvas. Below lg the responsive overlay above
+    // owns it, so the rail only applies from lg up.
+    'lg:max-[1400px]:absolute lg:max-[1400px]:inset-y-0 lg:max-[1400px]:right-0 lg:max-[1400px]:z-30 lg:max-[1400px]:shadow-2xl',
     !overlayOpen && 'max-lg:hidden',
   )
 

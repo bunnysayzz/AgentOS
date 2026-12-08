@@ -49,7 +49,14 @@ export default function Palette({ nodeTypes, onPick, disabled = false, overlayOp
   return (
     <div
       className={cn(
-        'w-60 shrink-0 border-r border-surface-800 bg-surface-900/50 flex flex-col min-h-0',
+        // V-P1-9: from lg to 1400px the palette collapses to an icon
+        // rail so the canvas keeps at least two node columns of clear
+        // space. Labels, search, and hints hide; the icon buttons keep
+        // their title tooltip and drag still works. Below lg the
+        // responsive overlay drawer owns the palette, so the rail only
+        // applies from lg up.
+        'w-60 shrink-0 border-r border-surface-600 bg-surface-900/50 flex flex-col min-h-0',
+        'lg:max-[1400px]:w-14',
         // Below lg the palette is an overlay drawer over the canvas
         // pane, not a flex sibling: side by side it leaves the pane
         // zero width at 375/768px and under one node at 1024px.
@@ -59,7 +66,7 @@ export default function Palette({ nodeTypes, onPick, disabled = false, overlayOp
       )}
       aria-disabled={disabled || undefined}
     >
-      <div className="p-3 border-b border-surface-800">
+      <div className="p-3 border-b border-surface-800 lg:max-[1400px]:hidden">
         <div className="flex items-center gap-2">
           <div className="relative flex-1 min-w-0">
             <SearchIcon size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-surface-500" />
@@ -85,7 +92,7 @@ export default function Palette({ nodeTypes, onPick, disabled = false, overlayOp
           )}
         </div>
         {pendingConnectionFrom && (
-          <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-primary-500/10 border border-primary-500/30 px-2.5 py-1.5">
+          <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-primary-500/10 border border-primary-500/30 px-2.5 py-1.5 lg:max-[1400px]:hidden">
             <p className="text-[11px] text-primary-300">Pick a node to connect after the selected one</p>
             <button
               type="button"
@@ -106,7 +113,7 @@ export default function Palette({ nodeTypes, onPick, disabled = false, overlayOp
         )}
         {groups.map((group) => (
           <div key={group}>
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-surface-500 px-2 mb-1.5">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-surface-500 px-2 mb-1.5 lg:max-[1400px]:hidden">
               {group}
             </p>
             <div className="space-y-1">
@@ -121,23 +128,25 @@ export default function Palette({ nodeTypes, onPick, disabled = false, overlayOp
                     onClick={() => onPick(t.type)}
                     disabled={disabled}
                     data-testid={`palette-node-${t.type}`}
+                    title={t.label}
                     className={cn(
                       'w-full flex items-center gap-2 px-2.5 py-2 rounded-lg border border-transparent',
                       'text-left text-sm text-surface-200 hover:bg-surface-800 hover:border-surface-700/50',
                       'cursor-grab active:cursor-grabbing transition-colors',
+                      'lg:max-[1400px]:justify-center lg:max-[1400px]:px-0',
                     )}
                   >
                     <span className="text-primary-400 shrink-0">
                       <NodeCardIcon group={t.group} nodeType={t.type} />
                     </span>
-                    <span className="truncate">{t.label}</span>
+                    <span className="truncate lg:max-[1400px]:hidden">{t.label}</span>
                   </button>
                 ))}
             </div>
           </div>
         ))}
       </div>
-      <p className="p-3 text-[11px] text-surface-500 border-t border-surface-800">
+      <p className="p-3 text-[11px] text-surface-500 border-t border-surface-800 lg:max-[1400px]:hidden">
         Drag a node onto the canvas, or click to add it. Drag from an output dot to an input dot to connect.
       </p>
     </div>

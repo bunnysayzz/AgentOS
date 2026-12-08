@@ -7,6 +7,7 @@ import {
   validateDagClient,
   AGENT_ROW_PITCH,
   PLAIN_ROW_PITCH,
+  SWITCH_ROW_PITCH,
   rowPitchForNodeType,
   type DagDefinition,
   type NodeTypeEntry,
@@ -482,6 +483,11 @@ describe('autoLayout row pitch (V-P0-1 / U-P1-6)', () => {
     expect(AGENT_ROW_PITCH).toBeGreaterThanOrEqual(170)
     expect(rowPitchForNodeType('tool')).toBe(PLAIN_ROW_PITCH)
     expect(PLAIN_ROW_PITCH).toBeGreaterThanOrEqual(100)
+    // V-P1-3: a switch card grows to (handles + 1) * 28px, so its
+    // pitch covers up to 6 handles (196px) without overlapping the
+    // next row.
+    expect(rowPitchForNodeType('switch')).toBe(SWITCH_ROW_PITCH)
+    expect(SWITCH_ROW_PITCH).toBeGreaterThanOrEqual(196)
   })
 
   it('two agent nodes in one column do not overlap', () => {

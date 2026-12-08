@@ -64,6 +64,17 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
   const border = GROUP_BORDER[d.group || ''] || 'border-l-surface-600'
   const status = hasError ? errors[0] : configuredSummary(d)
   const subSlots = isAgent ? agentSubSlots(cfg) : null
+  // V-P2-1: disabled, unconfigured, and stale nodes must read
+  // differently at a glance. Unconfigured = the summary says nothing
+  // is bound yet; stale = a non-blocking warning (disconnected, stale
+  // ref) sits on the node. Disabled is its own data field.
+  const isUnconfigured =
+    !hasError && (status === 'unconfigured' || status.startsWith('no '))
+  const isStale = hasWarning
+  // Handle labels (condition true/false, switch cases) drop out below
+  // 0.7x zoom, where 10px text renders unreadable (V-P2-6). The
+  // handles themselves stay: they are the connect targets.
+  const showHandleLabels = zoom >= 0.7
   // C7 live run state: status ring, active-node pulse, per-node
   // tokens/cost, failed-node error. Set by the canvas page from the
   // polled execution; absent when no run is watched.
@@ -83,15 +94,26 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
     <div className="flex flex-col items-center">
     <div
       className={cn(
-        'group relative w-[220px] rounded-xl border border-surface-700/60 bg-surface-900 shadow-lg',
+        'group relative w-[220px] rounded-xl border border-surface-600 bg-surface-900 shadow-lg',
         'border-l-4',
         border,
         selected && 'ring-2 ring-primary-400',
         hasError && 'border-red-500/60',
+        // V-P2-1: unconfigured nodes fade, disabled nodes get a dashed
+        // border plus muted, stale (warning) nodes a yellow left edge.
+        isUnconfigured && 'opacity-60',
+        d.disabled && 'border-dashed opacity-70',
+        isStale && 'border-l-amber-400',
         runRing,
       )}
       data-testid={`canvas-node-${id}`}
       data-run-status={run?.status || undefined}
+      // V-P1-3: a switch card grows with its case count so the output
+      // handles sit a fixed 28px apart instead of crowding on a
+      // percentage spread across a fixed 59px card. (handles + 1) rows
+      // of 28px: 4 handles -> 140px, 6 handles -> 196px, inside the
+      // 200px switch row pitch.
+      style={isSwitch ? { minHeight: `${(switchHandles.length + 1) * 28}px` } : undefined}
     >
       <Handle
         type="target"
@@ -141,11 +163,11 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
             <span
               className={
                 run.status === 'failed'
-                  ? 'text-red-400'
+                  ? 'canvas-label-red'
                   : run.status === 'running'
-                    ? 'text-amber-400'
+                    ? 'canvas-label-amber'
                     : run.status === 'completed'
-                      ? 'text-emerald-400'
+                      ? 'canvas-label-emerald'
                       : 'text-surface-500'
               }
             >
@@ -182,8 +204,15 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
             style={{ top: '68%' }}
             className="!w-3 !h-3 !bg-red-400 !border-surface-900"
           />
-          <span className="absolute -right-9 top-[26%] text-[10px] font-semibold text-emerald-400 pointer-events-none">true</span>
-          <span className="absolute -right-9 top-[62%] text-[10px] font-semibold text-red-400 pointer-events-none">false</span>
+          {/* V-P2-3: labels sit on their handles (same top percent,
+              vertically centered), not 4px off. V-P2-6: hidden below
+              0.7x zoom. */}
+          {showHandleLabels && (
+            <>
+              <span className="absolute -right-9 top-[32%] -translate-y-1/2 text-[10px] font-semibold canvas-label-emerald pointer-events-none">true</span>
+              <span className="absolute -right-9 top-[68%] -translate-y-1/2 text-[10px] font-semibold canvas-label-red pointer-events-none">false</span>
+            </>
+          )}
         </>
       ) : isSwitch ? (
         <>
@@ -197,12 +226,19 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
                 style={{ top: `${((i + 1) * 100) / (switchHandles.length + 1)}%` }}
                 className="!w-3 !h-3 !bg-amber-400 !border-surface-900"
               />
-              <span
-                className="absolute -right-9 text-[10px] font-semibold text-amber-400 pointer-events-none"
-                style={{ top: `calc(${((i + 1) * 100) / (switchHandles.length + 1)}% - 6px)` }}
-              >
-                {label}
-              </span>
+              {/* V-P0-2: labels stay inside the node bounds. The column
+                  gap is 80px and the label starts 36px past the node
+                  edge, so it is capped at 40px with truncation and the
+                  full label on hover. V-P2-6: hidden below 0.7x zoom. */}
+              {showHandleLabels && (
+                <span
+                  className="absolute -right-9 max-w-[40px] truncate text-[10px] font-semibold canvas-label-amber pointer-events-none"
+                  style={{ top: `calc(${((i + 1) * 100) / (switchHandles.length + 1)}% - 6px)` }}
+                  title={label}
+                >
+                  {label}
+                </span>
+              )}
             </span>
           ))}
         </>
@@ -215,7 +251,9 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
           className="!w-3 !h-3 !bg-surface-400 !border-surface-900"
         />
       )}
-      {/* `+` stub: pick the next node, auto-wired from this one. */}
+      {/* `+` stub: pick the next node, auto-wired from this one. Shown
+          on hover and on selected nodes: hover does not exist on touch
+          (V-P2-9), but tapping a node selects it. */}
       <button
         type="button"
         aria-label={`Add node after ${d.name}`}
@@ -224,7 +262,10 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
           e.stopPropagation()
           setPendingConnectionFrom(id)
         }}
-        className="absolute -right-3 top-[calc(100%-8px)] -translate-y-1/2 w-6 h-6 rounded-full border border-surface-600 bg-surface-800 text-surface-300 hover:text-white hover:border-primary-400 hover:bg-primary-500/20 text-sm leading-none opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+        className={cn(
+          'absolute -right-3 top-[calc(100%-8px)] -translate-y-1/2 w-6 h-6 rounded-full border border-surface-600 bg-surface-800 text-surface-300 hover:text-white hover:border-primary-400 hover:bg-primary-500/20 text-sm leading-none opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity',
+          selected && 'opacity-100',
+        )}
       >
         +
       </button>
@@ -238,7 +279,10 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
           e.stopPropagation()
           duplicateNode(id)
         }}
-        className="absolute -top-2 right-4 w-5 h-5 rounded-full bg-surface-700 text-surface-200 text-xs leading-none opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity hover:bg-surface-600"
+        className={cn(
+          'absolute -top-2 right-4 w-5 h-5 rounded-full bg-surface-700 text-surface-200 text-xs leading-none opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity hover:bg-surface-600',
+          selected && 'opacity-100',
+        )}
       >
         <CopyIcon size={11} className="mx-auto" />
       </button>
@@ -251,7 +295,10 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
           e.stopPropagation()
           removeNode(id)
         }}
-        className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-red-500/90 text-white text-xs leading-none opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+        className={cn(
+          'absolute -top-2 -right-2 w-5 h-5 rounded-full bg-red-500/90 text-white text-xs leading-none opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity',
+          selected && 'opacity-100',
+        )}
       >
         <TrashIcon size={11} className="mx-auto" />
       </button>
@@ -260,7 +307,14 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
         connectors, like n8n. Config slots, not graph nodes: clicking
         one opens its section in the inspector. */}
     {showDetail && subSlots && (
-      <div className="flex flex-col items-center" data-testid={`subslots-${id}`}>
+      <div
+        className={cn(
+          'flex flex-col items-center',
+          isUnconfigured && 'opacity-60',
+          d.disabled && 'opacity-70',
+        )}
+        data-testid={`subslots-${id}`}
+      >
         <div className="h-2 border-l border-dashed border-surface-500" aria-hidden />
         {subSlots.map((slot, i) => (
           <div key={slot.key} className="flex flex-col items-center">
@@ -269,7 +323,7 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
               type="button"
               aria-label={`${slot.label} for ${d.name}`}
               data-testid={`subslot-${slot.key}-${id}`}
-              title={slot.value}
+              title={slot.title || slot.value}
               onClick={(e) => {
                 e.stopPropagation()
                 selectNode(id)
@@ -284,21 +338,26 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
         ))}
       </div>
     )}
-    <span className="text-center text-[11px] text-surface-500 pointer-events-none mt-1">
-      {d.name}
-    </span>
     </div>
   )
 }
 
 /** Sub-slot summaries for an agent node: model, memory, tools. */
-function agentSubSlots(cfg: Record<string, unknown>): { key: 'model' | 'memory' | 'tools'; label: string; value: string }[] {
+function agentSubSlots(cfg: Record<string, unknown>): { key: 'model' | 'memory' | 'tools'; label: string; value: string; title?: string }[] {
   const override = (cfg.model_override || {}) as Record<string, unknown>
   const memory = (cfg.memory || {}) as Record<string, unknown>
   const toolIds = cfg.tool_ids
-  const modelValue =
+  // V-P2-2: the pill truncates at 150px, and "provider / model" cut
+  // off the model, the part that matters. Show the model name in
+  // full and keep the provider in the tooltip.
+  const fullModel =
     override.provider || override.model
       ? `${String(override.provider || '')}${override.provider && override.model ? ' / ' : ''}${String(override.model || '')}`.trim() || 'set'
+      : 'agent default'
+  const modelValue = override.model
+    ? String(override.model)
+    : override.provider
+      ? String(override.provider)
       : 'agent default'
   const memoryValue = memory.mode ? String(memory.mode) : 'agent default'
   const toolsValue = Array.isArray(toolIds)
@@ -307,7 +366,7 @@ function agentSubSlots(cfg: Record<string, unknown>): { key: 'model' | 'memory' 
       : `${toolIds.length} selected`
     : 'agent default'
   return [
-    { key: 'model', label: 'Model', value: modelValue },
+    { key: 'model', label: 'Model', value: modelValue, title: fullModel },
     { key: 'memory', label: 'Memory', value: memoryValue },
     { key: 'tools', label: 'Tools', value: toolsValue },
   ]
@@ -368,7 +427,6 @@ export const NodeCard = memo(NodeCardInner)
 /** The trigger: a pennant/flag shape with a lightning badge, no input port. */
 export function TriggerNode({ data }: NodeProps) {
   const d = data as unknown as CanvasNodeData
-  const triggerType = d.triggerType || 'manual'
   return (
     <div
       className="relative w-[180px] rounded-xl border border-amber-500/50 bg-amber-500/10 shadow-lg px-3 py-2.5"
@@ -380,7 +438,11 @@ export function TriggerNode({ data }: NodeProps) {
         </span>
         <span className="text-sm font-medium truncate">{d.name}</span>
       </div>
-      <p className="text-[11px] text-amber-400/80 mt-1 capitalize">{triggerType} trigger</p>
+      {/* V-P2-4: one trigger line only, the name above. The old
+          "{triggerType} trigger" line inside the card repeated the
+          name, and the floating "Trigger" caption below the node hung
+          across whatever node was dragged underneath it. Both are
+          gone. */}
       <Handle
         type="source"
         position={Position.Right}
@@ -400,9 +462,6 @@ export function TriggerNode({ data }: NodeProps) {
       >
         +
       </button>
-      <span className="absolute -bottom-5 left-0 right-0 text-center text-[11px] text-surface-500 pointer-events-none">
-        Trigger
-      </span>
     </div>
   )
 }

@@ -21,6 +21,7 @@ import {
 } from '@/services/graphql'
 import { useCanvasStore } from '@/stores/canvas'
 import { useConfirmStore } from '@/stores/confirmStore'
+import { useUIStore } from '@/stores/uiStore'
 import { apiErrorMessage, isApiError, type WorkflowExecution } from '@/types/api'
 import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
@@ -33,12 +34,29 @@ import TemplatePicker from '@/components/canvas/TemplatePicker'
 import type { CanvasTemplate } from '@/components/canvas/templates'
 import { NodeCard, TriggerNode } from '@/components/canvas/NodeCard'
 import { CanvasEdge } from '@/components/canvas/EdgeLabel'
-import type { DagDefinition } from '@/types/canvas'
+import { rowPitchForNodeType, type DagDefinition } from '@/types/canvas'
 import type { WF } from './WorkflowDetail'
 import { keys } from '@/api/keys'
 
 const nodeTypes = { canvas: NodeCard, trigger: TriggerNode }
 const edgeTypes = { canvas: CanvasEdge }
+
+/** Minimap node colors mirror the group left-border colors (V-P2-8),
+    so the minimap reads as a small copy of the canvas. */
+const MINIMAP_NODE_COLORS: Record<string, string> = {
+  Agents: '#3b82f6',
+  Logic: '#f59e0b',
+  Data: '#10b981',
+  Delivery: '#a855f7',
+  Control: '#ef4444',
+  Trigger: '#f97316',
+}
+
+/** Width below which the palette collapses to icons and the inspector
+    floats as an overlay (V-P1-9). Kept in sync with the
+    lg:max-[1400px] classes on those panels; below lg the responsive
+    overlay drawers own them instead. */
+const NARROW_CANVAS_QUERY = '(max-width: 1400px)'
 
 /** Per-trigger summary next to the badge: the URL to copy, or the curl. */
 function TriggerDetails({ wsId, workflow }: { wsId: string; workflow: WF }) {
@@ -168,6 +186,46 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false)
+  // V-P1-10: the canvas follows the app theme (uiStore), not a
+  // hardcoded dark mode, so dots, edges, controls, and minimap match
+  // the light theme instead of floating dark on white.
+  const theme = useUIStore((s) => s.theme)
+  // V-P1-9: whether the inspector is floating as an overlay (narrow
+  // screens). The minimap shifts left when it is, so the overlay does
+  // not cover it. Below lg the overlay only shows while its toggle is
+  // open; from lg to 1400px it always shows.
+  const [narrowCanvas, setNarrowCanvas] = useState(false)
+  const [belowLg, setBelowLg] = useState(false)
+  useEffect(() => {
+    // jsdom (unit tests) has no matchMedia: narrow stays false there
+    // and the minimap keeps its default spot.
+    if (typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia(NARROW_CANVAS_QUERY)
+    const mqLg = window.matchMedia('(max-width: 1023px)')
+    const onChange = () => {
+      setNarrowCanvas(mq.matches)
+      setBelowLg(mqLg.matches)
+    }
+    onChange()
+    if (mq.addEventListener) mq.addEventListener('change', onChange)
+    else mq.addListener(onChange)
+    if (mqLg.addEventListener) mqLg.addEventListener('change', onChange)
+    else mqLg.addListener(onChange)
+    return () => {
+      if (mq.removeEventListener) mq.removeEventListener('change', onChange)
+      else mq.removeListener(onChange)
+      if (mqLg.removeEventListener) mqLg.removeEventListener('change', onChange)
+      else mqLg.removeListener(onChange)
+    }
+  }, [])
+  // V-P1-6: fit the viewport to the graph after a template apply or
+  // Tidy Up. The flag is consumed by the effect below once the new
+  // nodes have rendered, so fitView measures the new graph, not the
+  // old one.
+  const fitOnNextNodesRef = useRef(false)
+  const fitViewToGraph = useCallback(() => {
+    reactFlow.fitView({ padding: 0.2, maxZoom: 1 })
+  }, [reactFlow])
   // Which hard error the autosave-paused notice was dismissed for;
   // a new error shows it again.
   const [autosaveNoteDismissedFor, setAutosaveNoteDismissedFor] = useState<string | null>(null)
@@ -232,6 +290,13 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const redo = useCanvasStore((s) => s.redo)
   const markSaved = useCanvasStore((s) => s.markSaved)
   const toDag = useCanvasStore((s) => s.toDag)
+
+  // V-P1-6: consume the fit flag once the flagged nodes render.
+  useEffect(() => {
+    if (!fitOnNextNodesRef.current) return
+    fitOnNextNodesRef.current = false
+    fitViewToGraph()
+  }, [nodes, fitViewToGraph])
 
   const { data: registry } = useQuery({
     queryKey: keys.workflowNodeTypes(wsId),
@@ -308,6 +373,9 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     },
     onSuccess: (template) => {
       applyTemplate(template.dag, template.triggerType)
+      // V-P1-6: a freshly applied template can land off-screen with
+      // the old viewport. Fit to the new graph once it renders.
+      fitOnNextNodesRef.current = true
       qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
       setTemplatePickerOpen(false)
       toast.success('Template applied', `"${template.name}" is on the canvas. Bind your agents, then save.`)
@@ -469,20 +537,30 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           return
         }
       }
-      // Plain add: pane centre, nudged per node so repeated clicks never
-      // stack nodes on top of each other (fitView centres the first node).
+      // Plain add: pane centre, stepped down by a full row pitch per
+      // node (V-P1-7). The old (count % 5) * 40px nudge still overlapped
+      // about 80 percent of a 220px-wide node, so three palette clicks
+      // made a pile at pane centre. A full pitch apart, each new node
+      // lands clear below the last one.
       const el = wrapperRef.current
       const centre = el
         ? reactFlow.screenToFlowPosition({ x: el.clientWidth / 2, y: el.clientHeight / 2 })
         : { x: 80, y: 80 }
-      const nudge = (state.nodes.length % 5) * 40
-      addNode(type, { x: centre.x + nudge, y: centre.y + nudge })
+      const step = state.nodes.length % 5
+      addNode(type, { x: centre.x, y: centre.y + step * rowPitchForNodeType(type) })
       // On a narrow screen the palette is an overlay: picking a node
       // closes it so the user sees the node land on the canvas.
       setPaletteOpen(false)
     },
     [reactFlow, addNode],
   )
+
+  // Tidy Up (V-P1-6): re-lay the graph out, then fit the viewport to
+  // it, so the graph never ends up off-screen after the rearrangement.
+  const tidyUp = useCallback(() => {
+    applyAutoLayout()
+    fitOnNextNodesRef.current = true
+  }, [applyAutoLayout])
 
   const execList: WorkflowExecution[] = Array.isArray(execs) ? execs : []
   const lastRun = execList[0]
@@ -528,6 +606,15 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   // Empty canvas = only the trigger node. Used for the fitView cap
   // below and the empty-state hint: one shared check, not two.
   const isEmptyCanvas = nodes.every((n) => n.id === 'trigger')
+
+  // V-P2-7 / V-P1-9: the minimap sits bottom-right, directly under
+  // the test drawer (320px) and under the inspector when it floats as
+  // an overlay below 1400px (288px). Shift it left of whichever panel
+  // is open, so opening Run/Test never hides it. Below lg the
+  // inspector overlay only shows while its toggle is open.
+  const inspectorOverlayOpen = narrowCanvas && (!belowLg || inspectorOpen)
+  const minimapClearance = testDrawerOpen ? 336 : inspectorOverlayOpen ? 304 : 0
+  const minimapStyle = minimapClearance > 0 ? { right: minimapClearance } : undefined
 
   const runTerminal =
     !!activeExecution && ['completed', 'failed', 'cancelled'].includes(activeExecution.status)
@@ -654,7 +741,16 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const inspectorExecution = runTerminal && activeExecution ? activeExecution : null
 
   return (
-    <div className="space-y-3" data-testid="workflow-canvas">
+    // V-P1-8: a flex column whose height is the viewport minus the
+    // fixed chrome above this page (detail header, tabs, page padding).
+    // The canvas shell below is flex-1, so when the toolbar above it
+    // wraps to two rows the shell shrinks instead of pushing the
+    // minimap and controls below the fold, which the old fixed
+    // h-[calc(100vh-280px)] on the shell itself did.
+    <div
+      className="flex flex-col gap-3 h-[calc(100dvh-204px)] min-h-[596px]"
+      data-testid="workflow-canvas"
+    >
       {/* Top bar: trigger badge, dirty state, run/test, tidy up.
           Saving is autosave only: 2s after the last change. */}
       <div className="flex items-center gap-2 flex-wrap">
@@ -665,7 +761,14 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         <span className={cn('text-xs', dirty ? 'text-amber-400' : 'text-surface-500')}>
           {dirty ? '● Unsaved changes' : 'Saved'}
         </span>
-        {firstError && <span className="text-xs text-red-400 truncate max-w-xs">{firstError}</span>}
+        {/* V-P2-12: the first error is the thing the user needs to read,
+            so it wraps to two lines instead of truncating behind a
+            tooltip. */}
+        {firstError && (
+          <span className="text-xs text-red-400 break-words line-clamp-2 max-w-md" title={firstError}>
+            {firstError}
+          </span>
+        )}
         {!firstError && firstWarning && (
           <span className="text-xs text-amber-400 truncate max-w-xs" title={firstWarning}>
             {firstWarning}
@@ -747,7 +850,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           </button>
           <button
             type="button"
-            onClick={applyAutoLayout}
+            onClick={tidyUp}
             className="btn-secondary text-xs py-1.5 px-3"
             title="Auto-arrange nodes"
           >
@@ -795,10 +898,12 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           <span
             className={cn(
               'font-medium',
-              activeExecution.status === 'completed' && 'text-emerald-400',
-              activeExecution.status === 'failed' && 'text-red-400',
-              activeExecution.status === 'running' && 'text-amber-400',
-              activeExecution.status === 'awaiting_approval' && 'text-violet-400',
+              // V-P1-11: the 400 steps are unreadable on white in light
+              // mode; the canvas-label classes use the 600 steps there.
+              activeExecution.status === 'completed' && 'canvas-label-emerald',
+              activeExecution.status === 'failed' && 'canvas-label-red',
+              activeExecution.status === 'running' && 'canvas-label-amber',
+              activeExecution.status === 'awaiting_approval' && 'canvas-label-violet',
               !['completed', 'failed', 'running', 'awaiting_approval'].includes(activeExecution.status) &&
                 'text-surface-300',
             )}
@@ -813,12 +918,14 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             <span className="text-surface-300">${Number(activeExecution.total_cost_usd).toFixed(4)}</span>
           )}
           {failedNode && (
-            <span className="text-red-400 truncate max-w-md" title={failedNode.error_message || undefined}>
+            // V-P2-12: the failure reason wraps to two lines at full
+            // width instead of truncating behind a tooltip.
+            <span className="canvas-label-red break-words line-clamp-2 w-full" title={failedNode.error_message || undefined}>
               {failedNode.node_name || failedNode.node_id} failed: {failedNode.error_message || 'error'}
             </span>
           )}
           {pinnedUsed.length > 0 && (
-            <span className="text-violet-300" title="Pinned outputs were reused instead of running those nodes">
+            <span className="canvas-label-violet" title="Pinned outputs were reused instead of running those nodes">
               Pinned output reused for: {pinnedUsed.join(', ')}
             </span>
           )}
@@ -867,7 +974,20 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         </div>
       )}
 
-      <div className="relative flex rounded-xl border border-surface-800 overflow-hidden bg-surface-950 h-[calc(100vh-280px)] min-h-[520px]">
+      {/* V-P2-11: the "pick a node" hint docks as a slim bar above the
+          canvas pane instead of floating over canvas content at
+          top-center, where it covered any node near there. Same text,
+          so the canvas e2e spec still finds it. */}
+      {pendingConnectionFrom && (
+        <div
+          className="flex items-center justify-center rounded-xl border border-primary-500/40 bg-primary-500/15 px-3 py-2 text-xs text-primary-300"
+          data-testid="canvas-pick-node-banner"
+        >
+          Pick a node from the palette to connect it after the selected node
+        </div>
+      )}
+
+      <div className="relative flex flex-1 min-h-0 rounded-xl border border-surface-600 overflow-hidden bg-surface-950">
         {/* The palette stays mounted in run mode, disabled: unmounting
             it widened the canvas pane by its 240px and every node
             jumped left mid-run, while the user watches them light up. */}
@@ -910,21 +1030,40 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             // Bare fitView zoomed it to the 2x cap (~360px wide).
             // Non-empty canvases keep the 2x cap.
             fitViewOptions={{ padding: 0.2, maxZoom: isEmptyCanvas ? 1 : 2 }}
-            colorMode="dark"
+            // V-P1-10: the flow follows the app theme instead of
+            // hardcoding dark, so dots, edges, controls, and the
+            // minimap match the light theme. V-P2-6: labels drop out
+            // below 0.7x and the floor is 0.6x, so nothing renders at
+            // an unreadable 5px.
+            colorMode={theme}
+            minZoom={0.6}
             proOptions={{ hideAttribution: false }}
           >
-            <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
+            <Background
+              variant={BackgroundVariant.Dots}
+              gap={20}
+              size={1}
+              color={theme === 'light' ? '#d4d4d8' : '#262626'}
+            />
             <Controls position="bottom-left" />
-            <MiniMap position="bottom-right" pannable zoomable />
+            <MiniMap
+              position="bottom-right"
+              pannable
+              zoomable
+              nodeColor={(node) => {
+                const group = (node.data as { group?: unknown } | undefined)?.group
+                return MINIMAP_NODE_COLORS[typeof group === 'string' ? group : ''] || '#64748b'
+              }}
+              style={minimapStyle}
+            />
           </ReactFlow>
-          {pendingConnectionFrom && (
-            <p className="absolute top-3 left-1/2 -translate-x-1/2 text-xs bg-primary-500/15 border border-primary-500/40 text-primary-300 rounded-full px-3 py-1.5 z-10">
-              Pick a node from the palette to connect it after the selected node
-            </p>
-          )}
           {!runMode && isEmptyCanvas && (
-            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 pointer-events-none">
-              <div className="pointer-events-auto flex items-center gap-3 rounded-full border border-surface-700/60 bg-surface-900/90 px-4 py-2 text-xs shadow-lg whitespace-nowrap">
+            // V-P2-10: the pill wraps and caps at the pane width instead
+            // of a single nowrap line that clipped at the edges, and
+            // only the pill itself takes pointer events, so it never
+            // blocks clicks on a node near bottom-center.
+            <div className="absolute bottom-4 inset-x-0 z-10 pointer-events-none flex justify-center px-4">
+              <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-surface-700/60 bg-surface-900/90 px-4 py-2 text-xs shadow-lg text-center max-w-full">
                 <span className="text-surface-300">This workflow is empty.</span>
                 <button
                   type="button"
@@ -967,8 +1106,13 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           fallback={
             <div
               className={cn(
-                'w-72 shrink-0 border-l border-surface-800 bg-surface-900/50 p-4 space-y-2 overflow-y-auto',
+                // V-P2-13: surface-600 keeps the panel edge visible in
+                // light mode, where surface-800 is nearly white.
+                'w-72 shrink-0 border-l border-surface-600 bg-surface-900/50 p-4 space-y-2 overflow-y-auto',
                 'max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl max-lg:bg-surface-900',
+                // V-P1-9: from lg to 1400px the panel floats as an
+                // overlay instead of squeezing the canvas.
+                'lg:max-[1400px]:absolute lg:max-[1400px]:inset-y-0 lg:max-[1400px]:right-0 lg:max-[1400px]:z-30 lg:max-[1400px]:shadow-2xl',
                 !inspectorOpen && 'max-lg:hidden',
               )}
             >

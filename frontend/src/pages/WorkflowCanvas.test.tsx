@@ -7,6 +7,7 @@ import ConfirmDialog from '@/components/ConfirmDialog'
 import { useCanvasStore } from '@/stores/canvas'
 import api, { getWorkflowNodeTypes } from '@/services/api'
 import type { NodeTypeEntry } from '@/types/canvas'
+import { AGENT_ROW_PITCH } from '@/types/canvas'
 import type { WF } from './WorkflowDetail'
 
 vi.mock('@/services/api', () => ({
@@ -89,6 +90,40 @@ beforeEach(() => {
   useCanvasStore.getState().reset()
   apiPatch.mockClear()
   vi.mocked(getWorkflowNodeTypes).mockReset()
+})
+
+describe('canvas visual fixes (V)', () => {
+  it('V-P1-7: palette click-add cascades by a full row pitch instead of stacking', async () => {
+    await renderCanvas(workflowWithDag({ nodes: [], edges: [] }))
+    fireEvent.click(screen.getByTestId('palette-node-agent'))
+    fireEvent.click(screen.getByTestId('palette-node-agent'))
+    fireEvent.click(screen.getByTestId('palette-node-agent'))
+    const added = useCanvasStore
+      .getState()
+      .nodes.filter((n) => n.id !== 'trigger')
+    expect(added).toHaveLength(3)
+    const ys = added.map((n) => n.position.y).sort((a, b) => a - b)
+    expect(ys[1] - ys[0]).toBeGreaterThanOrEqual(AGENT_ROW_PITCH)
+    expect(ys[2] - ys[1]).toBeGreaterThanOrEqual(AGENT_ROW_PITCH)
+  })
+
+  it('V-P2-11: the pick-a-node banner docks above the canvas, not over it', async () => {
+    await renderCanvas(
+      workflowWithDag({
+        nodes: [{ id: 'a', type: 'agent', name: 'A', config: { agent_id: 'a1' } }],
+        edges: [{ source: 'trigger', target: 'a' }],
+      }),
+    )
+    fireEvent.click(screen.getByTestId('add-after-trigger'))
+    const banner = await screen.findByTestId('canvas-pick-node-banner')
+    expect(banner).toHaveTextContent('Pick a node from the palette')
+    expect(banner.closest('.react-flow')).toBeNull()
+  })
+
+  // V-P2-8 has no unit test on purpose: the minimap renders no nodes
+  // in jsdom (the pane measures 0x0), so there is nothing to assert a
+  // fill on. The nodeColor prop itself is typechecked and the color
+  // map mirrors GROUP_BORDER.
 })
 
 describe('canvas save with a disconnected node (W-P0-2)', () => {
