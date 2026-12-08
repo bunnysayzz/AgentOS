@@ -249,3 +249,45 @@ class TestMemoryAccessControl:
             "alpha two",
             "alpha three",
         ]
+
+
+
+class TestAgentDeleteKeepsWorkspaceMemory:
+    async def test_delete_agent_keeps_session_memory(self, client, auth_headers, test_workspace):
+        # Deleting an agent used to hard-delete every memory row it
+        # wrote, so the session vanished with it. Memory is workspace
+        # data: the session and its entries must survive the agent.
+        agent = (
+            await client.post(
+                f"/api/v1/workspaces/{test_workspace['id']}/agents/",
+                json={"name": "Memory Agent", "model_name": "gpt-4o"},
+                headers=auth_headers,
+            )
+        ).json()
+        for content in ["first fact", "second fact"]:
+            resp = await client.post(
+                f"/api/v1/workspaces/{test_workspace['id']}/memory",
+                params={"agent_id": agent["id"]},
+                json={"role": "user", "content": content, "session_id": "keep-me"},
+                headers=auth_headers,
+            )
+            assert resp.status_code == 201
+        resp = await client.delete(
+            f"/api/v1/workspaces/{test_workspace['id']}/agents/{agent['id']}",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 204
+        resp = await client.get(
+            f"/api/v1/workspaces/{test_workspace['id']}/memory/sessions",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        sessions = resp.json()
+        assert len(sessions) == 1
+        assert sessions[0]["session_id"] == "keep-me"
+        assert sessions[0]["entry_count"] == 2
+        resp = await client.get(
+            f"/api/v1/workspaces/{test_workspace['id']}/memory/sessions/keep-me",
+            headers=auth_headers,
+        )
+        assert [e["content"] for e in resp.json()] == ["first fact", "second fact"]

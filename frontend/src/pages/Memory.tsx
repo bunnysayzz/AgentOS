@@ -20,6 +20,14 @@ interface SessionSummary { session_id: string; entry_count: number; first_create
 
 interface AgentRef { id: string; name: string }
 
+// A typed session name becomes the session id, slugified so it
+// survives the clear-session URL path; blank means a fresh
+// "manual-..." session.
+function slugifySessionName(name: string): string {
+  const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  return slug ? slug.slice(0, 128) : `manual-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
+
 export default function Memory() {
   const wsId = useWorkspaceId()
   return (
@@ -36,6 +44,8 @@ function MemoryContent({ wsId }: { wsId: string }) {
   const [searchQuery, setSearchQuery] = useState('')
   const [searchTerm, setSearchTerm] = useState('')
   const [newEntry, setNewEntry] = useState('')
+  const [newSessionName, setNewSessionName] = useState('')
+  const [newSessionContent, setNewSessionContent] = useState('')
 
   const { data: entries, isLoading } = useQuery({
     queryKey: keys.sessionMemory(wsId, sessionId),
@@ -102,28 +112,36 @@ function MemoryContent({ wsId }: { wsId: string }) {
   })
 
   const { mutate: createEntry, isPending: creatingEntry } = useMutation({
-    mutationFn: (content: string) => api.post(`/workspaces/${wsId}/memory`, {
-      session_id: sessionId, role: 'user', content, memory_type: 'conversation'
+    mutationFn: ({ content, targetSessionId }: { content: string; targetSessionId: string }) => api.post(`/workspaces/${wsId}/memory`, {
+      session_id: targetSessionId, role: 'user', content, memory_type: 'conversation'
     }).then((r) => r.data),
-    onSuccess: (data) => {
+    onSuccess: (data, vars) => {
       // The new entry shows at once, not when the refetch lands:
       // same pattern as the workspace create (#218).
+      const sid = String(data?.session_id ?? vars.targetSessionId)
       if (data?.id) {
         const row: Entry = {
           id: String(data.id),
-          session_id: String(data.session_id ?? sessionId),
+          session_id: sid,
           role: String(data.role ?? 'user'),
           content: String(data.content ?? ''),
           memory_type: String(data.memory_type ?? 'conversation'),
           importance_score: typeof data.importance_score === 'number' ? data.importance_score : undefined,
           created_at: typeof data.created_at === 'string' ? data.created_at : new Date().toISOString(),
         }
-        qc.setQueryData<Entry[]>(keys.sessionMemory(wsId, sessionId), (old) => {
+        qc.setQueryData<Entry[]>(keys.sessionMemory(wsId, sid), (old) => {
           const list = Array.isArray(old) ? old : []
           return list.some((e) => e.id === row.id) ? list : [...list, row]
         })
       }
-      qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sessionId) }); setNewEntry('')
+      qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sid) })
+      qc.invalidateQueries({ queryKey: keys.memorySessions(wsId) })
+      // The entry's session opens at once, so a first entry saved
+      // with no sessions around shows up immediately.
+      setSessionId(sid)
+      setNewEntry('')
+      setNewSessionName('')
+      setNewSessionContent('')
     },
     onError: (err: unknown) => { const msg = apiErrorMessage(err, 'Failed to save entry'); console.error(msg); },
   })
@@ -219,10 +237,30 @@ function MemoryContent({ wsId }: { wsId: string }) {
           )}
         </div>
 
+        {/* Manual entry: the only way to start a session without an
+            agent chat. With no sessions at all this is the only way
+            to get a first entry in. */}
+        {!isGuest && (
+          <div className="mb-4 rounded-xl border border-surface-700/30 bg-surface-800/50 p-4">
+            <h4 className="text-sm font-medium mb-3">New memory entry</h4>
+            <div className="flex flex-col gap-2">
+              <input type="text" placeholder="Session name (optional, e.g. Launch notes)" value={newSessionName} onChange={(e) => setNewSessionName(e.target.value)} className="input-field" />
+              <div className="flex gap-2">
+                <input type="text" placeholder="Write something to remember..." value={newSessionContent} onChange={(e) => setNewSessionContent(e.target.value)} className="input-field flex-1"
+                  onKeyDown={(e) => { if (e.key === 'Enter' && newSessionContent.trim()) createEntry({ content: newSessionContent.trim(), targetSessionId: slugifySessionName(newSessionName) }) }} />
+                <button onClick={() => { if (newSessionContent.trim()) createEntry({ content: newSessionContent.trim(), targetSessionId: slugifySessionName(newSessionName) }) }} disabled={creatingEntry || !newSessionContent.trim()} className="btn-primary flex items-center gap-1 text-xs">
+                  {creatingEntry ? <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <MessageSquareIcon size={14} />}
+                  Save entry
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {sessionsLoading ? (
           <div className="space-y-2">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-14 rounded-xl" />)}</div>
         ) : sessionList.length === 0 ? (
-          <p className="text-sm text-surface-500 py-4 text-center">No sessions yet. Sessions appear here after an agent chat stores memory.</p>
+          <p className="text-sm text-surface-500 py-4 text-center">No sessions yet. Sessions appear here after an agent chat stores memory, or save your first entry above.</p>
         ) : (
           <div className="space-y-2 mb-4">
             {sessionList.map((s) => (
@@ -254,8 +292,8 @@ function MemoryContent({ wsId }: { wsId: string }) {
         {sessionId && !isGuest && (
           <div className="flex gap-2 mb-4">
             <input type="text" placeholder="Type a message to add to memory..." value={newEntry} onChange={(e) => setNewEntry(e.target.value)} className="input-field flex-1"
-              onKeyDown={(e) => { if (e.key === 'Enter' && newEntry.trim() && sessionId) createEntry(newEntry.trim()) }} />
-            <button onClick={() => { if (newEntry.trim() && sessionId) createEntry(newEntry.trim()) }} disabled={creatingEntry || !newEntry.trim()} className="btn-primary flex items-center gap-1 text-xs">
+              onKeyDown={(e) => { if (e.key === 'Enter' && newEntry.trim() && sessionId) createEntry({ content: newEntry.trim(), targetSessionId: sessionId }) }} />
+            <button onClick={() => { if (newEntry.trim() && sessionId) createEntry({ content: newEntry.trim(), targetSessionId: sessionId }) }} disabled={creatingEntry || !newEntry.trim()} className="btn-primary flex items-center gap-1 text-xs">
               {creatingEntry ? <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <MessageSquareIcon size={14} />}
               Add
             </button>
@@ -292,3 +330,4 @@ function MemoryContent({ wsId }: { wsId: string }) {
     </div>
   )
 }
+

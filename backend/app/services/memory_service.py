@@ -74,9 +74,9 @@ async def list_agent_memory(
 ) -> tuple[list[dict], int]:
     """List all memory for an agent.
 
-    A deleted agent has no listable memory: its rows are pruned at
-    delete time, and this guard covers rows that predate the prune,
-    so a deleted agent's memories never surface by id again.
+    A deleted agent has no listable memory: deleting an agent keeps
+    its rows (they belong to the workspace session, not the agent),
+    and this guard keeps them from surfacing by agent id again.
     """
     agent = db.get(AGENTS, str(agent_id))
     if agent is not None and agent.get("deleted_at"):
@@ -162,19 +162,6 @@ async def list_workspace_sessions(
 
 async def delete_entry(db: AnyDB, entry: dict) -> None:
     db.delete(MEMORY, entry["id"])
-
-
-async def delete_agent_memories(db: AnyDB, agent_id: str) -> int:
-    """Prune every memory row an agent wrote.
-
-    Called from agent delete: a deleted agent's memories stay
-    listable by agent id otherwise, long after the agent is gone.
-    Returns the number of rows removed.
-    """
-    rows = db.query(MEMORY, "agent_id", str(agent_id))
-    for entry in rows:
-        db.delete(MEMORY, entry["id"])
-    return len(rows)
 
 
 async def clear_session(db: AnyDB, session_id: str, workspace_id: str | None = None) -> int:
@@ -460,3 +447,4 @@ async def update_importance(
         entry["access_count"] = (entry.get("access_count") or 0) + 1
         db.set(MEMORY, entry["id"], entry)
     return entry
+

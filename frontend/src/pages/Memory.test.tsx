@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Memory from './Memory'
+import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 
 vi.mock('@/services/api', () => ({
@@ -49,6 +50,7 @@ function renderMemory() {
 describe('Memory', () => {
   beforeEach(() => {
     useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never })
     queryClient.clear()
     vi.clearAllMocks()
   })
@@ -96,6 +98,47 @@ describe('Memory', () => {
     )
   })
 
+  it('shows the manual entry form even with no sessions', async () => {
+    ;(fetchMemorySessions as any).mockResolvedValue([])
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.endsWith('/agents/')) return Promise.resolve({ data: [] })
+      return Promise.resolve({ data: [] })
+    })
+
+    renderMemory()
+
+    expect(await screen.findByText(/No sessions yet/)).toBeInTheDocument()
+    expect(screen.getByText('New memory entry')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText(/Write something to remember/)).toBeInTheDocument()
+    expect(screen.getByPlaceholderText(/Session name/)).toBeInTheDocument()
+  })
+
+  it('saves a manual entry into a named session and opens it', async () => {
+    const user = userEvent.setup()
+    const saved = { id: 'e-new', session_id: 'launch-notes', role: 'user', content: 'Remember the launch date', memory_type: 'conversation', created_at: '2026-12-09T10:00:00Z' }
+    ;(fetchMemorySessions as any).mockResolvedValue([])
+    ;(fetchMemorySessionEntries as any).mockResolvedValue([saved])
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.endsWith('/agents/')) return Promise.resolve({ data: [] })
+      return Promise.resolve({ data: [] })
+    })
+    ;(api.post as any).mockResolvedValue({ data: saved })
+
+    renderMemory()
+
+    await user.type(screen.getByPlaceholderText(/Session name/), 'Launch notes')
+    await user.type(screen.getByPlaceholderText(/Write something to remember/), 'Remember the launch date')
+    await user.click(screen.getByRole('button', { name: /Save entry/ }))
+
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/workspaces/ws1/memory', {
+        session_id: 'launch-notes', role: 'user', content: 'Remember the launch date', memory_type: 'conversation',
+      }),
+    )
+    // The new session opens at once, showing the entry just saved.
+    expect(await screen.findByText('Remember the launch date')).toBeInTheDocument()
+  })
+
   it('shows an honest empty state when there are no sessions', async () => {
     ;(fetchMemorySessions as any).mockResolvedValue([])
     ;(api.get as any).mockImplementation((url: string) => {
@@ -112,3 +155,4 @@ describe('Memory', () => {
     expect(screen.queryByText(/Session IDs are created by agent chats/)).not.toBeInTheDocument()
   })
 })
+

@@ -11,7 +11,7 @@ from app.core.collections import AGENTS, AGENT_TEAMS, GALLERY_SNAPSHOTS, ORCHEST
 from app.core.db import AnyDB, now_iso, stamp
 from app.core.enums import AgentStatus, ExecutionStatus
 from app.schemas.agent import AgentCreate, AgentExecutionCreate, AgentUpdate
-from app.services import auth_service, memory_service, run_store, workspace_service
+from app.services import auth_service, run_store, workspace_service
 
 # Fields frozen into a gallery snapshot at publish time: everything the
 # gallery serves and a clone copies. Anything not listed here (status,
@@ -304,9 +304,11 @@ async def delete_agent(db: AnyDB, agent: dict) -> None:
     # A deleted agent leaves the gallery too: drop its snapshots so no
     # frozen copy keeps serving after the live row is gone.
     _delete_snapshots(db, agent["id"])
-    # Its memories go with it: the rows stay listable by agent id
-    # otherwise, long after the agent is gone.
-    await memory_service.delete_agent_memories(db, agent["id"])
+    # Its memory stays: sessions are workspace data, not agent data,
+    # so deleting the agent must not wipe the sessions it wrote to.
+    # The rows never surface by agent id again: list_agent_memory
+    # returns nothing for a deleted agent, and the session list shows
+    # the agent as "Unknown agent" once the name is gone.
     # And it leaves every orchestrator and team member list in the
     # workspace, so the next run does not fail on a ghost member.
     _prune_deleted_member(db, agent)
@@ -983,3 +985,4 @@ async def list_session_executions(
 
     rows.sort(key=lambda r: r.get("created_at") or "")
     return [run_store.project_execution(r) for r in rows]
+
