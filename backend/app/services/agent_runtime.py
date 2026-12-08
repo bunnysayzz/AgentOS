@@ -627,21 +627,31 @@ async def _store_turn(db: AnyDB, agent: dict, session_id: str, input_text: str, 
 async def _record_run_telemetry(
     db: AnyDB, run: dict, agent: dict, status: str, error_message: str | None
 ) -> None:
-    """One telemetry event per run, best-effort. Never raises.
+    """One telemetry event per run outcome, best-effort. Never raises.
 
     Runs tied to an agent execution keep the existing event names
     (``agent_execution_completed`` / ``agent_execution_failed``) so the
     execution telemetry tests and the dashboard counts keep working;
     standalone runs (runs API, demo chat) record ``agent_run_*``.
-    Either way there is exactly one event per run, so the Telemetry
-    cost totals never double-count.
+    Every parked state gets its own event too (paused, cancelled,
+    awaiting_approval), so a run that parks shows up in telemetry
+    instead of vanishing until it resumes. A run that parks and later
+    resumes records a second event for its final outcome; the two are
+    told apart by the event name.
     """
     try:
+        suffix = {
+            "completed": "completed",
+            "failed": "failed",
+            "cancelled": "cancelled",
+            "paused": "paused",
+            "awaiting_approval": "awaiting_approval",
+        }.get(status, "failed")
         if run.get("execution_id"):
-            name = "agent_execution_completed" if status == "completed" else "agent_execution_failed"
+            name = f"agent_execution_{suffix}"
         else:
-            name = "agent_run_completed" if status == "completed" else "agent_run_failed"
-        severity = EventSeverity.INFO if status == "completed" else EventSeverity.ERROR
+            name = f"agent_run_{suffix}"
+        severity = EventSeverity.ERROR if status == "failed" else EventSeverity.INFO
         await telemetry_service.create_event(
             db,
             agent.get("workspace_id"),
@@ -1028,6 +1038,7 @@ async def run_agent_stream(
                                 "output": reason,
                             })
                             run_store.finish_run(db, run, "awaiting_approval")
+                            await _record_run_telemetry(db, run, agent, "awaiting_approval", None)
                             events.append({
                                 "type": "run_paused",
                                 "run_id": str(run["id"]),
@@ -1231,11 +1242,13 @@ async def run_agent_stream(
             if fresh is not None:
                 if fresh.get("cancel_requested"):
                     run_store.finish_run(db, run, "cancelled", error_message="Run cancelled.")
+                    await _record_run_telemetry(db, run, agent, "cancelled", "Run cancelled.")
                     yield {"type": "run_failed", "run_id": str(run["id"]), "status": "cancelled", "error": "Run cancelled."}
                     return
                 if fresh.get("pause_requested"):
                     run_store.checkpoint_run(db, run, [m.model_dump() for m in messages])
                     run_store.finish_run(db, run, "paused")
+                    await _record_run_telemetry(db, run, agent, "paused", None)
                     run_store.clear_control_flags(db, run)
                     yield {"type": "run_paused", "run_id": str(run["id"]), "status": "paused"}
                     return
@@ -1409,6 +1422,100 @@ async def run_agent_stream(
             "status": "failed",
             "error": error,
         }
+    finally:
+        # A client that disconnects mid-stream cancels this generator:
+        # without this the row sits "running" until the startup reaper
+        # wrongly fails it as "interrupted by service restart". Finish
+        # it as cancelled instead, with a telemetry event, so the trace
+        # ends in the state it actually ended in. A run that already
+        # finished (completed, failed, paused, parked, cancelled) is
+        # left alone. The stored row is checked synchronously first so
+        # no await can be interrupted before the finish lands; the
+        # telemetry call after it is best-effort.
+        if run is not None and run.get("status") == "running":
+            finished = False
+            try:
+                stored = db.get(run_store.RUNS, str(run["id"]))
+                if stored is not None and stored.get("status") in ("running", "pending"):
+                    run_store.finish_run(
+                        db, stored, "cancelled",
+                        error_message="Stream disconnected.",
+                    )
+                    run.update(stored)
+                    finished = True
+            except Exception:  # noqa: BLE001 - disconnect cleanup never fails the run
+                pass
+            if finished:
+                try:
+                    await _record_run_telemetry(
+                        db, run, agent, "cancelled", "Stream disconnected."
+                    )
+                except BaseException:  # noqa: BLE001 - disconnect cleanup never fails the run
+                    pass
+
+
+async def request_run_cancel(db: AnyDB, run: dict, agent: dict | None = None) -> str:
+    """Cancel a run. Returns "cancelled" when the run ended at once
+    (pending, or parked at paused / awaiting_approval) and
+    "requested" when a running loop was flagged and will stop before
+    its next turn. Raises ValueError when the run already ended.
+
+    A parked run used to only get ``cancel_requested=True`` and stay
+    parked forever, because nothing consumes the flag on a run that is
+    not looping. Ending it here is the fix: the row, the totals and
+    the telemetry event all land at once, and the caller fans the
+    webhook out. A running run keeps the flag path: the loop owns its
+    finish and notifies when it stops.
+    """
+    status = run.get("status")
+    if status in ("completed", "failed", "cancelled"):
+        raise ValueError(f"Run is already {status}")
+    run["cancel_requested"] = True
+    if status in ("pending", "paused", "awaiting_approval"):
+        run_store.finish_run(db, run, "cancelled", error_message="Run cancelled.")
+        if agent is not None:
+            await _record_run_telemetry(db, run, agent, "cancelled", "Run cancelled.")
+        return "cancelled"
+    run_store.save_run(db, run)
+    return "requested"
+
+
+async def cancel_child_runs(db: AnyDB, parent_run_id: str) -> int:
+    """Cancel every in-flight child run of a parent run or execution.
+
+    A parked child ends at once as cancelled, with a telemetry event;
+    a running child is flagged and stops before its next turn. Used
+    when a team, orchestrator or workflow parent is cancelled, so the
+    children stop spending instead of running on after the parent is
+    gone. Returns how many children were cancelled or flagged.
+    Best-effort per child: one bad child never blocks the rest.
+    """
+    from app.services import agent_service
+
+    cancelled = 0
+    try:
+        children, _total = await run_store.list_runs(
+            db, parent_run_id=str(parent_run_id), page=1, page_size=100,
+        )
+    except Exception as exc:  # noqa: BLE001 - child cancel never fails the parent cancel
+        logger.warning("listing child runs of %s failed: %s", parent_run_id, exc)
+        return 0
+    for child in children:
+        try:
+            status = child.get("status")
+            if status in ("completed", "failed", "cancelled"):
+                continue
+            agent = None
+            if child.get("agent_id"):
+                try:
+                    agent = await agent_service.get_agent_by_id(db, str(child["agent_id"]))
+                except Exception:  # noqa: BLE001 - a missing agent skips telemetry, not the cancel
+                    agent = None
+            await request_run_cancel(db, child, agent)
+            cancelled += 1
+        except Exception as exc:  # noqa: BLE001 - one bad child never blocks the rest
+            logger.warning("cancelling child run %s failed: %s", child.get("id"), exc)
+    return cancelled
 
 
 async def run_agent(

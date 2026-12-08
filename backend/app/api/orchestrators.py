@@ -241,7 +241,7 @@ async def _notify_orchestrator_run_finished(db: AnyDB, orchestrator: dict, resul
     if not workspace_id:
         return
     status = result.get("status")
-    event = "run.completed" if status == "completed" else "run.failed"
+    event = outbound_webhooks.run_event_for_status(status)
     try:
         await outbound_webhooks.notify_run_finished(
             db, str(workspace_id), event,
@@ -514,6 +514,42 @@ async def continue_orchestrator_run(
         decision=decision,
     )
     return _envelope(result)
+
+
+@router.post("/{orchestrator_id}/runs/{run_id}/cancel")
+async def cancel_orchestrator_run(
+    orchestrator_id: UUID,
+    run_id: UUID,
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    db: AnyDB = Depends(get_db),
+):
+    """Cancel an orchestrator run. Same contract as the single-agent
+    cancel: a pending or parked run ends at once as cancelled, a
+    running run is flagged and stops before its next member or turn.
+    In-flight member runs are cancelled too, so the orchestrator stops
+    spending instead of finishing members after the parent is gone. A
+    run cancelled at once comes back with status cancelled, and its
+    webhook goes out as run.cancelled."""
+    orchestrator = await _get_orchestrator_or_404(db, workspace, orchestrator_id)
+    run = await run_store.get_run(db, str(run_id))
+    if (
+        run is None
+        or str(run.get("orchestrator_id") or "") != str(orchestrator["id"])
+        or run.get("parent_run_id")
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Orchestrator run not found")
+    run_agent = await _get_run_agent(db, orchestrator)
+    try:
+        outcome = await agent_runtime.request_run_cancel(db, run, run_agent)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    await agent_runtime.cancel_child_runs(db, str(run["id"]))
+    if outcome == "cancelled":
+        await _notify_orchestrator_run_finished(
+            db, orchestrator,
+            dict(run_store.public_run(run), orchestrator_id=str(orchestrator["id"])),
+        )
+    return run_store.public_run(run)
 
 
 # ─── Inbound webhook token ──────────────────────────

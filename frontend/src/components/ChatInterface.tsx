@@ -8,7 +8,7 @@ import { cn } from '@/utils/cn'
 import { SendIcon, StopIcon, BotIcon, UserIcon, Trash2Icon, ChevronDownIcon, CopyIcon, CheckIcon } from '@/components/Icons'
 import { toast } from '@/stores/toastStore'
 import Markdown from 'react-markdown'
-import { buildMcpStreamUrl, buildRunContinuePath, buildRunPath, buildRunStreamUrl, openStream, type RunChatKind } from '@/api/streaming'
+import { buildMcpStreamUrl, buildRunCancelPath, buildRunContinuePath, buildRunPath, buildRunStreamUrl, openStream, type RunChatKind } from '@/api/streaming'
 import { keys } from '@/api/keys'
 
 interface Message {
@@ -230,6 +230,12 @@ export default function ChatInterface({
     : null
   const runTargetId = isAgentChat ? agentId : isTeamChat ? teamId : orchestratorId
   const sessionIdRef = useRef<string | null>(null)
+  // The run currently streaming (or sync-falling-back) in this chat:
+  // Stop posts its cancel, so the server run ends instead of the UI
+  // only going quiet while the run keeps spending. Set on run_started
+  // (or the sync fallback's run id), cleared on the terminal event or
+  // when the send settles.
+  const currentRunIdRef = useRef<string | null>(null)
   // A run parked at an approval gate: the bubble shows Approve /
   // Reject instead of an error, and the decision resumes the run
   // from its checkpoint through the runs continue endpoint.
@@ -463,6 +469,7 @@ export default function ChatInterface({
             const fallback = await api.post(buildRunPath(runKind!, workspaceId!, runTargetId!), { input: content, mode: 'sync', ...(sessionIdRef.current ? { session_id: sessionIdRef.current } : {}) })
             const data = fallback.data
             if (data.session_id) sessionIdRef.current = data.session_id
+            if (data.run_id) currentRunIdRef.current = data.run_id
             const isPaused = data.status === 'paused' || data.status === 'awaiting_approval'
             if (onRunEvent && data.run_id) {
               onRunEvent({ type: 'run_started', run_id: data.run_id, session_id: data.session_id })
@@ -490,6 +497,7 @@ export default function ChatInterface({
         pendingRef.current = null
         setPendingId(null)
         controllerRef.current = null
+        currentRunIdRef.current = null
         return null
       }
 
@@ -550,6 +558,16 @@ export default function ChatInterface({
                 // cost, and the run id. Team and orchestrator streams carry
                 // the same event names (handoffs arrive as tool_call_completed).
                 onRunEvent?.(payload as RunEvent)
+                // Track the live run so Stop can cancel it server-side.
+                if (payload.type === 'run_started' && payload.run_id) {
+                  currentRunIdRef.current = payload.run_id
+                } else if (
+                  payload.type === 'run_completed' ||
+                  payload.type === 'run_failed' ||
+                  payload.type === 'run_paused'
+                ) {
+                  currentRunIdRef.current = null
+                }
                 if (payload.type === 'run_started' || payload.type === 'run_completed') {
                   if (payload.session_id) sessionIdRef.current = payload.session_id
                 } else if (payload.type === 'model_delta') {
@@ -609,6 +627,7 @@ export default function ChatInterface({
       pendingRef.current = null
       setPendingId(null)
       controllerRef.current = null
+      currentRunIdRef.current = null
       return null
     },
     onSuccess: () => {
@@ -619,6 +638,7 @@ export default function ChatInterface({
       const pid = pendingRef.current
       pendingRef.current = null
       setPendingId(null)
+      currentRunIdRef.current = null
       const errorMsg = apiErrorMessage(err, 'Request failed')
       // A request that never reached the runs API still failed a run as
       // far as the inspector is concerned: report it, without a run id.
@@ -651,6 +671,16 @@ export default function ChatInterface({
 
   const stopGenerating = () => {
     controllerRef.current?.abort()
+    // Aborting only stops the fetch: a team or orchestrator run keeps
+    // going (and spending) on the server, and a sync-fallback run is
+    // not on this controller at all. Cancel the server run too, for
+    // the run kind in play. Best-effort: a run that already ended
+    // answers 400, and the abort above already stopped the stream.
+    const runId = currentRunIdRef.current
+    if (runKind && workspaceId && runTargetId && runId) {
+      currentRunIdRef.current = null
+      api.post(buildRunCancelPath(runKind, workspaceId, runTargetId, runId)).catch(() => {})
+    }
   }
 
   const clearChat = () => {

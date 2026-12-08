@@ -211,6 +211,19 @@ async def _run_member(
     return summary
 
 
+async def _parent_cancel_requested(db: AnyDB, run: dict) -> bool:
+    """True when the parent run was cancelled while members run.
+
+    The cancel endpoint only flags a running sequential/parallel
+    parent (no loop owns it to finish it), so the member loops check
+    the flag between members and stop instead of running on.
+    """
+    fresh = await run_store.get_run(db, str(run["id"]))
+    if fresh is None:
+        return False
+    return bool(fresh.get("cancel_requested")) or fresh.get("status") == "cancelled"
+
+
 async def _run_member_with_retry(
     db: AnyDB,
     run: dict,
@@ -226,14 +239,19 @@ async def _run_member_with_retry(
 
     Returns (summaries, attempts): one summary per attempt, so the
     envelope's child_runs lists every child run the trace holds and
-    total_usage always equals the trace totals.
+    total_usage always equals the trace totals. Only a failed member
+    is retried. A parked member (paused or awaiting_approval) is never
+    retried with a fresh run: the parked run stays the one to
+    continue, and a fresh run would orphan it. A cancelled member is
+    not retried either: something cancelled it on purpose, and a
+    fresh run would undo that.
     """
     summaries = [await _run_member(
         db, run, orchestrator, member, member_input,
         user_id, budget_overrides, trigger_source,
     )]
     attempts = 1
-    while summaries[-1].get("status") != "completed" and attempts <= max_retries:
+    while summaries[-1].get("status") == "failed" and attempts <= max_retries:
         attempts += 1
         summaries.append(await _run_member(
             db, run, orchestrator, member, member_input,
@@ -314,12 +332,17 @@ async def _run_sequential(
     user_id: str | None,
     budget_overrides: dict | None,
     trigger_source: str | None,
-) -> tuple[str | None, str | None, list[dict], int]:
+) -> tuple[str | None, str | None, list[dict], int, str | None]:
     """Members in list order, each on the last one's output.
 
-    Returns (final_output, error, child_runs, member_attempts). A failed
-    member is recorded as a note in place of its output and the chain
-    continues; only a run where every member failed is a failed run.
+    Returns (final_output, error, child_runs, member_attempts,
+    parked_status). A failed member is recorded as a note in place of
+    its output and the chain continues; only a run where every member
+    failed is a failed run. A parked member (paused or
+    awaiting_approval) stops the chain at once and parks the parent
+    too: the parked run is the one to continue, not a fresh retry.
+    A parent cancelled mid-run stops the chain the same way, with
+    parked_status "cancelled".
     """
     max_retries = int(orchestrator.get("max_retries_per_member", 1) or 0)
     child_runs: list[dict] = []
@@ -329,6 +352,8 @@ async def _run_sequential(
     previous_name: str | None = None
     failures = 0
     for member in members:
+        if await _parent_cancel_requested(db, run):
+            return None, "Run cancelled.", child_runs, attempts, "cancelled"
         member_input = _member_task(member, input_text, previous)
         summaries, member_attempts = await _run_member_with_retry(
             db, run, orchestrator, member, member_input,
@@ -338,6 +363,8 @@ async def _run_sequential(
         child_runs.extend(summaries)
         summary = summaries[-1]
         member_results.append((member, summary))
+        if summary.get("status") in ("paused", "awaiting_approval"):
+            return None, None, child_runs, attempts, str(summary["status"])
         if summary.get("status") == "completed":
             previous = summary.get("output") or ""
             previous_name = member["agent_name"]
@@ -349,19 +376,25 @@ async def _run_sequential(
                 "Continue with the original request as best you can."
             )
             previous_name = member["agent_name"]
+    if await _parent_cancel_requested(db, run):
+        return None, "Run cancelled.", child_runs, attempts, "cancelled"
     if failures == len(members):
-        return None, "all members failed", child_runs, attempts
+        return None, "all members failed", child_runs, attempts, None
     if supervisor is not None:
         synthesis = await _synthesize(
             db, run, orchestrator, supervisor, input_text, member_results,
             user_id, budget_overrides, trigger_source,
         )
         child_runs.append(synthesis)
+        if await _parent_cancel_requested(db, run):
+            return None, "Run cancelled.", child_runs, attempts, "cancelled"
+        if synthesis.get("status") in ("paused", "awaiting_approval"):
+            return None, None, child_runs, attempts, str(synthesis["status"])
         if synthesis.get("status") == "completed" and synthesis.get("output"):
-            return synthesis["output"], None, child_runs, attempts
+            return synthesis["output"], None, child_runs, attempts, None
         # Synthesis failed: fall back to the last member output.
     last_ok = next((s for s in reversed(child_runs) if s.get("status") == "completed"), None)
-    return (last_ok.get("output") if last_ok else None), None, child_runs, attempts
+    return (last_ok.get("output") if last_ok else None), None, child_runs, attempts, None
 
 
 async def _run_parallel(
@@ -374,13 +407,16 @@ async def _run_parallel(
     user_id: str | None,
     budget_overrides: dict | None,
     trigger_source: str | None,
-) -> tuple[str | None, str | None, list[dict], int]:
+) -> tuple[str | None, str | None, list[dict], int, str | None]:
     """All members at once on the same input, then combined.
 
-    Returns (final_output, error, child_runs, member_attempts). Failed
-    members are retried once, sequentially, then recorded as failures
-    and the run synthesizes from the rest. Only a run where every
-    member failed is a failed run.
+    Returns (final_output, error, child_runs, member_attempts,
+    parked_status). Failed members are retried once, sequentially,
+    then recorded as failures and the run synthesizes from the rest.
+    Only a run where every member failed is a failed run. A parked
+    member (paused or awaiting_approval) parks the parent too instead
+    of being retried with a fresh run, and a parent cancelled mid-run
+    stops the run with parked_status "cancelled".
     """
     max_retries = int(orchestrator.get("max_retries_per_member", 1) or 0)
     child_runs: list[dict] = []
@@ -397,10 +433,12 @@ async def _run_parallel(
     all_summaries: list[dict] = list(first_pass)
     latest: dict[str, dict] = {m["agent_id"]: s for m, s in zip(members, first_pass)}
     # Retries run sequentially after the gather, one per failed member.
+    # Only failed members retry: a parked member keeps its parked run,
+    # and a cancelled member stays cancelled.
     for member in members:
         summary = latest[member["agent_id"]]
         retries = 0
-        while summary.get("status") != "completed" and retries < max_retries:
+        while summary.get("status") == "failed" and retries < max_retries:
             retries += 1
             attempts += 1
             summary = await _run_member(
@@ -411,22 +449,34 @@ async def _run_parallel(
             all_summaries.append(summary)
     child_runs = all_summaries
     member_results = [(m, latest[m["agent_id"]]) for m in members]
+    if await _parent_cancel_requested(db, run):
+        return None, "Run cancelled.", child_runs, attempts, "cancelled"
+    parked = next(
+        (s for _, s in member_results if s.get("status") in ("paused", "awaiting_approval")),
+        None,
+    )
+    if parked is not None:
+        return None, None, child_runs, attempts, str(parked["status"])
     if all(s.get("status") != "completed" for _, s in member_results):
-        return None, "all members failed", child_runs, attempts
+        return None, "all members failed", child_runs, attempts, None
     if supervisor is not None:
         synthesis = await _synthesize(
             db, run, orchestrator, supervisor, input_text, member_results,
             user_id, budget_overrides, trigger_source,
         )
         child_runs.append(synthesis)
+        if await _parent_cancel_requested(db, run):
+            return None, "Run cancelled.", child_runs, attempts, "cancelled"
+        if synthesis.get("status") in ("paused", "awaiting_approval"):
+            return None, None, child_runs, attempts, str(synthesis["status"])
         if synthesis.get("status") == "completed" and synthesis.get("output"):
-            return synthesis["output"], None, child_runs, attempts
+            return synthesis["output"], None, child_runs, attempts, None
         # Synthesis failed: fall back to the joined member outputs.
     parts = []
     for member, summary in member_results:
         if summary.get("status") == "completed":
             parts.append(f"## {member['agent_name']}\n{summary.get('output') or ''}")
-    return "\n\n".join(parts) or None, None, child_runs, attempts
+    return "\n\n".join(parts) or None, None, child_runs, attempts, None
 
 
 async def run_orchestrator(
@@ -491,6 +541,7 @@ async def run_orchestrator(
     attempts = 0
     final_content: str | None = None
     error: str | None = None
+    parked_status: str | None = None
 
     try:
         # Input rail, same as a team run: a hit ends the run with
@@ -509,19 +560,19 @@ async def run_orchestrator(
                 raise
 
         if strategy == "sequential":
-            final_content, error, child_runs, attempts = await _run_sequential(
+            final_content, error, child_runs, attempts, parked_status = await _run_sequential(
                 db, run, orchestrator, supervisor, members, input_text,
                 user_id, budget_overrides, trigger_source,
             )
         elif strategy == "parallel":
-            final_content, error, child_runs, attempts = await _run_parallel(
+            final_content, error, child_runs, attempts, parked_status = await _run_parallel(
                 db, run, orchestrator, supervisor, members, input_text,
                 user_id, budget_overrides, trigger_source,
             )
         else:
             raise OrchestratorRunError(f"strategy '{strategy}' is not supported")
 
-        if error is None and not final_content:
+        if parked_status is None and error is None and not final_content:
             raise OrchestratorRunError("orchestrator produced no output")
     except (BudgetExceededError, InputBlockedError, OrchestratorRunError) as exc:
         error = str(exc)
@@ -545,7 +596,18 @@ async def run_orchestrator(
         "total_tokens": usage["total_tokens"] + sum(c["usage"]["total_tokens"] for c in child_runs),
         "cost_usd": round(usage["cost_usd"] + sum(c["usage"]["cost_usd"] for c in child_runs), 6),
     }
-    status = "failed" if error else "completed"
+    # A parked member parks the parent with the same status, so the
+    # envelope says paused / awaiting_approval instead of failed, and
+    # the parked child run stays linked as the one to continue. A
+    # cancelled parent ends cancelled, not failed.
+    if parked_status == "cancelled":
+        status = "cancelled"
+        error = error or "Run cancelled."
+    elif parked_status in ("paused", "awaiting_approval"):
+        status = parked_status
+        error = None
+    else:
+        status = "failed" if error else "completed"
     run_store.finish_run(db, run, status, output=final_content or None, error_message=error)
     try:
         await agent_runtime._record_run_telemetry(db, run, run_agent, status, error)

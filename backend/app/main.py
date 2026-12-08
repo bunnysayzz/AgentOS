@@ -496,7 +496,9 @@ async def _reap_orphaned_executions(db: AnyDB | None = None) -> None:
     # so a long-queued run that only just began is not reaped. T7: the
     # run row is the execution row, so reaping it reaps the execution.
     # Approval-parked and paused runs are left alone, as before.
-    from app.services import run_store
+    # A reaped run gets a telemetry event and a webhook, so the flip
+    # shows up somewhere besides the row itself.
+    from app.services import agent_runtime, outbound_webhooks, run_store
 
     for row in db.query(run_store.RUNS):
         if row.get("status") not in (
@@ -505,13 +507,38 @@ async def _reap_orphaned_executions(db: AnyDB | None = None) -> None:
         ):
             continue
         if (row.get("started_at") or row.get("created_at") or "") < cutoff:
+            error = "Execution interrupted by service restart"
             run_store.finish_run(
                 db, row, ExecutionStatus.FAILED.value,
-                error_message="Execution interrupted by service restart",
+                error_message=error,
             )
+            try:
+                agent = None
+                if row.get("agent_id"):
+                    agent = await agent_service.get_agent_by_id(db, str(row["agent_id"]))
+                if agent is not None:
+                    await agent_runtime._record_run_telemetry(db, row, agent, "failed", error)
+            except Exception:  # noqa: BLE001 - reaper telemetry never fails the reap
+                pass
+            try:
+                if row.get("workspace_id"):
+                    await outbound_webhooks.notify_run_finished(
+                        db, str(row["workspace_id"]), "run.failed",
+                        {
+                            "run_id": str(row["id"]),
+                            "id": str(row["id"]),
+                            "status": "failed",
+                            "error": error,
+                            "agent_id": str(row.get("agent_id") or ""),
+                        },
+                    )
+            except Exception:  # noqa: BLE001 - reaper webhook never fails the reap
+                pass
             reaped += 1
 
     # Same for workflow executions (respect approvals - leave those parked).
+    # A reaped execution is failed through the service (totals included)
+    # with a telemetry event and a webhook, not a bare status write.
     for row in db.query(workflow_service.WORKFLOW_EXECUTIONS):
         if row.get("status") not in (
             WorkflowExecutionStatus.RUNNING.value,
@@ -519,10 +546,20 @@ async def _reap_orphaned_executions(db: AnyDB | None = None) -> None:
         ):
             continue
         if (row.get("started_at") or row.get("created_at") or "") < cutoff:
-            row["status"] = WorkflowExecutionStatus.FAILED.value
-            row["error_message"] = "Execution interrupted by service restart"
-            row["completed_at"] = datetime.now(timezone.utc).isoformat()
-            db.set(workflow_service.WORKFLOW_EXECUTIONS, row["id"], row)
+            error = "Execution interrupted by service restart"
+            await workflow_service.fail_execution(db, row, error)
+            try:
+                from app.services.execution_engine import _workflow_finish_totals
+
+                totals = await _workflow_finish_totals(db, row)
+                row["total_tokens"] = totals["total_tokens"]
+                row["total_cost_usd"] = totals["total_cost_usd"]
+                db.set(workflow_service.WORKFLOW_EXECUTIONS, row["id"], row)
+            except Exception:  # noqa: BLE001 - totals never fail the reap
+                pass
+            await workflow_service.emit_execution_event(
+                db, row, WorkflowExecutionStatus.FAILED.value, error,
+            )
             reaped += 1
 
     if reaped:

@@ -2,13 +2,17 @@
 
 import copy
 import json
+import logging
 
 from app.core.collections import WORKFLOW_EXECUTIONS, WORKFLOW_STATIC, WORKFLOWS
 from app.core.db import AnyDB, now_iso, stamp
-from app.core.enums import WorkflowExecutionStatus, WorkflowStatus
+from app.core.enums import EventSeverity, WorkflowExecutionStatus, WorkflowStatus
+from app.schemas.telemetry import TelemetryEventCreate
 from app.schemas.workflow import WorkflowCreate, WorkflowUpdate
-from app.services import agent_service, prompt_service
+from app.services import agent_service, outbound_webhooks, prompt_service, telemetry_service
 from app.services.workflow_node_registry import TRIGGER_NODE_ID, canonical_type
+
+logger = logging.getLogger(__name__)
 
 # Durable per-workflow key-value store (canvas C8, plan 6.2): one doc
 # per key, so a workflow can hold up to 100 small values across runs.
@@ -1415,11 +1419,69 @@ async def fail_execution(db: AnyDB, execution: dict, error: str) -> dict:
     return execution
 
 
+async def emit_execution_event(
+    db: AnyDB, execution: dict, status: str, error: str | None = None
+) -> None:
+    """Telemetry event + webhook fan-out for a workflow execution that
+    reached a non-running state outside the engine walk (pause, cancel,
+    reaper). Best-effort: a missing workflow row or a dead subscriber
+    never fails the caller. The engine walk records its own completed /
+    failed events; this is only for the paths that flip the row
+    directly, so a paused or cancelled execution shows up in
+    Telemetry and in webhook subscriptions instead of only in the row.
+    """
+    try:
+        workflow = await get_workflow_by_id(db, str(execution.get("workflow_id") or ""))
+    except Exception:  # noqa: BLE001 - a missing workflow skips the fan-out, not the flip
+        workflow = None
+    workspace_id = workflow.get("workspace_id") if workflow else None
+    try:
+        await telemetry_service.create_event(
+            db,
+            workspace_id,
+            TelemetryEventCreate(
+                event_name=f"workflow_execution_{status}",
+                event_type="execution",
+                severity=EventSeverity.ERROR if status == "failed" else EventSeverity.INFO,
+                attributes={
+                    "workflow_id": str(execution.get("workflow_id") or ""),
+                    "workflow_name": workflow.get("name") if workflow else None,
+                },
+                duration_ms=execution.get("duration_ms"),
+                error_message=(error or "")[:500] if error else None,
+                cost_usd=execution.get("total_cost_usd") or 0.0,
+            ),
+            execution_id=str(execution["id"]),
+        )
+    except Exception as exc:  # noqa: BLE001 - telemetry must not fail the flip
+        logger.warning("workflow telemetry record failed: %s", exc)
+    if not workspace_id:
+        return
+    try:
+        await outbound_webhooks.notify_run_finished(
+            db,
+            str(workspace_id),
+            outbound_webhooks.run_event_for_status(status),
+            {
+                "run_id": str(execution["id"]),
+                "id": str(execution["id"]),
+                "status": status,
+                "output": (execution.get("output_data") or {}).get("results"),
+                "error": error,
+                "workflow_id": str(execution.get("workflow_id") or ""),
+                "execution_id": str(execution["id"]),
+            },
+        )
+    except Exception as exc:  # noqa: BLE001 - a dead subscriber never fails the flip
+        logger.warning("workflow run event dispatch failed: %s", exc)
+
+
 async def pause_execution(db: AnyDB, execution: dict) -> dict:
     if execution.get("status") != WorkflowExecutionStatus.RUNNING.value:
         raise WorkflowError(f"Cannot pause execution in '{execution.get('status')}' status")
     execution["status"] = WorkflowExecutionStatus.PAUSED.value
     db.set(WORKFLOW_EXECUTIONS, execution["id"], execution)
+    await emit_execution_event(db, execution, WorkflowExecutionStatus.PAUSED.value)
     return execution
 
 
@@ -1447,6 +1509,15 @@ async def cancel_execution(db: AnyDB, execution: dict) -> dict:
             execution["duration_ms"] = int((datetime.now(timezone.utc) - start).total_seconds() * 1000)
         except Exception:
             pass
+    # Cancel the in-flight child agent runs first: their spend stops
+    # here, so the totals written below stay correct instead of going
+    # stale while children keep running after the parent is gone.
+    try:
+        from app.services import agent_runtime
+
+        await agent_runtime.cancel_child_runs(db, str(execution["id"]))
+    except Exception:  # noqa: BLE001 - child cancel never fails the parent cancel
+        pass
     # T10 G7: a cancelled run still finishes, so it carries the same
     # write-once totals as a completed or failed one: child-run ledger
     # sums plus the remaining graph spend, as they stand at cancel time.
@@ -1459,6 +1530,7 @@ async def cancel_execution(db: AnyDB, execution: dict) -> dict:
     except Exception:
         pass
     db.set(WORKFLOW_EXECUTIONS, execution["id"], execution)
+    await emit_execution_event(db, execution, WorkflowExecutionStatus.CANCELLED.value)
     return execution
 
 

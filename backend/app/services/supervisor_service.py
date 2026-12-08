@@ -437,7 +437,10 @@ async def run_team(
         final_content = result.get("output") or ""
         error = result.get("error")
         status = result.get("status") or "failed"
-        if status not in ("completed", "failed", "cancelled"):
+        # A parked supervisor run reports its real status: the stream
+        # already finished the row as paused / awaiting_approval, so
+        # the envelope must say the same instead of calling it failed.
+        if status not in ("completed", "failed", "cancelled", "paused", "awaiting_approval"):
             status = "failed"
             error = error or f"supervisor run ended with status '{result.get('status')}'"
     except (BudgetExceededError, InputBlockedError, TeamRunError) as exc:

@@ -55,6 +55,19 @@ export function buildRunContinuePath(
   return `${buildRunPath(kind, workspaceId, targetId)}/${runId}/continue`
 }
 
+/** The cancel endpoint path, relative to the API base: end a run at
+ * once when it is pending or parked, or flag a running run to stop
+ * before its next turn. Built from the same run path as the run
+ * start, so the three run kinds can never disagree about it. */
+export function buildRunCancelPath(
+  kind: RunChatKind,
+  workspaceId: string,
+  targetId: string,
+  runId: string,
+): string {
+  return `${buildRunPath(kind, workspaceId, targetId)}/${runId}/cancel`
+}
+
 /**
  * POST a JSON body to a stream URL with the current session token.
  * Returns the Response, or null when the fetch itself fails (offline,
