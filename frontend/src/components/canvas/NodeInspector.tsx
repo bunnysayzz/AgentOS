@@ -679,7 +679,7 @@ export function TriggerSettings({ wsId, workflow }: { wsId: string; workflow: Wo
   // once it answers false the button is replaced by a note instead
   // of a 403 toast. Same gate as the canvas top bar.
   const { data: webhookAccess } = useQuery({
-    queryKey: ['webhook-access', wsId, workflow.id],
+    queryKey: keys.webhookAccess(wsId, workflow.id),
     queryFn: () =>
       api
         .get<{ can_manage_webhook?: boolean }>(`/workspaces/${wsId}/workflows/${workflow.id}/webhook-access`)

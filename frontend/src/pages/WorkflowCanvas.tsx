@@ -51,7 +51,7 @@ function TriggerDetails({ wsId, workflow }: { wsId: string; workflow: WF }) {
   // (the common admin case never flashes); once it answers false the
   // button is replaced by a note instead of a 403 toast.
   const { data: webhookAccess } = useQuery({
-    queryKey: ['webhook-access', wsId, workflow.id],
+    queryKey: keys.webhookAccess(wsId, workflow.id),
     queryFn: () =>
       api
         .get<{ can_manage_webhook?: boolean }>(`/workspaces/${wsId}/workflows/${workflow.id}/webhook-access`)
