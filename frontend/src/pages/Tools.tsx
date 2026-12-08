@@ -154,13 +154,13 @@ function ToolsContent({ wsId }: { wsId: string }) {
     runTest(args)
   }
 
-  const { data: workspaceTools, isLoading: wsLoading, isError: wsError, refetch: refetchWorkspace } = useQuery({
+  const { data: workspaceTools, isLoading: wsLoading, isError: wsError, error: wsQueryError, refetch: refetchWorkspace } = useQuery({
     queryKey: keys.tools(wsId, showDisabled),
     queryFn: () => fetchTools({ workspaceId: wsId, includeInactive: showDisabled ? true : null }),
     enabled: !!wsId && tab === 'workspace',
   })
 
-  const { data: publicTools, isLoading: pubLoading, isError: pubError, refetch: refetchPublic } = useQuery({
+  const { data: publicTools, isLoading: pubLoading, isError: pubError, error: pubQueryError, refetch: refetchPublic } = useQuery({
     queryKey: keys.publicTools,
     queryFn: () => fetchPublicTools(),
     enabled: tab === 'public',
@@ -280,6 +280,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
   )
   const isLoading = tab === 'workspace' ? wsLoading : pubLoading
   const isError = tab === 'workspace' ? wsError : pubError
+  const listError = tab === 'workspace' ? wsQueryError : pubQueryError
   const refetchList = tab === 'workspace' ? refetchWorkspace : refetchPublic
   const shownCount = filtered.length + filteredMcp.length
 
@@ -412,7 +413,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
     <div className="space-y-6">
       <PageHeader
         title="Tools"
-        subtitle={`${shownCount} tool${shownCount !== 1 ? 's' : ''}`}
+        subtitle={isError ? undefined : isLoading ? 'Loading tools…' : `${shownCount} tool${shownCount !== 1 ? 's' : ''}`}
         workspacePicker
         actions={isGuest ? (<Link to="/login?next=/tools&reason=Creating+tools+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating tools needs an account"><PlusIcon size={16} />New Tool</Link>) : canAdmin ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Tool</button>) : undefined}
       />
@@ -446,7 +447,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
       {isLoading ? (
         <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
       ) : isError && shownCount === 0 ? (
-        <ListErrorCard title="Could not load tools" onRetry={refetchList} />
+        <ListErrorCard title="Could not load tools" error={listError} onRetry={refetchList} />
       ) : shownCount === 0 ? (
         <EmptyState
           icon={<WrenchIcon size={24} />}

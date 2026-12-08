@@ -7,16 +7,26 @@ describe('workspaceStore', () => {
     expect(useWorkspaceStore.getState().selectedWorkspaceMode).toBeNull()
   })
 
-  it('stores the id only, never a name', () => {
-    // T23 F3: the name is derived from the workspace list, not stored.
-    // The state shape has no name field at all.
-    useWorkspaceStore.getState().setSelectedWorkspace('ws-1')
+  it('stores the last-known name as a display fallback, never as truth', () => {
+    // T23 F3 revised (Dec 9): the live name still comes from the
+    // workspace list, but the store keeps the last-known name so the
+    // switchers keep showing it when the list query fails. Passing a
+    // name stores it; switching id without one clears it until the
+    // list confirms the new workspace.
+    useWorkspaceStore.getState().setSelectedWorkspace('ws-1', 'signed-in', 'Personal')
     const state = useWorkspaceStore.getState()
     expect(state.selectedWorkspaceId).toBe('ws-1')
-    expect('selectedWorkspaceName' in state).toBe(false)
+    expect(state.selectedWorkspaceName).toBe('Personal')
+
+    useWorkspaceStore.getState().setSelectedWorkspace('ws-1')
+    expect(useWorkspaceStore.getState().selectedWorkspaceName).toBe('Personal')
+
+    useWorkspaceStore.getState().setSelectedWorkspace('ws-2')
+    expect(useWorkspaceStore.getState().selectedWorkspaceName).toBeNull()
 
     useWorkspaceStore.getState().clearSelectedWorkspace()
     expect(useWorkspaceStore.getState().selectedWorkspaceId).toBeNull()
+    expect(useWorkspaceStore.getState().selectedWorkspaceName).toBeNull()
     expect(useWorkspaceStore.getState().selectedWorkspaceMode).toBeNull()
   })
 

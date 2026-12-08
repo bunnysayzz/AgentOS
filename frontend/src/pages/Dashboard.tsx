@@ -29,7 +29,8 @@ import { pickDefaultWorkspace } from '@/utils/defaultWorkspace'
 import DemoChat from '@/components/DemoChat'
 import MyInvites from '@/components/MyInvites'
 import { cn } from '@/utils/cn'
-import { apiErrorDetail, apiErrorStatus, describeFailure, errorMessage, isQuotaFailure, type FailureDetail } from '../utils/apiError'
+import { apiErrorDetail, apiErrorStatus, describeFailure, errorMessage, isQuotaFailure, QUOTA_MESSAGE, type FailureDetail } from '../utils/apiError'
+import { ListErrorCard } from '@/components/StaleBadge'
 import { keys } from '@/api/keys'
 
 // ─── REST fallback for dashboard stats ───────────────────────────
@@ -172,6 +173,9 @@ class DashboardLoadError extends Error {
 // failure when the guest demo fetch also failed: for a guest the stats
 // 500 is usually the demo workspace being down (quota), so the demo
 // line is the actual root cause, not a second unrelated error.
+// The failures are used only to decide quota vs generic (and for the
+// toast): they are never rendered. Rendering them used to dump the raw
+// GraphQL request (query text + variables) on the page.
 function dashboardFailures(statsError: unknown, demoError: unknown): FailureDetail[] {
   const failures: FailureDetail[] =
     statsError instanceof DashboardLoadError
@@ -183,47 +187,10 @@ function dashboardFailures(statsError: unknown, demoError: unknown): FailureDeta
   return failures
 }
 
-// Error state when both transports fail: what actually broke (which
-// request, status, server message), a quota note when the daily quota
-// is the cause, and a Retry button. Never an eternal skeleton, and
-// never a bare "could not load" with nothing behind it.
-function DashboardError({ failures, onRetry }: { failures: FailureDetail[]; onRetry: () => void }) {
-  const quota = failures.some(isQuotaFailure)
-  return (
-    <div className="glass-panel p-6 sm:p-8 text-center space-y-4" role="alert">
-      <h1 className="text-xl font-semibold tracking-tight text-surface-100">
-        Could not load the dashboard
-      </h1>
-      <p className="text-sm text-surface-400 max-w-md mx-auto">
-        The dashboard numbers did not load. Your workspaces and data are
-        fine, this page just could not reach them right now.
-      </p>
-      {failures.length > 0 && (
-        <ul className="text-sm text-left max-w-md mx-auto space-y-2">
-          {failures.map((f) => (
-            <li key={f.source} className="rounded-xl bg-surface-800/50 border border-surface-700/30 px-4 py-2.5">
-              <span className="font-medium text-surface-200">
-                {f.source}
-                {f.status != null ? ` (${f.status})` : ''}
-              </span>
-              {f.message && (
-                <span className="block text-surface-400 mt-0.5 break-words">{f.message}</span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {quota && (
-        <p className="text-sm text-surface-400 max-w-md mx-auto">
-          This looks like the daily quota running out. It resets at 13:30 IST, try again after that.
-        </p>
-      )}
-      <button onClick={onRetry} className="btn-primary inline-flex items-center gap-2">
-        Retry
-      </button>
-    </div>
-  )
-}
+// (No DashboardError component: both transports failing renders the
+// shared ListErrorCard below, one short line plus a retry button. The old card
+// listed every failure with its server message, which for GraphQL was
+// the raw client error embedding the full query text and variables.)
 
 const QUICK_ACTIONS = [
   { label: 'New Workspace', icon: UsersIcon, color: 'text-primary-400', path: '/workspaces?new=1', hideForGuest: true },
@@ -477,6 +444,21 @@ export default function Dashboard() {
 
   const stats = globalStatsQuery.data
 
+  // Both transports failed: tell the user once with a toast and show
+  // the compact error card below. The raw error goes to the console
+  // only, never to the page: its message embeds the full GraphQL query
+  // and variables, which is the dump the dashboard showed on Dec 9.
+  const statsFailures = dashboardFailures(globalStatsQuery.error, demoError)
+  const statsIsQuota = statsFailures.some(isQuotaFailure)
+  useEffect(() => {
+    if (!globalStatsQuery.isError) return
+    console.error('Dashboard stats failed', globalStatsQuery.error)
+    toast.error(
+      'Dashboard could not load',
+      statsIsQuota ? QUOTA_MESSAGE : 'Try again in a moment.',
+    )
+  }, [globalStatsQuery.isError, globalStatsQuery.error, statsIsQuota])
+
   // The Agents and Workflows cards read the same list queries the
   // list pages render (same cache keys), so the numbers can never
   // disagree with the lists: the stats aggregate and the list fetch
@@ -549,12 +531,14 @@ export default function Dashboard() {
   }, [stats, isAuthenticated, selectedWorkspaceId, setSelectedWorkspace])
 
   // One layout while loading - no swap, no flash. Both transports
-  // failed: show the error card with what actually broke and a Retry
-  // button, never an eternal skeleton.
+  // failed: one short line plus a Retry button, never an eternal
+  // skeleton and never the raw error. The quota case names the 13:30
+  // IST reset; the toast above already told the user.
   if (globalStatsQuery.isError) {
     return (
-      <DashboardError
-        failures={dashboardFailures(globalStatsQuery.error, demoError)}
+      <ListErrorCard
+        title="Could not load the dashboard"
+        isQuota={statsIsQuota}
         onRetry={() => globalStatsQuery.refetch()}
       />
     )

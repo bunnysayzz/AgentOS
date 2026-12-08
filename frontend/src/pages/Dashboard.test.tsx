@@ -558,7 +558,7 @@ describe('Dashboard - stats fallback', () => {
 
     expect(await screen.findByRole('alert', {}, { timeout: 10_000 })).toBeInTheDocument()
     expect(screen.getByText('Could not load the dashboard')).toBeInTheDocument()
-    const retry = screen.getByRole('button', { name: 'Retry' })
+    const retry = screen.getByRole('button', { name: /Try again/ })
     fireEvent.click(retry)
 
     // Retry re-fires the GraphQL query (and the REST fallback after it).
@@ -576,10 +576,12 @@ describe('Dashboard - stats fallback', () => {
     ).toBeInTheDocument()
   }, 15_000)
 
-  it('says the request timed out when both transports abort, not a generic abort message', async () => {
+  it('shows a short error card, never the raw abort text, when both transports abort', async () => {
     // Regression: an aborted request (GraphQL 10s abort, axios
     // timeout) showed "The user aborted a request." with no status,
-    // which says nothing about what went wrong.
+    // which says nothing about what went wrong. The card now shows one
+    // short line plus Retry; the timeout wording goes to a toast, and
+    // the raw error goes to the console only, never to the page.
     const abortError = new Error('The user aborted a request.')
     abortError.name = 'AbortError'
     ;(fetchDashboardStats as any).mockRejectedValue(abortError)
@@ -588,17 +590,18 @@ describe('Dashboard - stats fallback', () => {
     renderDashboard()
 
     expect(await screen.findByText('Could not load the dashboard', {}, { timeout: 10_000 })).toBeInTheDocument()
-    const timedOut = await screen.findAllByText(/The request timed out\. The server may still be waking up, try again\./, {}, { timeout: 10_000 })
-    expect(timedOut.length).toBeGreaterThan(0)
     expect(screen.queryByText(/The user aborted a request/)).not.toBeInTheDocument()
     expect(screen.queryByText(/timeout of 10000ms exceeded/)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.queryByText(/The request timed out/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Try again/ })).toBeInTheDocument()
   }, 15_000)
 
-  it('names the failing requests, status codes and server message on a quota failure, with the reset time', async () => {
+  it('shows the quota reset time and no raw failure dump on a quota failure', async () => {
     // The live Dec 7 failure: demo workspace 503 with the quota detail,
-    // dashboard stats 500. The card must say that, not just "could not
-    // load", and say when the quota comes back.
+    // dashboard stats 500. The owner then ruled (Dec 9) that the card
+    // must never list the failing requests, statuses, or server
+    // messages: one short line naming the 13:30 IST reset, plus Retry.
+    // The detail goes to a toast, the raw error to the console only.
     ;(fetchDashboardStats as any).mockRejectedValue(new Error('graphQL down'))
     ;(api.get as any).mockImplementation((url: string) => {
       if (url === '/dashboard/stats') {
@@ -618,15 +621,15 @@ describe('Dashboard - stats fallback', () => {
     renderDashboard()
 
     expect(await screen.findByText('Could not load the dashboard', {}, { timeout: 10_000 })).toBeInTheDocument()
-    expect(screen.getByText(/Dashboard stats \(500\)/)).toBeInTheDocument()
-    // The demo line arrives with the demo query, which retries once.
-    expect(await screen.findByText(/Demo workspace \(503\)/, {}, { timeout: 10_000 })).toBeInTheDocument()
-    expect(await screen.findByText(/429 Quota exceeded/, {}, { timeout: 10_000 })).toBeInTheDocument()
-    expect(await screen.findByText(/resets at 13:30 IST/, {}, { timeout: 10_000 })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(await screen.findByText(/Daily quota exhausted/, {}, { timeout: 10_000 })).toBeInTheDocument()
+    expect(screen.getByText(/13:30 IST/)).toBeInTheDocument()
+    expect(screen.queryByText(/Dashboard stats \(500\)/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Demo workspace \(503\)/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/429 Quota exceeded/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Try again/ })).toBeInTheDocument()
   }, 15_000)
 
-  it('shows the 500 with Retry and no quota note when the failure is not quota', async () => {
+  it('shows a short error card with Retry and no quota note when the failure is not quota', async () => {
     ;(fetchDashboardStats as any).mockRejectedValue(new Error('graphQL down'))
     ;(api.get as any).mockImplementation((url: string) => {
       if (url === '/dashboard/stats') {
@@ -647,8 +650,8 @@ describe('Dashboard - stats fallback', () => {
     renderDashboard()
 
     expect(await screen.findByText('Could not load the dashboard', {}, { timeout: 10_000 })).toBeInTheDocument()
-    expect(screen.getByText(/Dashboard stats \(500\)/)).toBeInTheDocument()
+    expect(screen.queryByText(/Dashboard stats \(500\)/)).not.toBeInTheDocument()
     expect(screen.queryByText(/13:30/)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Try again/ })).toBeInTheDocument()
   }, 15_000)
 })

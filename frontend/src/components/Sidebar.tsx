@@ -127,7 +127,15 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
 
-  if (list.length === 0) return null
+  // A failed or still-loading workspace list used to hide this whole
+  // switcher (list.length === 0 returned null), so a backend outage
+  // took the "Personal" switcher and its initial tile out of the
+  // sidebar with it. The switcher stays now: with no list it shows
+  // the last-known workspace name from the store and its dropdown
+  // stays shut, instead of vanishing. Only a user with no selection
+  // at all renders nothing.
+  const listEmpty = list.length === 0
+  if (listEmpty && !selectedWorkspaceId) return null
 
   // Switching workspace stays on the same page: every page reads the
   // selected workspace from the store and refetches under it, so
@@ -135,7 +143,7 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
   // workspace-scoped URL carries the old workspace id, so only that
   // needs rewriting to the new one.
   const handleSelect = (ws: { id: string; name: string }) => {
-    setSelectedWorkspace(ws.id, isGuest ? 'guest' : 'signed-in')
+    setSelectedWorkspace(ws.id, isGuest ? 'guest' : 'signed-in', ws.name)
     setOpen(false)
     const scoped = location.pathname.match(/^\/workspaces\/[^/]+(\/.*)?$/)
     if (scoped) {
@@ -147,12 +155,13 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
     <div className={cn('relative px-2', !collapsed && 'flex items-center gap-1')}>
       <button
         onClick={() => setOpen(!open)}
+        disabled={listEmpty}
         className={cn(
           'flex items-center gap-2.5 px-3 h-9 rounded-xl text-sm transition-all duration-200',
           'bg-surface-900/60 border border-surface-700/30 hover:border-surface-600/60 text-surface-200',
           collapsed ? 'w-full justify-center px-1' : 'flex-1 min-w-0',
         )}
-        title={selectedWorkspaceName || 'Select workspace'}
+        title={listEmpty ? 'Workspace list unavailable right now' : selectedWorkspaceName || 'Select workspace'}
       >
         <span className={cn(
           'flex items-center justify-center w-5 h-5 rounded-md text-[10px] font-bold flex-shrink-0',
@@ -186,7 +195,7 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
         </button>
       )}
 
-      {open && (
+      {open && !listEmpty && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
           <div className="absolute left-2 right-2 top-full mt-1 z-20 solid-panel p-1 shadow-xl max-h-60 overflow-y-auto">

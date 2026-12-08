@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest'
+import {
+  QUOTA_MESSAGE,
+  describeFailure,
+  isQuotaError,
+  isSafeDisplayMessage,
+} from './apiError'
+
+/** The raw graphql-request ClientError message for the Dec 9 dashboard
+ * failure: it embeds the full query document and the variables, and
+ * rendering it is the dump the owner saw on the page. */
+const RAW_CLIENT_ERROR = new Error(
+  'GraphQL Error (Code: 500): {"response": {"errors": [{"message": "Internal server error", "extensions": {}}], "data": null}, "request": {"query": "query DashboardStats($workspaceId: ID) { dashboardStats(workspaceId: $workspaceId) { workspaceCount } }", "variables": {"workspaceId": "5731aa76-e552-4ab7-b60b-0f1fecf76fd0"}}}',
+)
+;(RAW_CLIENT_ERROR as { response?: unknown }).response = {
+  status: 500,
+  errors: [{ message: 'Internal server error' }],
+}
+
+describe('isSafeDisplayMessage', () => {
+  it('rejects the raw GraphQL client error dump', () => {
+    expect(isSafeDisplayMessage(RAW_CLIENT_ERROR.message)).toBe(false)
+  })
+
+  it('accepts short plain server messages', () => {
+    expect(isSafeDisplayMessage('Internal server error')).toBe(true)
+    expect(isSafeDisplayMessage('Daily quota exhausted. Your data is back at 13:30 IST.')).toBe(true)
+  })
+
+  it('rejects long or JSON-shaped messages', () => {
+    expect(isSafeDisplayMessage('x'.repeat(201))).toBe(false)
+    expect(isSafeDisplayMessage('{"detail": "boom"}')).toBe(false)
+  })
+})
+
+describe('describeFailure', () => {
+  it('never surfaces the raw GraphQL request dump', () => {
+    const failure = describeFailure('GraphQL query', RAW_CLIENT_ERROR)
+    expect(failure.message).toBe('Internal server error')
+    expect(failure.message).not.toContain('DashboardStats')
+    expect(failure.message).not.toContain('5731aa76')
+    expect(failure.message).not.toContain('variables')
+  })
+
+  it('detects quota from the typed GraphQL code', () => {
+    const err = {
+      response: {
+        status: 200,
+        errors: [
+          {
+            message: 'Daily quota exhausted. Your data is safe and will be back at 13:30 IST.',
+            extensions: { code: 'QUOTA_EXHAUSTED' },
+          },
+        ],
+      },
+    }
+    expect(isQuotaError(err)).toBe(true)
+    const failure = describeFailure('GraphQL query', err)
+    expect(failure.status).toBe(429)
+    expect(failure.message).toBe(QUOTA_MESSAGE)
+  })
+
+  it('detects quota from a REST 429 detail', () => {
+    const err = {
+      response: {
+        status: 429,
+        data: { detail: 'Daily quota exhausted. Your data is safe and will be back at 13:30 IST.' },
+      },
+    }
+    expect(isQuotaError(err)).toBe(true)
+    expect(describeFailure('Dashboard stats', err).message).toBe(QUOTA_MESSAGE)
+  })
+
+  it('does not mistake the per-IP rate limiter 429 for quota', () => {
+    const err = {
+      response: {
+        status: 429,
+        data: { detail: 'Too many requests. Limit is 60 requests per minute. Please slow down.' },
+      },
+    }
+    expect(isQuotaError(err)).toBe(false)
+    expect(describeFailure('Dashboard stats', err).message).toBe(
+      'Too many requests. Limit is 60 requests per minute. Please slow down.',
+    )
+  })
+
+  it('prefers the short GraphQL server message over the client dump', () => {
+    const err = new Error('GraphQL Error (Code: 200): {"response": {"errors": [{"message": "Workspace not found"}]}}')
+    ;(err as { response?: unknown }).response = {
+      status: 200,
+      errors: [{ message: 'Workspace not found' }],
+    }
+    expect(describeFailure('Agents', err).message).toBe('Workspace not found')
+  })
+})

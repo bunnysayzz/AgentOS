@@ -7,6 +7,8 @@
  * toast.error('…', apiErrorMessage(err))` and never touch `any`.
  */
 
+import { isSafeDisplayMessage } from '@/utils/apiError'
+
 export interface ApiErrorBody {
   detail?: string
   message?: string
@@ -28,19 +30,35 @@ export function isApiError(err: unknown): err is ApiError {
  * Precedence matches the old call sites (`apiErrorDetail(err) ||
  * errorMessage(err) || fallback`): server detail first, then the Error
  * message, then the fallback. An AxiosError's generic message ('Create
- * failed') must never shadow the server's detail. */
+ * failed') must never shadow the server's detail. Never returns a raw
+ * GraphQL client error: graphql-request builds its message as
+ * "GraphQL Error (Code: 500): {\"response\": ..., \"request\":
+ * {\"query\": \"...\", \"variables\": {...}}}", and showing that in a toast
+ * is the raw dump the dashboard showed on Dec 9. Such messages fall
+ * through to the fallback instead. */
 export function apiErrorMessage(err: unknown, fallback = 'Something went wrong'): string {
-  if (typeof err === 'string' && err) return err
+  if (typeof err === 'string' && err) return isSafeDisplayMessage(err) ? err : fallback
   if (isApiError(err)) {
     const data = err.response?.data
-    if (typeof data === 'string' && data) return data
+    if (typeof data === 'string' && data) return isSafeDisplayMessage(data) ? data : fallback
     if (data && typeof data === 'object') {
-      if (typeof data.detail === 'string' && data.detail) return data.detail
-      if (typeof data.message === 'string' && data.message) return data.message
+      if (typeof data.detail === 'string' && data.detail) return isSafeDisplayMessage(data.detail) ? data.detail : fallback
+      if (typeof data.message === 'string' && data.message) return isSafeDisplayMessage(data.message) ? data.message : fallback
     }
-    if (err.message) return err.message
+    // A GraphQL errors array carries the server's own short message;
+    // prefer it over err.message, which embeds the query + variables.
+    const gqlErrors = (err.response as { errors?: { message?: unknown }[] } | undefined)?.errors
+    if (Array.isArray(gqlErrors)) {
+      const first = gqlErrors.find(
+        (e) => typeof e === 'object' && e !== null && typeof e.message === 'string',
+      )
+      if (first?.message && isSafeDisplayMessage(first.message as string)) {
+        return first.message as string
+      }
+    }
+    if (err.message && isSafeDisplayMessage(err.message)) return err.message
   }
-  if (err instanceof Error && err.message) return err.message
+  if (err instanceof Error && err.message && isSafeDisplayMessage(err.message)) return err.message
   return fallback
 }
 
@@ -52,11 +70,11 @@ export function apiErrorMessage(err: unknown, fallback = 'Something went wrong')
  * the Error's own message is not the server's detail.
  */
 export function apiErrorDetail(err: unknown): string | undefined {
-  if (typeof err === 'string') return err || undefined
+  if (typeof err === 'string') return isSafeDisplayMessage(err) ? err || undefined : undefined
   if (isApiError(err)) {
     const data = err.response?.data
-    if (typeof data === 'string') return data || undefined
-    if (data && typeof data === 'object' && typeof data.detail === 'string') return data.detail || undefined
+    if (typeof data === 'string') return isSafeDisplayMessage(data) ? data || undefined : undefined
+    if (data && typeof data === 'object' && typeof data.detail === 'string') return isSafeDisplayMessage(data.detail) ? data.detail || undefined : undefined
     return undefined
   }
   return undefined

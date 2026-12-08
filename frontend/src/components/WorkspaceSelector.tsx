@@ -30,7 +30,13 @@ export default function WorkspaceSelector() {
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
 
-  if (list.length === 0) return null
+  // Same rule as the sidebar switcher: a failed or still-loading
+  // list hides nothing when a workspace is selected. The button shows
+  // the last-known name from the store and its dropdown stays shut
+  // until the list is back. Only a user with no selection at all
+  // renders nothing.
+  const listEmpty = list.length === 0
+  if (listEmpty && !selectedWorkspaceId) return null
 
   // Switching workspace stays on the same page: every page reads the
   // selected workspace from the store and refetches under it, so
@@ -38,7 +44,7 @@ export default function WorkspaceSelector() {
   // workspace-scoped URL carries the old workspace id, so only that
   // needs rewriting to the new one.
   const handleSelect = (ws: { id: string; name: string }) => {
-    setSelectedWorkspace(ws.id, isGuest ? 'guest' : 'signed-in')
+    setSelectedWorkspace(ws.id, isGuest ? 'guest' : 'signed-in', ws.name)
     setOpen(false)
     const scoped = location.pathname.match(/^\/workspaces\/[^/]+(\/.*)?$/)
     if (scoped) {
@@ -50,7 +56,9 @@ export default function WorkspaceSelector() {
     <div className="relative flex items-center gap-1.5">
       <button
         onClick={() => setOpen(!open)}
+        disabled={listEmpty}
         className="flex items-center gap-2 px-3 h-9 rounded-xl bg-surface-800 border border-surface-700/50 hover:border-surface-600 text-sm text-surface-200 transition-all duration-200"
+        title={listEmpty ? 'Workspace list unavailable right now' : undefined}
       >
         <span className="truncate max-w-[160px]">
           {selectedWorkspaceName || 'Select workspace'}
@@ -74,7 +82,7 @@ export default function WorkspaceSelector() {
         </button>
       )}
 
-      {open && (
+      {open && !listEmpty && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
           <div className="absolute top-full left-0 mt-1 w-56 max-h-60 overflow-y-auto z-20 solid-panel p-1 shadow-xl">

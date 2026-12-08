@@ -52,7 +52,7 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
 
   const [form, setForm] = useState(DEFAULT_FORM)
 
-  const { data: workflows, isLoading, isError, refetch } = useQuery({
+  const { data: workflows, isLoading, isError, error, refetch } = useQuery({
     queryKey: keys.workflows(wsId),
     queryFn: () => fetchWorkflows({ workspaceId: wsId }),
     enabled: !!wsId,
@@ -105,7 +105,7 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
     <div className="space-y-6">
       <PageHeader
         title="Workflows"
-        subtitle={`${list.length} workflow${list.length !== 1 ? 's' : ''}`}
+        subtitle={isError ? undefined : isLoading ? 'Loading workflows…' : `${list.length} workflow${list.length !== 1 ? 's' : ''}`}
         workspacePicker
         actions={isGuest ? (<Link to="/login?next=/workflows&reason=Creating+workflows+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating workflows needs an account"><PlusIcon size={16} />New Workflow</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Workflow</button>) : undefined}
       />
@@ -113,7 +113,7 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
       {isLoading ? (
         <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
       ) : isError && list.length === 0 ? (
-        <ListErrorCard title="Could not load workflows" onRetry={refetch} />
+        <ListErrorCard title="Could not load workflows" error={error} onRetry={refetch} />
       ) : list.length === 0 ? (
         <EmptyState
           icon={<WorkflowIcon size={24} />}
