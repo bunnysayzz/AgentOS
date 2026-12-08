@@ -11,6 +11,7 @@ import { fetchOrchestrators, type ListOrchestrator } from '@/services/graphql'
 import { apiErrorMessage, apiErrorDetail, AgentConfig, AgentExecution, PromptVersion, SecretSummary } from '@/types/api'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 import { useIsGuest } from '@/utils/guest'
 import DemoChat from '@/components/DemoChat'
 import CreateModal from '@/components/CreateModal'
@@ -20,6 +21,7 @@ import TabBar, { type TabItem } from '@/components/TabBar'
 import RunSchedules from '@/components/RunSchedules'
 import RunList, { type PublicRun } from '@/components/RunList'
 import { toast } from '@/stores/toastStore'
+import { confirm } from '@/stores/confirmStore'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
 
@@ -68,6 +70,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const isGuest = useIsGuest()
+  const { canAdmin } = useWorkspaceRole(wsId)
   const [chatAgent, setChatAgent] = useState<DemoAgent | null>(null)
   const [showEdit, setShowEdit] = useState(false)
   const [editForm, setEditForm] = useState({ name: '', description: '', model_name: '', system_prompt: '', memory_mode: 'off', prompt_version: '' })
@@ -221,6 +224,21 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
     onSuccess: () => { qc.invalidateQueries({ queryKey: keys.agents(wsId) }); toast.success('Secret removed', 'Secret has been removed from the agent.') },
   })
 
+  // ── Delete this agent ──
+  // The backend endpoint existed all along; the page just never
+  // called it, so the header showed Edit and no Delete. Same
+  // confirm-then-delete as the Tools page, Admin only.
+  const { mutate: deleteAgent, isPending: deleting } = useMutation({
+    mutationFn: () => api.delete(`/workspaces/${wsId}/agents/${agentId}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      toast.success('Agent deleted', 'The agent was deleted.')
+      navigate(backPath)
+    },
+    onError: (err: unknown) => toast.error('Could not delete agent', apiErrorMessage(err)),
+  })
+
   const list: Agent[] = Array.isArray(agents) ? agents : []
   const execList: AgentExecution[] = Array.isArray(executions) ? executions : []
 
@@ -320,6 +338,16 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
               className="btn-secondary flex items-center gap-2 text-sm py-1.5 px-3"
             >
               <EditIcon size={14} /> Edit
+            </button>
+          )}
+          {!isGuest && canAdmin && (
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => confirm.danger('Delete agent?', `Delete "${agent.name}"? This cannot be undone.`, async () => deleteAgent())}
+              className="btn-secondary flex items-center gap-2 text-sm py-1.5 px-3 text-red-400 hover:text-red-300"
+            >
+              <Trash2Icon size={14} /> Delete
             </button>
           )}
         </div>
