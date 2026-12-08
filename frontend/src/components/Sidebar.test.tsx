@@ -160,7 +160,10 @@ describe('Sidebar brand link', () => {
     renderSidebar()
 
     await screen.findByText('Dashboard')
-    for (const label of ['Evaluations', 'A/B Testing', 'Infrastructure', 'Webhook Debugger', 'Budget', 'Providers', 'Secrets', 'Keys & Secrets']) {
+    // The advanced entries only appear once the agents query resolves:
+    // wait for the first one instead of racing it.
+    expect(await screen.findByText('Evaluations')).toBeInTheDocument()
+    for (const label of ['A/B Testing', 'Infrastructure', 'Webhook Debugger', 'Budget', 'Providers', 'Secrets', 'Keys & Secrets']) {
       expect(screen.getByText(label)).toBeInTheDocument()
     }
   })
