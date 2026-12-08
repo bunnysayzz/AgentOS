@@ -77,6 +77,35 @@ function AgentsContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const isGuest = useIsGuest()
   const navigate = useNavigate()
+
+  // The detail page reads the same agents cache: put the created row
+  // in now, so the navigate below lands on a real agent instead of
+  // the "not found" the refetch used to race. Same #218 pattern as
+  // the workspaces list; the invalidate still refetches, the server
+  // stays the source of truth.
+  const cacheCreatedAgent = (data: AgentCreateResult | undefined, fallback: { name: string; description: string; system_prompt: string; model_name: string; model_provider: string }) => {
+    const raw = data?.agent ?? data
+    if (!raw?.id) return
+    const created: Agent = {
+      id: raw.id,
+      name: raw.name || fallback.name,
+      description: raw.description ?? fallback.description,
+      system_prompt: raw.system_prompt ?? fallback.system_prompt,
+      prompt_id: raw.prompt_id ?? null,
+      prompt_version: raw.prompt_version ?? null,
+      status: raw.status || 'active',
+      model_name: raw.model_name || fallback.model_name,
+      model_provider: raw.model_provider ?? fallback.model_provider,
+      tool_ids: raw.tool_ids ?? [],
+      config: raw.config,
+      created_at: raw.created_at || new Date().toISOString(),
+      published: raw.published ?? false,
+    }
+    qc.setQueryData<Agent[]>(keys.agents(wsId), (old) => {
+      const list = Array.isArray(old) ? old : []
+      return list.some((a) => a.id === created.id) ? list : [...list, created]
+    })
+  }
   const [showCreate, setShowCreate] = useState(false)
   const [form, setForm] = useState(DEFAULT_FORM)
   const [promptId, setPromptId] = useState('')
@@ -255,6 +284,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
       config: { memory_mode: 'workspace', memory_enabled: true },
     }).then((r) => r.data),
     onSuccess: (data) => {
+      cacheCreatedAgent(data, form)
       qc.invalidateQueries({ queryKey: keys.agents(wsId) })
       qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       setShowCreate(false)
@@ -280,6 +310,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
     mutationFn: (templateId: string) =>
       api.post<AgentCreateResult>(`/workspaces/${wsId}/agents/from-template`, { template_id: templateId }).then((r) => r.data),
     onSuccess: (data) => {
+      cacheCreatedAgent(data, { ...DEFAULT_FORM, name: data?.name || data?.agent?.name || 'Template agent' })
       qc.invalidateQueries({ queryKey: keys.agents(wsId) })
       qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       setShowCreate(false)
@@ -467,7 +498,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
                   </div>
                 </div>
               ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-sm font-medium text-surface-300 mb-1.5">Provider</label>
                   <select

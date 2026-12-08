@@ -7,6 +7,7 @@ import {
   Trash2Icon, CheckIcon, XIcon, PlusIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
+import { fetchOrchestrators, type ListOrchestrator } from '@/services/graphql'
 import { apiErrorMessage, apiErrorDetail, AgentConfig, AgentExecution, PromptVersion, SecretSummary } from '@/types/api'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
@@ -84,6 +85,16 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   const { data: agents, isLoading: agentsLoading } = useQuery({
     queryKey: keys.agents(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/agents/`).then((r) => r.data),
+    enabled: !!wsId,
+  })
+
+  // Orchestrator membership: an agent page that never names its
+  // orchestrators hides where the agent actually runs. Same cache
+  // key as the Orchestrators page, so this is usually a cache hit,
+  // not a second fetch.
+  const { data: orchestratorsData } = useQuery({
+    queryKey: keys.orchestrators(wsId),
+    queryFn: () => fetchOrchestrators({ workspaceId: wsId }),
     enabled: !!wsId,
   })
 
@@ -248,6 +259,14 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   }
 
   const agent = list.find((a) => a.id === agentId)
+  // Which orchestrators this agent belongs to, as supervisor or as
+  // a member. Nothing renders when the agent is in none.
+  const memberships: { orchestrator: ListOrchestrator; role: 'supervisor' | 'member' }[] = (orchestratorsData ?? [])
+    .filter((o) => o.supervisor_agent_id === agentId || o.members.some((m) => m.agent_id === agentId))
+    .map((o) => ({
+      orchestrator: o,
+      role: o.supervisor_agent_id === agentId ? 'supervisor' : 'member',
+    }))
   if (!agent) {
     return (
       <div className="space-y-4">
@@ -273,8 +292,8 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
       <button onClick={() => navigate(backPath)} className="inline-flex items-center gap-1.5 text-sm text-surface-400 hover:text-surface-200 transition-colors">
         <ArrowLeftIcon size={14} />Back to agents
       </button>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
+      <div className="flex items-start justify-between">
+        <div>
           <h1 className="text-2xl font-bold">{agent.name}</h1>
           <p className="text-surface-400 text-sm mt-1">{agent.description || 'No description'}</p>
         </div>
@@ -305,6 +324,29 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
           )}
         </div>
       </div>
+
+      {/* ── Orchestrator membership ── */}
+      {memberships.length > 0 && (
+        <div className="glass-panel p-5">
+          <h3 className="font-medium mb-1">Orchestrators ({memberships.length})</h3>
+          <p className="text-sm text-surface-500 mb-3">This agent runs as part of these orchestrators.</p>
+          <div className="space-y-2">
+            {memberships.map(({ orchestrator, role }) => (
+              <div key={orchestrator.id} className="flex items-center justify-between gap-3 py-2 px-3 rounded-xl bg-surface-800/50">
+                <Link
+                  to={paramWsId
+                    ? `/workspaces/${paramWsId}/orchestrators?selected=${encodeURIComponent(orchestrator.id)}`
+                    : `/orchestrators?selected=${encodeURIComponent(orchestrator.id)}`}
+                  className="text-sm font-medium text-primary-400 hover:text-primary-300 truncate"
+                >
+                  {orchestrator.name}
+                </Link>
+                <span className="chip text-[11px] capitalize">{role}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Tab switcher */}
       <TabBar

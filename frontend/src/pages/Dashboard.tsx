@@ -10,7 +10,9 @@ import {
 import api from '@/services/api'
 import {
   DASHBOARD_WINDOW_DAYS,
+  fetchAgents,
   fetchDashboardStats,
+  fetchWorkflows,
   isGraphQLUnauthenticatedError,
 } from '@/services/graphql'
 import type { DashboardStatsQuery } from '@/graphql/generated'
@@ -464,6 +466,24 @@ export default function Dashboard() {
 
   const stats = globalStatsQuery.data
 
+  // The Agents and Workflows cards read the same list queries the
+  // list pages render (same cache keys), so the numbers can never
+  // disagree with the lists: the stats aggregate and the list fetch
+  // refresh at different times, and the dashboard used to show 8
+  // agents next to a 6-agent list. While the lists load, the stats
+  // numbers stand in so the cards never flash 0.
+  const listWsId = selectedWorkspaceId || stats?.firstWs || ''
+  const { data: agentsList } = useQuery({
+    queryKey: keys.agents(listWsId),
+    queryFn: () => fetchAgents({ workspaceId: listWsId }),
+    enabled: !!listWsId,
+  })
+  const { data: workflowsList } = useQuery({
+    queryKey: keys.workflows(listWsId),
+    queryFn: () => fetchWorkflows({ workspaceId: listWsId }),
+    enabled: !!listWsId,
+  })
+
   // The resource counts in the workspace block below already come from
   // the same backend function the standalone workspaceStats query
   // reads, so a second query for them was pure duplicate work: an
@@ -517,6 +537,10 @@ export default function Dashboard() {
   const wsStats = stats.ws
   const wsId = selectedWorkspaceId || stats.firstWs || ''
   const isLoading = globalStatsQuery.isLoading
+  // List-derived counts (same source as the list pages); the stats
+  // numbers are only the while-loading stand-in, see above.
+  const agentCount = agentsList ? agentsList.length : (wsStats?.agentCount ?? 0)
+  const workflowCount = workflowsList ? workflowsList.length : (wsStats?.workflowCount ?? 0)
   // The card and the greeting count every workspace the switcher
   // lists: the user's own, plus the public demo workspace for guests
   // only. A signed-in user never sees the demo, so it never adds to
@@ -551,13 +575,13 @@ export default function Dashboard() {
       key: 'agent', label: 'Build your first agent',
       desc: 'Give it a system prompt, tools & memory',
       icon: BotIcon, color: 'text-emerald-400', path: '/agents?new=1',
-      done: (wsStats?.agentCount ?? 0) > 0,
+      done: agentCount > 0,
     },
     {
       key: 'workflow', label: 'Run your first workflow',
       desc: 'Chain steps & approvals into automations',
       icon: WorkflowIcon, color: 'text-primary-400', path: '/workflows?new=1',
-      done: (wsStats?.workflowCount ?? 0) > 0,
+      done: workflowCount > 0,
     },
   ]
   const stepsDone = checklistSteps.filter((s) => s.done).length
@@ -571,12 +595,12 @@ export default function Dashboard() {
     },
     {
       label: 'Agents', desc: 'AI agents in this workspace', icon: BotIcon,
-      color: 'from-emerald-500 to-emerald-600', value: wsStats?.agentCount ?? 0,
+      color: 'from-emerald-500 to-emerald-600', value: agentCount,
       path: '/agents', show: !!wsId,
     },
     {
       label: 'Workflows', desc: 'Automations & approvals', icon: WorkflowIcon,
-      color: 'from-primary-500 to-primary-600', value: wsStats?.workflowCount ?? 0,
+      color: 'from-primary-500 to-primary-600', value: workflowCount,
       path: '/workflows', show: !!wsId,
     },
     {
@@ -854,8 +878,8 @@ export default function Dashboard() {
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
             {[
-              { label: 'Agents', value: wsStats?.agentCount ?? 0, icon: BotIcon, color: 'from-emerald-500 to-emerald-600', path: '/agents' },
-              { label: 'Workflows', value: wsStats?.workflowCount ?? 0, icon: WorkflowIcon, color: 'from-primary-500 to-primary-600', path: '/workflows' },
+              { label: 'Agents', value: agentCount, icon: BotIcon, color: 'from-emerald-500 to-emerald-600', path: '/agents' },
+              { label: 'Workflows', value: workflowCount, icon: WorkflowIcon, color: 'from-primary-500 to-primary-600', path: '/workflows' },
               { label: 'Prompts', value: wsStats?.promptCount ?? 0, icon: FileTextIcon, color: 'from-amber-500 to-amber-600', path: '/prompts' },
               { label: 'Tools', value: wsStats?.toolCount ?? 0, icon: WrenchIcon, color: 'from-rose-500 to-rose-600', path: '/tools' },
               { label: 'Artifacts', value: wsStats?.artifactCount ?? 0, icon: ArchiveIcon, color: 'from-primary-500 to-primary-600', path: '/artifacts' },
@@ -1074,7 +1098,7 @@ export default function Dashboard() {
                   View telemetry <ArrowRightIcon size={11} />
                 </Link>
               </div>
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <div className="rounded-xl bg-surface-800/40 border border-surface-700/25 p-4">
                   <p className="text-2xl font-bold text-surface-100 tabular-nums">{wsStats.telemetryEvents}</p>
                   <p className="text-xs text-surface-500 mt-1">Events (7d)</p>
