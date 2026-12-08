@@ -118,6 +118,11 @@ function BudgetContent({ wsId }: { wsId: string }) {
   // a cap yet.
   const [newAgentCapId, setNewAgentCapId] = useState('')
   const [newAgentCapLimit, setNewAgentCapLimit] = useState('')
+  // Cap inputs keep a text draft until blur: the row only exists
+  // while its key is in the form, so clearing the input must not
+  // delete the cap before the new value is typed.
+  const [agentCapDrafts, setAgentCapDrafts] = useState<Record<string, string>>({})
+  const [userCapDrafts, setUserCapDrafts] = useState<Record<string, string>>({})
   const { data: agentsData } = useQuery({
     queryKey: keys.agents(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/agents/`).then((r) => r.data),
@@ -203,6 +208,12 @@ function BudgetContent({ wsId }: { wsId: string }) {
         (budget?.per_user ?? []).map((c) => [c.user_id, c.limit]),
       ),
     })
+    setAgentCapDrafts(Object.fromEntries(
+      (budget?.per_agent ?? []).map((c) => [c.agent_id, String(c.limit)]),
+    ))
+    setUserCapDrafts(Object.fromEntries(
+      (budget?.per_user ?? []).map((c) => [c.user_id, String(c.limit)]),
+    ))
     setEditing(true)
   }
 
@@ -225,8 +236,48 @@ function BudgetContent({ wsId }: { wsId: string }) {
     const limit = Number(newAgentCapLimit)
     if (!newAgentCapId || !Number.isFinite(limit) || limit <= 0) return
     setAgentCap(newAgentCapId, limit)
+    setAgentCapDrafts((d) => ({ ...d, [newAgentCapId]: String(limit) }))
     setNewAgentCapId('')
     setNewAgentCapLimit('')
+  }
+
+  // Commit a cap draft on blur: a valid number saves, anything else
+  // reverts to the stored limit instead of deleting the cap.
+  const commitAgentCap = (agentId: string) => {
+    const draft = agentCapDrafts[agentId]
+    const limit = Number(draft)
+    if (draft !== undefined && draft !== '' && Number.isFinite(limit) && limit > 0) {
+      setAgentCap(agentId, limit)
+      setAgentCapDrafts((d) => ({ ...d, [agentId]: String(limit) }))
+    } else {
+      setAgentCapDrafts((d) => ({ ...d, [agentId]: String(form.per_agent_limits?.[agentId] ?? '') }))
+    }
+  }
+  const commitUserCap = (userId: string) => {
+    const draft = userCapDrafts[userId]
+    const limit = Number(draft)
+    if (draft !== undefined && draft !== '' && Number.isFinite(limit) && limit > 0) {
+      setUserCap(userId, limit)
+      setUserCapDrafts((d) => ({ ...d, [userId]: String(limit) }))
+    } else {
+      setUserCapDrafts((d) => ({ ...d, [userId]: String(form.per_user_limits?.[userId] ?? '') }))
+    }
+  }
+  const removeAgentCap = (agentId: string) => {
+    setAgentCap(agentId, null)
+    setAgentCapDrafts((d) => {
+      const next = { ...d }
+      delete next[agentId]
+      return next
+    })
+  }
+  const removeUserCap = (userId: string) => {
+    setUserCap(userId, null)
+    setUserCapDrafts((d) => {
+      const next = { ...d }
+      delete next[userId]
+      return next
+    })
   }
 
   // One click applies the demo cap ($25/month, $5/day, hard limit on)
@@ -614,13 +665,16 @@ function BudgetContent({ wsId }: { wsId: string }) {
                       <input
                         type="number"
                         aria-label={`Cap for ${agentId}`}
-                        value={limit}
+                        value={agentCapDrafts[agentId] ?? String(limit)}
                         min="0"
                         step="0.01"
-                        onChange={(e) => setAgentCap(agentId, e.target.value ? Number(e.target.value) : null)}
+                        onChange={(e) =>
+                          setAgentCapDrafts((d) => ({ ...d, [agentId]: e.target.value }))
+                        }
+                        onBlur={() => commitAgentCap(agentId)}
                         className="input-field w-28"
                       />
-                      <button type="button" onClick={() => setAgentCap(agentId, null)} className="btn-secondary !px-2 !py-1 text-xs">Remove</button>
+                      <button type="button" onClick={() => removeAgentCap(agentId)} className="btn-secondary !px-2 !py-1 text-xs">Remove</button>
                     </div>
                   ))}
                   <div className="flex items-center gap-2">
@@ -668,13 +722,16 @@ function BudgetContent({ wsId }: { wsId: string }) {
                       <input
                         type="number"
                         aria-label={`Cap for ${userId}`}
-                        value={limit}
+                        value={userCapDrafts[userId] ?? String(limit)}
                         min="0"
                         step="0.01"
-                        onChange={(e) => setUserCap(userId, e.target.value ? Number(e.target.value) : null)}
+                        onChange={(e) =>
+                          setUserCapDrafts((d) => ({ ...d, [userId]: e.target.value }))
+                        }
+                        onBlur={() => commitUserCap(userId)}
                         className="input-field w-28"
                       />
-                      <button type="button" onClick={() => setUserCap(userId, null)} className="btn-secondary !px-2 !py-1 text-xs">Remove</button>
+                      <button type="button" onClick={() => removeUserCap(userId)} className="btn-secondary !px-2 !py-1 text-xs">Remove</button>
                     </div>
                   ))}
                   {Object.keys(form.per_user_limits ?? {}).length === 0 && (
