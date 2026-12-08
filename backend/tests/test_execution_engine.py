@@ -262,7 +262,7 @@ class TestToolExecution:
         output, _attempts = await run_tool(db_session, tool, params={"msg": "hello"}, execution_id="exec-1")
 
         assert captured["method"] == "GET"
-        assert captured["url"] == "https://example.test/api/echo/hello"
+        assert captured["url"] == "https://example.test/api/echo/hello?msg=hello"
         assert output["ok"] is True
 
         execs, total = await tool_service.list_tool_executions(db_session, tool["id"])

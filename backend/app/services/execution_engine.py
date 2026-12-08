@@ -596,6 +596,23 @@ async def _run_tool_once(
             # GET/DELETE/HEAD: send unconsumed params as a query string.
             query_params = {k: v for k, v in params.items() if "{" not in str(k)} or None
 
+        if query_params:
+            # Merge the call-time params into the URL instead of
+            # passing them as httpx `params`: httpx replaces a URL's
+            # own query string with `params`, so a tool whose source
+            # URL carries baked-in query params silently lost them.
+            # That is what happened to the Open-Meteo tool: its source
+            # URL ends in `current=temperature_2m,...`, the test run
+            # passed latitude/longitude as `params`, httpx dropped the
+            # `current` param, and the API answered with metadata
+            # only (latitude, longitude, elevation, timezone) and no
+            # `current` object. Merging keeps the baked-in params; a
+            # call-time value wins on a duplicate key. Nothing is
+            # passed as `params` afterwards, so the merged query
+            # survives the request untouched.
+            url = str(httpx.URL(url).copy_merge_params(query_params))
+            query_params = None
+
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.request(method, url, json=body or None, headers=headers, params=query_params)
 

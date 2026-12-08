@@ -246,10 +246,77 @@ class TestHttpExecution:
             db_session, tool, params={"word": "hello"}, workspace_id=str(ws["id"])
         )
         assert out["ok"] is True
-        assert out["data"]["echo"] == "https://api.example.com/echo/hello"
+        assert out["data"]["echo"] == "https://api.example.com/echo/hello?word=hello"
         call = FakeHTTPClient.calls[-1]
         assert call["method"] == "GET"
         assert call["headers"]["X-Tenant"] == "acme"
+
+    async def test_baked_in_query_params_survive_get(self, db_session, ws, monkeypatch):
+        """Open-Meteo regression (launch-squad issue 8): a tool whose
+        source URL carries baked-in query params lost them on every
+        GET, because httpx replaces a URL's own query string with the
+        `params` argument. The Open-Meteo tool's source URL ends in
+        `current=temperature_2m,...`, the test run passed latitude /
+        longitude as `params`, httpx dropped `current`, and the API
+        answered with metadata only, so the test result showed no
+        `current` object and no temperature / humidity / wind. The
+        fake upstream below answers like the real API: it returns
+        `current` only when the request URL actually carries the
+        `current` param. A real httpx client (MockTransport) is used
+        on purpose: the FakeHTTPClient above records url and params
+        separately and never applies httpx's replacement, which is
+        exactly how this bug slipped past the other tests.
+        """
+        captured = {}
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            captured["url"] = str(request.url)
+            if "current=" in str(request.url):
+                return httpx.Response(200, json={
+                    "latitude": 52.52, "longitude": 13.41, "elevation": 38,
+                    "timezone": "GMT",
+                    "current": {
+                        "temperature_2m": 21.5,
+                        "relative_humidity_2m": 60,
+                        "wind_speed_10m": 12.3,
+                    },
+                })
+            return httpx.Response(200, json={
+                "latitude": 52.52, "longitude": 13.41,
+                "elevation": 38, "timezone": "GMT",
+            })
+
+        transport = httpx.MockTransport(handler)
+        real_client = httpx.AsyncClient
+        monkeypatch.setattr(
+            httpx, "AsyncClient",
+            lambda *args, **kwargs: real_client(transport=transport),
+        )
+        monkeypatch.setattr(
+            "app.services.execution_engine.check_url_allowed", lambda url: url
+        )
+        tool = await tool_service.create_tool(
+            db_session,
+            _http_tool_create(
+                source=(
+                    "https://api.open-meteo.com/v1/forecast"
+                    "?latitude={latitude}&longitude={longitude}"
+                    "&current=temperature_2m,relative_humidity_2m,wind_speed_10m"
+                ),
+                parameters={"method": "GET"},
+            ),
+            workspace_id=ws["id"],
+        )
+        out, _attempts = await execution_engine.run_tool(
+            db_session, tool,
+            params={"latitude": 52.52, "longitude": 13.41},
+            workspace_id=str(ws["id"]),
+        )
+        assert out["ok"] is True
+        assert "current=temperature_2m" in captured["url"]
+        assert out["data"]["current"]["temperature_2m"] == 21.5
+        assert out["data"]["current"]["relative_humidity_2m"] == 60
+        assert out["data"]["current"]["wind_speed_10m"] == 12.3
 
     async def test_bearer_secret_ref_resolved_at_call_time(self, db_session, ws, monkeypatch):
         monkeypatch.setattr(httpx, "AsyncClient", FakeHTTPClient)
@@ -408,8 +475,10 @@ class TestHttpToolInAgentRun:
         assert len(result["tool_calls"]) == 1
         assert result["tool_calls"][0]["tool"] == "echo-tool"
         assert result["tool_calls"][0]["ok"] is True
-        # The HTTP call really went out with the filled URL.
-        assert FakeHTTPClient.calls[-1]["url"] == "https://api.example.com/echo/hello"
+        # The HTTP call really went out with the filled URL. The
+        # call-time arg rides in the query string (see the baked-in
+        # query-params test above), so the URL carries ?word=hello.
+        assert FakeHTTPClient.calls[-1]["url"] == "https://api.example.com/echo/hello?word=hello"
 
         steps = await run_store.list_steps(db_session, result["run_id"])
         tool_steps = [s for s in steps if s["kind"] == "tool"]
