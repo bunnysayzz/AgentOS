@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import { Handle, Position, type NodeProps } from '@xyflow/react'
+import { Handle, Position, useStore, type NodeProps } from '@xyflow/react'
 import {
   BotIcon, CopyIcon, DatabaseIcon, GitBranchIcon, SendIcon, ShieldIcon,
   TrashIcon, WorkflowIcon, ZapIcon,
@@ -36,6 +36,12 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
   const duplicateNode = useCanvasStore((s) => s.duplicateNode)
   const selectNode = useCanvasStore((s) => s.selectNode)
   const setSelectedSubSlot = useCanvasStore((s) => s.setSelectedSubSlot)
+  // Level of detail: zoomed out past 0.5 the node body is unreadable
+  // anyway, so the detail rows (status, run line, sub-slots) drop out
+  // and only the name + handles render. Selective subscription: only
+  // the zoom value re-renders the node, pans do not.
+  const zoom = useStore((s) => s.transform[2])
+  const showDetail = zoom >= 0.5
   const d = data as unknown as CanvasNodeData
   const errors = d.errors || []
   const hasError = errors.length > 0
@@ -121,10 +127,12 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
         )}
       </div>
       <div className="px-3 pb-2.5 pt-0.5">
-        <p className="text-[11px] text-surface-500 truncate" title={status}>
-          {d.label} · {status}
-        </p>
-        {run && (
+        {showDetail && (
+          <p className="text-[11px] text-surface-500 truncate" title={status}>
+            {d.label} · {status}
+          </p>
+        )}
+        {showDetail && run && (
           <p
             className="text-[11px] truncate mt-0.5"
             data-testid={`node-run-${id}`}
@@ -251,7 +259,7 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
     {/* C3: agent sub-node slots, attached below the node with dashed
         connectors, like n8n. Config slots, not graph nodes: clicking
         one opens its section in the inspector. */}
-    {subSlots && (
+    {showDetail && subSlots && (
       <div className="flex flex-col items-center" data-testid={`subslots-${id}`}>
         <div className="h-2 border-l border-dashed border-surface-500" aria-hidden />
         {subSlots.map((slot, i) => (

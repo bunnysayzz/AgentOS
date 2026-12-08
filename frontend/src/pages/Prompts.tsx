@@ -85,7 +85,26 @@ function PromptsContent({ wsId }: { wsId: string }) {
 
   const { mutate: create, isPending: creating } = useMutation({
     mutationFn: (d: typeof form) => api.post(`/workspaces/${wsId}/prompts`, d).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.prompts(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); setShowCreate(false); setForm({ name: '', slug: '', description: '', initial_content: '' }) },
+    onSuccess: (created, d) => {
+      // New prompt shows in the list at once, same pattern as the
+      // workspace create (#218); the invalidate below still refetches
+      // so the server stays the source of truth.
+      if (created?.id) {
+        const row: Prompt = {
+          id: String(created.id),
+          name: String(created.name ?? d.name),
+          slug: String(created.slug ?? d.slug ?? ''),
+          description: (created.description as string | undefined) ?? d.description,
+          current_version: typeof created.current_version === 'number' ? created.current_version : 1,
+          created_at: typeof created.created_at === 'string' ? created.created_at : new Date().toISOString(),
+        }
+        qc.setQueryData<Prompt[]>(keys.prompts(wsId), (old) => {
+          const list = Array.isArray(old) ? old : []
+          return list.some((p) => p.id === row.id) ? list : [...list, row]
+        })
+      }
+      qc.invalidateQueries({ queryKey: keys.prompts(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); setShowCreate(false); setForm({ name: '', slug: '', description: '', initial_content: '' })
+    },
   })
 
   const { mutate: createVersion } = useMutation({

@@ -425,14 +425,15 @@ describe('Dashboard - stats fallback', () => {
     fireEvent.click(retry)
 
     // Retry re-fires the GraphQL query (and the REST fallback after it).
-    // 3 calls, not 2: the first mount already fired twice, the query
-    // itself retries once before it settles into the error state.
+    // 2 calls, not 3: the first mount fired once, the Retry click fired
+    // once. The query itself does not retry (retry: false): the queryFn
+    // already tries two transports, so a retry would just replay the
+    // whole 20s sequence before the error card comes back.
     await waitFor(() => {
-      expect(fetchDashboardStats).toHaveBeenCalledTimes(3)
+      expect(fetchDashboardStats).toHaveBeenCalledTimes(2)
     })
-    // The refetch retries once too, so the error card comes back after
-    // the skeleton flashes, it never sticks on the skeleton. The retry
-    // backoff is about a second, past findByText's 1s default.
+    // The refetch does not retry either, so the error card comes back
+    // after the skeleton flashes, it never sticks on the skeleton.
     expect(
       await screen.findByText('Could not load the dashboard', {}, { timeout: 10_000 }),
     ).toBeInTheDocument()

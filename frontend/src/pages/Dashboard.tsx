@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import {
@@ -255,6 +255,60 @@ function DashboardSkeleton() {
   )
 }
 
+// Quick Actions + All Domains need no stats at all, so they render
+// while the stats query is still in flight too: the loading branch
+// shows them under the skeleton instead of a bare page, and the
+// loaded page renders the same component. Nothing here depends on
+// the query, so both paths stay in sync by construction.
+function DashboardStaticSections({ isGuest, isAuthenticated }: { isGuest: boolean; isAuthenticated: boolean }) {
+  return (
+    <>
+      <div className="glass-panel p-6">
+        <div className="flex items-center gap-2 mb-4">
+          <h2 className="microlabel">Quick Actions</h2>
+          <span className="h-px flex-1 bg-white/[0.06]" />
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+          {QUICK_ACTIONS.filter((action) => !(isGuest && action.hideForGuest)).map((action) => (
+            <Link
+              key={action.label}
+              to={action.path}
+              className="flex flex-col items-center gap-2 px-3 py-4 rounded-xl bg-surface-800/50 border border-surface-700/30 hover:bg-surface-800 hover:border-surface-600/50 transition-all duration-200 group active:scale-[0.98]"
+            >
+              <action.icon size={20} className={cn(action.color, 'group-hover:scale-110 transition-transform duration-200')} />
+              <span className="text-xs text-surface-400 group-hover:text-surface-200 text-center leading-tight">{action.label}</span>
+            </Link>
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="microlabel">{isAuthenticated ? 'All Domains' : 'Explore the platform'}</h2>
+          <span className="h-px flex-1 mx-4 bg-white/[0.06]" />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {DOMAIN_LINKS.map((domain) => (
+            <Link
+              key={domain.path}
+              to={domain.path}
+              className="card flex items-start gap-4 group hover:border-primary-500/30 hover:-translate-y-0.5 hover:shadow-glass transition-all duration-200"
+            >
+              <div className="w-10 h-10 rounded-xl bg-surface-800/80 flex items-center justify-center flex-shrink-0 group-hover:bg-primary-500/10 group-hover:border group-hover:border-primary-500/25 transition-all duration-200">
+                <domain.icon className={cn('w-5 h-5 text-surface-400', `group-hover:${domain.color}`)} />
+              </div>
+              <div className="min-w-0">
+                <p className="font-medium text-sm group-hover:text-primary-400 transition-colors duration-200">{domain.label}</p>
+                <p className="text-xs text-surface-500 mt-0.5">{domain.desc}</p>
+              </div>
+            </Link>
+          ))}
+        </div>
+      </div>
+    </>
+  )
+}
+
 // How-it-works pipeline shown to guests in the hero
 const PIPELINE = [
   { label: 'Prompt', icon: FileTextIcon, color: 'text-amber-400' },
@@ -366,8 +420,12 @@ export default function Dashboard() {
           params.workspace_id = selectedWorkspaceId
         }
         try {
+          // Same 10s cap as the GraphQL timeout: the global axios
+          // default is 30s, and a slow fallback used to sit on the
+          // skeleton for another half minute after GraphQL gave up.
           const res = await api.get<RestDashboardStats>('/dashboard/stats', {
             params,
+            timeout: 10_000,
           })
           d = restStatsToGraphQL(res.data)
         } catch (restError) {
@@ -425,7 +483,14 @@ export default function Dashboard() {
         ws,
       }
     },
-    retry: 1,
+    // No react-query retry: the queryFn already tries two transports
+    // (GraphQL, then REST) and each is capped at 10s, so a retry would
+    // just replay the whole 20s sequence. The error card + Retry button
+    // is the recovery path. placeholderData keeps the last good numbers
+    // on screen while a refetch runs (workspace switch, refocus), so
+    // the page never drops back to a bare skeleton for data it had.
+    retry: false,
+    placeholderData: keepPreviousData,
     staleTime: 30_000,
   })
 
@@ -470,7 +535,15 @@ export default function Dashboard() {
     )
   }
   if (!stats) {
-    return <DashboardSkeleton />
+    // Partial render: the numbers skeleton up top, the static
+    // sections below, so the page is usable while stats load
+    // instead of a bare skeleton for up to 20s.
+    return (
+      <div className="space-y-8">
+        <DashboardSkeleton />
+        <DashboardStaticSections isGuest={isGuest} isAuthenticated={isAuthenticated} />
+      </div>
+    )
   }
 
   const wsStats = stats.ws
@@ -1094,50 +1167,8 @@ export default function Dashboard() {
         </>
       )}
 
-      {/* ── Quick Actions - everyone ──────────────────────────────── */}
-      <div className="glass-panel p-6">
-        <div className="flex items-center gap-2 mb-4">
-          <h2 className="microlabel">Quick Actions</h2>
-          <span className="h-px flex-1 bg-white/[0.06]" />
-        </div>
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-          {QUICK_ACTIONS.filter((action) => !(isGuest && action.hideForGuest)).map((action) => (
-            <Link
-              key={action.label}
-              to={action.path}
-              className="flex flex-col items-center gap-2 px-3 py-4 rounded-xl bg-surface-800/50 border border-surface-700/30 hover:bg-surface-800 hover:border-surface-600/50 transition-all duration-200 group active:scale-[0.98]"
-            >
-              <action.icon size={20} className={cn(action.color, 'group-hover:scale-110 transition-transform duration-200')} />
-              <span className="text-xs text-surface-400 group-hover:text-surface-200 text-center leading-tight">{action.label}</span>
-            </Link>
-          ))}
-        </div>
-      </div>
-
-      {/* ── All Domains / Explore the platform ─────────────────────── */}
-      <div>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="microlabel">{isAuthenticated ? 'All Domains' : 'Explore the platform'}</h2>
-          <span className="h-px flex-1 mx-4 bg-white/[0.06]" />
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {DOMAIN_LINKS.map((domain) => (
-            <Link
-              key={domain.path}
-              to={domain.path}
-              className="card flex items-start gap-4 group hover:border-primary-500/30 hover:-translate-y-0.5 hover:shadow-glass transition-all duration-200"
-            >
-              <div className="w-10 h-10 rounded-xl bg-surface-800/80 flex items-center justify-center flex-shrink-0 group-hover:bg-primary-500/10 group-hover:border group-hover:border-primary-500/25 transition-all duration-200">
-                <domain.icon className={cn('w-5 h-5 text-surface-400', `group-hover:${domain.color}`)} />
-              </div>
-              <div className="min-w-0">
-                <p className="font-medium text-sm group-hover:text-primary-400 transition-colors duration-200">{domain.label}</p>
-                <p className="text-xs text-surface-500 mt-0.5">{domain.desc}</p>
-              </div>
-            </Link>
-          ))}
-        </div>
-      </div>
+      {/* ── Quick Actions + All Domains - no stats needed ────────── */}
+      <DashboardStaticSections isGuest={isGuest} isAuthenticated={isAuthenticated} />
     </div>
   )
 }

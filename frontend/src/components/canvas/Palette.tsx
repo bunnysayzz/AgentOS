@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useDeferredValue, useState } from 'react'
 import { SearchIcon } from '@/components/Icons'
 import { GROUP_ORDER, type NodeTypeEntry } from '@/types/canvas'
 import { useCanvasStore } from '@/stores/canvas'
@@ -9,6 +9,9 @@ interface PaletteProps {
   nodeTypes: NodeTypeEntry[]
   /** Called when the user picks a type (click, or drop on the canvas). */
   onPick: (type: string) => void
+  /** Run mode: palette stays mounted (so the canvas pane never shifts
+      width) but nothing in it can be picked or dragged. */
+  disabled?: boolean
 }
 
 /**
@@ -17,13 +20,16 @@ interface PaletteProps {
  * C4 types flip to available when their runners land. Click adds the
  * node at the canvas centre; drag it onto the canvas to place it.
  */
-export default function Palette({ nodeTypes, onPick }: PaletteProps) {
+export default function Palette({ nodeTypes, onPick, disabled = false }: PaletteProps) {
   const [query, setQuery] = useState('')
+  // Typing stays urgent, filtering is deferred: the input never lags
+  // behind keystrokes while the list re-filters.
+  const deferredQuery = useDeferredValue(query)
   const pendingConnectionFrom = useCanvasStore((s) => s.pendingConnectionFrom)
   const setPendingConnectionFrom = useCanvasStore((s) => s.setPendingConnectionFrom)
 
   const available = nodeTypes.filter((t) => t.available && t.group)
-  const q = query.trim().toLowerCase()
+  const q = deferredQuery.trim().toLowerCase()
   const filtered = q
     ? available.filter((t) => t.label.toLowerCase().includes(q) || t.type.includes(q))
     : available
@@ -35,7 +41,13 @@ export default function Palette({ nodeTypes, onPick }: PaletteProps) {
   }
 
   return (
-    <div className="w-60 shrink-0 border-r border-surface-800 bg-surface-900/50 flex flex-col min-h-0">
+    <div
+      className={cn(
+        'w-60 shrink-0 border-r border-surface-800 bg-surface-900/50 flex flex-col min-h-0',
+        disabled && 'opacity-50 pointer-events-none',
+      )}
+      aria-disabled={disabled || undefined}
+    >
       <div className="p-3 border-b border-surface-800">
         <div className="relative">
           <SearchIcon size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-surface-500" />
@@ -45,6 +57,7 @@ export default function Palette({ nodeTypes, onPick }: PaletteProps) {
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search nodes…"
             aria-label="Search nodes"
+            disabled={disabled}
             className="input-field w-full pl-8 py-1.5 text-sm"
           />
         </div>
@@ -80,9 +93,10 @@ export default function Palette({ nodeTypes, onPick }: PaletteProps) {
                   <button
                     key={t.type}
                     type="button"
-                    draggable
+                    draggable={!disabled}
                     onDragStart={(e) => dragStart(e, t.type)}
                     onClick={() => onPick(t.type)}
+                    disabled={disabled}
                     data-testid={`palette-node-${t.type}`}
                     className={cn(
                       'w-full flex items-center gap-2 px-2.5 py-2 rounded-lg border border-transparent',

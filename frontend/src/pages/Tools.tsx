@@ -139,7 +139,27 @@ function ToolsContent({ wsId }: { wsId: string }) {
 
   const { mutate: create, isPending: creating } = useMutation({
     mutationFn: (d: ToolFormPayload) => api.post(`/workspaces/${wsId}/tools`, d).then((r) => r.data),
-    onSuccess: (created) => {
+    onSuccess: (created, d) => {
+      // The list must show the new tool at once, not when the refetch
+      // happens to land: same pattern as the workspace create (#218).
+      // The invalidate below still refetches so the server stays the
+      // source of truth.
+      if (created?.id) {
+        const row: Tool = {
+          id: String(created.id),
+          name: String(created.name ?? d.name),
+          slug: String(created.slug ?? d.slug ?? ''),
+          description: (created.description as string | undefined) ?? d.description,
+          tool_type: String(created.tool_type ?? d.tool_type ?? ''),
+          source: (created.source as string | null | undefined) ?? d.source,
+          is_active: (created.is_active as boolean | undefined) ?? true,
+          created_at: typeof created.created_at === 'string' ? created.created_at : new Date().toISOString(),
+        }
+        qc.setQueryData<Tool[]>(keys.tools(wsId, showDisabled), (old) => {
+          const list = Array.isArray(old) ? old : []
+          return list.some((t) => t.id === row.id) ? list : [...list, row]
+        })
+      }
       qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       setShowCreate(false)
       if (created?.id) setDetailId(created.id)
@@ -160,16 +180,47 @@ function ToolsContent({ wsId }: { wsId: string }) {
 
   const { mutate: toggleActive } = useMutation({
     mutationFn: ({ id, active }: { id: string; active: boolean }) => api.patch(`/tools/${id}`, { is_active: active }).then((r) => r.data),
-    onSuccess: (_data, vars) => {
+    // Optimistic flip: the toggle changes at once, rolls back on
+    // failure. The invalidate still refetches so the server wins.
+    onMutate: async ({ id, active }) => {
+      await qc.cancelQueries({ queryKey: keys.tools(wsId) })
+      const previous = qc.getQueryData<Tool[]>(keys.tools(wsId, showDisabled))
+      qc.setQueryData<Tool[]>(keys.tools(wsId, showDisabled), (old) =>
+        Array.isArray(old) ? old.map((t) => (t.id === id ? { ...t, is_active: active } : t)) : old,
+      )
+      return { previous }
+    },
+    onError: (e: unknown, _vars, context) => {
+      if (context?.previous) qc.setQueryData(keys.tools(wsId, showDisabled), context.previous)
+      toast.error('Could not change tool', e instanceof Error ? e.message : 'Unknown error')
+    },
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+    },
+    onSuccess: (_data, vars) => {
       toast.success(vars.active ? 'Tool enabled' : 'Tool disabled', vars.active ? 'Agents can use it again.' : 'Agents can no longer use it. Turn on "Show disabled" to bring it back.')
     },
-    onError: (e: unknown) => toast.error('Could not change tool', e instanceof Error ? e.message : 'Unknown error'),
   })
 
   const { mutate: removeTool } = useMutation({
     mutationFn: (toolId: string) => api.delete(`/workspaces/${wsId}/tools/${toolId}`),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); toast.success('Tool deleted', 'The tool has been removed.') },
+    // Optimistic delete: the row leaves the list at once, comes back
+    // if the delete fails.
+    onMutate: async (toolId) => {
+      await qc.cancelQueries({ queryKey: keys.tools(wsId) })
+      const previous = qc.getQueryData<Tool[]>(keys.tools(wsId, showDisabled))
+      qc.setQueryData<Tool[]>(keys.tools(wsId, showDisabled), (old) =>
+        Array.isArray(old) ? old.filter((t) => t.id !== toolId) : old,
+      )
+      return { previous }
+    },
+    onError: (_e, _vars, context) => {
+      if (context?.previous) qc.setQueryData(keys.tools(wsId, showDisabled), context.previous)
+    },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+    },
+    onSuccess: () => { toast.success('Tool deleted', 'The tool has been removed.') },
   })
 
   const allTools: Tool[] = tab === 'workspace'

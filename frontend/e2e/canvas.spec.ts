@@ -46,11 +46,12 @@ test.describe('workflow canvas', () => {
 
     // Drag an agent node from the palette onto the canvas, landing it
     // clear of the trigger's `+` stub: drop 150px right of the trigger
-    // node's screen box (fitView zooms in on a lone trigger, so a
-    // percentage of the pane can still land on the stub). Native mouse
-    // drags do not start an HTML5 drag session reliably under
-    // Playwright, so dispatch the real drag events with a DataTransfer;
-    // the canvas onDrop handler under test is identical.
+    // node's screen box (an empty canvas caps fitView at 1x, so the
+    // trigger stays 180px wide and a percentage of the pane can still
+    // land on the stub). Native mouse drags do not start an HTML5 drag
+    // session reliably under Playwright, so dispatch the real drag
+    // events with a DataTransfer; the canvas onDrop handler under test
+    // is identical.
     await page.waitForTimeout(500)
     const pane = page.locator('.react-flow__pane')
     await expect(pane).toBeVisible()
