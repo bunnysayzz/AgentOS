@@ -700,7 +700,7 @@ class TestMemberNamesStayLive:
             f"/api/v1/workspaces/{setup['ws']['id']}/agents/{setup['writer']['id']}",
             headers=auth_headers,
         )
-        assert resp.status_code == 204, resp.text
+        assert resp.status_code == 200, resp.text
         resp = await client.get(_orchestrators_url(setup), headers=auth_headers)
         assert resp.status_code == 200, resp.text
         rows = resp.json()["orchestrators"]
@@ -728,7 +728,7 @@ class TestMemberNamesStayLive:
             f"/api/v1/workspaces/{setup['ws']['id']}/agents/{setup['supervisor']['id']}",
             headers=auth_headers,
         )
-        assert resp.status_code == 204, resp.text
+        assert resp.status_code == 200, resp.text
         resp = await client.get(_orchestrators_url(setup), headers=auth_headers)
         assert resp.status_code == 200, resp.text
         rows = resp.json()["orchestrators"]

@@ -317,8 +317,10 @@ async def delete_agent(db: AnyDB, agent: dict) -> list[dict]:
     # The rows never surface by agent id again: list_agent_memory
     # returns nothing for a deleted agent, and the session list shows
     # the agent as "Unknown agent" once the name is gone.
-    # And it leaves every orchestrator and team member list in the
-    # workspace, so the next run does not fail on a ghost member.
+    # And it leaves every team member list in the workspace, so the
+    # next run does not fail on a ghost member. Orchestrator lists
+    # keep it instead, flagged deleted: the card keeps showing who
+    # it was, and a run still fails fast on the ghost.
     _prune_deleted_member(db, agent)
     # Workflow nodes are the one place it is NOT pruned: an agent node
     # only holds the id in its config, so without this the workflow
@@ -369,34 +371,54 @@ def _mark_deleted_agent_workflow_nodes(db: AnyDB, agent: dict) -> list[dict]:
 
 
 def _prune_deleted_member(db: AnyDB, agent: dict) -> None:
-    """Drop a deleted agent from orchestrator/team member lists.
+    """Flag a deleted agent in orchestrator lists, drop it from teams.
 
-    Validation only blocks adding deleted members; nothing pruned the
-    ones already listed, so the next run failed hard on the ghost. The
-    supervisor slot is cleared too when the deleted agent held it.
-    Member order is reindexed so the list stays gapless.
+    Orchestrators keep the deleted member in the stored list, flagged
+    ``deleted``, with its stored name and order untouched: the card
+    keeps showing who it was, and refresh_members() re-flags it on
+    read. Dropping it here emptied the card at delete time, before
+    the read refresh ever got a row to flag. Same for the supervisor
+    slot: the id and name stay, flagged ``supervisor_deleted``.
+    Teams are different on purpose: their read refresh drops deleted
+    members and clears the slot, so the prune still drops them there.
+    Either way a run fails fast on the ghost instead of silently
+    running the survivors.
     """
     agent_id = str(agent["id"])
     workspace_id = str(agent.get("workspace_id") or "")
-    for collection in (ORCHESTRATORS, AGENT_TEAMS):
-        for row in db.query(collection, "workspace_id", workspace_id):
-            if row.get("deleted_at"):
-                continue
-            members = [
-                m for m in (row.get("members") or [])
-                if str(m.get("agent_id") or "") != agent_id
-            ]
-            changed = len(members) != len(row.get("members") or [])
-            if str(row.get("supervisor_agent_id") or "") == agent_id:
-                row["supervisor_agent_id"] = None
-                row["supervisor_agent_name"] = None
+    for row in db.query(ORCHESTRATORS, "workspace_id", workspace_id):
+        if row.get("deleted_at"):
+            continue
+        changed = False
+        for member in row.get("members") or []:
+            is_deleted_member = str(member.get("agent_id") or "") == agent_id
+            if is_deleted_member and not member.get("deleted"):
+                member["deleted"] = True
                 changed = True
-            if not changed:
-                continue
-            for index, member in enumerate(members):
-                member["order"] = index
-            row["members"] = members
-            db.set(collection, row["id"], row)
+        is_deleted_supervisor = str(row.get("supervisor_agent_id") or "") == agent_id
+        if is_deleted_supervisor and not row.get("supervisor_deleted"):
+            row["supervisor_deleted"] = True
+            changed = True
+        if changed:
+            db.set(ORCHESTRATORS, row["id"], row)
+    for row in db.query(AGENT_TEAMS, "workspace_id", workspace_id):
+        if row.get("deleted_at"):
+            continue
+        members = [
+            m for m in (row.get("members") or [])
+            if str(m.get("agent_id") or "") != agent_id
+        ]
+        changed = len(members) != len(row.get("members") or [])
+        if str(row.get("supervisor_agent_id") or "") == agent_id:
+            row["supervisor_agent_id"] = None
+            row["supervisor_agent_name"] = None
+            changed = True
+        if not changed:
+            continue
+        for index, member in enumerate(members):
+            member["order"] = index
+        row["members"] = members
+        db.set(AGENT_TEAMS, row["id"], row)
 
 
 # ─── Gallery (publish / unpublish / clone) ─────────────
