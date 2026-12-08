@@ -9,6 +9,7 @@ import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
 import { SkeletonCard } from '@/components/Skeleton'
+import { ListErrorCard, StaleBadge } from '@/components/StaleBadge'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useIsGuest } from '@/utils/guest'
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
@@ -95,7 +96,7 @@ export default function Workspaces() {
     },
   })
 
-  const { data: workspaces, isLoading } = useWorkspaces()
+  const { data: workspaces, isLoading, isError, refetch } = useWorkspaces()
 
   // Guests see exactly one workspace: the public demo workspace
   // (auto-seeded server-side). No empty state, no dead button. A
@@ -192,6 +193,7 @@ export default function Workspaces() {
       />
 
       {/* Workspace list */}
+      {!isGuest && isError && ownList.length > 0 && <StaleBadge onRetry={refetch} />}
       <div className="grid gap-3">
         {isGuest ? (
           demoLoading ? (
@@ -215,6 +217,8 @@ export default function Workspaces() {
           )
         ) : isLoading ? (
           [1, 2, 3].map((i) => <SkeletonCard key={i} />)
+        ) : isError && ownList.length === 0 ? (
+          <ListErrorCard title="Could not load workspaces" onRetry={refetch} />
         ) : ownList.length === 0 ? (
           <EmptyState
             icon={<GlobeIcon size={24} />}

@@ -10,6 +10,7 @@ import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
 import { SkeletonCard } from '@/components/Skeleton'
+import { ListErrorCard, StaleBadge } from '@/components/StaleBadge'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { cn } from '@/utils/cn'
@@ -61,7 +62,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
   const [newVersionContent, setNewVersionContent] = useState('')
   const [form, setForm] = useState({ name: '', slug: '', description: '', initial_content: '' })
 
-  const { data: prompts, isLoading } = useQuery({
+  const { data: prompts, isLoading, isError, refetch } = useQuery({
     queryKey: keys.prompts(wsId),
     queryFn: () => fetchPrompts({ workspaceId: wsId }),
     enabled: !!wsId,
@@ -299,8 +300,11 @@ function PromptsContent({ wsId }: { wsId: string }) {
         workspacePicker
         actions={isGuest ? (<Link to="/login?next=/prompts&reason=Creating+prompts+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating prompts needs an account"><PlusIcon size={16} />New Prompt</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Prompt</button>) : undefined}
       />
+      {isError && list.length > 0 && <StaleBadge onRetry={refetch} />}
       {isLoading ? (
         <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
+      ) : isError && list.length === 0 ? (
+        <ListErrorCard title="Could not load prompts" onRetry={refetch} />
       ) : list.length === 0 ? (
         <EmptyState
           icon={<FileTextIcon size={24} />}

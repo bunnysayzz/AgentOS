@@ -10,6 +10,7 @@ import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
 import { SkeletonCard } from '@/components/Skeleton'
+import { ListErrorCard, StaleBadge } from '@/components/StaleBadge'
 import { toast } from '@/stores/toastStore'
 import { apiErrorMessage } from '@/types/api'
 import type { WF } from '@/pages/WorkflowDetail'
@@ -50,7 +51,7 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
 
   const [form, setForm] = useState(DEFAULT_FORM)
 
-  const { data: workflows, isLoading } = useQuery({
+  const { data: workflows, isLoading, isError, refetch } = useQuery({
     queryKey: keys.workflows(wsId),
     queryFn: () => fetchWorkflows({ workspaceId: wsId }),
     enabled: !!wsId,
@@ -93,8 +94,11 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
         workspacePicker
         actions={isGuest ? (<Link to="/login?next=/workflows&reason=Creating+workflows+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating workflows needs an account"><PlusIcon size={16} />New Workflow</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Workflow</button>) : undefined}
       />
+      {isError && list.length > 0 && <StaleBadge onRetry={refetch} />}
       {isLoading ? (
         <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
+      ) : isError && list.length === 0 ? (
+        <ListErrorCard title="Could not load workflows" onRetry={refetch} />
       ) : list.length === 0 ? (
         <EmptyState
           icon={<WorkflowIcon size={24} />}

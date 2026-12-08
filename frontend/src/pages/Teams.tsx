@@ -12,6 +12,7 @@ import CreateModal from '@/components/CreateModal'
 import RunSchedules from '@/components/RunSchedules'
 import RunList, { type PublicRun } from '@/components/RunList'
 import { SkeletonCard } from '@/components/Skeleton'
+import { ListErrorCard, StaleBadge } from '@/components/StaleBadge'
 import { toast } from '@/stores/toastStore'
 import { apiErrorMessage } from '@/types/api'
 import { keys } from '@/api/keys'
@@ -91,7 +92,7 @@ function TeamsContent({ wsId }: { wsId: string }) {
   const [runInput, setRunInput] = useState('')
   const [runResult, setRunResult] = useState<TeamRunResult | null>(null)
 
-  const { data: teamsData, isLoading } = useQuery({
+  const { data: teamsData, isLoading, isError, refetch } = useQuery({
     queryKey: keys.teams(wsId),
     queryFn: () => fetchTeams({ workspaceId: wsId }),
     enabled: !!wsId,
@@ -180,8 +181,11 @@ function TeamsContent({ wsId }: { wsId: string }) {
         }
       />
 
+      {isError && teams.length > 0 && <StaleBadge onRetry={refetch} />}
       {isLoading ? (
         <div className="grid gap-4 md:grid-cols-2"><SkeletonCard /><SkeletonCard /></div>
+      ) : isError && teams.length === 0 ? (
+        <ListErrorCard title="Could not load teams" onRetry={refetch} />
       ) : teams.length === 0 ? (
         <EmptyState
           icon={<BotIcon size={24} />}

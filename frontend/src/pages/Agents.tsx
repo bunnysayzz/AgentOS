@@ -14,6 +14,7 @@ import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
 import { SkeletonCard } from '@/components/Skeleton'
+import { ListErrorCard, StaleBadge } from '@/components/StaleBadge'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { toast } from '@/stores/toastStore'
@@ -155,7 +156,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
     // Run once on mount - the params are entry points, not live state.
   }, [])
 
-  const { data: agents, isLoading } = useQuery({
+  const { data: agents, isLoading, isError, refetch } = useQuery({
     queryKey: keys.agents(wsId),
     queryFn: () => fetchAgents({ workspaceId: wsId }),
     enabled: !!wsId,
@@ -369,8 +370,11 @@ function AgentsContent({ wsId }: { wsId: string }) {
         workspacePicker
         actions={isGuest ? (<Link to="/login?next=/agents&reason=Creating+agents+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating agents needs an account"><PlusIcon size={16} />New Agent</Link>) : (<button onClick={openCreate} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Agent</button>)}
       />
+      {isError && list.length > 0 && <StaleBadge onRetry={refetch} />}
       {isLoading ? (
         <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
+      ) : isError && list.length === 0 ? (
+        <ListErrorCard title="Could not load agents" onRetry={refetch} />
       ) : list.length === 0 ? (
         <EmptyState
           icon={<BotIcon size={24} />}
