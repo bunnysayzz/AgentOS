@@ -312,8 +312,16 @@ export default function Sidebar() {
         key={item.path}
         to={item.path}
         aria-current={active ? 'page' : undefined}
+        aria-label={item.label}
+        title={item.label}
         className={cn(
-          'group relative flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200',
+          // Fixed row height: expanded rows measure the 13px label
+          // (~19.5px line) and collapsed rows only the 18px icon, so
+          // without h-9 every row is ~1.5px shorter collapsed and the
+          // whole stack drifts up on collapse. Icon-only links also
+          // get a name + hover tooltip, so aiming at one icon can
+          // never silently land on its neighbour.
+          'group relative flex items-center gap-3 px-3 py-2 h-9 rounded-xl text-[13px] font-medium transition-all duration-200',
           active
             ? 'nav-active'
             : 'text-surface-400 hover:text-surface-100 hover:bg-surface-800/60 active:scale-[0.98]',
@@ -429,8 +437,11 @@ export default function Sidebar() {
           </div>
         </Link>
 
-        {/* Search / Cmd+K */}
-        <div className={cn('pt-3 flex-shrink-0', collapsed ? 'px-2' : 'px-3')}>
+        {/* Search / Cmd+K - fixed height (12px top padding + 38px
+            trigger) in both states: the trigger unmounts when
+            collapsed, and without the fixed height the whole nav
+            below it jumped up ~38px on every collapse. */}
+        <div className={cn('pt-3 flex-shrink-0 h-[50px]', collapsed ? 'px-2' : 'px-3')}>
           {!collapsed && <CommandPaletteTrigger />}
         </div>
 
@@ -443,11 +454,13 @@ export default function Sidebar() {
         <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-4">
           {shownSections.map((section) => (
             <div key={section.label}>
-              {!collapsed && (
-                <p className="microlabel px-3 mb-1.5">
-                  {section.label}
-                </p>
-              )}
+              {/* Label stays in the DOM when collapsed, just
+                  invisible: unmounting it dropped ~22px per section,
+                  so every nav item below shifted up on collapse and
+                  clicks landed on the wrong row. */}
+              <p className={cn('microlabel px-3 mb-1.5', collapsed && 'invisible')}>
+                {section.label}
+              </p>
               <div className="space-y-0.5">
                 {section.items.map((item) => renderNavItem(item))}
               </div>
@@ -455,17 +468,17 @@ export default function Sidebar() {
           ))}
           {moreItems.length > 0 && (
             <div>
-              {!collapsed && (
-                <p className="microlabel px-3 mb-1.5">
-                  More
-                </p>
-              )}
+              <p className={cn('microlabel px-3 mb-1.5', collapsed && 'invisible')}>
+                More
+              </p>
               <div className="space-y-0.5">
                 <button
                   onClick={() => setMoreOpen(!moreOpen)}
                   aria-expanded={moreOpen}
+                  aria-label="More"
+                  title="More"
                   className={cn(
-                    'w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200',
+                    'w-full flex items-center gap-3 px-3 py-2 h-9 rounded-xl text-[13px] font-medium transition-all duration-200',
                     'text-surface-400 hover:text-surface-100 hover:bg-surface-800/60 active:scale-[0.98]',
                     collapsed && 'justify-center px-2',
                   )}

@@ -17,6 +17,7 @@ vi.mock('@/services/demo', () => ({
 import api from '@/services/api'
 import { fetchSetupStatus, fetchDemoWorkspace } from '@/services/demo'
 import { useAuthStore } from '@/stores/authStore'
+import { useUIStore } from '@/stores/uiStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { keys } from '@/api/keys'
 
@@ -235,6 +236,42 @@ describe('Sidebar brand link', () => {
     const panel = menu.closest('div[class*="solid-panel"]')
     expect(panel).not.toBeNull()
     expect(panel!.className).not.toContain('glass-panel')
+  })
+
+  it('collapsed sidebar keeps section labels in place (invisible, not unmounted)', async () => {
+    // Regression (launch issue 27): collapsing unmounted the section
+    // labels and the search trigger, so every nav row below shifted
+    // up and a click aimed at Memory opened Orchestrators instead.
+    // Labels stay in the DOM now, just invisible, so rows never move.
+    useUIStore.setState({ sidebarCollapsed: true })
+    try {
+      renderSidebar()
+
+      await screen.findByRole('link', { name: 'Agents' })
+      for (const label of ['Overview', 'Build', 'Data', 'Test & Ship', 'Access']) {
+        expect(screen.getByText(label)).toHaveClass('invisible')
+      }
+      // Icon-only links keep a name and a hover tooltip, so aiming at
+      // one icon can never silently land on its neighbour.
+      const memory = screen.getByRole('link', { name: 'Memory' })
+      expect(memory).toHaveAttribute('title', 'Memory')
+      expect(memory).toHaveAttribute('href', '/memory')
+      // Fixed row height in both states: expanded rows measure the
+      // 13px label, collapsed rows only the 18px icon.
+      expect(memory).toHaveClass('h-9')
+      expect(screen.getByRole('link', { name: 'Orchestrators' })).toHaveClass('h-9')
+      expect(screen.getByRole('button', { name: 'More' })).toHaveClass('h-9')
+    } finally {
+      useUIStore.setState({ sidebarCollapsed: false })
+    }
+  })
+
+  it('section labels are visible when the sidebar is expanded', async () => {
+    renderSidebar()
+
+    await screen.findByRole('link', { name: 'Agents' })
+    expect(screen.getByText('Build')).not.toHaveClass('invisible')
+    expect(screen.getByRole('link', { name: 'Memory' })).toHaveAttribute('title', 'Memory')
   })
 })
 
