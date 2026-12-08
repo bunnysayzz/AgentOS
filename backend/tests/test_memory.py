@@ -276,7 +276,9 @@ class TestAgentDeleteKeepsWorkspaceMemory:
             f"/api/v1/workspaces/{test_workspace['id']}/agents/{agent['id']}",
             headers=auth_headers,
         )
-        assert resp.status_code == 204
+        assert resp.status_code == 200
+        assert resp.json()["deleted"] is True
+        assert resp.json()["affected_workflows"] == []
         resp = await client.get(
             f"/api/v1/workspaces/{test_workspace['id']}/memory/sessions",
             headers=auth_headers,
