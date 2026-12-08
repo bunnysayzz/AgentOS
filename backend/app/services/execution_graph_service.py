@@ -121,13 +121,79 @@ async def list_execution_nodes(db: AnyDB, execution_id: str) -> list[dict]:
     return rows
 
 
+async def _run_totals(db: AnyDB, execution_id: str) -> tuple[int, float, int]:
+    """Tokens, cost and duration for an execution with no graph nodes.
+
+    Agent and team runs never write graph nodes, so node-only sums
+    report a run that spent tokens as 0 nodes / 0 ms / $0 / 0 tokens
+    while the trace below shows the real spend. The fallback reads
+    the linked runs' ledger totals instead: ``ledger_usage`` sums the
+    LLM-call ledger, the same source the trace reads, never a second
+    bookkeeping path. Failed runs count the same as completed ones:
+    a run that spent tokens before failing still spent them, and a
+    run that never finished still has its ledger rows summed live
+    instead of trusting a possibly stale row.
+    """
+    from app.services import run_store, workflow_service
+
+    runs: list[dict] = []
+    seen: set[str] = set()
+
+    def _add(row: dict | None) -> None:
+        if row is not None and str(row["id"]) not in seen:
+            seen.add(str(row["id"]))
+            runs.append(row)
+
+    _add(await run_store.get_run(db, str(execution_id)))
+    for row in db.query(run_store.RUNS, "execution_id", str(execution_id)):
+        _add(row)
+
+    total_tokens = 0
+    total_cost = 0.0
+    total_duration = 0
+    for row in runs:
+        usage = run_store.ledger_usage(db, str(row["id"]))
+        total_tokens += usage["total_tokens"]
+        total_cost += usage["cost_usd"]
+        total_duration += row.get("duration_ms") or 0
+
+    execution = None
+    if not runs:
+        # A workflow execution with no runs and no nodes: report the
+        # execution row's own totals instead of zeros.
+        execution = await workflow_service.get_execution(db, str(execution_id))
+        if execution is not None:
+            total_tokens = execution.get("total_tokens") or 0
+            total_cost = execution.get("total_cost_usd") or 0.0
+            total_duration = execution.get("duration_ms") or 0
+    elif total_duration == 0:
+        # Wall time, not summed child time, when the row has it.
+        execution = await workflow_service.get_execution(db, str(execution_id))
+        if execution is not None and execution.get("duration_ms"):
+            total_duration = execution.get("duration_ms") or 0
+
+    return total_duration, round(total_cost, 6), total_tokens
+
+
 async def get_execution_graph(db: AnyDB, execution_id: str) -> tuple[list[dict], dict]:
-    """Get full execution graph with summary stats."""
+    """Get full execution graph with summary stats.
+
+    With nodes the stats are the node sums, as before. With no nodes
+    the stats fall back to the linked runs' ledger totals (see
+    :func:`_run_totals`): an agent or team run has no graph nodes,
+    and reporting zeros for it contradicted the trace, which reads
+    the same ledger. The node count stays the count of graph rows.
+    """
     nodes = await list_execution_nodes(db, execution_id)
 
-    total_duration = sum(r.get("duration_ms") or 0 for r in nodes)
-    total_cost = sum(r.get("cost_usd") or 0 for r in nodes)
-    total_tokens = sum((r.get("prompt_tokens") or 0) + (r.get("completion_tokens") or 0) for r in nodes)
+    if nodes:
+        total_duration = sum(r.get("duration_ms") or 0 for r in nodes)
+        total_cost = sum(r.get("cost_usd") or 0 for r in nodes)
+        total_tokens = sum(
+            (r.get("prompt_tokens") or 0) + (r.get("completion_tokens") or 0) for r in nodes
+        )
+    else:
+        total_duration, total_cost, total_tokens = await _run_totals(db, execution_id)
 
     stats = {
         "total_duration_ms": total_duration,
@@ -342,8 +408,20 @@ async def get_execution_trace(db: AnyDB, execution_id: str) -> dict | None:
     if ws_id is None and runs:
         ws_id = runs[0].get("workspace_id")
 
-    ledger_tokens = sum(c.get("total_tokens") or 0 for c in llm_calls)
-    ledger_cost = round(float(sum(c.get("cost_usd") or 0 for c in llm_calls)), 6)
+    # Failed provider attempts are not spend: the simulated "all
+    # providers unavailable" reply carries estimated tokens for a
+    # call that never happened, and the per-provider fallback rows
+    # carry zeros. The run rows, the dashboard and the budget all
+    # exclude them (see run_store.ledger_usage); the trace headline
+    # used to count them, so a failed run showed phantom tokens the
+    # run row did not have. The rows stay listed below with their
+    # is_error flag, only the totals skip them.
+    ledger_tokens = sum(
+        c.get("total_tokens") or 0 for c in llm_calls if not c.get("is_error")
+    )
+    ledger_cost = round(
+        float(sum(c.get("cost_usd") or 0 for c in llm_calls if not c.get("is_error"))), 6
+    )
     run_tokens = sum(r.get("total_tokens") or 0 for r in runs)
     run_cost = round(float(sum(r.get("cost_usd") or 0 for r in runs)), 6)
     graph_cost = round(graph_stats.get("total_cost_usd") or 0.0, 6)
@@ -402,9 +480,16 @@ async def get_execution_trace(db: AnyDB, execution_id: str) -> dict | None:
             # in, so a drift between them is visible, not averaged away.
             "tokens": ledger_tokens,
             "cost_usd": ledger_cost,
+            # The badge is a real comparison, on cost and on tokens:
+            # a missing source used to count as agreement (a zero on
+            # any side passed), so a run with no graph nodes showed
+            # "Totals agree" next to cards reading 0 and a trace
+            # showing spend. With the graph stats falling back to the
+            # ledger when there are no nodes, a consistent run still
+            # agrees; anything else shows the mismatch honestly.
             "totals_agree": (
-                (ledger_cost == graph_cost or graph_cost == 0.0)
-                and (ledger_cost == run_cost or run_cost == 0.0)
+                ledger_cost == graph_cost == run_cost
+                and ledger_tokens == graph_tokens == run_tokens
             ),
         },
     }

@@ -5,9 +5,16 @@ from uuid import UUID
 
 import pytest
 
-from app.core.enums import NodeStatus, NodeType, WorkflowStatus
+from app.core.enums import LLMProvider, NodeStatus, NodeType, WorkflowStatus
 from app.schemas.workflow import WorkflowCreate
-from app.services import agent_service, execution_graph_service, run_store, workflow_service
+from app.services import (
+    agent_service,
+    execution_graph_service,
+    mcp_service,
+    run_store,
+    workflow_service,
+)
+from app.services.model_pricing import calculate_cost
 
 
 async def _create_execution(client, auth_headers, ws_id):
@@ -236,3 +243,174 @@ class TestRecentExecutions:
         self, client, auth_headers, test_workspace
     ):
         assert await self._recent(client, auth_headers, test_workspace["id"]) == []
+
+class TestGraphTotalsAgreeWithTrace:
+    """B4: the graph cards and the trace must read the same totals.
+
+    Agent and team runs never write graph nodes, so the old node-only
+    sums reported 0 nodes / 0 ms / $0 / 0 tokens for a run that spent
+    tokens, while the trace showed the spend, and the badge still said
+    the totals agree. The graph summary now falls back to the linked
+    runs' ledger totals, and the badge is a real comparison.
+    """
+
+    async def _agent_row(self, client, auth_headers, ws_id, db_session):
+        agent = (
+            await client.post(
+                f"/api/v1/workspaces/{ws_id}/agents/",
+                json={"name": "Totals Agent", "model_name": "gpt-4o-mini"},
+                headers=auth_headers,
+            )
+        ).json()
+        return await agent_service.get_agent_by_id(db_session, agent["id"])
+
+    async def _run_with_call(
+        self, client, auth_headers, ws_id, db_session,
+        prompt=100, completion=19, status="completed", error_call=False,
+    ):
+        """A finished run with one ledger call (plus, optionally, a
+        failed provider attempt carrying phantom tokens)."""
+        agent_row = await self._agent_row(client, auth_headers, ws_id, db_session)
+        run = await run_store.create_run(db_session, agent_row, "hi")
+        cost = calculate_cost("gpt-4o-mini", prompt, completion)
+        mcp_service._record_call(
+            db_session, ws_id, agent_row["id"], None, LLMProvider.OPENAI,
+            "gpt-4o-mini", None, [{"role": "user", "content": "hi"}],
+            0.7, None, "hello", "stop", prompt, completion, cost, 90,
+            False, None, False, trace_id=str(run["id"]),
+        )
+        if error_call:
+            mcp_service._record_call(
+                db_session, ws_id, agent_row["id"], None, LLMProvider.OPENAI,
+                "gpt-4o-mini", None, [{"role": "user", "content": "hi"}],
+                0.7, None, "", "error", 500, 500,
+                calculate_cost("gpt-4o-mini", 500, 500), 90,
+                True, "all providers unavailable", False,
+                trace_id=str(run["id"]),
+            )
+        run["started_at"] = "2026-12-01T00:00:00+00:00"
+        run = run_store.finish_run(
+            db_session, run, status=status,
+            output="hello" if status == "completed" else None,
+            error_message=None if status == "completed" else "boom",
+        )
+        return run, cost
+
+    async def _graph_and_trace(self, client, auth_headers, ws_id, run_id):
+        graph = await client.get(
+            f"/api/v1/workspaces/{ws_id}/executions/{run_id}/graph",
+            headers=auth_headers,
+        )
+        assert graph.status_code == 200, graph.text
+        trace = await client.get(
+            f"/api/v1/workspaces/{ws_id}/executions/{run_id}/trace",
+            headers=auth_headers,
+        )
+        assert trace.status_code == 200, trace.text
+        return graph.json(), trace.json()
+
+    async def test_run_without_nodes_reports_ledger_totals(
+        self, client, auth_headers, test_workspace, db_session
+    ):
+        ws_id = test_workspace["id"]
+        run, cost = await self._run_with_call(
+            client, auth_headers, ws_id, db_session
+        )
+
+        graph, trace = await self._graph_and_trace(
+            client, auth_headers, ws_id, run["id"]
+        )
+        # The cards: the run's real spend, not zeros.
+        assert graph["nodes"] == []
+        assert graph["total_tokens"] == 119
+        assert graph["total_cost_usd"] == pytest.approx(cost)
+        assert graph["total_duration_ms"] == run["duration_ms"]
+        assert graph["total_duration_ms"] > 0
+        # The trace headline says the same numbers, and the badge agrees.
+        assert trace["totals"]["tokens"] == 119
+        assert trace["totals"]["cost_usd"] == pytest.approx(cost)
+        assert trace["totals"]["ledger_tokens"] == 119
+        assert trace["totals"]["graph_tokens"] == 119
+        assert trace["totals"]["run_tokens"] == 119
+        assert trace["totals"]["totals_agree"] is True
+
+    async def test_failed_run_without_nodes_reports_ledger_totals(
+        self, client, auth_headers, test_workspace, db_session
+    ):
+        # Same contradiction live for failed run 945140e1: cards 0,
+        # trace 108 tokens. A run that spent tokens before failing
+        # still spent them.
+        ws_id = test_workspace["id"]
+        run, cost = await self._run_with_call(
+            client, auth_headers, ws_id, db_session,
+            prompt=90, completion=18, status="failed",
+        )
+
+        graph, trace = await self._graph_and_trace(
+            client, auth_headers, ws_id, run["id"]
+        )
+        assert graph["nodes"] == []
+        assert graph["total_tokens"] == 108
+        assert graph["total_cost_usd"] == pytest.approx(cost)
+        assert trace["totals"]["tokens"] == 108
+        assert trace["totals"]["totals_agree"] is True
+
+    async def test_failed_provider_attempt_is_not_spend(
+        self, client, auth_headers, test_workspace, db_session
+    ):
+        ws_id = test_workspace["id"]
+        run, cost = await self._run_with_call(
+            client, auth_headers, ws_id, db_session, error_call=True
+        )
+
+        graph, trace = await self._graph_and_trace(
+            client, auth_headers, ws_id, run["id"]
+        )
+        # The error row's 1000 phantom tokens move no total, but the
+        # row itself stays listed in the trace.
+        assert graph["total_tokens"] == 119
+        assert graph["total_cost_usd"] == pytest.approx(cost)
+        assert trace["totals"]["tokens"] == 119
+        assert trace["totals"]["cost_usd"] == pytest.approx(cost)
+        assert trace["totals"]["totals_agree"] is True
+        assert len(trace["llm_calls"]) == 2
+        assert any(c["is_error"] for c in trace["llm_calls"])
+
+    async def test_badge_says_differ_when_node_totals_are_missing(
+        self, client, auth_headers, test_workspace, db_session
+    ):
+        # A node that recorded no usage while the ledger has spend:
+        # the old badge called that agreement (a zero on the graph
+        # side passed). The totals really differ, so it must say so.
+        execution = await _create_execution(client, auth_headers, test_workspace["id"])
+        eid = execution["id"]
+        node = await execution_graph_service.create_node(
+            db_session,
+            execution_id=UUID(eid),
+            node_type=NodeType.LLM_CALL,
+            node_name="gpt-4o-mini call",
+            model_name="gpt-4o-mini",
+        )
+        await execution_graph_service.update_node_status(
+            db_session, node, status=NodeStatus.COMPLETED,
+            output_data={"answer": "hi there"}, duration_ms=100,
+        )
+        agent_row = await self._agent_row(client, auth_headers, test_workspace["id"], db_session)
+        mcp_service._record_call(
+            db_session, test_workspace["id"], agent_row["id"], UUID(eid),
+            LLMProvider.OPENAI, "gpt-4o-mini", None,
+            [{"role": "user", "content": "hi"}],
+            0.7, None, "hello", "stop", 100, 50,
+            calculate_cost("gpt-4o-mini", 100, 50), 90,
+            False, None, False,
+        )
+
+        trace = await client.get(
+            f"/api/v1/workspaces/{test_workspace['id']}/executions/{eid}/trace",
+            headers=auth_headers,
+        )
+        assert trace.status_code == 200, trace.text
+        totals = trace.json()["totals"]
+        assert totals["ledger_tokens"] == 150
+        assert totals["graph_tokens"] == 0
+        assert totals["totals_agree"] is False
