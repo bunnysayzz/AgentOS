@@ -227,6 +227,7 @@ describe('Layout document titles', () => {
           <Routes>
             <Route element={<Layout />}>
               <Route path="/orchestrators" element={<div>orchestrators</div>} />
+              <Route path="/teams" element={<div>teams</div>} />
               <Route path="/settings" element={<div>settings</div>} />
               <Route path="/invites" element={<div>invites</div>} />
               <Route path="/invite/:token" element={<div>invite</div>} />
@@ -244,6 +245,7 @@ describe('Layout document titles', () => {
 
   it.each([
     ['/orchestrators', 'Orchestrators'],
+    ['/teams', 'Teams'],
     ['/settings', 'Settings'],
     ['/invites', 'Invites'],
     ['/invite/abc123', 'Accept invite'],
