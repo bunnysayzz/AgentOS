@@ -65,9 +65,13 @@ describe('persisted payload', () => {
     client.clear()
   })
 
-  it('never persists api keys or secrets', () => {
+  it('never persists api keys, secrets, or the workflow list', () => {
     expect(isPersistableQueryKey(keys.apiKeys)).toBe(false)
     expect(isPersistableQueryKey(keys.secrets('ws-1'))).toBe(false)
+    // The workflow list carries the DAG the canvas loads exactly
+    // once per id: a pre-save snapshot hydrated at reload would
+    // lock the canvas onto the old graph.
+    expect(isPersistableQueryKey(keys.workflows('ws-1'))).toBe(false)
     expect(isPersistableQueryKey(keys.agents('ws-1'))).toBe(true)
     expect(isPersistableQueryKey(keys.dashboardStats('ws-1'))).toBe(true)
   })
@@ -89,6 +93,7 @@ describe('persisted cache round trip', () => {
     const writer = createQueryClient()
     writer.setQueryData(keys.agents('ws-1'), [{ id: 'a-1', name: 'Test' }])
     writer.setQueryData(keys.apiKeys, [{ id: 'k-1', prefix: 'sk-live' }])
+    writer.setQueryData(keys.workflows('ws-1'), [{ id: 'w-1', dag_definition: { nodes: [], edges: [] } }])
     await vi.advanceTimersByTimeAsync(1500)
 
     const stored = window.localStorage.getItem(PERSISTED_CACHE_KEY)
@@ -96,10 +101,12 @@ describe('persisted cache round trip', () => {
     const state = parsePersistedPayload(stored)
     expect(state?.queries.map((q) => q.queryKey)).toContainEqual(keys.agents('ws-1'))
     expect(state?.queries.map((q) => q.queryKey)).not.toContainEqual(keys.apiKeys)
+    expect(state?.queries.map((q) => q.queryKey)).not.toContainEqual(keys.workflows('ws-1'))
 
     const reader = createQueryClient()
     expect(reader.getQueryData(keys.agents('ws-1'))).toEqual([{ id: 'a-1', name: 'Test' }])
     expect(reader.getQueryData(keys.apiKeys)).toBeUndefined()
+    expect(reader.getQueryData(keys.workflows('ws-1'))).toBeUndefined()
     writer.clear()
     reader.clear()
   })

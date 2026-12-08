@@ -30,8 +30,18 @@ export const PERSISTED_CACHE_MAX_AGE_MS = 24 * 60 * 60_000
 export const PERSISTED_CACHE_MAX_BYTES = 512 * 1024
 
 // First key segment of queries that must never be written to
-// localStorage: key material and secret values.
-const NON_PERSISTABLE_PREFIXES = ['api-keys', 'secrets'] as const
+// localStorage.
+// - api-keys, secrets: key material and secret values must not sit
+//   in localStorage beyond the session that fetched them.
+// - workflows: the list carries each workflow's DAG, and the canvas
+//   loads it exactly once per workflow id (the loadedForRef guard in
+//   WorkflowCanvas, so a background refetch never clobbers
+//   in-progress edits). A reload that hydrated a pre-save snapshot
+//   would lock the canvas onto the old DAG with no correction: the
+//   canvas save/reload e2e caught it (1 node instead of 3 after
+//   autosave). The list still caches in memory (gcTime), it just
+//   never survives a reload.
+const NON_PERSISTABLE_PREFIXES = ['api-keys', 'secrets', 'workflows'] as const
 
 export function isPersistableQueryKey(queryKey: readonly unknown[]): boolean {
   const first = queryKey[0]
