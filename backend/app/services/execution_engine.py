@@ -23,7 +23,7 @@ import logging
 import random
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
@@ -160,14 +160,34 @@ def schedule(db: AnyDB, coro_factory) -> asyncio.Task:
 
 
 def _user_text_from_input(input_data: dict | None) -> str:
-    """Extract a user message from an agent execution's input_data."""
+    """Extract a user message from an agent execution's input_data.
+
+    ``"value"`` is the plain-text case: ``_node_input`` wraps a bare
+    string input as ``{"value": raw}``, so a team or agent node fed
+    plain text used to see the JSON ``'{"value": "Research this"}'``
+    instead of the text itself.
+    """
     data = input_data or {}
-    for key in ("input", "message", "task", "prompt"):
+    for key in ("input", "message", "task", "prompt", "value"):
         if data.get(key):
             return str(data[key])
     if data:
         return json.dumps(data, default=str)
     return "Run the agent."
+
+
+def _snapshot_with_waits(base_snapshot: dict | None, **fields) -> dict:
+    """Build a new run snapshot, carrying persisted wait deadlines over.
+
+    Wait nodes store their resume deadline under ``snapshot["waits"]``;
+    every snapshot rewrite in the engine must keep it, or a restart
+    mid-wait loses the deadline and re-waits from zero.
+    """
+    snapshot = dict(fields)
+    waits = (base_snapshot or {}).get("waits")
+    if waits:
+        snapshot["waits"] = waits
+    return snapshot
 
 
 # ─── Agent execution (driven by the shared runtime) ────────────
@@ -604,8 +624,14 @@ async def _run_tool_once(
 
 
 def _topological_order(nodes: list[dict], edges: list[dict]) -> list[dict]:
-    """Return nodes in a valid execution order (Kahn's algorithm)."""
+    """Return nodes in a valid execution order (Kahn's algorithm).
+
+    Ties break by canvas order (the order nodes were defined in the
+    DAG), not by node id: branches run in the order the user laid
+    them out, so a merge appends branch outputs in canvas order.
+    """
     node_ids = [n.get("id") for n in nodes if n.get("id")]
+    definition_index = {nid: i for i, nid in enumerate(node_ids)}
     adj: dict[str, list[str]] = {nid: [] for nid in node_ids}
     indegree: dict[str, int] = {nid: 0 for nid in node_ids}
 
@@ -620,7 +646,7 @@ def _topological_order(nodes: list[dict], edges: list[dict]) -> list[dict]:
     by_id = {n.get("id"): n for n in nodes}
 
     while queue:
-        queue.sort()
+        queue.sort(key=lambda nid: definition_index.get(nid, 0))
         nid = queue.pop(0)
         if nid in by_id:
             order.append(by_id[nid])
@@ -633,6 +659,65 @@ def _topological_order(nodes: list[dict], edges: list[dict]) -> list[dict]:
     if len(order) < len(node_ids):
         return [n for n in nodes if n not in order]
     return order
+
+
+def _order_early_merges(nodes: list[dict], edges: list[dict], order: list[dict]) -> list[dict]:
+    """Move ``wait_for_all=false`` merges to just after their first input.
+
+    The walker is sequential, so without this a merge is only reached
+    once every branch has run, and ``wait_for_all=false`` behaves
+    exactly like ``wait_for_all=true``. Sitting right after its
+    earliest source, the merge fires on the first branch that arrives
+    and later branches are ignored. A merge whose first branch was
+    skipped is deferred by the walker until a later branch arrives.
+    """
+    order = list(order)
+
+    def _positions() -> dict:
+        return {n.get("id"): i for i, n in enumerate(order)}
+
+    for node in nodes:
+        if (node.get("type") or "").lower() != "merge":
+            continue
+        if (node.get("config") or {}).get("wait_for_all", True) is not False:
+            continue
+        if node not in order:
+            continue
+        sources = [e.get("source") for e in edges if e.get("target") == node.get("id")]
+        pos = _positions()
+        source_positions = [pos[s] for s in sources if s in pos]
+        if not source_positions:
+            continue
+        first_source_pos = min(source_positions)
+        merge_pos = pos[node.get("id")]
+        if merge_pos < first_source_pos:
+            continue  # cyclic fallback order; leave it alone
+        if merge_pos == first_source_pos + 1:
+            continue
+        order.remove(node)
+        pos = _positions()
+        source_positions = [pos[s] for s in sources if s in pos]
+        if not source_positions:
+            order.append(node)
+            continue
+        order.insert(min(source_positions) + 1, node)
+    return order
+
+
+def _undecided_merge_sources(node_id: str, edges: list[dict], context: dict) -> list[str]:
+    """Incoming sources of a merge that have not resolved yet.
+
+    A source counts as decided when the run context holds its output
+    (executed nodes and skipped nodes both land there) or when it is
+    the trigger, which is always live. Anything else has not run yet.
+    """
+    return [
+        e.get("source")
+        for e in edges
+        if e.get("target") == node_id
+        and e.get("source") not in context
+        and e.get("source") != "trigger"
+    ]
 
 
 def _node_input(node: dict, context: dict) -> dict:
@@ -786,6 +871,7 @@ def _node_active(
     condition_results: dict,
     branch_results: dict | None = None,
     node: dict | None = None,
+    context: dict | None = None,
 ) -> bool:
     """Decide whether a node runs, from its incoming edges.
 
@@ -797,9 +883,22 @@ def _node_active(
 
     Labelled edges (``label``) come from switch nodes and router-mode
     agent nodes: the edge is live only when the source node's chosen
-    label equals the edge label. A merge node with ``wait_for_all``
-    true is the exception to the any-live-edge rule: it runs only when
-    every wired branch arrived, so a skipped branch holds it back.
+    label equals the edge label. An edge from the trigger is always
+    live: the trigger payload is only seeded into the context when the
+    run carries input, so a context check must not gate on it.
+
+    A merge node with ``wait_for_all`` true is the exception to the
+    any-live-edge rule: it runs once every wired branch has resolved,
+    and a branch that was skipped counts as arrived empty (the merge
+    runner already tolerates partial input), instead of holding the
+    merge back forever. A branch whose source has not been decided
+    yet still holds it back. With ``wait_for_all`` false the merge
+    runs on the first live branch; the walker places it right after
+    its first input, so later branches have not run yet when it fires.
+
+    ``context`` (run outputs so far) is only consulted for plain
+    edges: a source that has not produced output yet is not live.
+    Callers that do not pass it keep the old behaviour.
     """
     branch_results = branch_results or {}
     incoming = [e for e in edges if e.get("target") == node_id]
@@ -807,25 +906,36 @@ def _node_active(
         return True
     config = (node or {}).get("config") or {}
     if (node or {}).get("type") in ("merge",) and config.get("wait_for_all", True):
-        # Synchronisation point: every wired branch must have arrived.
+        # Synchronisation point: every wired branch must have resolved.
+        # A skipped branch, or one whose condition/label did not match,
+        # arrived empty; only a source that has not been decided yet
+        # holds the merge back.
         for edge in incoming:
             source = edge.get("source")
             if source in skipped:
-                return False
+                continue
             label = edge.get("condition")
             if label is not None:
                 if str(label).lower() in ("true", "false"):
-                    if condition_results.get(source) != (str(label).lower() == "true"):
+                    if source not in condition_results:
                         return False
+                    if condition_results.get(source) != (str(label).lower() == "true"):
+                        continue
                 continue
             edge_label = edge.get("label")
-            if edge_label is not None and branch_results.get(source) != str(edge_label):
-                return False
+            if edge_label is not None:
+                if source not in branch_results:
+                    return False
+                if branch_results.get(source) != str(edge_label):
+                    continue
+                continue
         return True
     for edge in incoming:
         source = edge.get("source")
         if source in skipped:
             continue
+        if source == "trigger":
+            return True
         label = edge.get("condition")
         if label is not None:
             if str(label).lower() in ("true", "false"):
@@ -836,6 +946,8 @@ def _node_active(
         if edge_label is not None:
             if branch_results.get(source) == str(edge_label):
                 return True
+            continue
+        if context is not None and source not in context:
             continue
         return True
     return False
@@ -1114,6 +1226,7 @@ async def _execute_workflow_node(
         return await _run_workflow_orchestrator(
             db, workflow, execution, node, node_input, graph_nodes,
             parent_node_id=parent_node_id, call_depth=call_depth,
+            context=context,
         )
 
     if ntype == "guardrail":
@@ -1369,6 +1482,7 @@ async def _run_workflow_orchestrator(
     graph_nodes: dict,
     parent_node_id: str | None = None,
     call_depth: int = 0,
+    context: dict | None = None,
 ) -> dict:
     """Run an orchestrator as one node, with the call-depth guard.
 
@@ -1389,8 +1503,11 @@ async def _run_workflow_orchestrator(
     orchestrator = await orchestrator_service.get_orchestrator_by_id(db, str(orchestrator_id))
     if orchestrator is None or str(orchestrator.get("workspace_id") or "") != str(workflow["workspace_id"]):
         raise ValueError(f"Orchestrator '{orchestrator_id}' not found in workspace")
+    # Input templates render against the run context, like agent node
+    # prompts do: {{upstream.output}} and {{trigger.form.name}} resolve
+    # instead of reaching the orchestrator as literal braces.
     input_text = _render_template(
-        str(config.get("input") or ""), {}, execution.get("input_data")
+        str(config.get("input") or ""), context or {}, execution.get("input_data")
     ) if config.get("input") else _user_text_from_input(node_input)
     gnode = await execution_graph_service.create_node(
         db,
@@ -1725,9 +1842,11 @@ async def _run_workflow_wait(
 ) -> dict:
     """Pause the run for ``seconds`` (max 3600) or until ``until``.
 
-    The wait sleeps in-process: a deploy mid-wait restarts the run
-    from the snapshot, and the node re-waits from the start. Long waits
-    belong on a schedule, not on this node.
+    The deadline is persisted on the execution snapshot before
+    sleeping, so a deploy or restart mid-wait resumes from the
+    remaining time instead of re-waiting the full duration. The
+    deadline is cleared when the wait completes, so a loop that
+    re-enters the node waits the full duration again.
     """
     config = node.get("config") or {}
     seconds = config.get("seconds")
@@ -1745,6 +1864,30 @@ async def _run_workflow_wait(
     if delay is None:
         raise ValueError("Wait node needs config.seconds or config.until")
     delay = min(delay, 3600.0)
+    # Key includes the parent graph node so two loops with a same-id
+    # wait node in their bodies do not share one deadline.
+    wait_key = f"{parent_node_id}:{node.get('id')}" if parent_node_id else str(node.get("id"))
+    fresh = await workflow_service.get_execution(db, execution["id"])
+    if fresh is not None:
+        execution = fresh
+    snapshot = dict(execution.get("snapshot") or {})
+    waits = dict(snapshot.get("waits") or {})
+    stored_deadline = waits.get(wait_key)
+    if stored_deadline:
+        try:
+            deadline = datetime.fromisoformat(str(stored_deadline).replace("Z", "+00:00"))
+            if deadline.tzinfo is None:
+                deadline = deadline.replace(tzinfo=timezone.utc)
+            delay = max(0.0, (deadline - datetime.now(timezone.utc)).total_seconds())
+        except ValueError:
+            # Corrupt stored deadline: fall through to a fresh full wait.
+            stored_deadline = None
+    if not stored_deadline:
+        deadline = datetime.now(timezone.utc) + timedelta(seconds=delay)
+        waits[wait_key] = deadline.isoformat()
+        snapshot["waits"] = waits
+        execution["snapshot"] = snapshot
+        db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
     gnode = await execution_graph_service.create_node(
         db,
         execution["id"],
@@ -1763,6 +1906,17 @@ async def _run_workflow_wait(
         db, gnode, NodeStatus.COMPLETED, output_data=output,
         duration_ms=int((time.monotonic() - started) * 1000),
     )
+    # Wait done: drop the deadline so a later re-entry (next loop
+    # iteration) starts a fresh wait instead of reusing an expired one.
+    fresh = await workflow_service.get_execution(db, execution["id"])
+    if fresh is not None:
+        snapshot = dict(fresh.get("snapshot") or {})
+        waits = dict(snapshot.get("waits") or {})
+        if wait_key in waits:
+            del waits[wait_key]
+            snapshot["waits"] = waits
+            fresh["snapshot"] = snapshot
+            db.set(workflow_service.WORKFLOW_EXECUTIONS, fresh["id"], fresh)
     return output
 
 
@@ -2445,16 +2599,17 @@ async def _run_workflow_agent(
                 duration_ms=int((time.monotonic() - started) * 1000),
             )
             await workflow_service.request_approval(db, execution)
-            execution["snapshot"] = {
-                "context": context or {},
-                "completed_nodes": sorted(
+            execution["snapshot"] = _snapshot_with_waits(
+                execution.get("snapshot"),
+                context=context or {},
+                completed_nodes=sorted(
                     ((execution.get("snapshot") or {}).get("completed_nodes") or [])
                 ),
-                "pending_node": node.get("id"),
-                "approval_node_id": gnode["id"],
-                "pending_agent_run_id": result.get("run_id"),
-                "call_depth": (execution.get("snapshot") or {}).get("call_depth", 0),
-            }
+                pending_node=node.get("id"),
+                approval_node_id=gnode["id"],
+                pending_agent_run_id=result.get("run_id"),
+                call_depth=(execution.get("snapshot") or {}).get("call_depth", 0),
+            )
             db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
             return {
                 "_parked": True,
@@ -2744,20 +2899,21 @@ async def _run_workflow_tool(
                     duration_ms=int((time.monotonic() - started) * 1000),
                 )
                 await workflow_service.request_approval(db, execution)
-                execution["snapshot"] = {
-                    "context": context or {},
-                    "completed_nodes": sorted(snapshot.get("completed_nodes") or []),
-                    "pending_node": node.get("id"),
-                    "approval_node_id": gnode["id"],
-                    "pending_tool": {
+                execution["snapshot"] = _snapshot_with_waits(
+                    snapshot,
+                    context=context or {},
+                    completed_nodes=sorted(snapshot.get("completed_nodes") or []),
+                    pending_node=node.get("id"),
+                    approval_node_id=gnode["id"],
+                    pending_tool={
                         "node_id": node.get("id"),
                         "tool_id": str(tool.get("id") or ""),
                         "tool": tool_name,
                         "args": node_input,
                         "reason": reason,
                     },
-                    "call_depth": snapshot.get("call_depth", 0),
-                }
+                    call_depth=snapshot.get("call_depth", 0),
+                )
                 db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
                 return {
                     "_parked": True,
@@ -2849,14 +3005,21 @@ async def _walk_dag(
     the next node boundary; the walk returns parked so the caller does
     not complete the run, and the snapshot already holds the progress.
     """
-    order = _topological_order(nodes, edges)
+    order = _order_early_merges(nodes, edges, _topological_order(nodes, edges))
     skipped: set = set()
     condition_results: dict = {}
     branch_results: dict = {}
     gate_marked = False
     completed = completed_nodes if completed_nodes is not None else set()
 
-    for node in order:
+    # Index loop, not `for node in order`: a wait_for_all=false merge
+    # whose first branch was skipped is moved later in the list (see
+    # below) instead of being marked skipped while a later branch
+    # has not run yet.
+    i = 0
+    while i < len(order):
+        node = order[i]
+        i += 1
         nid = node.get("id")
         if not nid:
             continue
@@ -2871,11 +3034,12 @@ async def _walk_dag(
                 WorkflowExecutionStatus.PAUSED.value,
                 WorkflowExecutionStatus.CANCELLED.value,
             ):
-                fresh["snapshot"] = {
-                    "context": context,
-                    "completed_nodes": sorted(completed),
-                    "call_depth": call_depth,
-                }
+                fresh["snapshot"] = _snapshot_with_waits(
+                    fresh.get("snapshot"),
+                    context=context,
+                    completed_nodes=sorted(completed),
+                    call_depth=call_depth,
+                )
                 db.set(workflow_service.WORKFLOW_EXECUTIONS, fresh["id"], fresh)
                 return context, True
 
@@ -2909,7 +3073,26 @@ async def _walk_dag(
                         branch_results[nid] = label
             continue
 
-        if not _node_active(nid, edges, skipped, condition_results, branch_results, node):
+        if not _node_active(nid, edges, skipped, condition_results, branch_results, node, context):
+            # A wait_for_all=false merge with no live branch yet but a
+            # branch still to come is not dead, it is early: move it to
+            # just after its next undecided source and try again there.
+            # Every move passes at least one unvisited node, so this
+            # terminates; once every source has resolved, the merge
+            # runs on what arrived or is skipped for real.
+            is_early_merge = (node.get("type") or "").lower() == "merge" and (
+                (node.get("config") or {}).get("wait_for_all", True) is False
+            )
+            undecided = _undecided_merge_sources(nid, edges, context) if is_early_merge else []
+            if undecided:
+                order.pop(i - 1)
+                positions = {n.get("id"): j for j, n in enumerate(order)}
+                after = [positions[s] for s in undecided if s in positions]
+                if after:
+                    order.insert(min(after) + 1, node)
+                else:
+                    order.append(node)
+                continue
             gnode = await execution_graph_service.create_node(
                 db, execution["id"], NodeType.FUNCTION,
                 node_name=node.get("name") or nid,
@@ -2945,13 +3128,14 @@ async def _walk_dag(
                 db, gnode, NodeStatus.AWAITING_INPUT
             )
             await workflow_service.request_approval(db, execution)
-            execution["snapshot"] = {
-                "context": context,
-                "completed_nodes": sorted(completed),
-                "pending_node": nid,
-                "approval_node_id": gnode["id"],
-                "call_depth": call_depth,
-            }
+            execution["snapshot"] = _snapshot_with_waits(
+                execution.get("snapshot"),
+                context=context,
+                completed_nodes=sorted(completed),
+                pending_node=nid,
+                approval_node_id=gnode["id"],
+                call_depth=call_depth,
+            )
             db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
             return context, True
 
@@ -2985,11 +3169,12 @@ async def _walk_dag(
             fresh_hb = await workflow_service.get_execution(db, execution["id"])
             if fresh_hb is not None:
                 execution = fresh_hb
-            execution["snapshot"] = {
-                "context": context,
-                "completed_nodes": sorted(completed),
-                "call_depth": call_depth,
-            }
+            execution["snapshot"] = _snapshot_with_waits(
+                execution.get("snapshot"),
+                context=context,
+                completed_nodes=sorted(completed),
+                call_depth=call_depth,
+            )
             db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
 
     return context, False

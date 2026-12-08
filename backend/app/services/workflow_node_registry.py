@@ -395,12 +395,31 @@ def get_node_type(ntype: str | None) -> dict | None:
 
 
 def list_node_types() -> list[dict]:
-    """Registry entries in palette order (group order, then label)."""
+    """Registry entries in palette order (group order, then label).
+
+    The deliver email channel is only offered when SMTP is
+    configured: without it the channel can be picked in the inspector
+    and only fails at save time, which is the bug. Entries are copied
+    so filtering never mutates the shared NODE_TYPES rows.
+    """
+    import copy
+
+    from app.core.config import settings
+
     order = {group: i for i, group in enumerate(GROUP_ORDER)}
-    return sorted(
-        NODE_TYPES,
+    entries = sorted(
+        (copy.deepcopy(e) for e in NODE_TYPES),
         key=lambda e: (order.get(e["group"], len(GROUP_ORDER)), e["label"]),
     )
+    if not settings.smtp_configured:
+        for entry in entries:
+            if entry.get("type") != "deliver":
+                continue
+            channel = ((entry.get("config_schema") or {}).get("properties") or {}).get("channel") or {}
+            enum = channel.get("enum")
+            if isinstance(enum, list) and "email" in enum:
+                channel["enum"] = [c for c in enum if c != "email"]
+    return entries
 
 
 def is_executable(ntype: str | None) -> bool:

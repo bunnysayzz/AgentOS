@@ -53,6 +53,63 @@ export function nextNodeId(): string {
   return `node-${Date.now().toString(36)}-${nodeCounter}`
 }
 
+/**
+ * Regenerate ids for the nested nodes a node carries in its config
+ * (loop bodies: config.nodes / config.edges). Duplicating a loop used
+ * to clone its body ids verbatim, so the copy's body collided with
+ * the original's. Every nested id gets a fresh one, and the edges
+ * and depends_on refs that point at them are remapped, recursively
+ * for loops nested inside loops.
+ */
+function regenerateNestedIds(config: Record<string, unknown>): Record<string, unknown> {
+  const body = config.nodes
+  if (!Array.isArray(body)) return config
+  const remap = new Map<string, string>()
+  for (const n of body) {
+    if (n && typeof n === 'object' && typeof (n as Record<string, unknown>).id === 'string') {
+      remap.set((n as Record<string, unknown>).id as string, nextNodeId())
+    }
+  }
+  const nextNodes = body.map((n) => {
+    if (!n || typeof n !== 'object') return n
+    const node = n as Record<string, unknown>
+    const oldId = typeof node.id === 'string' ? node.id : ''
+    let next: Record<string, unknown> = {
+      ...node,
+      ...(oldId && remap.has(oldId) ? { id: remap.get(oldId) } : {}),
+    }
+    const nested = node.config as Record<string, unknown> | undefined
+    if (nested && Array.isArray(nested.nodes)) {
+      next = { ...next, config: regenerateNestedIds(nested) }
+    }
+    if (Array.isArray(node.depends_on)) {
+      next = {
+        ...next,
+        depends_on: (node.depends_on as unknown[]).map((d) =>
+          typeof d === 'string' && remap.has(d) ? remap.get(d) : d,
+        ),
+      }
+    }
+    return next
+  })
+  const nextEdges = Array.isArray(config.edges)
+    ? (config.edges as unknown[]).map((e) => {
+        if (!e || typeof e !== 'object') return e
+        const edge = e as Record<string, unknown>
+        return {
+          ...edge,
+          ...(typeof edge.source === 'string' && remap.has(edge.source)
+            ? { source: remap.get(edge.source) }
+            : {}),
+          ...(typeof edge.target === 'string' && remap.has(edge.target)
+            ? { target: remap.get(edge.target) }
+            : {}),
+        }
+      })
+    : config.edges
+  return { ...config, nodes: nextNodes, edges: nextEdges }
+}
+
 export interface CanvasStore {
   nodes: CanvasNode[]
   edges: CanvasEdge[]
@@ -378,7 +435,13 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
         // now, not a save block, and the copy saves as-is.
         position: { x: src.position.x, y: src.position.y + rowPitchForNodeType(src.data.nodeType) },
         selected: false,
-        data: { ...structuredClone(src.data), name: `${src.data.name} copy` },
+        data: {
+          ...structuredClone(src.data),
+          name: `${src.data.name} copy`,
+          // Nested ids (loop body nodes) get fresh ids too, or the
+          // copy's body collides with the original's on save.
+          config: regenerateNestedIds(structuredClone(src.data.config)),
+        },
       }
       refresh([...nodes, copy], edges, { history: true })
       set({ selectedNodeId: copyId })
@@ -399,7 +462,13 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
         id: copyId,
         position: { x: copiedNode.position.x, y: copiedNode.position.y + rowPitchForNodeType(copiedNode.data.nodeType) },
         selected: false,
-        data: { ...structuredClone(copiedNode.data), name: `${copiedNode.data.name} copy` },
+        data: {
+          ...structuredClone(copiedNode.data),
+          name: `${copiedNode.data.name} copy`,
+          // Nested ids (loop body nodes) get fresh ids too, or the
+          // paste's body collides with the original's on save.
+          config: regenerateNestedIds(structuredClone(copiedNode.data.config)),
+        },
       }
       refresh([...nodes, copy], edges, { history: true })
       set({ selectedNodeId: copyId })

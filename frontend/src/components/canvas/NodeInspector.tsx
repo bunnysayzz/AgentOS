@@ -674,6 +674,21 @@ export function TriggerSettings({ wsId, workflow }: { wsId: string; workflow: Wo
     onError: (err: unknown) => toast.error('Webhook URL', apiErrorMessage(err, 'Could not load webhook URL (Admin role required)')),
   })
 
+  // The webhook token is Admin-only, so the button is only offered to
+  // callers who can use it. While the check loads the button stays;
+  // once it answers false the button is replaced by a note instead
+  // of a 403 toast. Same gate as the canvas top bar.
+  const { data: webhookAccess } = useQuery({
+    queryKey: ['webhook-access', wsId, workflow.id],
+    queryFn: () =>
+      api
+        .get<{ can_manage_webhook?: boolean }>(`/workspaces/${wsId}/workflows/${workflow.id}/webhook-access`)
+        .then((r) => r.data),
+    enabled: type === 'webhook',
+    staleTime: 5 * 60_000,
+  })
+  const canManageWebhook = webhookAccess ? webhookAccess.can_manage_webhook !== false : true
+
   const saveTrigger = useMutation({
     mutationFn: (patch: Record<string, unknown>) =>
       api.patch(`/workspaces/${wsId}/workflows/${workflow.id}`, patch).then((r) => r.data),
@@ -885,7 +900,7 @@ export function TriggerSettings({ wsId, workflow }: { wsId: string; workflow: Wo
                 {copied === 'webhook-url' ? '✓ Copied' : 'Copy URL'}
               </button>
             </>
-          ) : (
+          ) : canManageWebhook ? (
             <button
               type="button"
               onClick={() => getToken.mutate()}
@@ -894,6 +909,8 @@ export function TriggerSettings({ wsId, workflow }: { wsId: string; workflow: Wo
             >
               {getToken.isPending ? 'Generating…' : 'Get webhook URL'}
             </button>
+          ) : (
+            <p className="text-xs text-surface-500">Webhook URL needs a workspace Admin.</p>
           )}
         </div>
       )}
@@ -912,6 +929,67 @@ export function TriggerSettings({ wsId, workflow }: { wsId: string; workflow: Wo
         data-testid="trigger-save"
       >
         {saveTrigger.isPending ? 'Saving…' : 'Save trigger'}
+      </button>
+    </div>
+  )
+}
+
+/** Single-node re-run with an optional input override. Owns its
+    textarea state so switching nodes clears the draft; keyed by node
+    id by the caller. The override is a JSON object that replaces the
+    node's input for the re-run (the backend's runSingleNode
+    inputOverride); empty means the original input, as before. */
+function RerunNodeBox({
+  nodeId,
+  rerunning,
+  onRerunNode,
+}: {
+  nodeId: string
+  rerunning: boolean
+  onRerunNode: (nodeId: string, inputOverride?: Record<string, unknown> | null) => void
+}) {
+  const [overrideText, setOverrideText] = useState('')
+  const [overrideError, setOverrideError] = useState<string | null>(null)
+  const rerun = () => {
+    const text = overrideText.trim()
+    if (!text) {
+      onRerunNode(nodeId)
+      return
+    }
+    try {
+      const parsed: unknown = JSON.parse(text)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        setOverrideError('Override must be a JSON object.')
+        return
+      }
+      setOverrideError(null)
+      onRerunNode(nodeId, parsed as Record<string, unknown>)
+    } catch {
+      setOverrideError('Override is not valid JSON.')
+    }
+  }
+  return (
+    <div className="space-y-2">
+      <label className="block">
+        <span className="text-xs font-medium text-surface-300">Input override (optional JSON)</span>
+        <textarea
+          value={overrideText}
+          onChange={(e) => setOverrideText(e.target.value)}
+          placeholder='{"key": "value"} — replaces this node’s input for the re-run'
+          rows={2}
+          className="input-field w-full mt-1 py-1.5 text-sm font-mono"
+          data-testid="inspector-rerun-input-override"
+        />
+      </label>
+      {overrideError && <p className="text-xs text-red-400">{overrideError}</p>}
+      <button
+        type="button"
+        onClick={rerun}
+        disabled={rerunning}
+        className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
+        data-testid="inspector-rerun-node"
+      >
+        {rerunning ? 'Re-running…' : 'Re-run this node'}
       </button>
     </div>
   )
@@ -938,7 +1016,7 @@ export default function NodeInspector({
   workflow: WorkflowSummary
   /** Finished watched run (C7): enables re-run and pin actions. */
   runExecution?: import('@/services/graphql').CanvasExecution | null
-  onRerunNode?: (nodeId: string) => void
+  onRerunNode?: (nodeId: string, inputOverride?: Record<string, unknown> | null) => void
   rerunningNodeId?: string | null
   pinnedOutputs?: Record<string, unknown>
   onPinNode?: (nodeId: string, output: unknown) => void
@@ -1145,15 +1223,12 @@ export default function NodeInspector({
                   )}
                   <div className="flex flex-wrap gap-2">
                     {onRerunNode && (
-                      <button
-                        type="button"
-                        onClick={() => onRerunNode(node.id)}
-                        disabled={rerunningNodeId === node.id}
-                        className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
-                        data-testid="inspector-rerun-node"
-                      >
-                        {rerunningNodeId === node.id ? 'Re-running…' : 'Re-run this node'}
-                      </button>
+                      <RerunNodeBox
+                        key={node.id}
+                        nodeId={node.id}
+                        rerunning={rerunningNodeId === node.id}
+                        onRerunNode={onRerunNode}
+                      />
                     )}
                     {runNode.status === 'completed' && runNode.output_data != null && onPinNode && onUnpinNode && (
                       <button

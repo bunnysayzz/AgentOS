@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
-from app.api.deps import get_current_active_user
+from app.api.deps import get_current_active_user, get_current_user_or_guest
 from app.api.workspaces import require_workspace_access, workspace_access
 from app.core.database import get_db
 from app.core.db import AnyDB
@@ -99,7 +99,9 @@ async def update_workflow(
         wf = await workflow_service.update_workflow(db, workflow, wf_in)
         return WorkflowResponse.model_validate(wf)
     except workflow_service.WorkflowError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
+        # The service carries the status: 409 for a stale
+        # expected_version, 400 for everything else.
+        raise HTTPException(status_code=getattr(e, "status_code", status.HTTP_400_BAD_REQUEST), detail=e.message)
 
 
 @router.delete("/{workflow_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -274,6 +276,33 @@ async def cancel_execution(
         return WorkflowExecutionResponse.model_validate(execution)
     except workflow_service.WorkflowError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
+
+
+@router.get("/{workflow_id}/webhook-access")
+async def get_webhook_access(
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    current_user: UserRow = Depends(get_current_user_or_guest),
+    db: AnyDB = Depends(get_db),
+):
+    """Whether the caller may read this workflow's webhook token.
+
+    The token itself is a secret (Admin+ only), so the canvas asks
+    here first and only shows the "Get webhook URL" button to callers
+    who can use it, instead of showing every member a button that
+    fails with a 403 toast. No secret is returned by this endpoint.
+    """
+    try:
+        await require_workspace_access(
+            db,
+            current_user,
+            str(workspace.id),
+            minimum_role=MembershipRole.ADMIN,
+        )
+        can_manage = True
+    except HTTPException:
+        can_manage = False
+    return {"can_manage_webhook": can_manage}
 
 
 @router.get("/{workflow_id}/webhook-token")

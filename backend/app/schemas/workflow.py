@@ -33,6 +33,10 @@ class WorkflowUpdate(BaseModel):
     schedule_cron: str | None = Field(None, max_length=128)
     schedule_timezone: str | None = Field(None, max_length=64)
     timeout_seconds: int | None = None
+    # Optimistic concurrency: the workflow version the edit was based
+    # on. When sent and stale, the update fails with 409 instead of
+    # overwriting a newer save. Never stored on the row.
+    expected_version: int | None = None
 
 
 class WorkflowResponse(WorkflowBase):
