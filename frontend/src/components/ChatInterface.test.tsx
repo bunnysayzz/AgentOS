@@ -352,10 +352,10 @@ describe('ChatInterface', () => {
     // run's final output is authoritative, so the bubble ends up
     // showing it even when the streamed text says something else.
     const sse = [
-      'event: RunStarted\\ndata: {"type":"run_started","run_id":"run-9","session_id":"sess-9"}\\n\\n',
-      'event: ModelDelta\\ndata: {"type":"model_delta","content":"Hello "}\\n\\n',
-      'event: ModelDelta\\ndata: {"type":"model_delta","content":"back!"}\\n\\n',
-      'event: RunCompleted\\ndata: {"type":"run_completed","run_id":"run-9","session_id":"sess-9","status":"completed","output":"Hello world, this is the final text."}\\n\\n',
+      'event: RunStarted\ndata: {"type":"run_started","run_id":"run-9","session_id":"sess-9"}\n\n',
+      'event: ModelDelta\ndata: {"type":"model_delta","content":"Hello "}\n\n',
+      'event: ModelDelta\ndata: {"type":"model_delta","content":"back!"}\n\n',
+      'event: RunCompleted\ndata: {"type":"run_completed","run_id":"run-9","session_id":"sess-9","status":"completed","output":"Hello world, this is the final text."}\n\n',
     ].join('')
     const stream = new ReadableStream({
       start(controller) {
