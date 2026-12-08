@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Orchestrators from './Orchestrators'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
@@ -13,10 +13,11 @@ vi.mock('@/services/api', () => ({
 
 vi.mock('@/services/graphql', () => ({
   fetchOrchestrators: vi.fn(),
+  fetchWorkflows: vi.fn(),
 }))
 
 import api from '@/services/api'
-import { fetchOrchestrators } from '@/services/graphql'
+import { fetchOrchestrators, fetchWorkflows } from '@/services/graphql'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
@@ -49,6 +50,27 @@ function renderOrchestrators() {
   )
 }
 
+// Routes wrapper for tests that navigate: the canvas button lands on
+// the workflow detail route, and the ?selected= deep link needs a
+// real location. The probe just shows which workflow id we landed on.
+function WorkflowProbe() {
+  const { id } = useParams()
+  return <div>canvas for {id}</div>
+}
+
+function renderOrchestratorsWithRoutes(initialEntries: string[]) {
+  return render(
+    <MemoryRouter initialEntries={initialEntries}>
+      <QueryClientProvider client={queryClient}>
+        <Routes>
+          <Route path="/orchestrators" element={<Orchestrators />} />
+          <Route path="/workflows/:id" element={<WorkflowProbe />} />
+        </Routes>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  )
+}
+
 describe('Orchestrators', () => {
   beforeEach(() => {
     useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
@@ -56,6 +78,7 @@ describe('Orchestrators', () => {
     queryClient.clear()
     vi.clearAllMocks()
     ;(fetchOrchestrators as any).mockResolvedValue(orchestratorList)
+    ;(fetchWorkflows as any).mockResolvedValue([])
     ;(api.get as any).mockImplementation((url: string) => {
       if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
       if (url === '/workspaces/ws1/agents/') return Promise.resolve({ data: agentList })
@@ -210,5 +233,64 @@ describe('Orchestrators', () => {
         input: 'Research fusion energy, then write a brief.',
       }),
     )
+  })
+
+  it('selects the orchestrator from a ?selected= deep link (agent page membership)', async () => {
+    renderOrchestratorsWithRoutes(['/orchestrators?selected=orch-1'])
+    // No click: the Run panel for Fusion Flow is already open.
+    expect(await screen.findByText('Run Fusion Flow', {}, { timeout: 10000 })).toBeInTheDocument()
+    expect(screen.getByText('Schedules')).toBeInTheDocument()
+  })
+
+  it('Edit in canvas opens the same-named workflow without creating one', async () => {
+    const user = userEvent.setup()
+    ;(fetchWorkflows as any).mockResolvedValue([
+      { id: 'wf-1', name: 'Fusion Flow', description: 'research then write', status: 'active', trigger_type: 'manual', created_at: '2026-12-06T00:00:00Z' },
+    ])
+    renderOrchestratorsWithRoutes(['/orchestrators'])
+    await user.click(await screen.findByText('Fusion Flow', {}, { timeout: 10000 }))
+    await user.click(await screen.findByRole('button', { name: /Edit in canvas/ }))
+    expect(await screen.findByText('canvas for wf-1')).toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalledWith('/workspaces/ws1/workflows/', expect.anything())
+  })
+
+  it('Edit in canvas creates the same-named workflow when the orchestrator has no flow yet', async () => {
+    const user = userEvent.setup()
+    ;(api.post as any).mockResolvedValue({ data: { id: 'wf-new', name: 'Fusion Flow', status: 'active', created_at: '2026-12-06T00:00:00Z' } })
+    renderOrchestratorsWithRoutes(['/orchestrators'])
+    await user.click(await screen.findByText('Fusion Flow', {}, { timeout: 10000 }))
+    await user.click(await screen.findByRole('button', { name: /Edit in canvas/ }))
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/workspaces/ws1/workflows/', {
+        name: 'Fusion Flow',
+        description: 'research then write',
+        trigger_type: 'manual',
+      }),
+    )
+    expect(await screen.findByText('canvas for wf-new')).toBeInTheDocument()
+  })
+
+  it('a newly created orchestrator shows its detail at once, no reload needed', async () => {
+    const user = userEvent.setup()
+    // The refetch after create returns the server list with the new
+    // row in it, as the live server would; the point of the test is
+    // the detail opens before that refetch lands, from the cache.
+    ;(fetchOrchestrators as any).mockResolvedValue([
+      ...orchestratorList,
+      { ...orchestratorList[0], id: 'orch-2', name: 'New Flow' },
+    ])
+    ;(api.post as any).mockResolvedValue({ data: { ...orchestratorList[0], id: 'orch-2', name: 'New Flow' } })
+    renderOrchestrators()
+    await user.click(await screen.findByText('New orchestrator'))
+    await user.type(screen.getByPlaceholderText('Fusion Pipeline'), 'New Flow')
+    await user.click(screen.getByText('Advanced options'))
+    await user.click(screen.getByRole('radio', { name: /Sequential/ }))
+    const checkboxes = screen.getAllByRole('checkbox')
+    await user.click(checkboxes[1])
+    await user.click(checkboxes[2])
+    await user.click(screen.getByText('Create orchestrator'))
+    // The created row is in the cache before the refetch lands, so
+    // the selected detail panel opens right away.
+    expect(await screen.findByText('Run New Flow')).toBeInTheDocument()
   })
 })

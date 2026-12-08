@@ -20,12 +20,18 @@ vi.mock('@/services/api', () => ({
 vi.mock('@/services/graphql', () => ({
   DASHBOARD_WINDOW_DAYS: 7,
   fetchDashboardStats: vi.fn(),
+  // Bare mocks: no default implementation, so the list queries
+  // resolve undefined and the cards fall back to the stats numbers
+  // in every test that does not set them (old behaviour). Tests that
+  // cover the list-derived counts set them explicitly.
+  fetchAgents: vi.fn(),
+  fetchWorkflows: vi.fn(),
   isGraphQLUnauthenticatedError: (err: unknown) =>
     (err as { response?: { status?: number } })?.response?.status === 401,
 }))
 
 import api from '@/services/api'
-import { fetchDashboardStats } from '@/services/graphql'
+import { fetchDashboardStats, fetchAgents, fetchWorkflows } from '@/services/graphql'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
@@ -306,6 +312,45 @@ describe('Dashboard - authenticated', () => {
         days: 7,
       })
     })
+  })
+
+  it('shows the list counts, not the stats aggregate, when the two disagree', async () => {
+    // Regression (W-P1-5): the dashboard showed 8 agents while the
+    // Agents list showed 6, and 3 workflows next to a 1-workflow
+    // list. The cards now read the same list queries the list pages
+    // render, so they agree by construction.
+    mockAuth({ justSignedIn: false })
+    mockGraphQLStats({
+      workspaces: [{ id: 'ws-1', name: 'Prod' }], workspaceCount: 1,
+      modelCount: 1, callCount: 0, totalTokens: 0, totalCostUsd: 0,
+      keyCount: 1, configuredProviders: 1, firstWs: 'ws-1',
+      workspace: {
+        agentCount: 8, workflowCount: 3, promptCount: 0, toolCount: 0,
+        secretCount: 0, artifactCount: 0, telemetryEvents: 0, telemetryErrors: 0,
+      },
+    })
+    const agents = Array.from({ length: 6 }, (_, i) => ({ id: `agent-${i}`, name: `Agent ${i}` }))
+    ;(fetchAgents as any).mockResolvedValue(agents)
+    ;(fetchWorkflows as any).mockResolvedValue([{ id: 'wf-1', name: 'Flow 1' }])
+
+    renderDashboard()
+
+    expect(await screen.findByText('Resources')).toBeInTheDocument()
+    // The cards start on the stats numbers and flip to the list
+    // counts once the list queries land: wait for the flip, then
+    // check the stats numbers are gone.
+    await waitFor(() => {
+      const agentsCard = screen.getByText('Agents', { exact: true }).closest('a')
+      expect(agentsCard?.textContent).toContain('6')
+    })
+    await waitFor(() => {
+      const workflowsCard = screen.getByText('Workflows', { exact: true }).closest('a')
+      expect(workflowsCard?.textContent).toContain('1')
+    })
+    const agentsCard = screen.getByText('Agents', { exact: true }).closest('a')
+    expect(agentsCard?.textContent).not.toContain('8')
+    const workflowsCard = screen.getByText('Workflows', { exact: true }).closest('a')
+    expect(workflowsCard?.textContent).not.toContain('3')
   })
 
   it('heals a stale persisted workspace selection to the first real workspace', async () => {

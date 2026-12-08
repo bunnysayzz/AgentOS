@@ -1,10 +1,12 @@
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { BotIcon, PlayIcon, PlusIcon } from '@/components/Icons'
+import { BotIcon, EditIcon, PlayIcon, PlusIcon } from '@/components/Icons'
 import api from '@/services/api'
-import { fetchOrchestrators } from '@/services/graphql'
+import { fetchOrchestrators, fetchWorkflows, type ListOrchestrator } from '@/services/graphql'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
+import { useIsGuest } from '@/utils/guest'
+import type { WF } from '@/pages/WorkflowDetail'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
@@ -30,6 +32,7 @@ interface Orchestrator {
   name: string
   description?: string
   supervisor_agent_id?: string | null
+  supervisor_agent_name?: string | null
   members: OrchestratorMember[]
   strategy: string
   max_handoffs: number
@@ -105,6 +108,10 @@ export default function Orchestrators() {
 
 function OrchestratorsContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
+  const navigate = useNavigate()
+  const { workspaceId: paramWsId } = useParams<{ workspaceId?: string }>()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const isGuest = useIsGuest()
   const [showCreate, setShowCreate] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [form, setForm] = useState(DEFAULT_FORM)
@@ -122,6 +129,14 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
     queryFn: () => api.get(`/workspaces/${wsId}/agents/`).then((r) => r.data),
     enabled: !!wsId,
   })
+  // The canvas button below needs the workspace workflows to find
+  // the same-named flow: same cache key as the Workflows page, so
+  // this is usually a cache hit, not a second fetch.
+  const { data: workflowsData } = useQuery({
+    queryKey: keys.workflows(wsId),
+    queryFn: () => fetchWorkflows({ workspaceId: wsId }),
+    enabled: !!wsId,
+  })
 
   // The GraphQL fetcher returns a plain array (the old REST envelope
   // { orchestrators: [...] } is gone with the migration).
@@ -129,6 +144,55 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
   const agents: Agent[] = Array.isArray(agentsData) ? agentsData : (agentsData?.agents ?? [])
   const selected = orchestrators.find((o) => o.id === selectedId) ?? null
   const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? id
+  const workflowDetailPath = (id: string) => paramWsId ? `/workspaces/${paramWsId}/workflows/${id}` : `/workflows/${id}`
+
+  // Deep link from an agent page (?selected=<id>): select that
+  // orchestrator once the list loads, then drop the param so the URL
+  // stays clean. Only applies while nothing is selected yet.
+  const selectedParam = searchParams.get('selected')
+  useEffect(() => {
+    if (selectedId || !selectedParam) return
+    if (!orchestrators.some((o) => o.id === selectedParam)) return
+    setSelectedId(selectedParam)
+    const next = new URLSearchParams(searchParams)
+    next.delete('selected')
+    setSearchParams(next, { replace: true })
+  }, [orchestrators, selectedParam, selectedId, searchParams, setSearchParams])
+
+  // The workflow with the same name as the selected orchestrator, if
+  // one exists: the canvas button opens it, guests included. Only
+  // used for the guest disabled state; the mutation re-checks at
+  // click time, so a list that loads late still works.
+  const canvasWorkflow = selected
+    ? (workflowsData ?? []).find((w) => w.name.trim().toLowerCase() === selected.name.trim().toLowerCase())
+    : undefined
+
+  // The canvas edits workflows, not orchestrators: the entry point
+  // opens the same-named workflow's canvas, creating that workflow
+  // first when the orchestrator has no flow yet (empty, so the canvas
+  // template picker offers the starting points). Guests can only open
+  // an existing flow, they cannot create one.
+  const { mutate: openInCanvas, isPending: openingCanvas } = useMutation({
+    mutationFn: async (orch: Orchestrator) => {
+      const match = (workflowsData ?? []).find(
+        (w) => w.name.trim().toLowerCase() === orch.name.trim().toLowerCase(),
+      )
+      if (match) return match.id
+      if (isGuest) throw new Error('Sign in to create a canvas workflow for this orchestrator.')
+      const created = await api.post<WF>(`/workspaces/${wsId}/workflows/`, {
+        name: orch.name,
+        description: orch.description || `Canvas flow for the ${orch.name} orchestrator.`,
+        trigger_type: 'manual',
+      }).then((r) => r.data)
+      qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      return created.id
+    },
+    onSuccess: (workflowId) => {
+      navigate(workflowDetailPath(workflowId))
+    },
+    onError: (err: unknown) => toast.error('Could not open the canvas', apiErrorMessage(err)),
+  })
 
   const { mutate: create, isPending: creating } = useMutation({
     mutationFn: () =>
@@ -145,6 +209,34 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
         })),
       }).then((r) => r.data),
     onSuccess: (data: Orchestrator) => {
+      // Same #218 pattern as the workspaces list: put the new row in
+      // the cache now, so selecting it below shows the detail at once
+      // instead of "No orchestrators yet" until the refetch lands.
+      if (data?.id) {
+        const created: ListOrchestrator = {
+          id: data.id,
+          name: data.name,
+          description: data.description,
+          supervisor_agent_id: data.supervisor_agent_id ?? null,
+          supervisor_agent_name: data.supervisor_agent_name ?? undefined,
+          members: (data.members ?? []).map((m) => ({
+            agent_id: m.agent_id,
+            agent_name: m.agent_name,
+            role: m.role,
+            description: m.description,
+            tool_name: m.tool_name,
+            order: m.order,
+          })),
+          strategy: data.strategy,
+          max_handoffs: data.max_handoffs,
+          max_retries_per_member: data.max_retries_per_member,
+          created_at: data.created_at,
+        }
+        qc.setQueryData<ListOrchestrator[]>(keys.orchestrators(wsId), (old) => {
+          const list = Array.isArray(old) ? old : []
+          return list.some((o) => o.id === created.id) ? list : [...list, created]
+        })
+      }
       qc.invalidateQueries({ queryKey: keys.orchestrators(wsId) })
       setShowCreate(false)
       setForm(DEFAULT_FORM)
@@ -277,6 +369,15 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                 >
                   <PlayIcon size={14} /> Open in Playground
                 </Link>
+                <button
+                  type="button"
+                  className="btn-secondary flex items-center gap-2 text-sm"
+                  disabled={openingCanvas || (isGuest && !canvasWorkflow)}
+                  title={isGuest && !canvasWorkflow ? 'Sign in to create a canvas workflow for this orchestrator' : undefined}
+                  onClick={() => openInCanvas(selected)}
+                >
+                  <EditIcon size={14} /> {openingCanvas ? 'Opening…' : 'Edit in canvas'}
+                </button>
               </div>
               {runResult && (
                 <div className="space-y-3">
@@ -443,7 +544,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                       checked={form.member_ids.includes(a.id)}
                       onChange={() => toggleMember(a.id)}
                     />
-                    <span className="min-w-0 truncate">{a.name}</span>
+                    <span className="truncate">{a.name}</span>
                   </label>
                 ))}
             </div>

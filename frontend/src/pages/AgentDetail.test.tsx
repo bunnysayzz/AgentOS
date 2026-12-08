@@ -11,7 +11,12 @@ vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn(), patch: vi.fn() },
 }))
 
+vi.mock('@/services/graphql', () => ({
+  fetchOrchestrators: vi.fn(),
+}))
+
 import api from '@/services/api'
+import { fetchOrchestrators } from '@/services/graphql'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
@@ -58,6 +63,7 @@ describe('AgentDetail - MCP tools live on the Tools page, not the picker', () =>
       return Promise.resolve({ data: [] })
     })
     ;(api.patch as any).mockResolvedValue({ data: {} })
+    ;(fetchOrchestrators as any).mockResolvedValue([])
   })
 
   it('shows a bound MCP tool in Assigned; unbound MCP tools are not offered here', async () => {
@@ -70,6 +76,8 @@ describe('AgentDetail - MCP tools live on the Tools page, not the picker', () =>
     expect(screen.queryByText('Fake Search: fetch')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Tools page' })).toHaveAttribute('href', '/tools')
     expect(screen.queryByText('No tools assigned yet. Add your first tool below.')).not.toBeInTheDocument()
+    // No orchestrator membership when the agent is in none.
+    expect(screen.queryByText(/Orchestrators \(/)).not.toBeInTheDocument()
   })
 
   it('assigning a registered tool patches the agent with its id', async () => {
@@ -107,5 +115,38 @@ describe('AgentDetail - MCP tools live on the Tools page, not the picker', () =>
         config: { memory_mode: 'workspace', memory_enabled: true },
       }),
     )
+  })
+
+  it('shows which orchestrators the agent belongs to, with its role in each', async () => {
+    ;(fetchOrchestrators as any).mockResolvedValue([
+      {
+        id: 'orch-1', name: 'Support Triage Orchestrator', supervisor_agent_id: 'agent-1',
+        members: [{ agent_id: 'agent-2', agent_name: 'Other', role: 'member' }],
+        strategy: 'supervisor', max_handoffs: 10, max_retries_per_member: 1,
+        created_at: '2026-12-06T00:00:00Z',
+      },
+      {
+        id: 'orch-2', name: 'Review Flow', supervisor_agent_id: 'agent-9',
+        members: [{ agent_id: 'agent-1', agent_name: 'MCP Agent', role: 'member' }],
+        strategy: 'sequential', max_handoffs: 10, max_retries_per_member: 1,
+        created_at: '2026-12-06T00:00:00Z',
+      },
+      {
+        id: 'orch-3', name: 'Unrelated Flow', supervisor_agent_id: 'agent-9',
+        members: [{ agent_id: 'agent-2', agent_name: 'Other', role: 'member' }],
+        strategy: 'parallel', max_handoffs: 10, max_retries_per_member: 1,
+        created_at: '2026-12-06T00:00:00Z',
+      },
+    ])
+    renderDetail()
+    expect(await screen.findByText('Orchestrators (2)')).toBeInTheDocument()
+    // Supervisor in one, member in the other; the unrelated one stays out.
+    expect(screen.getByRole('link', { name: 'Support Triage Orchestrator' }))
+      .toHaveAttribute('href', '/workspaces/ws1/orchestrators?selected=orch-1')
+    expect(screen.getByRole('link', { name: 'Review Flow' }))
+      .toHaveAttribute('href', '/workspaces/ws1/orchestrators?selected=orch-2')
+    expect(screen.getByText('supervisor')).toBeInTheDocument()
+    expect(screen.getByText('member')).toBeInTheDocument()
+    expect(screen.queryByText('Unrelated Flow')).not.toBeInTheDocument()
   })
 })
