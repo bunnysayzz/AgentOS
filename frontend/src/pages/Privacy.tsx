@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+import AuthLayout from '@/components/AuthLayout'
 
 const SECTIONS = [
   {
@@ -53,30 +54,26 @@ const SECTIONS = [
 
 export default function Privacy() {
   return (
-    <div className="min-h-screen bg-surface-950 text-surface-100">
-      <div className="max-w-3xl mx-auto px-6 py-16">
-        <Link to="/" className="text-sm text-primary-400 hover:text-primary-300 transition-colors">
-          ← Back to AgentOS
-        </Link>
-        <h1 className="text-4xl font-semibold tracking-tight mt-6">Privacy Policy</h1>
-        <p className="text-surface-400 text-sm mt-2">Last updated: August 2026</p>
-        <p className="text-surface-400 mt-6 leading-relaxed">
-          This Privacy Policy explains what information AgentOS Studio collects, how it is used, and the choices you have. By using the Service, you agree to the practices described here.
-        </p>
-        <div className="mt-8 space-y-8">
-          {SECTIONS.map((s) => (
-            <section key={s.title}>
-              <h2 className="text-lg font-semibold text-surface-100">{s.title}</h2>
-              <p className="text-surface-300/90 leading-relaxed mt-2 text-sm">{s.body}</p>
-            </section>
-          ))}
-        </div>
-        <div className="mt-12 pt-6 border-t border-surface-800 text-sm text-surface-500">
-          <Link to="/terms" className="text-primary-400 hover:text-primary-300 transition-colors">
-            Read the Terms of Service →
-          </Link>
-        </div>
+    <AuthLayout eyebrow="AgentOS Studio | Legal" title="Privacy Policy" subtitle="Last updated: December 2026">
+      <Link to="/" className="inline-block text-sm text-primary-400 hover:text-primary-300 transition-colors">
+        ← Back to AgentOS
+      </Link>
+      <p className="text-surface-400 text-sm leading-relaxed">
+        This Privacy Policy explains what information AgentOS Studio collects, how it is used, and the choices you have. By using the Service, you agree to the practices described here.
+      </p>
+      <div className="space-y-6">
+        {SECTIONS.map((s) => (
+          <section key={s.title}>
+            <h2 className="text-lg font-semibold text-surface-100">{s.title}</h2>
+            <p className="text-surface-300/90 leading-relaxed mt-2 text-sm">{s.body}</p>
+          </section>
+        ))}
       </div>
-    </div>
+      <div className="pt-4 border-t border-surface-800/60 text-sm text-surface-500">
+        <Link to="/terms" className="text-primary-400 hover:text-primary-300 transition-colors">
+          Read the Terms of Service →
+        </Link>
+      </div>
+    </AuthLayout>
   )
 }

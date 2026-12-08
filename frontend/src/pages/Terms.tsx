@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+import AuthLayout from '@/components/AuthLayout'
 
 const SECTIONS = [
   {
@@ -61,30 +62,26 @@ const SECTIONS = [
 
 export default function Terms() {
   return (
-    <div className="min-h-screen bg-surface-950 text-surface-100">
-      <div className="max-w-3xl mx-auto px-6 py-16">
-        <Link to="/" className="text-sm text-primary-400 hover:text-primary-300 transition-colors">
-          ← Back to AgentOS
-        </Link>
-        <h1 className="text-4xl font-semibold tracking-tight mt-6">Terms of Service</h1>
-        <p className="text-surface-400 text-sm mt-2">Last updated: August 2026</p>
-        <p className="text-surface-400 mt-6 leading-relaxed">
-          These Terms of Service ("Terms") govern your access to and use of AgentOS Studio. Please read them carefully.
-        </p>
-        <div className="mt-8 space-y-8">
-          {SECTIONS.map((s) => (
-            <section key={s.title}>
-              <h2 className="text-lg font-semibold text-surface-100">{s.title}</h2>
-              <p className="text-surface-300/90 leading-relaxed mt-2 text-sm">{s.body}</p>
-            </section>
-          ))}
-        </div>
-        <div className="mt-12 pt-6 border-t border-surface-800 text-sm text-surface-500">
-          <Link to="/privacy" className="text-primary-400 hover:text-primary-300 transition-colors">
-            Read the Privacy Policy →
-          </Link>
-        </div>
+    <AuthLayout eyebrow="AgentOS Studio | Legal" title="Terms of Service" subtitle="Last updated: December 2026">
+      <Link to="/" className="inline-block text-sm text-primary-400 hover:text-primary-300 transition-colors">
+        ← Back to AgentOS
+      </Link>
+      <p className="text-surface-400 text-sm leading-relaxed">
+        These Terms of Service ("Terms") govern your access to and use of AgentOS Studio. Please read them carefully.
+      </p>
+      <div className="space-y-6">
+        {SECTIONS.map((s) => (
+          <section key={s.title}>
+            <h2 className="text-lg font-semibold text-surface-100">{s.title}</h2>
+            <p className="text-surface-300/90 leading-relaxed mt-2 text-sm">{s.body}</p>
+          </section>
+        ))}
       </div>
-    </div>
+      <div className="pt-4 border-t border-surface-800/60 text-sm text-surface-500">
+        <Link to="/privacy" className="text-primary-400 hover:text-primary-300 transition-colors">
+          Read the Privacy Policy →
+        </Link>
+      </div>
+    </AuthLayout>
   )
 }
