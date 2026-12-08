@@ -475,6 +475,21 @@ export function validateDagClient(
       if (canonical === 'agent' && !cfg.agent_id && !n.name) {
         errs.push('agent node needs agent_id or a name')
       }
+      // A node whose agent was deleted after the workflow was saved:
+      // a warning, never an error. The run would fail on the ghost,
+      // but the workflow must still save (to fix the node by
+      // rebinding or deleting it), and the amber dot plus the
+      // 'agent deleted' summary say why at a glance. The backend
+      // sets config.agent_deleted on agent delete and clears it when
+      // the node is rebound to a live agent.
+      if (canonical === 'agent' && cfg.agent_deleted === true) {
+        ;(nodeWarnings[n.id] = nodeWarnings[n.id] || []).push(
+          'agent was deleted - rebind this node to a live agent or delete it',
+        )
+        warnings.push(
+          `Node '${n.name || n.id}': agent was deleted - rebind it to a live agent or delete it`,
+        )
+      }
       if (canonical === 'agent') {
         // C3 sub-slots: shape checks mirror the backend; the registry
         // check for tool ids runs server-side at save.

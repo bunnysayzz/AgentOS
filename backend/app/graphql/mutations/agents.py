@@ -3,7 +3,8 @@
 Same service functions, same workspace checks, same roles as the
 REST twins: member or above for create, update, delete, publish
 and unpublish. Delete returns a payload with the agent plus a
-success flag, because REST answers 204 there.
+success flag, and the names of the workflows left with nodes bound
+to the deleted agent (REST twin returns the same list with ids).
 """
 
 import strawberry
@@ -29,6 +30,9 @@ class DeleteAgentPayload:
 
     success: bool
     agent: Agent
+    # Names of the workflows left with nodes bound to this agent.
+    # Empty when nothing references it.
+    affected_workflows: list[str] = strawberry.field(default_factory=list)
 
 
 async def _agent_in_workspace(
@@ -101,8 +105,12 @@ async def resolve_delete_agent(
     require_signed_in(ctx)
     workspace = await require_workspace(ctx, str(workspace_id), "write")
     row = await _agent_in_workspace(ctx, workspace, agent_id)
-    await agent_service.delete_agent(ctx.db, row)
-    return DeleteAgentPayload(success=True, agent=Agent.from_row(row))
+    affected = await agent_service.delete_agent(ctx.db, row)
+    return DeleteAgentPayload(
+        success=True,
+        agent=Agent.from_row(row),
+        affected_workflows=[str(w.get("name") or "") for w in affected],
+    )
 
 
 async def resolve_publish_agent(

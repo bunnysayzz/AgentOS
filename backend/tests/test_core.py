@@ -152,7 +152,9 @@ class TestAgents:
             f"/api/v1/workspaces/{test_workspace['id']}/agents/{agent_id}",
             headers=auth_headers,
         )
-        assert response.status_code == 204
+        assert response.status_code == 200
+        assert response.json()["deleted"] is True
+        assert response.json()["affected_workflows"] == []
 
 
 # ─── Tool Tests ──────────────────────────────────────

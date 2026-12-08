@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Orchestrators from './Orchestrators'
+import ConfirmDialog from '@/components/ConfirmDialog'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useAuthStore } from '@/stores/authStore'
 
@@ -320,5 +321,24 @@ describe('Orchestrators', () => {
     // The created row is in the cache before the refetch lands, so
     // the selected detail panel opens right away.
     expect(await screen.findByText('Run New Flow')).toBeInTheDocument()
+  })
+
+  it('deletes an orchestrator from the list after confirming', async () => {
+    const user = userEvent.setup()
+    ;(api.delete as any).mockResolvedValue({ data: { deleted: true } })
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <ConfirmDialog />
+          <Orchestrators />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    await user.click(await screen.findByLabelText('Delete Fusion Flow', {}, { timeout: 10000 }))
+    expect(await screen.findByText('Delete orchestrator?')).toBeInTheDocument()
+    await user.click(screen.getByText('Delete orchestrator'))
+    await waitFor(() =>
+      expect(api.delete).toHaveBeenCalledWith('/workspaces/ws1/orchestrators/orch-1'),
+    )
   })
 })

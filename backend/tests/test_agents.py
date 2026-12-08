@@ -83,12 +83,68 @@ class TestAgentCRUD:
             f"/api/v1/workspaces/{test_workspace['id']}/agents/{agent['id']}",
             headers=auth_headers,
         )
-        assert resp.status_code == 204
+        assert resp.status_code == 200
+        assert resp.json()["deleted"] is True
+        assert resp.json()["affected_workflows"] == []
         # Deleted agents no longer listed
         listing = await client.get(
             f"/api/v1/workspaces/{test_workspace['id']}/agents/", headers=auth_headers
         )
         assert agent["id"] not in [a["id"] for a in listing.json()]
+
+    async def test_delete_agent_marks_workflow_nodes(self, client, auth_headers, test_workspace):
+        # Deleting an agent must not silently orphan the workflow
+        # nodes bound to it: the node is flagged, the id stays so the
+        # canvas can say which agent it lost, and the delete response
+        # names the affected workflow.
+        ws_id = test_workspace["id"]
+        doomed = await _create_agent(client, auth_headers, ws_id, name="Doomed")
+        keeper = await _create_agent(client, auth_headers, ws_id, name="Keeper")
+        dag = {
+            "nodes": [
+                {"id": "n1", "type": "agent", "name": "Doer", "config": {"agent_id": doomed["id"]}},
+                {"id": "n2", "type": "agent", "name": "Keeper node", "config": {"agent_id": keeper["id"]}},
+            ],
+            "edges": [{"source": "n1", "target": "n2"}],
+        }
+        wf_resp = await client.post(
+            f"/api/v1/workspaces/{ws_id}/workflows/",
+            json={"name": "Doomed Flow", "dag_definition": dag},
+            headers=auth_headers,
+        )
+        assert wf_resp.status_code == 201
+        wf = wf_resp.json()
+
+        resp = await client.delete(
+            f"/api/v1/workspaces/{ws_id}/agents/{doomed['id']}",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        assert [w["name"] for w in resp.json()["affected_workflows"]] == ["Doomed Flow"]
+
+        got = await client.get(
+            f"/api/v1/workspaces/{ws_id}/workflows/{wf['id']}", headers=auth_headers
+        )
+        nodes = got.json()["dag_definition"]["nodes"]
+        assert nodes[0]["config"].get("agent_deleted") is True
+        assert nodes[0]["config"].get("agent_id") == doomed["id"]
+        assert "agent_deleted" not in nodes[1]["config"]
+
+        # Rebinding the orphaned node to a live agent clears the flag.
+        rebound = {
+            "nodes": [
+                {"id": "n1", "type": "agent", "name": "Doer", "config": {"agent_id": keeper["id"]}},
+                {"id": "n2", "type": "agent", "name": "Keeper node", "config": {"agent_id": keeper["id"]}},
+            ],
+            "edges": [{"source": "n1", "target": "n2"}],
+        }
+        patched = await client.patch(
+            f"/api/v1/workspaces/{ws_id}/workflows/{wf['id']}",
+            json={"dag_definition": rebound},
+            headers=auth_headers,
+        )
+        assert patched.status_code == 200
+        assert patched.json()["dag_definition"]["nodes"][0]["config"].get("agent_deleted") is None
 
 
 class TestAgentExecutionLifecycle:

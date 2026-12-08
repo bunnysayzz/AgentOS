@@ -390,7 +390,12 @@ function configuredSummary(d: CanvasNodeData): string {
   const cfg = d.config || {}
   switch (d.nodeType) {
     case 'agent':
-      return cfg.agent_id ? 'agent bound' : 'no agent bound'
+    case 'agent_call':
+      return cfg.agent_deleted
+        ? 'agent deleted - rebind'
+        : cfg.agent_id
+          ? 'agent bound'
+          : 'no agent bound'
     case 'team':
       return cfg.team_id ? 'team bound' : 'no team bound'
     case 'tool':

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ChevronRightIcon, PlusIcon, WorkflowIcon } from '@/components/Icons'
+import { ChevronRightIcon, PlusIcon, Trash2Icon, WorkflowIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { fetchWorkflows } from '@/services/graphql'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
@@ -12,6 +12,7 @@ import CreateModal from '@/components/CreateModal'
 import { SkeletonCard } from '@/components/Skeleton'
 import { ListErrorCard, StaleBadge } from '@/components/StaleBadge'
 import { toast } from '@/stores/toastStore'
+import { confirm } from '@/stores/confirmStore'
 import { apiErrorMessage } from '@/types/api'
 import type { WF } from '@/pages/WorkflowDetail'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
@@ -36,7 +37,7 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
   const { workspaceId: paramWsId } = useParams<{ workspaceId?: string }>()
   const [showCreate, setShowCreate] = useState(false)
   const isGuest = useIsGuest()
-  const { canWrite } = useWorkspaceRole(wsId)
+  const { canWrite, canAdmin } = useWorkspaceRole(wsId)
   const [searchParams, setSearchParams] = useSearchParams()
   // ?new=1 (dashboard CTA) opens the create form directly.
   useEffect(() => {
@@ -86,6 +87,20 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
 
   const list: WF[] = Array.isArray(workflows) ? workflows : []
 
+  // ── Delete a whole workflow ──
+  // The backend endpoint existed all along; the list just never
+  // called it, so a workflow could only lose nodes one at a time,
+  // never itself. Admin only (the API enforces it).
+  const { mutate: deleteWorkflow } = useMutation({
+    mutationFn: (id: string) => api.delete(`/workspaces/${wsId}/workflows/${id}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      toast.success('Workflow deleted', 'The workflow was deleted.')
+    },
+    onError: (err: unknown) => toast.error('Could not delete workflow', apiErrorMessage(err)),
+  })
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -119,7 +134,20 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
                   <p className="text-sm text-surface-500">{wf.trigger_type || 'manual'} · {wf.status} · {wf.created_at?.slice(0, 10)}</p>
                 </div>
               </div>
-              <ChevronRightIcon size={16} className="text-surface-500 opacity-0 group-hover:opacity-100 transition-opacity" />
+              <div className="flex items-center gap-1">
+                {canAdmin && (
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); confirm.danger('Delete workflow?', `Delete "${wf.name}"? This cannot be undone.`, async () => deleteWorkflow(wf.id), 'Delete workflow') }}
+                    className="p-2 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
+                    title="Delete workflow"
+                    aria-label={`Delete ${wf.name}`}
+                  >
+                    <Trash2Icon size={15} />
+                  </button>
+                )}
+                <ChevronRightIcon size={16} className="text-surface-500 opacity-0 group-hover:opacity-100 transition-opacity" />
+              </div>
             </div>
           ))}
         </div>
