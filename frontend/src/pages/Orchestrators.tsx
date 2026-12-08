@@ -92,7 +92,6 @@ const DEFAULT_FORM = {
   strategy: 'supervisor',
   supervisor_agent_id: '',
   member_ids: [] as string[],
-  member_roles: {} as Record<string, string>,
 }
 
 export default function Orchestrators() {
@@ -107,6 +106,7 @@ export default function Orchestrators() {
 function OrchestratorsContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const [showCreate, setShowCreate] = useState(false)
+  const [showAdvanced, setShowAdvanced] = useState(false)
   const [form, setForm] = useState(DEFAULT_FORM)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [runInput, setRunInput] = useState('')
@@ -139,7 +139,9 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
         supervisor_agent_id: form.supervisor_agent_id || undefined,
         members: form.member_ids.map((id) => ({
           agent_id: id,
-          role: form.member_roles[id]?.trim() || 'member',
+          // No per-member role field: every member is a member, and
+          // the supervisor goes by its agent name.
+          role: 'member',
         })),
       }).then((r) => r.data),
     onSuccess: (data: Orchestrator) => {
@@ -179,20 +181,10 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
       ...f,
       member_ids: f.member_ids.includes(id)
         ? f.member_ids.filter((m) => m !== id)
+        // Member order is the order they were checked: no Up/Down
+        // controls, the list below already reads in that order.
         : [...f.member_ids, id],
     }))
-  }
-
-  const moveMember = (id: string, direction: -1 | 1) => {
-    setForm((f) => {
-      const index = f.member_ids.indexOf(id)
-      const target = index + direction
-      if (index < 0 || target < 0 || target >= f.member_ids.length) return f
-      const next = [...f.member_ids]
-      next[index] = f.member_ids[target]
-      next[target] = id
-      return { ...f, member_ids: next }
-    })
   }
 
   const supervisorRequired = form.strategy === 'supervisor'
@@ -205,7 +197,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
     <div className="space-y-6">
       <PageHeader
         title="Orchestrators"
-        subtitle="Run agents together: a supervisor that delegates, a pipeline in order, or everyone at once. A team only supervises; an orchestrator runs all three."
+        subtitle="Run agents together: a supervisor that delegates, a pipeline in order, or everyone at once."
         actions={
           <button
             type="button"
@@ -227,7 +219,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
         <EmptyState
           icon={<BotIcon size={24} />}
           title="No orchestrators yet"
-          description="Create an orchestrator: pick a strategy, then the member agents it runs. Runs live on each orchestrator, and appear here once one exists."
+          description="Create an orchestrator: pick a supervisor and the member agents it runs. Runs live on each orchestrator, and appear here once one exists."
           action={<button onClick={() => setShowCreate(true)} className="btn-primary">New orchestrator</button>}
         />
       ) : (
@@ -250,7 +242,7 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                   </p>
                 )}
                 <p className="text-sm text-[var(--hatch-widget-muted)]">
-                  Members: {orchestrator.members.map((m) => `${m.agent_name ?? agentName(m.agent_id)} (${m.role})`).join(', ')}
+                  Members: {orchestrator.members.map((m) => m.agent_name ?? agentName(m.agent_id)).join(', ')}
                 </p>
                 <p className="text-xs text-[var(--hatch-widget-muted)]">
                   {orchestrator.strategy} strategy, max {orchestrator.max_handoffs} handoffs per run
@@ -380,27 +372,41 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
               placeholder="Research then write"
             />
           </div>
+          {/* Strategy hides behind Advanced: Supervisor is the
+              default, and most orchestrators never need the choice. */}
           <div>
-            <label className="block text-sm font-medium text-surface-300 mb-1.5">Strategy</label>
-            <div className="space-y-2">
-              {STRATEGIES.map((s) => (
-                <label key={s.id} className="flex items-start gap-2 text-sm">
-                  <input
-                    type="radio"
-                    name="strategy"
-                    value={s.id}
-                    checked={form.strategy === s.id}
-                    onChange={() => setForm({ ...form, strategy: s.id })}
-                    className="mt-1"
-                  />
-                  <span>
-                    <span className="font-medium">{s.label}</span>
-                    <span className="block text-xs text-surface-500">{s.hint}</span>
-                  </span>
-                </label>
-              ))}
-            </div>
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              aria-expanded={showAdvanced}
+              className="text-sm text-primary-400 hover:text-primary-300 transition-colors"
+            >
+              {showAdvanced ? 'Hide advanced options' : 'Advanced options'}
+            </button>
           </div>
+          {showAdvanced && (
+            <div>
+              <label className="block text-sm font-medium text-surface-300 mb-1.5">Strategy</label>
+              <div className="space-y-2">
+                {STRATEGIES.map((s) => (
+                  <label key={s.id} className="flex items-start gap-2 text-sm">
+                    <input
+                      type="radio"
+                      name="strategy"
+                      value={s.id}
+                      checked={form.strategy === s.id}
+                      onChange={() => setForm({ ...form, strategy: s.id })}
+                      className="mt-1"
+                    />
+                    <span>
+                      <span className="font-medium">{s.label}</span>
+                      <span className="block text-xs text-surface-500">{s.hint}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
           <div>
             <label className="block text-sm font-medium text-surface-300 mb-1.5">
               Supervisor agent {supervisorRequired ? '' : '(optional, used for synthesis)'}
@@ -422,9 +428,10 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
             )}
           </div>
           <div>
-            <label className="block text-sm font-medium text-surface-300 mb-1.5">Members (role each)</label>
+            <label className="block text-sm font-medium text-surface-300 mb-1.5">Members</label>
             <p className="mb-2 text-xs text-surface-500">
               Members must be agents. An orchestrator cannot be a member of another orchestrator.
+              Members run in the order you check them.
             </p>
             <div className="space-y-2">
               {agents
@@ -436,53 +443,10 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                       checked={form.member_ids.includes(a.id)}
                       onChange={() => toggleMember(a.id)}
                     />
-                    <span className="w-32 truncate">{a.name}</span>
-                    <input
-                      type="text"
-                      className="input-field flex-1"
-                      placeholder="role, e.g. researcher"
-                      value={form.member_roles[a.id] ?? ''}
-                      onChange={(e) =>
-                        setForm((f) => ({
-                          ...f,
-                          member_roles: { ...f.member_roles, [a.id]: e.target.value },
-                        }))
-                      }
-                    />
+                    <span className="truncate">{a.name}</span>
                   </label>
                 ))}
             </div>
-            {form.member_ids.length > 1 && (
-              <div className="mt-3">
-                <p className="text-xs text-surface-500 mb-1.5">Member order (the sequential run order)</p>
-                <ul className="space-y-1">
-                  {form.member_ids.map((id, index) => (
-                    <li key={id} className="flex items-center gap-2 text-sm">
-                      <span className="w-6 text-xs text-surface-500">{index + 1}.</span>
-                      <span className="flex-1 truncate">{agentName(id)}</span>
-                      <button
-                        type="button"
-                        aria-label={`Move ${agentName(id)} up`}
-                        disabled={index === 0}
-                        onClick={() => moveMember(id, -1)}
-                        className="btn-secondary px-2 py-1 text-xs disabled:opacity-40"
-                      >
-                        Up
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Move ${agentName(id)} down`}
-                        disabled={index === form.member_ids.length - 1}
-                        onClick={() => moveMember(id, 1)}
-                        className="btn-secondary px-2 py-1 text-xs disabled:opacity-40"
-                      >
-                        Down
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
           </div>
         </CreateModal>
       )}

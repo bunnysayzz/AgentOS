@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -76,6 +76,31 @@ describe('AgentDetail - MCP tools in the picker', () => {
     expect(api.patch).toHaveBeenCalledWith(
       '/workspaces/ws1/agents/agent-1',
       { tool_ids: ['mcp:server-1:search', 'mcp:server-1:fetch'] },
+    )
+  })
+
+  it('edit button reopens the form prefilled and saves name plus memory mode', async () => {
+    const user = userEvent.setup()
+    renderDetail()
+    await screen.findByText('Assigned Tools (1)')
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    // Prefilled from the loaded agent; memory is off (no config yet).
+    expect(screen.getByDisplayValue('MCP Agent')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('test agent')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('llama-3.3-70b-versatile')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('Off - no memory')).toBeInTheDocument()
+    await user.clear(screen.getByDisplayValue('MCP Agent'))
+    await user.type(screen.getByPlaceholderText('My Agent'), 'Renamed Agent')
+    await user.selectOptions(screen.getByLabelText('Memory'), 'workspace')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith('/workspaces/ws1/agents/agent-1', {
+        name: 'Renamed Agent',
+        description: 'test agent',
+        system_prompt: '',
+        model_name: 'llama-3.3-70b-versatile',
+        config: { memory_mode: 'workspace', memory_enabled: true },
+      }),
     )
   })
 })

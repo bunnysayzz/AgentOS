@@ -22,7 +22,6 @@ interface TeamInvite { id: string; email: string; role: string; status: string; 
 const tabs = [
   { label: 'Overview', key: 'overview', icon: SettingsIcon },
   { label: 'Agents', key: 'agents', icon: BotIcon, path: '/agents' },
-  { label: 'Teams', key: 'teams', icon: UsersIcon, path: '/teams' },
   { label: 'Orchestrators', key: 'orchestrators', icon: GitBranchIcon, path: '/orchestrators' },
   { label: 'Workflows', key: 'workflows', icon: WorkflowIcon, path: '/workflows' },
   { label: 'Memory', key: 'memory', icon: BrainIcon, path: '/memory' },

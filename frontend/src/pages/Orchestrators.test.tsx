@@ -70,7 +70,7 @@ describe('Orchestrators', () => {
     // default 1s find timeout is too short there.
     expect(await screen.findByText('Fusion Flow', {}, { timeout: 10000 })).toBeInTheDocument()
     expect(screen.getByText(/sequential strategy/)).toBeInTheDocument()
-    expect(screen.getByText(/Researcher \(researcher\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Members: Researcher, Writer/)).toBeInTheDocument()
   })
 
   it('creates a sequential orchestrator without a supervisor', async () => {
@@ -79,15 +79,14 @@ describe('Orchestrators', () => {
     renderOrchestrators()
     await user.click(await screen.findByText('New orchestrator'))
     await user.type(screen.getByPlaceholderText('Fusion Pipeline'), 'New Flow')
+    // Strategy hides behind Advanced; supervisor is the default.
+    await user.click(screen.getByText('Advanced options'))
     await user.click(screen.getByRole('radio', { name: /Sequential/ }))
     // No supervisor is picked, so all three agents are listed as
     // members: [0] Coordinator, [1] Researcher, [2] Writer.
     const checkboxes = screen.getAllByRole('checkbox')
     await user.click(checkboxes[1])
     await user.click(checkboxes[2])
-    const roleInputs = screen.getAllByPlaceholderText('role, e.g. researcher')
-    await user.type(roleInputs[1], 'researcher')
-    await user.type(roleInputs[2], 'writer')
     await user.click(screen.getByText('Create orchestrator'))
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith('/workspaces/ws1/orchestrators', {
@@ -95,9 +94,10 @@ describe('Orchestrators', () => {
         description: undefined,
         strategy: 'sequential',
         supervisor_agent_id: undefined,
+        // No per-member role field anymore: every member is a member.
         members: [
-          { agent_id: 'agent-res', role: 'researcher' },
-          { agent_id: 'agent-wri', role: 'writer' },
+          { agent_id: 'agent-res', role: 'member' },
+          { agent_id: 'agent-wri', role: 'member' },
         ],
       }),
     )
@@ -108,6 +108,8 @@ describe('Orchestrators', () => {
     renderOrchestrators()
     await user.click(await screen.findByText('New orchestrator'))
     await user.type(screen.getByPlaceholderText('Fusion Pipeline'), 'New Flow')
+    // Strategy hides behind Advanced; supervisor is the default.
+    await user.click(screen.getByText('Advanced options'))
     const checkboxes = screen.getAllByRole('checkbox')
     await user.click(checkboxes[0])
     // Supervisor strategy (the default) needs a supervisor agent.
@@ -120,22 +122,21 @@ describe('Orchestrators', () => {
     expect(screen.getByText('Create orchestrator')).toBeDisabled()
   })
 
-  it('reorder buttons change member order', async () => {
+  it('member order is the order they were checked', async () => {
     const user = userEvent.setup()
     ;(api.post as any).mockResolvedValue({ data: { ...orchestratorList[0], id: 'orch-2', name: 'New Flow' } })
     renderOrchestrators()
     await user.click(await screen.findByText('New orchestrator'))
     await user.type(screen.getByPlaceholderText('Fusion Pipeline'), 'New Flow')
+    await user.click(screen.getByText('Advanced options'))
     await user.click(screen.getByRole('radio', { name: /Sequential/ }))
     // No supervisor is picked, so all three agents are listed as
-    // members: [0] Coordinator, [1] Researcher, [2] Writer.
+    // members: [0] Coordinator, [1] Researcher, [2] Writer. Check
+    // Writer first: it runs first, no Up/Down controls needed.
     const checkboxes = screen.getAllByRole('checkbox')
-    await user.click(checkboxes[1])
     await user.click(checkboxes[2])
-    const roleInputs = screen.getAllByPlaceholderText('role, e.g. researcher')
-    await user.type(roleInputs[1], 'researcher')
-    await user.type(roleInputs[2], 'writer')
-    await user.click(screen.getByLabelText('Move Researcher down'))
+    await user.click(checkboxes[1])
+    expect(screen.queryByLabelText(/Move /)).not.toBeInTheDocument()
     await user.click(screen.getByText('Create orchestrator'))
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith('/workspaces/ws1/orchestrators', {
@@ -144,8 +145,8 @@ describe('Orchestrators', () => {
         strategy: 'sequential',
         supervisor_agent_id: undefined,
         members: [
-          { agent_id: 'agent-wri', role: 'writer' },
-          { agent_id: 'agent-res', role: 'researcher' },
+          { agent_id: 'agent-wri', role: 'member' },
+          { agent_id: 'agent-res', role: 'member' },
         ],
       }),
     )

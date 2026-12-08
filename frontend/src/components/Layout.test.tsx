@@ -226,7 +226,6 @@ describe('Layout document titles', () => {
         <QueryClientProvider client={queryClient}>
           <Routes>
             <Route element={<Layout />}>
-              <Route path="/teams" element={<div>teams</div>} />
               <Route path="/orchestrators" element={<div>orchestrators</div>} />
               <Route path="/settings" element={<div>settings</div>} />
               <Route path="/invites" element={<div>invites</div>} />
@@ -244,7 +243,6 @@ describe('Layout document titles', () => {
   }
 
   it.each([
-    ['/teams', 'Teams'],
     ['/orchestrators', 'Orchestrators'],
     ['/settings', 'Settings'],
     ['/invites', 'Invites'],

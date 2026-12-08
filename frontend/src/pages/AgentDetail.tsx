@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  ActivityIcon, ArrowLeftIcon, BotIcon, GlobeIcon, MessageSquareIcon,
+  ActivityIcon, ArrowLeftIcon, BotIcon, EditIcon, GlobeIcon, MessageSquareIcon,
   PauseIcon, PlayIcon, RefreshCwIcon, RocketIcon, StopIcon, WrenchIcon, KeyIcon,
   Trash2Icon, CheckIcon, XIcon, PlusIcon,
 } from '@/components/Icons'
@@ -12,6 +12,7 @@ import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { useIsGuest } from '@/utils/guest'
 import DemoChat from '@/components/DemoChat'
+import CreateModal from '@/components/CreateModal'
 import { type DemoAgent } from '@/services/demo'
 import ChatInterface from '@/components/ChatInterface'
 import TabBar, { type TabItem } from '@/components/TabBar'
@@ -44,6 +45,15 @@ const AGENT_DETAIL_TABS: TabItem<AgentTab>[] = [
 
 const VALID_TABS: AgentTab[] = ['chat', 'executions', 'tools', 'publish']
 
+// Same memory choices as the create form: workspace memory is the
+// default for new agents, and the edit form below is how an older
+// agent gets it turned on later.
+const MEMORY_OPTIONS = [
+  { value: 'off', label: 'Off - no memory', desc: 'Each chat starts fresh.' },
+  { value: 'workspace', label: 'Workspace memory', desc: 'Shared across sessions in this workspace.' },
+  { value: 'session', label: 'Session memory', desc: 'Remembered within one chat session.' },
+]
+
 export default function AgentDetail() {
   const wsId = useWorkspaceId()
   return (
@@ -58,6 +68,8 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   const navigate = useNavigate()
   const isGuest = useIsGuest()
   const [chatAgent, setChatAgent] = useState<DemoAgent | null>(null)
+  const [showEdit, setShowEdit] = useState(false)
+  const [editForm, setEditForm] = useState({ name: '', description: '', model_name: '', system_prompt: '', memory_mode: 'off' })
   const { id: agentId, workspaceId: paramWsId } = useParams<{ id?: string; workspaceId?: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const tabParam = searchParams.get('tab')
@@ -150,6 +162,27 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
     cancel: useMutation({ mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${agentId}/executions/${id}/cancel`).then((r) => r.data), onSuccess: () => qc.invalidateQueries({ queryKey: keys.agentExecutions(agentId) }) }),
   }
 
+  // ── Edit name / description / model / system prompt / memory ──
+  // Same fields as the create form, prefilled from the loaded agent.
+  // The memory mode lives here so an agent created with memory off
+  // can get it turned on later without starting over.
+  const { mutate: updateAgent, isPending: updating } = useMutation({
+    mutationFn: (d: typeof editForm) =>
+      api.patch(`/workspaces/${wsId}/agents/${agentId}`, {
+        name: d.name,
+        description: d.description,
+        system_prompt: d.system_prompt,
+        model_name: d.model_name,
+        config: { ...agent?.config, memory_mode: d.memory_mode, memory_enabled: d.memory_mode !== 'off' },
+      }).then((r) => r.data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+      setShowEdit(false)
+      toast.success('Agent updated', 'Your changes are saved.')
+    },
+    onError: (err: unknown) => toast.error('Could not update agent', apiErrorMessage(err)),
+  })
+
   // ── Tool binding mutation ──
   const { mutate: updateAgentTools } = useMutation({
     mutationFn: ({ agentId: id, tool_ids }: { agentId: string; tool_ids: string[] }) =>
@@ -237,8 +270,26 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
           <span className={cn('chip', agent.status === 'active' ? 'text-emerald-400 bg-emerald-500/10' : 'text-surface-400')}>{agent.status}</span>
           {agent.model_provider && <span className="chip">{agent.model_provider}</span>}
           <span className="chip">{agent.model_name}</span>
-          {memoryMode !== 'off' && <span className="chip">memory: {memoryMode}</span>}
+          <span className="chip">memory: {memoryMode}</span>
           {agent.prompt_id && <span className="chip" title="Runs the bound prompt version, not the raw system prompt text">Prompt v{agent.prompt_version ?? 'latest'}</span>}
+          {!isGuest && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditForm({
+                  name: agent.name,
+                  description: agent.description ?? '',
+                  model_name: agent.model_name,
+                  system_prompt: agent.system_prompt ?? '',
+                  memory_mode: agent.config?.memory_mode || 'off',
+                })
+                setShowEdit(true)
+              }}
+              className="btn-secondary flex items-center gap-2 text-sm py-1.5 px-3"
+            >
+              <EditIcon size={14} /> Edit
+            </button>
+          )}
         </div>
       </div>
 
@@ -545,6 +596,47 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
             </Link>
           </div>
         </div>
+      )}
+      {/* ── Edit agent ── */}
+      {showEdit && !isGuest && (
+        <CreateModal
+          title="Edit agent"
+          onClose={() => setShowEdit(false)}
+          footer={
+            <>
+              <button onClick={() => setShowEdit(false)} className="btn-secondary flex-1">Cancel</button>
+              <button onClick={() => updateAgent(editForm)} disabled={!editForm.name.trim() || updating} className="btn-primary flex-1 flex items-center justify-center gap-2">
+                {updating ? 'Saving...' : 'Save changes'}
+              </button>
+            </>
+          }
+        >
+          <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label><input type="text" placeholder="My Agent" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} className="input-field" /></div>
+          <div><label className="block text-sm font-medium text-surface-300 mb-1.5">Description</label><textarea placeholder="What does this agent do?" value={editForm.description} onChange={(e) => setEditForm({ ...editForm, description: e.target.value })} className="input-field min-h-[60px] resize-none" rows={2} /></div>
+          <div>
+            <label className="block text-sm font-medium text-surface-300 mb-1.5">Model</label>
+            <input type="text" value={editForm.model_name} onChange={(e) => setEditForm({ ...editForm, model_name: e.target.value })} className="input-field font-mono text-sm" />
+            {agent.model_provider && <p className="text-[11px] text-surface-500 mt-1">Provider: {agent.model_provider}</p>}
+          </div>
+          <div><label className="block text-sm font-medium text-surface-300 mb-1.5">System Prompt</label><textarea placeholder="You are a helpful assistant..." value={editForm.system_prompt} onChange={(e) => setEditForm({ ...editForm, system_prompt: e.target.value })} className="input-field min-h-[80px] resize-none font-mono text-sm" rows={3} disabled={!!agent.prompt_id} /></div>
+          {!!agent.prompt_id && <p className="text-[11px] text-surface-500 -mt-2">Bound to a prompt template - the agent runs that prompt version, not this text.</p>}
+          <div>
+            <label htmlFor="edit-memory-mode" className="block text-sm font-medium text-surface-300 mb-1.5">Memory</label>
+            <select
+              id="edit-memory-mode"
+              value={editForm.memory_mode}
+              onChange={(e) => setEditForm({ ...editForm, memory_mode: e.target.value })}
+              className="select-field"
+            >
+              {MEMORY_OPTIONS.map((m) => (
+                <option key={m.value} value={m.value}>{m.label}</option>
+              ))}
+            </select>
+            <p className="text-[11px] text-surface-500 mt-1">
+              {MEMORY_OPTIONS.find((m) => m.value === editForm.memory_mode)?.desc}
+            </p>
+          </div>
+        </CreateModal>
       )}
     </div>
   )

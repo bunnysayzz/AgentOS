@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useMutation } from '@tanstack/react-query'
 import api from '@/services/api'
+import { buildRunContinuePath } from '@/api/streaming'
+import { apiErrorMessage } from '@/types/api'
+import { toast } from '@/stores/toastStore'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { useIsGuest } from '@/utils/guest'
 import RequireWorkspace from '@/components/RequireWorkspace'
@@ -180,6 +183,43 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
     }
   }, [fetchTrace])
 
+  // Approve / Reject for a paused run: one decision shared by the
+  // chat bubble and the inspector, through the runs continue
+  // endpoint (the same mechanism the agent runs API already had;
+  // the team and orchestrator routers got it in this change too).
+  const decideMutation = useMutation({
+    mutationFn: async ({ decision, runId }: { decision: 'approve' | 'reject'; runId: string }) => {
+      const sel = selectionRef.current
+      if (!sel.selectedId) throw new Error('No target selected')
+      const { data } = await api.post(
+        buildRunContinuePath(sel.kind, wsId, sel.selectedId, runId),
+        { decision },
+      )
+      return data as { status?: string; output?: string | null; error?: string | null; usage?: RunEvent['usage'] }
+    },
+    onSuccess: (data, { runId }) => {
+      const status = data?.status
+      if (status === 'completed' || data?.output) {
+        handleRunEvent({ type: 'run_completed', run_id: runId, status: status || 'completed', output: data.output ?? undefined, usage: data.usage })
+      } else if (status === 'failed' || data?.error) {
+        handleRunEvent({ type: 'run_failed', run_id: runId, status: status || 'failed', error: data.error ?? undefined, usage: data.usage })
+      } else if (status === 'paused' || status === 'awaiting_approval') {
+        // A second approval gate: still paused, fetch the new trace.
+        setStatus('paused')
+        void fetchTrace(runId)
+      }
+    },
+    onError: (err: unknown) => toast.error('Approval failed', apiErrorMessage(err)),
+  })
+
+  // Shared with the chat bubble: the bubble awaits the result so it
+  // can show the resumed answer; the inspector just fires it.
+  const handleRunDecision = useCallback(
+    async (decision: 'approve' | 'reject', runId: string) =>
+      decideMutation.mutateAsync({ decision, runId }),
+    [decideMutation],
+  )
+
   const pickKind = (next: PlaygroundKind) => {
     setKind(next)
     setSelectedId(null)
@@ -294,10 +334,10 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
             ? 'Create an agent first, then come back here to test it live.'
             : kind === 'orchestrator'
             ? 'Create an orchestrator first, then come back here to test how it runs its members.'
-            : 'Create a super-agent team first, then come back here to test how the supervisor delegates.'}
+            : 'No teams in this workspace. Create an orchestrator first, then come back here to test how its supervisor delegates.'}
           action={
-            <Link to={kind === 'agent' ? '/agents?new=1' : kind === 'orchestrator' ? '/orchestrators' : '/teams'} className="btn-primary">
-              {kind === 'agent' ? 'Create an agent' : kind === 'orchestrator' ? 'Create an orchestrator' : 'Create a team'}
+            <Link to={kind === 'agent' ? '/agents?new=1' : '/orchestrators'} className="btn-primary">
+              {kind === 'agent' ? 'Create an agent' : 'Create an orchestrator'}
             </Link>
           }
         />
@@ -310,6 +350,8 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
             orchestratorId={kind === 'orchestrator' ? selected.id : undefined}
             teamId={kind === 'team' ? selected.id : undefined}
             onRunEvent={handleRunEvent}
+            onRunDecision={handleRunDecision}
+            runStatus={status}
             showProviderSelector={false}
             title={selected.name}
             height="560px"
@@ -322,6 +364,8 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
             trace={trace}
             traceLoading={traceLoading}
             targetLabel={selected.name}
+            onDecision={(decision) => { if (runId) void handleRunDecision(decision, runId) }}
+            decisionPending={decideMutation.isPending}
           />
         </div>
       ) : null}

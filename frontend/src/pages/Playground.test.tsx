@@ -264,6 +264,51 @@ describe('Playground', () => {
     })
   }, 30000)
 
+  it('a paused run offers Approve in the inspector and the bubble, and deciding resumes it', async () => {
+    const user = userEvent.setup()
+    const fetchMock = vi.mocked(fetch)
+    const pausedFrames = [
+      { type: 'run_started', run_id: 'run-1', session_id: 'sess-1', agent_id: 'agent-1', status: 'running' },
+      { type: 'run_paused', run_id: 'run-1', session_id: 'sess-1', status: 'awaiting_approval', pending_approval: { tool: 'calculator', tool_call_id: 'call-1', args: {}, reason: 'write tool' } },
+    ]
+    fetchMock.mockResolvedValue(sseResponse(pausedFrames))
+    ;(api.post as any).mockResolvedValue({
+      data: {
+        run_id: 'run-1', session_id: 'sess-1', status: 'completed',
+        output: 'Resumed answer.',
+        usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150, cost_usd: 0.002 },
+      },
+    })
+    renderPlayground()
+    await screen.findByPlaceholderText('Type a message...')
+
+    await user.type(screen.getByPlaceholderText('Type a message...'), 'hello')
+    await user.click(screen.getByRole('button', { name: 'Send message' }))
+
+    const inspector = await screen.findByTestId('run-inspector')
+    expect(await within(inspector).findByText('Paused, waiting for approval')).toBeInTheDocument()
+    // Both surfaces offer the decision; neither renders it as an error.
+    expect(screen.getByTestId('chat-run-approve')).toBeInTheDocument()
+    expect(screen.queryByText(/Error: Run paused/)).not.toBeInTheDocument()
+
+    await user.click(within(inspector).getByTestId('run-inspector-approve'))
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith(
+        '/workspaces/ws1/agents/agent-1/runs/run-1/continue',
+        { decision: 'approve' },
+      )
+    })
+    // The run completes: the inspector moves on and fetches the trace,
+    // and the bubble's stale buttons clear with it.
+    expect(await within(inspector).findByText('Done')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(api.get).toHaveBeenCalledWith('/workspaces/ws1/agents/agent-1/runs/run-1')
+    })
+    await waitFor(() => {
+      expect(screen.queryByTestId('chat-run-approve')).not.toBeInTheDocument()
+    })
+  }, 30000)
+
   it('shows the create-agent empty state when the workspace has no agents', async () => {
     ;(api.get as any).mockImplementation((url: string) => {
       if (url === '/workspaces/ws1/agents/') return Promise.resolve({ data: [] })

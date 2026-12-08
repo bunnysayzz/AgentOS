@@ -66,7 +66,7 @@ const MEMORY_OPTIONS = [
 
 const DEFAULT_FORM = {
   name: '', description: '', system_prompt: '',
-  model_provider: 'openai', model_name: 'gpt-4o', memory_mode: 'off',
+  model_provider: 'openai', model_name: 'gpt-4o', memory_mode: 'workspace',
 }
 
 export default function Agents() {

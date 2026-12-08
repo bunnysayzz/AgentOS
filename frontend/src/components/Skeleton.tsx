@@ -157,7 +157,7 @@ export function SkeletonGraphs() {
   )
 }
 
-// Orchestrators (and Teams): a two-column grid of cards.
+// Orchestrators: a two-column grid of cards.
 export function SkeletonCardGrid({ cards = 2 }: { cards?: number }) {
   return (
     <div className="space-y-6">

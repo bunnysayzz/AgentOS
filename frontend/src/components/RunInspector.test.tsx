@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import RunInspector from './RunInspector'
@@ -39,5 +39,49 @@ describe('RunInspector telemetry link', () => {
     )
 
     expect(screen.queryByRole('link', { name: 'View in Telemetry' })).not.toBeInTheDocument()
+  })
+
+  it('shows Approve/Reject when paused and a decision handler is wired', () => {
+    const onDecision = vi.fn()
+    render(
+      <MemoryRouter>
+        <RunInspector
+          runId="run-abc-123"
+          status="paused"
+          usage={null}
+          liveEvents={[{ type: 'run_paused', run_id: 'run-abc-123', status: 'paused' }]}
+          trace={null}
+          traceLoading={false}
+          targetLabel="an agent"
+          onDecision={onDecision}
+        />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText('Paused, waiting for approval')).toBeInTheDocument()
+    const approve = screen.getByTestId('run-inspector-approve')
+    expect(approve).toBeInTheDocument()
+    expect(screen.getByTestId('run-inspector-reject')).toBeInTheDocument()
+    approve.click()
+    expect(onDecision).toHaveBeenCalledWith('approve')
+  })
+
+  it('shows no Approve/Reject when paused and no decision handler is wired', () => {
+    render(
+      <MemoryRouter>
+        <RunInspector
+          runId="run-abc-123"
+          status="paused"
+          usage={null}
+          liveEvents={[{ type: 'run_paused', run_id: 'run-abc-123', status: 'paused' }]}
+          trace={null}
+          traceLoading={false}
+          targetLabel="an agent"
+        />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText('Paused, waiting for approval')).toBeInTheDocument()
+    expect(screen.queryByTestId('run-inspector-approve')).not.toBeInTheDocument()
   })
 })

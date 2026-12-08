@@ -8,7 +8,7 @@ import { cn } from '@/utils/cn'
 import { SendIcon, StopIcon, BotIcon, UserIcon, Trash2Icon, ChevronDownIcon, CopyIcon, CheckIcon } from '@/components/Icons'
 import { toast } from '@/stores/toastStore'
 import Markdown from 'react-markdown'
-import { buildMcpStreamUrl, buildRunPath, buildRunStreamUrl, openStream, type RunChatKind } from '@/api/streaming'
+import { buildMcpStreamUrl, buildRunContinuePath, buildRunPath, buildRunStreamUrl, openStream, type RunChatKind } from '@/api/streaming'
 import { keys } from '@/api/keys'
 
 interface Message {
@@ -41,6 +41,15 @@ export interface RunEvent {
   usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; cost_usd?: number }
   error?: string
   status?: string
+  pending_approval?: { tool?: string; tool_call_id?: string; args?: Record<string, unknown>; reason?: string } | null
+}
+
+/** What a continue decision returns: the resumed run's envelope. */
+export interface RunDecisionResult {
+  status?: string
+  output?: string | null
+  error?: string | null
+  usage?: RunEvent['usage']
 }
 
 interface ChatInterfaceProps {
@@ -62,6 +71,17 @@ interface ChatInterfaceProps {
       instead of the stream. The Playground feeds its live run inspector
       from this; absent, the chat behaves exactly as before. */
   onRunEvent?: (event: RunEvent) => void
+  /** Decide on a paused run (approve/reject) from the chat bubble. The
+      Playground passes its own handler so the inspector and the bubble
+      share one decision; absent, the chat posts to the runs continue
+      endpoint itself. Returns the continued run's envelope so the
+      bubble can show what happened next. */
+  onRunDecision?: (decision: 'approve' | 'reject', runId: string) => Promise<RunDecisionResult | void>
+  /** The Playground's current run status, when the chat is embedded
+      there: if a decision taken in the inspector moves the run on,
+      the bubble's Approve/Reject buttons clear instead of going
+      stale. Absent (AgentDetail), the bubble manages itself. */
+  runStatus?: string | null
   showProviderSelector?: boolean
   height?: string
   title?: string
@@ -185,6 +205,8 @@ export default function ChatInterface({
   teamId,
   orchestratorId,
   onRunEvent,
+  onRunDecision,
+  runStatus,
   showProviderSelector = true,
   height = '500px',
   title = 'Chat',
@@ -229,7 +251,62 @@ export default function ChatInterface({
   const isTeamChat = !!teamId && !!workspaceId
   const isOrchestratorChat = !!orchestratorId && !!workspaceId
   const isRunChat = isAgentChat || isTeamChat || isOrchestratorChat
+  const runKind: RunChatKind | null = isAgentChat
+    ? 'agent'
+    : isTeamChat
+    ? 'team'
+    : isOrchestratorChat
+    ? 'orchestrator'
+    : null
+  const runTargetId = isAgentChat ? agentId : isTeamChat ? teamId : orchestratorId
   const sessionIdRef = useRef<string | null>(null)
+  // A run parked at an approval gate: the bubble shows Approve /
+  // Reject instead of an error, and the decision resumes the run
+  // from its checkpoint through the runs continue endpoint.
+  const [paused, setPaused] = useState<{ runId: string; msgId: string; tool?: string } | null>(null)
+  const [deciding, setDeciding] = useState(false)
+
+  // The inspector can move the run on (its own Approve/Reject): if
+  // the run is no longer paused out there, drop the bubble's buttons.
+  useEffect(() => {
+    if (paused && runStatus && runStatus !== 'paused' && runStatus !== 'awaiting_approval') {
+      setPaused(null)
+    }
+  }, [runStatus, paused])
+
+  const decidePausedRun = async (decision: 'approve' | 'reject') => {
+    if (!paused || !runKind || !workspaceId || !runTargetId) return
+    const { runId } = paused
+    setDeciding(true)
+    try {
+      const result: RunDecisionResult | void = onRunDecision
+        ? await onRunDecision(decision, runId)
+        : await api
+            .post(buildRunContinuePath(runKind, workspaceId, runTargetId, runId), { decision })
+            .then((r) => r.data as RunDecisionResult)
+      // A second approval gate parks the run again: keep the buttons.
+      // Anything else clears them; the run moved on.
+      if (!result || (result.status !== 'paused' && result.status !== 'awaiting_approval')) {
+        setPaused(null)
+      }
+      if (result?.output) {
+        setMessages((prev) => [...prev, { id: `resp-${Date.now()}`, role: 'assistant', content: result.output as string, created_at: new Date().toISOString() }])
+        onRunEvent?.({ type: 'run_completed', run_id: runId, status: result.status || 'completed', output: result.output, usage: result.usage })
+      } else if (result?.error) {
+        setMessages((prev) => [...prev, { id: `err-${Date.now()}`, role: 'assistant', content: `Error: ${result.error}`, is_error: true }])
+        onRunEvent?.({ type: 'run_failed', run_id: runId, status: result.status || 'failed', error: result.error, usage: result.usage })
+      } else if (result?.status) {
+        onRunEvent?.({
+          type: result.status === 'completed' ? 'run_completed' : result.status === 'failed' ? 'run_failed' : 'run_paused',
+          run_id: runId, status: result.status, usage: result.usage,
+        })
+      }
+    } catch (err: unknown) {
+      toast.error('Approval failed', apiErrorMessage(err))
+    } finally {
+      setDeciding(false)
+    }
+  }
 
   // If the chat unmounts mid-stream (tab switch), stop the request instead of
   // letting it mutate state that is no longer on screen.
@@ -373,14 +450,6 @@ export default function ChatInterface({
       // The URL comes from the one streaming helper (api/streaming): no
       // page builds a stream URL by hand, so the /api/v1 prefix can never
       // double again the way it did before T2.
-      const runKind: RunChatKind | null = isAgentChat
-        ? 'agent'
-        : isTeamChat
-        ? 'team'
-        : isOrchestratorChat
-        ? 'orchestrator'
-        : null
-      const runTargetId = isAgentChat ? agentId : isTeamChat ? teamId : orchestratorId
       const streamUrl = runKind
         ? buildRunStreamUrl(runKind, workspaceId!, runTargetId!)
         : buildMcpStreamUrl()
@@ -403,17 +472,22 @@ export default function ChatInterface({
             const fallback = await api.post(buildRunPath(runKind!, workspaceId!, runTargetId!), { input: content, mode: 'sync', ...(sessionIdRef.current ? { session_id: sessionIdRef.current } : {}) })
             const data = fallback.data
             if (data.session_id) sessionIdRef.current = data.session_id
+            const isPaused = data.status === 'paused' || data.status === 'awaiting_approval'
             if (onRunEvent && data.run_id) {
               onRunEvent({ type: 'run_started', run_id: data.run_id, session_id: data.session_id })
               onRunEvent({
-                type: data.error ? 'run_failed' : 'run_completed',
+                type: isPaused ? 'run_paused' : data.error ? 'run_failed' : 'run_completed',
                 run_id: data.run_id, session_id: data.session_id,
                 status: data.status || (data.error ? 'failed' : 'completed'),
                 output: data.output, error: data.error, usage: data.usage,
               })
             }
-            const responseContent = data.output || (data.error ? `Error: ${data.error}` : '(empty response)')
-            setMessages((prev) => [...prev, { id: `resp-${Date.now()}`, role: 'assistant', content: responseContent, created_at: new Date().toISOString() }])
+            const respId = `resp-${Date.now()}`
+            const responseContent = isPaused
+              ? 'Run paused — waiting for your approval.'
+              : data.output || (data.error ? `Error: ${data.error}` : '(empty response)')
+            if (isPaused && data.run_id) setPaused({ runId: data.run_id, msgId: respId })
+            setMessages((prev) => [...prev, { id: respId, role: 'assistant', content: responseContent, created_at: new Date().toISOString() }])
           } else {
             const fallback = await api.post('/mcp/chat/completions', { ...body, stream: false })
             const data = fallback.data
@@ -432,6 +506,7 @@ export default function ChatInterface({
       const decoder = new TextDecoder()
       let buffer = ''
       let streamError: string | null = null
+      let pausedInfo: { runId: string; tool?: string } | null = null
       let emitted = false
 
       const appendNow = (text: string) => {
@@ -494,7 +569,13 @@ export default function ChatInterface({
                 } else if (payload.type === 'run_failed') {
                   streamError = payload.error || 'Run failed'
                 } else if (payload.type === 'run_paused') {
-                  streamError = 'Run paused'
+                  // A paused run is not an error: it waits for an
+                  // approval decision, answered in the bubble below.
+                  // No error toast, no "Error:" bubble.
+                  pausedInfo = {
+                    runId: payload.run_id ?? '',
+                    tool: payload.pending_approval?.tool,
+                  }
                 }
               } else if (payload.type === 'delta') {
                 tokenQueue += payload.content
@@ -513,6 +594,17 @@ export default function ChatInterface({
         }
       }
       flushNow()
+
+      if (pausedInfo?.runId) {
+        const tool = pausedInfo.tool
+        setPaused({ runId: pausedInfo.runId, msgId: assistantId, tool })
+        setMessages((prev) => prev.map((m) => m.id === assistantId ? {
+          ...m,
+          content: tool
+            ? `Run paused — "${tool}" needs your approval before it runs.`
+            : 'Run paused — waiting for your approval.',
+        } : m))
+      }
 
       if (controller.signal.aborted && !emitted) {
         // Stopped before the first token: drop the empty bubble entirely.
@@ -718,6 +810,30 @@ export default function ChatInterface({
                 )
               ) : (
                 <MarkdownView content={msg.content} />
+              )}
+              {/* Paused run: approve or reject where you are, instead
+                  of hunting for the button on another page. */}
+              {paused && paused.msgId === msg.id && (
+                <div className="mt-3 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => decidePausedRun('approve')}
+                    disabled={deciding}
+                    className="btn-primary text-xs py-1.5 px-3 disabled:opacity-40"
+                    data-testid="chat-run-approve"
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => decidePausedRun('reject')}
+                    disabled={deciding}
+                    className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
+                    data-testid="chat-run-reject"
+                  >
+                    Reject
+                  </button>
+                </div>
               )}
               {/* Copy button for finished bot messages */}
               {msg.role === 'assistant' && !msg.is_error && msg.content && msg.id !== 'welcome' && pendingId !== msg.id && (

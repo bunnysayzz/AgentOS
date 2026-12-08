@@ -14,6 +14,9 @@ plus member agents with roles and an explicit order. Endpoints:
   with child runs
 - GET .../orchestrators/{orchestrator_id}/runs/{run_id}/stream:
   re-attach to a run's event stream
+- POST .../orchestrators/{orchestrator_id}/runs/{run_id}/continue:
+  resume a paused run, or decide on a pending tool approval (same
+  contract as the single-agent runs continue endpoint)
 """
 
 import asyncio
@@ -25,7 +28,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.api.agent_runs import _post_webhook
+from app.api.agent_runs import ContinueRun, _envelope, _post_webhook
 from app.api.deps import get_current_user
 from app.api.workspaces import workspace_access
 from app.core.database import get_db
@@ -33,6 +36,7 @@ from app.core.db import AnyDB
 from app.core.enums import MembershipRole
 from app.core.rows import UserRow, WorkspaceRow
 from app.services import (
+    agent_runtime,
     agent_service,
     budget_service,
     orchestrator_runner,
@@ -459,6 +463,57 @@ async def get_orchestrator_run(
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Orchestrator run not found")
     return await supervisor_service.orchestrator_run_trace(db, run)
+
+
+@router.post("/{orchestrator_id}/runs/{run_id}/continue")
+async def continue_orchestrator_run(
+    orchestrator_id: UUID,
+    run_id: UUID,
+    body: ContinueRun | None = None,
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Resume a paused orchestrator run, or decide on a pending tool approval.
+
+    Same contract as the single-agent runs continue endpoint: the
+    parent run row belongs to the run agent (supervisor, else first
+    member), so the decision resumes that loop from its checkpoint.
+    Only a registry tool call ever parks at an approval gate
+    (delegate tools never pause), so the pending call always
+    resolves here. Awaiting-approval with no decision is a 400: a
+    bare continue must never silently approve a write.
+    """
+    from app.core.db import now_iso
+
+    orchestrator = await _get_orchestrator_or_404(db, workspace, orchestrator_id)
+    run = await run_store.get_run(db, str(run_id))
+    if (
+        run is None
+        or str(run.get("orchestrator_id") or "") != str(orchestrator["id"])
+        or run.get("parent_run_id")
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Orchestrator run not found")
+    if run.get("status") == "awaiting_approval" and (body is None or body.decision is None):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Run is waiting for an approval decision: send {decision: approve|reject|edit}.",
+        )
+    decision = None
+    if body is not None and body.decision is not None:
+        decision = {
+            "decision": body.decision,
+            "edited_args": body.edited_args,
+            "note": body.note,
+            "decided_by": str(current_user.get("id") or ""),
+            "decided_at": now_iso(),
+        }
+    run_agent = await _get_run_agent(db, orchestrator)
+    result = await agent_runtime.continue_run(
+        db, run, run_agent, user_id=str(current_user.get("id") or ""),
+        decision=decision,
+    )
+    return _envelope(result)
 
 
 # ─── Inbound webhook token ──────────────────────────
