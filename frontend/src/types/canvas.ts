@@ -284,6 +284,10 @@ export function dagToFlow(
       id: TRIGGER_NODE_ID,
       type: 'trigger',
       position: { x: -260, y: 80 },
+      // Seed measured dimensions from the known rendered size (see the
+      // per-node seeds below): React Flow only fits nodes it has
+      // measured, and measurement lands a frame after mount.
+      measured: { width: 180, height: NODE_HEIGHT },
       data: {
         nodeType: 'trigger',
         group: 'Trigger',
@@ -305,6 +309,14 @@ export function dagToFlow(
       id: n.id,
       type: 'canvas',
       position: { x: pos.x, y: pos.y },
+      // Seed measured dimensions from the known rendered size: React
+      // Flow only fits nodes it has measured (getFitViewNodes drops
+      // every unmeasured node from the fit bounds), and measurement
+      // lands a frame after the nodes mount. A fit that runs on fresh
+      // nodes (Tidy Up, or the first fit after load) would otherwise
+      // see zero-width nodes and land zoomed in on the first couple.
+      // The real measurement overwrites these seeds a frame later.
+      measured: { width: NODE_WIDTH, height: rowPitchForNodeType(canonical) },
       data: {
         nodeType: canonical,
         group: entry?.group ?? null,
@@ -381,6 +393,25 @@ export function flowToDag(nodes: CanvasNode[], edges: CanvasEdge[]): DagDefiniti
     return out
   })
   return { nodes: dagNodes, edges: dagEdges }
+}
+
+/**
+ * Canonical JSON: object keys sorted recursively, so two DAGs that
+ * only differ in key order (a Firestore round-trip reorders map keys)
+ * still compare equal. Used by the canvas 409 reconciliation: the
+ * server DAG is compared against the DAG the save just sent.
+ */
+export function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null'
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
+  const obj = value as Record<string, unknown>
+  const keys = Object.keys(obj).sort()
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(',')}}`
+}
+
+/** Deep-equal for DAG definitions, ignoring key order. */
+export function sameDag(a: unknown, b: unknown): boolean {
+  return canonicalJson(a) === canonicalJson(b)
 }
 
 export interface ClientValidation {

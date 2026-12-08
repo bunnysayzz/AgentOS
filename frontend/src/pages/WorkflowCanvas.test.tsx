@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
-import WorkflowCanvas from './WorkflowCanvas'
+import WorkflowCanvas, { afterLayoutSettles } from './WorkflowCanvas'
 import ConfirmDialog from '@/components/ConfirmDialog'
 import { useCanvasStore } from '@/stores/canvas'
+import { useToastStore } from '@/stores/toastStore'
 import api, { getWorkflowNodeTypes } from '@/services/api'
 import type { NodeTypeEntry } from '@/types/canvas'
 import { AGENT_ROW_PITCH } from '@/types/canvas'
@@ -88,6 +89,7 @@ function workflowWithDag(dag: WF['dag_definition'], triggerType = 'manual'): WF 
 
 beforeEach(() => {
   useCanvasStore.getState().reset()
+  useToastStore.getState().clearToasts()
   apiPatch.mockClear()
   vi.mocked(getWorkflowNodeTypes).mockReset()
 })
@@ -274,4 +276,195 @@ describe('canvas save with a disconnected node (W-P0-2)', () => {
     await new Promise((r) => setTimeout(r, 2600))
     expect(apiPatch).not.toHaveBeenCalled()
   })
+})
+
+describe('canvas B5 fixes (uitest-b5)', () => {
+  beforeEach(() => {
+    vi.mocked(api.get).mockReset()
+    vi.mocked(api.get).mockResolvedValue({ data: [] })
+  })
+  afterEach(() => {
+    vi.mocked(api.get).mockReset()
+    vi.mocked(api.get).mockResolvedValue({ data: [] })
+  })
+
+  const wfAtVersion = (dag: WF['dag_definition'], version: number): WF => ({
+    ...workflowWithDag(dag),
+    version,
+  })
+  const singleAgentDag = () => ({
+    nodes: [{ id: 'a', type: 'agent', name: 'A', config: { agent_id: 'a1' } }],
+    edges: [{ source: 'trigger', target: 'a' }],
+  })
+  const conflict409 = () => ({
+    response: {
+      status: 409,
+      data: { detail: 'Workflow was updated by someone else (now version 13, your edit was based on version 12).' },
+    },
+  })
+
+  it('afterLayoutSettles runs the callback after two frames, and cancel stops it', () => {
+    const frames: FrameRequestCallback[] = []
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      frames.push(cb)
+      return frames.length
+    })
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+    try {
+      const cb = vi.fn()
+      afterLayoutSettles(cb)
+      expect(cb).not.toHaveBeenCalled()
+      frames[0](0)
+      expect(cb).not.toHaveBeenCalled()
+      frames[1](0)
+      expect(cb).toHaveBeenCalledTimes(1)
+      const cb2 = vi.fn()
+      const cancel2 = afterLayoutSettles(cb2)
+      cancel2()
+      frames[2](0)
+      expect(cb2).not.toHaveBeenCalled()
+    } finally {
+      rafSpy.mockRestore()
+      cancelSpy.mockRestore()
+    }
+  })
+
+  it('B5-3: no empty-state flash before the workflow DAG has loaded', async () => {
+    let resolveRegistry!: (entries: NodeTypeEntry[]) => void
+    vi.mocked(getWorkflowNodeTypes).mockImplementation(
+      () => new Promise((resolve) => { resolveRegistry = resolve }),
+    )
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/canvas']}>
+          <Routes>
+            <Route
+              path="/canvas"
+              element={<WorkflowCanvas wsId="ws-1" workflow={workflowWithDag({ nodes: [], edges: [] })} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(screen.getByTestId('workflow-canvas')).toBeInTheDocument())
+    // Registry still pending: the DAG has not loaded, so no empty state.
+    expect(screen.queryByText('This workflow is empty.')).not.toBeInTheDocument()
+    await act(async () => {
+      resolveRegistry([agentEntry, toolEntry])
+    })
+    await waitFor(() => expect(screen.getByTestId('canvas-node-trigger')).toBeInTheDocument())
+    // Now the DAG is loaded and genuinely empty: the hint shows.
+    expect(screen.getByText('This workflow is empty.')).toBeInTheDocument()
+  })
+
+  it('B5-1a: a 409 whose server DAG equals the attempted save is our own save, not a conflict', async () => {
+    const dag = singleAgentDag()
+    await renderCanvas(wfAtVersion(dag, 12))
+    await waitFor(() => expect(screen.getByTestId('canvas-node-a')).toBeInTheDocument())
+    apiPatch.mockRejectedValueOnce(conflict409())
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws-1/workflows/wf-1') {
+        const attempted = (apiPatch.mock.calls[0]?.[1] as { dag_definition: unknown } | undefined)
+          ?.dag_definition
+        return Promise.resolve({ data: { ...wfAtVersion(dag, 13), dag_definition: attempted } })
+      }
+      return Promise.resolve({ data: [] })
+    })
+    act(() => {
+      useCanvasStore.getState().updateNode('a', { name: 'A renamed' })
+    })
+    await waitFor(() => expect(apiPatch).toHaveBeenCalled(), { timeout: 6000 })
+    expect((apiPatch.mock.calls[0][1] as { expected_version: number }).expected_version).toBe(12)
+    await waitFor(() => expect(screen.getByText('Saved', { exact: true })).toBeInTheDocument(), {
+      timeout: 6000,
+    })
+    expect(
+      useToastStore.getState().toasts.filter((t) => t.title === 'Canvas changed elsewhere'),
+    ).toEqual([])
+    // The reconciled version is adopted: the next save is based on 13.
+    act(() => {
+      useCanvasStore.getState().updateNode('a', { name: 'A renamed again' })
+    })
+    await waitFor(() => expect(apiPatch).toHaveBeenCalledTimes(2), { timeout: 6000 })
+    expect((apiPatch.mock.calls[1][1] as { expected_version: number }).expected_version).toBe(13)
+  }, 15000)
+
+  it('B5-1b: a 409 with a different server DAG is a real conflict, and the next save uses the new version', async () => {
+    const dag = singleAgentDag()
+    await renderCanvas(wfAtVersion(dag, 12))
+    await waitFor(() => expect(screen.getByTestId('canvas-node-a')).toBeInTheDocument())
+    apiPatch.mockRejectedValueOnce(conflict409())
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws-1/workflows/wf-1') {
+        const attempted = (apiPatch.mock.calls[0]?.[1] as
+          | { dag_definition: { nodes?: unknown[]; edges?: unknown[] } }
+          | undefined)?.dag_definition
+        const serverDag = {
+          ...(attempted ?? {}),
+          nodes: [
+            ...((attempted?.nodes as unknown[]) ?? []),
+            { id: 'x', type: 'agent', name: 'X', position: { x: 900, y: 80 }, config: { agent_id: 'a1' } },
+          ],
+        }
+        return Promise.resolve({ data: { ...wfAtVersion(dag, 13), dag_definition: serverDag } })
+      }
+      return Promise.resolve({ data: [] })
+    })
+    act(() => {
+      useCanvasStore.getState().updateNode('a', { name: 'A renamed' })
+    })
+    await waitFor(() => expect(apiPatch).toHaveBeenCalled(), { timeout: 6000 })
+    await waitFor(
+      () =>
+        expect(
+          useToastStore.getState().toasts.some((t) => t.title === 'Canvas changed elsewhere'),
+        ).toBe(true),
+      { timeout: 6000 },
+    )
+    expect(screen.getByText(/Unsaved changes/)).toBeInTheDocument()
+    // The version is adopted even for a real conflict, so the next
+    // save does not 409 again on the stale version.
+    act(() => {
+      useCanvasStore.getState().updateNode('a', { name: 'A renamed again' })
+    })
+    await waitFor(() => expect(apiPatch).toHaveBeenCalledTimes(2), { timeout: 6000 })
+    expect((apiPatch.mock.calls[1][1] as { expected_version: number }).expected_version).toBe(13)
+  }, 15000)
+
+  it('B5-1c: an edit made while a save is in flight is saved next, with the fresh version', async () => {
+    const dag = singleAgentDag()
+    await renderCanvas(wfAtVersion(dag, 12))
+    await waitFor(() => expect(screen.getByTestId('canvas-node-a')).toBeInTheDocument())
+    let resolvePatch1!: (v: { data: { version: number } }) => void
+    apiPatch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePatch1 = resolve
+        }),
+    )
+    act(() => {
+      useCanvasStore.getState().updateNode('a', { name: 'A one' })
+    })
+    await waitFor(() => expect(apiPatch).toHaveBeenCalledTimes(1), { timeout: 6000 })
+    // A second edit lands while the first save is still in flight.
+    act(() => {
+      useCanvasStore.getState().updateNode('a', { name: 'A two' })
+    })
+    // The re-armed timer fires while the first save is in flight: the
+    // single-flight guard holds, so no duplicate PATCH goes out.
+    await new Promise((r) => setTimeout(r, 2600))
+    expect(apiPatch).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      resolvePatch1({ data: { version: 13 } })
+    })
+    // The first save only vouched for its own DAG, so the canvas is
+    // still dirty and the retry tick sends the second edit next.
+    await waitFor(() => expect(apiPatch).toHaveBeenCalledTimes(2), { timeout: 6000 })
+    expect((apiPatch.mock.calls[1][1] as { expected_version: number }).expected_version).toBe(13)
+    const sentDag = (apiPatch.mock.calls[1][1] as { dag_definition: { nodes: { name?: string }[] } })
+      .dag_definition
+    expect(sentDag.nodes.map((n) => n.name)).toContain('A two')
+    await waitFor(() => expect(screen.getByText('Saved', { exact: true })).toBeInTheDocument())
+  }, 15000)
 })

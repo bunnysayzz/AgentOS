@@ -34,7 +34,7 @@ import TemplatePicker from '@/components/canvas/TemplatePicker'
 import type { CanvasTemplate } from '@/components/canvas/templates'
 import { NodeCard, TriggerNode } from '@/components/canvas/NodeCard'
 import { CanvasEdge } from '@/components/canvas/EdgeLabel'
-import { rowPitchForNodeType, type DagDefinition } from '@/types/canvas'
+import { rowPitchForNodeType, sameDag, type DagDefinition } from '@/types/canvas'
 import type { WF } from './WorkflowDetail'
 import { keys } from '@/api/keys'
 
@@ -57,6 +57,29 @@ const MINIMAP_NODE_COLORS: Record<string, string> = {
     lg:max-[1400px] classes on those panels; below lg the responsive
     overlay drawers own them instead. */
 const NARROW_CANVAS_QUERY = '(max-width: 1400px)'
+
+/**
+ * Run a callback after the browser has laid out and measured the new
+ * nodes. The first frame lets React commit; the second runs after
+ * ResizeObserver has delivered the nodes' measured sizes, so a
+ * fitView in the callback sees every node instead of only the ones
+ * measured so far. Returns a cancel function.
+ */
+export function afterLayoutSettles(cb: () => void): () => void {
+  let cancelled = false
+  let raf2 = 0
+  const raf1 = requestAnimationFrame(() => {
+    if (cancelled) return
+    raf2 = requestAnimationFrame(() => {
+      if (!cancelled) cb()
+    })
+  })
+  return () => {
+    cancelled = true
+    cancelAnimationFrame(raf1)
+    cancelAnimationFrame(raf2)
+  }
+}
 
 /** Per-trigger summary next to the badge: the URL to copy, or the curl. */
 function TriggerDetails({ wsId, workflow }: { wsId: string; workflow: WF }) {
@@ -218,18 +241,28 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
       else mqLg.removeListener(onChange)
     }
   }, [])
-  // V-P1-6: fit the viewport to the graph after a template apply or
-  // Tidy Up. The flag is consumed by the effect below once the new
-  // nodes have rendered, so fitView measures the new graph, not the
-  // old one.
+  // V-P1-6: fit the viewport to the graph after a template apply,
+  // Tidy Up, or the initial load. The flag is consumed by the effect
+  // below once the new nodes have rendered and been measured, so
+  // fitView measures the new graph, not the old one.
   const fitOnNextNodesRef = useRef(false)
+  // Fit View must be able to zoom below the 0.6x manual floor: a
+  // 5-node chain spans ~1760 flow units, which needs ~0.45x in a
+  // typical pane, so a fit clamped at 0.6x can never show all of it.
+  // The floor still applies to manual zooming (minZoom on the flow).
   const fitViewToGraph = useCallback(() => {
-    reactFlow.fitView({ padding: 0.2, maxZoom: 1 })
+    reactFlow.fitView({ padding: 0.2, maxZoom: 1, minZoom: 0.1 })
   }, [reactFlow])
   // Which hard error the autosave-paused notice was dismissed for;
   // a new error shows it again.
   const [autosaveNoteDismissedFor, setAutosaveNoteDismissedFor] = useState<string | null>(null)
   const saveRef = useRef<() => void>(() => {})
+  // Bumps whenever a save settles with dirty edits left behind, so
+  // the autosave effect below re-arms its timer for them. A 409 from
+  // a genuine external change never bumps it: the user was told to
+  // reload and reapply, and an automatic retry would overwrite the
+  // newer version they were just warned about.
+  const [saveRetryTick, setSaveRetryTick] = useState(0)
   // Latest workflow version this tab knows about: every save sends
   // it as expected_version, and every successful PATCH (save or pin)
   // moves it to the version the server returned, so a save is never
@@ -240,6 +273,14 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
       versionRef.current = workflow.version
     }
   }, [workflow.version])
+  // A save in flight right now (synchronous ref, not React state).
+  // The autosave timer can re-arm while a save is in flight, and
+  // saveMutation.isPending only flips after a re-render, so two
+  // save() calls before that re-render would both pass the state
+  // guard and send the same expected_version twice. The second PATCH
+  // then 409s against the version the first one just created, which
+  // reads as "Canvas changed elsewhere" although nobody else saved.
+  const saveInFlightRef = useRef(false)
 
   // ── C7 run mode: a watched test run, polled every 2s until terminal.
   const [activeExecutionId, setActiveExecutionId] = useState<string | null>(null)
@@ -265,6 +306,10 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const nodes = useCanvasStore((s) => s.nodes)
   const edges = useCanvasStore((s) => s.edges)
   const dirty = useCanvasStore((s) => s.dirty)
+  // Whether the DAG has loaded: the store starts with no nodes, which
+  // reads as empty until loadDag runs, so the empty state is gated on
+  // this instead of flashing on every load.
+  const dagLoaded = useCanvasStore((s) => s.loaded)
   const validationErrors = useCanvasStore((s) => s.validationErrors)
   const validationWarnings = useCanvasStore((s) => s.validationWarnings)
   const copiedNode = useCanvasStore((s) => s.copiedNode)
@@ -291,11 +336,21 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const markSaved = useCanvasStore((s) => s.markSaved)
   const toDag = useCanvasStore((s) => s.toDag)
 
-  // V-P1-6: consume the fit flag once the flagged nodes render.
+  // V-P1-6: fit the viewport to the graph after a template apply,
+  // Tidy Up, or the initial load. The fit is deferred until the new
+  // nodes have been laid out and measured: React Flow only fits nodes
+  // it has measured, and a fit that runs on fresh node objects drops
+  // every unmeasured node from its bounds, so the viewport lands
+  // zoomed in on the first couple of nodes. The flag stays set until
+  // the deferred fit actually runs, so a second nodes change just
+  // reschedules it for the newer graph.
   useEffect(() => {
     if (!fitOnNextNodesRef.current) return
-    fitOnNextNodesRef.current = false
-    fitViewToGraph()
+    const cancel = afterLayoutSettles(() => {
+      fitOnNextNodesRef.current = false
+      fitViewToGraph()
+    })
+    return cancel
   }, [nodes, fitViewToGraph])
 
   const { data: registry } = useQuery({
@@ -321,6 +376,11 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     if (!registry || loadedForRef.current === workflow.id) return
     loadedForRef.current = workflow.id
     loadDag((workflow.dag_definition as DagDefinition) || { nodes: [], edges: [] }, registry, workflow.trigger_type)
+    // Fit the freshly loaded graph once it renders: the mount-time
+    // fitView ran on an empty canvas (no nodes yet), so without this
+    // the viewport stays at the default zoom showing only the first
+    // couple of nodes.
+    fitOnNextNodesRef.current = true
   }, [registry, workflow.id, workflow.dag_definition, workflow.trigger_type, loadDag])
   useEffect(() => {
     if (registry) setNodeTypes(registry)
@@ -334,17 +394,45 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           expected_version: versionRef.current,
         })
         .then((r) => r.data),
-    onSuccess: (data) => {
+    onSuccess: (data, dag) => {
       if (typeof data?.version === 'number') versionRef.current = data.version
-      markSaved()
+      // A save only vouches for the DAG it sent: edits made while it
+      // was in flight stay dirty, and the autosave below sends them
+      // next (with the fresh version). Marking the current nodes saved
+      // unconditionally would silently drop those edits.
+      if (sameDag(toDag(), dag)) markSaved()
+      saveInFlightRef.current = false
+      if (useCanvasStore.getState().dirty) setSaveRetryTick((t) => t + 1)
       qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
       toast.success('Canvas saved', 'The workflow DAG is updated.')
     },
-    onError: (err: unknown) => {
+    onError: async (err: unknown, dag: DagDefinition) => {
       if (isApiError(err) && err.response?.status === 409) {
-        // Another tab or user saved a newer version. Refresh the
-        // workflow so the next save is based on it; the canvas keeps
-        // the user's unsaved edits, it never reloads under them.
+        // A 409 can be this tab's own save: the layout save can be
+        // sent twice (autosave re-armed while one was in flight, or a
+        // second tab), and the first one lands first. Reconcile
+        // instead of crying conflict: if the server already holds
+        // exactly the DAG this save sent, adopt its version and carry
+        // on. Only a different DAG means someone else changed it.
+        // Either way the version is adopted, so the next save is
+        // based on the current version instead of 409ing again.
+        try {
+          const current = await api
+            .get<WF>(`/workspaces/${wsId}/workflows/${workflow.id}`)
+            .then((r) => r.data)
+          if (typeof current?.version === 'number') versionRef.current = current.version
+          if (current && sameDag(current.dag_definition, dag)) {
+            if (sameDag(toDag(), dag)) markSaved()
+            saveInFlightRef.current = false
+            if (useCanvasStore.getState().dirty) setSaveRetryTick((t) => t + 1)
+            qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
+            return
+          }
+        } catch {
+          // The reconcile read failed: fall through to the conflict
+          // notice below, the canvas keeps the unsaved edits.
+        }
+        saveInFlightRef.current = false
         qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
         toast.error(
           'Canvas changed elsewhere',
@@ -352,6 +440,8 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         )
         return
       }
+      saveInFlightRef.current = false
+      if (useCanvasStore.getState().dirty) setSaveRetryTick((t) => t + 1)
       toast.error('Could not save canvas', apiErrorMessage(err))
     },
   })
@@ -384,7 +474,10 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   })
 
   const save = useCallback(() => {
-    if (saveMutation.isPending || validationErrors.length > 0) return
+    // The ref is the real single-flight guard (synchronous); isPending
+    // is React state and only flips after a re-render.
+    if (saveInFlightRef.current || saveMutation.isPending || validationErrors.length > 0) return
+    saveInFlightRef.current = true
     saveMutation.mutate(toDag())
   }, [toDag, saveMutation, validationErrors])
   useEffect(() => {
@@ -400,7 +493,11 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     if (!dirty || validationErrors.length > 0) return
     const t = setTimeout(() => saveRef.current(), 2000)
     return () => clearTimeout(t)
-  }, [dirty, validationErrors, nodes, edges])
+    // saveRetryTick re-arms the timer when a save settles with dirty
+    // edits left behind (edits made while it was in flight, or a save
+    // that bailed on the single-flight guard). A 409 from a genuine
+    // external change never bumps it.
+  }, [dirty, validationErrors, nodes, edges, saveRetryTick])
 
   // Leaving with unsaved changes warns instead of silently discarding
   // them (C-P2-3): refresh/close/tab-away via beforeunload, in-app
@@ -1028,8 +1125,10 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             // Empty canvas: cap fitView at 1x so the lone 180px trigger
             // renders at natural size, centered, with room around it.
             // Bare fitView zoomed it to the 2x cap (~360px wide).
-            // Non-empty canvases keep the 2x cap.
-            fitViewOptions={{ padding: 0.2, maxZoom: isEmptyCanvas ? 1 : 2 }}
+            // Non-empty canvases keep the 2x cap. minZoom 0.1 lets a
+            // fit zoom below the 0.6x manual floor, so a wide chain
+            // actually fits; manual zooming still bottoms out at 0.6x.
+            fitViewOptions={{ padding: 0.2, maxZoom: isEmptyCanvas ? 1 : 2, minZoom: 0.1 }}
             // V-P1-10: the flow follows the app theme instead of
             // hardcoding dark, so dots, edges, controls, and the
             // minimap match the light theme. V-P2-6: labels drop out
@@ -1057,7 +1156,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
               style={minimapStyle}
             />
           </ReactFlow>
-          {!runMode && isEmptyCanvas && (
+          {!runMode && dagLoaded && isEmptyCanvas && (
             // V-P2-10: the pill wraps and caps at the pane width instead
             // of a single nowrap line that clipped at the edges, and
             // only the pill itself takes pointer events, so it never
