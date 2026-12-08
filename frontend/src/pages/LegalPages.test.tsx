@@ -36,7 +36,7 @@ describe('Privacy page', () => {
 })
 
 describe('Login page legal links', () => {
-  it('links to Terms and Privacy from the login form', async () => {
+  it('minimalist login shows no terms or privacy links', async () => {
     render(
       <MemoryRouter>
         <Login />
@@ -44,9 +44,11 @@ describe('Login page legal links', () => {
     )
     // The login page shows a google-checking spinner briefly; the form
     // renders after checkGoogleRedirect calls onNoRedirect (stubbed sync).
-    const terms = await screen.findByRole('link', { name: /^terms$/i })
-    expect(terms).toHaveAttribute('href', '/terms')
-    const privacy = screen.getByRole('link', { name: /privacy policy/i })
-    expect(privacy).toHaveAttribute('href', '/privacy')
+    const signIn = await screen.findByRole('button', { name: /sign in/i })
+    expect(signIn).toBeInTheDocument()
+    // The minimalist redesign removed the terms agreement line, so the
+    // login page no longer links to Terms or Privacy.
+    expect(screen.queryByRole('link', { name: /^terms$/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /privacy policy/i })).not.toBeInTheDocument()
   })
 })
