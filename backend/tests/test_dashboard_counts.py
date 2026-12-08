@@ -24,6 +24,7 @@ from app.services import (
     dashboard_service,
     demo_service,
 )
+from app.services.read_cache import clear_read_cache
 
 
 async def _make_agent(db_session, ws_id, name="Agent One"):
@@ -194,6 +195,11 @@ async def test_workspace_stats_match_list_pages(
             "trace_id": str(failed_run["id"]),
         }),
     )
+    # The rows above were seeded straight into the store, bypassing
+    # the API, so the read cache still holds the first load: drop it
+    # so the second load recomputes from the new rows. This test proves
+    # the tally math, not cache freshness.
+    clear_read_cache()
     stats_a2 = (
         await client.get(
             f"/api/v1/dashboard/stats?workspace_id={ws_a}&days=7",
@@ -302,7 +308,13 @@ async def test_demo_reset_never_leaves_partial_counts(db_session):
     after_counts = await dashboard_service.get_workspace_resource_counts(
         db_session, str(after["id"])
     )
-    assert after_counts == before_counts
+    # Counts agree; the cache-stamp keys (stale/cached_at) differ per
+    # fetch by design, so they are compared out.
+    assert {
+        k: v for k, v in after_counts.items() if k not in ("stale", "cached_at")
+    } == {
+        k: v for k, v in before_counts.items() if k not in ("stale", "cached_at")
+    }
     assert after_counts["agent_count"] == 4
     assert after_counts["workflow_count"] == 3
     demos = [

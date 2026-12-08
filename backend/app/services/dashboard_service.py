@@ -45,6 +45,36 @@ async def get_dashboard_stats(
     workspace_id: str | None = None,
     days: int = 30,
 ) -> dict:
+    """Dashboard payload, served from the read cache when fresh.
+
+    The payload is cached per caller / workspace / day window (see
+    ``app.services.read_cache``): a repeat load inside the TTL costs
+    zero Firestore reads, concurrent identical loads share one fetch,
+    and a quota hit serves the last good payload with ``stale: True``
+    instead of blanking the page. Guests with no credentials get the
+    zeroed payload, which touches no collections, so it is not cached.
+    The returned dict always carries ``stale`` (bool) and
+    ``cached_at`` (ISO timestamp of the fetch that produced it).
+    """
+    if user is None:
+        return _empty_stats()
+
+    from app.services import read_cache
+
+    user_id = str(user.get("id") or "anon")
+    key = read_cache.dashboard_cache_key(user_id, workspace_id, days)
+    return await read_cache.cached_read(
+        key,
+        lambda: _compute_dashboard_stats(db, user, workspace_id, days),
+    )
+
+
+async def _compute_dashboard_stats(
+    db: AnyDB,
+    user: dict | None,
+    workspace_id: str | None = None,
+    days: int = 30,
+) -> dict:
     """Compute the full dashboard payload in one call.
 
     Guests (``user is None``) get zeroed stats - the page renders its
@@ -212,6 +242,24 @@ async def _count_live(db: AnyDB, coll: str, ws_id: str) -> int:
 
 
 async def get_workspace_resource_counts(db: AnyDB, ws_id: str) -> dict:
+    """Resource counts for one workspace, served from the read cache.
+
+    Same TTL / single-flight / stale-on-quota behavior as
+    :func:`get_dashboard_stats` (see ``app.services.read_cache``).
+    The returned dict carries ``stale`` and ``cached_at`` alongside
+    the counts. Callers add ``member_count`` to the returned dict;
+    the cache hands out a copy, so that never pollutes the entry.
+    """
+    from app.services import read_cache
+
+    key = read_cache.resource_counts_cache_key(str(ws_id))
+    return await read_cache.cached_read(
+        key,
+        lambda: _compute_workspace_resource_counts(db, str(ws_id)),
+    )
+
+
+async def _compute_workspace_resource_counts(db: AnyDB, ws_id: str) -> dict:
     """Resource counts for one workspace, matching what the list pages show.
 
     Tool count uses :func:`tool_service.count_workspace_tools` (workspace
