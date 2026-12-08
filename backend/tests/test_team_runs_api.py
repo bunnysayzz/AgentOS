@@ -18,7 +18,7 @@ from app.core.db import FirestoreDB
 from app.core.enums import AgentStatus, LLMProvider
 from app.schemas.agent import AgentCreate
 from app.schemas.mcp import ChatCompletionResponse
-from app.services import agent_runtime, agent_service
+from app.services import agent_runtime, agent_service, run_store
 from tests.gateway_fake import record_ledger_row
 
 
@@ -249,6 +249,75 @@ class TestTeamRunModes:
             headers=auth_headers,
         )
         assert trace.json()["trigger_source"] == "manual"
+
+
+async def _paused_team_run(db_session, setup, team):
+    """A parent run parked at an approval gate, as the runtime leaves
+    it: status awaiting_approval, a pending tool call, and a checkpoint
+    holding the message list to resume from."""
+    run = await run_store.create_run(
+        db_session, setup["supervisor"], "Brief on fusion.",
+        team_id=team["id"],
+    )
+    run["status"] = "awaiting_approval"
+    run["pending_approval"] = {
+        "tool": "calculator",
+        "tool_call_id": "call-1",
+        "args": {"expression": "1+1"},
+        "remaining_calls": [],
+        "requested_at": "2026-12-08T00:00:00Z",
+        "reason": "write tool needs approval",
+    }
+    run_store.checkpoint_run(db_session, run, [
+        {"role": "user", "content": "Brief on fusion."},
+        {"role": "assistant", "content": "", "tool_calls": [{
+            "id": "call-1", "type": "function",
+            "function": {"name": "calculator", "arguments": json.dumps({"expression": "1+1"})},
+        }]},
+    ])
+    run_store.save_run(db_session, run)
+    return run
+
+
+class TestTeamRunContinue:
+    async def test_continue_without_decision_is_400(self, client, auth_headers, setup, db_session):
+        team = await _create_team(client, auth_headers, setup)
+        run = await _paused_team_run(db_session, setup, team)
+        resp = await client.post(
+            f"{_teams_url(setup)}/{team['id']}/runs/{run['id']}/continue",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 400, resp.text
+        assert "approval decision" in resp.text
+
+    async def test_continue_with_reject_resumes_and_completes(
+        self, client, auth_headers, setup, db_session, monkeypatch
+    ):
+        team = await _create_team(client, auth_headers, setup)
+        run = await _paused_team_run(db_session, setup, team)
+        _install_gateway(
+            monkeypatch,
+            raw_script=[_raw_response(content="Resumed and done.")],
+            plain_script=[],
+        )
+        resp = await client.post(
+            f"{_teams_url(setup)}/{team['id']}/runs/{run['id']}/continue",
+            json={"decision": "reject"},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "completed", body
+        assert body["output"] == "Resumed and done."
+
+    async def test_continue_unknown_run_is_404(self, client, auth_headers, setup):
+        team = await _create_team(client, auth_headers, setup)
+        resp = await client.post(
+            f"{_teams_url(setup)}/{team['id']}/runs/00000000-0000-0000-0000-000000000000/continue",
+            json={"decision": "approve"},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 404, resp.text
 
 
 class TestTeamDynamicConfig:

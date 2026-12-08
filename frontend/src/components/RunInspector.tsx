@@ -64,6 +64,8 @@ export default function RunInspector({
   trace,
   traceLoading,
   targetLabel,
+  onDecision,
+  decisionPending,
 }: {
   runId: string | null
   status: string | null
@@ -72,6 +74,11 @@ export default function RunInspector({
   trace: PublicRun | null
   traceLoading: boolean
   targetLabel: string
+  /** Decide on a paused run (approve/reject). The Playground wires
+      this to the runs continue endpoint; absent, a paused run only
+      shows its waiting text, as before. */
+  onDecision?: (decision: 'approve' | 'reject') => void
+  decisionPending?: boolean
 }) {
   const [copied, setCopied] = useState(false)
 
@@ -124,6 +131,7 @@ export default function RunInspector({
 
   const traceSteps = (trace?.steps ?? []) as TraceStep[]
   const isRunning = status === 'running' || status === 'pending'
+  const isPaused = status === 'paused' || status === 'awaiting_approval'
   const shortId = runId ? runId.slice(0, 8) : null
 
   const copyRunId = async () => {
@@ -178,6 +186,32 @@ export default function RunInspector({
 
       {currentStep && (
         <p className="text-sm text-surface-300" data-testid="run-current-step">{currentStep}</p>
+      )}
+
+      {/* Paused run: approve or reject here, where you are watching
+          it, instead of only on the canvas banner or the workflow
+          executions list. */}
+      {isPaused && onDecision && (
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onDecision('approve')}
+            disabled={decisionPending}
+            className="btn-primary text-xs py-1.5 px-3 disabled:opacity-40"
+            data-testid="run-inspector-approve"
+          >
+            Approve
+          </button>
+          <button
+            type="button"
+            onClick={() => onDecision('reject')}
+            disabled={decisionPending}
+            className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
+            data-testid="run-inspector-reject"
+          >
+            Reject
+          </button>
+        </div>
       )}
 
       {usage && (

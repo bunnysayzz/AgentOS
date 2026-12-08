@@ -42,6 +42,19 @@ export function buildMcpStreamUrl(): string {
   return `${getApiBaseUrl().replace(/\/+$/, '')}/mcp/chat/stream`
 }
 
+/** The continue endpoint path, relative to the API base: resume a
+ * paused run, or decide on a pending tool approval
+ * ({decision: approve|reject|edit}). Built from the same run path as
+ * the run start, so the three run kinds can never disagree about it. */
+export function buildRunContinuePath(
+  kind: RunChatKind,
+  workspaceId: string,
+  targetId: string,
+  runId: string,
+): string {
+  return `${buildRunPath(kind, workspaceId, targetId)}/${runId}/continue`
+}
+
 /**
  * POST a JSON body to a stream URL with the current session token.
  * Returns the Response, or null when the fetch itself fails (offline,

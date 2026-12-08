@@ -12,6 +12,9 @@ A Team is a supervisor agent plus member agents with roles. Endpoints:
 - GET .../teams/{team_id}/runs/{run_id}: parent trace with child runs
 - GET .../teams/{team_id}/runs/{run_id}/stream: re-attach to a run's
   event stream
+- POST .../teams/{team_id}/runs/{run_id}/continue: resume a paused
+  run, or decide on a pending tool approval (same contract as the
+  single-agent runs continue endpoint)
 
 This is ``api/teams.py`` (agent teams). The workspace invites API is
 ``api/team.py`` (singular) and is untouched.
@@ -26,7 +29,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.api.agent_runs import _post_webhook
+from app.api.agent_runs import ContinueRun, _envelope, _post_webhook
 from app.api.deps import get_current_user
 from app.api.workspaces import workspace_access
 from app.core.database import get_db
@@ -34,6 +37,7 @@ from app.core.db import AnyDB
 from app.core.enums import MembershipRole
 from app.core.rows import UserRow, WorkspaceRow
 from app.services import (
+    agent_runtime,
     agent_service,
     agent_team_service,
     budget_service,
@@ -448,6 +452,56 @@ async def get_team_run(
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Team run not found")
     return await supervisor_service.team_run_trace(db, run)
+
+
+@router.post("/{team_id}/runs/{run_id}/continue")
+async def continue_team_run(
+    team_id: UUID,
+    run_id: UUID,
+    body: ContinueRun | None = None,
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Resume a paused team run, or decide on a pending tool approval.
+
+    Same contract as the single-agent runs continue endpoint: the
+    parent run row is the supervisor's loop, so the decision resumes
+    it from its checkpoint. Only a registry tool call ever parks at
+    an approval gate (delegate tools never pause), so the pending
+    call always resolves here. Awaiting-approval with no decision is
+    a 400: a bare continue must never silently approve a write.
+    """
+    from app.core.db import now_iso
+
+    team = await _get_team_or_404(db, workspace, team_id)
+    run = await run_store.get_run(db, str(run_id))
+    if (
+        run is None
+        or str(run.get("team_id") or "") != str(team["id"])
+        or run.get("parent_run_id")
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Team run not found")
+    if run.get("status") == "awaiting_approval" and (body is None or body.decision is None):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Run is waiting for an approval decision: send {decision: approve|reject|edit}.",
+        )
+    decision = None
+    if body is not None and body.decision is not None:
+        decision = {
+            "decision": body.decision,
+            "edited_args": body.edited_args,
+            "note": body.note,
+            "decided_by": str(current_user.get("id") or ""),
+            "decided_at": now_iso(),
+        }
+    supervisor = await _get_supervisor_agent(db, team)
+    result = await agent_runtime.continue_run(
+        db, run, supervisor, user_id=str(current_user.get("id") or ""),
+        decision=decision,
+    )
+    return _envelope(result)
 
 
 # ─── Inbound webhook token ──────────────────────────

@@ -221,8 +221,9 @@ describe('Dashboard - authenticated', () => {
     expect(screen.getByText('LLM Calls')).toBeInTheDocument()
     expect(screen.getByText('Activity pulse')).toBeInTheDocument()
     expect(screen.queryByText('Getting Started')).not.toBeInTheDocument()
-    // Teams card reads the same team_count the Teams page lists
-    expect(screen.getByText('Teams')).toBeInTheDocument()
+    // The Teams card is gone with the Teams page: one orchestrator
+    // flow now, linked from the sidebar.
+    expect(screen.queryByText('Teams')).not.toBeInTheDocument()
   })
 
   it('shows the selected workspace usage, not the global total, when they disagree', async () => {

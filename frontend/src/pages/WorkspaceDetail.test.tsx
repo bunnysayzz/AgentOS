@@ -379,12 +379,11 @@ describe('WorkspaceDetail - domain tabs', () => {
     mockBackend({ members: [] })
   })
 
-  it('links the six scoped twins: teams, orchestrators, evaluations, ab-testing, iac, graphs', async () => {
+  it('links the five scoped twins: orchestrators, evaluations, ab-testing, iac, graphs', async () => {
     renderDetail()
 
     await screen.findByText('My Workspace')
     const tabs: [string, string][] = [
-      ['Teams', '/workspaces/ws-1/teams'],
       ['Orchestrators', '/workspaces/ws-1/orchestrators'],
       ['Evaluations', '/workspaces/ws-1/evaluations'],
       ['A/B Testing', '/workspaces/ws-1/ab-testing'],

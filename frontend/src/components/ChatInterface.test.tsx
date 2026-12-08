@@ -230,6 +230,56 @@ describe('ChatInterface', () => {
     expect(api.post).not.toHaveBeenCalledWith('/mcp/chat/completions', expect.anything())
   })
 
+  it('a paused run shows Approve/Reject in the bubble instead of an error', async () => {
+    const sse = [
+      'event: RunStarted\ndata: {"type":"run_started","run_id":"run-9","session_id":"sess-9"}\n\n',
+      'event: RunPaused\ndata: {"type":"run_paused","run_id":"run-9","session_id":"sess-9","status":"awaiting_approval","pending_approval":{"tool":"calculator","tool_call_id":"call-1","args":{},"reason":"write tool"}}\n\n',
+    ].join('')
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(sse))
+        controller.close()
+      },
+    })
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, body: stream })
+    vi.stubGlobal('fetch', fetchMock)
+    ;(api.post as any).mockResolvedValue({
+      data: {
+        run_id: 'run-9', session_id: 'sess-9', status: 'completed',
+        output: 'Done after approval',
+        usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8, cost_usd: 0.0001 },
+      },
+    })
+
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <ChatInterface title="Agent Chat" placeholder="Type a message..." workspaceId="ws-1" agentId="agent-1" showProviderSelector={false} />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    const input = await screen.findByPlaceholderText('Type a message...')
+    await user.type(input, 'hi{enter}')
+
+    // The pause names the tool and offers the decision here: no
+    // "Error: Run paused" bubble and no error toast.
+    expect(await screen.findByText(/Run paused/)).toBeInTheDocument()
+    expect(screen.getByText(/calculator.*needs your approval/)).toBeInTheDocument()
+    expect(screen.queryByText(/Error: Run paused/)).not.toBeInTheDocument()
+    expect(screen.getByTestId('chat-run-approve')).toBeInTheDocument()
+    expect(screen.getByTestId('chat-run-reject')).toBeInTheDocument()
+
+    await user.click(screen.getByTestId('chat-run-approve'))
+    expect(api.post).toHaveBeenCalledWith(
+      '/workspaces/ws-1/agents/agent-1/runs/run-9/continue',
+      { decision: 'approve' },
+    )
+    expect(await screen.findByText('Done after approval')).toBeInTheDocument()
+    expect(screen.queryByTestId('chat-run-approve')).not.toBeInTheDocument()
+    vi.unstubAllGlobals()
+  })
+
   it('agent chat streams run events from the runs API', async () => {
     const sse = [
       'event: RunStarted\ndata: {"type":"run_started","run_id":"run-9","session_id":"sess-9"}\n\n',

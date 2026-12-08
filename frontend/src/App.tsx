@@ -94,7 +94,6 @@ const IaC = lazy(() => import('@/pages/IaC'))
 const Setup = lazy(() => import('@/pages/Setup'))
 const InviteAccept = lazy(() => import('@/pages/InviteAccept'))
 const Invites = lazy(() => import('@/pages/Invites'))
-const Teams = lazy(() => import('@/pages/Teams'))
 const Orchestrators = lazy(() => import('@/pages/Orchestrators'))
 const Playground = lazy(() => import('@/pages/Playground'))
 const Settings = lazy(() => import('@/pages/Settings'))
@@ -212,9 +211,11 @@ function App() {
             <Route path="/workspaces/:workspaceId/graphs" element={<ExecutionGraphs />} />
             <Route path="/agents" element={<Agents />} />
             <Route path="/agents/:id" element={<AgentDetail />} />
-            <Route path="/teams" element={<Teams />} />
+            {/* Teams is gone: one orchestrator flow with Supervisor as
+                the default strategy. Old /teams links land here. */}
+            <Route path="/teams" element={<Navigate to="/orchestrators" replace />} />
             <Route path="/playground" element={<Playground />} />
-            <Route path="/workspaces/:workspaceId/teams" element={<Teams />} />
+            <Route path="/workspaces/:workspaceId/teams" element={<Navigate to="/orchestrators" replace />} />
             <Route path="/orchestrators" element={<Orchestrators />} />
             <Route path="/workspaces/:workspaceId/orchestrators" element={<Orchestrators />} />
             <Route path="/workspaces/:workspaceId/agents/:id" element={<AgentDetail />} />

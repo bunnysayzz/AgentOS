@@ -106,6 +106,8 @@ async def create_agent_from_template(
         system_prompt=template["system_prompt"],
         model_provider=template["model_provider"],
         model_name=template["model_name"],
+        # Same default as the create form: workspace memory on.
+        config={"memory_mode": "workspace", "memory_enabled": True},
     )
     try:
         agent = await agent_service.create_agent(db, workspace.id, agent_in)

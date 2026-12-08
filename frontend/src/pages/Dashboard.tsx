@@ -635,11 +635,6 @@ export default function Dashboard() {
       path: '/tools', show: !!wsId,
     },
     {
-      label: 'Teams', desc: 'Supervisor teams in this workspace', icon: UsersIcon,
-      color: 'from-violet-500 to-violet-600', value: wsStats?.teamCount ?? 0,
-      path: '/teams', show: !!wsId,
-    },
-    {
       label: 'Secrets', desc: 'Encrypted credentials', icon: KeyIcon,
       color: 'from-cyan-500 to-cyan-600', value: wsStats?.secretCount ?? 0,
       path: '/secrets', show: !!wsId,
