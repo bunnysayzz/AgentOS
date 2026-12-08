@@ -116,7 +116,7 @@ export default function Layout() {
       playground: 'Playground', budget: 'Budget', 'webhook-debugger': 'Webhook Debugger',
       evaluations: 'Evaluations', 'ab-testing': 'A/B Testing', iac: 'Infrastructure',
       profile: 'Profile', login: 'Sign in', register: 'Create account',
-      orchestrators: 'Orchestrators', settings: 'Settings',
+      teams: 'Teams', orchestrators: 'Orchestrators', settings: 'Settings',
       invites: 'Invites', invite: 'Accept invite', setup: 'Setup',
       privacy: 'Privacy', terms: 'Terms',
       'forgot-password': 'Reset password', 'verify-email': 'Verify email',

@@ -1,0 +1,387 @@
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { BotIcon, PlayIcon, PlusIcon } from '@/components/Icons'
+import api from '@/services/api'
+import { fetchTeams } from '@/services/graphql'
+import { useWorkspaceId } from '@/hooks/useWorkspaceId'
+import RequireWorkspace from '@/components/RequireWorkspace'
+import PageHeader from '@/components/PageHeader'
+import EmptyState from '@/components/EmptyState'
+import CreateModal from '@/components/CreateModal'
+import RunSchedules from '@/components/RunSchedules'
+import RunList, { type PublicRun } from '@/components/RunList'
+import { SkeletonCard } from '@/components/Skeleton'
+import { toast } from '@/stores/toastStore'
+import { apiErrorMessage } from '@/types/api'
+import { keys } from '@/api/keys'
+
+interface TeamMember {
+  agent_id: string
+  agent_name?: string
+  role: string
+  description?: string
+  tool_name?: string
+}
+
+interface Team {
+  id: string
+  name: string
+  description?: string
+  supervisor_agent_id: string
+  members: TeamMember[]
+  routing_mode: string
+  max_handoffs: number
+  max_retries_per_member: number
+  created_at: string
+}
+
+interface Agent {
+  id: string
+  name: string
+  description?: string
+}
+
+interface ChildRun {
+  run_id: string
+  agent_id: string
+  agent_name: string
+  role?: string
+  status: string
+  output?: string
+  error?: string
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number; cost_usd: number }
+}
+
+interface TeamRunResult {
+  run_id: string
+  team_id: string
+  status: string
+  output?: string
+  error?: string
+  handoffs: number
+  max_handoffs: number
+  child_runs: ChildRun[]
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number; cost_usd: number }
+  total_usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number; cost_usd: number }
+}
+
+const DEFAULT_FORM = {
+  name: '',
+  description: '',
+  supervisor_agent_id: '',
+  member_ids: [] as string[],
+  member_roles: {} as Record<string, string>,
+}
+
+export default function Teams() {
+  const wsId = useWorkspaceId()
+  return (
+    <RequireWorkspace title="Teams" description="Select a workspace to view teams" wsId={wsId}>
+      {(wsId) => <TeamsContent wsId={wsId} />}
+    </RequireWorkspace>
+  )
+}
+
+function TeamsContent({ wsId }: { wsId: string }) {
+  const qc = useQueryClient()
+  const [showCreate, setShowCreate] = useState(false)
+  const [form, setForm] = useState(DEFAULT_FORM)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [runInput, setRunInput] = useState('')
+  const [runResult, setRunResult] = useState<TeamRunResult | null>(null)
+
+  const { data: teamsData, isLoading } = useQuery({
+    queryKey: keys.teams(wsId),
+    queryFn: () => fetchTeams({ workspaceId: wsId }),
+    enabled: !!wsId,
+  })
+  const { data: agentsData } = useQuery({
+    queryKey: keys.agents(wsId),
+    queryFn: () => api.get(`/workspaces/${wsId}/agents/`).then((r) => r.data),
+    enabled: !!wsId,
+  })
+
+  // The GraphQL fetcher returns a plain array (the old REST envelope
+  // { teams: [...] } is gone with the migration).
+  const teams: Team[] = teamsData ?? []
+  const agents: Agent[] = Array.isArray(agentsData) ? agentsData : (agentsData?.agents ?? [])
+  const selected = teams.find((t) => t.id === selectedId) ?? null
+  const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? id
+
+  const { mutate: create, isPending: creating } = useMutation({
+    mutationFn: () =>
+      api.post(`/workspaces/${wsId}/teams`, {
+        name: form.name,
+        description: form.description || undefined,
+        supervisor_agent_id: form.supervisor_agent_id,
+        members: form.member_ids.map((id) => ({
+          agent_id: id,
+          role: form.member_roles[id]?.trim() || 'member',
+        })),
+      }).then((r) => r.data),
+    onSuccess: (data: Team) => {
+      qc.invalidateQueries({ queryKey: keys.teams(wsId) })
+      setShowCreate(false)
+      setForm(DEFAULT_FORM)
+      setSelectedId(data.id)
+      toast.success('Team created', `"${data.name}" is ready.`)
+    },
+    onError: (err: unknown) => toast.error('Could not create team', apiErrorMessage(err)),
+  })
+
+  const { mutate: runTeam, isPending: running } = useMutation({
+    mutationFn: (input: string) =>
+      api.post<TeamRunResult>(`/workspaces/${wsId}/teams/${selectedId}/runs`, { input }).then((r) => r.data),
+    onSuccess: (data) => {
+      setRunResult(data)
+      qc.invalidateQueries({ queryKey: keys.teamRuns(wsId, selectedId) })
+      if (data.status !== 'completed') {
+        toast.error('Team run failed', data.error || 'The supervisor run failed.')
+      }
+    },
+    onError: (err: unknown) => toast.error('Could not run team', apiErrorMessage(err)),
+  })
+
+  // Runs for the selected team, newest first, with trigger source.
+  const { data: teamRunsData } = useQuery({
+    queryKey: keys.teamRuns(wsId, selectedId),
+    queryFn: () =>
+      api.get(`/workspaces/${wsId}/teams/${selectedId}/runs`).then((r) => r.data),
+    enabled: !!wsId && !!selectedId,
+  })
+  const teamRuns: PublicRun[] = Array.isArray(teamRunsData?.runs) ? teamRunsData.runs : []
+
+  const toggleMember = (id: string) => {
+    setForm((f) => ({
+      ...f,
+      member_ids: f.member_ids.includes(id)
+        ? f.member_ids.filter((m) => m !== id)
+        : [...f.member_ids, id],
+    }))
+  }
+
+  const canCreate =
+    form.name.trim() !== '' && form.supervisor_agent_id !== '' && form.member_ids.length > 0
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Teams"
+        subtitle="A supervisor agent that delegates to member agents, then synthesizes their results. Supervisor routing only for now."
+        actions={
+          <button
+            type="button"
+            className="btn-primary flex items-center gap-2"
+            onClick={() => setShowCreate(true)}
+          >
+            <PlusIcon size={16} /> New team
+          </button>
+        }
+      />
+
+      {isLoading ? (
+        <div className="grid gap-4 md:grid-cols-2"><SkeletonCard /><SkeletonCard /></div>
+      ) : teams.length === 0 ? (
+        <EmptyState
+          icon={<BotIcon size={24} />}
+          title="No teams yet"
+          description="Create a team: pick a supervisor agent and the member agents it can delegate to. Runs and schedules live on each team, and appear here once a team exists."
+          action={<button onClick={() => setShowCreate(true)} className="btn-primary">New team</button>}
+        />
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div className="space-y-3">
+            {teams.map((team) => (
+              <button
+                key={team.id}
+                type="button"
+                onClick={() => { setSelectedId(team.id); setRunResult(null) }}
+                className={`card w-full text-left ${selectedId === team.id ? 'ring-2 ring-[var(--hatch-widget-accent)]' : ''}`}
+              >
+                <div className="font-medium">{team.name}</div>
+                {team.description && (
+                  <p className="text-sm text-[var(--hatch-widget-muted)]">{team.description}</p>
+                )}
+                <p className="mt-1 text-sm">
+                  Supervisor: {agentName(team.supervisor_agent_id)}
+                </p>
+                <p className="text-sm text-[var(--hatch-widget-muted)]">
+                  Members: {team.members.map((m) => `${m.agent_name ?? agentName(m.agent_id)} (${m.role})`).join(', ')}
+                </p>
+                <p className="text-xs text-[var(--hatch-widget-muted)]">
+                  Supervisor routing, max {team.max_handoffs} handoffs per run
+                </p>
+              </button>
+            ))}
+          </div>
+
+          {selected && (
+            <div className="space-y-4">
+            <div className="card space-y-4">
+              <h2 className="font-medium">Run {selected.name}</h2>
+              <textarea
+                value={runInput}
+                onChange={(e) => setRunInput(e.target.value)}
+                placeholder="What should the team do? e.g. Write a short brief on fusion energy milestones."
+                rows={3}
+                className="input-field w-full"
+              />
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={running || runInput.trim() === ''}
+                onClick={() => runTeam(runInput.trim())}
+              >
+                {running ? 'Running...' : 'Run team'}
+              </button>
+              <Link
+                to={`/playground?type=team&teamId=${encodeURIComponent(selected.id)}`}
+                className="btn-secondary flex items-center gap-2 text-sm"
+              >
+                <PlayIcon size={14} /> Open in Playground
+              </Link>
+              {runResult && (
+                <div className="space-y-3">
+                  <p className="text-sm">
+                    Status: <strong>{runResult.status}</strong>
+                    {' · '}Handoffs: {runResult.handoffs}/{runResult.max_handoffs}
+                    {' · '}Total: {runResult.total_usage.total_tokens} tokens, ${runResult.total_usage.cost_usd.toFixed(5)}
+                  </p>
+                  {runResult.output && (
+                    <div>
+                      <p className="microlabel">Final answer</p>
+                      <p className="whitespace-pre-wrap text-sm">{runResult.output}</p>
+                    </div>
+                  )}
+                  {runResult.error && (
+                    <p className="text-sm text-red-600">{runResult.error}</p>
+                  )}
+                  <div>
+                    <p className="microlabel">Sub-runs</p>
+                    <ul className="space-y-2">
+                      {runResult.child_runs.map((child) => (
+                        <li key={child.run_id} className="rounded border border-[var(--hatch-widget-border)] p-2 text-sm">
+                          <p>
+                            <strong>{child.agent_name}</strong> ({child.role}) - {child.status}
+                            {' · '}{child.usage.total_tokens} tokens, ${child.usage.cost_usd.toFixed(5)}
+                          </p>
+                          {child.output && <p className="whitespace-pre-wrap text-[var(--hatch-widget-muted)]">{child.output}</p>}
+                          {child.error && <p className="text-red-600">{child.error}</p>}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="card space-y-3">
+              <h3 className="font-medium">Runs</h3>
+              <RunList
+                runs={teamRuns}
+                onExpand={async (runId) =>
+                  api
+                    .get(`/workspaces/${wsId}/teams/${selected.id}/runs/${runId}`)
+                    .then((r) => r.data as PublicRun)
+                    .catch(() => null)
+                }
+              />
+            </div>
+
+            <div className="card space-y-3">
+              <RunSchedules
+                wsId={wsId}
+                targetType="team"
+                targetId={selected.id}
+                targetName={selected.name}
+              />
+            </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {showCreate && (
+        <CreateModal
+          title="New team"
+          onClose={() => setShowCreate(false)}
+          footer={
+            <>
+              <button onClick={() => setShowCreate(false)} className="btn-secondary flex-1">Cancel</button>
+              <button onClick={() => create()} disabled={!canCreate || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
+                {creating ? 'Creating...' : <><PlusIcon size={16} />Create team</>}
+              </button>
+            </>
+          }
+        >
+          <div>
+            <label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label>
+            <input
+              type="text"
+              className="input-field w-full"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              placeholder="Brief Team"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-surface-300 mb-1.5">Description</label>
+            <input
+              type="text"
+              className="input-field w-full"
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+              placeholder="Research then write"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-surface-300 mb-1.5">Supervisor agent</label>
+            <select
+              className="input-field w-full"
+              value={form.supervisor_agent_id}
+              onChange={(e) => setForm({ ...form, supervisor_agent_id: e.target.value })}
+            >
+              <option value="">Pick a supervisor agent</option>
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>{a.name}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-surface-300 mb-1.5">Members (role each)</label>
+            <div className="space-y-2">
+              {agents
+                .filter((a) => a.id !== form.supervisor_agent_id)
+                .map((a) => (
+                  <label key={a.id} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={form.member_ids.includes(a.id)}
+                      onChange={() => toggleMember(a.id)}
+                    />
+                    <span className="w-32 truncate">{a.name}</span>
+                    <input
+                      type="text"
+                      className="input-field flex-1"
+                      placeholder="role, e.g. researcher"
+                      value={form.member_roles[a.id] ?? ''}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          member_roles: { ...f.member_roles, [a.id]: e.target.value },
+                        }))
+                      }
+                    />
+                  </label>
+                ))}
+            </div>
+            <p className="mt-1 text-xs text-surface-500">
+              Only supervisor routing exists for now. Sequential and parallel come later.
+            </p>
+          </div>
+        </CreateModal>
+      )}
+    </div>
+  )
+}
