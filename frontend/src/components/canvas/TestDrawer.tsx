@@ -261,7 +261,7 @@ export default function TestDrawer({
 
   return (
     <div
-      className="absolute right-0 top-0 bottom-0 w-80 border-l border-surface-800 bg-surface-900 shadow-xl p-4 space-y-4 overflow-y-auto z-20"
+      className="absolute right-0 top-0 bottom-0 w-80 max-w-full max-xl:w-72 border-l border-surface-800 bg-surface-900 shadow-xl p-4 space-y-4 overflow-y-auto z-20"
       data-testid="test-drawer"
     >
       <div className="flex items-center justify-between">

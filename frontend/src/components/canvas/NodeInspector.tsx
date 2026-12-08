@@ -932,6 +932,8 @@ export default function NodeInspector({
   pinnedOutputs,
   onPinNode,
   onUnpinNode,
+  overlayOpen = true,
+  onCloseOverlay,
 }: {
   wsId: string
   nodeTypes: NodeTypeEntry[]
@@ -943,6 +945,12 @@ export default function NodeInspector({
   pinnedOutputs?: Record<string, unknown>
   onPinNode?: (nodeId: string, output: unknown) => void
   onUnpinNode?: (nodeId: string) => void
+  /** Below lg the inspector floats over the canvas instead of sitting
+      beside it (otherwise palette + inspector leave the canvas pane
+      zero width). The parent toggles this; only applies below lg. */
+  overlayOpen?: boolean
+  /** Close the overlay below lg. */
+  onCloseOverlay?: () => void
 }) {
   const selectedNodeId = useCanvasStore((s) => s.selectedNodeId)
   const selectedSubSlot = useCanvasStore((s) => s.selectedSubSlot)
@@ -978,6 +986,16 @@ export default function NodeInspector({
       >
         How this works
       </button>
+      {onCloseOverlay && (
+        <button
+          type="button"
+          onClick={onCloseOverlay}
+          className="lg:hidden text-surface-400 hover:text-white text-xs shrink-0 px-1.5"
+          aria-label="Close inspector"
+        >
+          ✕
+        </button>
+      )}
     </div>
   )
 
@@ -991,9 +1009,18 @@ export default function NodeInspector({
   })
   const providers = Array.isArray(providersQuery.data) ? providersQuery.data : []
 
+  // Below lg the panel is an overlay over the canvas pane, not a flex
+  // sibling: side by side with the palette it leaves the pane zero
+  // width at 375/768px and under one node at 1024px.
+  const panelClass = cn(
+    'w-72 shrink-0 border-l border-surface-800 bg-surface-900/50 p-4 space-y-4 overflow-y-auto',
+    'max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl max-lg:bg-surface-900',
+    !overlayOpen && 'max-lg:hidden',
+  )
+
   if (tab === 'help') {
     return (
-      <div className="w-72 shrink-0 border-l border-surface-800 bg-surface-900/50 p-4 space-y-4 overflow-y-auto">
+      <div className={panelClass}>
         {tabs}
         <CanvasHelp />
       </div>
@@ -1004,7 +1031,7 @@ export default function NodeInspector({
 
   if (!node || node.id === 'trigger') {
     return (
-      <div className="w-72 shrink-0 border-l border-surface-800 bg-surface-900/50 p-4 space-y-4 overflow-y-auto">
+      <div className={panelClass}>
         {tabs}
         <h3 className="font-medium text-sm">Workflow</h3>
         <div className="space-y-2 text-sm">
@@ -1053,7 +1080,7 @@ export default function NodeInspector({
   }
 
   return (
-    <div className="w-72 shrink-0 border-l border-surface-800 bg-surface-900/50 p-4 space-y-4 overflow-y-auto">
+    <div className={panelClass}>
       {tabs}
       <div>
         <p className="text-[10px] font-semibold uppercase tracking-wider text-surface-500">

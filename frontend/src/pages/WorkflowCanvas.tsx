@@ -144,6 +144,12 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const reactFlow = useReactFlow()
   const wrapperRef = useRef<HTMLDivElement>(null)
   const [testDrawerOpen, setTestDrawerOpen] = useState(false)
+  // Below lg the palette and inspector are overlays over the canvas
+  // instead of flex siblings (R-P0-1): side by side they leave the
+  // canvas pane zero width at 375/768px. Toggled from the top bar
+  // below lg; at lg and up both panels are always visible.
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [inspectorOpen, setInspectorOpen] = useState(false)
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false)
   // Which hard error the autosave-paused notice was dismissed for;
   // a new error shows it again.
@@ -413,6 +419,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         const from = state.nodes.find((n) => n.id === fromId)
         if (from) {
           addNode(type, { x: from.position.x + 300, y: from.position.y })
+          setPaletteOpen(false)
           return
         }
       }
@@ -424,6 +431,9 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         : { x: 80, y: 80 }
       const nudge = (state.nodes.length % 5) * 40
       addNode(type, { x: centre.x + nudge, y: centre.y + nudge })
+      // On a narrow screen the palette is an overlay: picking a node
+      // closes it so the user sees the node land on the canvas.
+      setPaletteOpen(false)
     },
     [reactFlow, addNode],
   )
@@ -613,6 +623,26 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           </span>
         )}
         <div className="ml-auto flex items-center gap-2">
+          {/* Below lg the palette and inspector are overlays, toggled
+              here; at lg and up they sit beside the canvas as usual. */}
+          <button
+            type="button"
+            onClick={() => setPaletteOpen((v) => !v)}
+            className="btn-secondary text-xs py-1.5 px-3 lg:hidden"
+            aria-expanded={paletteOpen}
+            data-testid="canvas-palette-toggle"
+          >
+            Nodes
+          </button>
+          <button
+            type="button"
+            onClick={() => setInspectorOpen((v) => !v)}
+            className="btn-secondary text-xs py-1.5 px-3 lg:hidden"
+            aria-expanded={inspectorOpen}
+            data-testid="canvas-inspector-toggle"
+          >
+            Inspector
+          </button>
           {lastRun && lastRun.total_cost_usd != null && (
             <span className="chip text-xs" title="Cost of the last run">
               Last run: ${Number(lastRun.total_cost_usd).toFixed(4)}
@@ -788,11 +818,17 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         </div>
       )}
 
-      <div className="flex rounded-xl border border-surface-800 overflow-hidden bg-surface-950 h-[calc(100vh-280px)] min-h-[520px]">
+      <div className="relative flex rounded-xl border border-surface-800 overflow-hidden bg-surface-950 h-[calc(100vh-280px)] min-h-[520px]">
         {/* The palette stays mounted in run mode, disabled: unmounting
             it widened the canvas pane by its 240px and every node
             jumped left mid-run, while the user watches them light up. */}
-        <Palette nodeTypes={registry || []} onPick={pickFromPalette} disabled={runMode} />
+        <Palette
+          nodeTypes={registry || []}
+          onPick={pickFromPalette}
+          disabled={runMode}
+          overlayOpen={paletteOpen}
+          onCloseOverlay={() => setPaletteOpen(false)}
+        />
         <div
           ref={wrapperRef}
           className="flex-1 relative min-w-0"
@@ -808,7 +844,12 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             onNodesChange={applyNodeChanges}
             onEdgesChange={applyEdgeChanges}
             onConnect={onConnect}
-            onNodeClick={(_, node) => selectNode(node.id)}
+            onNodeClick={(_, node) => {
+              selectNode(node.id)
+              // On a narrow screen the inspector is an overlay: tapping
+              // a node opens it so the selection is editable.
+              setInspectorOpen(true)
+            }}
             onPaneClick={() => selectNode(null)}
             onNodeDragStop={commitDrag}
             nodeTypes={nodeTypes}
@@ -875,7 +916,13 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             unmount the app and drop unsaved nodes and bindings. */}
         <ErrorBoundary
           fallback={
-            <div className="w-72 shrink-0 border-l border-surface-800 bg-surface-900/50 p-4 space-y-2 overflow-y-auto">
+            <div
+              className={cn(
+                'w-72 shrink-0 border-l border-surface-800 bg-surface-900/50 p-4 space-y-2 overflow-y-auto',
+                'max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl max-lg:bg-surface-900',
+                !inspectorOpen && 'max-lg:hidden',
+              )}
+            >
               <h3 className="font-medium text-sm">Inspector unavailable</h3>
               <p className="text-xs text-surface-500">
                 The inspector panel hit an error. Your canvas is untouched, pick a node to try again.
@@ -886,6 +933,8 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           <NodeInspector
           wsId={wsId}
           nodeTypes={registry || []}
+          overlayOpen={inspectorOpen}
+          onCloseOverlay={() => setInspectorOpen(false)}
           workflow={{
             id: workflow.id,
             name: workflow.name,

@@ -1073,7 +1073,7 @@ export default function Dashboard() {
                   View telemetry <ArrowRightIcon size={11} />
                 </Link>
               </div>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="rounded-xl bg-surface-800/40 border border-surface-700/25 p-4">
                   <p className="text-2xl font-bold text-surface-100 tabular-nums">{wsStats.telemetryEvents}</p>
                   <p className="text-xs text-surface-500 mt-1">Events (7d)</p>

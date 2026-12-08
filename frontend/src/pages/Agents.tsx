@@ -467,7 +467,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
                   </div>
                 </div>
               ) : (
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-sm font-medium text-surface-300 mb-1.5">Provider</label>
                   <select
