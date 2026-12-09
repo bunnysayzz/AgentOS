@@ -34,6 +34,28 @@ function processPendingRequests(token: string | null, error?: unknown) {
   pendingRequests = []
 }
 
+// ─── Bounded token refresh ──────────────────────────────────────────
+// A token refresh that never answers must not stall the request that
+// triggered it. The dashboard stats query caps GraphQL at 10s and the
+// REST fallback at 10s, but a 401 used to hand the query to
+// refreshSessionToken, which awaited the Firebase SDK (and the bare
+// /auth/refresh POST) with no timeout at all: a stalled mint left the
+// dashboard on its skeleton forever, with no error and no Retry. Cap
+// the whole refresh at 10s; on timeout the caller falls through to
+// logout or the error card instead of hanging. The timer is cleared
+// on settle, so a fast refresh costs nothing.
+export const TOKEN_REFRESH_TIMEOUT_MS = 10_000
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Token refresh timed out')), ms)
+  })
+  return Promise.race([promise, timeout]).finally(() => {
+    clearTimeout(timer)
+  })
+}
+
 // ─── Debounced logout to prevent multiple redirects ──────────────────
 let logoutTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -51,7 +73,7 @@ export async function serverLogout(): Promise<void> {
     await axios.post(
       `${API_BASE}/auth/logout`,
       {},
-      { headers: { Authorization: `Bearer ${token}` } },
+      { headers: { Authorization: `Bearer ${token}` }, timeout: TOKEN_REFRESH_TIMEOUT_MS },
     )
   } catch {
     /* ignore: client-side logout still happens */
@@ -105,9 +127,12 @@ export async function refreshSessionToken(): Promise<string | null> {
   // from /auth/refresh never re-enters the interceptor.
   if (currentState.refreshToken) {
     try {
-      const resp = await axios.post(`${API_BASE}/auth/refresh`, {
-        refresh_token: currentState.refreshToken,
-      })
+      const resp = await withTimeout(
+        axios.post(`${API_BASE}/auth/refresh`, {
+          refresh_token: currentState.refreshToken,
+        }),
+        TOKEN_REFRESH_TIMEOUT_MS,
+      )
       const data = resp?.data
       if (data?.access_token) {
         currentState.setAuth(
@@ -127,7 +152,7 @@ export async function refreshSessionToken(): Promise<string | null> {
   }
 
   // Force the Firebase SDK to mint a fresh ID token (it caches internally)
-  const newToken = await getCurrentIdToken(true)
+  const newToken = await withTimeout(getCurrentIdToken(true), TOKEN_REFRESH_TIMEOUT_MS)
   if (!newToken) {
     return null
   }

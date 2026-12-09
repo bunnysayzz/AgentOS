@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // tested directly with plain config/error objects - no axios mocking or
 // module-graph tricks required. The `api` instance is the axios instance
 // created in api.ts (stubbed by the central mock in src/test/setup.ts).
-import api, { requestInterceptor, responseErrorInterceptor } from './api'
+import api, { TOKEN_REFRESH_TIMEOUT_MS, requestInterceptor, responseErrorInterceptor } from './api'
 import axios from 'axios'
 import { useAuthStore } from '@/stores/authStore'
 import { getCurrentIdToken } from '@/services/firebase'
@@ -147,5 +147,45 @@ describe('api client interceptors', () => {
     err.response = { status: 400, data: { detail: 'Invalid token' } }
 
     await expect(responseErrorInterceptor(err)).rejects.toEqual(err)
+  })
+
+  it('gives up instead of hanging when the Firebase token mint stalls', async () => {
+    // Regression: a stalled getCurrentIdToken left the dashboard stats
+    // query pending forever (skeleton, no error, no Retry), because the
+    // refresh awaited the Firebase SDK with no timeout.
+    vi.useFakeTimers()
+    try {
+      useAuthStore.getState().setAuth('old-access', '', null)
+      ;(getCurrentIdToken as any).mockImplementationOnce(() => new Promise(() => {}))
+      Object.defineProperty(window, 'location', {
+        value: { replace: vi.fn(), href: 'http://localhost/' },
+        configurable: true,
+        writable: true,
+      })
+
+      const result = responseErrorInterceptor(make401Error('/workspaces/'))
+      await vi.advanceTimersByTimeAsync(TOKEN_REFRESH_TIMEOUT_MS + 200)
+      await expect(result).rejects.toBeDefined()
+      expect(useAuthStore.getState().isAuthenticated).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('falls through to Firebase when the local refresh stalls', async () => {
+    vi.useFakeTimers()
+    try {
+      useAuthStore.getState().setAuth('old-access', 'refresh-abc', null)
+      ;(axios.post as any).mockImplementationOnce(() => new Promise(() => {}))
+      ;(getCurrentIdToken as any).mockResolvedValueOnce('new-access')
+      ;(api as any).mockResolvedValue({ data: 'retried-ok' })
+
+      const result = responseErrorInterceptor(make401Error('/workspaces/'))
+      await vi.advanceTimersByTimeAsync(TOKEN_REFRESH_TIMEOUT_MS + 200)
+      await expect(result).resolves.toEqual({ data: 'retried-ok' })
+      expect(useAuthStore.getState().accessToken).toBe('new-access')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
