@@ -7,7 +7,7 @@ import axios from 'axios'
 import { useAuthStore } from '@/stores/authStore'
 import { fetchSetupStatus } from '@/services/demo'
 import { passwordMinLength, instanceEyebrow, instanceName } from '@/utils/setupFlags'
-import { loginWithGoogle, signupWithFirebaseEmail, checkGoogleRedirect, firebaseUserToStoreUser, getCurrentFirebaseUser, type FirebaseUser } from '@/services/firebase'
+import { loginWithGoogle, signupWithFirebaseEmail, checkGoogleRedirect, firebaseUserToStoreUser, getCurrentFirebaseUser, hasGoogleRedirectFlag, type FirebaseUser } from '@/services/firebase'
 import { getApiBaseUrl } from '@/utils/runtimeEnv'
 
 const API_BASE = getApiBaseUrl()
@@ -18,7 +18,10 @@ export default function Register() {
   const [form, setForm] = useState({ email: '', fullName: '', password: '' })
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
-  const [googleLoading, setGoogleLoading] = useState(true)
+  // Bug 17: same instant-render rule as Login - only a real redirect
+  // return blocks the form behind the spinner; a plain visit renders
+  // the form at once while the check runs in the background.
+  const [googleLoading, setGoogleLoading] = useState(() => hasGoogleRedirectFlag())
   const [error, setError] = useState('')
   const [searchParams] = useSearchParams()
 

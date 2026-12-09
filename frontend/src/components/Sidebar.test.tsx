@@ -269,6 +269,20 @@ describe('Sidebar brand link', () => {
     }
   })
 
+  it('scrolls the active entry into view on navigation (bug 17)', async () => {
+    // In a short window the entries below the fold are only reachable by
+    // scrolling the sidebar, and the active entry can sit below the fold
+    // unseen. Navigation brings the active entry into view.
+    const scrollSpy = vi.fn()
+    Element.prototype.scrollIntoView = scrollSpy as unknown as typeof Element.prototype.scrollIntoView
+    renderSidebar('/providers')
+
+    const providers = await screen.findByRole('link', { name: 'Providers' })
+    expect(providers).toHaveClass('nav-active')
+    expect(scrollSpy).toHaveBeenCalled()
+    expect(scrollSpy.mock.instances[0]).toBe(providers)
+  })
+
   it('section labels are visible when the sidebar is expanded', async () => {
     renderSidebar()
 
