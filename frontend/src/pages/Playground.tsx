@@ -228,6 +228,12 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
         // A second approval gate: still paused, fetch the new trace.
         setStatus('paused')
         void fetchTrace(runId)
+      } else if (status === 'running') {
+        // The orchestrator continue endpoint answers 202 and resumes
+        // in the background: the decision was accepted, the run is
+        // going again, and the run stream carries the outcome. Show
+        // running, not paused, and no failure toast.
+        setStatus('running')
       }
     },
     onError: (err: unknown) => toast.error('Approval failed', apiErrorMessage(err)),

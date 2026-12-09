@@ -315,6 +315,51 @@ describe('Playground', () => {
     })
   }, 30000)
 
+  it('an orchestrator continue that answers 202 shows running, not an approval failure', async () => {
+    const user = userEvent.setup()
+    const fetchMock = vi.mocked(fetch)
+    // The orchestrator run parks on an approval, then the continue
+    // endpoint answers 202: the resume runs in the background, so the
+    // inspector must show running and wait for the stream, not report
+    // the approval as failed.
+    const pausedFrames = [
+      { type: 'run_started', run_id: 'run-1', session_id: 'sess-1', orchestrator_id: 'orch-1', status: 'running' },
+      { type: 'run_paused', run_id: 'run-1', session_id: 'sess-1', status: 'awaiting_approval', pending_approval: { tool: 'calculator', tool_call_id: 'call-1', args: {}, reason: 'write tool' } },
+    ]
+    fetchMock.mockResolvedValue(sseResponse(pausedFrames))
+    ;(api.post as any).mockResolvedValue({
+      data: { run_id: 'run-1', session_id: 'sess-1', status: 'running' },
+    })
+    renderPlayground()
+    await screen.findByLabelText('Agent to test')
+    await user.click(screen.getByRole('tab', { name: /^Orchestrator$/ }))
+    await screen.findByLabelText('Orchestrator to test')
+    await screen.findByPlaceholderText('Type a message...')
+
+    await user.type(screen.getByPlaceholderText('Type a message...'), 'hello')
+    await user.click(screen.getByRole('button', { name: 'Send message' }))
+
+    const inspector = await screen.findByTestId('run-inspector')
+    expect(await within(inspector).findByText('Paused, waiting for approval')).toBeInTheDocument()
+    expect(screen.getByTestId('chat-run-approve')).toBeInTheDocument()
+
+    await user.click(within(inspector).getByTestId('run-inspector-approve'))
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith(
+        '/workspaces/ws1/orchestrators/orch-1/runs/run-1/continue',
+        { decision: 'approve' },
+      )
+    })
+    // 202 means accepted and running in the background: the inspector
+    // moves to running, the stale approve buttons clear, and no
+    // failure toast appears. The stream carries the final outcome.
+    expect(await within(inspector).findByText('running')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.queryByTestId('chat-run-approve')).not.toBeInTheDocument()
+    })
+    expect(screen.queryByText(/Approval failed/)).not.toBeInTheDocument()
+  }, 30000)
+
   it('a cancelled run shows cancelled with its usage, not failed', async () => {
     const user = userEvent.setup()
     const fetchMock = vi.mocked(fetch)
@@ -457,3 +502,4 @@ describe('Playground', () => {
     expect(screen.getByText('Create an agent')).toBeInTheDocument()
   })
 })
+

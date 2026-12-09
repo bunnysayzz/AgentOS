@@ -393,10 +393,16 @@ class TestOrchestratorRunContinue:
             json={"decision": "reject"},
             headers=auth_headers,
         )
-        assert resp.status_code == 200, resp.text
+        # The supervisor checkpoint resumes in the background too: 202
+        # at once, then the run completes on its row.
+        assert resp.status_code == 202, resp.text
         body = resp.json()
-        assert body["status"] == "completed", body
-        assert body["output"] == "Resumed and done."
+        assert body["status"] == "running", body
+        trace = await _wait_for_orchestrator_run(
+            client, auth_headers, setup, orch["id"], run["id"]
+        )
+        assert trace["status"] == "completed", trace
+        assert trace["output"] == "Resumed and done."
 
     async def test_continue_unknown_run_is_404(self, client, auth_headers, setup):
         orch = await _create_orchestrator(
