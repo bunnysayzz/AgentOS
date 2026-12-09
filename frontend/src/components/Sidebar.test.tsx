@@ -21,7 +21,10 @@ import { useUIStore } from '@/stores/uiStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { keys } from '@/api/keys'
 
-const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+// No retry delay in tests: the query-level retry would otherwise
+// schedule the second attempt at the default 1000ms, exactly when
+// findByRole below times out.
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } })
 
 function LocationDisplay() {
   const location = useLocation()
@@ -272,6 +275,31 @@ describe('Sidebar brand link', () => {
     await screen.findByRole('link', { name: 'Agents' })
     expect(screen.getByText('Build')).not.toHaveClass('invisible')
     expect(screen.getByRole('link', { name: 'Memory' })).toHaveAttribute('title', 'Memory')
+  })
+
+  it('switcher shows a loading state instead of vanishing while the list loads', async () => {
+    // Regression: with no selection and an empty list the sidebar
+    // switcher returned null, so a fresh sign-in lost the workspace
+    // control from the header entirely while the list was loading.
+    useWorkspaceStore.getState().clearSelectedWorkspace()
+    ;(api.get as any).mockImplementation(() => new Promise(() => {}))
+    renderSidebar()
+
+    expect(screen.getByRole('button', { name: /loading workspaces/i })).toBeInTheDocument()
+  })
+
+  it('switcher shows a retry button when the list fails, and retrying loads the list', async () => {
+    useWorkspaceStore.getState().clearSelectedWorkspace()
+    // Persistent rejection, not Once mocks: a queued Once rejection
+    // left over from a failed attempt would leak into the next test.
+    ;(api.get as any).mockRejectedValue(new Error('boom'))
+    const user = userEvent.setup()
+    renderSidebar()
+
+    const retry = await screen.findByRole('button', { name: /workspaces unavailable/i })
+    ;(api.get as any).mockResolvedValue({ data: [{ id: 'ws-1', name: 'Alpha' }] })
+    await user.click(retry)
+    expect(await screen.findByRole('button', { name: /select workspace/i })).toBeInTheDocument()
   })
 })
 

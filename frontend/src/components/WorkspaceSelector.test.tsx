@@ -15,7 +15,10 @@ vi.mock('@/services/api', () => ({
 import api from '@/services/api'
 
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: false } },
+  // No retry delay in tests: the query-level retry would otherwise
+  // schedule the second attempt at the default 1000ms, exactly when
+  // findByRole below times out.
+  defaultOptions: { queries: { retry: false, retryDelay: 0 } },
 })
 
 function LocationDisplay() {
@@ -49,11 +52,36 @@ describe('WorkspaceSelector', () => {
     vi.clearAllMocks()
   })
 
-  it('renders nothing when there are no workspaces', async () => {
+  it('shows a loading state while the list is in flight, not nothing', async () => {
+    // Regression: with no selection and an empty list the switcher
+    // returned null, so a fresh sign-in saw no workspace control
+    // anywhere while the list was still loading.
+    ;(api.get as any).mockImplementation(() => new Promise(() => {}))
+    renderSelector()
+    const button = screen.getByRole('button', { name: /loading workspaces/i })
+    expect(button).toBeInTheDocument()
+    expect(button).toBeDisabled()
+  })
+
+  it('shows a retry button when the list fails, and retrying loads the list', async () => {
+    // Persistent rejection, not Once mocks: a queued Once rejection
+    // left over from a failed attempt would leak into the next test
+    // and fail its first fetch.
+    ;(api.get as any).mockRejectedValue(new Error('boom'))
+    const user = userEvent.setup()
+    renderSelector()
+
+    const retry = await screen.findByRole('button', { name: /workspaces unavailable/i })
+    ;(api.get as any).mockResolvedValue({ data: [{ id: 'ws-1', name: 'Alpha' }] })
+    await user.click(retry)
+    expect(await screen.findByRole('button', { name: /select workspace/i })).toBeInTheDocument()
+  })
+
+  it('shows a disabled empty state when the user genuinely has no workspaces', async () => {
     ;(api.get as any).mockResolvedValue({ data: [] })
     renderSelector()
-    await screen.findByText('Select workspace').catch(() => {})
-    expect(screen.queryByRole('button', { name: /select workspace/i })).not.toBeInTheDocument()
+    const button = await screen.findByRole('button', { name: /no workspaces yet/i })
+    expect(button).toBeDisabled()
   })
 
   it('opens the dropdown and selects a workspace', async () => {

@@ -156,7 +156,7 @@ describe('WorkspaceDetail - rename & delete sync', () => {
     // rename invalidates the list, so the switcher re-reads the new
     // name from the refetched list.
     await waitFor(() => {
-      expect(api.get).toHaveBeenCalledWith('/workspaces/')
+      expect(api.get).toHaveBeenCalledWith('/workspaces/', { timeout: 10_000 })
     })
     expect(await screen.findByText('Renamed Workspace', { selector: 'h1' })).toBeInTheDocument()
   })

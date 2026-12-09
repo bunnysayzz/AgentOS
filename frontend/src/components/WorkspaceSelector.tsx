@@ -2,7 +2,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { CheckIcon, ChevronDownIcon, PlusIcon, SettingsIcon } from '@/components/Icons'
 import { useEffect, useState } from 'react'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
-import { useSelectedWorkspace, useWorkspaceList } from '@/api/workspaces'
+import { useSelectedWorkspace, useWorkspaceListState } from '@/api/workspaces'
 import { useIsGuest } from '@/utils/guest'
 import { cn } from '@/utils/cn'
 
@@ -17,7 +17,7 @@ export default function WorkspaceSelector() {
   // One list for every switcher: the user's own workspaces, plus the
   // public demo workspace merged in for guests only. The name above is
   // derived from the same list, not stored (T23 F3).
-  const list = useWorkspaceList()
+  const { list, isLoading, isError, refetch } = useWorkspaceListState()
 
   // Escape closes the dropdown: it has no key handler, so once open it
   // only closed by picking a workspace (outside clicks hit the overlay).
@@ -33,10 +33,33 @@ export default function WorkspaceSelector() {
   // Same rule as the sidebar switcher: a failed or still-loading
   // list hides nothing when a workspace is selected. The button shows
   // the last-known name from the store and its dropdown stays shut
-  // until the list is back. Only a user with no selection at all
-  // renders nothing.
+  // until the list is back.
   const listEmpty = list.length === 0
-  if (listEmpty && !selectedWorkspaceId) return null
+  // The switcher never vanishes: with no selection and an empty list
+  // it shows a loading state while the list is in flight and a retry
+  // state once it has failed, so the header and the workspace gate
+  // always have a way to pick a workspace. Returning null here used
+  // to strand a signed-in user on "Select a workspace" with no
+  // selector anywhere on the page (and took the switcher out of the
+  // header too).
+  if (listEmpty && !selectedWorkspaceId) {
+    return (
+      <div className="relative flex items-center gap-1.5">
+        <button
+          onClick={() => { if (isError) refetch() }}
+          disabled={!isError}
+          className="flex items-center gap-2 px-3 h-9 rounded-xl bg-surface-800 border border-surface-700/50 hover:border-surface-600 text-sm text-surface-200 transition-all duration-200"
+          title={isLoading ? 'Loading workspaces…' : isError ? 'Workspace list failed to load - click to retry' : 'You have no workspaces yet'}
+        >
+          {isLoading && <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin" />}
+          <span className="truncate max-w-[160px]">
+            {isLoading ? 'Loading workspaces…' : isError ? 'Workspaces unavailable - retry' : 'No workspaces yet'}
+          </span>
+          {!isLoading && <ChevronDownIcon size={14} className="text-surface-500 flex-shrink-0" />}
+        </button>
+      </div>
+    )
+  }
 
   // Switching workspace stays on the same page: every page reads the
   // selected workspace from the store and refetches under it, so

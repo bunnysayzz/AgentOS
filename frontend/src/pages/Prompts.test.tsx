@@ -220,3 +220,44 @@ describe('Prompts detail page', () => {
     expect(screen.getByText('Access denied')).toBeInTheDocument()
   }, 15000)
 })
+
+describe('Prompts workspace gate', () => {
+  beforeEach(() => {
+    useWorkspaceStore.getState().clearSelectedWorkspace()
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: false, is_superuser: false, email_verified: true } as never })
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(fetchPrompts as any).mockResolvedValue(promptList)
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/') return Promise.resolve({ data: [{ id: 'ws1', name: 'Personal', slug: 'personal', description: null, role: 'owner', created_at: '2026-01-01T00:00:00Z' }] })
+      if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
+      return Promise.resolve({ data: [] })
+    })
+    ;(api.post as any).mockResolvedValue({ data: {} })
+  })
+
+  it('shows a loading state, not the dead-end gate, while the workspace list is still loading', async () => {
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/') return new Promise(() => {})
+      return Promise.resolve({ data: [] })
+    })
+    renderPrompts()
+    expect(await screen.findByText('Loading workspaces…')).toBeInTheDocument()
+    expect(screen.queryByText('Select a workspace to view prompts')).not.toBeInTheDocument()
+  })
+
+  it('the gate has a working workspace selector: picking Personal opens the prompt list', async () => {
+    // Regression (test-app bug 7): the gate showed "Select a workspace
+    // to view prompts" with no selector anywhere on the page, so the
+    // prompts could not be created in Personal at all.
+    const user = userEvent.setup()
+    renderPrompts()
+
+    expect(await screen.findByText('Select a workspace to view prompts')).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: /select workspace/i }))
+    await user.click(await screen.findByText('Personal'))
+
+    expect(await screen.findByText('Code Review Notes')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /new prompt/i })).toBeInTheDocument()
+  })
+})
