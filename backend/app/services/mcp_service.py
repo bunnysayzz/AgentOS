@@ -1,5 +1,6 @@
 """MCP Gateway service - LLM provider abstraction, model routing, cost governance (Firestore)."""
 
+import asyncio
 import json
 import time
 from datetime import datetime, timedelta, timezone
@@ -321,9 +322,17 @@ DEFAULT_MODEL_PRICING: dict[str, dict] = {
 
 
 class MCPError(Exception):
-    def __init__(self, message: str, status_code: int = 400):
+    def __init__(
+        self,
+        message: str,
+        status_code: int = 400,
+        retry_after: float | None = None,
+    ):
         self.message = message
         self.status_code = status_code
+        # Seconds to wait before retrying, from the provider's
+        # Retry-After header (None when the provider sent none).
+        self.retry_after = retry_after
         super().__init__(self.message)
 
 
@@ -422,6 +431,7 @@ def _check_provider_response(
     raise MCPError(
         _friendly_http_error(resp.status_code, provider, model, body),
         status_code=resp.status_code,
+        retry_after=_parse_retry_after(resp.headers.get("retry-after")),
     )
 
 
@@ -443,6 +453,69 @@ def _raise_connect_error(provider: str, exc: Exception) -> None:
     """Raise a friendly MCPError for transport/connection failures."""
     message = _connect_error_message(provider, exc)
     raise MCPError(message, 504 if "timed out" in message.lower() else 502)
+
+
+# ─── Transient 429 retry ─────────────────────────────────────
+# When a provider answers HTTP 429 (transient rate limit), retry THAT
+# provider with exponential backoff before falling back: falling back
+# at once turns a brief rate limit into a failure on a different
+# provider, and the fallback's error then masks the real cause (live
+# case: Mistral 429 -> AgentRouter 502, and the member error showed
+# only the 502). A 402 / quota / billing error is NOT retried: it
+# will not clear on retry, so it falls through at once.
+_429_MAX_RETRIES = 3
+_429_BACKOFF_BASE_S = 1.0
+_429_BACKOFF_CAP_S = 10.0
+_429_RETRY_AFTER_CAP_S = 10.0
+
+
+def _parse_retry_after(value: str | None) -> float | None:
+    """Parse a Retry-After header (seconds, or an HTTP date) to seconds."""
+    if not value:
+        return None
+    value = value.strip()
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+
+        dt = parsedate_to_datetime(value)
+        if dt is None:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return max(0.0, (dt - datetime.now(timezone.utc)).total_seconds())
+    except Exception:
+        return None
+
+
+def _is_transient_rate_limit_error(exc: Exception, error_str: str) -> bool:
+    """True for a transient HTTP 429 (rate limit, retryable).
+
+    The MCPError status code is authoritative. The message text is the
+    fallback for errors raised without one. A 402 / quota / billing
+    error is never transient: retrying will not clear it.
+    """
+    if isinstance(exc, MCPError):
+        return exc.status_code == 429
+    low = (error_str or "").lower()
+    if "402" in low or "payment required" in low or "insufficient balance" in low:
+        return False
+    return "429" in low or "too many requests" in low
+
+
+def _rate_limit_backoff(attempt: int, retry_after: float | None) -> float:
+    """Exponential backoff for a transient 429 retry (attempt is 1-based).
+
+    Honors the provider's Retry-After when present, capped so one
+    sleep never blocks the run for long.
+    """
+    delay = min(_429_BACKOFF_BASE_S * (2 ** (attempt - 1)), _429_BACKOFF_CAP_S)
+    if retry_after is not None:
+        delay = max(delay, min(retry_after, _429_RETRY_AFTER_CAP_S))
+    return delay
 
 
 def _provider_from_url(base_url: str) -> str:
@@ -1627,15 +1700,30 @@ async def route(
         providers_to_try = [primary_provider]
 
     last_error = None
+    # The first transient 429 seen on this call. If every provider
+    # fails, the honest error is the rate limit (wait and retry), not
+    # the fallback's failure, which only masks it.
+    rate_limit_error: str | None = None
+    rate_limit_retry_after: float | None = None
     messages_dict: list[dict] = _clean_messages([m.model_dump() for m in messages])
 
-    for provider in providers_to_try:
+    # Index loop, not `for ... in`: a transient 429 retries the SAME
+    # provider in place, so the loop only advances once a provider is
+    # done (success, a non-retryable error, or retries exhausted).
+    provider_idx = 0
+    rate_limit_retries = 0
+    while provider_idx < len(providers_to_try):
+        provider = providers_to_try[provider_idx]
         provider_config = await _get_provider_config_for_workspace(db, provider, workspace_id)
         api_key = get_api_key_for_provider(provider_config)
         if api_key_override and provider == primary_provider:
             api_key = api_key_override
         is_fallback = provider != primary_provider
         if not api_key:
+            # No key for this provider: move on. (In a `for` loop the
+            # `continue` advanced automatically; in this index loop the
+            # index must advance explicitly, or this spins forever.)
+            provider_idx += 1
             continue  # Skip if no key configured for this provider
 
         start_time = time.monotonic()
@@ -1812,11 +1900,41 @@ async def route(
                 ab_variant_id=ab_variant["id"] if ab_variant is not None else None,
             )
 
+            # A transient 429 retries THIS provider first (exponential
+            # backoff, honoring Retry-After): the next provider is only
+            # tried once the retries are exhausted. A 402/quota error
+            # is not retried — it will not clear on retry.
+            if _is_transient_rate_limit_error(e, error_str):
+                if rate_limit_error is None:
+                    rate_limit_error = error_str
+                    rate_limit_retry_after = getattr(e, "retry_after", None)
+                if rate_limit_retries < _429_MAX_RETRIES:
+                    rate_limit_retries += 1
+                    await asyncio.sleep(
+                        _rate_limit_backoff(
+                            rate_limit_retries,
+                            getattr(e, "retry_after", None),
+                        )
+                    )
+                    continue  # same provider_idx: retry this provider
+            rate_limit_retries = 0
             if is_fallback or (is_rate_limit_error(error_str) and len(providers_to_try) > 1):
+                provider_idx += 1
                 continue
             break
 
-    # All providers failed.
+    # All providers failed. If a provider hit a transient rate limit,
+    # that is the honest error: the fallback's failure only masks it
+    # (a 502 from a dead fallback says nothing about the 429 that
+    # actually stopped the call). The status is 429 with the
+    # provider's Retry-After when one was sent.
+    final_error = last_error or "No configured providers"
+    final_status = 503
+    final_retry_after: float | None = None
+    if rate_limit_error is not None:
+        final_error = rate_limit_error
+        final_status = 429
+        final_retry_after = rate_limit_retry_after
     if not simulate_on_failure:
         if standalone:
             await _finish_gateway_run(
@@ -1825,9 +1943,9 @@ async def route(
                 output="", prompt_tokens=0, completion_tokens=0,
                 cost_usd=0.0, duration_ms=0,
                 status="failed",
-                error_message=last_error or "No configured providers",
+                error_message=final_error,
             )
-        raise MCPError(last_error or "No configured providers", status_code=503)
+        raise MCPError(final_error, status_code=final_status, retry_after=final_retry_after)
 
     last_user_msg = ""
     for msg in reversed(messages):
@@ -1837,7 +1955,7 @@ async def route(
 
     response_content = (
         f"⚠️ All providers unavailable. "
-        f"Last error: {last_error or 'No configured providers'}. "
+        f"Last error: {final_error}. "
         f"Your message: '{last_user_msg}...'"
     )
     prompt_tokens = max(len(str([m.model_dump() for m in messages])) // 4, 10)
@@ -1853,7 +1971,7 @@ async def route(
         [m.model_dump() for m in messages],
         temperature, request.max_tokens,
         response_content, "stop", prompt_tokens, completion_tokens, cost_usd,
-        0, True, f"All providers failed. Last: {last_error}", request.stream,
+        0, True, f"All providers failed. Last: {final_error}", request.stream,
         cost_known=True, cost_source="no_call",
         trace_id=trace_id,
         user_id=user_id,
@@ -1867,7 +1985,7 @@ async def route(
             output="", prompt_tokens=0, completion_tokens=0,
             cost_usd=0.0, duration_ms=0,
             status="failed",
-            error_message=f"All providers failed. Last: {last_error}",
+            error_message=f"All providers failed. Last: {final_error}",
         )
 
     return {
@@ -2141,12 +2259,24 @@ async def stream_chat_completion(
         workspace_id=str(workspace_id) if workspace_id else None,
     )
     last_error = None
+    # First transient 429 seen: if every provider fails, the honest
+    # error is the rate limit, not the fallback's failure (see route()).
+    rate_limit_error: str | None = None
+    rate_limit_retry_after: float | None = None
 
-    for attempt_idx, provider in enumerate(providers_to_try):
+    # Index loop, not `for ... in`: a transient 429 retries the SAME
+    # provider in place (see route()).
+    provider_idx = 0
+    rate_limit_retries = 0
+    while provider_idx < len(providers_to_try):
+        provider = providers_to_try[provider_idx]
         provider_config = await _get_provider_config_for_workspace(db, provider, workspace_id)
         api_key = get_api_key_for_provider(provider_config)
         is_fallback = provider != primary_provider
         if not api_key:
+            # No key for this provider: move on (see route(): the index
+            # must advance explicitly in this loop).
+            provider_idx += 1
             continue  # Skip providers without a configured key
         start_time = time.monotonic()
 
@@ -2278,17 +2408,40 @@ async def stream_chat_completion(
                     if sensitive and len(sensitive) > 4:
                         error_str = error_str.replace(sensitive, _mask_key(sensitive))
             last_error = error_str
+            # A transient 429 retries THIS provider first — but only
+            # before any content was streamed: once deltas have been
+            # yielded, a retry would duplicate output.
+            if _is_transient_rate_limit_error(e, error_str) and not chunks:
+                if rate_limit_error is None:
+                    rate_limit_error = error_str
+                    rate_limit_retry_after = getattr(e, "retry_after", None)
+                if rate_limit_retries < _429_MAX_RETRIES:
+                    rate_limit_retries += 1
+                    await asyncio.sleep(
+                        _rate_limit_backoff(
+                            rate_limit_retries,
+                            getattr(e, "retry_after", None),
+                        )
+                    )
+                    continue  # same provider_idx: retry this provider
+            rate_limit_retries = 0
             if is_fallback or (is_rate_limit_error(error_str) and len(providers_to_try) > 1):
+                provider_idx += 1
                 continue
             break
 
-    # Record the total failure in the ledger for observability.
+    # Record the total failure in the ledger for observability. Same
+    # honest-error rule as route(): a rate limit beats the fallback's
+    # failure.
+    final_error = last_error or "No configured providers"
+    if rate_limit_error is not None:
+        final_error = rate_limit_error
     try:
         _record_call(
             db, workspace_id, agent_id, ledger_execution_id,
             primary_provider, model_name, system_prompt, messages_dict,
             temperature, request.max_tokens, "", "error", 0, 0, 0.0,
-            0, True, f"Streaming failed: {last_error or 'No configured providers'}", True,
+            0, True, f"Streaming failed: {final_error}", True,
             trace_id=str(gateway_run["id"]),
             user_id=user_id,
         )
@@ -2300,9 +2453,9 @@ async def stream_chat_completion(
         output="", prompt_tokens=0, completion_tokens=0,
         cost_usd=0.0, duration_ms=0,
         status="failed",
-        error_message=last_error or "No configured providers",
+        error_message=final_error,
     )
-    yield {"type": "error", "message": last_error or "No configured providers"}
+    yield {"type": "error", "message": final_error}
 
 
 # ─── Cost Tracking ─────────────────────────────────
