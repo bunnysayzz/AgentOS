@@ -365,15 +365,28 @@ export function firebaseUserToStoreUser(user: FirebaseUser): {
  *
  * - Boot: if Firebase reports a signed-in user but the store is empty
  *   (stale/cleared persistence), hydrate the store from the real session.
+ *   If the store already has a session, refresh its token from the live
+ *   Firebase session instead: the persisted ID token may have expired
+ *   while the tab was closed, and sending it to the API gets a 401.
  * - Sign-out anywhere: if Firebase reports NO session but the store thinks
  *   it is authenticated (revoked token, sign-out in another tab), clear it
- *   - this gives cross-tab logout sync for free. A short grace period
- *   avoids the logged-out flicker when Firebase asynchronously restores a
- *   valid session on boot.
+ *   - this gives cross-tab logout sync for free. The clear waits for
+ *   AUTH_STATE_CLEAR_GRACE_MS and rechecks first: the SDK fires an
+ *   initial null while it is still restoring a persisted session from
+ *   IndexedDB, and clearing on that transient null deleted good sessions
+ *   on slow reloads (bug 2).
  * - Guests: no Firebase session and no stored token → untouched.
  *
  * @returns an unsubscribe function, or null when Firebase isn't configured.
  */
+// Firebase restores a persisted session from IndexedDB asynchronously at
+// boot, and on a cold dyno or a hidden tab that restore can take seconds.
+// The old 1250ms grace was shorter than the restore, so a slow reload
+// deleted the session before Firebase could report it. Five seconds
+// covers a slow restore; a real sign-out still syncs across tabs, just
+// up to 5s later.
+const AUTH_STATE_CLEAR_GRACE_MS = 5_000
+
 export function attachAuthStateSync(): (() => void) | null {
   // Local mode: no Firebase session to sync - the store already holds the
   // constant local user (see stores/authStore.ts).
@@ -384,7 +397,7 @@ export function attachAuthStateSync(): (() => void) | null {
   let clearTimer: ReturnType<typeof setTimeout> | null = null
 
   return onAuthStateChanged(authRef, (user) => {
-    const { accessToken, clearAuth, setAuth } = useAuthStore.getState()
+    const { accessToken, clearAuth, setAuth, setAccessToken } = useAuthStore.getState()
 
     if (user) {
       // A session arrived - cancel any pending clear.
@@ -407,18 +420,40 @@ export function attachAuthStateSync(): (() => void) | null {
             // Token fetch can transiently fail while the tab is hidden -
             // the store is fine as-is; a later state change re-syncs.
           })
+      } else {
+        // The store already has a session: refresh the persisted token
+        // from the live Firebase session so a reload never keeps sending
+        // an expired ID token to the API. getIdToken() returns the cached
+        // token while it is still valid and mints a fresh one only when
+        // it expired. The stored profile is untouched: the backend
+        // profile stays authoritative, Firebase only refreshes the token.
+        user
+          .getIdToken()
+          .then((idToken) => {
+            if (idToken && idToken !== useAuthStore.getState().accessToken) {
+              setAccessToken(idToken)
+            }
+          })
+          .catch(() => {
+            // Same transient failure as above - the stored token stays
+            // and the next 401 refresh retries it.
+          })
       }
     } else if (accessToken) {
       // Firebase says there is no session but the store claims otherwise:
-      // revoked/expired session, or sign-out from another tab. Wait briefly
-      // in case Firebase is still restoring a valid session on boot.
+      // revoked/expired session, or sign-out from another tab. Wait for
+      // the grace period in case Firebase is still restoring a valid
+      // session on boot, then recheck before destroying anything: the
+      // session may have arrived through another path (a redirect
+      // result) without a second auth-state event firing.
       if (clearTimer) clearTimeout(clearTimer)
       clearTimer = setTimeout(() => {
         clearTimer = null
+        if (authRef.currentUser) return
         if (!useAuthStore.getState().accessToken) return
         clearAuth()
         localStorage.removeItem('agentos-auth')
-      }, 1250)
+      }, AUTH_STATE_CLEAR_GRACE_MS)
     }
   })
 }
@@ -664,13 +699,51 @@ export async function firebaseSignOut(authArg?: ReturnType<typeof getAuth> | nul
  * Get a fresh Firebase ID token for the currently signed-in user.
  * Force-refreshes when `forceRefresh` is true (used on 401s). Returns null
  * when Firebase isn't configured or no user is signed in.
+ *
+ * When no user is signed in yet, wait briefly for the SDK to report its
+ * first auth state instead of answering null at once: at boot the SDK
+ * restores the persisted session asynchronously, and a 401 refresh that
+ * ran before the restore finished used to conclude "no session" and log
+ * the user out. The wait only applies while currentUser is null; a
+ * signed-in call takes the fast path below with no waiting.
  */
 export async function getCurrentIdToken(forceRefresh = false): Promise<string | null> {
   // Local mode: the backend issues no token for the local user.
   if (isLocalMode()) return null
 
-  if (!auth?.currentUser) return null
-  return auth.currentUser.getIdToken(forceRefresh)
+  const user = auth?.currentUser ?? (await waitForAuthUser(FIREBASE_AUTH_READY_TIMEOUT_MS))
+  if (!user) return null
+  return user.getIdToken(forceRefresh)
+}
+
+// Bound for the auth-state wait above: long enough for a slow IndexedDB
+// restore on a cold start, short enough that a genuinely signed-out 401
+// refresh still fails fast and logs out.
+const FIREBASE_AUTH_READY_TIMEOUT_MS = 3_000
+
+// Resolve with the Firebase user once the SDK reports its first auth
+// state, or null when nothing arrives within timeoutMs. Used by
+// getCurrentIdToken so a 401 refresh during boot restore waits for the
+// session instead of destroying it.
+async function waitForAuthUser(timeoutMs: number): Promise<FirebaseUser | null> {
+  if (!auth) return null
+  if (auth.currentUser) return auth.currentUser
+  return new Promise((resolve) => {
+    let done = false
+    let unsub: (() => void) | undefined
+    const timer = setTimeout(() => {
+      if (done) return
+      done = true
+      unsub?.()
+      resolve(auth?.currentUser ?? null)
+    }, timeoutMs)
+    unsub = onAuthStateChanged(auth, (user) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      resolve(user)
+    })
+  })
 }
 
 /**
