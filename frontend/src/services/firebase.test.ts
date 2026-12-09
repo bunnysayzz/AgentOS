@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // setup.ts mocks '@/services/firebase' for other test files - re-enable the
 // REAL module here so we exercise the actual sign-in fallback logic.
