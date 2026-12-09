@@ -7,7 +7,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import Login from './Login'
 import axios from 'axios'
 import { useAuthStore } from '@/stores/authStore'
-import { loginWithFirebaseEmail, loginWithGoogle } from '@/services/firebase'
+import { loginWithFirebaseEmail, loginWithGoogle, getCurrentFirebaseUser } from '@/services/firebase'
 import { fetchSsoConfig, ssoLoginUrl } from '@/services/sso'
 import { submitTwoFactorChallenge } from '@/services/twoFactor'
 
@@ -243,6 +243,40 @@ describe('Login', () => {
       expect(screen.getByPlaceholderText('you@example.com')).toBeInTheDocument()
       expect(screen.getByTestId('auth-error')).toHaveTextContent(/didn.t complete/i)
       expect(useAuthStore.getState().isAuthenticated).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('hang guard finishes the sign-in when the popup completed in the background (bug 14)', async () => {
+    // The popup opened as a separate tab and its promise never resolves,
+    // but the session landed in storage. The 15s hang guard must check
+    // the real auth state first: a completed sign-in lands on the
+    // dashboard instead of the false "taking too long" error.
+    ;(loginWithGoogle as any).mockReturnValueOnce(new Promise(() => {}))
+    ;(getCurrentFirebaseUser as any).mockResolvedValueOnce({
+      user: { uid: 'u1', email: 'a@b.com', displayName: 'A B', photoURL: null, emailVerified: true },
+      idToken: 'late-token',
+    })
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route path="/dashboard" element={<div>dashboard-marker</div>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await screen.findByPlaceholderText('you@example.com')
+
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(screen.getByRole('button', { name: /sign in with google/i }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15000)
+      })
+      expect(screen.getByText('dashboard-marker')).toBeInTheDocument()
+      expect(screen.queryByTestId('auth-error')).not.toBeInTheDocument()
+      expect(useAuthStore.getState().isAuthenticated).toBe(true)
     } finally {
       vi.useRealTimers()
     }

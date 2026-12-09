@@ -126,6 +126,38 @@ function notConfiguredError(what: string): Error {
 // distinguish "returning from a Google redirect" from a normal page load.
 const REDIRECT_FLAG = 'agentos_google_redirect'
 
+/** True when this load is a return from the same-tab Google redirect flow. */
+export function hasGoogleRedirectFlag(): boolean {
+  if (typeof sessionStorage === 'undefined') return false
+  return sessionStorage.getItem(REDIRECT_FLAG) !== null
+}
+
+/**
+ * The Firebase user the SDK already holds, if any - the ground truth
+ * about whether a sign-in completed, independent of whether any one
+ * promise (popup handshake, redirect result) resolved.
+ *
+ * Bug 14: in some browsers the Google popup opens as a separate tab and
+ * the popup↔page handshake never resolves the signInWithPopup promise,
+ * even though the session lands in storage. Every timeout/error path
+ * must consult this before declaring failure, or the page reports a
+ * sign-in as failed when it actually succeeded.
+ */
+export async function getCurrentFirebaseUser(): Promise<{ user: FirebaseUser; idToken: string } | null> {
+  // Local mode: no Firebase session exists to consult.
+  if (isLocalMode()) return null
+  const current = auth?.currentUser
+  if (!current) return null
+  try {
+    const idToken = await current.getIdToken()
+    return { user: current, idToken }
+  } catch {
+    // Token fetch can transiently fail while the tab is hidden - the
+    // caller treats this as "not proven signed in" and keeps waiting.
+    return null
+  }
+}
+
 /**
  * Browsers with NO popup support at all: iOS in-app browsers (Instagram,
  * Facebook, DuckDuckGo…) wrap WKWebView, which blocks window.open entirely,
@@ -508,15 +540,21 @@ export function checkGoogleRedirect(
   // the spinner for a lost/blocked redirect (Safari ITP etc.). onTimeout lets
   // the page explain WHAT went wrong instead of silently restoring the form.
   //
-  // The timeout used to be armed only for redirect returns. A plain page
-  // load has the same failure mode - getRedirectResult() can hang (slow
-  // IndexedDB, blocked storage) and the login page sat on its "Signing you
-  // in…" spinner for 15s+ with no way forward. So it is armed on every
-  // load now: a redirect return still gets the explanatory onTimeout, a
-  // plain load just restores the form silently (the user never attempted
-  // Google sign-in, so an error banner there would be wrong).
+  // Before declaring failure, check the actual auth state: the session
+  // can already be complete while getRedirectResult / onAuthStateChanged
+  // are still hung (bug 14 - popup returned in a separate tab, SDK
+  // handshake never resolved, but the session landed in storage). A
+  // timeout that fires while the user IS signed in is a false failure.
   const timeout: ReturnType<typeof setTimeout> = setTimeout(() => {
-    if (!handled) {
+    if (handled) return
+    void getCurrentFirebaseUser().then((current) => {
+      if (handled) return
+      if (current) {
+        handled = true
+        unsubscribe()
+        onSuccess(current.user, current.idToken)
+        return
+      }
       if (returningFromRedirect) {
         if (onTimeout) {
           onTimeout()
@@ -526,7 +564,7 @@ export function checkGoogleRedirect(
       } else {
         onNoRedirect()
       }
-    }
+    })
   }, 8000)
 
   return () => {
