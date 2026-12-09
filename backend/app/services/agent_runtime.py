@@ -251,6 +251,38 @@ def tool_to_openai_schema(tool: dict) -> dict:
     }
 
 
+
+def tool_use_instruction(tools: list[dict]) -> str | None:
+    """A system-prompt line telling the model it has tools to use.
+
+    The model only ever saw the tools as a ``tools`` array on the
+    provider request: nothing in the prompt text said to use them.
+    A bound agent runs its prompt template instead of its own system
+    prompt, so when the template never mentions tools (the Launch
+    Research Brief Template did not), the model answers from memory
+    and never calls a tool: the Web Researcher ran twice with 0 tool
+    calls on exactly this shape. State the tools by name here, at run
+    start, so every tool-bound agent is told to use them whatever its
+    template says. Returns None when the agent has no tools.
+    """
+    if not tools:
+        return None
+    lines = [
+        "You have these tools available, use them when the task needs "
+        "live data, external facts, or computation instead of answering "
+        "from memory:",
+    ]
+    for tool in tools:
+        name = tool.get("slug") or tool.get("name") or tool.get("id") or "tool"
+        description = (tool.get("description") or "").strip()
+        lines.append(f"- {name}" + (f": {description}" if description else ""))
+    lines.append(
+        "Call the tools first when they apply, then give your final "
+        "answer from their results."
+    )
+    return "\n".join(lines)
+
+
 # ─── Tool schema validation ─────────────────────────────────────────
 
 
@@ -988,6 +1020,14 @@ async def run_agent_stream(
             # text, not agent["system_prompt"], so prepending there
             # would silently drop them.
             messages.extend(extra_system_messages or [])
+            # The model is never told about its tools anywhere else:
+            # the provider request carries the schemas, but a bound
+            # agent's template may never mention tools, and the model
+            # then answers from memory. Say so here, after the
+            # resolved prompt, so it survives prompt bindings.
+            instruction = tool_use_instruction(tools)
+            if instruction:
+                messages.append(ChatMessage(role="system", content=instruction))
             # Memory mode is the agent's own setting: off means this run
             # starts fresh and stores nothing, workspace mode reads
             # every session of this agent in the workspace.
@@ -1351,7 +1391,10 @@ async def run_agent_stream(
                 "status": "completed",
                 "model": model_used,
                 "provider": provider_used,
-                "input": f"{len(messages)} messages",
+                "input": (
+                    f"{len(messages)} messages, "
+                    f"{len(tool_schemas or [])} tool(s) available"
+                ),
                 "output": content,
                 "duration_ms": int((time.monotonic() - model_started) * 1000),
                 "prompt_tokens": prompt_tokens,
