@@ -63,10 +63,11 @@ def _require_provider_write(ctx: GraphQLContext) -> None:
     if deployment.user_may_write_provider_keys(ctx.db, ctx.user):
         return
     raise _forbidden(
-        "Only admins can change instance provider keys while user "
-        "provider keys are off. Ask an admin to turn on 'Allow users "
-        "to add their own provider keys' in Admin Settings, or use a "
-        "workspace provider override instead."
+        # Same wording as REST (see provider_configs.py): kept under
+        # 200 chars so the frontend displays it instead of a generic error.
+        "Only admins can change instance provider keys. Ask an admin "
+        "to allow user provider keys, or use a workspace provider "
+        "override instead."
     )
 
 

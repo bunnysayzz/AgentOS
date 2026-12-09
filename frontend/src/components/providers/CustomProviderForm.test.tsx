@@ -59,6 +59,20 @@ describe('CustomProviderForm', () => {
     expect(screen.getByLabelText(/Default model/) as HTMLSelectElement).toBeInTheDocument()
   })
 
+  it('fetch models failure shows the error inline and saves nothing', async () => {
+    ;(api.post as any).mockRejectedValue({
+      response: { data: { detail: 'Could not reach the provider: name resolution failed' } },
+    })
+    renderForm()
+    fireEvent.change(screen.getByLabelText(/Base URL/), { target: { value: 'https://gw.example.com/v1' } })
+    fireEvent.change(screen.getByLabelText(/API key/), { target: { value: 'test-key' } })
+    fireEvent.click(screen.getByRole('button', { name: /Fetch models/ }))
+    await waitFor(() => {
+      expect(screen.getByText(/Could not reach the provider/)).toBeInTheDocument()
+    })
+    expect(api.put).not.toHaveBeenCalled()
+  })
+
   it('saves the custom provider with name, URL, key and model', async () => {
     ;(api.put as any).mockResolvedValue({ data: { provider: 'custom' } })
     ;(api.post as any).mockResolvedValue({ data: { success: true, message: 'Connection successful' } })

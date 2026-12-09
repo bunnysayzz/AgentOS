@@ -39,6 +39,10 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   { provider: 'groq', label: 'Groq', default_model: 'openai/gpt-oss-120b' },
   { provider: 'deepseek', label: 'DeepSeek', default_model: 'deepseek-chat' },
   { provider: 'openrouter', label: 'OpenRouter', default_model: 'openai/gpt-4o-mini' },
+  // Mistral keys carry no reliable prefix (32 unprefixed alphanumerics,
+  // or sk- which reads as OpenAI), so auto-detect cannot find them:
+  // the preset is the only quick-add path for Mistral.
+  { provider: 'mistral', label: 'Mistral', default_model: 'open-mistral-nemo' },
 ]
 
 export const PROVIDER_COLORS: Record<string, string> = {
