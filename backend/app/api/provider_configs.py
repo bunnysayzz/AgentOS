@@ -9,6 +9,7 @@ from app.core.db import AnyDB
 from app.core.enums import LLMProvider
 from app.core.rows import UserRow
 from app.schemas.mcp import (
+    DetectProviderRequest,
     FetchModelsRequest,
     ProviderConfigCreate,
     ProviderConfigResponse,
@@ -26,10 +27,13 @@ def _require_provider_write(db, current_user) -> None:
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
         detail=(
-            "Only admins can change instance provider keys while user "
-            "provider keys are off. Ask an admin to turn on 'Allow users "
-            "to add their own provider keys' in Admin Settings, or use a "
-            "workspace provider override instead."
+            # Kept under 200 chars on purpose: the frontend only displays
+            # server details shorter than that, anything longer degrades
+            # to a generic "Failed to save" and the user never learns the
+            # fix (admin toggle, or a workspace provider override).
+            "Only admins can change instance provider keys. Ask an admin "
+            "to allow user provider keys, or use a workspace provider "
+            "override instead."
         ),
     )
 
@@ -44,8 +48,26 @@ async def detect_provider(
     api_key: str = Query(..., min_length=3),
     current_user: UserRow = Depends(get_current_active_user),
 ):
-    """Detect the provider from an API key prefix."""
+    """Detect the provider from an API key prefix.
+
+    Kept for back-compat: prefer POST /detect, which carries the key in
+    the body instead of the query string (query strings land the key in
+    server access logs, proxy logs and browser history).
+    """
     return provider_service.detect_provider_from_key(api_key)
+
+
+@router.post("/detect", description="Detect provider from API key (key in body)")
+async def detect_provider_post(
+    body: DetectProviderRequest,
+    current_user: UserRow = Depends(get_current_active_user),
+):
+    """Detect the provider from an API key prefix.
+
+    Same detection as GET /detect, but the key rides in the JSON body:
+    the paste-key flow must never put key material in a URL.
+    """
+    return provider_service.detect_provider_from_key(body.api_key)
 
 
 @router.get("", response_model=list[ProviderConfigResponse])

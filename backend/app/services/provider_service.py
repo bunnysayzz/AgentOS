@@ -6,6 +6,7 @@ Legacy XOR-encrypted values (written before the Fernet migration) are still
 decrypted transparently, so existing stored keys keep working.
 """
 
+import asyncio
 import base64
 import threading
 import time
@@ -216,7 +217,10 @@ async def upsert_provider_config(db: AnyDB, config_in: ProviderConfigCreate) -> 
     doc_id = _doc_id(config_in.provider)
     if config_in.base_url:
         try:
-            check_url_allowed(config_in.base_url)
+            # check_url_allowed resolves DNS synchronously: run it off the
+            # event loop, or one slow lookup stalls every in-flight
+            # request (the providers list included) for the whole lookup.
+            await asyncio.to_thread(check_url_allowed, config_in.base_url)
         except SSRFBlockedError as e:
             raise ValueError(str(e))
     existing = db.get(PROVIDER_CONFIGS, doc_id)
@@ -378,7 +382,8 @@ async def upsert_workspace_provider_config(
 
     if config_in.base_url:
         try:
-            check_url_allowed(config_in.base_url)
+            # Sync DNS resolution: off the event loop (see upsert above).
+            await asyncio.to_thread(check_url_allowed, config_in.base_url)
         except SSRFBlockedError as e:
             raise ValueError(str(e))
     doc_id = _ws_doc_id(workspace_id, config_in.provider)
@@ -469,7 +474,8 @@ async def _probe_provider(provider, api_key: str, base_url: str | None) -> tuple
                     "Providers page, then test again."
                 )
             try:
-                check_url_allowed(base_url)
+                # Sync DNS resolution: off the event loop (see upsert above).
+                await asyncio.to_thread(check_url_allowed, base_url)
             except SSRFBlockedError as e:
                 return False, str(e)
             url = base_url.rstrip("/") + "/models"
@@ -614,7 +620,8 @@ async def fetch_provider_models(
     if not (base_url or "").strip():
         raise ValueError("No base URL for this provider")
     try:
-        check_url_allowed(base_url)
+        # Sync DNS resolution: off the event loop (see upsert above).
+        await asyncio.to_thread(check_url_allowed, base_url)
     except SSRFBlockedError as e:
         raise ValueError(str(e))
     url = base_url.rstrip("/") + "/models"

@@ -127,13 +127,14 @@ export default function Providers() {
           default_model: preset.default_model,
         }
       } else {
-        // Step 1: Detect provider from the key format
-        const detectRes = await api.get<DetectResult>('/mcp/providers/detect', { params: { api_key: key } })
+        // Step 1: Detect provider from the key format. POST, not GET:
+        // the key rides in the body, never in a URL (logs/history).
+        const detectRes = await api.post<DetectResult>('/mcp/providers/detect', { api_key: key })
         detected = detectRes.data
 
         if (!detected.detected) {
           setAddStatus('error')
-          setAddError('Could not identify this key. Try a different key format or pick a provider below.')
+          setAddError('Could not identify this key. Pick a provider below (e.g. Mistral, whose keys have no prefix to detect) and try again.')
           return
         }
       }

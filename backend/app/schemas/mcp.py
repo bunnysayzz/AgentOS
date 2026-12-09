@@ -149,6 +149,14 @@ class FetchModelsRequest(BaseModel):
     api_key: str | None = None
 
 
+class DetectProviderRequest(BaseModel):
+    """Detect the provider from a pasted key: the key rides in the body,
+    never in a query string (a query string lands the key in server
+    access logs, proxy logs and browser history)."""
+
+    api_key: str = Field(..., min_length=3)
+
+
 # ─── MCP Server Marketplace ─────────────────────────
 
 class MCPMarketplaceItem(BaseModel):

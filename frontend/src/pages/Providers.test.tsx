@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Providers from './Providers'
@@ -56,5 +56,94 @@ describe('Providers page: one add-provider place', () => {
     expect(screen.queryByLabelText(/Base URL/)).not.toBeInTheDocument()
     expect(screen.getByPlaceholderText('Paste your API key here...')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Add Groq' })).toBeInTheDocument()
+  })
+})
+
+describe('Providers page: Mistral paste-key flow (bugs 3/5)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ;(api.get as any).mockResolvedValue({ data: [] })
+  })
+
+  const detectedOpenAI = {
+    detected: true,
+    provider: 'openai',
+    label: 'OpenAI',
+    base_url: 'https://api.openai.com/v1',
+    default_model: 'gpt-4o-mini',
+  }
+
+  it('Mistral preset saves without auto-detect (Mistral keys have no prefix)', async () => {
+    ;(api.put as any).mockResolvedValue({ data: { provider: 'mistral' } })
+    ;(api.post as any).mockResolvedValue({ data: { provider: 'mistral', success: true, message: 'Connection successful' } })
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Mistral' }))
+    fireEvent.change(screen.getByPlaceholderText('Paste your API key here...'), { target: { value: 'aB3dEf6hJk9mN2pQr5sT8uVwXyZ1aB4' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add Mistral' }))
+    await waitFor(() => {
+      expect(api.put).toHaveBeenCalledWith('/mcp/providers/mistral', {
+        provider: 'mistral',
+        api_key: 'aB3dEf6hJk9mN2pQr5sT8uVwXyZ1aB4',
+        base_url: null,
+        default_model: 'open-mistral-nemo',
+      })
+    })
+    // Detect is skipped for presets: no detect call at all.
+    expect(api.post).not.toHaveBeenCalledWith(
+      '/mcp/providers/detect',
+      expect.anything(),
+    )
+  })
+
+  it('detect sends the key in the POST body, never in a URL', async () => {
+    ;(api.put as any).mockResolvedValue({ data: { provider: 'openai' } })
+    ;(api.post as any).mockImplementation((url: string) =>
+      url === '/mcp/providers/detect'
+        ? Promise.resolve({ data: detectedOpenAI })
+        : Promise.resolve({ data: { provider: 'openai', success: true, message: 'Connection successful' } }),
+    )
+    renderPage()
+    fireEvent.change(screen.getByPlaceholderText('Paste your API key here...'), { target: { value: 'sk-abc123' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add Provider' }))
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/mcp/providers/detect', { api_key: 'sk-abc123' })
+    })
+    await waitFor(() => {
+      expect(api.put).toHaveBeenCalledWith('/mcp/providers/openai', {
+        provider: 'openai',
+        api_key: 'sk-abc123',
+        base_url: 'https://api.openai.com/v1',
+        default_model: 'gpt-4o-mini',
+      })
+    })
+    // The key never goes in a query string.
+    expect((api.get as any).mock.calls.flat().join(' ')).not.toContain('/detect')
+  })
+
+  it('an undetectable key points at the presets instead of dead-ending', async () => {
+    ;(api.post as any).mockResolvedValue({
+      data: { detected: false, provider: null, label: 'Unknown provider', base_url: null, default_model: null },
+    })
+    renderPage()
+    fireEvent.change(screen.getByPlaceholderText('Paste your API key here...'), { target: { value: 'aB3dEf6hJk9mN2pQr5sT8uVwXyZ1aB4' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add Provider' }))
+    await waitFor(() => {
+      expect(screen.getByText(/Could not identify this key\. Pick a provider below/)).toBeInTheDocument()
+    })
+    expect(api.put).not.toHaveBeenCalled()
+  })
+
+  it('a 403 save shows the admin/override fix inline, not a generic error', async () => {
+    ;(api.put as any).mockRejectedValue({
+      response: { data: { detail: 'Only admins can change instance provider keys. Ask an admin to allow user provider keys, or use a workspace provider override instead.' } },
+    })
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Mistral' }))
+    fireEvent.change(screen.getByPlaceholderText('Paste your API key here...'), { target: { value: 'aB3dEf6hJk9mN2pQr5sT8uVwXyZ1aB4' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add Mistral' }))
+    await waitFor(() => {
+      expect(screen.getByText(/Only admins can change instance provider keys/)).toBeInTheDocument()
+    })
+    expect(screen.getByText(/workspace provider override/)).toBeInTheDocument()
   })
 })
