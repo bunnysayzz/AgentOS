@@ -1,5 +1,5 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/utils/cn'
 import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, FileTextIcon, GitBranchIcon, GlobeIcon, KeyIcon, LogInIcon, LogoIcon, LogOutIcon, PlayIcon, PlusIcon, ServerIcon, SettingsIcon, TrendingUpIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
 import type { IconProps } from '@/components/Icons'
@@ -400,6 +400,17 @@ export default function Sidebar() {
     setMobileSidebarOpen(false)
   }, [location.pathname, setMobileSidebarOpen])
 
+  // Bug 17: in a short window the entries below the fold are only
+  // reachable by scrolling the sidebar, and the active entry can sit
+  // below the fold unseen. Bring it into view on every navigation so
+  // the current page is always visible without a manual scroll.
+  const navRef = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    navRef.current
+      ?.querySelector('.nav-active')
+      ?.scrollIntoView({ block: 'nearest' })
+  }, [location.pathname])
+
   useEffect(() => {
     if (mobileSidebarOpen) {
       document.body.style.overflow = 'hidden'
@@ -491,7 +502,7 @@ export default function Sidebar() {
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-4">
+        <nav ref={navRef} className="flex-1 overflow-y-auto py-3 px-2 space-y-4">
           {shownSections.map((section) => (
             <div key={section.label}>
               {/* Label stays in the DOM when collapsed, just

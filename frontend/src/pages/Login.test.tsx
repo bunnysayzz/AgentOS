@@ -7,7 +7,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import Login from './Login'
 import axios from 'axios'
 import { useAuthStore } from '@/stores/authStore'
-import { loginWithFirebaseEmail, loginWithGoogle, getCurrentFirebaseUser } from '@/services/firebase'
+import { loginWithFirebaseEmail, loginWithGoogle, getCurrentFirebaseUser, checkGoogleRedirect, hasGoogleRedirectFlag } from '@/services/firebase'
 import { fetchSsoConfig, ssoLoginUrl } from '@/services/sso'
 import { submitTwoFactorChallenge } from '@/services/twoFactor'
 
@@ -280,6 +280,30 @@ describe('Login', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('renders the form at once on a plain load, without waiting for the redirect check (bug 17)', async () => {
+    // The redirect check can hang (slow/blocked IndexedDB) for up to 8s.
+    // A plain /login visit must not sit behind the "Signing you in…"
+    // spinner meanwhile: the form renders immediately and the check runs
+    // in the background instead.
+    ;(checkGoogleRedirect as any).mockImplementationOnce(() => () => {})
+    renderLogin()
+
+    expect(await screen.findByPlaceholderText('you@example.com')).toBeInTheDocument()
+    expect(screen.queryByText(/signing you in/i)).not.toBeInTheDocument()
+  })
+
+  it('still blocks on the spinner when returning from a Google redirect (bug 17)', async () => {
+    // A real redirect return is the one case that waits: the form stays
+    // hidden until the return trip resolves, so a half-restored session
+    // never flashes the form first.
+    ;(hasGoogleRedirectFlag as any).mockReturnValueOnce(true)
+    ;(checkGoogleRedirect as any).mockImplementationOnce(() => () => {})
+    renderLogin()
+
+    expect(screen.getByText(/signing you in/i)).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('you@example.com')).not.toBeInTheDocument()
   })
 
   it('shows the SSO button when the instance configured a provider', async () => {

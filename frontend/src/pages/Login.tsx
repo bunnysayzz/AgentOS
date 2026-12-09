@@ -9,7 +9,7 @@ import { fetchSetupStatus } from '@/services/demo'
 import { fetchSsoConfig, ssoLoginUrl, type SsoConfig } from '@/services/sso'
 import { submitTwoFactorChallenge } from '@/services/twoFactor'
 import TwoFactorSetup from '@/components/TwoFactorSetup'
-import { loginWithGoogle, checkGoogleRedirect, loginWithFirebaseEmail, firebaseUserToStoreUser, getCurrentFirebaseUser, type FirebaseUser } from '@/services/firebase'
+import { loginWithGoogle, checkGoogleRedirect, loginWithFirebaseEmail, firebaseUserToStoreUser, getCurrentFirebaseUser, hasGoogleRedirectFlag, type FirebaseUser } from '@/services/firebase'
 import { getApiBaseUrl } from '@/utils/runtimeEnv'
 import axios from 'axios'
 
@@ -73,7 +73,12 @@ export default function Login() {
   const [form, setForm] = useState({ email: '', password: '' })
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
-  const [googleLoading, setGoogleLoading] = useState(true)
+  // Bug 17: the form used to wait behind the "Signing you in…" spinner
+  // while the redirect check ran (up to 8s on a slow IndexedDB), so a
+  // plain /login visit looked like a blank black page for ~10s. Only a
+  // real redirect return blocks the form now: on a plain load the form
+  // renders at once and the check runs in the background instead.
+  const [googleLoading, setGoogleLoading] = useState(() => hasGoogleRedirectFlag())
   const [error, setError] = useState('')
   const [searchParams] = useSearchParams()
 
