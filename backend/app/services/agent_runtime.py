@@ -705,7 +705,28 @@ async def _record_run_telemetry(
 
 
 def _is_all_providers_error(content: str) -> bool:
-    return bool(content) and content.startswith("⚠️ All providers unavailable")
+    """True when the text is a provider-outage error, in either shape.
+
+    The tool-free gateway path answers with a synthetic reply that
+    starts with "⚠️ All providers unavailable". The raw path (agents
+    with tools bound) raises the gateway's last error as-is instead,
+    so the same outage arrives in the provider's own words, e.g.
+    "AgentRouter is having server issues (HTTP 502). Try again
+    shortly.", "Couldn't reach AgentRouter...", or "No configured
+    providers". Both shapes mean every provider failed and an
+    immediate retry would hit the same dead gateway, so the retry
+    gate treats them the same: a 7-member squad hit by an outage
+    delegates each member once (7 child runs), never twice.
+    """
+    if not content:
+        return False
+    if content.startswith("⚠️ All providers unavailable"):
+        return True
+    return (
+        "is having server issues (HTTP 5" in content
+        or "Couldn't reach " in content
+        or "No configured providers" in content
+    )
 
 
 def _run_usage(run: dict | None) -> dict:
