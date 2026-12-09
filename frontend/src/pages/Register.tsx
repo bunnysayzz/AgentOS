@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { EyeIcon, EyeOffIcon, LockIcon, MailIcon, UserIcon, UserPlusIcon, GoogleIcon } from '@/components/Icons'
 import { apiErrorMessage, errorCode, errorMessage } from '@/types/api'
@@ -7,7 +7,7 @@ import axios from 'axios'
 import { useAuthStore } from '@/stores/authStore'
 import { fetchSetupStatus } from '@/services/demo'
 import { passwordMinLength, instanceEyebrow, instanceName } from '@/utils/setupFlags'
-import { loginWithGoogle, signupWithFirebaseEmail, checkGoogleRedirect, firebaseUserToStoreUser, type FirebaseUser } from '@/services/firebase'
+import { loginWithGoogle, signupWithFirebaseEmail, checkGoogleRedirect, firebaseUserToStoreUser, getCurrentFirebaseUser, type FirebaseUser } from '@/services/firebase'
 import { getApiBaseUrl } from '@/utils/runtimeEnv'
 
 const API_BASE = getApiBaseUrl()
@@ -109,27 +109,58 @@ export default function Register() {
     return cleanup
   }, [])
 
+  // Bug 14 (same false timeout as Login): once a Google attempt has
+  // started, every return of focus to this tab re-checks the real auth
+  // state - the popup tab closing is what returns focus, so a completed
+  // sign-in lands on the dashboard instead of a false timeout error.
+  const googleAttemptedRef = useRef(false)
+  useEffect(() => {
+    const recheckSignedIn = () => {
+      if (!googleAttemptedRef.current) return
+      if (useAuthStore.getState().isAuthenticated) return
+      void getCurrentFirebaseUser().then((current) => {
+        if (!current || useAuthStore.getState().isAuthenticated) return
+        void finishAuth(current.idToken, current.user, safeRedirect ?? '/dashboard')
+      })
+    }
+    window.addEventListener('focus', recheckSignedIn)
+    document.addEventListener('visibilitychange', recheckSignedIn)
+    return () => {
+      window.removeEventListener('focus', recheckSignedIn)
+      document.removeEventListener('visibilitychange', recheckSignedIn)
+    }
+  }, [])
+
   const handleGoogleLogin = async () => {
     setError('')
     setGoogleLoading(true)
+    googleAttemptedRef.current = true
     // Last-resort guard: if the popup/redirect flow hangs (Safari storage
     // blocked, in-app browser, slow cold start), never leave the user stuck
     // on the full-screen spinner - restore the form so they can retry or
     // use email. Cleared once the flow resolves one way or the other.
+    // The guard checks the real auth state first: a hang with a completed
+    // sign-in finishes the registration instead of reporting a false timeout.
     let settled = false
     const hangGuard = setTimeout(() => {
-      if (!settled) {
+      if (settled) return
+      settled = true
+      void getCurrentFirebaseUser().then((current) => {
+        if (current) {
+          void finishAuth(current.idToken, current.user, safeRedirect ?? '/dashboard')
+          return
+        }
         setGoogleLoading(false)
         setError('Google sign-in is taking too long. Please try again, or register with email below.')
-      }
+      })
     }, 15000)
     try {
       const result = await loginWithGoogle()
       settled = true
       clearTimeout(hangGuard)
-      // Popup path: sign-in completed inline → finish auth now.
-      // Redirect path (result === null): page navigates away to Google; the
-      // mount effect's checkGoogleRedirect finishes auth on return.
+      // Popup path: sign-in completed inline → finish auth now. A late
+      // result still wins over the hang guard's error above: finishing
+      // navigates away, so the stale banner never sticks.
       if (result) {
         await finishAuth(result.idToken, result.user, safeRedirect ?? '/dashboard')
         return
@@ -138,12 +169,22 @@ export default function Register() {
       // navigation (popup blockers, Safari ITP, in-app browsers). If we're
       // still mounted after a moment, the user never left: restore the form
       // and let them retry - late redirect results are still consumed by
-      // checkGoogleRedirect on a subsequent mount.
+      // checkGoogleRedirect on a subsequent mount. Check the auth state
+      // first: the redirect may have completed in the background.
       setTimeout(() => {
-        setGoogleLoading(false)
-        setError('Google sign-in didn\u2019t complete in this window. Please try again, or register with email below.')
+        void getCurrentFirebaseUser().then((current) => {
+          if (current) {
+            void finishAuth(current.idToken, current.user, safeRedirect ?? '/dashboard')
+            return
+          }
+          setGoogleLoading(false)
+          setError('Google sign-in didn\u2019t complete in this window. Please try again, or register with email below.')
+        })
       }, 6000)
     } catch (err: unknown) {
+      // The hang guard already restored the form with its own message;
+      // a late rejection must not overwrite it with a second banner.
+      if (settled) return
       settled = true
       clearTimeout(hangGuard)
       // User closing the popup is not an error - just show the form again.

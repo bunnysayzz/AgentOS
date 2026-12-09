@@ -85,6 +85,8 @@ vi.mock('@/services/firebase', () => ({
     onNoRedirect()
     return () => {}
   }),
+  getCurrentFirebaseUser: vi.fn().mockResolvedValue(null),
+  hasGoogleRedirectFlag: vi.fn().mockReturnValue(false),
   signupWithFirebaseEmail: vi.fn(),
   loginWithFirebaseEmail: vi.fn(),
   getCurrentIdToken: vi.fn().mockResolvedValue('fresh-id-token'),

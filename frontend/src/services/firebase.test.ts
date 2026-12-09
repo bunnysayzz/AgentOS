@@ -48,6 +48,7 @@ const mocks = vi.hoisted(() => {
     uid: 'u1',
     email: 'a@b.com',
     emailVerified: false,
+    getIdToken: vi.fn().mockResolvedValue('token-1'),
     reload: vi.fn(function (this: any) {
       this.emailVerified = true
       return Promise.resolve()
@@ -370,6 +371,9 @@ describe('checkGoogleRedirect', () => {
   beforeEach(() => {
     sessionStorage.clear()
     vi.clearAllMocks()
+    // Default: no signed-in session, so the timeout paths below exercise
+    // the failure branch. Tests that need a live session set it back.
+    ;(firebaseAuth as { currentUser: unknown }).currentUser = null
   })
 
   it('shows the form immediately on a normal page load (no redirect flag, no pending result)', async () => {
@@ -419,6 +423,37 @@ describe('checkGoogleRedirect', () => {
       await vi.advanceTimersByTimeAsync(8000)
 
       expect(onTimeout).toHaveBeenCalledTimes(1)
+      expect(onNoRedirect).not.toHaveBeenCalled()
+      cleanup()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('on timeout, completes the sign-in when the session actually finished (bug 14)', async () => {
+    // Popup opened as a separate tab: getRedirectResult returns null and
+    // onAuthStateChanged never fires, but the session landed in storage.
+    // The timeout must consult the real auth state before declaring
+    // failure - a completed sign-in finishes instead of showing the
+    // false "didn't complete" error.
+    vi.useFakeTimers()
+    try {
+      sessionStorage.setItem('agentos_google_redirect', '1')
+      mocks.getRedirectResult.mockResolvedValue(null)
+      mocks.onAuthStateChanged.mockImplementation(() => () => {})
+      // The session landed in storage even though the redirect result
+      // never arrived: the SDK holds the signed-in user.
+      ;(firebaseAuth as { currentUser: unknown }).currentUser = mocks.currentUser
+      mocks.currentUser.getIdToken.mockResolvedValueOnce('token-late')
+      const onSuccess = vi.fn()
+      const onNoRedirect = vi.fn()
+      const onTimeout = vi.fn()
+
+      const cleanup = checkGoogleRedirect(onSuccess, onNoRedirect, onTimeout)
+      await vi.advanceTimersByTimeAsync(8000)
+
+      expect(onSuccess).toHaveBeenCalledWith(mocks.currentUser, 'token-late')
+      expect(onTimeout).not.toHaveBeenCalled()
       expect(onNoRedirect).not.toHaveBeenCalled()
       cleanup()
     } finally {
