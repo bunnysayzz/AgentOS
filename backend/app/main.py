@@ -264,7 +264,9 @@ def _deployment_bootstrap_sync() -> None:
 def _seed_models_sync() -> None:
     """Best-effort seed of the LLM model registry (sync Firestore calls).
 
-    Only seeds if the registry is EMPTY - never overwrites existing data.
+    Idempotent upsert of the canonical catalog: missing models are added,
+    present ones get prices/context refreshed, retired ones deprecated.
+    Safe to run on every boot - it never wipes custom rows.
     """
     import asyncio as _asyncio
 

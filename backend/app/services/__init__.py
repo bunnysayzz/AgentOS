@@ -84,6 +84,8 @@ from app.services.mcp_service import (
     get_recent_calls,
     calculate_cost,
     DEFAULT_MODEL_PRICING,
+    CANONICAL_DEFAULT_MODELS,
+    canonical_fallback_models,
 )
 
 from app.services.prompt_service import (
@@ -258,6 +260,8 @@ __all__ = [
     "get_recent_calls",
     "calculate_cost",
     "DEFAULT_MODEL_PRICING",
+    "CANONICAL_DEFAULT_MODELS",
+    "canonical_fallback_models",
     # Prompt
     "create_prompt",
     "get_prompt_by_id",
