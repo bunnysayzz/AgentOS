@@ -185,6 +185,8 @@ async def _run_member(
         user_id=user_id, store_memory=False,
         budget_overrides=budget_overrides,
         trigger_source=trigger_source,
+        parent_run_id=str(run["id"]),
+        orchestrator_id=str(orchestrator["id"]),
     )
     child_id = result.get("run_id")
     child_row = await run_store.get_run(db, str(child_id)) if child_id else None
@@ -525,6 +527,8 @@ async def _synthesize(
         user_id=user_id, store_memory=False,
         budget_overrides=budget_overrides,
         trigger_source=trigger_source,
+        parent_run_id=str(run["id"]),
+        orchestrator_id=str(orchestrator["id"]),
     )
     child_id = result.get("run_id")
     child_row = await run_store.get_run(db, str(child_id)) if child_id else None

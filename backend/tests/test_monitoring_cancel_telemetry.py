@@ -773,7 +773,7 @@ class TestOrchestratorParkedMember:
 
         monkeypatch.setattr(orchestrator_runner, "_run_member", fake_run_member)
         orch = {"id": "orch-1", "max_retries_per_member": 1}
-        out, err, children, attempts, parked = await orchestrator_runner._run_sequential(
+        out, err, children, attempts, parked, _resume = await orchestrator_runner._run_sequential(
             db_session, run, orch, None, members, "go", None, None, None,
         )
         assert parked == "awaiting_approval"
@@ -807,7 +807,7 @@ class TestOrchestratorParkedMember:
 
         monkeypatch.setattr(orchestrator_runner, "_run_member", fake_run_member)
         orch = {"id": "orch-1", "max_retries_per_member": 1}
-        out, err, children, attempts, parked = await orchestrator_runner._run_parallel(
+        out, err, children, attempts, parked, _resume = await orchestrator_runner._run_parallel(
             db_session, run, orch, None, members, "go", None, None, None,
         )
         assert parked == "paused"

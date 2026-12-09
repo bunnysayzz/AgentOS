@@ -544,6 +544,7 @@ scalar DateTime
 type DeleteAgentPayload {
   success: Boolean!
   agent: Agent!
+  affectedWorkflows: [String!]!
 }
 
 type DeleteApiKeyPayload {

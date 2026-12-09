@@ -241,6 +241,9 @@ class TestToggleActive:
 class TestHttpExecution:
     async def test_url_template_fills_and_headers_sent(self, db_session, ws, monkeypatch):
         monkeypatch.setattr(httpx, "AsyncClient", FakeHTTPClient)
+        monkeypatch.setattr(
+            "app.services.execution_engine.check_url_allowed", lambda url: url
+        )
         tool = await tool_service.create_tool(db_session, _http_tool_create(), workspace_id=ws["id"])
         out, _attempts = await execution_engine.run_tool(
             db_session, tool, params={"word": "hello"}, workspace_id=str(ws["id"])
@@ -320,6 +323,9 @@ class TestHttpExecution:
 
     async def test_bearer_secret_ref_resolved_at_call_time(self, db_session, ws, monkeypatch):
         monkeypatch.setattr(httpx, "AsyncClient", FakeHTTPClient)
+        monkeypatch.setattr(
+            "app.services.execution_engine.check_url_allowed", lambda url: url
+        )
         await secret_service.create_secret(
             db_session, str(ws["id"]), SecretCreate(name="API Key", slug="my_api_key", value="sekrit")
         )
@@ -340,6 +346,9 @@ class TestHttpExecution:
 
     async def test_header_secret_ref_resolved(self, db_session, ws, monkeypatch):
         monkeypatch.setattr(httpx, "AsyncClient", FakeHTTPClient)
+        monkeypatch.setattr(
+            "app.services.execution_engine.check_url_allowed", lambda url: url
+        )
         await secret_service.create_secret(
             db_session, str(ws["id"]), SecretCreate(name="Tenant", slug="tenant_key", value="t-123")
         )
@@ -440,6 +449,9 @@ def _tool_call(name, args, call_id="call-1"):
 class TestHttpToolInAgentRun:
     async def test_create_bind_run_tool_called(self, db_session, ws, monkeypatch):
         monkeypatch.setattr(httpx, "AsyncClient", FakeHTTPClient)
+        monkeypatch.setattr(
+            "app.services.execution_engine.check_url_allowed", lambda url: url
+        )
         tool = await tool_service.create_tool(db_session, _http_tool_create(), workspace_id=ws["id"])
         agent = await agent_service.create_agent(
             db_session,

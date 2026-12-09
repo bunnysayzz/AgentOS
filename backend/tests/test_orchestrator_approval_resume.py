@@ -167,7 +167,7 @@ def _install_gateway(monkeypatch, raw_script, plain_script):
     monkeypatch.setattr(agent_runtime.mcp_service, "route_chat_completion", fake_plain)
 
 
-async def _run_and_park(client, auth_headers, setup, orch, raw_script, plain_script, monkeypatch):
+async def _run_and_park(client, auth_headers, setup, orch, monkeypatch, raw_script, plain_script):
     """Start a sync run that parks at the Writer's approval gate."""
     _install_gateway(monkeypatch, raw_script, plain_script)
     resp = await client.post(

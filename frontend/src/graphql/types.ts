@@ -548,6 +548,7 @@ export type DashboardWorkspaceSummary = {
 };
 
 export type DeleteAgentPayload = {
+  affectedWorkflows: Array<Scalars['String']['output']>;
   agent: Agent;
   success: Scalars['Boolean']['output'];
 };

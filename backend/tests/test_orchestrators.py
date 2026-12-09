@@ -690,7 +690,11 @@ class TestNumbersAgree:
         )
         ours = [e for e in events if str(e.get("execution_id") or "") in {run_id, *child_ids}]
         assert len(ours) == 1 + len(child_ids), ours
-        assert round(sum(e.get("cost_usd") or 0.0 for e in ours), 6) == pytest.approx(trace_cost)
+        # The parent event already includes its members' spend
+        # (includes_child_spend), so a plain sum counts the children
+        # twice. The dashboard sums with the same dedup rule; the
+        # test must too.
+        assert telemetry_service._deduped_event_cost(ours) == pytest.approx(trace_cost)
 
         # The Dashboard run count includes the orchestrator run rows.
         stats = await client.get(

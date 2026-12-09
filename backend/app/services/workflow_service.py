@@ -174,11 +174,10 @@ def _validate_no_approval_in_loops(nodes: list[dict], errors: list[str], loop_na
             body = config.get("nodes") or []
             if isinstance(body, list):
                 _validate_no_approval_in_loops(body, errors, loop_name=node.get("name") or node.get("id"))
-        elif ntype in _APPROVAL_TYPES:
-            where = f" inside loop '{loop_name}'" if loop_name else ""
+        elif ntype in _APPROVAL_TYPES and loop_name is not None:
             errors.append(
                 f"Node '{node.get('name') or node.get('id')}': approval gates are not "
-                f"supported{where}: the loop would re-enter with stale approval state"
+                f"supported inside loop '{loop_name}': the loop would re-enter with stale approval state"
             )
 
 

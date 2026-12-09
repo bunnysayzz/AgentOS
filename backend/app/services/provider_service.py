@@ -623,7 +623,7 @@ async def fetch_provider_models(
         # Sync DNS resolution: off the event loop (see upsert above).
         await asyncio.to_thread(check_url_allowed, base_url)
     except SSRFBlockedError as e:
-        raise ValueError(str(e))
+        raise ValueError(f"Could not reach the provider: {e}")
     url = base_url.rstrip("/") + "/models"
     try:
         async with httpx.AsyncClient(timeout=10) as client:
