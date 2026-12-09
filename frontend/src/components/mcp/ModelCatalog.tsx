@@ -43,14 +43,18 @@ export default function ModelCatalog() {
   const totalTokens = callList.reduce((s, c) => s + (c.prompt_tokens || 0) + (c.completion_tokens || 0), 0)
   const totalCost = callList.reduce((s, c) => s + (c.cost_usd || 0), 0)
   const activeModels = modelList.filter((m) => m.is_active).length
+  // While either query is still loading the counts are unknown, not
+  // zero: "0 Total Models / 0 Active" on first paint reads as an empty
+  // catalog and then jumps to 12 / 12 when the data lands.
+  const countsLoading = modelsQuery.isLoading || callsQuery.isLoading
 
   return (
     <div className="grid gap-3">
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <StatCard icon={CpuIcon} label="Total Models" value={modelList.length} sub="in the catalog" color="from-primary-500 to-primary-600" />
-        <StatCard icon={CheckCircleIcon} label="Active" value={activeModels} sub="ready to route" color="from-emerald-500 to-emerald-600" />
-        <StatCard icon={ActivityIcon} label="Total Calls" value={callList.length} sub="all time" color="from-amber-500 to-amber-600" />
-        <StatCard icon={DollarSignIcon} label="Total Cost" value={fmtUsd(totalCost)} sub={`${totalTokens.toLocaleString()} tokens`} color="from-rose-500 to-rose-600" />
+        <StatCard icon={CpuIcon} label="Total Models" value={countsLoading ? '…' : modelList.length} sub="in the catalog" color="from-primary-500 to-primary-600" />
+        <StatCard icon={CheckCircleIcon} label="Active" value={countsLoading ? '…' : activeModels} sub="ready to route" color="from-emerald-500 to-emerald-600" />
+        <StatCard icon={ActivityIcon} label="Total Calls" value={countsLoading ? '…' : callList.length} sub="all time" color="from-amber-500 to-amber-600" />
+        <StatCard icon={DollarSignIcon} label="Total Cost" value={countsLoading ? '…' : fmtUsd(totalCost)} sub={countsLoading ? 'loading…' : `${totalTokens.toLocaleString()} tokens`} color="from-rose-500 to-rose-600" />
       </div>
 
       {modelsQuery.isLoading ? (
