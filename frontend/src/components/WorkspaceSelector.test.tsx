@@ -15,7 +15,10 @@ vi.mock('@/services/api', () => ({
 import api from '@/services/api'
 
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: false } },
+  // No retry delay in tests: the query-level retry would otherwise
+  // schedule the second attempt at the default 1000ms, exactly when
+  // findByRole below times out.
+  defaultOptions: { queries: { retry: false, retryDelay: 0 } },
 })
 
 function LocationDisplay() {
@@ -61,14 +64,15 @@ describe('WorkspaceSelector', () => {
   })
 
   it('shows a retry button when the list fails, and retrying loads the list', async () => {
-    ;(api.get as any)
-      .mockRejectedValueOnce(new Error('boom'))
-      .mockRejectedValueOnce(new Error('boom'))
-      .mockResolvedValue({ data: [{ id: 'ws-1', name: 'Alpha' }] })
+    // Persistent rejection, not Once mocks: a queued Once rejection
+    // left over from a failed attempt would leak into the next test
+    // and fail its first fetch.
+    ;(api.get as any).mockRejectedValue(new Error('boom'))
     const user = userEvent.setup()
     renderSelector()
 
     const retry = await screen.findByRole('button', { name: /workspaces unavailable/i })
+    ;(api.get as any).mockResolvedValue({ data: [{ id: 'ws-1', name: 'Alpha' }] })
     await user.click(retry)
     expect(await screen.findByRole('button', { name: /select workspace/i })).toBeInTheDocument()
   })

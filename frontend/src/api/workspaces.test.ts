@@ -174,7 +174,10 @@ describe('useSelectedWorkspace', () => {
 
 describe('useWorkspaceListState', () => {
   beforeEach(() => {
-    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    // No retry delay in tests: the query-level retry would otherwise
+    // schedule the second attempt at the default 1000ms, exactly when
+    // waitFor below times out.
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } })
     vi.clearAllMocks()
     ;(api.get as any).mockImplementation((url: string) => {
       if (url === '/workspaces/') return Promise.resolve({ data: OWN })
@@ -195,14 +198,18 @@ describe('useWorkspaceListState', () => {
 
   it('reports an error and an empty list when the fetch fails, and refetch retries', async () => {
     asSignedIn()
-    ;(api.get as any)
-      .mockRejectedValueOnce(new Error('boom'))
-      .mockRejectedValueOnce(new Error('boom'))
+    // Persistent rejection, not Once mocks: a queued Once rejection
+    // left over from a failed attempt would leak into the next test.
+    ;(api.get as any).mockRejectedValue(new Error('boom'))
     const { result } = renderHook(() => useWorkspaceListState(), { wrapper })
 
     await waitFor(() => expect(result.current.isError).toBe(true))
     expect(result.current.list).toEqual([])
 
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/') return Promise.resolve({ data: OWN })
+      return Promise.resolve({ data: [] })
+    })
     result.current.refetch()
     await waitFor(() => expect(result.current.list).toHaveLength(2))
     expect(result.current.isError).toBe(false)

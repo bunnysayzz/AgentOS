@@ -21,7 +21,10 @@ import { useUIStore } from '@/stores/uiStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { keys } from '@/api/keys'
 
-const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+// No retry delay in tests: the query-level retry would otherwise
+// schedule the second attempt at the default 1000ms, exactly when
+// findByRole below times out.
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } })
 
 function LocationDisplay() {
   const location = useLocation()
@@ -287,14 +290,14 @@ describe('Sidebar brand link', () => {
 
   it('switcher shows a retry button when the list fails, and retrying loads the list', async () => {
     useWorkspaceStore.getState().clearSelectedWorkspace()
-    ;(api.get as any)
-      .mockRejectedValueOnce(new Error('boom'))
-      .mockRejectedValueOnce(new Error('boom'))
-      .mockResolvedValue({ data: [{ id: 'ws-1', name: 'Alpha' }] })
+    // Persistent rejection, not Once mocks: a queued Once rejection
+    // left over from a failed attempt would leak into the next test.
+    ;(api.get as any).mockRejectedValue(new Error('boom'))
     const user = userEvent.setup()
     renderSidebar()
 
     const retry = await screen.findByRole('button', { name: /workspaces unavailable/i })
+    ;(api.get as any).mockResolvedValue({ data: [{ id: 'ws-1', name: 'Alpha' }] })
     await user.click(retry)
     expect(await screen.findByRole('button', { name: /select workspace/i })).toBeInTheDocument()
   })
