@@ -24,6 +24,7 @@ from app.core.enums import AgentStatus, LLMProvider
 from app.schemas.agent import AgentCreate
 from app.schemas.mcp import ChatCompletionResponse
 from app.services import agent_runtime, agent_service
+from app.services.mcp_service import MCPError
 from tests.gateway_fake import record_ledger_row
 
 
@@ -184,6 +185,37 @@ def _install_role_gateway(monkeypatch, responses_by_role, recorded=None, synthes
 
 def _request_text(request) -> str:
     return " ".join((m.content or "") for m in request.messages)
+
+
+async def _fake_tool_loader(db, agent):
+    """One dummy tool, so the agent takes the raw (tool-bound) gateway path."""
+    return [{
+        "id": "dummy-tool",
+        "slug": "dummy_tool",
+        "name": "Dummy Tool",
+        "description": "test tool",
+        "schema_definition": {},
+    }]
+
+
+async def _make_member(db_session, ws_id, name):
+    """Create an active member agent, mirroring the setup fixture."""
+    agent = await agent_service.create_agent(
+        db_session,
+        ws_id,
+        AgentCreate(
+            name=name,
+            description=f"test agent {name}",
+            system_prompt=f"You are {name}.",
+            model_provider="groq",
+            model_name="llama-3.3-70b-versatile",
+            temperature=0.2,
+            max_tokens=256,
+        ),
+    )
+    agent["status"] = AgentStatus.ACTIVE.value
+    db_session.set(agent_service.AGENTS, agent["id"], agent)
+    return agent
 
 
 class TestOrchestratorValidation:
@@ -792,6 +824,80 @@ class TestRetryOnlyOnGenuineFailure:
         assert len(body["child_runs"]) == 2
         assert {c["agent_name"] for c in body["child_runs"]} == {"Researcher", "Writer"}
         assert {c["status"] for c in body["child_runs"]} == {"failed"}
+
+    async def test_sequential_raw_path_outage_delegates_each_member_once(
+        self, client, auth_headers, setup, monkeypatch, db_session
+    ):
+        """The raw path (agents with tools bound) raises the outage as
+        a plain MCPError, not the synthetic reply: the same outage,
+        and the same no-retry rule. A 7-member squad hit by the
+        outage delegates each member once (7 child runs), never
+        twice: run 8aea457c had 12, the 5 tool-bound members retried
+        and the 2 tool-free ones did not."""
+        members = [setup["researcher"], setup["writer"]]
+        for name in ("Analyst", "Keeper", "Drafter", "Reviewer", "Runner"):
+            members.append(await _make_member(db_session, setup["ws"]["id"], name))
+        orch = await _create_orchestrator(
+            client, auth_headers, setup, strategy="sequential", with_supervisor=False,
+            members=[{"agent_id": m["id"], "role": m["name"].lower()} for m in members],
+        )
+        monkeypatch.setattr(agent_runtime, "load_agent_tools", _fake_tool_loader)
+        _install_gateway(
+            monkeypatch,
+            raw_script=[
+                MCPError(
+                    "AgentRouter is having server issues (HTTP 502). Try again shortly.",
+                    status_code=503,
+                )
+                for _ in range(14)
+            ],
+            plain_script=[],
+        )
+        resp = await client.post(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs",
+            json={"input": "Research the competitive landscape for AI agent control planes and draft a launch brief."},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "failed", body
+        assert body["error"] == "all members failed", body
+        assert body["handoffs"] == 7, body
+        assert len(body["child_runs"]) == 7, body
+        assert {c["status"] for c in body["child_runs"]} == {"failed"}
+        assert all(
+            "is having server issues (HTTP 502)" in (c.get("error") or "")
+            for c in body["child_runs"]
+        )
+
+    async def test_sequential_genuine_failure_still_retries_once(
+        self, client, auth_headers, setup, monkeypatch
+    ):
+        """A genuine member failure is still retried once: only the
+        outage shapes skip the retry."""
+        orch = await _create_orchestrator(client, auth_headers, setup, strategy="sequential", with_supervisor=False)
+        monkeypatch.setattr(agent_runtime, "load_agent_tools", _fake_tool_loader)
+        _install_gateway(
+            monkeypatch,
+            raw_script=[
+                MCPError("model call failed: transient glitch"),
+                _raw_response("Research done."),
+                _raw_response("Draft done."),
+            ],
+            plain_script=[],
+        )
+        resp = await client.post(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs",
+            json={"input": "Research fusion energy, then write a short brief."},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "completed", body
+        assert body["handoffs"] == 3, body
+        assert len(body["child_runs"]) == 3, body
+        assert [c["agent_name"] for c in body["child_runs"]] == ["Researcher", "Researcher", "Writer"]
+        assert [c["status"] for c in body["child_runs"]] == ["failed", "completed", "completed"]
 
 
 class TestUpdateDropsDeletedAgents:
