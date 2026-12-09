@@ -11,7 +11,7 @@ import { CommandPaletteTrigger } from '@/components/CommandPalette'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import api, { serverLogout } from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
-import { useSelectedWorkspace, useWorkspaceList } from '@/api/workspaces'
+import { useSelectedWorkspace, useWorkspaceListState } from '@/api/workspaces'
 import { useIsGuest } from '@/utils/guest'
 import { fetchSetupStatus } from '@/services/demo'
 import { instanceName } from '@/utils/setupFlags'
@@ -114,7 +114,7 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
   // One list for every switcher: the user's own workspaces, plus the
   // public demo workspace merged in for guests only. The name above is
   // derived from the same list, not stored (T23 F3).
-  const list = useWorkspaceList()
+  const { list, isLoading, isError, refetch } = useWorkspaceListState()
 
   // Escape closes the dropdown: same missing key handler as the top-bar
   // switcher - once open it only closed by picking a workspace.
@@ -132,10 +132,41 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
   // took the "Personal" switcher and its initial tile out of the
   // sidebar with it. The switcher stays now: with no list it shows
   // the last-known workspace name from the store and its dropdown
-  // stays shut, instead of vanishing. Only a user with no selection
-  // at all renders nothing.
+  // stays shut, instead of vanishing.
   const listEmpty = list.length === 0
-  if (listEmpty && !selectedWorkspaceId) return null
+  // With no selection at all the switcher still renders: a loading
+  // state while the list is in flight, a retry state once it has
+  // failed. Returning null here used to drop the switcher out of the
+  // sidebar entirely on a fresh sign-in, so the header had no
+  // workspace control at all.
+  if (listEmpty && !selectedWorkspaceId) {
+    return (
+      <div className={cn('relative px-2', !collapsed && 'flex items-center gap-1')}>
+        <button
+          onClick={() => { if (isError) refetch() }}
+          disabled={!isError}
+          className={cn(
+            'flex items-center gap-2.5 px-3 h-9 rounded-xl text-sm transition-all duration-200',
+            'bg-surface-900/60 border border-surface-700/30 hover:border-surface-600/60 text-surface-200',
+            collapsed ? 'w-full justify-center px-1' : 'flex-1 min-w-0',
+          )}
+          title={isLoading ? 'Loading workspaces…' : isError ? 'Workspace list failed to load - click to retry' : 'You have no workspaces yet'}
+        >
+          <span className={cn(
+            'flex items-center justify-center w-5 h-5 rounded-md text-[10px] font-bold flex-shrink-0',
+            'bg-primary-500/15 text-primary-400 border border-primary-500/25',
+          )}>
+            {isLoading ? '…' : isError ? '!' : 'W'}
+          </span>
+          {!collapsed && (
+            <span className="flex-1 text-left truncate text-[13px]">
+              {isLoading ? 'Loading workspaces…' : isError ? 'Workspaces unavailable - retry' : 'No workspaces yet'}
+            </span>
+          )}
+        </button>
+      </div>
+    )
+  }
 
   // Switching workspace stays on the same page: every page reads the
   // selected workspace from the store and refetches under it, so

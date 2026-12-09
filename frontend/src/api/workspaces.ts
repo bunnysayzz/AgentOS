@@ -38,7 +38,12 @@ export interface WorkspaceListItem {
 
 /** The workspace list, REST. The one fetcher for the one key. */
 export async function fetchWorkspaces(): Promise<WorkspaceListItem[]> {
-  const { data } = await api.get('/workspaces/')
+  // Capped at 10s, same as the dashboard transports: a hung backend
+  // used to keep every switcher on its loading state for the full 30s
+  // axios default (times the query retries), with no workspace
+  // selectable anywhere meanwhile. The list is a cheap query; 10s is
+  // generous, and the error state it settles into carries a Retry.
+  const { data } = await api.get('/workspaces/', { timeout: 10_000 })
   const list: unknown[] = Array.isArray(data) ? data : []
   return list.map((row) => {
     const r = (row ?? {}) as Partial<WorkspaceListItem> & Record<string, unknown>
@@ -74,6 +79,11 @@ export function useWorkspaces(options: UseWorkspacesOptions = {}) {
     queryKey: keys.workspaces,
     queryFn: fetchWorkspaces,
     staleTime: options.staleTime,
+    // One retry for a transient blip (cold dyno 503): the default three
+    // retries on top of the request timeout kept the list pending for
+    // around 2 minutes, and every switcher renders its loading state
+    // for that whole window. A settled error shows Retry instead.
+    retry: 1,
     enabled: (options.enabled ?? true) && !isGuest,
   })
 }
@@ -85,11 +95,28 @@ export function useWorkspaces(options: UseWorkspacesOptions = {}) {
  * the cached array first: pushing into the shared cache would make
  * the demo look like a membership to every reader.
  */
-export function useWorkspaceList(options: UseWorkspacesOptions = {}): WorkspaceListItem[] {
+/**
+ * The workspace list plus its load state, for surfaces that must say
+ * something while the list is in flight or has failed instead of
+ * rendering nothing: both switchers and the workspace gate. The list
+ * itself is the same merged list useWorkspaceList returns.
+ */
+export interface WorkspaceListState {
+  list: WorkspaceListItem[]
+  /** Still in flight: the own list for signed-in users, the demo
+   * summary for guests. */
+  isLoading: boolean
+  /** Settled error (after the one retry). */
+  isError: boolean
+  /** Re-run the failed list fetch. */
+  refetch: () => void
+}
+
+export function useWorkspaceListState(options: UseWorkspacesOptions = {}): WorkspaceListState {
   const isGuest = useIsGuest()
-  const { data: workspaces } = useWorkspaces(options)
-  const { data: demoWorkspace } = useDemoWorkspace(options.enabled ?? true)
-  return useMemo(() => {
+  const { data: workspaces, isLoading: ownLoading, isError: ownError, refetch: refetchOwn } = useWorkspaces(options)
+  const { data: demoWorkspace, isLoading: demoLoading, isError: demoError, refetch: refetchDemo } = useDemoWorkspace(options.enabled ?? true)
+  const list = useMemo(() => {
     const list: WorkspaceListItem[] = [...(Array.isArray(workspaces) ? workspaces : [])]
     if (isGuest && demoWorkspace?.id && !list.some((ws) => ws.id === demoWorkspace.id)) {
       list.push({
@@ -103,6 +130,20 @@ export function useWorkspaceList(options: UseWorkspacesOptions = {}): WorkspaceL
     }
     return list
   }, [workspaces, isGuest, demoWorkspace])
+  // Guests have no own list, so their loading/error state is the demo
+  // fetch; signed-in users never fetch the demo, so its state is
+  // irrelevant to them.
+  const isLoading = isGuest ? demoLoading : ownLoading
+  const isError = isGuest ? demoError : ownError
+  const refetch = () => {
+    void refetchOwn()
+    if (isGuest) void refetchDemo()
+  }
+  return { list, isLoading, isError, refetch }
+}
+
+export function useWorkspaceList(options: UseWorkspacesOptions = {}): WorkspaceListItem[] {
+  return useWorkspaceListState(options).list
 }
 
 /**

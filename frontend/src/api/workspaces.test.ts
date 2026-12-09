@@ -3,7 +3,7 @@ import { renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement, type ReactNode } from 'react'
 import { keys } from './keys'
-import { fetchWorkspaces, useSelectedWorkspace, useWorkspaceList, useWorkspaces } from './workspaces'
+import { fetchWorkspaces, useSelectedWorkspace, useWorkspaceList, useWorkspaceListState, useWorkspaces } from './workspaces'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 
@@ -60,7 +60,7 @@ describe('fetchWorkspaces', () => {
   it('maps REST rows to list items, with is_personal false (the backend carries no such field)', async () => {
     ;(api.get as any).mockResolvedValue({ data: OWN })
     const list = await fetchWorkspaces()
-    expect(api.get).toHaveBeenCalledWith('/workspaces/')
+    expect(api.get).toHaveBeenCalledWith('/workspaces/', { timeout: 10_000 })
     expect(list).toHaveLength(2)
     expect(list[0]).toEqual({
       id: 'ws-1', name: 'Alpha', slug: 'alpha', description: null,
@@ -169,5 +169,50 @@ describe('useSelectedWorkspace', () => {
     const { result } = renderHook(() => useSelectedWorkspace(), { wrapper })
     await waitFor(() => expect(result.current.id).toBe('ws-gone'))
     expect(result.current.name).toBeNull()
+  })
+})
+
+describe('useWorkspaceListState', () => {
+  beforeEach(() => {
+    queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    vi.clearAllMocks()
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/') return Promise.resolve({ data: OWN })
+      return Promise.resolve({ data: [] })
+    })
+    ;(fetchDemoWorkspace as any).mockResolvedValue(DEMO)
+    useWorkspaceStore.getState().clearSelectedWorkspace()
+  })
+
+  it('reports loading while the list is in flight', async () => {
+    asSignedIn()
+    ;(api.get as any).mockImplementation(() => new Promise(() => {}))
+    const { result } = renderHook(() => useWorkspaceListState(), { wrapper })
+    expect(result.current.isLoading).toBe(true)
+    expect(result.current.isError).toBe(false)
+    expect(result.current.list).toEqual([])
+  })
+
+  it('reports an error and an empty list when the fetch fails, and refetch retries', async () => {
+    asSignedIn()
+    ;(api.get as any)
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockRejectedValueOnce(new Error('boom'))
+    const { result } = renderHook(() => useWorkspaceListState(), { wrapper })
+
+    await waitFor(() => expect(result.current.isError).toBe(true))
+    expect(result.current.list).toEqual([])
+
+    result.current.refetch()
+    await waitFor(() => expect(result.current.list).toHaveLength(2))
+    expect(result.current.isError).toBe(false)
+  })
+
+  it('reports demo loading for guests', async () => {
+    asGuest()
+    ;(fetchDemoWorkspace as any).mockImplementation(() => new Promise(() => {}))
+    const { result } = renderHook(() => useWorkspaceListState(), { wrapper })
+    expect(result.current.isLoading).toBe(true)
+    expect(result.current.list).toEqual([])
   })
 })
