@@ -15,8 +15,11 @@ plus member agents with roles and an explicit order. Endpoints:
 - GET .../orchestrators/{orchestrator_id}/runs/{run_id}/stream:
   re-attach to a run's event stream
 - POST .../orchestrators/{orchestrator_id}/runs/{run_id}/continue:
-  resume a paused run, or decide on a pending tool approval (same
-  contract as the single-agent runs continue endpoint)
+  resume a paused run, or decide on a pending tool approval. Returns
+  202 at once and finishes the resume in the background: the resume
+  runs the rest of the member chain, past Heroku's 30s router
+  timeout, so a synchronous reply would come back 503 while the run
+  actually completed. Watch the outcome on the run stream or GET run.
 """
 
 import asyncio
@@ -465,7 +468,91 @@ async def get_orchestrator_run(
     return await supervisor_service.orchestrator_run_trace(db, run)
 
 
-@router.post("/{orchestrator_id}/runs/{run_id}/continue")
+async def _continue_orchestrator_background(
+    db: AnyDB, orchestrator: dict, run: dict, run_agent: dict, user_id: str, decision: dict | None,
+) -> None:
+    """Background-mode worker: resume a paused run, then notify.
+
+    The continue endpoint returns 202 at once (Heroku's router kills
+    any response past 30s, and a resume runs the rest of the member
+    chain), so the resume finishes here. The run stream / GET run is
+    how the caller watches the outcome. A terminal result notifies
+    webhook subscribers, same as a finished background run.
+    """
+    result: dict | None = None
+    try:
+        # Re-read the row: the run may have been cancelled between the
+        # 202 and this task starting, and the resume gates on status.
+        fresh = await run_store.get_run(db, str(run["id"])) or run
+        if (fresh.get("checkpoint") or {}).get("messages"):
+            # Supervisor strategy: the parent row is the supervisor loop,
+            # so its checkpoint resumes here.
+            result = _envelope(await agent_runtime.continue_run(
+                db, fresh, run_agent, user_id=user_id, decision=decision,
+            ))
+        elif fresh.get("status") in ("paused", "awaiting_approval"):
+            # Sequential / parallel: the checkpoint lives on the parked
+            # child run. Continue that child, then resume the member
+            # chain after it.
+            try:
+                resumed = await orchestrator_runner.resume_orchestrator(
+                    db, orchestrator, fresh, user_id=user_id,
+                    decision=decision, trigger_source=fresh.get("trigger_source"),
+                )
+            except orchestrator_runner.OrchestratorRunError as exc:
+                result = {
+                    "run_id": str(run["id"]),
+                    "status": "failed",
+                    "error": str(exc),
+                }
+            else:
+                if resumed is None:
+                    # Nothing parked to resume: report, don't re-run.
+                    result = _envelope(await agent_runtime.continue_run(
+                        db, fresh, run_agent, user_id=user_id, decision=decision,
+                    ))
+                else:
+                    result = {
+                        **resumed,
+                        "session_id": run.get("session_id"),
+                        "usage": resumed.get("total_usage") or {},
+                        "tool_calls": [],
+                        "pending_approval": None,
+                    }
+        else:
+            result = _envelope(await agent_runtime.continue_run(
+                db, fresh, run_agent, user_id=user_id, decision=decision,
+            ))
+    except Exception as exc:  # noqa: BLE001 - background failures are recorded, not raised
+        logger.exception("background orchestrator continue %s failed: %s", run.get("id"), exc)
+        result = {"run_id": str(run["id"]), "status": "failed", "error": str(exc)}
+    # The no-checkpoint path returns a failed envelope without
+    # finishing the row: finish it here so polling the run sees the
+    # outcome instead of a run stuck non-terminal forever. The resume
+    # paths finish the row themselves, so this is a no-op for them.
+    # A failed run keeps no pending approval: nobody can approve a
+    # run that already ended.
+    try:
+        fresh = await run_store.get_run(db, str(run["id"]))
+        if (
+            fresh is not None
+            and result is not None
+            and result.get("status") in ("completed", "failed", "cancelled")
+            and fresh.get("status") not in ("completed", "failed", "cancelled")
+        ):
+            fresh["pending_approval"] = None
+            run_store.finish_run(
+                db, fresh, str(result["status"]),
+                output=result.get("output"),
+                error_message=result.get("error"),
+            )
+    except Exception:
+        pass
+    if result is not None and result.get("status") in ("completed", "failed", "cancelled"):
+        await _notify_orchestrator_run_finished(db, orchestrator, result)
+
+
+@router.post("/{orchestrator_id}/runs/{run_id}/continue", status_code=status.HTTP_202_ACCEPTED)
 async def continue_orchestrator_run(
     orchestrator_id: UUID,
     run_id: UUID,
@@ -476,16 +563,22 @@ async def continue_orchestrator_run(
 ):
     """Resume a paused orchestrator run, or decide on a pending tool approval.
 
-    Same contract as the single-agent runs continue endpoint, with
-    one difference: a sequential/parallel parent never ran a model
-    loop, so it has no checkpoint. The checkpoint lives on the parked
-    child run, so the decision continues that child and the parent
-    picks up the member chain after it. Only a supervisor parent
-    resumes from its own checkpoint, because the supervisor loop runs
-    on the parent row. Awaiting-approval with no decision is a 400: a
-    bare continue must never silently approve a write.
+    Returns 202 at once and finishes the resume in the background:
+    the resume runs the rest of the member chain, which outlasts
+    Heroku's 30s router timeout, so a synchronous reply would come
+    back 503 while the run actually completed. Watch the outcome on
+    the run stream (GET .../runs/{run_id}/stream) or GET .../runs/{run_id}.
+
+    Same resume semantics as before: a supervisor parent resumes from
+    its own checkpoint, a sequential/parallel parent continues the
+    parked child and the member chain after it, and a second approval
+    gate re-parks the run. Only the timing changed: the final envelope
+    lives on the run row, not in this response. Awaiting-approval with
+    no decision is still a 400: a bare continue must never silently
+    approve a write.
     """
     from app.core.db import now_iso
+    from app.services.execution_engine import schedule as _schedule
 
     orchestrator = await _get_orchestrator_or_404(db, workspace, orchestrator_id)
     run = await run_store.get_run(db, str(run_id))
@@ -511,44 +604,15 @@ async def continue_orchestrator_run(
         }
     run_agent = await _get_run_agent(db, orchestrator)
     user_id = str(current_user.get("id") or "")
-    if (run.get("checkpoint") or {}).get("messages"):
-        # Supervisor strategy: the parent row is the supervisor loop,
-        # so its checkpoint resumes here.
-        result = await agent_runtime.continue_run(
-            db, run, run_agent, user_id=user_id,
-            decision=decision,
-        )
-        return _envelope(result)
-    if run.get("status") in ("paused", "awaiting_approval"):
-        # Sequential / parallel: the checkpoint lives on the parked
-        # child run. Continue that child, then resume the member
-        # chain after it.
-        try:
-            result = await orchestrator_runner.resume_orchestrator(
-                db, orchestrator, run, user_id=user_id,
-                decision=decision, trigger_source=run.get("trigger_source"),
-            )
-        except orchestrator_runner.OrchestratorRunError as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-        if result is None:
-            # Nothing parked to resume: report, don't re-run.
-            result = await agent_runtime.continue_run(
-                db, run, run_agent, user_id=user_id,
-                decision=decision,
-            )
-            return _envelope(result)
-        return {
-            **result,
-            "session_id": run.get("session_id"),
-            "usage": result.get("total_usage") or {},
-            "tool_calls": [],
-            "pending_approval": None,
-        }
-    result = await agent_runtime.continue_run(
-        db, run, run_agent, user_id=user_id,
-        decision=decision,
-    )
-    return _envelope(result)
+    _schedule(db, lambda: _continue_orchestrator_background(
+        db, orchestrator, run, run_agent, user_id, decision,
+    ))
+    return {
+        "run_id": str(run["id"]),
+        "orchestrator_run_id": str(run["id"]),
+        "session_id": run.get("session_id"),
+        "status": "running",
+    }
 
 
 @router.post("/{orchestrator_id}/runs/{run_id}/cancel")

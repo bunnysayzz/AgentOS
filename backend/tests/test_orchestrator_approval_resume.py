@@ -6,6 +6,11 @@ parent never ran a model loop, so the checkpoint lives on the parked
 child run. The continue endpoint must continue that child, then
 resume the member chain after it, so the remaining members run.
 
+The continue endpoint answers 202 at once and resumes in the
+background (a resume runs the rest of the chain, past Heroku's 30s
+router timeout), so these tests poll the run trace for the outcome
+instead of reading it off the continue response.
+
 Uses the FastAPI test client with the fake Firestore + monkeypatched
 MCP gateway, so no real LLM call is made. The Writer member parks on
 a calculator tool call because its guardrail config lists the
@@ -13,7 +18,9 @@ calculator as approval-required; the calculator itself executes for
 real (pure builtin).
 """
 
+import asyncio
 import json
+import time
 from datetime import datetime, timezone
 
 import pytest
@@ -24,7 +31,7 @@ from app.core.enums import AgentStatus, LLMProvider, ToolAuthType, ToolType
 from app.schemas.agent import AgentCreate
 from app.schemas.mcp import ChatCompletionResponse
 from app.schemas.tool import ToolCreate
-from app.services import agent_runtime, agent_service, run_store, tool_service
+from app.services import agent_runtime, agent_service, orchestrator_runner, run_store, tool_service
 from tests.gateway_fake import record_ledger_row
 
 
@@ -176,13 +183,66 @@ async def _run_and_park(client, auth_headers, setup, orch, raw_script, plain_scr
 
 
 async def _continue(client, auth_headers, setup, orch, run_id, decision):
+    """Approve/reject a parked run: 202 at once, resume in the background."""
     resp = await client.post(
         f"{_orchestrators_url(setup)}/{orch['id']}/runs/{run_id}/continue",
         json={"decision": decision},
         headers=auth_headers,
     )
-    assert resp.status_code == 200, resp.text
-    return resp.json()
+    assert resp.status_code == 202, resp.text
+    body = resp.json()
+    assert body["status"] == "running", body
+    assert body["run_id"] == run_id, body
+    return body
+
+
+async def _wait_for_run(client, auth_headers, setup, orch, run_id, statuses=("completed", "failed", "cancelled"), timeout=10.0):
+    """Poll the parent trace until the run reaches one of the statuses."""
+    deadline = asyncio.get_event_loop().time() + timeout
+    last = None
+    while True:
+        resp = await client.get(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs/{run_id}",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        last = resp.json()
+        if last["status"] in statuses:
+            return last
+        if asyncio.get_event_loop().time() >= deadline:
+            raise AssertionError(f"run {run_id} never reached {statuses}: {last}")
+        await asyncio.sleep(0.05)
+
+
+async def _wait_for_repark(client, auth_headers, setup, orch, run_id, timeout=10.0):
+    """Poll until the parent re-parks after a resume actually ran.
+
+    Plain status polling cannot tell the pre-resume park from the
+    re-park (both are awaiting_approval), so this also waits for the
+    Writer child's first approval to show as approved on its trace:
+    that only happens once the resume applied the decision and the
+    member parked again on its second gate.
+    """
+    deadline = asyncio.get_event_loop().time() + timeout
+    last = None
+    while True:
+        resp = await client.get(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs/{run_id}",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        last = resp.json()
+        children = last.get("child_runs") or []
+        writer = next((c for c in children if c.get("agent_name") == "Writer"), None)
+        approved = bool(writer) and any(
+            step.get("kind") == "approval" and step.get("status") == "approved"
+            for step in writer.get("steps") or []
+        )
+        if last["status"] == "awaiting_approval" and approved:
+            return last
+        if asyncio.get_event_loop().time() >= deadline:
+            raise AssertionError(f"run {run_id} never re-parked after a resume: {last}")
+        await asyncio.sleep(0.05)
 
 
 class TestSequentialApprovalResume:
@@ -201,14 +261,15 @@ class TestSequentialApprovalResume:
                 _plain_response("Reviewed."),
             ],
         )
-        body = await _continue(client, auth_headers, setup, orch, parked["run_id"], "approve")
+        await _continue(client, auth_headers, setup, orch, parked["run_id"], "approve")
+        body = await _wait_for_run(client, auth_headers, setup, orch, parked["run_id"])
         assert body["status"] == "completed", body
-        assert body["error"] is None, body
+        assert body["error_message"] is None, body
         assert body["output"] == "Reviewed."
-        assert "no checkpoint" not in (body.get("error") or "")
+        assert "no checkpoint" not in (body.get("error_message") or "")
         assert [c["agent_name"] for c in body["child_runs"]] == ["Researcher", "Writer", "Reviewer"]
         assert all(c["status"] == "completed" for c in body["child_runs"])
-        assert body["total_usage"]["total_tokens"] > 0
+        assert body["child_runs"][0]["usage"]["total_tokens"] > 0
         # The Writer really ran its tool after the approval.
         writer_child = body["child_runs"][1]
         trace = await client.get(
@@ -235,7 +296,8 @@ class TestSequentialApprovalResume:
                 _plain_response("Reviewed."),
             ],
         )
-        body = await _continue(client, auth_headers, setup, orch, parked["run_id"], "reject")
+        await _continue(client, auth_headers, setup, orch, parked["run_id"], "reject")
+        body = await _wait_for_run(client, auth_headers, setup, orch, parked["run_id"])
         assert body["status"] == "completed", body
         assert body["output"] == "Reviewed."
         assert [c["agent_name"] for c in body["child_runs"]] == ["Researcher", "Writer", "Reviewer"]
@@ -267,9 +329,11 @@ class TestSequentialApprovalResume:
                 _plain_response("Reviewed."),
             ],
         )
-        again = await _continue(client, auth_headers, setup, orch, parked["run_id"], "approve")
+        await _continue(client, auth_headers, setup, orch, parked["run_id"], "approve")
+        again = await _wait_for_repark(client, auth_headers, setup, orch, parked["run_id"])
         assert again["status"] == "awaiting_approval", again
-        body = await _continue(client, auth_headers, setup, orch, parked["run_id"], "approve")
+        await _continue(client, auth_headers, setup, orch, parked["run_id"], "approve")
+        body = await _wait_for_run(client, auth_headers, setup, orch, parked["run_id"])
         assert body["status"] == "completed", body
         assert body["output"] == "Reviewed."
         assert [c["agent_name"] for c in body["child_runs"]] == ["Researcher", "Writer", "Reviewer"]
@@ -291,9 +355,10 @@ class TestParallelApprovalResume:
                 _plain_response("Reviewed."),
             ],
         )
-        body = await _continue(client, auth_headers, setup, orch, parked["run_id"], "approve")
+        await _continue(client, auth_headers, setup, orch, parked["run_id"], "approve")
+        body = await _wait_for_run(client, auth_headers, setup, orch, parked["run_id"])
         assert body["status"] == "completed", body
-        assert body["error"] is None, body
+        assert body["error_message"] is None, body
         assert "## Researcher" in (body["output"] or "")
         assert "## Writer" in (body["output"] or "")
         assert all(c["status"] == "completed" for c in body["child_runs"])
@@ -317,7 +382,72 @@ class TestContinueWithNothingToResume:
             json={"decision": "approve"},
             headers=auth_headers,
         )
-        assert resp.status_code == 200, resp.text
-        body = resp.json()
+        assert resp.status_code == 202, resp.text
+        # The failure lands on the run row, not in the 202: the resume
+        # has nothing to resume, so the background worker finishes the
+        # run as failed and polling the run shows the honest error.
+        body = await _wait_for_run(client, auth_headers, setup, orch, run["id"])
         assert body["status"] == "failed", body
-        assert body["error"] == "Paused run has no checkpoint to resume from."
+        assert body["error_message"] == "Paused run has no checkpoint to resume from."
+
+
+class TestContinueReturns202Immediately:
+    async def test_continue_returns_202_while_resume_still_running(
+        self, client, auth_headers, setup, monkeypatch
+    ):
+        # Block the resume behind an event: the endpoint must answer
+        # 202 while the resume is still waiting, not after it finishes.
+        # This is the regression test for the Heroku H12: a synchronous
+        # continue came back 503 while the run actually completed.
+        orch = await _create_orchestrator(client, auth_headers, setup, strategy="sequential")
+        parked = await _run_and_park(
+            client, auth_headers, setup, orch, monkeypatch,
+            raw_script=[
+                _raw_response(tool_calls=[_tool_call("calculator", {"expression": "1+1"})]),
+                _raw_response(content="Draft done."),
+            ],
+            plain_script=[
+                _plain_response("Fusion facts."),
+                _plain_response("Reviewed."),
+            ],
+        )
+        started = asyncio.Event()
+        release = asyncio.Event()
+        real_resume = orchestrator_runner.resume_orchestrator
+
+        async def blocked_resume(db, orchestrator, run, user_id=None, decision=None, trigger_source=None):
+            started.set()
+            await release.wait()
+            return await real_resume(
+                db, orchestrator, run, user_id=user_id,
+                decision=decision, trigger_source=trigger_source,
+            )
+
+        monkeypatch.setattr(orchestrator_runner, "resume_orchestrator", blocked_resume)
+        t0 = time.monotonic()
+        resp = await client.post(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs/{parked['run_id']}/continue",
+            json={"decision": "approve"},
+            headers=auth_headers,
+        )
+        elapsed = time.monotonic() - t0
+        assert resp.status_code == 202, resp.text
+        assert resp.json()["status"] == "running", resp.json()
+        # The 202 came back while the resume was still blocked: the
+        # endpoint did not wait for it. 10s is generous; the resume
+        # never returns until the test releases it below.
+        assert elapsed < 10, elapsed
+        await asyncio.wait_for(started.wait(), timeout=5)
+        assert not release.is_set()
+        # From the caller's view the run is still parked: the resume
+        # has not finished anything yet.
+        trace = await client.get(
+            f"{_orchestrators_url(setup)}/{orch['id']}/runs/{parked['run_id']}",
+            headers=auth_headers,
+        )
+        assert trace.status_code == 200, trace.text
+        assert trace.json()["status"] == "awaiting_approval", trace.json()
+        release.set()
+        done = await _wait_for_run(client, auth_headers, setup, orch, parked["run_id"])
+        assert done["status"] == "completed", done
+        assert done["output"] == "Reviewed."
