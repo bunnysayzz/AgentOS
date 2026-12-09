@@ -43,9 +43,12 @@ class _FakeResp:
 class FakeMCPClient:
     """httpx.AsyncClient stand-in speaking JSON-RPC to a fake MCP server."""
 
+    # Both fake tools only read: the guardrail treats an unannotated
+    # MCP tool as destructive by default, so without readOnlyHint the
+    # agent run parks at awaiting_approval instead of completing.
     TOOLS = [
-        {"name": "search", "description": "Search the web", "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}}},
-        {"name": "fetch", "description": "Fetch a URL", "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "search", "description": "Search the web", "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}}, "annotations": {"readOnlyHint": True}},
+        {"name": "fetch", "description": "Fetch a URL", "inputSchema": {"type": "object", "properties": {}}, "annotations": {"readOnlyHint": True}},
     ]
 
     def __init__(self, *args, **kwargs):

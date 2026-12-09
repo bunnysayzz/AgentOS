@@ -372,9 +372,9 @@ class TestPerAgentPerUserBudgets:
         data = resp.json()
         assert data["blocked"] is False  # scoped caps never block the workspace
         assert data["per_agent"] == [
-            {"agent_id": "agent-a", "limit": 1.0, "spent": 2.0, "blocked": True}
+            {"agent_id": "agent-a", "name": "Unknown agent", "limit": 1.0, "spent": 2.0, "blocked": True}
         ]
         assert data["per_user"] == [
-            {"user_id": "user-a", "limit": 5.0, "spent": 2.0, "blocked": False}
+            {"user_id": "user-a", "name": "Unknown user", "limit": 5.0, "spent": 2.0, "blocked": False}
         ]
         assert any(a["type"] == "agent_budget_exceeded" for a in data["alerts"])

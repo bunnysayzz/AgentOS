@@ -247,8 +247,8 @@ async def demo_chat(
     except mcp_service.MCPError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
     if result.get("status") != "completed":
-        status = result.get("status")
-        if status in ("awaiting_approval", "paused"):
+        run_status = result.get("status")
+        if run_status in ("awaiting_approval", "paused"):
             # The run is parked waiting for an approval, not broken. A
             # 503 says the service failed and sends the guest nowhere;
             # a 409 says the run is waiting and how to proceed, and

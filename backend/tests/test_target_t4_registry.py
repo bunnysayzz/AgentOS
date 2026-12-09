@@ -89,6 +89,10 @@ async def _make_mcp_server(db_session, ws_id):
                 "name": "search",
                 "description": "search the web",
                 "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}},
+                # Read-only: without this the guardrail treats an
+                # unannotated MCP tool as destructive by default and
+                # the direct-execute / workflow paths refuse to run it.
+                "annotations": {"readOnlyHint": True},
             }
         ],
     })
@@ -119,6 +123,9 @@ def _fake_http_ok(monkeypatch):
             return FakeResp()
 
     monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(
+        "app.services.execution_engine.check_url_allowed", lambda url: url
+    )
 
 
 async def _make_workflow(db_session, ws_id, dag):

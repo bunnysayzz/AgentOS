@@ -15,10 +15,11 @@ import pytest
 from httpx import AsyncClient
 
 from app.core.db import FirestoreDB
-from app.core.enums import AgentStatus, LLMProvider
+from app.core.enums import AgentStatus, LLMProvider, ToolAuthType, ToolType
 from app.schemas.agent import AgentCreate
 from app.schemas.mcp import ChatCompletionResponse
-from app.services import agent_runtime, agent_service, run_store
+from app.schemas.tool import ToolCreate
+from app.services import agent_runtime, agent_service, run_store, tool_service
 from tests.gateway_fake import record_ledger_row
 
 
@@ -255,6 +256,31 @@ async def _paused_team_run(db_session, setup, team):
     """A parent run parked at an approval gate, as the runtime leaves
     it: status awaiting_approval, a pending tool call, and a checkpoint
     holding the message list to resume from."""
+    # The parked call is on the calculator, so the supervisor has it
+    # bound: without the binding the resume treats the pending call as
+    # an unknown tool (the reject decision is never applied) and the
+    # resumed model call takes the plain path the gateway script below
+    # does not cover, so the run fails instead of completing.
+    calculator = await tool_service.create_tool(
+        db_session,
+        ToolCreate(
+            name="Calculator",
+            slug="calculator",
+            description="Evaluate an arithmetic expression.",
+            tool_type=ToolType.BUILTIN,
+            source="builtin",
+            schema_definition={
+                "type": "object",
+                "properties": {"expression": {"type": "string"}},
+                "required": ["expression"],
+            },
+            auth_type=ToolAuthType.NONE,
+        ),
+        workspace_id=setup["ws"]["id"],
+    )
+    supervisor = dict(setup["supervisor"])
+    supervisor["tool_ids"] = [calculator["id"]]
+    db_session.set(agent_service.AGENTS, supervisor["id"], supervisor)
     run = await run_store.create_run(
         db_session, setup["supervisor"], "Brief on fusion.",
         team_id=team["id"],

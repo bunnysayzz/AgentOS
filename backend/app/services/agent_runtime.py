@@ -447,9 +447,10 @@ def _check_budget(budget: dict, run: dict, started_mono: float) -> None:
         raise BudgetExceededError(
             f"run hit the max cost budget (${budget['max_cost_usd']})"
         )
-    if time.monotonic() - started_mono >= budget["max_wall_seconds"]:
+    max_wall = budget.get("max_wall_seconds")
+    if max_wall is not None and time.monotonic() - started_mono >= max_wall:
         raise BudgetExceededError(
-            f"run hit the max wall time ({budget['max_wall_seconds']}s)"
+            f"run hit the max wall time ({max_wall}s)"
         )
 
 

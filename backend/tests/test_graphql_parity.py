@@ -1816,7 +1816,10 @@ class TestArtifactsParity:
 
 
 class TestGalleryProvidersParity:
-    async def test_gallery_agents_after_demo_seed(self, client, auth_headers):
+    async def test_gallery_agents_after_demo_seed(self, client):
+        # Guests only: a signed-in caller never sees the demo
+        # workspace on any page, gallery included, so the demo agents
+        # only show up on the guest query, exactly as on REST.
         resp = await client.get("/api/v1/demo/workspace")
         assert resp.status_code == 200, resp.text
         data = await _gql_q(
@@ -1825,7 +1828,7 @@ class TestGalleryProvidersParity:
               totalCount edges { node { id name } }
             } }""",
             {},
-            auth_headers,
+            {},
         )
         assert data["galleryAgents"]["totalCount"] >= 2
         first = data["galleryAgents"]["edges"][0]["node"]
@@ -1833,7 +1836,7 @@ class TestGalleryProvidersParity:
             client,
             """query G($id: ID!) { galleryAgent(id: $id) { id name } }""",
             {"id": first["id"]},
-            auth_headers,
+            {},
         )
         assert single["galleryAgent"]["id"] == first["id"]
 

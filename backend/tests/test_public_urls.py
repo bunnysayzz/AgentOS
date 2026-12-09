@@ -111,6 +111,12 @@ def test_agentrouter_seed_uses_configured_base_url(monkeypatch, db_session: Fire
     monkeypatch.setattr(main_module, "make_db", lambda: db_session)
     monkeypatch.setattr(settings, "AGENTROUTER_API_KEY", "dsk-test-key")
     monkeypatch.setattr(settings, "AGENTROUTER_BASE_URL", "https://proxy.example.com/v1")
+    # The seed validates the URL through the SSRF guard, which resolves
+    # DNS: the fake proxy host never resolves, so stub the guard the
+    # same way the HTTP-tool tests stub it for fake hosts.
+    monkeypatch.setattr(
+        "app.services.ssrf_guard.check_url_allowed", lambda url: url
+    )
 
     main_module._seed_agentrouter_sync()
 

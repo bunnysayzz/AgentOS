@@ -421,6 +421,7 @@ async def _list_tools_via_http(client: httpx.AsyncClient, url: str, headers: dic
             "name": t.get("name"),
             "description": t.get("description") or "",
             "inputSchema": t.get("inputSchema") or {"type": "object", "properties": {}},
+            "annotations": t.get("annotations") or {},
         }
         for t in tools
         if isinstance(t, dict) and t.get("name")
@@ -514,6 +515,7 @@ async def _list_tools_via_stdio(db: AnyDB, server: dict, timeout_seconds: int = 
             "name": t.get("name"),
             "description": t.get("description") or "",
             "inputSchema": t.get("inputSchema") or {"type": "object", "properties": {}},
+            "annotations": t.get("annotations") or {},
         }
         for t in tools
         if isinstance(t, dict) and t.get("name")
