@@ -189,25 +189,20 @@ async def list_models(
         )
         for m in models
     ]
-    # Fall back to hardcoded defaults if DB is empty
+    # Fall back to the canonical defaults if the DB is empty - the same
+    # set the seeder writes, so an unseeded install shows the same
+    # catalogue as a seeded one (bug 15).
     if not model_infos:
-        for model_name, pricing in mcp_service.DEFAULT_MODEL_PRICING.items():
-            provider_name = LLMProvider.OPENAI
-            if model_name.startswith("claude"):
-                provider_name = LLMProvider.ANTHROPIC
-            elif model_name.startswith("gemini"):
-                provider_name = LLMProvider.GOOGLE
-            elif model_name.startswith("gpt-oss"):
-                provider_name = LLMProvider.GROQ
+        for entry in mcp_service.canonical_fallback_models():
             model_infos.append(
                 ModelInfo(
-                    id=f"{provider_name.value}/{model_name}",
-                    provider=provider_name,
-                    model_name=model_name,
+                    id=f"{entry['provider']}/{entry['model_name']}",
+                    provider=entry["provider"],
+                    model_name=entry["model_name"],
                     capabilities=["chat", "function_calling", "streaming"],
-                    input_price_per_1k=pricing["input"],
-                    output_price_per_1k=pricing["output"],
-                    context_window=pricing["context"],
+                    input_price_per_1k=entry["input_price_per_1k"],
+                    output_price_per_1k=entry["output_price_per_1k"],
+                    context_window=entry["context_window"],
                     max_output_tokens=8192,
                     is_active=True,
                     description=None,

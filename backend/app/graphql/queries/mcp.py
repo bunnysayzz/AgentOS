@@ -233,23 +233,16 @@ async def resolve_mcp_models(
             )
         )
     if not model_infos:
-        for model_name, pricing in mcp_service.DEFAULT_MODEL_PRICING.items():
-            provider_name = LLMProvider.OPENAI
-            if model_name.startswith("claude"):
-                provider_name = LLMProvider.ANTHROPIC
-            elif model_name.startswith("gemini"):
-                provider_name = LLMProvider.GOOGLE
-            elif model_name.startswith("gpt-oss"):
-                provider_name = LLMProvider.GROQ
+        for entry in mcp_service.canonical_fallback_models():
             model_infos.append(
                 ModelInfo(
-                    id=f"{provider_name.value}/{model_name}",
-                    provider=provider_name.value,
-                    model_name=model_name,
+                    id=f"{entry['provider']}/{entry['model_name']}",
+                    provider=entry["provider"],
+                    model_name=entry["model_name"],
                     capabilities=["chat", "function_calling", "streaming"],
-                    input_price_per_1k=float(pricing["input"]),
-                    output_price_per_1k=float(pricing["output"]),
-                    context_window=int(pricing["context"]),
+                    input_price_per_1k=float(entry["input_price_per_1k"]),
+                    output_price_per_1k=float(entry["output_price_per_1k"]),
+                    context_window=int(entry["context_window"]),
                     max_output_tokens=8192,
                     is_active=True,
                     description=None,

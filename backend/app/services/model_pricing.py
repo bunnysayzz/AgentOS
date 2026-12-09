@@ -71,7 +71,10 @@ MODEL_PRICING: dict[str, dict[str, float]] = {
     "claude-3-5-sonnet": {"input": 0.003, "output": 0.015},
     "claude-3-7-sonnet": {"input": 0.003, "output": 0.015},
     "claude-sonnet-4": {"input": 0.003, "output": 0.015},
+    "claude-sonnet-4-5": {"input": 0.003, "output": 0.015},
     "claude-opus-4": {"input": 0.015, "output": 0.075},
+    "claude-opus-4-1": {"input": 0.015, "output": 0.075},
+    "claude-haiku-4-5": {"input": 0.001, "output": 0.005},
     "claude-3-haiku": {"input": 0.00025, "output": 0.00125},
     "claude-3-opus": {"input": 0.015, "output": 0.075},
     # Google Gemini
@@ -113,6 +116,32 @@ MODEL_PRICING: dict[str, dict[str, float]] = {
     # Local / free
     "ollama": {"input": 0.0, "output": 0.0},
 }
+
+# ─── Canonical default catalog ──────────────────────────────────────
+# The ONE model set the registry is seeded from AND the /mcp/models
+# fallback returns when the registry is empty. Bug 15: two sessions saw
+# two different 12-model catalogues, because the seed only ran when the
+# registry was empty (so whatever an older deploy seeded stayed forever)
+# while the empty-registry fallback returned a different hardcoded set.
+# Both paths now read this one list, and seed_default_models upserts it,
+# so every session converges on the same catalogue. Prices live in
+# MODEL_PRICING above (one table); this list only adds the provider and
+# context window per model. Keep the count at 12: the seed test asserts
+# it, and the Providers page shows exactly this set.
+CANONICAL_DEFAULT_MODELS: list[dict] = [
+    {"provider": "anthropic", "model_name": "claude-opus-4-1", "context": 200000},
+    {"provider": "anthropic", "model_name": "claude-sonnet-4-5", "context": 200000},
+    {"provider": "anthropic", "model_name": "claude-haiku-4-5", "context": 200000},
+    {"provider": "google", "model_name": "gemini-2.5-pro", "context": 1000000},
+    {"provider": "google", "model_name": "gemini-2.5-flash", "context": 1000000},
+    {"provider": "google", "model_name": "gemini-2.0-flash", "context": 1000000},
+    {"provider": "groq", "model_name": "llama-3.1-8b-instant", "context": 131072},
+    {"provider": "groq", "model_name": "gpt-oss-120b", "context": 131072},
+    {"provider": "openai", "model_name": "gpt-5", "context": 400000},
+    {"provider": "openai", "model_name": "gpt-5-mini", "context": 400000},
+    {"provider": "openai", "model_name": "gpt-4.1", "context": 1000000},
+    {"provider": "openai", "model_name": "gpt-4o", "context": 128000},
+]
 
 # Conservative per-1k rates used only to estimate the max cost of a call
 # before it happens (budget reservation). Never recorded as spend.

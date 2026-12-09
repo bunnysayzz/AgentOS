@@ -289,6 +289,7 @@ def delete_marketplace_entry(db: AnyDB, entry_id: str) -> bool:
 
 
 from app.services.model_pricing import (
+    CANONICAL_DEFAULT_MODELS,
     MODEL_PRICING,
     calculate_cost,
     calculate_cost_detailed,
@@ -300,22 +301,36 @@ from app.services.model_pricing import (
 # One table lives in model_pricing.py now; every cost surface (budget,
 # dashboard, telemetry, trace) reads it through calculate_cost, so the
 # numbers cannot drift apart again. Kept here as an alias because the
-# models endpoint and the seeder read it from this module.
-_CONTEXT_WINDOWS = {
-    "claude-3-5-sonnet": 200000, "claude-3-haiku": 200000, "claude-3-opus": 200000,
-    "gemini-1.5-pro": 1000000, "gemini-1.5-flash": 1000000,
-    "gpt-oss-120b": 131072,
-}
+# models endpoint and the seeder read it from this module. It is built
+# from the ONE canonical catalog (CANONICAL_DEFAULT_MODELS), so the seed
+# and the empty-registry fallback can never disagree again (bug 15).
 DEFAULT_MODEL_PRICING: dict[str, dict] = {
-    name: {"input": p["input"], "output": p["output"], "context": _CONTEXT_WINDOWS.get(name, 128000)}
-    for name, p in MODEL_PRICING.items()
-    if name in (
-        "gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-3.5-turbo",
-        "o1", "o1-mini", "claude-3-5-sonnet", "claude-3-haiku",
-        "claude-3-opus", "gemini-1.5-pro", "gemini-1.5-flash",
-        "gpt-oss-120b",
-    )
+    entry["model_name"]: {
+        "input": MODEL_PRICING[entry["model_name"]]["input"],
+        "output": MODEL_PRICING[entry["model_name"]]["output"],
+        "context": entry["context"],
+    }
+    for entry in CANONICAL_DEFAULT_MODELS
 }
+
+
+def canonical_fallback_models() -> list[dict]:
+    """The canonical catalog as plain rows (provider + pricing + context).
+
+    The single source the /mcp/models and GraphQL fallbacks return when
+    the registry is empty - the same set the seeder writes, with the
+    provider stated, not guessed from the model name.
+    """
+    return [
+        {
+            "provider": entry["provider"],
+            "model_name": entry["model_name"],
+            "input_price_per_1k": DEFAULT_MODEL_PRICING[entry["model_name"]]["input"],
+            "output_price_per_1k": DEFAULT_MODEL_PRICING[entry["model_name"]]["output"],
+            "context_window": entry["context"],
+        }
+        for entry in CANONICAL_DEFAULT_MODELS
+    ]
 
 
 # ─── Errors ──────────────────────────────────────────
@@ -556,24 +571,59 @@ async def get_available_models(
     return rows
 
 
+# Seeded models a provider shut down. A registry row for one can never
+# succeed again, so the seeder marks it deprecated instead of leaving it
+# in the catalogue. (Groq retired llama-3.3-70b-versatile on 2026-08-16;
+# its recommended replacement, openai/gpt-oss-120b, is in the canonical
+# set as bare gpt-oss-120b under groq.)
+RETIRED_SEEDED_MODELS: list[tuple[str, str]] = [
+    ("groq", "llama-3.3-70b-versatile"),
+]
+
+
+def _bare_model_name(model_name: str) -> str:
+    """Model name with any provider/ prefix stripped (openai/gpt-oss-120b
+    is the same model as gpt-oss-120b). Seed rows stored with a prefix
+    must still match their canonical entry, or the catalogue keeps both
+    spellings and two sessions can disagree (bug 15)."""
+    return (model_name or "").strip().rsplit("/", 1)[-1]
+
+
 async def seed_default_models(db: AnyDB) -> int:
-    """Seed default model pricing into the registry if empty."""
-    if db.count(MODEL_REGISTRY) > 0:
-        return 0
+    """Upsert the canonical default catalog into the registry.
 
-    count = 0
-    for model_key, pricing in DEFAULT_MODEL_PRICING.items():
-        provider = LLMProvider.OPENAI
-        if model_key.startswith("claude"):
-            provider = LLMProvider.ANTHROPIC
-        elif model_key.startswith("gemini"):
-            provider = LLMProvider.GOOGLE
-        elif model_key.startswith("gpt-oss"):
-            provider = LLMProvider.GROQ
-
+    Idempotent and convergent, not seed-once-if-empty: a missing canonical
+    model is added, a present one gets its provider, name spelling,
+    prices and context refreshed, exact duplicates are removed, and
+    retired seeded models are marked deprecated. Custom (non-canonical)
+    rows are never touched, and an admin's is_active/is_deprecated flags
+    on a canonical row are left alone (only prices/context are
+    refreshed). Returns the number of canonical models ADDED (0 when
+    the catalog was already there), so the second seed is still 0.
+    """
+    rows = db.query(MODEL_REGISTRY)
+    added = 0
+    for entry in CANONICAL_DEFAULT_MODELS:
+        model_name = entry["model_name"]
+        pricing = DEFAULT_MODEL_PRICING[model_name]
+        matches = [
+            r for r in rows
+            if _bare_model_name(r.get("model_name") or "") == model_name
+        ]
+        if matches:
+            row = matches[0]
+            row["provider"] = entry["provider"]
+            row["model_name"] = model_name
+            row["input_price_per_1k"] = pricing["input"]
+            row["output_price_per_1k"] = pricing["output"]
+            row["context_window"] = pricing["context"]
+            db.set(MODEL_REGISTRY, row["id"], dict(row))
+            for dup in matches[1:]:
+                db.delete(MODEL_REGISTRY, dup["id"])
+            continue
         model = stamp({
-            "provider": provider.value,
-            "model_name": model_key,
+            "provider": entry["provider"],
+            "model_name": model_name,
             "input_price_per_1k": pricing["input"],
             "output_price_per_1k": pricing["output"],
             "context_window": pricing["context"],
@@ -585,8 +635,18 @@ async def seed_default_models(db: AnyDB) -> int:
             "registry_metadata": None,
         })
         db.add(MODEL_REGISTRY, model)
-        count += 1
-    return count
+        rows.append(model)
+        added += 1
+    for provider, model_name in RETIRED_SEEDED_MODELS:
+        for row in rows:
+            if (
+                _bare_model_name(row.get("model_name") or "") == model_name
+                and row.get("provider") == provider
+                and not row.get("is_deprecated")
+            ):
+                row["is_deprecated"] = True
+                db.set(MODEL_REGISTRY, row["id"], dict(row))
+    return added
 
 
 def _record_call(
