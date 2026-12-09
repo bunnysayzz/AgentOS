@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { Suspense, useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import Layout from '@/components/Layout'
+import { lazyWithRetry } from '@/utils/lazyWithRetry'
 import ErrorBoundary from '@/components/ErrorBoundary'
 import ProtectedRoute from '@/components/ProtectedRoute'
 import RequireAuth from '@/components/RequireAuth'
@@ -62,45 +63,48 @@ function RouteLoading() {
 
 // Route-level code splitting: each page ships in its own chunk and loads on
 // first visit, so the initial bundle stays small. The shell (Layout,
-// Sidebar, auth guards) stays eager.
-const Login = lazy(() => import('@/pages/Login'))
-const Register = lazy(() => import('@/pages/Register'))
-const VerifyEmail = lazy(() => import('@/pages/VerifyEmail'))
-const ForgotPassword = lazy(() => import('@/pages/ForgotPassword'))
-const Dashboard = lazy(() => import('@/pages/Dashboard'))
-const Workspaces = lazy(() => import('@/pages/Workspaces'))
-const WorkspaceDetail = lazy(() => import('@/pages/WorkspaceDetail'))
-const Agents = lazy(() => import('@/pages/Agents'))
-const AgentDetail = lazy(() => import('@/pages/AgentDetail'))
-const Workflows = lazy(() => import('@/pages/Workflows'))
-const WorkflowDetail = lazy(() => import('@/pages/WorkflowDetail'))
-const WorkflowForm = lazy(() => import('@/pages/WorkflowForm'))
-const Tools = lazy(() => import('@/pages/Tools'))
-const Prompts = lazy(() => import('@/pages/Prompts'))
-const Secrets = lazy(() => import('@/pages/Secrets'))
-const Artifacts = lazy(() => import('@/pages/Artifacts'))
-const Memory = lazy(() => import('@/pages/Memory'))
-const MCPGateway = lazy(() => import('@/pages/MCPGateway'))
-const Telemetry = lazy(() => import('@/pages/Telemetry'))
-const ExecutionGraphs = lazy(() => import('@/pages/ExecutionGraphs'))
-const Providers = lazy(() => import('@/pages/Providers'))
-const KeysSecrets = lazy(() => import('@/pages/KeysSecrets'))
-const Terms = lazy(() => import('@/pages/Terms'))
-const Privacy = lazy(() => import('@/pages/Privacy'))
-const Gallery = lazy(() => import('@/pages/Gallery'))
-const Budget = lazy(() => import('@/pages/Budget'))
-const WebhookDebugger = lazy(() => import('@/pages/WebhookDebugger'))
-const Evaluations = lazy(() => import('@/pages/Evaluations'))
-const ABTesting = lazy(() => import('@/pages/ABTesting'))
-const Admin = lazy(() => import('@/pages/Admin'))
-const IaC = lazy(() => import('@/pages/IaC'))
-const Setup = lazy(() => import('@/pages/Setup'))
-const InviteAccept = lazy(() => import('@/pages/InviteAccept'))
-const Invites = lazy(() => import('@/pages/Invites'))
-const Orchestrators = lazy(() => import('@/pages/Orchestrators'))
-const Teams = lazy(() => import('@/pages/Teams'))
-const Playground = lazy(() => import('@/pages/Playground'))
-const Settings = lazy(() => import('@/pages/Settings'))
+// Sidebar, auth guards) stays eager. A failed chunk import is retried once,
+// then reloads the tab once (utils/lazyWithRetry): a deploy that ships new
+// chunk hashes used to 404 every navigation to that page until a manual
+// reload, which is how a Providers or Keys navigation blanked the app.
+const Login = lazyWithRetry(() => import('@/pages/Login'))
+const Register = lazyWithRetry(() => import('@/pages/Register'))
+const VerifyEmail = lazyWithRetry(() => import('@/pages/VerifyEmail'))
+const ForgotPassword = lazyWithRetry(() => import('@/pages/ForgotPassword'))
+const Dashboard = lazyWithRetry(() => import('@/pages/Dashboard'))
+const Workspaces = lazyWithRetry(() => import('@/pages/Workspaces'))
+const WorkspaceDetail = lazyWithRetry(() => import('@/pages/WorkspaceDetail'))
+const Agents = lazyWithRetry(() => import('@/pages/Agents'))
+const AgentDetail = lazyWithRetry(() => import('@/pages/AgentDetail'))
+const Workflows = lazyWithRetry(() => import('@/pages/Workflows'))
+const WorkflowDetail = lazyWithRetry(() => import('@/pages/WorkflowDetail'))
+const WorkflowForm = lazyWithRetry(() => import('@/pages/WorkflowForm'))
+const Tools = lazyWithRetry(() => import('@/pages/Tools'))
+const Prompts = lazyWithRetry(() => import('@/pages/Prompts'))
+const Secrets = lazyWithRetry(() => import('@/pages/Secrets'))
+const Artifacts = lazyWithRetry(() => import('@/pages/Artifacts'))
+const Memory = lazyWithRetry(() => import('@/pages/Memory'))
+const MCPGateway = lazyWithRetry(() => import('@/pages/MCPGateway'))
+const Telemetry = lazyWithRetry(() => import('@/pages/Telemetry'))
+const ExecutionGraphs = lazyWithRetry(() => import('@/pages/ExecutionGraphs'))
+const Providers = lazyWithRetry(() => import('@/pages/Providers'))
+const KeysSecrets = lazyWithRetry(() => import('@/pages/KeysSecrets'))
+const Terms = lazyWithRetry(() => import('@/pages/Terms'))
+const Privacy = lazyWithRetry(() => import('@/pages/Privacy'))
+const Gallery = lazyWithRetry(() => import('@/pages/Gallery'))
+const Budget = lazyWithRetry(() => import('@/pages/Budget'))
+const WebhookDebugger = lazyWithRetry(() => import('@/pages/WebhookDebugger'))
+const Evaluations = lazyWithRetry(() => import('@/pages/Evaluations'))
+const ABTesting = lazyWithRetry(() => import('@/pages/ABTesting'))
+const Admin = lazyWithRetry(() => import('@/pages/Admin'))
+const IaC = lazyWithRetry(() => import('@/pages/IaC'))
+const Setup = lazyWithRetry(() => import('@/pages/Setup'))
+const InviteAccept = lazyWithRetry(() => import('@/pages/InviteAccept'))
+const Invites = lazyWithRetry(() => import('@/pages/Invites'))
+const Orchestrators = lazyWithRetry(() => import('@/pages/Orchestrators'))
+const Teams = lazyWithRetry(() => import('@/pages/Teams'))
+const Playground = lazyWithRetry(() => import('@/pages/Playground'))
+const Settings = lazyWithRetry(() => import('@/pages/Settings'))
 
 // Route chunks load on demand only. An eager preload used to fetch all
 // 27 page chunks at boot (1.62 MB JS, WorkflowDetail alone 276 KB of
