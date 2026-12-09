@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Providers from './Providers'
@@ -56,5 +56,54 @@ describe('Providers page: one add-provider place', () => {
     expect(screen.queryByLabelText(/Base URL/)).not.toBeInTheDocument()
     expect(screen.getByPlaceholderText('Paste your API key here...')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Add Groq' })).toBeInTheDocument()
+  })
+})
+
+describe('Providers page: failed provider list (bug 16)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  function mockListFailure() {
+    ;(api.get as any).mockImplementation((url: string) =>
+      url === '/mcp/providers'
+        ? Promise.reject({ response: { data: { detail: 'Provider list failed' } } })
+        : Promise.resolve({ data: [] }),
+    )
+  }
+
+  it('a failed list shows the error and a retry, not "No providers configured"', async () => {
+    mockListFailure()
+    renderPage()
+    await waitFor(() => {
+      expect(screen.getByText(/Could not load providers/)).toBeInTheDocument()
+    })
+    expect(screen.getByText(/Provider list failed/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.queryByText('No providers configured')).not.toBeInTheDocument()
+  })
+
+  it('retry re-fetches the list and shows the empty state on success', async () => {
+    // The first list fetch fails, later ones succeed with no providers.
+    let listCalls = 0
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/mcp/providers') {
+        listCalls += 1
+        if (listCalls === 1) {
+          return Promise.reject({ response: { data: { detail: 'Provider list failed' } } })
+        }
+        return Promise.resolve({ data: [] })
+      }
+      return Promise.resolve({ data: [] })
+    })
+    renderPage()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(screen.getByText('No providers configured')).toBeInTheDocument()
+    })
+    expect(screen.queryByText(/Could not load providers/)).not.toBeInTheDocument()
   })
 })

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import api from '@/services/api'
-import { KeyIcon } from '@/components/Icons'
+import { KeyIcon, AlertTriangleIcon } from '@/components/Icons'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import { SkeletonCard } from '@/components/Skeleton'
@@ -54,7 +54,7 @@ export default function Providers() {
   const [showPassword, setShowPassword] = useState<Record<string, boolean>>({})
   const [testResults, setTestResults] = useState<Record<string, TestResult>>({})
 
-  const { data: configs, isLoading } = useQuery({
+  const { data: configs, isLoading, isError, error, refetch } = useQuery({
     queryKey: keys.providerConfigs,
     queryFn: () => api.get<ProviderConfig[]>('/mcp/providers').then((r) => r.data),
   })
@@ -220,13 +220,7 @@ export default function Providers() {
         <div className="grid gap-3">
           {[1, 2, 3].map((i) => <SkeletonCard key={i} />)}
         </div>
-      ) : configList.length === 0 ? (
-        <EmptyState
-          icon={<KeyIcon size={24} />}
-          title="No providers configured"
-          description="Paste an API key above and click &quot;Add Provider&quot;. We support 30+ providers."
-        />
-      ) : (
+      ) : configList.length > 0 ? (
         <div className="grid gap-3">
           {configList.map((config) => (
             <ProviderCard
@@ -252,6 +246,25 @@ export default function Providers() {
             />
           ))}
         </div>
+      ) : isError ? (
+        // A failed list is not an empty list: the old code fell through
+        // to "No providers configured" and the skeleton-looking page
+        // never said anything was wrong. Show the failure and a retry.
+        <div className="glass-panel p-5 space-y-3">
+          <div className="flex items-start gap-2 text-sm text-red-400">
+            <AlertTriangleIcon size={16} className="flex-shrink-0 mt-0.5" />
+            <span>Could not load providers: {apiErrorMessage(error, 'the provider list failed to load')}</span>
+          </div>
+          <button onClick={() => refetch()} className="btn-secondary text-sm">
+            Retry
+          </button>
+        </div>
+      ) : (
+        <EmptyState
+          icon={<KeyIcon size={24} />}
+          title="No providers configured"
+          description="Paste an API key above and click &quot;Add Provider&quot;. We support 30+ providers."
+        />
       )}
       {/* ── Workspace overrides ── */}
       <WorkspaceOverrides />
