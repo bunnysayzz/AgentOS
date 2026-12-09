@@ -1,4 +1,5 @@
-import { AlertTriangleIcon, CheckIcon, KeyIcon, PlusIcon } from '@/components/Icons'
+import { useState } from 'react'
+import { AlertTriangleIcon, CheckIcon, EyeIcon, EyeOffIcon, KeyIcon, PlusIcon } from '@/components/Icons'
 import { ProviderIcon } from '@/components/ProviderIcon'
 import { cn } from '@/utils/cn'
 import { PROVIDER_PRESETS, type AddStatus, type ProviderPreset } from '@/components/providers/types'
@@ -29,6 +30,11 @@ export default function AddProviderForm({
   apiKeyInput, onApiKeyChange, keyInputRef, preset, onPresetToggle,
   customMode, onCustomToggle, addStatus, addResult, addError, onAdd,
 }: AddProviderFormProps) {
+  // The pasted key is masked like every other key field in the app
+  // (custom form, update-key form): a pasted key in clear text stays
+  // visible on screen, in screenshots and to anyone looking over a
+  // shoulder, for the whole Detecting/Saving wait.
+  const [showKey, setShowKey] = useState(false)
   return (
     <div className={cn(
       'glass-panel p-5 transition-all duration-300',
@@ -91,21 +97,32 @@ export default function AddProviderForm({
         <CustomProviderForm embedded />
       ) : (
         <div className="flex flex-col sm:flex-row gap-3">
-          <input
-            ref={keyInputRef}
-            type="text"
-            value={apiKeyInput}
-            onChange={(e) => onApiKeyChange(e.target.value)}
-            placeholder="Paste your API key here..."
-            className={cn(
-              'input-field flex-1 font-mono text-sm transition-all min-w-0',
-              addStatus === 'done' && 'border-emerald-500/50 bg-emerald-500/5',
-              addStatus === 'error' && 'border-red-500/50',
-            )}
-            autoComplete="off"
-            spellCheck={false}
-            disabled={addStatus === 'detecting' || addStatus === 'saving'}
-          />
+          <div className="relative flex-1 min-w-0">
+            <input
+              ref={keyInputRef}
+              type={showKey ? 'text' : 'password'}
+              value={apiKeyInput}
+              onChange={(e) => onApiKeyChange(e.target.value)}
+              placeholder="Paste your API key here..."
+              className={cn(
+                'input-field w-full font-mono text-sm transition-all pr-10',
+                addStatus === 'done' && 'border-emerald-500/50 bg-emerald-500/5',
+                addStatus === 'error' && 'border-red-500/50',
+              )}
+              autoComplete="off"
+              spellCheck={false}
+              disabled={addStatus === 'detecting' || addStatus === 'saving'}
+            />
+            <button
+              type="button"
+              onClick={() => setShowKey((v) => !v)}
+              aria-label={showKey ? 'Hide API key' : 'Show API key'}
+              title={showKey ? 'Hide API key' : 'Show API key'}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-surface-500 hover:text-surface-300"
+            >
+              {showKey ? <EyeOffIcon size={14} /> : <EyeIcon size={14} />}
+            </button>
+          </div>
           <button
             onClick={onAdd}
             disabled={!apiKeyInput.trim() || addStatus === 'detecting' || addStatus === 'saving'}
