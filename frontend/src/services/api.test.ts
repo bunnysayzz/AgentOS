@@ -164,8 +164,12 @@ describe('api client interceptors', () => {
       })
 
       const result = responseErrorInterceptor(make401Error('/workspaces/'))
+      // Attach the assertion before advancing the timers: the rejection
+      // fires while the timers advance, and a rejection with no handler
+      // attached yet reads as an unhandled rejection.
+      const assertion = expect(result).rejects.toBeDefined()
       await vi.advanceTimersByTimeAsync(TOKEN_REFRESH_TIMEOUT_MS + 200)
-      await expect(result).rejects.toBeDefined()
+      await assertion
       expect(useAuthStore.getState().isAuthenticated).toBe(false)
     } finally {
       vi.useRealTimers()
@@ -181,8 +185,9 @@ describe('api client interceptors', () => {
       ;(api as any).mockResolvedValue({ data: 'retried-ok' })
 
       const result = responseErrorInterceptor(make401Error('/workspaces/'))
+      const assertion = expect(result).resolves.toEqual({ data: 'retried-ok' })
       await vi.advanceTimersByTimeAsync(TOKEN_REFRESH_TIMEOUT_MS + 200)
-      await expect(result).resolves.toEqual({ data: 'retried-ok' })
+      await assertion
       expect(useAuthStore.getState().accessToken).toBe('new-access')
     } finally {
       vi.useRealTimers()
