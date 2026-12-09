@@ -489,7 +489,10 @@ def _member_task(member: dict, input_text: str, previous: str | None = None) -> 
     text = f"Your task (role: {member['role']}): {input_text}"
     if previous:
         text += f"\n\nPrevious step output:\n{previous[:PREVIOUS_OUTPUT_CHARS]}"
-    return text + "\n\nReply with only the result of this task."
+    return text + (
+        "\n\nUse your tools when the task needs live data, "
+        "then reply with only the result of this task."
+    )
 
 
 async def _synthesize(
