@@ -476,12 +476,13 @@ async def continue_orchestrator_run(
 ):
     """Resume a paused orchestrator run, or decide on a pending tool approval.
 
-    Same contract as the single-agent runs continue endpoint: the
-    parent run row belongs to the run agent (supervisor, else first
-    member), so the decision resumes that loop from its checkpoint.
-    Only a registry tool call ever parks at an approval gate
-    (delegate tools never pause), so the pending call always
-    resolves here. Awaiting-approval with no decision is a 400: a
+    Same contract as the single-agent runs continue endpoint, with
+    one difference: a sequential/parallel parent never ran a model
+    loop, so it has no checkpoint. The checkpoint lives on the parked
+    child run, so the decision continues that child and the parent
+    picks up the member chain after it. Only a supervisor parent
+    resumes from its own checkpoint, because the supervisor loop runs
+    on the parent row. Awaiting-approval with no decision is a 400: a
     bare continue must never silently approve a write.
     """
     from app.core.db import now_iso
@@ -509,8 +510,42 @@ async def continue_orchestrator_run(
             "decided_at": now_iso(),
         }
     run_agent = await _get_run_agent(db, orchestrator)
+    user_id = str(current_user.get("id") or "")
+    if (run.get("checkpoint") or {}).get("messages"):
+        # Supervisor strategy: the parent row is the supervisor loop,
+        # so its checkpoint resumes here.
+        result = await agent_runtime.continue_run(
+            db, run, run_agent, user_id=user_id,
+            decision=decision,
+        )
+        return _envelope(result)
+    if run.get("status") in ("paused", "awaiting_approval"):
+        # Sequential / parallel: the checkpoint lives on the parked
+        # child run. Continue that child, then resume the member
+        # chain after it.
+        try:
+            result = await orchestrator_runner.resume_orchestrator(
+                db, orchestrator, run, user_id=user_id,
+                decision=decision, trigger_source=run.get("trigger_source"),
+            )
+        except orchestrator_runner.OrchestratorRunError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        if result is None:
+            # Nothing parked to resume: report, don't re-run.
+            result = await agent_runtime.continue_run(
+                db, run, run_agent, user_id=user_id,
+                decision=decision,
+            )
+            return _envelope(result)
+        return {
+            **result,
+            "session_id": run.get("session_id"),
+            "usage": result.get("total_usage") or {},
+            "tool_calls": [],
+            "pending_approval": None,
+        }
     result = await agent_runtime.continue_run(
-        db, run, run_agent, user_id=str(current_user.get("id") or ""),
+        db, run, run_agent, user_id=user_id,
         decision=decision,
     )
     return _envelope(result)
@@ -598,3 +633,4 @@ async def rotate_orchestrator_webhook_token(
         created_by=str(current_user.get("id") or ""),
     )
     return inbound_webhooks.token_response(row)
+
