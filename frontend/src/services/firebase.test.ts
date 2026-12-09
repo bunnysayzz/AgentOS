@@ -124,6 +124,7 @@ import {
   loginWithGoogle,
   attachAuthStateSync,
   checkGoogleRedirect,
+  getCurrentIdToken,
   sendPasswordResetEmailWrapper,
   resendVerificationEmail,
   reloadFirebaseUser,
@@ -519,7 +520,7 @@ describe('attachAuthStateSync', () => {
     unsub?.()
   })
 
-  it('does not clobber an existing session with the coarser Firebase profile', async () => {
+  it('refreshes the token but does not clobber an existing session with the coarser Firebase profile', async () => {
     useAuthStore.setState({
       accessToken: 'existing-token',
       refreshToken: '',
@@ -536,8 +537,10 @@ describe('attachAuthStateSync', () => {
       getIdToken: vi.fn().mockResolvedValue('fresh-token'),
     })
 
-    await vi.waitFor(() => expect(mocks.onAuthStateChanged).toHaveBeenCalled())
-    expect(useAuthStore.getState().accessToken).toBe('existing-token')
+    // The live Firebase session refreshes the persisted token (the stored
+    // one may have expired while the tab was closed), but the stored
+    // backend profile stays authoritative.
+    await vi.waitFor(() => expect(useAuthStore.getState().accessToken).toBe('fresh-token'))
     expect(useAuthStore.getState().user?.email).toBe('kept@b.com')
   })
 
@@ -549,14 +552,46 @@ describe('attachAuthStateSync', () => {
       isAuthenticated: true,
     })
     localStorage.setItem('agentos-auth', JSON.stringify({ state: {} }))
+    // The recheck at clear time reads the SDK's currentUser: a real
+    // sign-out has it null, so set the shared mock the same way.
+    ;(firebaseAuth as { currentUser: unknown }).currentUser = null
 
     attachAuthStateSync()
     fireAuthState(null)
 
-    // The clear runs after a short grace period (avoids boot flicker).
-    await vi.waitFor(() => expect(useAuthStore.getState().accessToken).toBeNull(), { timeout: 3000 })
+    // The clear runs after the grace period (a slow Firebase restore
+    // must not delete the session).
+    await vi.waitFor(() => expect(useAuthStore.getState().accessToken).toBeNull(), { timeout: 7000 })
     expect(useAuthStore.getState().isAuthenticated).toBe(false)
     expect(localStorage.getItem('agentos-auth')).toBeNull()
+    // Put the shared mock user back for the tests after this one.
+    ;(firebaseAuth as { currentUser: unknown }).currentUser = mocks.currentUser
+  })
+
+  it('does not clear when the session arrives inside the grace period (slow restore)', async () => {
+    // A slow IndexedDB restore: the SDK fires null first, then the user
+    // a moment later. The old 1250ms grace deleted the session before
+    // the restore landed; the user event must cancel the pending clear.
+    useAuthStore.setState({
+      accessToken: 'stale-token',
+      refreshToken: '',
+      user: { id: 'u1', email: 'x@b.com', username: 'x', fullName: 'X' },
+      isAuthenticated: true,
+    })
+
+    attachAuthStateSync()
+    fireAuthState(null)
+    fireAuthState({
+      uid: 'uid-1',
+      email: 'x@b.com',
+      displayName: 'X',
+      photoURL: null,
+      getIdToken: vi.fn().mockResolvedValue('fresh-token'),
+    })
+
+    await vi.waitFor(() => expect(useAuthStore.getState().accessToken).toBe('fresh-token'))
+    expect(useAuthStore.getState().isAuthenticated).toBe(true)
+    expect(localStorage.getItem('agentos-auth')).not.toBeNull()
   })
 
   it('leaves guests untouched when Firebase reports no session and the store is empty', async () => {
@@ -565,6 +600,55 @@ describe('attachAuthStateSync', () => {
 
     expect(useAuthStore.getState().accessToken).toBeNull()
     expect(useAuthStore.getState().isAuthenticated).toBe(false)
+  })
+})
+
+describe('getCurrentIdToken', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ;(firebaseAuth as { currentUser: unknown }).currentUser = mocks.currentUser
+  })
+
+  afterEach(() => {
+    ;(firebaseAuth as { currentUser: unknown }).currentUser = mocks.currentUser
+  })
+
+  it('returns the current user token without waiting when a user is signed in', async () => {
+    const user = { getIdToken: vi.fn().mockResolvedValue('live-token') }
+    ;(firebaseAuth as { currentUser: unknown }).currentUser = user
+
+    await expect(getCurrentIdToken(true)).resolves.toBe('live-token')
+    expect(user.getIdToken).toHaveBeenCalledWith(true)
+    expect(mocks.onAuthStateChanged).not.toHaveBeenCalled()
+  })
+
+  it('waits for the session to restore instead of returning null at boot', async () => {
+    // A 401 refresh that runs before the SDK restores the persisted
+    // session used to see currentUser null and log the user out.
+    ;(firebaseAuth as { currentUser: unknown }).currentUser = null
+    const user = { getIdToken: vi.fn().mockResolvedValue('restored-token') }
+    mocks.onAuthStateChanged.mockImplementation((_auth: unknown, cb: (u: unknown) => void) => {
+      setTimeout(() => cb(user), 10)
+      return () => {}
+    })
+
+    await expect(getCurrentIdToken()).resolves.toBe('restored-token')
+    expect(user.getIdToken).toHaveBeenCalledWith(false)
+  })
+
+  it('returns null when no session arrives within the wait', async () => {
+    vi.useFakeTimers()
+    try {
+      ;(firebaseAuth as { currentUser: unknown }).currentUser = null
+      mocks.onAuthStateChanged.mockImplementation(() => () => {})
+
+      const pending = getCurrentIdToken()
+      await vi.advanceTimersByTimeAsync(3000)
+
+      await expect(pending).resolves.toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

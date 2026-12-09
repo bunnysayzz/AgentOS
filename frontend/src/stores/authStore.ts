@@ -30,6 +30,13 @@ interface AuthState {
   signedInAt: number | null
   setAuth: (access: string, refresh: string, user: AuthUser | null) => void
   clearAuth: () => void
+  /**
+   * Replace just the stored access token, leaving the user, the sign-in
+   * time and the session cap alone. The Firebase auth-state sync uses it
+   * to refresh a persisted (possibly expired) ID token from the live
+   * Firebase session after a reload, without resetting the session.
+   */
+  setAccessToken: (access: string) => void
   setUser: (user: AuthUser | null) => void
   acknowledgeWelcome: () => void
   /** Sign out when the session is older than timeoutHours. Returns true
@@ -100,6 +107,12 @@ export const useAuthStore = create<AuthState>()(
       },
 
       setUser: (user) => set({ user }),
+
+      setAccessToken: (access) => {
+        // No real token exists in local mode: the local user is constant.
+        if (isLocalMode()) return
+        set({ accessToken: access })
+      },
 
       acknowledgeWelcome: () => set({ justSignedIn: false }),
 

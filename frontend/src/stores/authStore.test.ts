@@ -81,4 +81,16 @@ describe('authStore', () => {
     expect(useAuthStore.getState().user?.fullName).toBe('New Name')
     expect(useAuthStore.getState().accessToken).toBe('a')
   })
+
+  it('setAccessToken refreshes the token without touching the user or sign-in time', () => {
+    useAuthStore.getState().setAuth('a', 'r', USER)
+    const signedInAt = useAuthStore.getState().signedInAt
+    useAuthStore.getState().setAccessToken('fresh')
+    const s = useAuthStore.getState()
+    expect(s.accessToken).toBe('fresh')
+    expect(s.refreshToken).toBe('r')
+    expect(s.user).toEqual(USER)
+    expect(s.isAuthenticated).toBe(true)
+    expect(s.signedInAt).toBe(signedInAt)
+  })
 })
