@@ -57,6 +57,23 @@ describe('Providers page: one add-provider place', () => {
     expect(screen.getByPlaceholderText('Paste your API key here...')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Add Groq' })).toBeInTheDocument()
   })
+
+  it('the pasted key is masked by default, like the custom form key field', () => {
+    renderPage()
+    const input = screen.getByPlaceholderText('Paste your API key here...') as HTMLInputElement
+    expect(input.type).toBe('password')
+  })
+
+  it('the show/hide toggle reveals the key and masks it again', () => {
+    renderPage()
+    const input = screen.getByPlaceholderText('Paste your API key here...') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'sk-secret-key' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Show API key' }))
+    expect(input.type).toBe('text')
+    expect(input.value).toBe('sk-secret-key')
+    fireEvent.click(screen.getByRole('button', { name: 'Hide API key' }))
+    expect(input.type).toBe('password')
+  })
 })
 
 describe('Providers page: Mistral paste-key flow (bugs 3/5)', () => {
