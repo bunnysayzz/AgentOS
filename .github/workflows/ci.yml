@@ -21,7 +21,14 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Run pytest
-        run: pytest -q --cov=app --cov-report=term-missing --cov-fail-under=70 2>&1 | tee pytest.log
+        # pipefail: pytest is piped through tee for the annotation
+        # step below, and without it the pipeline exits with tee's
+        # status (0), so the job passed with failing tests. With
+        # pipefail the step fails when pytest fails, and the
+        # annotation step's if: failure() actually fires.
+        run: |
+          set -o pipefail
+          pytest -q --cov=app --cov-report=term-missing --cov-fail-under=70 2>&1 | tee pytest.log
       - name: Annotate failing tests
         if: failure()
         run: |
