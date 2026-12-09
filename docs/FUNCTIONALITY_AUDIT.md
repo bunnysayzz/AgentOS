@@ -1,7 +1,14 @@
 # AgentOS Functionality Audit
 
-Audited 2026-12-02 against main `0c412944` (the live Heroku deploy) and the
-live app at `https://agentos-3e03748b3b01.herokuapp.com`. Method: read the
+> Historical audit. This file records the state on 2026-12-02 against
+> main `0c412944`. Several findings below are fixed since: the guest demo
+> workspace with capped guest chat, the Teams page and sidebar entry, the
+> Workflows nav item, the canvas as the workflow editor, schedules for
+> agents and teams, and public-content seeding. Do not treat it as the
+> current state of the app.
+
+Audited 2026-12-02 against main `0c412944` and a then-live deployment.
+Method: read the
 backend routers, services and frontend pages in the repo, probed the live
 public endpoints with curl, and ran the repo test suites. Nothing here is
 claimed from memory alone; every "broken" row names the file and the live
@@ -45,7 +52,7 @@ Status words used below:
 | Chat / MCP Gateway (chat, stream, models, costs) | partial | Chat + stream work; chat is disabled with no provider configured |
 | Workspaces / RBAC (CRUD, members, invites) | working | Roles VIEWER < MEMBER < ADMIN < OWNER enforced in `deps.py` |
 | Users / GDPR (profile, export, delete) | working | Export JSON + delete-my-data implemented in `account_service.py` |
-| Auth (Firebase, Google, email/password) | partial | Works, but Google sign-in is broken on Heroku (no Firebase config in the built bundle) |
+| Auth (Firebase, Google, email/password) | partial | Works, but Google sign-in was broken on the hosted build (no Firebase config in the built bundle) |
 | Demo workspace (`POST /demo/seed`) | broken for guests | Works signed in; the "Load demo workspace" button fails silently for guests |
 | Team (invites API) | partial | API complete; no sidebar entry, only reachable via WorkspaceDetail Members tab |
 
@@ -53,7 +60,7 @@ Status words used below:
 
 ### 1. `/api/v1/tools/public` returns 500
 
-- Evidence: `curl https://agentos-3e03748b3b01.herokuapp.com/api/v1/tools/public`
+- Evidence: `curl <your-deployment>/api/v1/tools/public`
   returns `500 Internal Server Error` (checked 2026-12-02; it was already
   500 in the Dec 1-2 testing round). Cause: `backend/app/api/tools.py`
   `list_public_tools` does `[ToolResponse.model_validate(t) for t in tools]`,
@@ -102,28 +109,27 @@ Status words used below:
   Also fixed in open PR #45 (unmerged); noted here so the merge order is
   explicit.
 
-### 4. Google sign-in is broken on the Heroku build
+### 4. Google sign-in was broken on the hosted build
 
 - Evidence: the Dockerfile builds the frontend with empty Firebase
-  build-arg defaults and `heroku.yml` passes no build args, so the shipped
+  build-arg defaults and the container config passes no build args, so the shipped
   JS bundle contains no Firebase web config. The `VITE_FIREBASE_*` values
-  are set as Heroku config vars, but they never reach the bundle. The
+  are set as host env vars, but they never reach the bundle. The
   login page shows Google sign-in, but it cannot work.
 - Fix status: fixed in open PR #49 (runtime `/config.js` serving the
   values from env), not merged. Not re-fixed here. After it merges, one
-  console step remains for Azhar: add the Heroku OAuth redirect URI in
+  console step remains for Azhar: add the deployment's OAuth redirect URI in
   Google Cloud Console, or Google returns `redirect_uri_mismatch`.
 
 ### 5. Provider seed does not visibly work on live
 
 - Evidence: `GET /api/v1/dashboard/stats` on live returns
   `configured_providers: 0`, `model_count: 0`, even though
-  `AGENTROUTER_API_KEY` is set as a Heroku config var. The seed in
+  `AGENTROUTER_API_KEY` is set as a host env var. The seed in
   `backend/app/main.py` (`_seed_agentrouter_sync`) runs at startup through
   `FirestoreDB()` and is skipped silently when Firestore is unreachable
-  (it only prints "seed skipped"). It also still carries a stale default
-  base URL (`https://deepseek-console-913582f071dc.herokuapp.com/v1`) on
-  main. Consequence: in-app chat is impossible on live ("Configure a
+  (it only prints "seed skipped"). It also carried a stale default
+  base URL on main at the time (since removed). Consequence: in-app chat is impossible on live ("Configure a
   provider first"), even though a direct call to AgentRouter with the same
   key answers.
 - Fix status: the stale default is fixed in open PR #49. The

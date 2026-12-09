@@ -10,8 +10,7 @@ you already pay for.
 ## Env vars
 
 Copy `backend/.env.example` to `backend/.env` for local runs. On hosted
-platforms set the same vars in the dashboard (or `flyctl secrets set` /
-`heroku config:set`). Only the first group is required to boot.
+platforms set the same vars in the dashboard (or `flyctl secrets set`). Only the first group is required to boot.
 
 | Variable | Required | What it is |
 |---|---|---|
@@ -31,9 +30,9 @@ platforms set the same vars in the dashboard (or `flyctl secrets set` /
 ## Firestore vs SQLite
 
 Production deploys use Cloud Firestore. SQLite / local mode is for local
-dev only: Heroku, Railway, and Fly.io filesystems are ephemeral, so a
-SQLite file written on a dyno or machine is wiped on restart or redeploy
-and never shared between instances. Do not set `STORAGE_BACKEND=sqlite`
+dev only: hosted-platform filesystems are ephemeral, so a SQLite file
+written on a hosted instance is wiped on restart or redeploy and never
+shared between instances. Do not set `STORAGE_BACKEND=sqlite`
 (or `LOCAL_MODE=1`) on a hosted deploy or your data will vanish.
 
 ## Render
@@ -44,24 +43,6 @@ uvicorn on `$PORT`. Either **New + > Blueprint** and pick this repo, or
 **New + > Web Service** and let Render auto-detect the root `Dockerfile`.
 Fill in the env vars marked `sync: false` when prompted. Free web services
 sleep after ~15 min idle; the first request after idle takes ~30-50 s.
-
-## Heroku
-
-`heroku.yml` (container stack) + `app.json` (one-click button) are in the
-repo root. There is no Procfile on purpose: the container stack ignores it,
-and the image ENTRYPOINT already starts the server.
-
-```bash
-heroku create <app-name>
-heroku stack:set container -a <app-name>
-heroku config:set SECRET_KEY=... ENCRYPTION_KEY=... FIREBASE_PROJECT_ID=... \
-  FIREBASE_SERVICE_ACCOUNT_JSON='...' FIRST_SUPERUSER_EMAIL=you@example.com
-git push heroku feature/host-everywhere:main
-```
-
-Or click the Deploy to Heroku button in the README. Heroku has no free
-dyno tier; the cheapest paid dyno runs about $5/month and does not sleep.
-Heroku dyno filesystems are ephemeral, so use Firestore (see above).
 
 ## Railway
 

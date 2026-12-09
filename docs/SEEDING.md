@@ -1,9 +1,8 @@
 # Seeding real content
 
-AgentOS used to boot empty: Gallery, public tools and public prompts all
-returned empty lists, and one legacy public tool 500d `/tools/public`
-for everyone. This page covers what now seeds real content, and what
-still needs a human.
+A fresh install boots with an empty Gallery and empty public tools and
+prompts. This page covers what seeds real content, and what still needs
+a human.
 
 ## One-click demo workspace
 
@@ -68,11 +67,11 @@ Unrepairable rows (no usable name) are deactivated, never deleted.
 ## Runtime Firebase config (Google sign-in)
 
 The frontend used to read `VITE_FIREBASE_*` from build args, so a
-Heroku deploy with no build args baked empty values into the bundle
+deploy with no build args baked empty values into the bundle
 and Google sign-in never worked. Now the backend serves the public
 web values at `GET /config.js` as `window.__AGENTOS_ENV__`, read from
 the runtime environment on every request. Set the `VITE_FIREBASE_*`
-vars on the host (Heroku config vars) and redeploy; no rebuild with
+vars on the host (host env vars) and redeploy; no rebuild with
 secrets is needed. Only public client values are served, never
 `SECRET_KEY`, `ENCRYPTION_KEY`, API keys or service-account JSON.
 
@@ -83,6 +82,6 @@ secrets is needed. Only public client values are served, never
 - Evaluation runs: a run score without running the agent would be fake.
   Run the seeded suite from Evaluations once a provider is configured.
 - Live Firestore data: seeding the deployed database needs an
-  authenticated operator. Sign in on the live app and call
+  authenticated operator. Sign in on your deployment and call
   `POST /api/v1/demo/seed`, or run the scripts above with Firebase
   credentials from a machine you trust. Never paste credentials in chat.

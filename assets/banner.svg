@@ -59,9 +59,4 @@
     Chat · Agents · Workflows · Tools · Secrets · Tracing · MCP
   </text>
 
-  <!-- live demo pill -->
-  <a href="https://letsagentos.onrender.com" target="_blank">
-    <rect x="306" y="312" width="248" height="48" rx="24" fill="url(#gold)"/>
-    <text x="430" y="343" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="18" font-weight="700" fill="#141007" letter-spacing="0.3">Try the live demo  →</text>
-  </a>
 </svg>

@@ -103,7 +103,7 @@ stored settings once at boot (lock-out recovery; unset it after).
 
 Local mode binds `127.0.0.1` by default and refuses `0.0.0.0` without
 auth unless `AGENTOS_PUBLIC_UNAUTHENTICATED_I_UNDERSTAND_THE_RISK=true`
-is set. Local mode is never the Heroku/demo mode.
+is set. Local mode is never demo mode.
 
 Mode is chosen in the first-run wizard and stored in the DB
 (`instance.mode`); `AGENTOS_MODE` env pre-sets it and wins when set.
@@ -139,8 +139,7 @@ In first-admin (server) mode with setup incomplete, the API answers
 SPA redirects to `/setup`. Local/demo/shared modes are unaffected.
 Setup sets `setup_completed` in the DB and never reappears on refresh.
 
-The full 7-step wizard (auth provider choice, storage/DB, provider
-test-connection, workspace/budget/retention, review) and the full Admin
-Settings sections (Auth & SSO, Providers/BYOK, Storage, Retention,
-Branding, per-workspace overrides) are a follow-up; this PR ships the
-single-page setup and the Admin Settings skeleton with the wired toggles.
+Setup is a single page. A multi-step wizard (auth provider choice,
+storage/DB, provider test-connection, workspace/budget/retention,
+review) and the full Admin Settings sections (Auth & SSO, Providers/BYOK,
+Storage, Retention, Branding, per-workspace overrides) are not built yet.

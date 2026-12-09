@@ -2,24 +2,25 @@
 
 Real end-to-end scenarios a user can actually run on AgentOS today. Every
 use case below is tied to the demo workspace that `POST /api/v1/demo/seed`
-creates (2 agents, 1 workflow, 3 prompts, 3 tools, 3 memory entries), so
-none of them needs hand-made data first. Where a step cannot work yet, the
+creates (4 agents, 3 workflows, 3 prompts, 3 tools, conversation memory),
+so none of them needs hand-made data first. Where a step cannot work yet, the
 limit is stated in the use case instead of being hidden.
 
 Conventions used below:
 
-- `BASE` is the app URL, for example `https://agentos-3e03748b3b01.herokuapp.com`
+- `BASE` is your deployment's URL, for example `http://localhost:8000`
+  for local dev
 - `TOKEN` is a Firebase ID token (sign in first) or an `agos_*` API key sent
   as `X-API-Key`. Guest (unauthenticated) requests only work on the public
   endpoints listed in UC5.
 - `WS` is a workspace id. Get it from `GET /api/v1/workspaces/` or from the
   demo seed response (`POST /api/v1/demo/seed` returns the workspace id).
 - All workspace-scoped routes live under `/api/v1/workspaces/{WS}/...`.
-- Every agent run needs a configured provider. On the Heroku demo the
-  AgentRouter key is set as a config var and the provider seed runs at
-  startup; if `GET /api/v1/dashboard/stats` shows `configured_providers: 0`,
-  the provider seed did not run and agent runs will fail with "All providers
-  unavailable" until the app is redeployed. See the audit doc for details.
+- Every agent run needs a configured provider. Set a provider key (for
+  example `OPENAI_API_KEY`) or configure one in Settings > Providers; if
+  `GET /api/v1/dashboard/stats` shows `configured_providers: 0`, no
+  provider is configured and agent runs will fail with "All providers
+  unavailable".
 
 ## UC1. Support triage workflow: ticket in, drafted reply out
 
@@ -154,9 +155,10 @@ guests can read it, and cloning produces a working copy. Unpublishing
 (`DELETE /api/v1/workspaces/{WS}/agents/{AGENT_ID}/publish`) removes it
 from the gallery.
 
-Known limit: on the live Heroku app the gallery is empty until someone
-publishes, because nothing is seeded as public yet. PR #49 seeds public
-content; until it merges, UC5 only works after a manual publish.
+Known limit: the gallery is empty until someone publishes. The demo seed
+publishes Support Hero and Research Analyst, so they are already listed
+after seeding; publishing them again changes nothing, and unpublishing
+removes them.
 
 ## UC6. Evaluate, check for regression, then ship the workspace
 
@@ -201,11 +203,10 @@ audit doc: A/B is a results ledger today, not an experiment runner.
 
 ## What is not a use case yet
 
-- Chatting as a guest. Guests cannot run agents on the live app today:
-  agent execution needs a signed-in member, and there is no public demo
-  agent to run. The guest-mode plan covers this as P1.
+- Chatting as a guest with full agent runs. Guests chat through the
+  capped demo endpoint (`POST /demo/chat`, see docs/GUEST_MODE.md):
+  no tools, no execution record, no memory storage. Full agent runs
+  need a signed-in member.
 - Using your own provider key as a guest. There is no session-only BYOK
   yet; a guest key would have to be stored, and no peer does that on a
   shared public instance.
-- Scheduled workflows. Workflows run on manual trigger or inbound
-  webhook today; there is no cron/schedule trigger in the product.
