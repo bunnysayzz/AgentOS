@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import Layout from '@/components/Layout'
+import ErrorBoundary from '@/components/ErrorBoundary'
 import ProtectedRoute from '@/components/ProtectedRoute'
 import RequireAuth from '@/components/RequireAuth'
 import { LogoIcon } from '@/components/Icons'
@@ -163,8 +164,17 @@ function SetupRedirect() {
 }
 
 function App() {
+  const location = useLocation()
   return (
-    <>
+    // App-level boundary, reset on navigation: before it, the only
+    // boundary in the app lived inside Layout, so a render error in the
+    // watchers above, the route guards, a public page, or a failed lazy
+    // chunk import unmounted the whole tree and left a blank black page.
+    // A failed chunk import is not caught by Suspense, only by a
+    // boundary, so this is also what saves a navigation that loads a
+    // stale chunk after a deploy. main.tsx adds one more boundary
+    // outside the router as the last net.
+    <ErrorBoundary resetKey={location.pathname}>
       <SetupRedirect />
       <SessionTimeoutWatcher />
       <AuthModeReset />
@@ -272,7 +282,7 @@ function App() {
         />
       </Routes>
       </Suspense>
-    </>
+    </ErrorBoundary>
   )
 }
 

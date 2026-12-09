@@ -3,6 +3,7 @@ import { BrowserRouter } from 'react-router-dom'
 import { QueryClientProvider } from '@tanstack/react-query'
 import * as Sentry from '@sentry/react'
 import App from './App'
+import ErrorBoundary from '@/components/ErrorBoundary'
 import { queryClient } from '@/query/client'
 import { attachAuthStateSync } from '@/services/firebase'
 import { isLocalMode } from '@/utils/localMode'
@@ -46,10 +47,18 @@ if (!isLocalMode()) attachAuthStateSync()
 // retries, and a persisted cache for lists and counts, so navigation
 // renders from cache instead of flashing skeletons.
 
+// The root ErrorBoundary is the last line of defence: before it, a render
+// error anywhere outside Layout's own boundary (app-level watchers, route
+// guards, public pages, a failed lazy chunk) unmounted the whole React
+// tree and left a blank black page with no way back. Now it renders an
+// error card with Try again and Reload instead. Layout keeps its own
+// boundary for page-level errors; App adds one more keyed to the route.
 ReactDOM.createRoot(document.getElementById('root')!).render(
+  <ErrorBoundary>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <App />
       </BrowserRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
+  </ErrorBoundary>,
 )

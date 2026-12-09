@@ -4,6 +4,14 @@ import { AlertCircleIcon, RefreshCwIcon } from '@/components/Icons'
 interface Props {
   children: ReactNode
   fallback?: ReactNode
+  /**
+   * When this changes, a caught error is cleared. The App-level boundary
+   * passes the current pathname, so navigating away from a crashed page
+   * resets the card instead of leaving it stuck, and a failed lazy chunk
+   * can be retried by navigating. Without this, the boundary stays in its
+   * error state until the user hits Try again, even on a different route.
+   */
+  resetKey?: string
 }
 
 interface State {
@@ -25,8 +33,18 @@ export default class ErrorBoundary extends Component<Props, State> {
     console.error('[ErrorBoundary]', error, info.componentStack)
   }
 
+  componentDidUpdate(prevProps: Props) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, error: null })
+    }
+  }
+
   handleRetry = () => {
     this.setState({ hasError: false, error: null })
+  }
+
+  handleReload = () => {
+    window.location.reload()
   }
 
   render() {
@@ -44,13 +62,26 @@ export default class ErrorBoundary extends Component<Props, State> {
           <p className="text-sm text-surface-400 text-center max-w-md mb-6">
             {this.state.error?.message || 'An unexpected error occurred'}
           </p>
-          <button
-            onClick={this.handleRetry}
-            className="btn-primary flex items-center gap-2"
-          >
-            <RefreshCwIcon size={16} />
-            Try again
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={this.handleRetry}
+              className="btn-primary flex items-center gap-2"
+            >
+              <RefreshCwIcon size={16} />
+              Try again
+            </button>
+            <button
+              onClick={this.handleReload}
+              className="btn-secondary flex items-center gap-2"
+            >
+              <RefreshCwIcon size={16} />
+              Reload page
+            </button>
+          </div>
+          <p className="text-xs text-surface-500 text-center max-w-md mt-4">
+            Reload fetches a fresh copy of the page. Use it if Try again shows this card again,
+            for example when an update shipped while this tab was open.
+          </p>
           <details className="mt-6 w-full max-w-md">
             <summary className="text-xs text-surface-500 cursor-pointer hover:text-surface-400">
               Error details
