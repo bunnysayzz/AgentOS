@@ -545,27 +545,39 @@ describe('attachAuthStateSync', () => {
   })
 
   it('clears the store when Firebase reports no session but the store is authenticated (cross-tab logout)', async () => {
-    useAuthStore.setState({
-      accessToken: 'stale-token',
-      refreshToken: '',
-      user: { id: 'u1', email: 'x@b.com', username: 'x', fullName: 'X' },
-      isAuthenticated: true,
-    })
-    localStorage.setItem('agentos-auth', JSON.stringify({ state: {} }))
-    // The recheck at clear time reads the SDK's currentUser: a real
-    // sign-out has it null, so set the shared mock the same way.
-    ;(firebaseAuth as { currentUser: unknown }).currentUser = null
+    // Fake timers: the clear waits out the 5s grace period, which is as
+    // long as the default test timeout, so advance time instead of
+    // waiting for it in real time.
+    vi.useFakeTimers()
+    try {
+      useAuthStore.setState({
+        accessToken: 'stale-token',
+        refreshToken: '',
+        user: { id: 'u1', email: 'x@b.com', username: 'x', fullName: 'X' },
+        isAuthenticated: true,
+      })
+      localStorage.setItem('agentos-auth', JSON.stringify({ state: {} }))
+      // The recheck at clear time reads the SDK's currentUser: a real
+      // sign-out has it null, so set the shared mock the same way.
+      ;(firebaseAuth as { currentUser: unknown }).currentUser = null
 
-    attachAuthStateSync()
-    fireAuthState(null)
+      attachAuthStateSync()
+      fireAuthState(null)
 
-    // The clear runs after the grace period (a slow Firebase restore
-    // must not delete the session).
-    await vi.waitFor(() => expect(useAuthStore.getState().accessToken).toBeNull(), { timeout: 7000 })
-    expect(useAuthStore.getState().isAuthenticated).toBe(false)
-    expect(localStorage.getItem('agentos-auth')).toBeNull()
-    // Put the shared mock user back for the tests after this one.
-    ;(firebaseAuth as { currentUser: unknown }).currentUser = mocks.currentUser
+      // Still signed in inside the grace period.
+      expect(useAuthStore.getState().accessToken).toBe('stale-token')
+      await vi.advanceTimersByTimeAsync(5000)
+
+      // The clear runs after the grace period (a slow Firebase restore
+      // must not delete the session, but a real sign-out still syncs).
+      expect(useAuthStore.getState().accessToken).toBeNull()
+      expect(useAuthStore.getState().isAuthenticated).toBe(false)
+      expect(localStorage.getItem('agentos-auth')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+      // Put the shared mock user back for the tests after this one.
+      ;(firebaseAuth as { currentUser: unknown }).currentUser = mocks.currentUser
+    }
   })
 
   it('does not clear when the session arrives inside the grace period (slow restore)', async () => {
