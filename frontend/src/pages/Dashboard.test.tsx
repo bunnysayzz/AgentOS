@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act } from 'react'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import Dashboard from './Dashboard'
+import Dashboard, { DASHBOARD_LOAD_DEADLINE_MS } from './Dashboard'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { keys } from '@/api/keys'
@@ -653,5 +654,27 @@ describe('Dashboard - stats fallback', () => {
     expect(screen.queryByText(/Dashboard stats \(500\)/)).not.toBeInTheDocument()
     expect(screen.queryByText(/13:30/)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Try again/ })).toBeInTheDocument()
+  }, 15_000)
+
+  it('shows the error card after the load deadline even when the transports never settle', async () => {
+    // B1: the guest dashboard sat on its skeleton for minutes with no
+    // content and no error. Both transports have 10s caps, but a hung
+    // request can outlive them; past the deadline the skeleton gives
+    // way to the same error card + Retry as a settled failure.
+    ;(fetchDashboardStats as any).mockImplementation(() => new Promise(() => {}))
+    ;(api.get as any).mockImplementation(() => Promise.resolve({ data: [] }))
+
+    vi.useFakeTimers()
+    try {
+      renderDashboard()
+      expect(screen.queryByText('Could not load the dashboard')).not.toBeInTheDocument()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(DASHBOARD_LOAD_DEADLINE_MS)
+      })
+      expect(screen.getByText('Could not load the dashboard')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /Try again/ })).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   }, 15_000)
 })
