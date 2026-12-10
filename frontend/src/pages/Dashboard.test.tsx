@@ -689,9 +689,15 @@ describe('Dashboard - stats fallback', () => {
     // B1: the guest dashboard sat on its skeleton for minutes with no
     // content and no error. Both transports have 10s caps, but a hung
     // request can outlive them; past the deadline the skeleton gives
-    // way to the same error card + Retry as a settled failure.
+    // way to the same error card + Retry as a settled failure. Both
+    // transports hang here: the race starts the REST twin once GraphQL
+    // is proven slow, so a REST twin that answers would resolve the
+    // page instead of the deadline.
     ;(fetchDashboardStats as any).mockImplementation(() => new Promise(() => {}))
-    ;(api.get as any).mockImplementation(() => Promise.resolve({ data: [] }))
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/dashboard/stats') return new Promise(() => {})
+      return Promise.resolve({ data: [] })
+    })
 
     vi.useFakeTimers()
     try {

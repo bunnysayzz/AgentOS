@@ -16,6 +16,7 @@ import { useIsGuest } from '@/utils/guest'
 import { fetchSetupStatus } from '@/services/demo'
 import { instanceName } from '@/utils/setupFlags'
 import { keys } from '@/api/keys'
+import { preloadPage } from '@/utils/preloadPage'
 
 // ─── Navigation, grouped like industry tools (Overview / Build / …) ──
 
@@ -351,6 +352,8 @@ export default function Sidebar() {
       <NavLink
         key={item.path}
         to={item.path}
+        onMouseEnter={() => preloadPage(item.path)}
+        onFocus={() => preloadPage(item.path)}
         aria-current={active ? 'page' : undefined}
         aria-label={item.label}
         title={item.label}

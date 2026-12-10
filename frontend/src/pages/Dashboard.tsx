@@ -23,6 +23,7 @@ import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { isLocalMode } from '@/utils/localMode'
 import { useIsGuest } from '@/utils/guest'
+import { raceTransports } from '@/utils/raceTransports'
 import { fetchDemoWorkspace, type DemoAgent } from '@/services/demo'
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 import { pickDefaultWorkspace } from '@/utils/defaultWorkspace'
@@ -357,43 +358,53 @@ export default function Dashboard() {
   // dashboardStats carries the same payload as the old REST aggregate
   // (global totals plus the selected workspace block), already
   // camelCase, so the only mapping left is recentRuns, whose render
-  // code reads snake_case keys. If the GraphQL request fails or times
-  // out, the REST twin GET /api/v1/dashboard/stats answers instead:
-  // a single stuck query used to leave this page on its skeleton
-  // forever, with no error and no way back. Auth failures are not
-  // retried over REST: the GraphQL client already refreshed once and
-  // logged out, and a second 401 would only loop that flow.
+  // code reads snake_case keys. The GraphQL request races the REST
+  // twin GET /api/v1/dashboard/stats (twin starts once GraphQL is
+  // proven slow): a single stuck query used to leave this page on its
+  // skeleton forever, with no error and no way back. Auth failures are
+  // not retried over REST: the GraphQL client already refreshed once
+  // and logged out, and a second 401 would only loop that flow.
   const globalStatsQuery = useQuery({
     queryKey: keys.dashboardStats(statsWsId),
     queryFn: async () => {
       let d: DashboardStatsQuery['dashboardStats']
-      let graphqlError: unknown
+      // The two transports race, the REST twin starting once GraphQL
+      // is proven slow (4s): warm loads cost nothing extra, cold loads
+      // cost one wake-up instead of two sequential timeouts. Auth
+      // failures are not retried over REST: the GraphQL client already
+      // refreshed once and logged out, and a second 401 would only loop
+      // that flow.
       try {
-        d = await fetchDashboardStats({
-          workspaceId: statsWsId,
-          days: DASHBOARD_WINDOW_DAYS,
-        })
+        d = await raceTransports(
+          () =>
+            fetchDashboardStats({
+              workspaceId: statsWsId,
+              days: DASHBOARD_WINDOW_DAYS,
+            }),
+          async () => {
+            const params: Record<string, string | number> = { days: DASHBOARD_WINDOW_DAYS }
+            if (statsWsId && UUID_RE.test(statsWsId)) {
+              params.workspace_id = statsWsId
+            }
+            // Same 10s cap as the GraphQL timeout: the global axios
+            // default is 30s, and a slow fallback used to sit on the
+            // skeleton for another half minute after GraphQL gave up.
+            const res = await api.get<RestDashboardStats>('/dashboard/stats', {
+              params,
+              timeout: 10_000,
+            })
+            return restStatsToGraphQL(res.data)
+          },
+          { isFatalError: isGraphQLUnauthenticatedError },
+        )
       } catch (err) {
         if (isGraphQLUnauthenticatedError(err)) throw err
-        graphqlError = err
-        const params: Record<string, string | number> = { days: DASHBOARD_WINDOW_DAYS }
-        if (statsWsId && UUID_RE.test(statsWsId)) {
-          params.workspace_id = statsWsId
-        }
-        try {
-          // Same 10s cap as the GraphQL timeout: the global axios
-          // default is 30s, and a slow fallback used to sit on the
-          // skeleton for another half minute after GraphQL gave up.
-          const res = await api.get<RestDashboardStats>('/dashboard/stats', {
-            params,
-            timeout: 10_000,
-          })
-          d = restStatsToGraphQL(res.data)
-        } catch (restError) {
-          // Both transports failed: carry both underlying failures so
-          // the error card can say what broke, not just "could not load".
-          throw new DashboardLoadError(graphqlError, restError)
-        }
+        // Both transports failed: carry both underlying failures so
+        // the error card can say what broke, not just "could not load".
+        throw new DashboardLoadError(
+          err,
+          (err as { fallbackError?: unknown }).fallbackError ?? err,
+        )
       }
       const workspaces: { id: string; name: string; created_at?: string }[] = (
         d.workspaces ?? []
