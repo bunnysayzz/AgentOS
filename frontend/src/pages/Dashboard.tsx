@@ -264,6 +264,11 @@ const PIPELINE = [
 
 const todayLong = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
 
+// Hard bound on the dashboard load: past this long with no stats and
+// no error, the skeleton gives way to the error card + Retry, so the
+// page can never sit on skeletons forever.
+export const DASHBOARD_LOAD_DEADLINE_MS = 25_000
+
 export default function Dashboard() {
   const user = useAuthStore((s) => s.user)
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
@@ -459,6 +464,21 @@ export default function Dashboard() {
     )
   }, [globalStatsQuery.isError, globalStatsQuery.error, statsIsQuota])
 
+  // Load deadline: the stats query has a 10s GraphQL cap plus a 10s
+  // REST fallback, so it should settle by ~20s. If it is still pending
+  // past the deadline something hung beyond both caps - stop showing
+  // the skeleton and show the error card instead (see the !stats
+  // branch below). Re-arms on every refetch: Retry gets a fresh
+  // window, not an instantly-tripped deadline.
+  const [loadTimedOut, setLoadTimedOut] = useState(false)
+  const statsPending = globalStatsQuery.isPending
+  useEffect(() => {
+    if (!statsPending) return
+    setLoadTimedOut(false)
+    const timer = window.setTimeout(() => setLoadTimedOut(true), DASHBOARD_LOAD_DEADLINE_MS)
+    return () => window.clearTimeout(timer)
+  }, [statsPending])
+
   // The Agents and Workflows cards read the same list queries the
   // list pages render (same cache keys), so the numbers can never
   // disagree with the lists: the stats aggregate and the list fetch
@@ -544,6 +564,22 @@ export default function Dashboard() {
     )
   }
   if (!stats) {
+    // A transport that never settles (not even an abort) used to leave
+    // this page on its skeleton forever: both transports have 10s caps,
+    // but a hung request can outlive them. Past the deadline the
+    // skeleton gives way to the same error card + Retry as a settled
+    // failure, so the page always resolves to content or a way back.
+    if (loadTimedOut) {
+      return (
+        <ListErrorCard
+          title="Could not load the dashboard"
+          onRetry={() => {
+            setLoadTimedOut(false)
+            globalStatsQuery.refetch()
+          }}
+        />
+      )
+    }
     // Partial render: the numbers skeleton up top, the static
     // sections below, so the page is usable while stats load
     // instead of a bare skeleton for up to 20s.

@@ -101,7 +101,13 @@ async def _compute_dashboard_stats(
         # provider attempts are not calls: their rows carry estimated
         # tokens for a call that never happened.
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        demo_rows = db.query_since(mcp_service.LLM_CALLS, "workspace_id", ws_id, cutoff)
+        # Sync Firestore I/O off the event loop: this call used to block
+        # the loop for the whole read, stalling every concurrent request
+        # on the single worker behind it (and the read-cache timeout
+        # cannot fire while the loop is blocked).
+        demo_rows = await asyncio.to_thread(
+            db.query_since, mcp_service.LLM_CALLS, "workspace_id", ws_id, cutoff
+        )
         # Failed provider attempts are not calls: their rows carry estimated
         # tokens for a call that never happened. They are counted
         # separately (failed_call_count) instead of silently dropped, so
@@ -151,7 +157,16 @@ async def _compute_dashboard_stats(
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     calls: list[dict] = []
     for ws in workspaces:
-        calls.extend(db.query_since(mcp_service.LLM_CALLS, "workspace_id", str(ws["id"]), cutoff))
+        # Sync Firestore I/O off the event loop (see the guest path).
+        calls.extend(
+            await asyncio.to_thread(
+                db.query_since,
+                mcp_service.LLM_CALLS,
+                "workspace_id",
+                str(ws["id"]),
+                cutoff,
+            )
+        )
     # Failed provider attempts are not calls (see the demo path above).
     # Counted separately, never silently dropped: the dashboard labels
     # them instead of showing a clean total next to failed runs.
