@@ -656,6 +656,35 @@ describe('Dashboard - stats fallback', () => {
     expect(screen.getByRole('button', { name: /Try again/ })).toBeInTheDocument()
   }, 15_000)
 
+  it('keeps the error card when the workspace selection lands after the failure', async () => {
+    // B1 retest: the stats query failed (toast fired) but no error card
+    // ever appeared. The demo id landed late, the query key flipped,
+    // the settled error vanished back into a skeleton and the deadline
+    // re-armed. A failed load stays failed until Retry, whatever lands
+    // in the workspace store meanwhile.
+    ;(fetchDashboardStats as any).mockRejectedValue(new Error('graphQL down'))
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/dashboard/stats') {
+        return Promise.reject({ response: { status: 500, data: 'Internal Server Error' } })
+      }
+      return Promise.resolve({ data: [] })
+    })
+
+    renderDashboard()
+
+    expect(await screen.findByText('Could not load the dashboard', {}, { timeout: 10_000 })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Try again/ })).toBeInTheDocument()
+    // Late demo id: the selection lands after the failure, and the
+    // retry attempt itself hangs, so a re-armed query would sit on the
+    // skeleton again instead of the card.
+    ;(fetchDashboardStats as any).mockImplementation(() => new Promise(() => {}))
+    await act(async () => {
+      useWorkspaceStore.setState({ selectedWorkspaceId: 'demo-1' })
+    })
+    expect(screen.getByText('Could not load the dashboard')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Try again/ })).toBeInTheDocument()
+  }, 15_000)
+
   it('shows the error card after the load deadline even when the transports never settle', async () => {
     // B1: the guest dashboard sat on its skeleton for minutes with no
     // content and no error. Both transports have 10s caps, but a hung
