@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
@@ -342,6 +342,17 @@ export default function Dashboard() {
     seedDemo()
   }
 
+  // Guests always read the public demo workspace: the backend heals a
+  // null workspace id to it, so keying the stats query on the selected
+  // id buys nothing and costs a restart. The demo id lands late (the
+  // demo fetch takes seconds on a cold backend), and the moment Layout
+  // writes it into the store the query key flips, the in-flight query
+  // is discarded, a settled error vanishes back into a skeleton, and
+  // the load deadline re-arms. Guests therefore query with null; the
+  // workspace id still scopes the list queries below, which start
+  // once stats arrive.
+  const statsWsId = isGuest ? null : selectedWorkspaceId
+
   // ─── Dashboard stats - ONE GraphQL query, REST fallback ────────
   // dashboardStats carries the same payload as the old REST aggregate
   // (global totals plus the selected workspace block), already
@@ -353,21 +364,21 @@ export default function Dashboard() {
   // retried over REST: the GraphQL client already refreshed once and
   // logged out, and a second 401 would only loop that flow.
   const globalStatsQuery = useQuery({
-    queryKey: keys.dashboardStats(selectedWorkspaceId),
+    queryKey: keys.dashboardStats(statsWsId),
     queryFn: async () => {
       let d: DashboardStatsQuery['dashboardStats']
       let graphqlError: unknown
       try {
         d = await fetchDashboardStats({
-          workspaceId: selectedWorkspaceId ?? null,
+          workspaceId: statsWsId,
           days: DASHBOARD_WINDOW_DAYS,
         })
       } catch (err) {
         if (isGraphQLUnauthenticatedError(err)) throw err
         graphqlError = err
         const params: Record<string, string | number> = { days: DASHBOARD_WINDOW_DAYS }
-        if (selectedWorkspaceId && UUID_RE.test(selectedWorkspaceId)) {
-          params.workspace_id = selectedWorkspaceId
+        if (statsWsId && UUID_RE.test(statsWsId)) {
+          params.workspace_id = statsWsId
         }
         try {
           // Same 10s cap as the GraphQL timeout: the global axios
@@ -443,6 +454,11 @@ export default function Dashboard() {
     // on screen while a refetch runs (workspace switch, refocus), so
     // the page never drops back to a bare skeleton for data it had.
     retry: false,
+    // A settled failure stays failed until the user hits Retry: a
+    // refetch on window focus used to flip the error card back to the
+    // skeleton, so the toast fired and no card was ever seen.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     placeholderData: keepPreviousData,
     staleTime: 30_000,
   })
@@ -455,6 +471,15 @@ export default function Dashboard() {
   // and variables, which is the dump the dashboard showed on Dec 9.
   const statsFailures = dashboardFailures(globalStatsQuery.error, demoError)
   const statsIsQuota = statsFailures.some(isQuotaFailure)
+  // A settled failure sticks until the user retries or data arrives:
+  // the query going pending again (a refetch, a workspace heal, a
+  // late demo id) used to unmount the error card and put the skeleton
+  // back, so the toast fired and no card was ever seen.
+  const [statsFailed, setStatsFailed] = useState(false)
+  useEffect(() => {
+    if (globalStatsQuery.isError) setStatsFailed(true)
+    else if (globalStatsQuery.data) setStatsFailed(false)
+  }, [globalStatsQuery.isError, globalStatsQuery.data])
   useEffect(() => {
     if (!globalStatsQuery.isError) return
     console.error('Dashboard stats failed', globalStatsQuery.error)
@@ -468,16 +493,38 @@ export default function Dashboard() {
   // REST fallback, so it should settle by ~20s. If it is still pending
   // past the deadline something hung beyond both caps - stop showing
   // the skeleton and show the error card instead (see the !stats
-  // branch below). Re-arms on every refetch: Retry gets a fresh
-  // window, not an instantly-tripped deadline.
+  // branch below). Mount-scoped, not pending-scoped: the old timer
+  // re-armed on every refetch, so a query that restarted mid-flight
+  // (late demo id, workspace heal) got a fresh 25s of skeleton and
+  // the page could sit there past the deadline forever. Only an
+  // explicit Retry re-arms it.
   const [loadTimedOut, setLoadTimedOut] = useState(false)
-  const statsPending = globalStatsQuery.isPending
+  const deadlineRef = useRef<{ timer: number | null; fired: boolean }>({
+    timer: null,
+    fired: false,
+  })
   useEffect(() => {
-    if (!statsPending) return
+    if (stats || loadTimedOut || deadlineRef.current.fired || deadlineRef.current.timer !== null) return
+    deadlineRef.current.timer = window.setTimeout(() => {
+      deadlineRef.current.timer = null
+      deadlineRef.current.fired = true
+      setLoadTimedOut(true)
+    }, DASHBOARD_LOAD_DEADLINE_MS)
+    // No cleanup: the deadline must survive re-renders and query
+    // restarts. The unmount effect below clears it.
+  }, [stats, loadTimedOut])
+  useEffect(
+    () => () => {
+      if (deadlineRef.current.timer !== null) window.clearTimeout(deadlineRef.current.timer)
+    },
+    [],
+  )
+  const retryStatsLoad = () => {
+    deadlineRef.current = { timer: null, fired: false }
     setLoadTimedOut(false)
-    const timer = window.setTimeout(() => setLoadTimedOut(true), DASHBOARD_LOAD_DEADLINE_MS)
-    return () => window.clearTimeout(timer)
-  }, [statsPending])
+    setStatsFailed(false)
+    void globalStatsQuery.refetch()
+  }
 
   // The Agents and Workflows cards read the same list queries the
   // list pages render (same cache keys), so the numbers can never
@@ -554,12 +601,12 @@ export default function Dashboard() {
   // failed: one short line plus a Retry button, never an eternal
   // skeleton and never the raw error. The quota case names the 13:30
   // IST reset; the toast above already told the user.
-  if (globalStatsQuery.isError) {
+  if (globalStatsQuery.isError || (statsFailed && !stats)) {
     return (
       <ListErrorCard
         title="Could not load the dashboard"
         isQuota={statsIsQuota}
-        onRetry={() => globalStatsQuery.refetch()}
+        onRetry={retryStatsLoad}
       />
     )
   }
@@ -573,10 +620,7 @@ export default function Dashboard() {
       return (
         <ListErrorCard
           title="Could not load the dashboard"
-          onRetry={() => {
-            setLoadTimedOut(false)
-            globalStatsQuery.refetch()
-          }}
+          onRetry={retryStatsLoad}
         />
       )
     }
