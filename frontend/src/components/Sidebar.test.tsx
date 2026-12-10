@@ -200,6 +200,17 @@ describe('Sidebar brand link', () => {
     expect(screen.getByRole('link', { name: 'Orchestrators' })).not.toHaveClass('nav-active')
   })
 
+  it('highlights Dashboard on /, not the previous page', async () => {
+    // B6 retest: returning to the Dashboard left Prompts highlighted
+    // alongside it. The logo links home to /, and / matched no sidebar
+    // entry, so the highlight could only come from the page left behind.
+    renderSidebar('/')
+
+    const dashboard = await screen.findByRole('link', { name: 'Dashboard' })
+    expect(dashboard).toHaveClass('nav-active')
+    expect(screen.getByRole('link', { name: 'Prompts' })).not.toHaveClass('nav-active')
+  })
+
   it('highlights Workflows on workflow pages', async () => {
     // The Workflows entry is back in the sidebar, so a workflow page
     // highlights it like any other section page.

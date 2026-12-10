@@ -135,6 +135,37 @@ describe('Login', () => {
     expect(useAuthStore.getState().isAuthenticated).toBe(false)
   })
 
+  it('keeps the sign-in form visible while the Google popup is open', async () => {
+    // B4 retest: closing the Google popup without signing in left /login
+    // on the black "Signing you in…" screen for ~8s. The form stays
+    // visible while the popup is open now; only the Google button shows
+    // a waiting state, so closing the popup returns to the form at once.
+    let rejectPopup!: (err: unknown) => void
+    ;(loginWithGoogle as any).mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectPopup = reject
+        }),
+    )
+
+    const user = userEvent.setup()
+    renderLogin()
+
+    await user.click(await screen.findByRole('button', { name: /sign in with google/i }))
+    // Popup still open: the form never left, no black spinner.
+    expect(screen.getByPlaceholderText('you@example.com')).toBeInTheDocument()
+    expect(screen.queryByText(/signing you in/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /waiting for google/i })).toBeDisabled()
+    // Close the popup without signing in: the form is still there at once.
+    await act(async () => {
+      rejectPopup({ code: 'auth/popup-closed-by-user', message: 'Popup closed.' })
+    })
+    expect(screen.getByPlaceholderText('you@example.com')).toBeInTheDocument()
+    expect(screen.queryByTestId('auth-error')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /sign in with google/i })).not.toBeDisabled()
+    expect(useAuthStore.getState().isAuthenticated).toBe(false)
+  })
+
   it('shows an error banner for real Google sign-in failures', async () => {
     ;(loginWithGoogle as any).mockRejectedValueOnce({
       code: 'auth/network-request-failed',
