@@ -176,12 +176,14 @@ function SetupRedirect() {
 // sign-in, signed-in users land on the list with the create form open.
 // A static segment outranks :id in React Router, but the routes are
 // declared before the :id routes anyway so the intent is obvious.
-function AgentNewRoute() {
+// Exported for tests: the guest redirect must carry the /new
+// destination, or the user lands on the plain list after signing in.
+export function AgentNewRoute() {
   const isGuest = useIsGuest()
   const { workspaceId } = useParams()
   const base = workspaceId ? `/workspaces/${workspaceId}/agents` : '/agents'
   if (isGuest) {
-    return <Navigate to={`/login?next=${base}&reason=Creating+agents+needs+an+account`} replace />
+    return <Navigate to={`/login?next=${base}/new&reason=Creating+agents+needs+an+account`} replace />
   }
   return <Navigate to={`${base}?new=1`} replace />
 }

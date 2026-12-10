@@ -337,6 +337,10 @@ export default function Sidebar() {
   // lights up a neighbour entry. Workflow pages have no sidebar entry
   // by design, so they highlight nothing.
   const isNavItemActive = (itemPath: string, pathname: string) => {
+    // The dashboard lives at both / and /dashboard (the logo links
+    // home to /): / lights up Dashboard and nothing else, so coming
+    // home never leaves the previous page highlighted.
+    if (itemPath === '/dashboard' && pathname === '/') return true
     // Segment-boundary prefix match: /agents matches /agents/:id but
     // never /agents-foo.
     const under = (path: string) => path === itemPath || path.startsWith(`${itemPath}/`)

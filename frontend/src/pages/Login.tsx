@@ -93,6 +93,13 @@ export default function Login() {
   // real redirect return blocks the form now: on a plain load the form
   // renders at once and the check runs in the background instead.
   const [googleLoading, setGoogleLoading] = useState(() => hasGoogleRedirectFlag())
+  // The Google popup runs with the form still visible: the whole page
+  // used to hide behind the black "Signing you in…" spinner while the
+  // popup promise settled, so closing the popup without signing in left
+  // a stuck black screen for ~8s. Only the Google button shows a
+  // waiting state now; closing the popup returns to the form at once
+  // because the form never left.
+  const [googlePopupBusy, setGooglePopupBusy] = useState(false)
   const [error, setError] = useState('')
   const [searchParams] = useSearchParams()
 
@@ -282,7 +289,7 @@ export default function Login() {
 
   const handleGoogleLogin = async () => {
     setError('')
-    setGoogleLoading(true)
+    setGooglePopupBusy(true)
     googleAttemptedRef.current = true
     // Last-resort guard: if the popup/redirect flow hangs (Safari storage
     // blocked, in-app browser, slow cold start), never leave the user stuck
@@ -313,7 +320,7 @@ export default function Login() {
           return
         }
         settled = true
-        setGoogleLoading(false)
+        setGooglePopupBusy(false)
         setError('Google sign-in is taking too long. Please try again, or sign in with email below.')
       })
     }
@@ -342,10 +349,10 @@ export default function Login() {
             void finishAuth(current.idToken, current.user)
             return
           }
-          setGoogleLoading(false)
+          setGooglePopupBusy(false)
           setError('Google sign-in didn\u2019t complete in this window. Please try again, or sign in with email below.')
         })
-      }, 6000)
+      }, 2000)
     } catch (err: unknown) {
       // The hang guard already restored the form with its own message;
       // a late rejection must not overwrite it with a second banner.
@@ -354,7 +361,7 @@ export default function Login() {
       clearTimeout(hangGuard)
       // User closing the popup is not an error - just show the form again.
       if (errorCode(err) === 'auth/popup-closed-by-user' || errorCode(err) === 'auth/user-cancelled') {
-        setGoogleLoading(false)
+        setGooglePopupBusy(false)
         return
       }
       // Message-only SDK storage errors ("Database is closing/hidden" fired
@@ -363,7 +370,7 @@ export default function Login() {
       // cancelled popup and show the form again, not a scary banner.
       const msg = errorMessage(err)
       if (!errorCode(err) && typeof msg === 'string' && /Database is (closing|hidden)|database connection is closing/i.test(msg)) {
-        setGoogleLoading(false)
+        setGooglePopupBusy(false)
         return
       }
       // auth/internal-error is the SDK's generic popup-plumbing failure (the
@@ -372,12 +379,12 @@ export default function Login() {
       // mid-flight) never show the raw "Firebase: Error (auth/internal-error)."
       // text - give a clear, actionable message instead.
       if (errorCode(err) === 'auth/internal-error') {
-        setGoogleLoading(false)
+        setGooglePopupBusy(false)
         setError('Google sign-in hit a temporary browser issue. Please try again, or use email and password below.')
         return
       }
       setError(googleAuthErrorMessage(err))
-      setGoogleLoading(false)
+      setGooglePopupBusy(false)
     }
   }
 
@@ -544,11 +551,11 @@ export default function Login() {
       <button
         type="button"
         onClick={handleGoogleLogin}
-        disabled={loading}
+        disabled={loading || googlePopupBusy}
         className="w-full flex items-center justify-center gap-3 py-2.5 px-4 rounded-xl bg-surface-900/80 hover:bg-surface-800/80 border border-surface-700/50 text-surface-100 font-medium text-sm transition-all shadow-sm hover:shadow-md hover:border-surface-600 disabled:opacity-50"
       >
         <GoogleIcon size={18} />
-        <span>Sign in with Google</span>
+        <span>{googlePopupBusy ? 'Waiting for Google…' : 'Sign in with Google'}</span>
       </button>
       )}
 
@@ -627,7 +634,7 @@ export default function Login() {
 
         <button
           type="submit"
-          disabled={loading}
+          disabled={loading || googlePopupBusy}
           className="btn-primary w-full flex items-center justify-center gap-2"
         >
           {loading ? (
