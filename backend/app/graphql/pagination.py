@@ -46,12 +46,16 @@ async def fetch_all(fetch_page):
     """Fetch every row through a paged service list function.
 
     ``fetch_page`` is a ``(page, page_size) -> (rows, total)`` call
-    such as ``agent_service.list_workspace_agents``. One probe call
-    learns the total, then a second call pulls the whole sorted list
-    in one page. The services already load every matching row and
-    slice in Python, so this adds no extra database work.
+    such as ``agent_service.list_workspace_agents``. The probe asks
+    for a full page (100, the Relay max) instead of one row: the
+    services load every matching row and slice in Python either way,
+    so a list of 100 rows or fewer costs ONE call, not two - the old
+    page_size=1 probe paid a full load and sort just to learn the
+    total, then paid it again for the real page. Only a list over 100
+    rows needs the second call, which pulls the whole sorted list in
+    one page.
     """
-    rows, total = await fetch_page(page=1, page_size=1)
+    rows, total = await fetch_page(page=1, page_size=100)
     if total == 0:
         return [], 0
     if len(rows) >= total:

@@ -13,6 +13,8 @@ vi.mock('@/services/api', () => ({
 
 vi.mock('@/services/graphql', () => ({
   fetchPrompts: vi.fn(),
+  isGraphQLUnauthenticatedError: (err: unknown) =>
+    (err as { response?: { status?: number } })?.response?.status === 401,
 }))
 
 import api from '@/services/api'
@@ -260,4 +262,49 @@ describe('Prompts workspace gate', () => {
     expect(await screen.findByText('Code Review Notes')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /new prompt/i })).toBeInTheDocument()
   })
+})
+
+describe('Prompts list fallback', () => {
+  beforeEach(() => {
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: false, is_superuser: false, email_verified: true } as never })
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
+      if (url === '/workspaces/ws1/prompts') return Promise.resolve({ data: promptList })
+      return Promise.resolve({ data: [] })
+    })
+    ;(api.post as any).mockResolvedValue({ data: {} })
+  })
+
+  it('falls back to the REST list when GraphQL fails, instead of retrying the slow fetch', async () => {
+    // B2: the list sat on "Loading prompts…" for 15-19s - the GraphQL
+    // attempt aborted at 10s on a cold backend, then the default 3
+    // retries replayed the slow fetch with backoff. One GraphQL
+    // attempt plus one REST attempt renders the list at once.
+    ;(fetchPrompts as any).mockRejectedValueOnce(new Error('graphQL down'))
+    renderPrompts()
+
+    expect(await screen.findByText('Code Review Notes')).toBeInTheDocument()
+    expect(fetchPrompts).toHaveBeenCalledTimes(1)
+    expect(api.get).toHaveBeenCalledWith(
+      '/workspaces/ws1/prompts',
+      expect.objectContaining({ timeout: 10_000 }),
+    )
+  }, 15000)
+
+  it('shows the error card with Retry when both transports fail', async () => {
+    ;(fetchPrompts as any).mockRejectedValueOnce(new Error('graphQL down'))
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
+      if (url === '/workspaces/ws1/prompts') return Promise.reject(new Error('REST down'))
+      return Promise.resolve({ data: [] })
+    })
+    renderPrompts()
+
+    expect(await screen.findByText('Could not load prompts')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument()
+    expect(fetchPrompts).toHaveBeenCalledTimes(1)
+  }, 15000)
 })
