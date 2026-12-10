@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act } from 'react'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
@@ -292,6 +293,30 @@ describe('Prompts list fallback', () => {
       '/workspaces/ws1/prompts',
       expect.objectContaining({ timeout: 10_000 }),
     )
+  }, 15000)
+
+  it('renders the list from the REST twin when GraphQL is slow, without waiting for its timeout', async () => {
+    // B2 retest: the list took 25s+ on a cold backend because the REST
+    // twin only started after GraphQL aborted at 10s. The twin starts
+    // once GraphQL is proven slow (4s) and whichever answers first wins.
+    ;(fetchPrompts as any).mockImplementation(() => new Promise(() => {}))
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
+      if (url === '/workspaces/ws1/prompts') return Promise.resolve({ data: promptList })
+      return Promise.resolve({ data: [] })
+    })
+    vi.useFakeTimers()
+    try {
+      renderPrompts()
+      expect(screen.queryByText('Code Review Notes')).not.toBeInTheDocument()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4000)
+      })
+      expect(screen.getByText('Code Review Notes')).toBeInTheDocument()
+      expect(fetchPrompts).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   }, 15000)
 
   it('shows the error card with Retry when both transports fail', async () => {

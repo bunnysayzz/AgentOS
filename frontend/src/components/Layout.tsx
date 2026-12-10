@@ -167,13 +167,18 @@ export default function Layout() {
               whole page rendered under the sidebar, and a stuck exit left
               a black main area until reload. Pages now swap in place and
               fade in, so no frame can ever sit under the sidebar. */}
+          {/* The boundary is keyed by pathname, so a navigation mounts
+              a fresh boundary and its fallback shows at once: with one
+              shared boundary the transition kept the old page on screen
+              until the new chunk arrived, and the URL already said
+              /prompts while the main area still showed the dashboard. */}
           <motion.div
             key={location.pathname}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.15, ease: 'easeOut' }}
           >
-            <Suspense fallback={<RouteSkeleton pathname={location.pathname} />}>
+            <Suspense key={location.pathname} fallback={<RouteSkeleton pathname={location.pathname} />}>
               <Outlet />
             </Suspense>
           </motion.div>

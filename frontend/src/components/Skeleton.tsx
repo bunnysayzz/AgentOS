@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { cn } from '@/utils/cn'
 
 interface SkeletonProps {
@@ -194,10 +195,42 @@ export function SkeletonList({ rows = 3 }: { rows?: number }) {
 // cards + table) only matches pages shaped like that. The pages below
 // never look like it, so they get a skeleton shaped like their own
 // final layout instead of flashing the wrong shape on every navigation.
+// The fallback also names the page being loaded: a navigation that
+// only shows grey bars reads as the old page stuck, not as a page on
+// its way in.
+const SKELETON_TITLES: Record<string, string> = {
+  dashboard: 'Dashboard', workspaces: 'Workspaces', agents: 'Agents',
+  gallery: 'Gallery', workflows: 'Workflows', tools: 'Tools',
+  prompts: 'Prompts', secrets: 'Secrets', artifacts: 'Artifacts',
+  memory: 'Memory', telemetry: 'Telemetry', graphs: 'Execution Graphs',
+  mcp: 'MCP', providers: 'Providers', 'api-keys': 'API Keys',
+  playground: 'Playground', budget: 'Budget', 'webhook-debugger': 'Webhook Debugger',
+  evaluations: 'Evaluations', 'ab-testing': 'A/B Testing', iac: 'Infrastructure',
+  profile: 'Profile', teams: 'Teams', orchestrators: 'Orchestrators', settings: 'Settings',
+  invites: 'Invites', setup: 'Setup',
+}
+
+function skeletonTitle(pathname: string): string {
+  const segments = pathname.split('/').filter(Boolean)
+  if (segments.length === 0) return 'Dashboard'
+  for (let i = segments.length - 1; i >= 0; i--) {
+    const title = SKELETON_TITLES[segments[i]]
+    if (title) return title
+  }
+  return 'Page'
+}
+
 export function RouteSkeleton({ pathname }: { pathname: string }) {
-  if (/(^|\/)telemetry$/.test(pathname)) return <SkeletonTelemetry />
-  if (/(^|\/)graphs$/.test(pathname)) return <SkeletonGraphs />
-  if (/(^|\/)orchestrators$/.test(pathname)) return <SkeletonCardGrid />
-  if (/(^|\/)artifacts$/.test(pathname)) return <SkeletonList />
-  return <SkeletonPage />
+  let skeleton: ReactNode
+  if (/(^|\/)telemetry$/.test(pathname)) skeleton = <SkeletonTelemetry />
+  else if (/(^|\/)graphs$/.test(pathname)) skeleton = <SkeletonGraphs />
+  else if (/(^|\/)orchestrators$/.test(pathname)) skeleton = <SkeletonCardGrid />
+  else if (/(^|\/)artifacts$/.test(pathname)) skeleton = <SkeletonList />
+  else skeleton = <SkeletonPage />
+  return (
+    <div aria-busy="true" aria-live="polite">
+      <p className="text-sm text-surface-500 mb-6">Loading {skeletonTitle(pathname)}…</p>
+      {skeleton}
+    </div>
+  )
 }
