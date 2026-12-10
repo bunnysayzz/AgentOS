@@ -82,12 +82,24 @@ async def get_prompt_by_id(db: AnyDB, prompt_id: str) -> dict | None:
 async def list_workspace_prompts(
     db: AnyDB, workspace_id: str | None, page: int = 1, page_size: int = 50
 ) -> tuple[list[dict], int]:
-    """List prompts available to a workspace."""
-    rows = [r for r in db.query(PROMPTS) if not r.get("deleted_at")]
+    """List prompts available to a workspace.
+
+    The workspace filter is pushed to the store as one equality query,
+    never a full-collection scan filtered in Python: the prompts list
+    used to read every prompt in the instance (twice, via
+    ``app.graphql.pagination.fetch_all``) just to show three rows,
+    which is what made the Prompts page sit on its skeleton for 15s+.
+    """
     if workspace_id:
-        rows = [r for r in rows if str(r.get("workspace_id") or "") == str(workspace_id)]
+        rows = [
+            r
+            for r in db.query(PROMPTS, "workspace_id", str(workspace_id))
+            if not r.get("deleted_at")
+        ]
     else:
-        rows = [r for r in rows if r.get("is_public")]
+        rows = [
+            r for r in db.query(PROMPTS, "is_public", True) if not r.get("deleted_at")
+        ]
     rows.sort(key=lambda r: (r.get("updated_at") or "", r.get("created_at") or ""), reverse=True)
     total = len(rows)
     start = (page - 1) * page_size

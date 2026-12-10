@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeftIcon, ChevronRightIcon, CodeIcon, EyeIcon, FileTextIcon, HistoryIcon, PlusIcon, RotateCcwIcon } from '@/components/Icons'
 import api from '@/services/api'
-import { fetchPrompts } from '@/services/graphql'
+import { fetchPrompts, isGraphQLUnauthenticatedError } from '@/services/graphql'
 import { useIsGuest } from '@/utils/guest'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 import PageHeader from '@/components/PageHeader'
@@ -62,10 +62,27 @@ function PromptsContent({ wsId }: { wsId: string }) {
   const [newVersionContent, setNewVersionContent] = useState('')
   const [form, setForm] = useState({ name: '', slug: '', description: '', initial_content: '' })
 
+  // Same shape as the Dashboard stats query: GraphQL first (10s cap),
+  // REST twin on a transport failure, no react-query retry. The list
+  // used to sit on "Loading prompts…" for 15-19s: the GraphQL attempt
+  // aborted at 10s on a cold backend, then the default 3 retries each
+  // replayed the whole slow fetch with backoff before one finally
+  // landed. One GraphQL attempt plus one REST attempt, then the error
+  // card with Retry, bounds the worst case at ~20s instead.
   const { data: prompts, isLoading, isError, error, refetch } = useQuery({
     queryKey: keys.prompts(wsId),
-    queryFn: () => fetchPrompts({ workspaceId: wsId }),
+    queryFn: async () => {
+      try {
+        return await fetchPrompts({ workspaceId: wsId })
+      } catch (err) {
+        if (isGraphQLUnauthenticatedError(err)) throw err
+        const res = await api.get(`/workspaces/${wsId}/prompts`, { timeout: 10_000 })
+        return Array.isArray(res.data) ? res.data : []
+      }
+    },
     enabled: !!wsId,
+    retry: false,
+    staleTime: 30_000,
   })
 
   const { data: versions, isError: versionsError } = useQuery({
