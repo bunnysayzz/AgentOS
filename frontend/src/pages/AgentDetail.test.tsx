@@ -215,3 +215,43 @@ describe('AgentDetail - MCP tools live on the Tools page, not the picker', () =>
     expect(screen.queryByText('Unrelated Flow')).not.toBeInTheDocument()
   })
 })
+
+describe('AgentDetail - /agents/new is a create entry point, not an agent id', () => {
+  beforeEach(() => {
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A' } as never })
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1/agents/') return Promise.resolve({ data: agents })
+      if (url === '/workspaces/ws1/tools') return Promise.resolve({ data: registeredTools })
+      if (url === '/workspaces/ws1/mcp-tools') return Promise.resolve({ data: mcpTools })
+      return Promise.resolve({ data: [] })
+    })
+    ;(fetchOrchestrators as any).mockResolvedValue([])
+  })
+
+  it('redirects /agents/new to the create form instead of "Agent not found"', async () => {
+    // B4: /agents/new rendered "Agent not found in this workspace."
+    // because the detail route treated "new" as an agent id. The route
+    // table redirects it before this page mounts; this guard is the
+    // backstop for a stale link or a future route change.
+    render(
+      <MemoryRouter initialEntries={['/workspaces/ws1/agents/new']}>
+        <Routes>
+          <Route
+            path="/workspaces/:workspaceId/agents/:id"
+            element={
+              <QueryClientProvider client={queryClient}>
+                <AgentDetail />
+              </QueryClientProvider>
+            }
+          />
+          <Route path="/workspaces/:workspaceId/agents" element={<div>agents-list-marker</div>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('agents-list-marker')).toBeInTheDocument()
+    expect(screen.queryByText('Agent not found in this workspace.')).not.toBeInTheDocument()
+  })
+})
