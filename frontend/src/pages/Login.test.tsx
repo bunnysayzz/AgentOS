@@ -337,12 +337,14 @@ describe('Login', () => {
     try {
       fireEvent.click(screen.getByRole('button', { name: /sign in with google/i }))
       await act(async () => {
-        // 2 minutes with the popup still in front: no timeout error,
-        // still on the spinner.
+        // 2 minutes with the popup still in front: no timeout error.
+        // The form stays visible now (B4): only the Google button shows
+        // a waiting state, never the black spinner.
         await vi.advanceTimersByTimeAsync(120000)
       })
       expect(screen.queryByTestId('auth-error')).not.toBeInTheDocument()
-      expect(screen.queryByPlaceholderText('you@example.com')).not.toBeInTheDocument()
+      expect(screen.getByPlaceholderText('you@example.com')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /waiting for google/i })).toBeDisabled()
 
       // Popup closed without completing: the tab has focus again, the
       // next re-check reports the timeout and restores the form.
