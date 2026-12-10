@@ -67,7 +67,21 @@ function googleAuthErrorMessage(err: unknown): string {
   return typeof record.message === 'string' ? record.message : 'Google Sign-In failed.'
 }
 
+// Google sign-in hang guard: the popup flow can legitimately take a
+// while (account chooser, consent), so the last-resort guard waits 2
+// minutes, not 15s, and re-checks every 30s while the popup may still
+// be open instead of reporting a false timeout.
+const GOOGLE_HANG_GUARD_MS = 120_000
+const GOOGLE_HANG_GUARD_RECHECK_MS = 30_000
+
 export default function Login() {
+  // Public route, outside Layout: Layout owns the per-route titles,
+  // so this page sets its own or the tab keeps the previous page's
+  // title ("Providers · AgentOS Studio") after a redirect here.
+  useEffect(() => {
+    document.title = 'Sign in · AgentOS Studio'
+  }, [])
+
   const navigate = useNavigate()
   const setAuth = useAuthStore((s) => s.setAuth)
   const [form, setForm] = useState({ email: '', password: '' })
@@ -276,19 +290,33 @@ export default function Login() {
     // use email. Cleared once the flow resolves one way or the other.
     // The guard checks the real auth state first: a hang with a completed
     // sign-in finishes the login instead of reporting a false timeout.
+    // And it never reports a timeout while the Google popup may still be
+    // open in front of this tab: the popup steals focus (desktop) or
+    // hides this tab (separate-tab popup), so a hidden or unfocused tab
+    // means the user is still looking at Google, not at a stuck page.
+    // In that case the guard waits and re-checks instead of erroring.
+    // Only when this tab is visible and focused again - the popup has
+    // closed or the flow really stalled - does it show the timeout.
     let settled = false
-    const hangGuard = setTimeout(() => {
+    let hangGuard = setTimeout(checkHangGuard, GOOGLE_HANG_GUARD_MS)
+    function checkHangGuard() {
       if (settled) return
-      settled = true
       void getCurrentFirebaseUser().then((current) => {
+        if (settled) return
         if (current) {
+          settled = true
           void finishAuth(current.idToken, current.user)
           return
         }
+        if (document.hidden || !document.hasFocus()) {
+          hangGuard = setTimeout(checkHangGuard, GOOGLE_HANG_GUARD_RECHECK_MS)
+          return
+        }
+        settled = true
         setGoogleLoading(false)
         setError('Google sign-in is taking too long. Please try again, or sign in with email below.')
       })
-    }, 15000)
+    }
     try {
       const result = await loginWithGoogle()
       settled = true

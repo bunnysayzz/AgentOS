@@ -272,7 +272,7 @@ describe('Login', () => {
     try {
       fireEvent.click(screen.getByRole('button', { name: /sign in with google/i }))
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(15000)
+        await vi.advanceTimersByTimeAsync(120000)
       })
       expect(screen.getByText('dashboard-marker')).toBeInTheDocument()
       expect(screen.queryByTestId('auth-error')).not.toBeInTheDocument()
@@ -280,6 +280,62 @@ describe('Login', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('hang guard does not report a timeout while the Google popup is still open', async () => {
+    // B3: the 15s hang guard fired while the Google popup was still open
+    // at the account chooser, showing "taking too long" over a live
+    // sign-in. The guard now waits 2 minutes, and while the popup is
+    // in front (this tab hidden/unfocused) it re-checks instead of
+    // erroring. Only once the tab is visible and focused again does
+    // it report the timeout.
+    ;(loginWithGoogle as any).mockReturnValueOnce(new Promise(() => {}))
+    ;(getCurrentFirebaseUser as any).mockResolvedValue(null)
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route path="/dashboard" element={<div>dashboard-marker</div>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await screen.findByPlaceholderText('you@example.com')
+
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(screen.getByRole('button', { name: /sign in with google/i }))
+      await act(async () => {
+        // 2 minutes with the popup still in front: no timeout error,
+        // still on the spinner.
+        await vi.advanceTimersByTimeAsync(120000)
+      })
+      expect(screen.queryByTestId('auth-error')).not.toBeInTheDocument()
+      expect(screen.queryByPlaceholderText('you@example.com')).not.toBeInTheDocument()
+
+      // Popup closed without completing: the tab has focus again, the
+      // next re-check reports the timeout and restores the form.
+      hasFocus.mockReturnValue(true)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30000)
+      })
+      expect(screen.getByPlaceholderText('you@example.com')).toBeInTheDocument()
+      expect(screen.getByTestId('auth-error')).toHaveTextContent(/taking too long/i)
+      expect(useAuthStore.getState().isAuthenticated).toBe(false)
+    } finally {
+      vi.useRealTimers()
+      hasFocus.mockRestore()
+    }
+  })
+
+  it('sets its own document title instead of keeping the previous page title', async () => {
+    // B5: the login page lives outside Layout, which owns the per-route
+    // titles, so after a redirect here the tab kept the previous page's
+    // title ("Providers · AgentOS Studio").
+    document.title = 'Providers · AgentOS Studio'
+    renderLogin()
+    await screen.findByPlaceholderText('you@example.com')
+    expect(document.title).toBe('Sign in · AgentOS Studio')
   })
 
   it('renders the form at once on a plain load, without waiting for the redirect check (bug 17)', async () => {

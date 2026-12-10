@@ -14,6 +14,10 @@ import { useAuthStore } from '@/stores/authStore'
 import AuthModeReset from '@/components/AuthModeReset'
 import { firebaseSignOut, firebaseAuth } from '@/services/firebase'
 import { keys } from '@/api/keys'
+// Login is eager, not lazy: it is the first page a signed-out visitor
+// hits, and the lazy chunk used to flash the black "Loading…" screen
+// for a couple of seconds on every navigation here.
+import Login from '@/pages/Login'
 
 // App-level session cap (session_timeout_hours deployment setting):
 // Firebase tokens refresh hourly underneath, but a sign-in only stays
@@ -67,7 +71,6 @@ function RouteLoading() {
 // then reloads the tab once (utils/lazyWithRetry): a deploy that ships new
 // chunk hashes used to 404 every navigation to that page until a manual
 // reload, which is how a Providers or Keys navigation blanked the app.
-const Login = lazyWithRetry(() => import('@/pages/Login'))
 const Register = lazyWithRetry(() => import('@/pages/Register'))
 const VerifyEmail = lazyWithRetry(() => import('@/pages/VerifyEmail'))
 const ForgotPassword = lazyWithRetry(() => import('@/pages/ForgotPassword'))
