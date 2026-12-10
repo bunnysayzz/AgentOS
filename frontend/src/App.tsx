@@ -1,6 +1,6 @@
 import { Suspense, useEffect } from 'react'
 import type { ReactNode } from 'react'
-import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import Layout from '@/components/Layout'
 import { lazyWithRetry } from '@/utils/lazyWithRetry'
@@ -13,6 +13,7 @@ import { fetchSetupStatus } from '@/services/demo'
 import { useAuthStore } from '@/stores/authStore'
 import AuthModeReset from '@/components/AuthModeReset'
 import { firebaseSignOut, firebaseAuth } from '@/services/firebase'
+import { useIsGuest } from '@/utils/guest'
 import { keys } from '@/api/keys'
 // Login is eager, not lazy: it is the first page a signed-out visitor
 // hits, and the lazy chunk used to flash the black "Loading…" screen
@@ -170,6 +171,20 @@ function SetupRedirect() {
   return null
 }
 
+// /agents/new is a create entry point, not an agent id: guests go to
+// sign-in, signed-in users land on the list with the create form open.
+// A static segment outranks :id in React Router, but the routes are
+// declared before the :id routes anyway so the intent is obvious.
+function AgentNewRoute() {
+  const isGuest = useIsGuest()
+  const { workspaceId } = useParams()
+  const base = workspaceId ? `/workspaces/${workspaceId}/agents` : '/agents'
+  if (isGuest) {
+    return <Navigate to={`/login?next=${base}&reason=Creating+agents+needs+an+account`} replace />
+  }
+  return <Navigate to={`${base}?new=1`} replace />
+}
+
 function App() {
   const location = useLocation()
   return (
@@ -234,7 +249,9 @@ function App() {
             <Route path="/workspaces/:workspaceId/telemetry" element={<Telemetry />} />
             <Route path="/workspaces/:workspaceId/graphs" element={<ExecutionGraphs />} />
             <Route path="/agents" element={<Agents />} />
+            <Route path="/agents/new" element={<AgentNewRoute />} />
             <Route path="/agents/:id" element={<AgentDetail />} />
+            <Route path="/workspaces/:workspaceId/agents/new" element={<AgentNewRoute />} />
             <Route path="/teams" element={<Teams />} />
             <Route path="/playground" element={<Playground />} />
             <Route path="/workspaces/:workspaceId/teams" element={<Teams />} />

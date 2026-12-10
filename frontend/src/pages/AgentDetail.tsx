@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   ActivityIcon, ArrowLeftIcon, BotIcon, EditIcon, GlobeIcon, MessageSquareIcon,
@@ -336,6 +336,13 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   }
 
   const agent = list.find((a) => a.id === agentId)
+  // The literal path /agents/new is a create entry point, not an agent
+  // id: the route table redirects it before this page mounts, but a
+  // stale link or a future route change must never render "Agent not
+  // found" for it. Send it to the create form instead.
+  if (agentId === 'new') {
+    return <Navigate to={paramWsId ? `/workspaces/${paramWsId}/agents?new=1` : '/agents?new=1'} replace />
+  }
   // Which orchestrators this agent belongs to, as supervisor or as
   // a member. Nothing renders when the agent is in none.
   const memberships: { orchestrator: ListOrchestrator; role: 'supervisor' | 'member' }[] = (orchestratorsData ?? [])
