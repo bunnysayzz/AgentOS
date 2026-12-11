@@ -48,11 +48,21 @@ describe('CommandPalette navigation entries', () => {
     useCommandPalette.getState().open()
   })
 
-  it('lists the Orchestrators entry and no Teams entry', async () => {
+  it('lists the Orchestrators and Teams entries', async () => {
     renderPalette()
 
     expect(await screen.findByText('Orchestrators')).toBeInTheDocument()
-    expect(screen.queryByText('Teams')).not.toBeInTheDocument()
+    expect(screen.getByText('Teams')).toBeInTheDocument()
+  })
+
+  it('navigates to /teams from the Teams entry', async () => {
+    const user = userEvent.setup()
+    renderPalette()
+
+    await user.click(await screen.findByText('Teams'))
+    await waitFor(() => {
+      expect(screen.getByTestId('location')).toHaveTextContent('/teams')
+    })
   })
 
   it('navigates to /orchestrators from the Orchestrators entry', async () => {
