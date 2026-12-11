@@ -70,6 +70,39 @@ def test_sql_needs_url(monkeypatch):
         SQLAlchemyDB()
 
 
+@pytest.mark.parametrize(
+    "given, expected",
+    [
+        (
+            "postgres://u:p@db:5432/agentos",
+            "postgresql+psycopg://u:p@db:5432/agentos",
+        ),
+        (
+            "postgresql://u:p@db:5432/agentos?sslmode=require",
+            "postgresql+psycopg://u:p@db:5432/agentos?sslmode=require",
+        ),
+        (
+            "postgresql+psycopg://u:p@db:5432/agentos",
+            "postgresql+psycopg://u:p@db:5432/agentos",
+        ),
+        ("mysql+pymysql://u:p@db:3306/agentos", "mysql+pymysql://u:p@db:3306/agentos"),
+        ("sqlite:///data/agentos.db", "sqlite:///data/agentos.db"),
+        ("  ", ""),
+    ],
+)
+def test_database_url_postgres_scheme_uses_psycopg(monkeypatch, given, expected):
+    monkeypatch.setattr(settings, "DATABASE_URL", given)
+    assert settings.effective_database_url == expected
+
+
+def test_sql_accepts_postgres_scheme(monkeypatch):
+    """A host-provided postgres:// URL builds a psycopg engine, no connect."""
+    monkeypatch.setattr(settings, "DATABASE_URL", "postgres://u:p@db:5432/agentos")
+    db = SQLAlchemyDB()
+    assert db._engine.dialect.name == "postgresql"
+    assert db._engine.dialect.driver == "psycopg"
+
+
 def test_sql_and_sqlite_agree(tmp_path):
     """Same operations on both SQL-shaped backends give the same rows."""
     rows = [
