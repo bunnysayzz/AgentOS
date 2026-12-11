@@ -14,7 +14,7 @@ and your data stays where you put it.
 
 No per-seat pricing. No inference markup. No data leaving your infrastructure.
 
-![AgentOS Studio demo - open an agent, send a chat, watch the reply and the trace with tokens and cost](docs/assets/demo.gif)
+<img src="docs/assets/demo.gif" width="960" alt="AgentOS Studio demo: dashboard overview, opening an agent, composing a workflow on the canvas, then running it in the Playground with the live trace, tokens and cost">
 
 ## The problem it solves
 
