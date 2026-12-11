@@ -930,6 +930,10 @@ class SQLAlchemyDB:
 # ─── MongoDB backend ─────────────────────────────────────────────────
 
 
+_MONGO_CLIENT_CACHE: dict[tuple[str, str], Any] = {}
+_MONGO_CLIENT_CACHE_LOCK = threading.RLock()
+
+
 class MongoDB:
     """MongoDB backend behind the same interface as :class:`FirestoreDB`.
 
@@ -949,6 +953,7 @@ class MongoDB:
         self._database_name = database or (settings.MONGODB_DATABASE or "agentos").strip()
         if client is not None:
             self._client = client
+            self._owns_client = True
         else:
             if not self._uri:
                 raise RuntimeError(
@@ -956,9 +961,23 @@ class MongoDB:
                     "string (e.g. mongodb://user:pass@host:27017/agentos) to use "
                     "the mongo storage backend."
                 )
+            # Clients are process-wide pools, shared by every per-request
+            # instance for the same URI + database, like the SQLAlchemy
+            # engine cache above: get_db builds a fresh handle per request,
+            # and a fresh MongoClient per request pays the full Atlas
+            # connection setup (SRV lookup, TLS, auth) on its first query
+            # every time, seconds per request under concurrency. close()
+            # only closes a client this instance owns (injected in tests).
             from pymongo import MongoClient
 
-            self._client = MongoClient(self._uri, serverSelectionTimeoutMS=5000)
+            key = (self._uri, self._database_name)
+            with _MONGO_CLIENT_CACHE_LOCK:
+                shared = _MONGO_CLIENT_CACHE.get(key)
+                if shared is None:
+                    shared = MongoClient(self._uri, serverSelectionTimeoutMS=5000)
+                    _MONGO_CLIENT_CACHE[key] = shared
+            self._client = shared
+            self._owns_client = False
         self._db = self._client[self._database_name]
 
     # ─── internals ───────────────────────────────────────────────
@@ -982,7 +1001,14 @@ class MongoDB:
         return {field: value}
 
     def close(self) -> None:
-        """Close the client (tests / shutdown)."""
+        """Close the client (tests / shutdown).
+
+        Only when this instance owns the client: per-request instances
+        share a cached client, and closing it out from under a live
+        request would tear down the shared pool.
+        """
+        if not getattr(self, "_owns_client", True):
+            return
         try:
             self._client.close()
         except Exception:

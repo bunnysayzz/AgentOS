@@ -13,9 +13,9 @@ request's handle (and its connection) was shared by all of them.
 Backends that hold a connection (SQLite, SQL, Mongo) are closed when
 the request ends; backends without a ``close`` (Firestore, whose
 client is itself cached in ``app.core.firebase``) are left alone.
-The SQLAlchemy engine underneath is a process-wide pool shared by
-handles for the same URL (see ``app.core.db``), so per-request
-construction does not rebuild the pool.
+The SQLAlchemy engine and the MongoClient underneath are process-wide
+pools shared by handles for the same URL (see ``app.core.db``), so
+per-request construction does not rebuild the pool.
 
 One exception: a background task started by
 ``app.services.execution_engine.schedule`` keeps using the handle of

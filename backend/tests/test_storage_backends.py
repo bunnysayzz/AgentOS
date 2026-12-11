@@ -194,6 +194,21 @@ def test_mongo_delete_and_top(mongo_db):
     assert mongo_db.count("memory_entries") == 1
 
 
+def test_mongo_client_is_shared_across_instances():
+    # get_db builds a fresh handle per request; the MongoClient pool
+    # underneath must be shared, or every request pays the full Atlas
+    # connection setup on its first query. Construction is lazy, so no
+    # live server is needed here.
+    uri = "mongodb://localhost:27099/agentos-shared-pool-test"
+    first = MongoDB(uri=uri)
+    second = MongoDB(uri=uri)
+    assert first._client is second._client
+    # Closing a per-request handle must not tear down the shared pool.
+    first.close()
+    third = MongoDB(uri=uri)
+    assert third._client is second._client
+
+
 def test_mongo_needs_uri(monkeypatch):
     monkeypatch.setattr(settings, "MONGODB_URI", "")
     monkeypatch.setattr(settings, "DATABASE_URL", "")
