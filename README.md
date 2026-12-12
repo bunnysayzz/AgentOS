@@ -1,8 +1,4 @@
-<p align="center">
-  <img src="docs/assets/logo.png" width="200" alt="AgentOS Studio logo">
-</p>
-
-# AgentOS Studio
+# <img src="docs/assets/logo.png" width="44" height="44" align="absmiddle" alt="AgentOS Studio logo"> AgentOS Studio
 
 [![CI](https://github.com/bunnysayzz/AgentOS/actions/workflows/ci.yml/badge.svg)](https://github.com/bunnysayzz/AgentOS/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
