@@ -874,7 +874,7 @@ class TestGoogle:
                       "htmlLink": "https://calendar.google.com/e2"})
         upstream.add("GET", "drive/v3/files",
                      {"files": [{"id": "f1", "name": "Report"}]})
-        upstream.add("GET", "sheets/v4/spreadsheets/sheet1/values/",
+        upstream.add("GET", "v4/spreadsheets/sheet1/values/",
                      {"range": "Sheet1!A1:B2",
                       "values": [["a", "b"], ["1", "2"]]})
         connection = await connect(

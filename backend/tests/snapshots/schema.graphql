@@ -2426,6 +2426,7 @@ enum ToolType {
   MCP
   WEBHOOK
   HTTP
+  CONNECTOR
 }
 
 input ToolUpdateInput {

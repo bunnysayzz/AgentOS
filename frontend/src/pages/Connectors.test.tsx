@@ -227,7 +227,7 @@ describe('Connectors page', () => {
     renderConnectors()
     await user.click(await screen.findByRole('button', { name: /Try action/ }))
     await user.selectOptions(screen.getByLabelText('Action'), 'post_message')
-    expect(screen.getByText(/Write action/)).toBeInTheDocument()
+    expect(screen.getByText(/Write action\. Running this/)).toBeInTheDocument()
     await user.type(screen.getByLabelText(/channel/), '#general')
     await user.type(screen.getByLabelText(/text/), 'hello team')
     await user.selectOptions(screen.getByLabelText(/urgent/), 'true')
@@ -245,7 +245,7 @@ describe('Connectors page', () => {
     renderConnectors()
     await user.click(await screen.findByRole('button', { name: /Try action/ }))
     // First action is the read one, with an optional integer param.
-    expect(screen.queryByText(/Write action/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Write action\. Running this/)).not.toBeInTheDocument()
     await user.type(screen.getByLabelText(/limit/), '25')
     await user.click(screen.getByRole('button', { name: /Run action/ }))
     expect(await screen.findByText(/"general"/)).toBeInTheDocument()
