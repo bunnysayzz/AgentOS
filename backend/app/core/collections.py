@@ -37,6 +37,7 @@ SECRETS = "secrets"
 ARTIFACTS = "artifacts"
 MEMORY = "memory_entries"
 CUSTOM_MCP_SERVERS = "custom_mcp_servers"
+CONNECTOR_CONNECTIONS = "connector_connections"
 PROVIDER_CONFIGS = "provider_configs"
 WORKSPACE_PROVIDER_CONFIGS = "workspace_provider_configs"
 MODEL_REGISTRY = "model_registry"
@@ -101,6 +102,7 @@ ALL_COLLECTIONS = frozenset(
         ARTIFACTS,
         MEMORY,
         CUSTOM_MCP_SERVERS,
+        CONNECTOR_CONNECTIONS,
         PROVIDER_CONFIGS,
         WORKSPACE_PROVIDER_CONFIGS,
         MODEL_REGISTRY,

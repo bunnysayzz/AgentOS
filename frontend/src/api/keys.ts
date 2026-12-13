@@ -124,6 +124,7 @@ export const keys = {
     (wsId === undefined ? ['mcp-tools'] as const : ['mcp-tools', wsId] as const),
   mcpMarketplace: ['mcp-marketplace'] as const,
   customMcpServers: (wsId: QueryKeyId) => ['custom-mcp-servers', wsId] as const,
+  connectors: (wsId: QueryKeyId) => ['connectors', wsId] as const,
   guideMcpServers: (wsIdOrInstance: string) =>
     ['guide-mcp-servers', wsIdOrInstance] as const,
   publicTools: ['public-tools'] as const,

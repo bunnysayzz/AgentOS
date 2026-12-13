@@ -547,6 +547,24 @@ async def _run_tool_once(
                 )
             return output
 
+        # Connector action tools (one per connected action) dispatch
+        # to the connector service, which re-checks the connection
+        # against this workspace and decrypts credentials in memory.
+        # The tool row itself carries only ids, never secrets.
+        from app.services import connector_service
+
+        if connector_service.is_connector_tool(tool):
+            output = await connector_service.execute_connector_tool(
+                db, tool, params, workspace_id
+            )
+            if output.get("ok"):
+                tool_exec = await tool_service.complete_tool_execution(db, tool_exec, output_data=output)
+            else:
+                tool_exec = await tool_service.fail_tool_execution(
+                    db, tool_exec, output.get("error") or "Connector tool call failed"
+                )
+            return output
+
         tool = await _resolve_tool_secret_refs(db, tool)
         mcp_params = tool.get("parameters") or {}
         if mcp_params.get("mcp_server_id"):

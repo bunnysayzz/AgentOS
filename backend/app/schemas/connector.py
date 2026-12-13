@@ -1,0 +1,42 @@
+"""Connector API schemas.
+
+Credential values only ever travel inbound (ConnectRequest). No
+response schema has a credentials field, so a stored secret cannot
+be serialized back by accident.
+"""
+
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class ConnectRequest(BaseModel):
+    name: str | None = Field(None, max_length=256)
+    credentials: dict[str, str] = Field(default_factory=dict)
+
+
+class ActionRequest(BaseModel):
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class ConnectionResponse(BaseModel):
+    id: str
+    connector_id: str
+    workspace_id: str
+    name: str
+    status: str
+    created_at: str
+    updated_at: str | None = None
+
+
+class TestResponse(BaseModel):
+    ok: bool
+    detail: str
+
+
+class ActionResponse(BaseModel):
+    ok: bool
+    result: Any = None
+    # Human-readable failure summary on ok=false (mirrors
+    # result.error); None on success.
+    detail: str | None = None

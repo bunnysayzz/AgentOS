@@ -10,7 +10,7 @@ import { cn } from '@/utils/cn'
 import {
   SearchIcon, UsersIcon, BotIcon, WorkflowIcon, BrainIcon, WrenchIcon,
   CpuIcon, FileTextIcon, KeyIcon, ArchiveIcon, GitBranchIcon, ActivityIcon,
-  GlobeIcon, DashboardIcon, PlusIcon, ArrowRightIcon, LayersIcon,
+  GlobeIcon, DashboardIcon, PlusIcon, ArrowRightIcon, LayersIcon, LinkIcon,
   BarChart3Icon, TrendingUpIcon, ServerIcon, WalletIcon, WebhookIcon, UserIcon, UserPlusIcon, PlayIcon,
 } from '@/components/Icons'
 import type { IconProps } from '@/components/Icons'
@@ -59,6 +59,7 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
       { label: 'Prompts', path: '/prompts', icon: FileTextIcon, keywords: 'template prompt registry' },
       { label: 'Tools', path: '/tools', icon: WrenchIcon, keywords: 'functions mcp webhook' },
       { label: 'MCP', path: '/mcp', icon: CpuIcon, keywords: 'mcp servers external connect tools agents' },
+      { label: 'Connectors', path: '/connectors', icon: LinkIcon, keywords: 'connectors apps integrations slack github notion connect api key' },
     ],
   },
   {

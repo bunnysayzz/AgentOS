@@ -258,6 +258,11 @@ def is_destructive_tool(tool: dict) -> bool:
     if builtin_tools.is_builtin_tool(tool):
         return (tool.get("slug") or "") in _WRITE_BUILTIN_SLUGS
     parameters = tool.get("parameters") or {}
+    if parameters.get("connector_connection_id"):
+        # Connector action tool: the manifest's write flag decides.
+        # Write actions need approval; read actions never do, whatever
+        # HTTP method the provider happens to use underneath.
+        return parameters.get("connector_write") is True
     if parameters.get("mcp_server_id"):
         return True
     method = str(parameters.get("method") or "GET").upper()
