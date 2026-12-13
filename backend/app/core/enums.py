@@ -161,6 +161,7 @@ class ToolType(str, enum.Enum):
     MCP = "mcp"
     WEBHOOK = "webhook"
     HTTP = "http"
+    CONNECTOR = "connector"
 
 
 class ToolAuthType(str, enum.Enum):

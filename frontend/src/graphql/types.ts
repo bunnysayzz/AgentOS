@@ -3854,6 +3854,7 @@ export type ToolExecutionEdge = {
 
 export type ToolType =
   | 'BUILTIN'
+  | 'CONNECTOR'
   | 'CUSTOM'
   | 'HTTP'
   | 'MCP'
