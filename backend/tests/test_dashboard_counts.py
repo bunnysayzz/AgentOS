@@ -244,11 +244,13 @@ async def test_workspace_stats_match_list_pages(
 async def test_default_workspace_is_stable_oldest(
     client, auth_headers, test_workspace, db_session
 ):
-    """No workspace_id means the oldest own workspace, every load.
+    """No workspace_id means Personal, every load.
 
     Regression: the fallback used the first row of a list sorted by
     updated_at DESC, so whichever workspace was touched last became
-    the dashboard default and the numbers changed between loads.
+    the dashboard default and the numbers changed between loads. The
+    default is now Personal by rule, ensured on first access even
+    when older workspaces exist.
     """
     older = test_workspace
     newer = await _make_workspace(client, auth_headers, "Newer Workspace")
@@ -261,7 +263,9 @@ async def test_default_workspace_is_stable_oldest(
         data = (
             await client.get("/api/v1/dashboard/stats", headers=auth_headers)
         ).json()
-        assert data["first_ws"] == older["id"]
+        personal = next(w for w in data["workspaces"] if w["name"] == "Personal")
+        assert data["first_ws"] == personal["id"]
+        assert data["first_ws"] != older["id"]
         assert data["workspace"] is not None
 
 
@@ -288,8 +292,11 @@ async def test_gallery_clone_dedupes(client, auth_headers, test_workspace, db_se
     assert second.status_code == 200, second.text
     assert second.json()["id"] == first.json()["id"]
 
+    # The clone lands in Personal, the signed-in default workspace.
+    listing = await client.get("/api/v1/workspaces/", headers=auth_headers)
+    personal = next(w for w in listing.json() if w["name"] == "Personal")
     agents = await client.get(
-        f"/api/v1/workspaces/{test_workspace['id']}/agents", headers=auth_headers
+        f"/api/v1/workspaces/{personal['id']}/agents", headers=auth_headers
     )
     clones = [a for a in agents.json() if a.get("name") == "Research Analyst"]
     assert len(clones) == 1
@@ -339,7 +346,9 @@ async def test_stats_concurrent_calls_agree(db_session, test_user, test_workspac
 
     results = await asyncio.gather(
         *[
-            dashboard_service.get_dashboard_stats(db_session, user=test_user, days=7)
+            dashboard_service.get_dashboard_stats(
+                db_session, user=test_user, workspace_id=ws_id, days=7
+            )
             for _ in range(8)
         ]
     )

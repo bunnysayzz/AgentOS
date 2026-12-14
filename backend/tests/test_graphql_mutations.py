@@ -3561,7 +3561,10 @@ class TestGalleryMutations:
         clone = data["cloneGalleryAgent"]
         assert clone["name"] == agent["name"]
         assert clone["id"] != agent["id"]
-        assert clone["workspaceId"] == test_workspace["id"]
+        # The clone lands in Personal, the signed-in default workspace.
+        listing = await client.get("/api/v1/workspaces/", headers=auth_headers)
+        personal = next(w for w in listing.json() if w["name"] == "Personal")
+        assert clone["workspaceId"] == personal["id"]
         # Cloning twice into the same workspace returns the same clone.
         again = await _mut(
             client,
