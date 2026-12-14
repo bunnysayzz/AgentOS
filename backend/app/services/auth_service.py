@@ -10,7 +10,7 @@ promoted to superuser automatically.
 
 from typing import Any
 
-from app.core.collections import USERS
+from app.core.collections import TEAM_INVITES, USERS
 from app.core.config import settings
 from app.core.db import AnyDB, AttrDict, now_iso
 from app.core.security import hash_password, verify_password
@@ -149,6 +149,27 @@ def _unique_username(db: AnyDB, base: str) -> str:
     return candidate
 
 
+def has_pending_invite(db: AnyDB, email: str) -> bool:
+    """True when a live workspace invite is addressed to this email.
+
+    An invite is the operator-approved way in while public
+    registration is closed, so a pending, unexpired invite bypasses
+    the closed-registration gate for that exact email. Expired,
+    accepted or declined invites do not.
+    """
+    email = (email or "").strip().lower()
+    if not email:
+        return False
+    for row in db.query(TEAM_INVITES, "email", email):
+        if row.get("status") != "pending":
+            continue
+        expires_at = row.get("expires_at")
+        if expires_at and str(expires_at) <= now_iso():
+            continue
+        return True
+    return False
+
+
 class RegistrationClosedError(ValueError):
     """Raised when a brand-new user signs in while registration is closed.
 
@@ -273,6 +294,7 @@ def _get_or_create_external_user(
     if (
         not deployment.is_registration_open(db)
         and email.lower() != (admin_email or "").lower()
+        and not has_pending_invite(db, email)
     ):
         raise RegistrationClosedError(
             "Registration is closed on this deployment. Ask the operator for an invite."
@@ -348,6 +370,7 @@ def create_local_user(
         if (
             not deployment.is_registration_open(db)
             and email != (admin_email or "").lower()
+            and not has_pending_invite(db, email)
         ):
             raise RegistrationClosedError(
                 "Registration is closed on this deployment. Ask the operator for an invite."

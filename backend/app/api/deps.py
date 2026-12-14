@@ -253,10 +253,13 @@ def _get_user_from_token(token: str, db: AnyDB) -> UserRow:
     try:
         user = auth_service.get_or_create_user_from_firebase(db, claims)
     except auth_service.RegistrationClosedError as e:
+        # 403, not 401: the token is valid, this is an operator
+        # decision. A 401 made the frontend treat it as an expired
+        # session, clear auth and drop the user to the guest demo
+        # seconds after sign-in.
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
+            status_code=status.HTTP_403_FORBIDDEN,
             detail=str(e),
-            headers={"WWW-Authenticate": "Bearer"},
         )
 
     if not user.get("is_active"):

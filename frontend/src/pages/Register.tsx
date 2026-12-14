@@ -32,6 +32,10 @@ export default function Register() {
     rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')
       ? rawRedirect
       : null
+  // Arriving from a workspace invite link: the invite is the way in
+  // while public registration is closed, so the closed banner would
+  // be wrong and confusing here.
+  const inviteRedirect = safeRedirect?.startsWith('/invite/') ?? false
 
   // Registration closed on this instance? The backend enforces it too
   // (401 on new users); this banner tells the user before they fill the
@@ -269,7 +273,12 @@ export default function Register() {
 
   return (
     <AuthLayout eyebrow={instanceEyebrow(setupStatus)} title={'Create Account'} subtitle={`Join ${instanceName(setupStatus)}`}>
-          {registrationClosed && (
+          {registrationClosed && inviteRedirect && (
+            <div className="px-4 py-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-sm">
+              You have a workspace invite. Register with the email address the invite was sent to, then accept it.
+            </div>
+          )}
+          {registrationClosed && !inviteRedirect && (
             <div className="px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-sm">
               Registration is closed on this instance. Ask the operator for an invite, or{' '}
               <Link to="/login" className="font-medium underline">sign in</Link> if you already have an account.
