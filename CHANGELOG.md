@@ -2,6 +2,14 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.3 - 2026-12-15
+
+- Sync fixes: Playground no longer poisons the Teams and
+  Orchestrators cache, canvas team and orchestrator pickers list
+  again, tool delete, memory consolidate and telemetry create hit
+  the right backend contract, and an invited Personal workspace
+  never becomes the signed-in default.
+
 ## v0.4.2 - 2026-12-15
 
 - Signed-in users always get a Personal workspace and land on it,

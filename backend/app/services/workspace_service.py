@@ -335,7 +335,8 @@ def pick_default_workspace(workspaces: list[dict]) -> dict | None:
     # workspace exists: the default is Personal by rule, not by age.
     personal = [
         w for w in own
-        if w.get("is_personal") or w.get("name") == PERSONAL_WORKSPACE_NAME
+        if (w.get("is_personal") or w.get("name") == PERSONAL_WORKSPACE_NAME)
+        and w.get("role") in (None, "owner")
     ]
     if personal:
         return min(personal, key=lambda w: (w.get("created_at") or "", w.get("id") or ""))

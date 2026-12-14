@@ -124,3 +124,17 @@ def test_pick_default_prefers_renamed_personal_by_flag():
     default = pick_default_workspace(rows)
     assert default is not None
     assert default["id"] == "mine"
+
+
+async def test_invited_personal_is_not_the_default(client, auth_headers, second_user):
+    """Someone else's Personal (invited as member) never becomes the
+    default: the user's own Personal wins."""
+    from app.services import workspace_service
+
+    rows = [
+        {"id": "theirs", "name": "Personal", "is_personal": True, "role": "member",
+         "created_at": "2026-01-01T00:00:00Z"},
+        {"id": "mine", "name": "Personal", "is_personal": True, "role": "owner",
+         "created_at": "2026-12-15T00:00:00Z"},
+    ]
+    assert workspace_service.pick_default_workspace(rows)["id"] == "mine"

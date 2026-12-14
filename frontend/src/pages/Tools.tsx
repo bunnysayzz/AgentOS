@@ -244,7 +244,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
   })
 
   const { mutate: removeTool } = useMutation({
-    mutationFn: (toolId: string) => api.delete(`/workspaces/${wsId}/tools/${toolId}`),
+    mutationFn: (toolId: string) => api.delete(`/tools/${toolId}`),
     // Optimistic delete: the row leaves the list at once, comes back
     // if the delete fails.
     onMutate: async (toolId) => {

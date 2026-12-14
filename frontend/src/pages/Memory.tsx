@@ -172,7 +172,7 @@ function MemoryContent({ wsId }: { wsId: string }) {
   })
 
   const { mutate: consolidate, isPending: consolidating } = useMutation({
-    mutationFn: () => api.post(`/workspaces/${wsId}/memory/consolidate`, { session_id: sessionId, max_entries: 50 }).then((r) => r.data),
+    mutationFn: () => api.post(`/workspaces/${wsId}/memory/consolidate`, null, { params: { session_id: sessionId, max_entries: 50 } }).then((r) => r.data),
     onSuccess: (data: { consolidated?: number; summarized?: boolean }) => {
       qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sessionId) })
       const n = data?.consolidated ?? 0

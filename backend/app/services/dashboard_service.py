@@ -222,6 +222,7 @@ async def _compute_dashboard_stats(
                 "id": w["id"],
                 "name": w["name"],
                 "role": w.get("role"),
+                "is_personal": bool(w.get("is_personal")),
                 # The frontend's pickDefaultWorkspace applies the same
                 # oldest-own-workspace rule as the backend fallback, so
                 # it needs the timestamp the rule sorts on.
