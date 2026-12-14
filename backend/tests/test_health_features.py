@@ -239,3 +239,22 @@ async def test_collect_reports_store_errors_not_raising(db_session, monkeypatch)
     assert report["providers"]["status"] == "error"
     assert report["demo"]["status"] == "error"
     assert report["scheduler"]["status"] == "unknown"
+
+
+async def test_health_and_api_root_report_settings_version(client):
+    """Every version surface reads settings.VERSION, so a release
+    bump cannot leave /health or the API root reporting an old
+    version (they sat at 0.1.0 through the v0.4.0 release)."""
+    from app.core.config import settings
+
+    health = await client.get("/health")
+    assert health.status_code == 200, health.text
+    assert health.json()["version"] == settings.VERSION
+
+    ready = await client.get("/ready")
+    assert ready.status_code == 200, ready.text
+    assert ready.json()["version"] == settings.VERSION
+
+    root = await client.get("/api/v1/")
+    assert root.status_code == 200, root.text
+    assert root.json()["version"] == settings.VERSION

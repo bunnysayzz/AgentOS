@@ -31,7 +31,7 @@ from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed
 TRANSPORTS = ("streamable-http", "sse", "stdio")
 AUTH_TYPES = ("none", "bearer", "headers")
 
-_MCP_CLIENT_INFO = {"name": "agentos", "version": "0.1.0"}
+_MCP_CLIENT_INFO = {"name": "agentos", "version": settings.VERSION}
 
 
 class CustomMCPError(Exception):

@@ -466,7 +466,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
                   {agent.status}
                 </span>
                 <span className="chip text-[11px] font-mono">{agent.model_name}</span>
-                {agent.tool_ids?.length ? <span className="chip text-[11px]">{agent.tool_ids.length} tools</span> : null}
+                {agent.tool_ids?.length ? <span className="chip text-[11px]">{agent.tool_ids.length} {agent.tool_ids.length === 1 ? 'tool' : 'tools'}</span> : null}
                 {agent.prompt_id ? <span className="chip text-[11px]">Prompt v{agent.prompt_version ?? 'latest'}</span> : null}
                 {agent.published ? <span className="chip text-[11px] text-primary-300 bg-primary-500/10 border-primary-500/20">published</span> : null}
               </div>

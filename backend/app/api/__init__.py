@@ -2,6 +2,8 @@
 
 from fastapi import APIRouter
 
+from app.core.config import settings
+
 from app.api.auth import router as auth_router
 from app.api.admin import router as admin_router
 from app.api.users import router as users_router
@@ -88,6 +90,6 @@ async def root():
     """API root - returns service information."""
     return {
         "service": "AgentOS Studio API",
-        "version": "0.1.0",
+        "version": settings.VERSION,
         "docs": "/docs",
     }
