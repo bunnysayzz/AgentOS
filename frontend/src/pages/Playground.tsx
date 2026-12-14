@@ -73,12 +73,12 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
   })
   const { data: orchestratorsData, isPending: orchestratorsPending } = useQuery({
     queryKey: keys.orchestrators(wsId),
-    queryFn: () => api.get(`/workspaces/${wsId}/orchestrators`).then((r) => r.data),
+    queryFn: () => api.get(`/workspaces/${wsId}/orchestrators`).then((r) => (Array.isArray(r.data) ? r.data : (r.data?.orchestrators ?? []))),
     enabled: !!wsId && !isGuest,
   })
   const { data: teamsData, isPending: teamsPending } = useQuery({
     queryKey: keys.teams(wsId),
-    queryFn: () => api.get(`/workspaces/${wsId}/teams`).then((r) => r.data),
+    queryFn: () => api.get(`/workspaces/${wsId}/teams`).then((r) => (Array.isArray(r.data) ? r.data : (r.data?.teams ?? []))),
     enabled: !!wsId && !isGuest,
   })
   const listsLoading = agentsPending || orchestratorsPending || teamsPending

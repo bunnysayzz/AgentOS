@@ -59,6 +59,14 @@ describe('pickDefaultWorkspace', () => {
     expect(pickDefaultWorkspace(publicDemo)).toBeNull()
   })
 
+  it('never defaults to someone else Personal where the user is a member', () => {
+    const list = [
+      { id: 'theirs', name: 'Personal', is_personal: true, role: 'member', created_at: '2026-01-01T00:00:00Z' },
+      { id: 'mine', name: 'Personal', is_personal: true, role: 'owner', created_at: '2026-12-15T00:00:00Z' },
+    ]
+    expect(pickDefaultWorkspace(list)?.id).toBe('mine')
+  })
+
   it('returns null for an empty or missing list', () => {
     expect(pickDefaultWorkspace([])).toBeNull()
     expect(pickDefaultWorkspace(null)).toBeNull()

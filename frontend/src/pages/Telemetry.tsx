@@ -88,7 +88,7 @@ function TelemetryContent({ wsId }: { wsId: string }) {
       event_name: eventForm.event_name,
       event_type: eventForm.event_type,
       severity: eventForm.severity,
-      body: eventForm.body ? { message: eventForm.body } : undefined,
+      body: eventForm.body || undefined,
     }).then((r) => r.data),
     onSuccess: () => { qc.invalidateQueries({ queryKey: keys.telemetryEvents(wsId) }); qc.invalidateQueries({ queryKey: keys.telemetryStats(wsId) }); setShowCreateEvent(false); setEventForm({ event_name: '', event_type: 'custom', severity: 'info', body: '' }) },
   })

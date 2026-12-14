@@ -406,11 +406,12 @@ export default function Dashboard() {
           (err as { fallbackError?: unknown }).fallbackError ?? err,
         )
       }
-      const workspaces: { id: string; name: string; created_at?: string }[] = (
+      const workspaces: { id: string; name: string; created_at?: string; role?: string | null }[] = (
         d.workspaces ?? []
       ).map((w) => ({
         id: w.id,
         name: w.name,
+        role: (w as { role?: string | null }).role ?? null,
         created_at: w.createdAt ?? undefined,
       }))
       const rawWs = d.workspace ?? null
