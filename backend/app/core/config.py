@@ -18,7 +18,7 @@ class Settings(BaseSettings):
 
     # Project
     PROJECT_NAME: str = "AgentOS Studio"
-    VERSION: str = "0.1.0"
+    VERSION: str = "0.4.1"
     API_V1_PREFIX: str = "/api/v1"
     DEBUG: bool = False
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]

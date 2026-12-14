@@ -6,6 +6,25 @@ All notable changes to AgentOS Studio are documented here.
 
 - PRism config is now live on main (.prism.yml, merged in PR #44).
 
+## v0.4.1 - 2026-12-14
+
+- Connectors page works for guests again: the catalog read is
+  guest-readable on the public demo workspace (sign-in link instead
+  of a connect button), matching the other demo lists. Connecting,
+  testing and running actions still need an account.
+- Version reporting fixed: /health, /ready, the API root and the
+  package versions now report the release version instead of
+  sitting at 0.1.0.
+- Connectors tab title and the "1 tool" label on agent cards.
+
+## v0.4.0 - 2026-12-13
+
+- Connectors: SDK plus HTTP, GitHub, Slack, Telegram, Discord,
+  Notion, Google (Gmail, Calendar, Drive, Sheets) and read-only
+  Postgres. Connected actions become agent tools; write actions
+  stop for approval. Credentials are encrypted at rest and never
+  returned to the frontend.
+
 ## v0.1.0 - 2026-12-01
 
 - Local mode: full use with no account and no Firebase. `LOCAL_MODE=1`

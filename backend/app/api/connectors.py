@@ -1,9 +1,12 @@
 """Connector routes: catalog, connect, disconnect, test, actions.
 
 Workspace membership follows the other workspace surfaces:
-catalog is member-readable, connecting/disconnecting (credential
-handling) is Admin+, testing and running an action is Member+.
-Guests never reach these routes (no demo read path).
+catalog is member-readable and, like agents/tools, guest-readable
+on the public demo workspace (the page shows guests the catalog
+with a sign-in link instead of a connect button; the catalog never
+carries credentials). Connecting/disconnecting (credential
+handling) is Admin+, testing and running an action is Member+;
+guests never reach those routes.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -37,10 +40,14 @@ def _raise(exc: ConnectorError) -> HTTPException:
 @router.get("")
 @router.get("/")
 async def list_connectors(
-    workspace: WorkspaceRow = Depends(workspace_access()),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     db: AnyDB = Depends(get_db),
 ):
-    """Connector catalog with this workspace's connections."""
+    """Connector catalog with this workspace's connections.
+
+    Guests may read it on the public demo workspace only; a
+    signed-in caller gets 404 there, same as the other demo reads.
+    """
     return connector_service.catalog(db, str(workspace.id))
 
 
