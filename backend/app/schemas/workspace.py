@@ -45,6 +45,8 @@ class WorkspaceResponse(WorkspaceBase):
     # the "Read-only demo" chip and treat a signed-in viewer without a
     # membership as a read-only guest, not a member.
     is_demo: bool = False
+    # True for the owner's Personal workspace, the signed-in default.
+    is_personal: bool = False
 
     model_config = {"from_attributes": True}
 

@@ -30,6 +30,25 @@ describe('pickDefaultWorkspace', () => {
     expect(pickDefaultWorkspace(list)?.id).toBe('personal')
   })
 
+  it('picks Personal over an older seeded workspace', () => {
+    // Regression: an account whose only workspace was a seeded one
+    // never got a Personal workspace and landed on the seed. Personal
+    // is the default by rule, not by age.
+    const list = [
+      { id: 'seeded', name: 'Architecture Studio', created_at: '2026-08-01T00:00:00Z' },
+      { id: 'personal', name: 'Personal', is_personal: true, created_at: '2026-12-15T00:00:00Z' },
+    ]
+    expect(pickDefaultWorkspace(list)?.id).toBe('personal')
+  })
+
+  it('picks a renamed Personal workspace by its flag', () => {
+    const list = [
+      { id: 'seeded', name: 'Architecture Studio', created_at: '2026-08-01T00:00:00Z' },
+      { id: 'mine', name: 'My Stuff', is_personal: true, created_at: '2026-12-15T00:00:00Z' },
+    ]
+    expect(pickDefaultWorkspace(list)?.id).toBe('mine')
+  })
+
   it('returns null when everything is a demo, never the demo', () => {
     // A signed-in user with no own workspace yet has no default here:
     // the demo is guest-only and is never a fallback. The caller lands

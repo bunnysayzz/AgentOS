@@ -2766,6 +2766,7 @@ type Workspace {
   memberCount: Int!
   role: String
   isDemo: Boolean!
+  isPersonal: Boolean!
   createdAt: DateTime!
   updatedAt: DateTime
   agents(first: Int = null, after: String = null, last: Int = null, before: String = null): AgentCountedConnection!
