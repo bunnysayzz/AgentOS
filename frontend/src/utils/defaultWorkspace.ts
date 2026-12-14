@@ -14,6 +14,7 @@ export interface DefaultWorkspaceCandidate {
   id: string
   name: string
   is_demo?: boolean
+  is_personal?: boolean
   created_at?: string
 }
 
@@ -30,6 +31,14 @@ export function pickDefaultWorkspace<T extends DefaultWorkspaceCandidate>(
   // order.
   const own = list.filter((w) => !w.is_demo && w.name !== 'Demo Workspace')
   if (own.length === 0) return null
+  // Personal always wins, even when an older seeded or team workspace
+  // exists: the signed-in default is Personal by rule, not by age.
+  const personal = own.filter((w) => w.is_personal || w.name === 'Personal')
+  if (personal.length > 0) {
+    return personal.reduce((oldest, w) =>
+      (w.created_at || '') < (oldest.created_at || '') ? w : oldest,
+    )
+  }
   return own.reduce((oldest, w) =>
     (w.created_at || '') < (oldest.created_at || '') ? w : oldest,
   )

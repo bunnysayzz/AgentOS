@@ -2,6 +2,14 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.2 - 2026-12-15
+
+- Signed-in users always get a Personal workspace and land on it,
+  even when the account only had a seeded or team workspace before.
+  Other workspaces stay switchable, the demo stays guest-only.
+- Removed the old seed script that created a named workspace for one
+  specific account.
+
 ## Unreleased
 
 - PRism config is now live on main (.prism.yml, merged in PR #44).

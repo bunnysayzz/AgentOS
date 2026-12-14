@@ -61,18 +61,24 @@ async def test_dashboard_stats_cached_within_ttl(db_session):
     agent row lands, and only a cache clear surfaces the new count.
     """
     user, ws = await _make_user_workspace(db_session)
-    first = await dashboard_service.get_dashboard_stats(db_session, user=user)
+    first = await dashboard_service.get_dashboard_stats(
+        db_session, user=user, workspace_id=ws["id"]
+    )
     assert first["stale"] is False
     assert first["cached_at"]
     assert first["workspace"]["agent_count"] == 0
 
     db_session.add("agents", {"workspace_id": ws["id"], "name": "A1"})
-    second = await dashboard_service.get_dashboard_stats(db_session, user=user)
+    second = await dashboard_service.get_dashboard_stats(
+        db_session, user=user, workspace_id=ws["id"]
+    )
     assert second["workspace"]["agent_count"] == 0
     assert second["stale"] is False
 
     read_cache.clear_read_cache()
-    third = await dashboard_service.get_dashboard_stats(db_session, user=user)
+    third = await dashboard_service.get_dashboard_stats(
+        db_session, user=user, workspace_id=ws["id"]
+    )
     assert third["workspace"]["agent_count"] == 1
 
 
@@ -178,7 +184,7 @@ async def test_quota_hit_serves_stale_with_flag(db_session, monkeypatch):
     """A quota error with a cached entry serves it, flagged stale."""
     user, _ws = await _make_user_workspace(db_session)
     fresh = await dashboard_service.get_dashboard_stats(db_session, user=user)
-    assert fresh["workspace_count"] == 1
+    assert fresh["workspace_count"] == 2
     _expire_entries()
 
     async def quota_compute(db, user, workspace_id=None, days=30):
@@ -188,7 +194,7 @@ async def test_quota_hit_serves_stale_with_flag(db_session, monkeypatch):
     stale = await dashboard_service.get_dashboard_stats(db_session, user=user)
     assert stale["stale"] is True
     assert stale["cached_at"] == fresh["cached_at"]
-    assert stale["workspace_count"] == 1
+    assert stale["workspace_count"] == 2
 
 
 async def test_quota_hit_without_cache_reraises(db_session, monkeypatch):
@@ -264,7 +270,7 @@ async def test_transient_failure_serves_stale(db_session, monkeypatch):
     monkeypatch.setattr(dashboard_service, "_compute_dashboard_stats", failing_compute)
     stale = await dashboard_service.get_dashboard_stats(db_session, user=user)
     assert stale["stale"] is True
-    assert stale["workspace_count"] == 1
+    assert stale["workspace_count"] == 2
 
 
 # ─── HTTP endpoints ──────────────────────────────────────────────────

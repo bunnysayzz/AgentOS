@@ -4188,6 +4188,7 @@ export type Workspace = {
   description?: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
   isDemo: Scalars['Boolean']['output'];
+  isPersonal: Scalars['Boolean']['output'];
   memberCount: Scalars['Int']['output'];
   name: Scalars['String']['output'];
   orchestrators: OrchestratorCountedConnection;

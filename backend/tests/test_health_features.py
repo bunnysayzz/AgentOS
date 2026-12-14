@@ -65,9 +65,15 @@ def test_firebase_db_module_is_gone():
 def test_seed_script_that_imported_it_is_gone():
     # The seed script's only job was calls on firestore_db_service, so it
     # went with the module instead of staying behind as a broken import.
-    assert (
-        importlib.util.find_spec("app.scripts.seed_production_firebase") is None
-    )
+    # seed_architecture went too: it seeded a named workspace for one
+    # specific account, which is how that account ended up without a
+    # Personal workspace. The whole app.scripts package is gone now, so
+    # find_spec raises instead of returning None.
+    for mod in ("app.scripts.seed_production_firebase", "app.scripts.seed_architecture"):
+        try:
+            assert importlib.util.find_spec(mod) is None
+        except ModuleNotFoundError:
+            pass
 
 
 # ─── G27: /health/features ───────────────────────────────────────────────

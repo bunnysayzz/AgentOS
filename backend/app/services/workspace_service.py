@@ -31,6 +31,12 @@ from app.services import auth_service
 # mode; local mode just collapses to this one auto-created workspace.
 LOCAL_WORKSPACE_SLUG = "local"
 
+# Every signed-in user owns exactly one Personal workspace: it is the
+# landing/default workspace, created on first access if missing. The
+# is_personal flag marks it so a rename does not lose it; workspaces
+# created before the flag existed are recognised by name + owner.
+PERSONAL_WORKSPACE_NAME = "Personal"
+
 
 class WorkspaceError(Exception):
     """Base workspace error."""
@@ -195,14 +201,64 @@ def _member_count(db: AnyDB, workspace_id: str) -> int:
     return len(db.query(MEMBERS, "workspace_id", workspace_id))
 
 
+def _is_personal_workspace(row: dict, user: dict) -> bool:
+    """True when row is this user's own Personal workspace.
+
+    The is_personal flag is the durable mark. Rows created before the
+    flag existed carry no flag, so an owned workspace named "Personal"
+    also counts (and gets the flag backfilled by
+    ensure_personal_workspace). A workspace someone else owns never
+    counts, even if it is named Personal.
+    """
+    if row.get("is_demo"):
+        return False
+    if str(row.get("owner_id") or "") != str(user.get("id") or ""):
+        return False
+    return bool(row.get("is_personal")) or row.get("name") == PERSONAL_WORKSPACE_NAME
+
+
+async def ensure_personal_workspace(
+    db: AnyDB, user: dict, rows: list[dict] | None = None
+) -> dict:
+    """Return the user's Personal workspace, creating it once if missing.
+
+    Idempotent: repeat calls find the existing Personal workspace (by
+    flag, or by name + owner for pre-flag rows) and create nothing.
+    """
+    if rows is None:
+        rows, _total = await list_user_workspaces(db, user, page_size=1000)
+        for row in rows:
+            if _is_personal_workspace(row, user):
+                return row
+    for row in rows:
+        if _is_personal_workspace(row, user):
+            if not row.get("is_personal"):
+                row["is_personal"] = True
+                # member_count/role are list-only fields load_rows
+                # stamps on; do not persist them on the workspace row.
+                stored = {
+                    k: v for k, v in row.items()
+                    if k not in ("member_count", "role")
+                }
+                db.set(WORKSPACES, row["id"], stored)
+            return row
+    workspace = await create_workspace(
+        db, WorkspaceCreate(name=PERSONAL_WORKSPACE_NAME), owner=user
+    )
+    workspace["is_personal"] = True
+    db.set(WORKSPACES, workspace["id"], workspace)
+    return workspace
+
+
 async def list_user_workspaces(
     db: AnyDB, user: dict, page: int = 1, page_size: int = 50
 ) -> tuple[list[dict], int]:
     """List all workspaces the user has access to.
 
-    A signed-in user with no memberships yet (a fresh account) gets a
-    Personal workspace created on first access, the same lazy pattern
-    local mode already uses for its default workspace. A signed-in
+    A signed-in user with no Personal workspace yet gets one created
+    on first access, the same lazy pattern local mode already uses
+    for its default workspace. That covers fresh accounts and older
+    accounts that only have a seeded or team workspace. A signed-in
     user always lands on Personal, never on the public demo, and the
     demo never appears in this list.
     """
@@ -237,11 +293,15 @@ async def list_user_workspaces(
         return rows
 
     rows = load_rows()
-    if not rows and not settings.is_local_mode:
-        # Fresh account: no memberships yet. Create their Personal
-        # workspace here so the list is never empty for a signed-in
-        # user and the frontend always has an own workspace to select.
-        await create_workspace(db, WorkspaceCreate(name="Personal"), owner=user)
+    if not settings.is_local_mode and not any(
+        _is_personal_workspace(r, user) for r in rows
+    ):
+        # No Personal workspace yet. That covers a fresh account (no
+        # memberships at all) and an older account that only has a
+        # seeded or team workspace: both must land on Personal, never
+        # on whatever workspace happened to exist first. Other
+        # workspaces stay untouched and switchable.
+        await ensure_personal_workspace(db, user, rows)
         rows = load_rows()
 
     total = len(rows)
@@ -250,7 +310,7 @@ async def list_user_workspaces(
 
 
 def pick_default_workspace(workspaces: list[dict]) -> dict | None:
-    """The stable default workspace: the oldest own non-demo one.
+    """The stable default workspace: Personal, else the oldest own non-demo one.
 
     The list arrives sorted by updated_at DESC, so taking the first row
     made the default flip whenever any workspace was touched - the
@@ -271,6 +331,14 @@ def pick_default_workspace(workspaces: list[dict]) -> dict | None:
     ]
     if not own:
         return None
+    # Personal always wins, even when an older seeded or team
+    # workspace exists: the default is Personal by rule, not by age.
+    personal = [
+        w for w in own
+        if w.get("is_personal") or w.get("name") == PERSONAL_WORKSPACE_NAME
+    ]
+    if personal:
+        return min(personal, key=lambda w: (w.get("created_at") or "", w.get("id") or ""))
     return min(own, key=lambda w: (w.get("created_at") or "", w.get("id") or ""))
 
 

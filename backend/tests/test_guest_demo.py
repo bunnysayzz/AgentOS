@@ -311,7 +311,9 @@ async def test_registration_closed_blocks_new_users_only(client: AsyncClient, au
 
     new_token = "Bearer firebase.newperson@example.com"
     resp = await client.get("/api/v1/auth/me", headers={"Authorization": new_token})
-    assert resp.status_code == 401, resp.text
+    # 403, not 401: valid token, operator decision. A 401 dropped the
+    # frontend session to guest seconds after sign-in.
+    assert resp.status_code == 403, resp.text
     assert "Registration is closed" in resp.json()["detail"]
 
 
@@ -365,7 +367,7 @@ async def test_setup_flow_token_gate_and_nominate_then_promote(client: AsyncClie
     stranger = await client.get(
         "/api/v1/auth/me", headers={"Authorization": "Bearer firebase.stranger@example.com"}
     )
-    assert stranger.status_code == 401, stranger.text
+    assert stranger.status_code == 403, stranger.text
 
 
 async def test_admin_settings_api(client: AsyncClient, monkeypatch):
