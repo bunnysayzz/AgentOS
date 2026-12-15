@@ -2,6 +2,13 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.7 - 2026-12-16
+
+- Logo loading animation traced from the AgentOS logo itself:
+  liquid fill rising and waving inside the outline, light sweep and platform-tile variants, logo stays
+  still with no spin or zoom, pure CSS, reduced-motion safe.
+  Route loading uses the liquid variant.
+
 ## v0.4.6 - 2026-12-15
 
 - 100-gaps batch 2: typed team handoffs (task, context, constraints,

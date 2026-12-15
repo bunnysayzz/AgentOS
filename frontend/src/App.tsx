@@ -8,7 +8,7 @@ import { pageImporters, preloadIdlePages } from '@/utils/preloadPage'
 import ErrorBoundary from '@/components/ErrorBoundary'
 import ProtectedRoute from '@/components/ProtectedRoute'
 import RequireAuth from '@/components/RequireAuth'
-import { LogoIcon } from '@/components/Icons'
+import { LogoLoader } from '@/components/LogoLoader'
 import { isLocalMode } from '@/utils/localMode'
 import { fetchSetupStatus } from '@/services/demo'
 import { useAuthStore } from '@/stores/authStore'
@@ -54,15 +54,12 @@ function SessionTimeoutWatcher() {
 // setup, …) sit outside Layout, which is the only Suspense boundary in
 // the app - while their chunk downloads they rendered nothing at all, a
 // bare black page on a slow first load (cold dyno). This fallback keeps
-// a logo + spinner + text on screen instead.
+// the logo outline loader + text on screen instead.
 function RouteLoading() {
   return (
     <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-surface-950">
-      <LogoIcon size={72} />
-      <div className="flex items-center gap-3 text-surface-400">
-        <div className="w-5 h-5 border-2 border-surface-700 border-t-primary-400 rounded-full animate-spin" />
-        <span className="text-sm">Loading…</span>
-      </div>
+      <LogoLoader size={96} variant="liquid" />
+      <span className="text-sm text-surface-400">Loading…</span>
     </div>
   )
 }
