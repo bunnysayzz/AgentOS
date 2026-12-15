@@ -201,6 +201,19 @@ async def _validate_tool_secret_refs(
         tool = await tool_registry.resolve_tool(
             db, str(workspace_id), ref, mcp_tools=mcp_tools
         )
+        if tool is None and ref.startswith("mcp:"):
+            # A bound MCP tool on a dead or disabled server stays
+            # bound and fails fast at run time. Only an unknown or
+            # cross-workspace server is a bind-time error.
+            from app.core.collections import CUSTOM_MCP_SERVERS
+
+            server_id = ref.split(":", 2)[1] if ref.count(":") >= 2 else ""
+            server = db.get(CUSTOM_MCP_SERVERS, server_id) if server_id else None
+            if server is not None and not server.get("deleted_at") and (
+                not server.get("workspace_id")
+                or str(server.get("workspace_id")) == str(workspace_id)
+            ):
+                continue
         if tool is None:
             raise AgentError(
                 f"tool '{ref}' does not exist in this workspace "

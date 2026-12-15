@@ -240,7 +240,10 @@ async def _validate_agent_subslots(
                 # The agent binding itself is workspace-scoped: an id
                 # from another workspace used to save and run here.
                 agent_id = config.get("agent_id")
-                if agent_id:
+                # The all-zero id is the canvas placeholder for an
+                # unbound node: it saves as a draft and fails loudly
+                # at run time, it is not a cross-workspace reference.
+                if agent_id and str(agent_id) != "00000000-0000-0000-0000-000000000000":
                     agent = await agent_service.get_agent_by_id(db, str(agent_id))
                     if agent is None or str(agent.get("workspace_id") or "") != str(workspace_id):
                         errors.append(
@@ -261,7 +264,7 @@ async def _validate_agent_subslots(
                         )
             elif ntype == "team":
                 team_id = node.get("team_id") or config.get("team_id")
-                if team_id:
+                if team_id and str(team_id) != "00000000-0000-0000-0000-000000000000":
                     from app.services import agent_team_service
 
                     team = await agent_team_service.get_team_by_id(db, str(team_id))
@@ -271,7 +274,7 @@ async def _validate_agent_subslots(
                             f"'{team_id}' does not exist in this workspace "
                             "(deleted or from another workspace)"
                         )
-            elif ntype == "prompt" and config.get("prompt_id"):
+            elif ntype == "prompt" and config.get("prompt_id") and str(config["prompt_id"]) != "00000000-0000-0000-0000-000000000000":
                 prompt = await prompt_service.get_prompt_by_id(db, str(config["prompt_id"]))
                 if prompt is None or not (
                     str(prompt.get("workspace_id") or "") == str(workspace_id)

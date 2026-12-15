@@ -141,11 +141,17 @@ async def test_clone_into_second_users_workspace(client, auth_headers, second_us
 async def test_clone_strips_secrets_and_tools(client, auth_headers, second_user, test_workspace):
     """Secrets and tool bindings are workspace-scoped and never copied."""
     agent = await _create_agent(client, auth_headers, test_workspace["id"])
+    tool_resp = await client.post(
+        f"/api/v1/workspaces/{test_workspace['id']}/tools",
+        json={"name": "Secret Tool", "description": "workspace only"},
+        headers=auth_headers,
+    )
+    assert tool_resp.status_code == 201, tool_resp.text
     resp = await client.patch(
         f"/api/v1/workspaces/{test_workspace['id']}/agents/{agent['id']}",
         json={
             "status": "active",
-            "tool_ids": ["tool-1"],
+            "tool_ids": [tool_resp.json()["id"]],
             "config": {"injected_secrets": ["sec-1"], "temperature_override": 0.2},
         },
         headers=auth_headers,
