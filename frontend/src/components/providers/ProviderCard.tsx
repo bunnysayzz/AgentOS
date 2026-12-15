@@ -42,8 +42,18 @@ export default function ProviderCard({
               <div className="flex items-center gap-2">
                 <h3 className="font-semibold text-sm">{label}</h3>
                 {config.is_configured && (
-                  <span className="text-[10px] font-medium text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-full px-2 py-0.5 flex items-center gap-1">
-                    <CheckIcon size={8} />Active
+                  <span className={cn(
+                    'text-[10px] font-medium rounded-full px-2 py-0.5 flex items-center gap-1 border',
+                    config.health === 'healthy'
+                      ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
+                      : config.health === 'error'
+                        ? 'text-red-400 bg-red-500/10 border-red-500/20'
+                        : 'text-amber-400 bg-amber-500/10 border-amber-500/20',
+                  )}>
+                    {config.health === 'healthy' ? <><CheckIcon size={8} />Healthy</>
+                      : config.health === 'error' ? 'Key failing'
+                      : config.health === 'stale' ? 'Stale, test again'
+                      : 'Not tested yet'}
                   </span>
                 )}
               </div>
@@ -53,6 +63,14 @@ export default function ProviderCard({
                   <> · Key: <span className="font-mono text-surface-400">{config.key_hint}</span></>
                 )}
               </p>
+              <p className="text-xs text-surface-500 mt-0.5">
+                {config.last_tested_at
+                  ? `Last checked ${new Date(config.last_tested_at).toLocaleString()}`
+                  : 'Never checked. Use the test button to verify this key.'}
+              </p>
+              {config.last_error && (
+                <p className="text-xs text-red-400 mt-1">{config.last_error}</p>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5 flex-shrink-0">

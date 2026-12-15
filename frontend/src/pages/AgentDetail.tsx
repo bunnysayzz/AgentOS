@@ -30,7 +30,7 @@ interface Agent {
   prompt_id?: string | null; prompt_version?: number | null;
   status: string; model_name: string; model_provider?: string;
   tool_ids?: string[]; config?: AgentConfig; created_at: string;
-  published?: boolean; published_at?: string | null
+  published?: boolean; published_at?: string | null; clone_warnings?: string[]
 }
 
 interface Tool {
@@ -420,6 +420,16 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
           )}
         </div>
       </div>
+
+      {(agent.clone_warnings?.length ?? 0) > 0 && (
+        <div className="glass-panel p-5 border border-amber-500/30" role="alert">
+          <h3 className="font-medium mb-1">Clone setup checklist</h3>
+          <p className="text-sm text-surface-500 mb-2">This agent was cloned. Fix these before activating it:</p>
+          <ul className="list-disc pl-5 text-sm space-y-1">
+            {agent.clone_warnings!.map((w) => <li key={w}>{w}</li>)}
+          </ul>
+        </div>
+      )}
 
       {/* ── Orchestrator membership ── */}
       {memberships.length > 0 && (

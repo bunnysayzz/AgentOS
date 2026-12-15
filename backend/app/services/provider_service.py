@@ -238,6 +238,7 @@ async def upsert_provider_config(db: AnyDB, config_in: ProviderConfigCreate) -> 
             existing["config"] = config_in.config
         existing["is_active"] = True
         existing["last_error"] = None
+        existing["last_tested_at"] = None
     else:
         existing = AttrDict({
             "id": new_id(),
@@ -401,6 +402,7 @@ async def upsert_workspace_provider_config(
             existing["config"] = config_in.config
         existing["is_active"] = True
         existing["last_error"] = None
+        existing["last_tested_at"] = None
         existing["updated_at"] = now_iso()
     else:
         existing = AttrDict({

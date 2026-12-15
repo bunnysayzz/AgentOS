@@ -2,6 +2,20 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.5 - 2026-12-15
+
+- 100-gaps batch 1: connection health truth for connectors,
+  providers and MCP (healthy, stale, error, not tested, last checked,
+  last error, never fake connected), budget reservation caps the
+  actual provider call and counts tool schemas, tool-call turn cap
+  and cycle detection, approvals show redacted args, reason and
+  expiry and record approver audit, write tools are idempotent and
+  never auto-retry, webhook dedupe claims before start and separates
+  test from production, scheduler heartbeat and missed-run alert,
+  gallery clone remaps connector tools to the target connection and
+  shows the setup checklist on the agent page, Teams header guides
+  to create an agent first when the workspace has none.
+
 ## v0.4.4 - 2026-12-15
 
 - Workspace sync round 2: workflow nodes cannot reference another

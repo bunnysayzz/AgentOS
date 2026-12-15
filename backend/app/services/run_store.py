@@ -586,6 +586,8 @@ async def add_step(db: AnyDB, run: dict, step: dict) -> dict:
         "cost_usd": step.get("cost_usd") or 0.0,
         "error_message": step.get("error_message"),
         "attempts": step.get("attempts") or 1,
+        "idempotency_key": step.get("idempotency_key"),
+        "deduped": bool(step.get("deduped")),
     })
     db.add(RUN_STEPS, row)
     run["step_count"] = seq
@@ -721,6 +723,7 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
         "duration_ms": run.get("duration_ms"),
         "pending_approval": run.get("pending_approval"),
         "approval_decision": run.get("approval_decision"),
+        "last_approval": run.get("last_approval"),
         "created_at": run.get("created_at"),
         "steps": [
             {
@@ -743,6 +746,8 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
                 "cost_usd": s.get("cost_usd") or 0.0,
                 "error_message": s.get("error_message"),
                 "attempts": s.get("attempts") or 1,
+                "idempotency_key": s.get("idempotency_key"),
+                "deduped": bool(s.get("deduped")),
                 "created_at": s.get("created_at"),
             }
             for s in (steps or [])

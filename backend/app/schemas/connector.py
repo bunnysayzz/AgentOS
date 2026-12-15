@@ -28,6 +28,9 @@ class ConnectionResponse(BaseModel):
     workspace_id: str
     name: str
     status: str
+    health: str = "unknown"
+    last_tested_at: str | None = None
+    last_error: str | None = None
     created_at: str
     updated_at: str | None = None
 

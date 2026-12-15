@@ -321,7 +321,7 @@ DEFAULT_MAX_OUTPUT_TOKENS = 1024
 _CHARS_PER_TOKEN = 4
 
 
-def estimate_call_cost_usd(model: str, messages, max_tokens: int | None, db=None) -> float:
+def estimate_call_cost_usd(model: str, messages, max_tokens: int | None, db=None, tools=None) -> float:
     """Max cost of the next model call, in USD.
 
     Input tokens are estimated from message text length; output tokens
@@ -340,6 +340,8 @@ def estimate_call_cost_usd(model: str, messages, max_tokens: int | None, db=None
         tool_calls = message.get("tool_calls") if isinstance(message, dict) else getattr(message, "tool_calls", None)
         if tool_calls:
             chars += len(json.dumps(tool_calls, default=str))
+    if tools:
+        chars += len(json.dumps(tools, default=str))
     input_tokens = max(1, chars // _CHARS_PER_TOKEN)
     output_tokens = int(max_tokens) if max_tokens else DEFAULT_MAX_OUTPUT_TOKENS
     # Conservative estimate: an unpriced model is assumed expensive
@@ -353,7 +355,7 @@ def estimate_call_cost_usd(model: str, messages, max_tokens: int | None, db=None
 
 def check_reservation(
     db, workspace_id: str | None, budget: dict, run_cost_usd: float, model: str, messages, max_tokens: int | None,
-    agent_id: str | None = None, user_id: str | None = None,
+    agent_id: str | None = None, user_id: str | None = None, tools=None,
 ) -> None:
     """Reserve the next call against every budget that applies.
 
@@ -367,7 +369,7 @@ def check_reservation(
     check reads that scope's spend from the same llm_calls ledger and
     never touches other agents' or users' runs.
     """
-    estimate = estimate_call_cost_usd(model, messages, max_tokens, db=db)
+    estimate = estimate_call_cost_usd(model, messages, max_tokens, db=db, tools=tools)
     max_cost = budget.get("max_cost_usd")
     if max_cost is not None and (run_cost_usd or 0.0) + estimate > float(max_cost):
         raise BudgetExceededError(

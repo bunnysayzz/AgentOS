@@ -1336,6 +1336,7 @@ async def _enforce_reservation(
     agent_id: str | None = None,
     user_id: str | None = None,
     standalone: bool = False,
+    tools: list[dict] | None = None,
 ) -> None:
     """The one budget enforcement point, inside the gateway.
 
@@ -1362,7 +1363,7 @@ async def _enforce_reservation(
         guardrails.check_reservation(
             db, workspace_id, budget or {}, run_cost,
             model, messages, max_tokens,
-            agent_id=agent_id, user_id=user_id,
+            agent_id=agent_id, user_id=user_id, tools=tools,
         )
     except guardrails.BudgetExceededError as exc:
         if standalone:
@@ -1683,10 +1684,15 @@ async def route(
             user_id=user_id, agent_id=agent_id,
             execution_id=execution_id, budget=budget,
         )
+    if not request.max_tokens:
+        # Reservation assumes a cap; the provider call must send the
+        # same cap or actual spend can blow past the reservation.
+        request.max_tokens = 1024
     await _enforce_reservation(
         db, run, workspace_id, budget,
         request.model, request.messages, request.max_tokens,
         agent_id=agent_id, user_id=user_id, standalone=standalone,
+        tools=tools,
     )
     # The ledger joins the call to the run: the caller's execution id
     # when one was given, else the gateway run id (same rule the
@@ -2295,6 +2301,8 @@ async def stream_chat_completion(
         )
         # The one reservation for this streamed call: _begin only
         # creates the run row now, so the check lives here, once.
+        if not request.max_tokens:
+            request.max_tokens = 1024
         await _enforce_reservation(
             db, gateway_run, workspace_id, None,
             request.model, request.messages, request.max_tokens,

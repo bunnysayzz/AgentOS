@@ -101,7 +101,7 @@ function TeamsContent({ wsId }: { wsId: string }) {
     queryFn: () => fetchTeams({ workspaceId: wsId }),
     enabled: !!wsId,
   })
-  const { data: agentsData } = useQuery({
+  const { data: agentsData, isLoading: agentsLoading } = useQuery({
     queryKey: keys.agents(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/agents/`).then((r) => r.data),
     enabled: !!wsId,
@@ -183,6 +183,10 @@ function TeamsContent({ wsId }: { wsId: string }) {
               title="Creating teams needs an account"
             >
               <PlusIcon size={16} /> New team
+            </Link>
+          ) : canWrite && !agentsLoading && agents.length === 0 ? (
+            <Link to="/agents" className="btn-primary flex items-center gap-2">
+              Create an agent first
             </Link>
           ) : canWrite ? (
             <button

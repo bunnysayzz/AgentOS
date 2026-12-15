@@ -28,6 +28,7 @@ from app.core.db import AnyDB, now_iso, stamp
 from app.core.enums import ToolAuthType, ToolType
 from app.schemas.tool import ToolCreate
 from app.services import secret_service, tool_service
+from app.services.health_state import health_state
 from app.services.connectors import REGISTRY
 from app.services.connectors.sdk import (
     Connector,
@@ -78,6 +79,9 @@ def _public_connection(row: dict) -> dict:
         "workspace_id": str(row.get("workspace_id")),
         "name": row.get("name") or row.get("connector_id"),
         "status": row.get("status") or "connected",
+        "health": health_state(row.get("last_tested_at"), row.get("last_error"), row.get("status")),
+        "last_tested_at": row.get("last_tested_at"),
+        "last_error": row.get("last_error"),
         "created_at": row.get("created_at"),
         "updated_at": row.get("updated_at"),
     }
@@ -145,6 +149,9 @@ def catalog(db: AnyDB, workspace_id: str) -> dict:
                 "id": str(r.get("id")),
                 "name": r.get("name") or connector.name,
                 "status": r.get("status") or "connected",
+                "health": health_state(r.get("last_tested_at"), r.get("last_error"), r.get("status")),
+                "last_tested_at": r.get("last_tested_at"),
+                "last_error": r.get("last_error"),
                 "created_at": r.get("created_at"),
                 "tool_count": tool_counts.get(str(r.get("id")), 0),
             }
@@ -246,6 +253,8 @@ async def connect(
         "connector_id": connector.id,
         "name": (name or "").strip() or connector.name,
         "status": "connected",
+        "last_tested_at": None,
+        "last_error": None,
         "encrypted_credentials": _encrypt_credentials(cleaned),
         "created_by": str(user_id) if user_id else None,
         "deleted_at": None,
@@ -324,14 +333,14 @@ async def test_connection(
     try:
         detail = await connector.test_handler(ctx)
     except ConnectorError as exc:
-        _record_test(db, row, ok=False)
+        _record_test(db, row, ok=False, detail=ctx.redact(exc.message))
         return {"ok": False, "detail": ctx.redact(exc.message)}
     except Exception as exc:  # never leak a stack or a secret
         logger.warning(
             "connector test failed connection=%s error=%s",
             connection_id, exc.__class__.__name__,
         )
-        _record_test(db, row, ok=False)
+        _record_test(db, row, ok=False, detail=ctx.redact(f"Test failed: {exc}"))
         return {"ok": False, "detail": ctx.redact(f"Test failed: {exc}")}
     _record_test(db, row, ok=True)
     logger.info(
@@ -341,9 +350,10 @@ async def test_connection(
     return {"ok": True, "detail": ctx.redact(detail)}
 
 
-def _record_test(db: AnyDB, row: dict, *, ok: bool) -> None:
+def _record_test(db: AnyDB, row: dict, *, ok: bool, detail: str | None = None) -> None:
     row["status"] = "connected" if ok else "error"
     row["last_tested_at"] = now_iso()
+    row["last_error"] = None if ok else (detail or "Connection test failed")[:500]
     db.set(CONNECTOR_CONNECTIONS, str(row["id"]), row)
 
 
@@ -370,7 +380,7 @@ async def run_action(
     Caller errors (unknown connection/action, bad params) raise
     ConnectorServiceError with the HTTP status for the router.
     """
-    connector, _row, ctx = _context(db, workspace_id, connection_id)
+    connector, row, ctx = _context(db, workspace_id, connection_id)
     action = connector.action(action_name)
     if action is None:
         raise _not_found("Action")
@@ -379,6 +389,7 @@ async def run_action(
     try:
         result = await action.handler(ctx, clean_params)
     except ConnectorError as exc:
+        _record_test(db, row, ok=False, detail=ctx.redact(exc.message))
         logger.info(
             "connector action failed connection=%s action=%s status=%s",
             connection_id, action_name, exc.status_code,
@@ -393,6 +404,7 @@ async def run_action(
             },
         }
     except Exception as exc:
+        _record_test(db, row, ok=False, detail=ctx.redact(f"Action failed: {exc}"))
         logger.warning(
             "connector action crashed connection=%s action=%s error=%s",
             connection_id, action_name, exc.__class__.__name__,
@@ -402,6 +414,7 @@ async def run_action(
             "detail": ctx.redact(f"Action failed: {exc}"),
             "result": {"error": ctx.redact(f"Action failed: {exc}")},
         }
+    _record_test(db, row, ok=True)
     logger.info(
         "connector action ok connection=%s action=%s write=%s duration_ms=%d",
         connection_id, action_name, action.write,

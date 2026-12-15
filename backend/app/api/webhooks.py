@@ -28,7 +28,7 @@ import json
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 
 from app.core.database import get_db
 from app.core.db import AnyDB
@@ -165,6 +165,7 @@ async def _start_run_target(db: AnyDB, target_type: str, target_id: str, payload
 
 @router.post("/{token}", status_code=status.HTTP_202_ACCEPTED)
 async def trigger_webhook(
+    request: Request,
     token: str,
     payload: Any = Body(default=None),
     test: bool = Query(False, description="Test path: test execution, works for drafts"),
@@ -197,7 +198,29 @@ async def trigger_webhook(
     workspace_id = str(
         (token_row or {}).get("workspace_id") or workflow.get("workspace_id") or ""
     )
-    dedupe = inbound_webhooks.dedupe_key(token, payload)
+    delivery_id = (
+        request.headers.get("x-github-delivery")
+        or request.headers.get("idempotency-key")
+        or request.headers.get("x-delivery-id")
+    )
+    dedupe = inbound_webhooks.dedupe_key(token, payload, test=test, delivery_id=delivery_id)
+    # Claim before start: concurrent identical deliveries race here,
+    # only the claim winner runs the target.
+    import time as _time
+    from app.core.collections import IDEMPOTENCY_KEYS
+    from app.core.db import stamp as _stamp
+    claim_id = f"webhook:{dedupe}:{int(_time.time() // 300)}"
+    if not db.set_if_absent(IDEMPOTENCY_KEYS, claim_id, _stamp({"id": claim_id, "status": "started"})):
+        prior = inbound_webhooks.find_recent_delivery(db, dedupe)
+        if prior is not None:
+            try:
+                response = json.loads(prior.get("response_body") or "{}")
+            except json.JSONDecodeError:
+                response = {}
+            response = dict(response)
+            response["deduped"] = True
+            return response
+        return {"deduped": True, "status": "in_progress"}
 
     # Replay inside the window: answer from the first delivery record.
     prior = inbound_webhooks.find_recent_delivery(db, dedupe)

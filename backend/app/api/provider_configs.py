@@ -16,6 +16,7 @@ from app.schemas.mcp import (
     ProviderModelsResponse,
 )
 from app.services import provider_service
+from app.services.health_state import health_state
 
 
 def _require_provider_write(db, current_user) -> None:
@@ -86,6 +87,9 @@ async def list_providers(
             key_hint=provider_service.masked_key_hint(c.get("encrypted_api_key")),
             is_configured=c.get("is_active", False),
             base_url=c.get("base_url"),
+            health=health_state(c.get("last_tested_at"), c.get("last_error")),
+            last_tested_at=c.get("last_tested_at"),
+            last_error=c.get("last_error"),
             created_at=c.get("created_at"),
         )
         for c in configs
@@ -137,6 +141,9 @@ async def get_provider(
         key_hint=provider_service.masked_key_hint(config.get("encrypted_api_key")),
         is_configured=config.is_active,
         base_url=config.base_url,
+        health=health_state(config.get("last_tested_at"), config.get("last_error")),
+        last_tested_at=config.get("last_tested_at"),
+        last_error=config.get("last_error"),
         created_at=config.created_at,
     )
 
@@ -165,6 +172,9 @@ async def upsert_provider(
         key_hint=provider_service.masked_key_hint(config.get("encrypted_api_key")),
         is_configured=config.is_active,
         base_url=config.base_url,
+        health=health_state(config.get("last_tested_at"), config.get("last_error")),
+        last_tested_at=config.get("last_tested_at"),
+        last_error=config.get("last_error"),
         created_at=config.created_at,
     )
 

@@ -42,7 +42,11 @@ interface ConnectorConnection {
   id: string
   name?: string
   status?: string
+  health?: string
+  last_tested_at?: string | null
+  last_error?: string | null
   created_at?: string
+  tool_count?: number
 }
 
 interface Connector {
@@ -513,19 +517,30 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
                             <p className="text-sm font-medium text-surface-100 truncate">
                               {connection.name || connector.name}
                             </p>
-                            {connection.status && (
-                              <span className={cn(
-                                'px-2 py-0.5 rounded-full text-[10px] font-medium capitalize border',
-                                /connected|active|ok/i.test(connection.status)
-                                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                            <span className={cn(
+                              'px-2 py-0.5 rounded-full text-[10px] font-medium capitalize border',
+                              connection.health === 'healthy'
+                                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                                : connection.health === 'error'
+                                  ? 'bg-red-500/10 text-red-400 border-red-500/20'
                                   : 'bg-amber-500/10 text-amber-400 border-amber-500/20',
-                              )}>
-                                {connection.status}
-                              </span>
-                            )}
+                            )}>
+                              {connection.health === 'healthy' ? 'Healthy'
+                                : connection.health === 'error' ? 'Needs reconnect'
+                                : connection.health === 'stale' ? 'Stale, test again'
+                                : 'Not tested yet'}
+                            </span>
                           </div>
                           {formatDate(connection.created_at) && (
                             <p className="text-xs text-surface-500 mt-0.5">Connected {formatDate(connection.created_at)}</p>
+                          )}
+                          <p className="text-xs text-surface-500 mt-0.5">
+                            {connection.last_tested_at
+                              ? `Last checked ${formatDate(connection.last_tested_at)}`
+                              : 'Never checked. Test the connection to verify it works.'}
+                          </p>
+                          {connection.last_error && (
+                            <p className="text-xs text-red-400 mt-1">{connection.last_error}</p>
                           )}
                           {test && (
                             <p

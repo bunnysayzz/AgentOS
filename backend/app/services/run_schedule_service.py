@@ -25,7 +25,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.core.collections import RUN_SCHEDULES, WORKSPACES
+from app.core.collections import RUN_SCHEDULES, SCHEDULER_CLAIMS, WORKSPACES
 from app.core.db import AnyDB, now_iso, stamp
 from app.core.scheduler import cron_matches, parse_cron_field, validate_cron
 from app.services import (
@@ -425,6 +425,34 @@ async def fire_due_schedules(db: AnyDB, now: datetime | None = None) -> int:
                 schedule.get("id"), schedule.get("workspace_id"),
             )
             continue
+        # Missed-fire dead-man: next_run_at long past and no run since
+        # means a tick was skipped. Alert once, do not catch-up spend.
+        try:
+            nxt = schedule.get("next_run_at")
+            if nxt and schedule.get("schedule_type") == "cron":
+                nxt_dt = datetime.fromisoformat(str(nxt).replace("Z", "+00:00"))
+                if nxt_dt.tzinfo is None:
+                    nxt_dt = nxt_dt.replace(tzinfo=timezone.utc)
+                last = schedule.get("last_run_at") or ""
+                if nxt_dt < now - timedelta(minutes=2) and str(last) < str(nxt):
+                    alert_id = f"schedule-missed:{schedule['id']}:{nxt}"
+                    if db.set_if_absent(SCHEDULER_CLAIMS, alert_id, {"id": alert_id}):
+                        schedule["last_error"] = f"missed scheduled run at {nxt}"
+                        schedule["next_run_at"] = _compute_next_run(schedule, now)
+                        schedule["updated_at"] = now_iso()
+                        db.set(RUN_SCHEDULES, schedule["id"], schedule)
+                        try:
+                            from app.services import outbound_webhooks
+                            await outbound_webhooks.dispatch_event(
+                                db, str(schedule.get("workspace_id") or ""),
+                                "schedule.missed",
+                                {"schedule_id": str(schedule["id"]), "missed_at": str(nxt)},
+                            )
+                        except Exception:
+                            pass
+                        continue
+        except Exception:
+            pass
         try:
             due = False
             if schedule.get("schedule_type") == "once":
@@ -453,6 +481,9 @@ async def fire_due_schedules(db: AnyDB, now: datetime | None = None) -> int:
             logger.warning("schedule %s skipped: %s", schedule.get("id"), exc)
             continue
 
+        claim_id = f"schedule:{schedule['id']}:{now.strftime('%Y-%m-%dT%H:%M')}"
+        if not db.set_if_absent(SCHEDULER_CLAIMS, claim_id, {"id": claim_id}):
+            continue
         # Mark fired first: one-time schedules disable themselves, cron
         # schedules get their next run recomputed from now.
         schedule["last_run_at"] = now.isoformat()

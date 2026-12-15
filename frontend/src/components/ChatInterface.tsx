@@ -41,7 +41,7 @@ export interface RunEvent {
   usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; cost_usd?: number }
   error?: string
   status?: string
-  pending_approval?: { tool?: string; tool_call_id?: string; args?: Record<string, unknown>; reason?: string } | null
+  pending_approval?: { tool?: string; tool_call_id?: string; args?: Record<string, unknown>; args_redacted?: Record<string, unknown>; reason?: string; requested_at?: string; expires_at?: string } | null
 }
 
 /** What a continue decision returns: the resumed run's envelope. */
@@ -54,6 +54,18 @@ export interface RunDecisionResult {
 
 /** Terminal run statuses: the stored run row only ever ends in one of these. */
 const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'cancelled', 'paused', 'awaiting_approval']
+
+function approvalDetail(p?: RunEvent['pending_approval']): string | undefined {
+  if (!p) return undefined
+  const lines: string[] = []
+  if (p.reason) lines.push(`Why: ${p.reason}`)
+  const args = p.args_redacted ?? p.args
+  if (args && Object.keys(args).length > 0) {
+    lines.push(`It will run with:\n${JSON.stringify(args, null, 2)}`)
+  }
+  if (p.expires_at) lines.push(`Approval expires ${new Date(p.expires_at).toLocaleString()}. After that the write will not run.`)
+  return lines.length ? lines.join('\n') : undefined
+}
 
 /** How often the stream-end reconcile re-reads the stored run, and for
  * how long: a long orchestrator or team run outlives the 60s stream
@@ -287,7 +299,7 @@ export default function ChatInterface({
   // A run parked at an approval gate: the bubble shows Approve /
   // Reject instead of an error, and the decision resumes the run
   // from its checkpoint through the runs continue endpoint.
-  const [paused, setPaused] = useState<{ runId: string; msgId: string; tool?: string } | null>(null)
+  const [paused, setPaused] = useState<{ runId: string; msgId: string; tool?: string; detail?: string } | null>(null)
   const [deciding, setDeciding] = useState(false)
 
   // The inspector can move the run on (its own Approve/Reject): if
@@ -553,7 +565,7 @@ export default function ChatInterface({
       const decoder = new TextDecoder()
       let buffer = ''
       let streamError: string | null = null
-      let pausedInfo: { runId: string; tool?: string } | null = null
+      let pausedInfo: { runId: string; tool?: string; detail?: string } | null = null
       let emitted = false
       // A terminal event that arrived on the stream: when one did, the
       // inspector already moved on and there is nothing to reconcile.
@@ -645,6 +657,7 @@ export default function ChatInterface({
                   pausedInfo = {
                     runId: payload.run_id ?? '',
                     tool: payload.pending_approval?.tool,
+                    detail: approvalDetail(payload.pending_approval),
                   }
                 }
               } else if (payload.type === 'delta') {
@@ -707,7 +720,7 @@ export default function ChatInterface({
                 error: terminal.error_message ?? undefined, usage: terminal.usage,
               })
             } else if (status === 'paused' || status === 'awaiting_approval') {
-              pausedInfo = { runId, tool: terminal.pending_approval?.tool }
+              pausedInfo = { runId, tool: terminal.pending_approval?.tool, detail: approvalDetail(terminal.pending_approval) }
               onRunEvent?.({
                 type: 'run_paused', run_id: runId,
                 session_id: terminal.session_id ?? undefined, status,
@@ -731,12 +744,12 @@ export default function ChatInterface({
 
       if (pausedInfo?.runId) {
         const tool = pausedInfo.tool
-        setPaused({ runId: pausedInfo.runId, msgId: assistantId, tool })
+        setPaused({ runId: pausedInfo.runId, msgId: assistantId, tool, detail: pausedInfo.detail })
         setMessages((prev) => prev.map((m) => m.id === assistantId ? {
           ...m,
           content: tool
-            ? `Run paused — "${tool}" needs your approval before it runs.`
-            : 'Run paused — waiting for your approval.',
+            ? `Run paused. "${tool}" needs your approval before it runs.${pausedInfo.detail ? `\n\n${pausedInfo.detail}` : ''}`
+            : 'Run paused. Waiting for your approval.',
         } : m))
       }
 

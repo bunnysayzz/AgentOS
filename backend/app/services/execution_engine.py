@@ -18,6 +18,7 @@ never raises out of the background task.
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import random
@@ -27,7 +28,8 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from app.core.db import AnyDB
+from app.core.collections import IDEMPOTENCY_KEYS
+from app.core.db import AnyDB, now_iso, stamp
 from app.core.enums import (
     EventSeverity,
     ExecutionStatus,
@@ -414,6 +416,25 @@ def _retry_config(tool: dict) -> tuple[int, float, float]:
     return max_retries, backoff, max_backoff
 
 
+def _is_write_tool(tool: dict) -> bool:
+    params = tool.get("parameters") or {}
+    if params.get("connector_write"):
+        return True
+    return str(params.get("method") or "").upper() in ("POST", "PUT", "PATCH", "DELETE")
+
+
+def idempotency_key_for(tool: dict, params, run_id=None, execution_id=None) -> str:
+    raw = json.dumps(
+        {
+            "run": str(run_id or execution_id or ""),
+            "tool": str(tool.get("id") or tool.get("slug") or ""),
+            "params": params or {},
+        },
+        sort_keys=True, default=str,
+    )
+    return hashlib.sha256(raw.encode()).hexdigest()[:32]
+
+
 async def run_tool(
     db: AnyDB,
     tool: dict,
@@ -423,6 +444,7 @@ async def run_tool(
     run_id: str | None = None,
     workspace_id: str | None = None,
     max_retries: int | None = None,
+    idempotency_key: str | None = None,
 ) -> tuple[dict, int]:
     """Execute one tool call with per-tool retry and a circuit breaker.
 
@@ -448,6 +470,34 @@ async def run_tool(
     a transient failure once.
     """
     tool_id = str(tool.get("id") or tool.get("slug") or "unknown")
+    is_write = _is_write_tool(tool)
+    # Writes never auto-retry, whatever the stored retry config says:
+    # a timeout after commit would double-send.
+    if is_write:
+        max_retries = 0
+    idem_key = None
+    if is_write and (run_id or execution_id or idempotency_key):
+        idem_key = idempotency_key or idempotency_key_for(
+            tool, params, run_id=run_id, execution_id=execution_id
+        )
+        claimed = db.set_if_absent(IDEMPOTENCY_KEYS, idem_key, stamp({
+            "id": idem_key, "tool_id": tool_id, "run_id": run_id,
+            "execution_id": execution_id, "status": "started",
+            "workspace_id": workspace_id or tool.get("workspace_id"),
+        }))
+        if not claimed:
+            prior = db.get(IDEMPOTENCY_KEYS, idem_key) or {}
+            if prior.get("status") == "completed" and isinstance(prior.get("result"), dict):
+                return {**prior["result"], "idempotency_key": idem_key, "deduped": True}, 0
+            return {
+                "ok": False,
+                "error": (
+                    "This write may already have been sent (same "
+                    "idempotency key, outcome unknown). Not resending. "
+                    "Check the target system before retrying."
+                ),
+                "idempotency_key": idem_key, "deduped": True,
+            }, 0
     blocked = circuit_breaker.check_breaker(tool_id)
     if blocked:
         return {"ok": False, "error": blocked}, 0
@@ -472,6 +522,17 @@ async def run_tool(
         circuit_breaker.record_success(tool_id)
     else:
         circuit_breaker.record_failure(tool_id)
+    if idem_key:
+        result = {**result, "idempotency_key": idem_key, "deduped": False}
+        row = db.get(IDEMPOTENCY_KEYS, idem_key) or {"id": idem_key}
+        row.update({
+            "status": "completed" if result.get("ok") else "failed",
+            "result": result if result.get("ok") else None,
+            "completed_at": now_iso(),
+        })
+        # Failed writes keep the claim: outcome may be ambiguous
+        # (timeout after commit), so a same-key retry must not resend.
+        db.set(IDEMPOTENCY_KEYS, idem_key, row)
     return result, attempts
 
 
