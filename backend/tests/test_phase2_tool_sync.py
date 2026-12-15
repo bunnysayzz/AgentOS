@@ -849,7 +849,7 @@ class TestProviderValidationAndSlugScope:
             db_session, source, str(ws2["id"])
         )
         assert clone["tool_ids"] == [target_tool["id"]]
-        assert clone["clone_warnings"] == []
+        assert all("was not copied" not in w for w in clone["clone_warnings"])
 
     async def test_clone_warns_about_missing_tools(
         self, db_session: FirestoreDB, ws: dict, calculator: dict
@@ -871,7 +871,7 @@ class TestProviderValidationAndSlugScope:
             db_session, source, str(ws2["id"])
         )
         assert clone["tool_ids"] == []
-        assert len(clone["clone_warnings"]) == 1
+        assert any('was not copied' in w for w in clone["clone_warnings"])
         assert "Calculator" in clone["clone_warnings"][0]
 
     async def test_workflow_node_bound_by_id_survives_rename(

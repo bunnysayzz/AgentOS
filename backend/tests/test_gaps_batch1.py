@@ -51,7 +51,7 @@ def test_idempotency_key_stable_and_param_sensitive():
 async def test_write_tool_retry_config_cannot_double_send(db_session, monkeypatch):
     calls = {"n": 0}
 
-    async def fake_once(db, tool, params=None, execution_id=None, workspace_id=None):
+    async def fake_once(db, tool, params=None, execution_id=None, workspace_id=None, **kwargs):
         calls["n"] += 1
         return {"ok": False, "error": "timeout", "retryable": True}
 
