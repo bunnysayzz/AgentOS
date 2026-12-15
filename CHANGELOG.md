@@ -2,6 +2,13 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.8 - 2026-12-16
+
+- Loading now uses the actual AgentOS logo image itself, revealed
+  gradually by a rising liquid wave clip over a faint ghost of the
+  same logo. No redrawn outline, no alternative icon, logo stays
+  still with no spin or zoom.
+
 ## v0.4.7 - 2026-12-16
 
 - Logo loading animation traced from the AgentOS logo itself:

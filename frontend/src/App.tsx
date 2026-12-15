@@ -58,7 +58,7 @@ function SessionTimeoutWatcher() {
 function RouteLoading() {
   return (
     <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-surface-950">
-      <LogoLoader size={96} variant="liquid" />
+      <LogoLoader size={96} />
       <span className="text-sm text-surface-400">Loading…</span>
     </div>
   )
