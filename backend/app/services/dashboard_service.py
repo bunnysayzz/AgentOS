@@ -144,8 +144,11 @@ async def _compute_dashboard_stats(
         }
 
     # ─── Global stats ────────────────────────────────────────────────────
-    workspaces, _total = await workspace_service.list_user_workspaces(db, user)
-    workspace_count = len(workspaces)
+    # Full list, not the default 50-row page: workspace_count must
+    # match the switcher, and usage must cover every workspace.
+    workspaces, workspace_count = await workspace_service.list_user_workspaces(
+        db, user, page_size=1000
+    )
 
     # LLM call usage over the window (date-bounded scan - never the full
     # collection). Scoped to the user's own workspaces: the old code read
@@ -304,7 +307,7 @@ async def _compute_workspace_resource_counts(db: AnyDB, ws_id: str) -> dict:
             asyncio.to_thread(asyncio.run, tool_service.count_workspace_tools(db, str(ws_id))),
             asyncio.to_thread(asyncio.run, _count_live(db, agent_service.AGENTS, str(ws_id))),
             asyncio.to_thread(asyncio.run, _count_live(db, workflow_service.WORKFLOWS, str(ws_id))),
-            asyncio.to_thread(asyncio.run, _count_live(db, prompt_service.PROMPTS, str(ws_id))),
+            asyncio.to_thread(asyncio.run, prompt_service.count_workspace_prompts(db, str(ws_id))),
             asyncio.to_thread(asyncio.run, _count_live(db, "secrets", str(ws_id))),
             asyncio.to_thread(asyncio.run, _count_live(db, artifact_service.ARTIFACTS, str(ws_id))),
         )

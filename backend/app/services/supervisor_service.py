@@ -128,14 +128,20 @@ async def _load_team_agents(db: AnyDB, team: dict) -> tuple[dict, dict[str, dict
     from app.services.agent_team_service import delegate_tool_name
 
     supervisor = await agent_service.get_agent_by_id(db, str(team["supervisor_agent_id"]))
-    if supervisor is None or supervisor.get("deleted_at"):
+    if supervisor is None or supervisor.get("deleted_at") or str(supervisor.get("workspace_id") or "") != str(team.get("workspace_id") or ""):
         raise TeamRunError("supervisor agent not found or deleted")
+    status_error = agent_service.agent_status_error(supervisor)
+    if status_error:
+        raise TeamRunError(status_error)
     taken: set[str] = set()
     members: dict[str, dict] = {}
     for member in team.get("members") or []:
         agent = await agent_service.get_agent_by_id(db, str(member["agent_id"]))
-        if agent is None or agent.get("deleted_at"):
+        if agent is None or agent.get("deleted_at") or str(agent.get("workspace_id") or "") != str(team.get("workspace_id") or ""):
             raise TeamRunError(f"member agent '{member.get('agent_name') or member.get('agent_id')}' not found or deleted")
+        status_error = agent_service.agent_status_error(agent)
+        if status_error:
+            raise TeamRunError(status_error)
         fresh = {
             **member,
             "agent_name": agent.get("name") or member.get("agent_name"),

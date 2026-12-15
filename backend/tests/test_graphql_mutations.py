@@ -533,13 +533,12 @@ class TestPromptMutations:
 
 
 class TestPromptEditAuth:
-    """B-P0-1b: GraphQL prompt mutations need admin (workspace) or superuser (global).
+    """Prompt roles: member creates/edits, admin deletes, viewer neither.
 
-    PR #219 fixed the REST path, but these mutations still ran on
-    ``require_workspace(..., "write")``, a member minimum, so a plain
-    member could edit a workspace prompt through the GraphQL path
-    the UI actually uses. The gate is admin now, matching the REST
-    one; global prompts stay superuser-only.
+    Sync round 2 aligned backend with the UI and the role model:
+    members create and edit prompts and versions, delete stays
+    admin-only, global prompts stay superuser-only. REST and GraphQL
+    carry the same gates.
     """
 
     async def _update_body(self, client, headers, ws_id, prompt_id):
@@ -564,7 +563,7 @@ class TestPromptEditAuth:
         assert resp.status_code == 201, resp.text
         return resp.json()
 
-    async def test_member_update_prompt_is_forbidden(
+    async def test_member_update_prompt_is_allowed(
         self, client, auth_headers, second_user, test_workspace
     ):
         if is_local_mode():
@@ -581,14 +580,7 @@ class TestPromptEditAuth:
             test_workspace["id"],
             prompt["id"],
         )
-        assert _code(body) == "FORBIDDEN"
-        one = await _gql(
-            client,
-            f"""{{ prompt(workspaceId: "{test_workspace["id"]}",
-              id: "{prompt['id']}") {{ description }} }}""",
-            auth_headers,
-        )
-        assert one["data"]["prompt"]["description"] is None
+        assert body["data"]["updatePrompt"]["description"] == "hacked"
 
     async def test_viewer_update_prompt_is_forbidden(
         self, client, auth_headers, second_user, test_workspace
@@ -609,7 +601,7 @@ class TestPromptEditAuth:
         )
         assert _code(body) == "FORBIDDEN"
 
-    async def test_member_create_prompt_is_forbidden(
+    async def test_member_create_prompt_is_allowed(
         self, client, auth_headers, second_user, test_workspace
     ):
         if is_local_mode():
@@ -626,9 +618,9 @@ class TestPromptEditAuth:
             }}""",
             second_user["auth_headers"],
         )
-        assert _code(body) == "FORBIDDEN"
+        assert body["data"]["createPrompt"]["id"]
 
-    async def test_member_delete_version_rollback_are_forbidden(
+    async def test_member_delete_forbidden_version_rollback_allowed(
         self, client, auth_headers, second_user, test_workspace
     ):
         if is_local_mode():
@@ -661,7 +653,7 @@ class TestPromptEditAuth:
             }}""",
             member,
         )
-        assert _code(version) == "FORBIDDEN"
+        assert version["data"]["createPromptVersion"]["version"] == 2
         rollback = await _gql(
             client,
             f"""mutation {{
@@ -670,7 +662,7 @@ class TestPromptEditAuth:
             }}""",
             member,
         )
-        assert _code(rollback) == "FORBIDDEN"
+        assert rollback["data"]["rollbackPromptVersion"]["version"] == 3
 
     async def test_admin_update_prompt_is_allowed(
         self, client, auth_headers, second_user, test_workspace

@@ -35,11 +35,12 @@ async def _require_admin_async(db: AnyDB, workspace_id: str, current_user: dict)
 
 class InviteCreate(BaseModel):
     email: EmailStr
-    role: str = Field("member", pattern="^(owner|admin|member|viewer)$")
+    # Invites never grant owner: ownership moves by transfer only.
+    role: str = Field("member", pattern="^(admin|member|viewer)$")
 
 
 class RoleUpdate(BaseModel):
-    role: str = Field(..., pattern="^(owner|admin|member|viewer)$")
+    role: str = Field(..., pattern="^(admin|member|viewer)$")
 
 
 class InviteAccept(BaseModel):

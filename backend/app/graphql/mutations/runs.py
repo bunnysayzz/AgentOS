@@ -235,13 +235,15 @@ async def resolve_run_agent(
 
     ctx = info.context
     require_signed_in(ctx)
-    # REST agent runs use strict membership plus the write scope,
-    # no minimum role. Mirror that exactly.
-    workspace = await require_workspace(ctx, str(workspace_id), "strict")
+    # Member or above, same as REST: a viewer cannot run.
+    workspace = await require_workspace(ctx, str(workspace_id), "write")
     require_api_key_scope("write")
     agent = await agent_service.get_agent_by_id(ctx.db, str(agent_id))
     if agent is None or str(agent.get("workspace_id") or "") != str(workspace["id"]):
         raise _not_found("Agent not found")
+    status_error = agent_service.agent_status_error(agent)
+    if status_error:
+        raise _bad_input(status_error)
     body = build_input(
         RunCreate,
         {

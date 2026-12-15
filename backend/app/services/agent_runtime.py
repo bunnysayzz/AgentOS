@@ -128,8 +128,14 @@ async def load_agent_tools(db: AnyDB, agent: dict) -> list[dict]:
         )
         if tool is not None:
             tools.append(tool)
+    mcp_off = (agent.get("config") or {}).get("mcp_tools_enabled") is False
     if bound_mcp_ids:
         sweep = [t for t in mcp_tools if str(t.get("id")) in bound_mcp_ids]
+    elif mcp_off:
+        # The user removed the last MCP tool (or a workflow node set an
+        # explicit tool list): MCP stays off instead of sweeping every
+        # enabled server back in.
+        sweep = []
     else:
         sweep = mcp_tools
     seen = {str(t.get("id")) for t in tools}

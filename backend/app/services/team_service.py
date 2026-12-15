@@ -82,6 +82,17 @@ def create_invite(
     app, so the token link the caller copies is the delivery mechanism.
     """
     email = (email or "").strip().lower()
+    if role not in ("admin", "member", "viewer"):
+        from app.services.workspace_service import WorkspaceError
+
+        raise WorkspaceError(
+            "Invites cannot grant the owner role", status_code=400
+        )
+    workspace = db.get(WORKSPACES, str(workspace_id))
+    if workspace is None or workspace.get("deleted_at"):
+        from app.services.workspace_service import WorkspaceError
+
+        raise WorkspaceError("Workspace not found", status_code=404)
 
     # A live pending invite for the same email gets a fresh token and a
     # fresh 7 day window instead of a second row.
@@ -149,6 +160,8 @@ def get_invite_by_token(db: AnyDB, token: str) -> dict:
     if invite.get("status") != "pending":
         raise WorkspaceError("This invite was already used", status_code=410)
 
+    if _workspace_name(db, invite["workspace_id"]) is None:
+        raise WorkspaceError("This workspace no longer exists", status_code=410)
     out = _public_invite(invite)
     out["workspace_name"] = _workspace_name(db, invite["workspace_id"])
     out["invited_by_name"] = _inviter_name(db, invite)
@@ -221,6 +234,13 @@ def decline_invite_by_id(db: AnyDB, invite_id: str, user: dict) -> dict:
 
 def _accept_invite_row(db: AnyDB, invite: dict, user_id: str) -> dict:
     """Create the membership for a checked invite row (single use)."""
+    from app.services.workspace_service import WorkspaceError
+
+    workspace = db.get(WORKSPACES, str(invite["workspace_id"]))
+    if workspace is None or workspace.get("deleted_at"):
+        raise WorkspaceError("This workspace no longer exists", status_code=410)
+    if invite.get("role") == "owner":
+        raise WorkspaceError("Invites cannot grant the owner role", status_code=400)
     # Already a member: the invite is spent, no duplicate row.
     for row in db.query(WORKSPACE_MEMBERS, "workspace_id", invite["workspace_id"]):
         if str(row.get("user_id")) == str(user_id):
@@ -307,9 +327,20 @@ async def update_member_role(
     updated_by: str | None = None,
 ) -> dict:
     """Update a member's role in a workspace."""
+    from app.services.workspace_service import WorkspaceError
+
+    if new_role not in ("admin", "member", "viewer"):
+        raise WorkspaceError(
+            "Role cannot be set to owner here; transfer ownership instead",
+            status_code=400,
+        )
     # Find the membership
     for row in db.query(WORKSPACE_MEMBERS, "workspace_id", workspace_id):
         if str(row.get("user_id")) == str(user_id):
+            if row.get("role") == "owner":
+                raise WorkspaceError(
+                    "Cannot change the owner's role", status_code=400
+                )
             old_role = row.get("role")
             row["role"] = new_role
             db.set(WORKSPACE_MEMBERS, row["id"], row)

@@ -1,11 +1,14 @@
 """Workspace service - CRUD, membership management, slug generation (Firestore)."""
 
+import asyncio
 import re
 
 from app.core.collections import (
     AGENTS,
     AGENT_TEAMS,
     ARTIFACTS,
+    CONNECTOR_CONNECTIONS,
+    CUSTOM_MCP_SERVERS,
     EVAL_RUNS,
     EVAL_SUITES,
     LLM_CALLS,
@@ -17,8 +20,12 @@ from app.core.collections import (
     RUNS,
     SECRETS,
     SUBSCRIPTIONS,
+    TEAM_INVITES,
+    TOKENS,
     TOOLS,
+    WORKFLOW_EXECUTIONS,
     WORKFLOWS,
+    WORKSPACE_PROVIDER_CONFIGS,
     WORKSPACES,
 )
 from app.core.config import settings
@@ -217,6 +224,9 @@ def _is_personal_workspace(row: dict, user: dict) -> bool:
     return bool(row.get("is_personal")) or row.get("name") == PERSONAL_WORKSPACE_NAME
 
 
+_personal_locks: dict[str, asyncio.Lock] = {}
+
+
 async def ensure_personal_workspace(
     db: AnyDB, user: dict, rows: list[dict] | None = None
 ) -> dict:
@@ -224,12 +234,38 @@ async def ensure_personal_workspace(
 
     Idempotent: repeat calls find the existing Personal workspace (by
     flag, or by name + owner for pre-flag rows) and create nothing.
+    A per-user lock stops two concurrent first calls creating two
+    Personals; the loser re-reads inside the lock and finds the
+    winner's row. Single-process app, same pattern as gallery clone.
     """
-    if rows is None:
-        rows, _total = await list_user_workspaces(db, user, page_size=1000)
-        for row in rows:
-            if _is_personal_workspace(row, user):
-                return row
+    lock = _personal_locks.setdefault(str(user.get("id") or ""), asyncio.Lock())
+    async with lock:
+        return await _ensure_personal_workspace_locked(db, user, rows)
+
+
+async def _ensure_personal_workspace_locked(
+    db: AnyDB, user: dict, rows: list[dict] | None = None
+) -> dict:
+    # Re-read directly (never via list_user_workspaces, which calls
+    # back into ensure and would deadlock on the lock): the caller's
+    # rows may predate a concurrent create, and the lock only
+    # deduplicates if the loser sees the winner's row.
+    member_ws = {
+        str(r["workspace_id"])
+        for r in db.query(MEMBERS, "user_id", user["id"])
+        if r.get("workspace_id")
+    }
+    fresh = [
+        r for r in db.query(WORKSPACES)
+        if not r.get("deleted_at") and r["id"] in member_ws
+    ]
+    for row in fresh:
+        if _is_personal_workspace(row, user):
+            rows = [row]
+            break
+    else:
+        if rows is None:
+            rows = fresh
     for row in rows:
         if _is_personal_workspace(row, user):
             if not row.get("is_personal"):
@@ -287,6 +323,10 @@ async def list_user_workspaces(
             and not (r.get("is_demo") and str(r.get("owner_id") or "") != user_id)
         ]
         rows.sort(key=lambda r: (r.get("updated_at") or "", r.get("created_at") or ""), reverse=True)
+        # Personal is pinned first: sorted by updated_at alone, an old
+        # Personal fell off the first page once the user had more
+        # workspaces than the page size, and the switcher lost it.
+        rows.sort(key=lambda r: 0 if _is_personal_workspace(r, user) else 1)
         for r in rows:
             r["member_count"] = _member_count(db, r["id"])
             r["role"] = role_by_ws.get(r["id"])
@@ -373,9 +413,26 @@ async def delete_workspace(db: AnyDB, workspace: dict) -> None:
     orchestrators, workflows, evals, webhook subscriptions): they used
     to stay live and listable after the workspace was gone.
     """
+    if workspace.get("is_personal"):
+        raise WorkspaceError(
+            "Personal workspace cannot be deleted. It is your default "
+            "workspace; delete or leave your other workspaces instead.",
+            status_code=400,
+        )
     deleted_at = now_iso()
     workspace["deleted_at"] = deleted_at
     db.set(WORKSPACES, workspace["id"], workspace)
+    # Secrets-bearing rows are hard-deleted, not soft-deleted: a
+    # connector credential or MCP secret must not sit in the store
+    # after its workspace is gone.
+    for collection in (CONNECTOR_CONNECTIONS, CUSTOM_MCP_SERVERS, SECRETS):
+        for row in db.query(collection, "workspace_id", str(workspace["id"])):
+            db.delete(collection, row["id"])
+    # Invites and memberships die with the workspace: a pending invite
+    # must never create a membership in a deleted workspace.
+    for collection in (TEAM_INVITES, MEMBERS):
+        for row in db.query(collection, "workspace_id", str(workspace["id"])):
+            db.delete(collection, row["id"])
     for schedule in db.query(RUN_SCHEDULES, "workspace_id", str(workspace["id"])):
         if schedule.get("deleted_at"):
             continue
@@ -402,11 +459,13 @@ _CHILD_COLLECTIONS = (
     RUNS,
     LLM_CALLS,
     MEMORY,
-    SECRETS,
     ARTIFACTS,
     AGENT_TEAMS,
     ORCHESTRATORS,
     WORKFLOWS,
+    WORKFLOW_EXECUTIONS,
+    WORKSPACE_PROVIDER_CONFIGS,
+    TOKENS,
     EVAL_SUITES,
     EVAL_RUNS,
     SUBSCRIPTIONS,
@@ -420,6 +479,11 @@ async def add_member(
     db: AnyDB, workspace: dict, member_in: WorkspaceMemberAdd
 ) -> dict:
     """Add a member to a workspace."""
+    if member_in.role == MembershipRole.OWNER:
+        raise WorkspaceError(
+            "Members cannot be added as owner; transfer ownership instead",
+            status_code=400,
+        )
     user = auth_service.get_user_by_id(db, member_in.user_id)
     if user is None:
         raise WorkspaceError("User not found", status_code=404)
@@ -444,6 +508,11 @@ async def update_member_role(
     new_role: MembershipRole,
 ) -> dict:
     """Update a member's role in a workspace."""
+    if new_role == MembershipRole.OWNER:
+        raise WorkspaceError(
+            "Role cannot be set to owner here; transfer ownership instead",
+            status_code=400,
+        )
     membership = await get_workspace_membership(db, user_id, workspace["id"])
     if membership is None:
         raise MembershipNotFoundError()
@@ -466,6 +535,39 @@ async def remove_member(db: AnyDB, workspace: dict, user_id: str) -> None:
         raise WorkspaceError("Cannot remove the workspace owner", status_code=400)
 
     db.delete(MEMBERS, membership["id"])
+
+
+async def transfer_ownership(
+    db: AnyDB, workspace: dict, new_owner_id: str
+) -> dict:
+    """Transfer ownership to an existing member (owner-only caller).
+
+    The old owner becomes admin, the workspace owner_id follows, and
+    exactly one owner exists at every step. Personal workspaces
+    cannot be transferred.
+    """
+    if workspace.get("is_personal"):
+        raise WorkspaceError(
+            "Personal workspace cannot be transferred", status_code=400
+        )
+    target = await get_workspace_membership(db, str(new_owner_id), workspace["id"])
+    if target is None:
+        raise WorkspaceError(
+            "New owner must already be a member of this workspace",
+            status_code=400,
+        )
+    if target.get("role") == MembershipRole.OWNER.value:
+        raise WorkspaceError("That member is already the owner", status_code=400)
+    for row in db.query(MEMBERS, "workspace_id", str(workspace["id"])):
+        if row.get("role") == MembershipRole.OWNER.value:
+            row["role"] = MembershipRole.ADMIN.value
+            db.set(MEMBERS, row["id"], row)
+    target["role"] = MembershipRole.OWNER.value
+    db.set(MEMBERS, target["id"], target)
+    workspace["owner_id"] = str(new_owner_id)
+    workspace["updated_at"] = now_iso()
+    db.set(WORKSPACES, workspace["id"], workspace)
+    return workspace
 
 
 async def list_members(db: AnyDB, workspace: dict) -> list[dict]:

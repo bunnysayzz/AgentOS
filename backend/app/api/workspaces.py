@@ -3,6 +3,7 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel
 
 from app.api.deps import (
     get_current_active_user,
@@ -333,8 +334,37 @@ async def delete_workspace(
     db: AnyDB = Depends(get_db),
 ):
     """Delete a workspace (Owner only)."""
-    await workspace_service.delete_workspace(db, workspace)
+    try:
+        await workspace_service.delete_workspace(db, workspace)
+    except workspace_service.WorkspaceError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     return None
+
+
+class WorkspaceTransfer(BaseModel):
+    user_id: UUID
+
+
+@router.post("/{workspace_id}/transfer", response_model=WorkspaceResponse)
+async def transfer_workspace(
+    body: WorkspaceTransfer,
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.OWNER)),
+    db: AnyDB = Depends(get_db),
+):
+    """Transfer ownership to an existing member (Owner only).
+
+    The old owner becomes admin. Personal cannot be transferred.
+    """
+    try:
+        workspace = await workspace_service.transfer_ownership(
+            db, workspace, str(body.user_id)
+        )
+    except workspace_service.WorkspaceError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    resp = WorkspaceResponse.model_validate(workspace)
+    resp.member_count = await workspace_service.get_member_count(db, workspace.id)
+    resp.role = MembershipRole.ADMIN.value
+    return resp
 
 
 # ─── Membership Management ────────────────────────────────
