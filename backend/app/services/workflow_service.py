@@ -1148,7 +1148,7 @@ async def _node_is_write_tool(db: AnyDB, node: dict) -> bool:
 
 async def _agent_has_write_tool(db: AnyDB, agent: dict) -> bool:
     """True when any tool bound to the agent writes outside AgentOS."""
-    from app.services import connector_service, tool_service
+    from app.services import tool_service
 
     for tool_id in agent.get("tool_ids") or []:
         tid = str(tool_id)
@@ -1158,8 +1158,12 @@ async def _agent_has_write_tool(db: AnyDB, agent: dict) -> bool:
         tool = await tool_service.get_tool_by_id(db, tid)
         if tool is None:
             continue
-        if connector_service.action_is_write(tool):
-            return True
+        params = tool.get("parameters") or {}
+        if params.get("connector_action"):
+            # Connector tools carry their write flag on the row.
+            if params.get("connector_write"):
+                return True
+            continue
         if str(tool.get("slug") or "").strip().lower() not in READ_ONLY_BUILTIN_TOOL_SLUGS:
             return True
     return False

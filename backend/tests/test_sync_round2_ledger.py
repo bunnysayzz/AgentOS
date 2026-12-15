@@ -62,8 +62,8 @@ class TestTotalUsage:
         _ledger_row(db_session, parent["id"], ws["id"], 10, 5, 0.01)
         _ledger_row(db_session, child["id"], ws["id"], 20, 7, 0.02)
 
-        await run_store.refresh_run_usage(db_session, parent)
-        await run_store.refresh_child_usage(db_session, parent)
+        run_store.refresh_run_usage(db_session, parent)
+        run_store.refresh_child_usage(db_session, parent)
         public = run_store.public_run(parent)
         assert public["usage"]["total_tokens"] == 15
         assert public["child_tokens"] == 27
