@@ -2,6 +2,15 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.8 - 2026-12-16
+
+- Loading mark replaced with the approved logo recreation: robot head
+  floats, eyes blink, the five platform tiles light in sequence,
+  indeterminate bar, no fake percent and no artificial delay. Used only
+  where real loading happens (route chunks, session restore); small
+  inline spinners are unchanged. Dark mode lifts the platform edges,
+  reduced motion shows the static mark.
+
 ## v0.4.7 - 2026-12-16
 
 - Logo loading animation traced from the AgentOS logo itself:

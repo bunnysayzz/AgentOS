@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Outlet } from 'react-router-dom'
 import { useAuthStore } from '@/stores/authStore'
+import { LogoLoader } from './LogoLoader'
 
 /**
  * Use zustand persist's built-in hydration tracking via useSyncExternalStore
@@ -42,7 +43,7 @@ export default function ProtectedRoute() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-surface-950">
         <div className="flex flex-col items-center gap-3">
-          <div className="w-8 h-8 border-2 border-primary-500 border-t-transparent rounded-full animate-spin" />
+          <LogoLoader size={180} />
           <p className="text-surface-400 text-sm">Loading...</p>
         </div>
       </div>
