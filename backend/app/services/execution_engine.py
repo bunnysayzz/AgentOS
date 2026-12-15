@@ -2831,6 +2831,7 @@ async def _run_workflow_team(
             # so its telemetry event links to the workflow trace and
             # the trace's per-run event fetch finds its members too.
             execution_id=str(execution["id"]),
+            parent_run_id=str(execution["id"]),
         )
         if result.get("status") != "completed":
             # A parked team run reports paused / awaiting_approval
@@ -3292,6 +3293,13 @@ async def _workflow_finish_totals(db: AnyDB, execution: dict) -> dict:
             if gnode.get("node_type") == NodeType.AGENT_CALL.value and (
                 gnode.get("output_data") or {}
             ).get("run_id"):
+                continue
+            # Team nodes link their parent run by parent_run_id now,
+            # so the child sum already covers parent plus members.
+            # Skip the graph row then, same as orchestrator nodes;
+            # older unlinked team runs fall back to the graph row.
+            team_run_id = (gnode.get("output_data") or {}).get("team_run_id")
+            if team_run_id and str(team_run_id) in counted_run_ids:
                 continue
             # An orchestrator node's graph row is the same spend in
             # a second place too: the parent run is a counted child

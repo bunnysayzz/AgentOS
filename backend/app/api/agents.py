@@ -58,7 +58,7 @@ async def get_agent_or_404(
 async def list_agents(
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
 ):
     """List all agents in a workspace."""
@@ -237,7 +237,7 @@ async def execute_agent(
 async def list_executions(
     agent: dict = Depends(get_agent_or_404),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     status_filter: ExecutionStatus | None = Query(None),
     db: AnyDB = Depends(get_db),
 ):

@@ -86,7 +86,7 @@ async def lookup_user_by_email(
 @router.get("/", response_model=UserListResponse)
 async def list_users(
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
     current_user: UserRow = Depends(require_superuser),
 ):

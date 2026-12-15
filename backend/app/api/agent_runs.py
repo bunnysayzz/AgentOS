@@ -295,7 +295,7 @@ async def list_runs(
     trigger_source: str | None = Query(None, description="manual, api, schedule, webhook"),
     since: str | None = Query(None, description="ISO date, e.g. 2026-12-01"),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
 ):
     """List runs for an agent, newest first, with filters."""

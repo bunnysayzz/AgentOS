@@ -479,12 +479,18 @@ def refresh_child_usage(db: AnyDB, run: dict) -> dict:
     """
     child_tokens = 0
     child_cost = 0.0
+    child_prompt = 0
+    child_completion = 0
     for child_id in run.get("child_run_ids") or []:
         usage = ledger_usage(db, str(child_id))
         child_tokens += usage["total_tokens"]
         child_cost += usage["cost_usd"]
+        child_prompt += usage["prompt_tokens"]
+        child_completion += usage["completion_tokens"]
     run["child_tokens"] = child_tokens
     run["child_cost_usd"] = round(child_cost, 6)
+    run["child_prompt_tokens"] = child_prompt
+    run["child_completion_tokens"] = child_completion
     save_run(db, run)
     return run
 
@@ -693,6 +699,21 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
             "completion_tokens": run.get("completion_tokens") or 0,
             "total_tokens": run.get("total_tokens") or 0,
             "cost_usd": run.get("cost_usd") or 0.0,
+        },
+        # One meaning for totals everywhere: own usage plus child
+        # spend. Parent rows and dashboards show total_usage, the
+        # own/child split stays available above for the trace view.
+        "total_usage": {
+            "prompt_tokens": (run.get("prompt_tokens") or 0)
+            + (run.get("child_prompt_tokens") or 0),
+            "completion_tokens": (run.get("completion_tokens") or 0)
+            + (run.get("child_completion_tokens") or 0),
+            "total_tokens": (run.get("total_tokens") or 0)
+            + (run.get("child_tokens") or 0),
+            "cost_usd": round(
+                (run.get("cost_usd") or 0.0)
+                + (run.get("child_cost_usd") or 0.0), 6
+            ),
         },
         "step_count": run.get("step_count") or 0,
         "started_at": run.get("started_at"),

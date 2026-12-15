@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Gallery from './Gallery'
 import { useAuthStore } from '@/stores/authStore'
+import { useWorkspaceStore } from '@/stores/workspaceStore'
 
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -59,6 +60,7 @@ describe('Gallery', () => {
       user: null,
       isAuthenticated: false,
     })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-selected' })
     queryClient.clear()
     vi.clearAllMocks()
     ;(fetchGalleryAgents as any).mockResolvedValue(publishedAgents)
@@ -120,7 +122,7 @@ describe('Gallery', () => {
 
     await user.click(screen.getByRole('button', { name: /clone into my workspace/i }))
 
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/gallery/agent-1/clone'))
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/gallery/agent-1/clone', { workspace_id: 'ws-selected' }))
     // Clone lands on the new agent's real detail route
     expect(await screen.findByText('agent-detail-marker')).toBeInTheDocument()
   })

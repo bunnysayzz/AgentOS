@@ -187,7 +187,14 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
     return haystack.includes(term)
   })
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: keys.connectors(wsId) })
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: keys.connectors(wsId) })
+    // Connector actions are tools: connect/disconnect changes the
+    // tools list, agent bindings and dashboard counts too.
+    qc.invalidateQueries({ queryKey: keys.tools(wsId) })
+    qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+    qc.invalidateQueries({ queryKey: keys.dashboardStats(wsId) })
+  }
 
   const closeConnect = () => {
     setConnectTarget(null)
@@ -293,10 +300,10 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
   }
 
   const { mutate: runAction, isPending: running } = useMutation({
-    mutationFn: (payload: { connectionId: string; actionName: string; params: Record<string, unknown> }) =>
+    mutationFn: (payload: { connectionId: string; actionName: string; params: Record<string, unknown>; approved?: boolean }) =>
       api.post(
         `/workspaces/${wsId}/connectors/connections/${encodeURIComponent(payload.connectionId)}/actions/${encodeURIComponent(payload.actionName)}`,
-        { params: payload.params },
+        { params: payload.params, approved: payload.approved === true },
       ).then((r) => r.data as { ok?: boolean; result?: unknown; detail?: string }),
     onSuccess: (result) => {
       if (result?.ok === false) {
@@ -346,7 +353,24 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
       }
     }
     setTryResult(null)
-    runAction({ connectionId: tryTarget.connection.id, actionName: tryAction.name, params })
+    const payload = {
+      connectionId: tryTarget.connection.id,
+      actionName: tryAction.name,
+      params,
+    }
+    if (tryAction.write) {
+      // Write actions change things outside AgentOS. The backend
+      // requires approval from members, so confirm first and only
+      // then send approved=true.
+      confirm.warning(
+        'Run write action?',
+        `"${tryAction.name}" can change things in ${tryTarget.connector.name}. Run it with the values you entered?`,
+        async () => runAction({ ...payload, approved: true }),
+        'Yes, run it',
+      )
+      return
+    }
+    runAction(payload)
   }
 
   return (

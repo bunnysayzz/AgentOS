@@ -152,6 +152,8 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
       (publish ? api.post : api.delete)(`/workspaces/${wsId}/agents/${id}/publish`).then((r) => r.data),
     onSuccess: (_data, { publish }) => {
       qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+      qc.invalidateQueries({ queryKey: keys.gallery })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       toast.success('Gallery updated', publish
         ? 'The agent was published to the community gallery.'
         : 'The agent was removed from the community gallery.')
@@ -164,7 +166,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
 
   const { mutate: execute } = useMutation({
     mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${id}/execute`).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.agentExecutions(agentId) }); setExecuteError(null) },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.agentExecutions(agentId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); setExecuteError(null) },
     onError: (err: unknown) => setExecuteError(apiErrorMessage(err, 'Failed to execute agent')),
   })
 

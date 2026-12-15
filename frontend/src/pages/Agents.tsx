@@ -292,6 +292,9 @@ function AgentsContent({ wsId }: { wsId: string }) {
     onSettled: () => {
       qc.invalidateQueries({ queryKey: keys.agents(wsId) })
       qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
+      qc.invalidateQueries({ queryKey: keys.teams(wsId) })
+      qc.invalidateQueries({ queryKey: keys.orchestrators(wsId) })
+      qc.invalidateQueries({ queryKey: keys.gallery })
       qc.invalidateQueries({ queryKey: keys.dashboardStats() })
     },
   })

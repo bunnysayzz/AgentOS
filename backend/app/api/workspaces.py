@@ -232,7 +232,7 @@ def workspace_access(
 @router.get("/", response_model=list[WorkspaceResponse])
 async def list_workspaces(
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
     current_user: UserRow = Depends(get_current_active_user),
 ):

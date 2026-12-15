@@ -170,4 +170,13 @@ describe('CustomMcpServers', () => {
       )
     })
   })
+
+  it('instance servers are read-only in a workspace list', async () => {
+    renderServers('ws1', [{ ...SERVER, id: 'srv-inst', workspace_id: null, name: 'Instance Search' }])
+    expect(await screen.findByText('Instance Search')).toBeInTheDocument()
+    expect(screen.getByText('Instance')).toBeInTheDocument()
+    expect(screen.getByText(/Managed by the instance admin/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Test' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Disable' })).not.toBeInTheDocument()
+  })
 })

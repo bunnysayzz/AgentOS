@@ -206,7 +206,7 @@ async def require_prompt_delete_permission(
 async def list_prompts(
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
 ):
     """List prompts in a workspace."""
@@ -259,7 +259,7 @@ async def create_global_prompt(
 @router.get("/prompts/public", response_model=list[PromptResponse])
 async def list_public_prompts(
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
 ):
     """List all public prompts."""
@@ -309,7 +309,7 @@ async def delete_prompt(
 async def list_versions(
     prompt: dict = Depends(get_prompt_for_read),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
 ):
     """List all versions of a prompt."""

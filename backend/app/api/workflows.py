@@ -47,7 +47,7 @@ async def get_workflow_or_404(
 async def list_workflows(
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
 ):
     workflows, total = await workflow_service.list_workspace_workflows(
@@ -171,7 +171,7 @@ async def test_preflight(
 async def list_executions(
     workflow: dict = Depends(get_workflow_or_404),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
 ):
     executions, total = await workflow_service.list_executions(
