@@ -80,7 +80,7 @@ export type MemorySessionQueryVariables = Exact<{
 }>;
 
 
-export type MemorySessionQuery = { memorySession: { entries: { edges: Array<{ node: { id: string, sessionId: string | null, role: string, content: string, memoryType: string, importanceScore: number | null, createdAt: string } }> } } };
+export type MemorySessionQuery = { memorySession: { entries: { edges: Array<{ node: { id: string, sessionId: string | null, role: string, content: string, memoryType: string, importanceScore: number | null, pinned: boolean, createdAt: string } }> } } };
 
 export type MemorySearchQueryVariables = Exact<{
   workspaceId: string | number;
@@ -88,7 +88,7 @@ export type MemorySearchQueryVariables = Exact<{
 }>;
 
 
-export type MemorySearchQuery = { searchMemory: { edges: Array<{ node: { id: string, sessionId: string | null, role: string, content: string, memoryType: string, importanceScore: number | null, createdAt: string } }> } };
+export type MemorySearchQuery = { searchMemory: { edges: Array<{ node: { id: string, sessionId: string | null, role: string, content: string, memoryType: string, importanceScore: number | null, pinned: boolean, createdAt: string } }> } };
 
 export type TelemetryEventsQueryVariables = Exact<{
   workspaceId: string | number;

@@ -14,7 +14,7 @@ import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
 
-interface Entry { id: string; session_id: string; role: string; content: string; memory_type: string; importance?: number; importance_score?: number; created_at: string }
+interface Entry { id: string; session_id: string; role: string; content: string; memory_type: string; importance?: number; importance_score?: number; pinned?: boolean; review_status?: string; edited_at?: string | null; agent_id?: string | null; metadata?: { source?: string } | null; created_at: string }
 
 interface SessionSummary { session_id: string; entry_count: number; first_created_at: string | null; last_created_at: string | null; agent_ids: string[]; preview: string | null }
 
@@ -46,6 +46,8 @@ function MemoryContent({ wsId }: { wsId: string }) {
   const [newEntry, setNewEntry] = useState('')
   const [newSessionName, setNewSessionName] = useState('')
   const [newSessionContent, setNewSessionContent] = useState('')
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingText, setEditingText] = useState('')
 
   const { data: entries, isLoading } = useQuery({
     queryKey: keys.sessionMemory(wsId, sessionId),
@@ -171,6 +173,19 @@ function MemoryContent({ wsId }: { wsId: string }) {
     },
   })
 
+  const { mutate: updateEntry } = useMutation({
+    mutationFn: ({ entryId, changes }: { entryId: string; changes: { content?: string; pinned?: boolean; review_status?: string } }) =>
+      api.patch(`/memory/${entryId}`, changes).then((r) => r.data),
+    onSuccess: (_data, vars) => {
+      qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sessionId) })
+      qc.invalidateQueries({ queryKey: keys.memorySearch(wsId, searchTerm) })
+      setEditingId(null)
+      toast.success(vars.changes.review_status ? `Entry ${vars.changes.review_status}` : vars.changes.pinned !== undefined ? (vars.changes.pinned ? 'Entry pinned' : 'Entry unpinned') : 'Entry updated',
+        vars.changes.review_status === 'approved' ? 'Agents can recall this entry now.' : vars.changes.review_status === 'rejected' ? 'Search will never return this entry.' : vars.changes.pinned ? 'Pinned entries survive compression and session clear.' : 'Memory entry saved.')
+    },
+    onError: (err: unknown) => toast.error('Update failed', apiErrorDetail(err)),
+  })
+
   const { mutate: consolidate, isPending: consolidating } = useMutation({
     mutationFn: () => api.post(`/workspaces/${wsId}/memory/consolidate`, null, { params: { session_id: sessionId, max_entries: 50 } }).then((r) => r.data),
     onSuccess: (data: { consolidated?: number; summarized?: boolean }) => {
@@ -232,7 +247,7 @@ function MemoryContent({ wsId }: { wsId: string }) {
                 Compress old entries (keeps the last 50, summarises the rest)
               </button>
               )}
-              {!isGuest && <button onClick={() => confirm.danger('Clear Session?','This will permanently delete all memory entries for this session.',async () => clearSession())} className="btn-secondary flex items-center gap-1 text-red-400 hover:text-red-300"><Trash2Icon size={14} />Clear</button>}
+              {!isGuest && <button onClick={() => confirm.danger('Clear Session?','This will permanently delete all unpinned memory entries for this session. Pinned entries stay.',async () => clearSession())} className="btn-secondary flex items-center gap-1 text-red-400 hover:text-red-300"><Trash2Icon size={14} />Clear</button>}
             </div>
           )}
         </div>
@@ -310,8 +325,36 @@ function MemoryContent({ wsId }: { wsId: string }) {
                 <div className="flex items-center gap-2 mb-1 pr-4">
                   <span className={cn('chip text-[10px]', e.role === 'assistant' ? 'text-emerald-400 bg-emerald-500/10' : 'text-primary-400 bg-primary-500/10')}>{e.role}</span>
                   <span className="text-[10px] text-surface-500">{e.memory_type}</span>
+                  {e.pinned && <span className="chip text-[10px] text-amber-400 bg-amber-500/10">pinned</span>}
+                  {e.review_status === 'pending' && <span className="chip text-[10px] text-amber-400 bg-amber-500/10">pending review</span>}
+                  {e.review_status === 'rejected' && <span className="chip text-[10px] text-red-400 bg-red-500/10">rejected</span>}
                 </div>
-                <p className="text-sm text-surface-300 whitespace-pre-wrap">{e.content}</p>
+                <p className="text-[11px] text-surface-500 mb-1">
+                  {e.metadata?.source ? `Source: ${e.metadata.source} · ` : ''}{e.agent_id ? `Agent ${String(e.agent_id).slice(0, 8)} · ` : ''}{new Date(e.created_at).toLocaleString()}{e.edited_at ? ' · edited by you' : ''}
+                </p>
+                {editingId === e.id ? (
+                  <div className="flex gap-2">
+                    <input type="text" value={editingText} onChange={(ev) => setEditingText(ev.target.value)} className="input-field flex-1" aria-label="Edit memory entry" />
+                    <button onClick={() => editingText.trim() && updateEntry({ entryId: e.id, changes: { content: editingText.trim() } })} className="btn-primary text-xs">Save</button>
+                    <button onClick={() => setEditingId(null)} className="btn-secondary text-xs">Cancel</button>
+                  </div>
+                ) : (
+                  <p className="text-sm text-surface-300 whitespace-pre-wrap">{e.content}</p>
+                )}
+                {!isGuest && editingId !== e.id && (
+                  <div className="flex gap-2 mt-2">
+                    <button onClick={() => updateEntry({ entryId: e.id, changes: { pinned: !e.pinned } })} className="btn-secondary text-[11px] px-2 py-1">
+                      {e.pinned ? 'Unpin' : 'Pin'}
+                    </button>
+                    <button onClick={() => { setEditingId(e.id); setEditingText(e.content) }} className="btn-secondary text-[11px] px-2 py-1">Edit</button>
+                    {e.review_status === 'pending' && (
+                      <>
+                        <button onClick={() => updateEntry({ entryId: e.id, changes: { review_status: 'approved' } })} className="btn-primary text-[11px] px-2 py-1">Approve</button>
+                        <button onClick={() => updateEntry({ entryId: e.id, changes: { review_status: 'rejected' } })} className="btn-secondary text-[11px] px-2 py-1">Reject</button>
+                      </>
+                    )}
+                  </div>
+                )}
                 {!isGuest && (
                 <button
                   onClick={() => confirm.danger('Delete Entry?', 'This memory entry will be permanently removed.', async () => deleteEntry(e.id))}

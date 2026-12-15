@@ -26,6 +26,8 @@ class TestCaseCreate(BaseModel):
     expected_output: str | None = None
     criteria: str | None = None
     tags: list[str] | None = None
+    expected_tools: list[str] | None = None
+    forbidden_tools: list[str] | None = None
 
 
 class EvalRunCreate(BaseModel):
@@ -98,12 +100,17 @@ async def add_test_case(
 ):
     """Add a test case to an eval suite."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
+    suite = eval_service.get_eval_suite(db, suite_id)
+    if not suite or suite.get("workspace_id") != workspace["id"]:
+        raise HTTPException(status_code=404, detail="Suite not found")
     return eval_service.add_test_case(
         db, suite_id,
         input_text=tc_in.input,
         expected_output=tc_in.expected_output,
         criteria=tc_in.criteria,
         tags=tc_in.tags,
+        expected_tools=tc_in.expected_tools,
+        forbidden_tools=tc_in.forbidden_tools,
     )
 
 

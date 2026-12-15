@@ -1473,6 +1473,10 @@ async def run_agent_stream(
                 # the model with the problems spelled out, up to the
                 # retry budget, then fails the run with a clear error.
                 problems = guardrails.validate_output(content, agent)
+                if guardrails.guardrail_config(agent).get("tool_verification", True):
+                    problems += guardrails.verify_tool_claims(
+                        content, list(tools) + list(extra_tools or []), tool_calls_out
+                    )
                 if not problems:
                     final_content = content
                     break
@@ -1514,6 +1518,13 @@ async def run_agent_stream(
         # The tool calls the run made, kept on the row so the legacy
         # execution view can serve them as output_data.tool_steps.
         run["tool_calls"] = tool_calls_out
+        run["tool_verification"] = {
+            "checked": bool(guardrails.guardrail_config(agent).get("tool_verification", True)),
+            "tools_called": [c.get("tool") for c in tool_calls_out if c.get("ok")],
+            "problems": guardrails.verify_tool_claims(
+                final_content, list(tools) + list(extra_tools or []), tool_calls_out
+            ),
+        }
         run_store.finish_run(db, run, "completed", output=final_content)
         await _record_run_telemetry(db, run, agent, "completed", None)
         if store_memory and user_id and _memory_mode(agent) != "off":

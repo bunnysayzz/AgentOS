@@ -1,5 +1,17 @@
 import { useState } from 'react'
 
+export interface TypedHandoff {
+  from_agent?: string
+  to_agent?: string
+  role?: string
+  task?: string
+  context?: string | null
+  constraints?: string[]
+  expected_output?: string | null
+  artifacts?: string[]
+  original_request?: string
+}
+
 export interface PublicRunStep {
   seq?: number
   kind: string
@@ -11,6 +23,7 @@ export interface PublicRunStep {
   prompt_tokens?: number
   completion_tokens?: number
   cost_usd?: number
+  handoff?: TypedHandoff | null
 }
 
 export interface PublicRun {
@@ -28,8 +41,11 @@ export interface PublicRun {
   output?: string | null
   error_message?: string | null
   usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number; cost_usd: number }
-  child_runs?: { run_id: string; agent_name?: string; status: string; usage?: { total_tokens: number; cost_usd: number } }[]
+  child_runs?: { run_id: string; agent_name?: string; status: string; usage?: { total_tokens: number; cost_usd: number }; handoff?: TypedHandoff | null }[]
   steps?: PublicRunStep[]
+  handoff?: TypedHandoff | null
+  replay_of?: string | null
+  tool_verification?: { checked?: boolean; tools_called?: string[]; problems?: string[] } | null
   created_at?: string
 }
 
@@ -53,13 +69,30 @@ function formatWhen(iso: string | null | undefined): string {
 }
 
 /** A run list with trigger source, tokens and cost, and an expandable trace. */
+export function HandoffView({ handoff }: { handoff: TypedHandoff }) {
+  return (
+    <div className="rounded-lg border border-[var(--hatch-widget-border)] p-2 text-xs space-y-1" data-testid="typed-handoff">
+      <p><strong>What {handoff.to_agent || 'the next agent'} saw</strong>{handoff.role ? ` (${handoff.role})` : ''}</p>
+      {handoff.task && <p>Task: {handoff.task}</p>}
+      {handoff.context && <p className="whitespace-pre-wrap">Context: {handoff.context}</p>}
+      {(handoff.constraints || []).length > 0 && <p>Constraints: {(handoff.constraints || []).join('; ')}</p>}
+      {handoff.expected_output && <p>Expected output: {handoff.expected_output}</p>}
+      {(handoff.artifacts || []).length > 0 && <p>Artifacts: {(handoff.artifacts || []).join(', ')}</p>}
+    </div>
+  )
+}
+
 export default function RunList({
   runs,
   onExpand,
+  onReplay,
+  onMakeTest,
 }: {
   runs: PublicRun[]
   /** Fetch the full trace (steps + child runs) for a run id. */
   onExpand?: (runId: string) => Promise<PublicRun | null>
+  onReplay?: (runId: string) => void
+  onMakeTest?: (runId: string) => void
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [traces, setTraces] = useState<Record<string, PublicRun>>({})
@@ -102,6 +135,10 @@ export default function RunList({
               <span className="flex items-center gap-2 flex-wrap">
                 <strong className="capitalize">{run.status}</strong>
                 <TriggerSourceBadge source={run.trigger_source} />
+                {full.replay_of && <span className="chip text-[10px]">Replay of {full.replay_of.slice(0, 8)}</span>}
+                {full.tool_verification?.checked && (
+                  <span className="chip text-[10px]">{(full.tool_verification.problems || []).length ? 'Tool claims unverified' : 'Tool claims verified'}</span>
+                )}
                 {full.prompt_id && (
                   <span className="chip text-[10px]" title="Prompt version that ran">
                     Prompt v{full.prompt_version ?? 'latest'}
@@ -132,6 +169,16 @@ export default function RunList({
                 {full.output && (
                   <p className="text-xs whitespace-pre-wrap break-words">{full.output}</p>
                 )}
+                {(onReplay || onMakeTest) && run.status !== 'running' && run.status !== 'pending' && (
+                  <div className="flex gap-2 flex-wrap">
+                    {onReplay && <button type="button" className="btn-secondary text-xs px-2 py-1" onClick={() => onReplay(run.run_id)}>Replay run</button>}
+                    {onMakeTest && <button type="button" className="btn-secondary text-xs px-2 py-1" onClick={() => onMakeTest(run.run_id)}>Make test from run</button>}
+                  </div>
+                )}
+                {full.handoff && <HandoffView handoff={full.handoff} />}
+                {full.tool_verification?.checked && (full.tool_verification.problems || []).length > 0 && (
+                  <p className="text-xs text-amber-500">{(full.tool_verification.problems || []).join(' ')}</p>
+                )}
                 {(full.child_runs || []).length > 0 && (
                   <div>
                     <p className="microlabel">Sub-runs</p>
@@ -156,6 +203,7 @@ export default function RunList({
                           {step.tool_name ? ` (${step.tool_name})` : ''}
                           {' - '}{step.status}
                           {step.error_message ? ` - ${step.error_message}` : ''}
+                          {step.handoff && <span className="block mt-1"><HandoffView handoff={step.handoff} /></span>}
                         </li>
                       ))}
                     </ol>

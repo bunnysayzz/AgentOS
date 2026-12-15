@@ -727,6 +727,7 @@ export interface ListMemoryEntry {
   content: string
   memory_type: string
   importance_score?: number
+  pinned?: boolean
   created_at: string
 }
 
@@ -741,6 +742,7 @@ function mapMemoryEntry(
     content: n.content,
     memory_type: n.memoryType,
     importance_score: n.importanceScore ?? undefined,
+    pinned: n.pinned,
     created_at: n.createdAt,
   }
 }
@@ -804,6 +806,7 @@ export const MEMORY_SESSION_QUERY = gql`
             content
             memoryType
             importanceScore
+            pinned
             createdAt
           }
         }
@@ -836,6 +839,7 @@ export const MEMORY_SEARCH_QUERY = gql`
           content
           memoryType
           importanceScore
+          pinned
           createdAt
         }
       }

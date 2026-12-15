@@ -1230,6 +1230,7 @@ export type MemoryEntry = {
   importanceScore?: Maybe<Scalars['Float']['output']>;
   memoryType: Scalars['String']['output'];
   metadata?: Maybe<Scalars['JSON']['output']>;
+  pinned: Scalars['Boolean']['output'];
   role: Scalars['String']['output'];
   sessionId?: Maybe<Scalars['String']['output']>;
   workspaceId?: Maybe<Scalars['ID']['output']>;

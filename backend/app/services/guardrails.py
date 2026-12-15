@@ -222,6 +222,9 @@ def guardrail_config(agent: dict | None) -> dict:
         "approval_mode": str(raw.get("approval_mode") or "destructive").lower(),
         "approval_required_tools": list(raw.get("approval_required_tools") or []),
         "approval_exempt_tools": list(raw.get("approval_exempt_tools") or []),
+        # Anti-fabrication: final answers claiming a tool action that
+        # never ran get sent back to the model. On unless switched off.
+        "tool_verification": raw.get("tool_verification", True),
     }
 
 
@@ -575,3 +578,77 @@ async def record_tool_audit(db, run: dict | None, tool: dict, args: dict, result
         )
     except Exception as exc:  # noqa: BLE001 - audit must never fail a run
         logger.warning("tool audit log failed: %s", exc)
+
+# ─── Tool-use verification (anti-fabrication) ───────────────────
+
+# Past-tense external actions. "I created a summary" is writing, not
+# a tool action, so plain created/wrote are deliberately absent:
+# only claims about the outside world need a tool behind them.
+_ACTION_CLAIM = re.compile(
+    r"\bI(?:'ve| have)?\s+(?:just\s+)?"
+    r"(sent|emailed|deleted|removed|updated|posted|published|booked|"
+    r"scheduled|cancelled|canceled|paid|refunded|uploaded|downloaded|"
+    r"searched|fetched|queried|called|ran|executed|checked the|"
+    r"looked up|created (?:a |the )?(?:ticket|issue|task|event|record|"
+    r"file|page|channel|order|invoice))\b",
+    re.IGNORECASE,
+)
+
+
+def verify_tool_claims(
+    content: str,
+    available_tools: list[dict] | None,
+    tool_calls: list[dict] | None,
+) -> list[str]:
+    """Flag a final answer claiming tool work that never happened.
+
+    Two deterministic checks, no model judging itself:
+    1. The answer names an available tool as used ("using X",
+       "the X tool") but X was never called successfully.
+    2. The answer claims a past-tense external action ("I sent...",
+       "I deleted...") while zero tool calls succeeded this run.
+    An agent with no tools is never flagged: it cannot call any, and
+    its prose is the product. Returns problem strings for the output
+    rail retry loop; empty means verified or nothing claimed.
+    """
+    tools = available_tools or []
+    if not tools or not (content or "").strip():
+        return []
+    called_ok = {
+        str(c.get("tool") or "").lower()
+        for c in (tool_calls or [])
+        if c.get("ok")
+    }
+    problems: list[str] = []
+    lowered = content.lower()
+    for tool in tools:
+        names = {
+            str(v).lower()
+            for v in (tool.get("slug"), tool.get("name"))
+            if v and len(str(v)) >= 3
+        }
+        # OpenAI-schema virtual tools (delegate_to_x) nest the name.
+        fn = (tool.get("function") or {}).get("name")
+        if fn:
+            names.add(str(fn).lower())
+        for name in names:
+            if name in called_ok:
+                continue
+            if re.search(
+                r"\b(?:using|used|via|called|ran|with) (?:the )?"
+                + re.escape(name) + r"\b",
+                lowered,
+            ) or re.search(r"\bthe " + re.escape(name) + r" tool\b", lowered):
+                problems.append(
+                    f"answer claims tool '{name}' was used but it was "
+                    "never called successfully this run"
+                )
+    if not called_ok:
+        match = _ACTION_CLAIM.search(content)
+        if match:
+            problems.append(
+                f"answer claims '{match.group(0)}' but no tool call "
+                "succeeded this run: call the tool, or say plainly "
+                "that you could not do it"
+            )
+    return problems

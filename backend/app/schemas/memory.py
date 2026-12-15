@@ -11,6 +11,18 @@ class MemoryEntryCreate(BaseModel):
     metadata: dict | None = None
     memory_type: str = Field("conversation", max_length=32)
     session_id: str | None = Field(None, max_length=128)
+    # Pinned entries are constraints/facts the user marked keep-forever:
+    # consolidation and session clear never delete them.
+    pinned: bool = False
+
+
+class MemoryEntryUpdate(BaseModel):
+    content: str | None = Field(None, min_length=1)
+    pinned: bool | None = None
+    importance_score: float | None = Field(None, ge=0, le=1)
+    # Memory inbox decision: approve a proposed entry so agents can
+    # recall it, or reject it so search never returns it.
+    review_status: str | None = Field(None, pattern="^(approved|rejected|pending)$")
 
 
 class MemorySearchQuery(BaseModel):
@@ -39,6 +51,9 @@ class MemoryEntryResponse(BaseModel):
     content: str
     memory_type: str
     importance_score: float | None
+    pinned: bool = False
+    review_status: str = "approved"
+    edited_at: datetime | None = None
     metadata: dict | None = Field(None, validation_alias="entry_metadata")
     created_at: datetime
 

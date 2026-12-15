@@ -594,6 +594,18 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
                 .then((r) => r.data as PublicRun)
                 .catch(() => null)
             }
+            onReplay={async (runId) => {
+              try {
+                const r = await api.post(`/workspaces/${wsId}/agents/${agentId}/runs/${runId}/replay`, { mode: 'background' })
+                toast.success('Replay started', `New run ${String(r.data.run_id || '').slice(0, 8)} is running in the background. Tool side effects run again for real.`)
+              } catch (err) { toast.error('Replay failed', apiErrorDetail(err)) }
+            }}
+            onMakeTest={async (runId) => {
+              try {
+                const r = await api.post(`/workspaces/${wsId}/agents/${agentId}/runs/${runId}/make-test-case`, {})
+                toast.success('Test case saved', `Added to ${r.data.suite_name || 'Regression from runs'} with its tool trajectory.`)
+              } catch (err) { toast.error('Make test failed', apiErrorDetail(err)) }
+            }}
           />
         </div>
 

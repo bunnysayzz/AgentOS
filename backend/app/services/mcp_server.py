@@ -345,8 +345,9 @@ async def memory_store(
         db,
         MemoryEntryCreate(role="user", content=content, memory_type=memory_type, session_id=session_id),
         workspace_id=workspace_id,
+        proposed=True,
     )
-    return {"id": entry["id"], "memory_type": memory_type}
+    return {"id": entry["id"], "memory_type": memory_type, "review_status": "pending"}
 
 
 # ─── stdio entry point (local dev / desktop clients) ──
