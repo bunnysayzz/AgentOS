@@ -127,6 +127,16 @@ def catalog(db: AnyDB, workspace_id: str) -> dict:
     by_connector: dict[str, list[dict]] = {}
     for row in list_connections(db, workspace_id):
         by_connector.setdefault(str(row.get("connector_id")), []).append(row)
+    # Live action tools per connection, so deleting one action tool
+    # from the Tools page shows up here instead of the page claiming
+    # the full action set is still connected.
+    tool_counts: dict[str, int] = {}
+    for row in db.query(TOOLS, "workspace_id", str(workspace_id)):
+        if row.get("deleted_at") or not row.get("is_active"):
+            continue
+        conn_id = str((row.get("parameters") or {}).get("connector_connection_id") or "")
+        if conn_id:
+            tool_counts[conn_id] = tool_counts.get(conn_id, 0) + 1
     connectors = []
     for connector in REGISTRY.all():
         entry = connector.to_dict()
@@ -136,6 +146,7 @@ def catalog(db: AnyDB, workspace_id: str) -> dict:
                 "name": r.get("name") or connector.name,
                 "status": r.get("status") or "connected",
                 "created_at": r.get("created_at"),
+                "tool_count": tool_counts.get(str(r.get("id")), 0),
             }
             for r in by_connector.get(connector.id, [])
         ]
@@ -334,6 +345,17 @@ def _record_test(db: AnyDB, row: dict, *, ok: bool) -> None:
     row["status"] = "connected" if ok else "error"
     row["last_tested_at"] = now_iso()
     db.set(CONNECTOR_CONNECTIONS, str(row["id"]), row)
+
+
+def action_is_write(
+    db: AnyDB, workspace_id: str, connection_id: str, action_name: str
+) -> bool:
+    """True when the named action writes outside AgentOS."""
+    connector, _row, _ctx = _context(db, workspace_id, connection_id)
+    action = connector.action(action_name)
+    if action is None:
+        raise _not_found("Action")
+    return bool(action.write)
 
 
 async def run_action(

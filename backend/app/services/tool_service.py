@@ -19,7 +19,7 @@ import uuid
 
 from pydantic import ValidationError
 
-from app.core.collections import TOOL_EXECUTIONS, TOOLS
+from app.core.collections import AGENTS, TOOL_EXECUTIONS, TOOLS
 from app.core.db import AnyDB, now_iso, stamp
 from app.schemas.tool import ToolCreate, ToolResponse, ToolUpdate
 from app.services import secret_service
@@ -391,11 +391,30 @@ async def update_tool(db: AnyDB, tool: dict, tool_in: ToolUpdate) -> dict:
 
 
 async def delete_tool(db: AnyDB, tool: dict) -> None:
-    """Soft-delete a tool."""
+    """Soft-delete a tool and prune it from every agent binding.
+
+    A deleted tool left in agent tool_ids failed the next run with a
+    stale-id error and stayed invisible in the UI. Pruning here covers
+    REST, GraphQL and connector disconnect in one place. Public tools
+    can be bound from any workspace, so the prune scans all agents;
+    a workspace tool only scans its own workspace.
+    """
     tool["deleted_at"] = now_iso()
     tool["is_active"] = False
     stored = _prepare_row_for_storage(dict(tool))
     db.set(TOOLS, tool["id"], stored)
+    if tool.get("is_public"):
+        agents = db.query(AGENTS)
+    elif tool.get("workspace_id"):
+        agents = db.query(AGENTS, "workspace_id", str(tool["workspace_id"]))
+    else:
+        agents = []
+    for agent in agents:
+        tool_ids = agent.get("tool_ids") or []
+        if str(tool["id"]) in [str(t) for t in tool_ids]:
+            agent["tool_ids"] = [t for t in tool_ids if str(t) != str(tool["id"])]
+            agent["updated_at"] = now_iso()
+            db.set(AGENTS, agent["id"], agent)
 
 
 # ─── Legacy row repair ──────────────────────────────────────────────

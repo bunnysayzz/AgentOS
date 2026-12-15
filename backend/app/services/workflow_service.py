@@ -237,6 +237,20 @@ async def _validate_agent_subslots(
             ntype = (node.get("type") or "").lower()
             config = node.get("config") or {}
             if ntype in ("agent", "agent_call"):
+                # The agent binding itself is workspace-scoped: an id
+                # from another workspace used to save and run here.
+                agent_id = config.get("agent_id")
+                # The all-zero id is the canvas placeholder for an
+                # unbound node: it saves as a draft and fails loudly
+                # at run time, it is not a cross-workspace reference.
+                if agent_id and str(agent_id) != "00000000-0000-0000-0000-000000000000":
+                    agent = await agent_service.get_agent_by_id(db, str(agent_id))
+                    if agent is None or str(agent.get("workspace_id") or "") != str(workspace_id):
+                        errors.append(
+                            f"Node '{nid}' ({node.get('name') or nid}): agent "
+                            f"'{agent_id}' does not exist in this workspace "
+                            "(deleted or from another workspace)"
+                        )
                 for tid in config.get("tool_ids") or []:
                     tool = await tool_registry.resolve_tool(
                         db, str(workspace_id), str(tid), mcp_tools=mcp_tools
@@ -248,6 +262,29 @@ async def _validate_agent_subslots(
                             "this workspace (deleted, disabled, or from "
                             "another workspace)"
                         )
+            elif ntype == "team":
+                team_id = node.get("team_id") or config.get("team_id")
+                if team_id and str(team_id) != "00000000-0000-0000-0000-000000000000":
+                    from app.services import agent_team_service
+
+                    team = await agent_team_service.get_team_by_id(db, str(team_id))
+                    if team is None or str(team.get("workspace_id") or "") != str(workspace_id):
+                        errors.append(
+                            f"Node '{nid}' ({node.get('name') or nid}): team "
+                            f"'{team_id}' does not exist in this workspace "
+                            "(deleted or from another workspace)"
+                        )
+            elif ntype == "prompt" and config.get("prompt_id") and str(config["prompt_id"]) != "00000000-0000-0000-0000-000000000000":
+                prompt = await prompt_service.get_prompt_by_id(db, str(config["prompt_id"]))
+                if prompt is None or not (
+                    str(prompt.get("workspace_id") or "") == str(workspace_id)
+                    or prompt.get("is_public")
+                ):
+                    errors.append(
+                        f"Node '{nid}' ({node.get('name') or nid}): prompt "
+                        f"'{config['prompt_id']}' does not exist in this "
+                        "workspace (deleted or from another workspace)"
+                    )
             elif ntype in ("loop", "iteration"):
                 await check(config.get("nodes") or [])
 
@@ -1320,6 +1357,10 @@ async def _build_run_definition(db: AnyDB, workflow: dict) -> dict:
             agent = None
             if config.get("agent_id"):
                 agent = await agent_service.get_agent_by_id(db, str(config["agent_id"]))
+                if agent is not None and str(agent.get("workspace_id") or "") != workspace_id:
+                    # Cross-workspace binding (saved before the save
+                    # check, or moved): never snapshot or run it here.
+                    agent = None
             if agent is None and node.get("name"):
                 agent = await _resolve_agent_by_name(db, workspace_id, str(node["name"]))
             if agent is not None:
@@ -1327,6 +1368,7 @@ async def _build_run_definition(db: AnyDB, workflow: dict) -> dict:
                     key: agent.get(key)
                     for key in (
                         "id", "workspace_id", "name", "system_prompt",
+                        "prompt_id", "prompt_version",
                         "model_provider", "model_name", "temperature",
                         "max_tokens", "config", "tool_ids", "version",
                         "status",
@@ -1334,6 +1376,11 @@ async def _build_run_definition(db: AnyDB, workflow: dict) -> dict:
                 }
         elif ntype == "prompt" and config.get("prompt_id"):
             prompt = await prompt_service.get_prompt_by_id(db, str(config["prompt_id"]))
+            if prompt is not None and not (
+                str(prompt.get("workspace_id") or "") == workspace_id
+                or prompt.get("is_public")
+            ):
+                prompt = None
             if prompt is not None:
                 version = await prompt_service.get_current_version(db, prompt)
                 definition["prompts"][node_id] = {

@@ -1200,6 +1200,12 @@ async def _execute_workflow_node(
             message = f"Agent '{nname}' not found in workspace"
             await _fail_unresolved(NodeType.AGENT_CALL, message)
             raise ValueError(message)
+        from app.services import agent_service as _agent_service
+
+        status_error = _agent_service.agent_status_error(agent)
+        if status_error:
+            await _fail_unresolved(NodeType.AGENT_CALL, status_error)
+            raise ValueError(status_error)
         return await _run_workflow_agent(
             db, workflow, execution, node, agent, node_input, graph_nodes,
             context=context, parent_node_id=parent_node_id, edges=edges,
@@ -1212,6 +1218,8 @@ async def _execute_workflow_node(
             from app.services import agent_team_service
 
             team = await agent_team_service.get_team_by_id(db, str(team_id))
+            if team is not None and str(team.get("workspace_id") or "") != str(ws_id):
+                team = None
         if team is None:
             from app.services import agent_team_service
 
@@ -1311,7 +1319,7 @@ async def _execute_workflow_node(
     if ntype == "prompt":
         return await _run_workflow_prompt(
             db, execution, node, context, graph_nodes,
-            parent_node_id=parent_node_id,
+            parent_node_id=parent_node_id, workspace_id=str(ws_id),
         )
 
     # Unknown/pass-through node types: mark skipped and pass input through.
@@ -2208,6 +2216,7 @@ async def _run_workflow_prompt(
     context: dict,
     graph_nodes: dict,
     parent_node_id: str | None = None,
+    workspace_id: str | None = None,
 ) -> dict:
     """Render a prompt node: a stored prompt version, or an inline template.
 
@@ -2247,7 +2256,10 @@ async def _run_workflow_prompt(
                 }
             else:
                 prompt = await prompt_service.get_prompt_by_id(db, str(prompt_id))
-                if prompt is None:
+                if prompt is None or not (
+                    str(prompt.get("workspace_id") or "") == str(workspace_id or "")
+                    or prompt.get("is_public")
+                ):
                     raise ValueError(f"Prompt '{prompt_id}' not found")
                 version = config.get("version")
                 variables = {
@@ -2530,6 +2542,12 @@ def _effective_agent_for_node(
     gated = config.get("tools_requiring_approval")
     if gated is not None:
         cfg["tools_requiring_approval"] = [str(t) for t in gated]
+    if tool_ids is not None:
+        # An explicit override list is the whole tool set for this
+        # node: bound mcp: ids in it still resolve, but the workspace
+        # MCP sweep must not add the rest back. An empty list means
+        # no tools at all, MCP included.
+        cfg["mcp_tools_enabled"] = False
     effective["config"] = cfg
     return effective, {"mode": mode}
 

@@ -156,7 +156,13 @@ async def test_workspace_stats_endpoint_guest(client: AsyncClient):
     data = resp.json()
     assert data["agent_count"] == 4
     assert data["workflow_count"] == 3
-    assert data["prompt_count"] == 3
+    # Public prompts merge into the workspace list like public
+    # tools, so the count matches the prompts page, not just the
+    # workspace-owned rows.
+    prompts = await client.get(f"/api/v1/workspaces/{demo['id']}/prompts")
+    assert prompts.status_code == 200, prompts.text
+    assert data["prompt_count"] == len(prompts.json())
+    assert data["prompt_count"] >= 3
     assert data["tool_count"] == demo["counts"]["tools"]
     assert data["member_count"] == 1
     assert data["secret_count"] == 0

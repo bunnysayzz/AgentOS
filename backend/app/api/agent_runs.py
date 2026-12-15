@@ -33,6 +33,7 @@ from app.api.deps import get_current_user
 from app.api.workspaces import workspace_access
 from app.core.database import get_db
 from app.core.db import AnyDB
+from app.core.enums import MembershipRole
 from app.core.rows import UserRow, WorkspaceRow
 from app.services import (
     agent_runtime,
@@ -197,12 +198,15 @@ async def _run_background(
 async def create_run(
     body: RunCreate,
     agent_id: UUID,
-    workspace: WorkspaceRow = Depends(workspace_access()),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     current_user: UserRow = Depends(get_current_user),
     db: AnyDB = Depends(get_db),
 ):
     """Start an agent run: sync, stream, or background."""
     agent = await _get_agent_or_404(db, workspace, agent_id)
+    status_error = agent_service.agent_status_error(agent)
+    if status_error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=status_error)
     user_id = body.user_id or str(current_user.get("id") or "")
 
     if body.mode == "background":
@@ -422,7 +426,7 @@ async def stream_run(
 async def cancel_run(
     run_id: UUID,
     agent_id: UUID,
-    workspace: WorkspaceRow = Depends(workspace_access()),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: AnyDB = Depends(get_db),
 ):
     """Cancel a run. A pending run is cancelled at once; a running run is
@@ -447,7 +451,7 @@ async def continue_run_endpoint(
     run_id: UUID,
     agent_id: UUID,
     body: ContinueRun | None = None,
-    workspace: WorkspaceRow = Depends(workspace_access()),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     current_user: UserRow = Depends(get_current_user),
     db: AnyDB = Depends(get_db),
 ):

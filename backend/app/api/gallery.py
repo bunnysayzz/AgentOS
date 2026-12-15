@@ -8,7 +8,7 @@ clone one into their workspace with a single call.
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
 
 from app.api.deps import (
@@ -92,7 +92,9 @@ async def get_gallery_agent(
             detail="The gallery is private on this deployment. Sign in to browse it.",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    agent = await agent_service.get_published_agent_by_id(db, str(agent_id))
+    agent = await agent_service.get_published_agent_by_id(
+        db, str(agent_id), include_demo=is_guest_user(current_user)
+    )
     if agent is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -101,38 +103,51 @@ async def get_gallery_agent(
     return GalleryAgentResponse.model_validate(agent)
 
 
+class GalleryCloneRequest(BaseModel):
+    workspace_id: UUID | None = None
+
+
 @router.post("/{agent_id}/clone", response_model=AgentResponse, status_code=status.HTTP_201_CREATED)
 async def clone_gallery_agent(
     agent_id: UUID,
     response: Response,
+    body: GalleryCloneRequest | None = Body(default=None),
     db=Depends(get_db),
     current_user: UserRow = Depends(get_current_active_user),
 ):
     """Clone a published agent into the caller's workspace (auth required).
 
-    Idempotent per source agent and workspace: cloning the same gallery
-    agent twice returns the same draft instead of stacking
-    identically-named drafts in the workspace.
+    The target is the selected workspace when the caller names one
+    (member or above there), else the stable default. Demo agents
+    are guest-only: a signed-in caller gets 404, same as the list.
+    Idempotent per source agent and workspace.
     """
-    source = await agent_service.get_published_agent_by_id(db, str(agent_id))
+    source = await agent_service.get_published_agent_by_id(
+        db, str(agent_id), include_demo=False
+    )
     if source is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Agent not found or not published",
         )
 
-    # Target workspace: the user's stable default (oldest own workspace),
-    # or a fresh "Personal" workspace when they don't have one yet. The
-    # list arrives sorted by updated_at, so taking the first row would
-    # send clones to whichever workspace was touched last.
-    workspaces, _ = await workspace_service.list_user_workspaces(
-        db, current_user
-    )
-    target = workspace_service.pick_default_workspace(workspaces)
-    if target is None:
-        target = await workspace_service.create_workspace(
-            db, WorkspaceCreate(name="Personal"), current_user
+    if body is not None and body.workspace_id is not None:
+        from app.api.workspaces import require_workspace_access
+        from app.core.enums import MembershipRole
+
+        target = await require_workspace_access(
+            db, current_user, body.workspace_id,
+            minimum_role=MembershipRole.MEMBER, required_scope="write",
         )
+    else:
+        workspaces, _ = await workspace_service.list_user_workspaces(
+            db, current_user, page_size=1000
+        )
+        target = workspace_service.pick_default_workspace(workspaces)
+        if target is None:
+            target = await workspace_service.create_workspace(
+                db, WorkspaceCreate(name="Personal"), current_user
+            )
 
     agent, created = await agent_service.clone_agent_idempotent(
         db, source, target["id"]

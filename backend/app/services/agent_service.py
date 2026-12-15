@@ -154,7 +154,10 @@ async def _validate_prompt_binding(
     from app.services import prompt_service
 
     prompt = await prompt_service.get_prompt_by_id(db, str(prompt_id))
-    if prompt is None or str(prompt.get("workspace_id") or "") != str(workspace_id):
+    if prompt is None or not (
+        str(prompt.get("workspace_id") or "") == str(workspace_id)
+        or prompt.get("is_public")
+    ):
         raise AgentError(
             f"prompt '{prompt_id}' does not exist in this workspace",
             status_code=400,
@@ -171,25 +174,53 @@ async def _validate_prompt_binding(
 async def _validate_tool_secret_refs(
     db: AnyDB, workspace_id: str, tool_ids: list | None
 ) -> None:
-    """Bind-time check (T16/G29): a bound tool's {{secrets.NAME}} refs
-    must name live secrets in this workspace, or the bind is a 400
-    naming the secret. MCP synthetic ids carry no stored config, so
-    they are skipped; a tool id that resolves nowhere is left alone
-    (binding an unknown tool is a separate concern, handled at run
-    time). A secret deleted after the bind still fails gracefully at
-    run time, as before.
+    """Bind-time checks: tool ids must resolve in this workspace.
+
+    A stale, duplicate or cross-workspace tool id is a 400 at bind
+    time, not a failed run later. Public tools resolve like the
+    registry resolves them. A bound tool's {{secrets.NAME}} refs must
+    also name live secrets in this workspace. A secret deleted after
+    the bind still fails gracefully at run time, as before.
     """
     if not tool_ids:
         return
     from app.services import secret_service, tool_registry, tool_service
 
+    refs = [str(t or "") for t in tool_ids]
+    if len(set(refs)) != len(refs):
+        raise AgentError("tool_ids contains duplicates", status_code=400)
+    registry_tools, _unavailable = await tool_registry.list_registry_tools(
+        db, str(workspace_id)
+    )
+    mcp_tools = [t for t in registry_tools if str(t.get("id") or "").startswith("mcp:")]
     seen: list[str] = []
     for tool_id in tool_ids:
         ref = str(tool_id or "")
-        if not ref or ref.startswith("mcp:"):
-            continue
-        tool = await tool_registry.resolve_tool(db, str(workspace_id), ref)
+        if not ref:
+            raise AgentError("tool_ids contains an empty id", status_code=400)
+        tool = await tool_registry.resolve_tool(
+            db, str(workspace_id), ref, mcp_tools=mcp_tools
+        )
+        if tool is None and ref.startswith("mcp:"):
+            # A bound MCP tool on a dead or disabled server stays
+            # bound and fails fast at run time. Only an unknown or
+            # cross-workspace server is a bind-time error.
+            from app.core.collections import CUSTOM_MCP_SERVERS
+
+            server_id = ref.split(":", 2)[1] if ref.count(":") >= 2 else ""
+            server = db.get(CUSTOM_MCP_SERVERS, server_id) if server_id else None
+            if server is not None and not server.get("deleted_at") and (
+                not server.get("workspace_id")
+                or str(server.get("workspace_id")) == str(workspace_id)
+            ):
+                continue
         if tool is None:
+            raise AgentError(
+                f"tool '{ref}' does not exist in this workspace "
+                "(deleted, disabled, or from another workspace)",
+                status_code=400,
+            )
+        if ref.startswith("mcp:"):
             continue
         for slug in tool_service.collect_secret_refs(
             tool.get("parameters")
@@ -237,6 +268,22 @@ async def create_agent(db: AnyDB, workspace_id: str, agent_in: AgentCreate) -> d
     return agent
 
 
+def agent_status_error(agent: dict) -> str | None:
+    """Why this agent cannot run, or None when it can.
+
+    One gate for every execute path (direct, team, orchestrator,
+    workflow, schedule, API): only an active agent runs. A row with
+    no status at all is a synthetic/internal agent and passes.
+    """
+    status = str(agent.get("status") or "").strip().lower()
+    if status and status != AgentStatus.ACTIVE.value:
+        return (
+            f"Agent '{agent.get('name') or agent.get('id')}' is "
+            f"'{status}'. Set it to 'active' before running it."
+        )
+    return None
+
+
 async def get_agent_by_id(db: AnyDB, agent_id: str) -> dict | None:
     """Get an agent by ID."""
     agent = db.get(AGENTS, str(agent_id))
@@ -279,6 +326,18 @@ async def update_agent(db: AnyDB, agent: dict, agent_in: AgentUpdate) -> dict:
         await _validate_tool_secret_refs(
             db, str(agent.get("workspace_id") or ""), update_data.get("tool_ids")
         )
+        # Removing the last MCP tool is an explicit off: without the
+        # flag the runtime sweep would add every enabled MCP server
+        # back on the next run. Adding one back clears it.
+        old_mcp = [t for t in agent.get("tool_ids") or [] if str(t).startswith("mcp:")]
+        new_mcp = [t for t in update_data.get("tool_ids") or [] if str(t).startswith("mcp:")]
+        cfg = dict(update_data.get("config") or agent.get("config") or {})
+        if old_mcp and not new_mcp:
+            cfg["mcp_tools_enabled"] = False
+            update_data["config"] = cfg
+        elif new_mcp and cfg.get("mcp_tools_enabled") is False:
+            cfg.pop("mcp_tools_enabled", None)
+            update_data["config"] = cfg
 
     config_fields = {"system_prompt", "prompt_id", "prompt_version", "model_provider", "model_name", "temperature", "max_tokens", "config", "tool_ids", "save_output_as_artifact"}
     if config_fields & set(update_data.keys()):
@@ -596,15 +655,21 @@ async def list_published_agents(
     return views[start : start + page_size], total
 
 
-async def get_published_agent_by_id(db: AnyDB, agent_id: str) -> dict | None:
+async def get_published_agent_by_id(
+    db: AnyDB, agent_id: str, include_demo: bool = True
+) -> dict | None:
     """Get a single published agent (public gallery view).
 
     Returns the frozen snapshot, not the live row: the demo guest chat
     and the clone path both read through here, so both run / copy the
     published version, not whatever the live agent has become since.
+    Signed-in callers pass include_demo=False: demo agents are
+    guest-only, by id exactly as in the list.
     """
     agent = await get_agent_by_id(db, agent_id)
     if agent is None:
+        return None
+    if not include_demo and _is_demo_agent(db, agent):
         return None
     return _published_view(db, agent)
 
@@ -700,7 +765,10 @@ async def clone_agent(db: AnyDB, source: dict, target_workspace_id: str) -> dict
     prompt_version = source.get("prompt_version")
     if prompt_id:
         target_prompt = await prompt_service.get_prompt_by_id(db, str(prompt_id))
-        if target_prompt is None or str(target_prompt.get("workspace_id") or "") != str(target_workspace_id):
+        if target_prompt is None or not (
+            str(target_prompt.get("workspace_id") or "") == str(target_workspace_id)
+            or target_prompt.get("is_public")
+        ):
             clone_warnings.append(
                 f"prompt binding '{prompt_id}' was not copied: "
                 "that prompt does not exist in the target workspace"

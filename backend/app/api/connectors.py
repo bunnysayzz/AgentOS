@@ -128,14 +128,34 @@ async def run_action(
         workspace_access(minimum_role=MembershipRole.MEMBER)
     ),
     db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Run one connector action (Member+).
 
-    Upstream failures come back as {ok: false, result: {error}}
-    with HTTP 200; unknown connection/action and bad params are
-    HTTP errors.
+    A write action run directly by a member needs explicit approval
+    (approved=true after a confirm), same gate agent runs park on.
+    Admins and owners run writes directly. Upstream failures come
+    back as {ok: false, result: {error}} with HTTP 200; unknown
+    connection/action and bad params are HTTP errors.
     """
     try:
+        if not body.approved and connector_service.action_is_write(
+            db, str(workspace.id), connection_id, action_name
+        ):
+            from app.services import workspace_service
+
+            membership = await workspace_service.get_workspace_membership(
+                db, str(current_user.id), str(workspace.id)
+            )
+            role = (membership or {}).get("role")
+            if not current_user.get("is_superuser") and role not in ("admin", "owner"):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=(
+                        "This connector action writes outside AgentOS. "
+                        "Confirm the approval to run it."
+                    ),
+                )
         return await connector_service.run_action(
             db, str(workspace.id), connection_id, action_name, body.params
         )

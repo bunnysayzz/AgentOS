@@ -143,14 +143,37 @@ async def require_prompt_edit_permission(
     prompt: dict = Depends(get_prompt_or_404),
     db: AnyDB = Depends(get_db),
 ) -> dict:
-    """Require admin role for workspace prompts, superuser for global prompts.
+    """Require member role for workspace prompts, superuser for global.
 
-    Same shape as the tools edit gate: guests get a 401 from the active
-    user check above, viewers and members get a 403, admins and owners
-    can edit workspace prompts, and only a superuser can touch a global
-    (workspace-less) prompt. Read paths are untouched, guests can still
-    read public prompts.
+    Members create and edit prompts (the UI shows them the buttons);
+    viewers and guests cannot. Delete stays admin-only through
+    require_prompt_delete_permission. Only a superuser can touch a
+    global (workspace-less) prompt.
     """
+    if prompt.workspace_id:
+        from app.services import workspace_service
+        membership = await workspace_service.get_workspace_membership(
+            db, current_user["id"], prompt.workspace_id
+        )
+        if not (membership and membership.get("role") in (MembershipRole.MEMBER, MembershipRole.ADMIN, MembershipRole.OWNER)):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Member role required to modify this prompt",
+            )
+    elif not current_user.get("is_superuser"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Superuser role required to modify global prompts",
+        )
+    return prompt
+
+
+async def require_prompt_delete_permission(
+    current_user: UserRow = Depends(get_current_active_user),
+    prompt: dict = Depends(get_prompt_or_404),
+    db: AnyDB = Depends(get_db),
+) -> dict:
+    """Delete is admin-only; create/edit/version are member-level."""
     if prompt.workspace_id:
         from app.services import workspace_service
         membership = await workspace_service.get_workspace_membership(
@@ -159,7 +182,7 @@ async def require_prompt_edit_permission(
         if not (membership and membership.get("role") in (MembershipRole.ADMIN, MembershipRole.OWNER)):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Admin role required to modify this prompt",
+                detail="Admin role required to delete this prompt",
             )
     elif not current_user.get("is_superuser"):
         raise HTTPException(
@@ -205,10 +228,10 @@ async def list_prompts(
 )
 async def create_prompt(
     prompt_in: PromptCreate,
-    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: AnyDB = Depends(get_db),
 ):
-    """Create a prompt in a workspace (Admin+)."""
+    """Create a prompt in a workspace (Member+)."""
     try:
         prompt = await prompt_service.create_prompt(db, prompt_in, workspace_id=workspace.id)
         return PromptResponse.model_validate(prompt)
@@ -268,7 +291,7 @@ async def update_prompt(
 
 @router.delete("/prompts/{prompt_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_prompt(
-    prompt: dict = Depends(require_prompt_edit_permission),
+    prompt: dict = Depends(require_prompt_delete_permission),
     db: AnyDB = Depends(get_db),
 ):
     """Delete a prompt (soft-delete)."""

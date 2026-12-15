@@ -73,7 +73,9 @@ async def resolve_gallery_agent(
     """One published agent. REST twin: GET /gallery/{id}."""
     ctx = info.context
     _check_gallery_public(ctx)
-    row = await agent_service.get_published_agent_by_id(ctx.db, str(agent_id))
+    row = await agent_service.get_published_agent_by_id(
+        ctx.db, str(agent_id), include_demo=ctx.is_guest
+    )
     if row is None:
         raise _not_found()
     return GalleryAgent.from_row(row)

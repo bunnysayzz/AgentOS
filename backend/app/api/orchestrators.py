@@ -557,7 +557,7 @@ async def continue_orchestrator_run(
     orchestrator_id: UUID,
     run_id: UUID,
     body: ContinueRun | None = None,
-    workspace: WorkspaceRow = Depends(workspace_access()),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     current_user: UserRow = Depends(get_current_user),
     db: AnyDB = Depends(get_db),
 ):
@@ -619,7 +619,7 @@ async def continue_orchestrator_run(
 async def cancel_orchestrator_run(
     orchestrator_id: UUID,
     run_id: UUID,
-    workspace: WorkspaceRow = Depends(workspace_access()),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: AnyDB = Depends(get_db),
 ):
     """Cancel an orchestrator run. Same contract as the single-agent
