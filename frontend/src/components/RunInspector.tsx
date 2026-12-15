@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { RunEvent } from '@/components/ChatInterface'
-import type { PublicRun, PublicRunStep } from '@/components/RunList'
+import { HandoffView, type PublicRun, type PublicRunStep } from '@/components/RunList'
 import { cn } from '@/utils/cn'
 import { CopyIcon, CheckIcon } from '@/components/Icons'
 
@@ -327,6 +327,7 @@ export default function RunInspector({
                   <span className="text-surface-500">{formatDuration(step.duration_ms)}</span>
                 )}
                 {step.error_message ? <span className="text-red-400">{step.error_message}</span> : null}
+                {step.handoff && <span className="block w-full"><HandoffView handoff={step.handoff} /></span>}
               </li>
             ))}
           </ol>
@@ -349,6 +350,15 @@ export default function RunInspector({
         </div>
       )}
 
+      {trace?.handoff && <HandoffView handoff={trace.handoff} />}
+      {trace?.replay_of && <p className="text-xs text-surface-500">Replay of run {trace.replay_of.slice(0, 8)}</p>}
+      {trace?.tool_verification?.checked && (
+        <p className="text-xs text-surface-400">
+          {(trace.tool_verification.problems || []).length
+            ? `Tool claims unverified: ${(trace.tool_verification.problems || []).join(' ')}`
+            : `Tool claims verified${(trace.tool_verification.tools_called || []).length ? ` (${(trace.tool_verification.tools_called || []).join(', ')})` : ''}`}
+        </p>
+      )}
       {trace && traceSteps.length === 0 && !(trace.child_runs || []).length && (
         <p className="text-xs text-surface-500">No trace steps stored for this run.</p>
       )}

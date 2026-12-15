@@ -67,6 +67,9 @@ def add_test_case(
     expected_output: str | None = None,
     criteria: str | None = None,
     tags: list[str] | None = None,
+    expected_tools: list[str] | None = None,
+    forbidden_tools: list[str] | None = None,
+    source_run_id: str | None = None,
 ) -> dict:
     """Add a test case to an eval suite."""
     suite = db.get(EVAL_SUITES, suite_id)
@@ -80,6 +83,11 @@ def add_test_case(
         "expected_output": expected_output,
         "criteria": criteria,
         "tags": tags or [],
+        # Trajectory expectations: the path matters, not only the
+        # final answer. Checked deterministically at eval time.
+        "expected_tools": list(expected_tools or []),
+        "forbidden_tools": list(forbidden_tools or []),
+        "source_run_id": source_run_id,
         "created_at": now_iso(),
     }
     
@@ -89,6 +97,79 @@ def add_test_case(
     suite["updated_at"] = now_iso()
     db.set(EVAL_SUITES, suite_id, suite)
     return test_case
+
+
+def check_trajectory(tc: dict, actual_tools: list[str]) -> dict:
+    """Deterministic trajectory verdict for one eval case.
+
+    Passes when every expected tool ran at least once and no
+    forbidden tool ran. Order is reported, not enforced: parallel
+    calls legitimately reorder, a missing or banned call does not.
+    """
+    expected = [str(t) for t in (tc.get("expected_tools") or [])]
+    forbidden = [str(t) for t in (tc.get("forbidden_tools") or [])]
+    actual = [str(t) for t in (actual_tools or [])]
+    missing = [t for t in expected if t not in actual]
+    banned_hit = [t for t in forbidden if t in actual]
+    return {
+        "expected_tools": expected,
+        "forbidden_tools": forbidden,
+        "actual_tools": actual,
+        "missing_tools": missing,
+        "forbidden_tools_used": banned_hit,
+        "passed": not missing and not banned_hit,
+    }
+
+
+def create_case_from_run(
+    db: AnyDB,
+    workspace_id: str,
+    run: dict,
+    suite_id: str | None = None,
+    expected_output: str | None = None,
+) -> dict:
+    """Failure-to-test: turn a real run into a permanent eval case.
+
+    Captures the exact input, the tools that actually ran as the
+    trajectory expectation, and the output as expected only when the
+    caller confirms it (a failed run's output is not ground truth).
+    Without a suite, cases land in one reused "Regression from runs"
+    suite per workspace so the button never asks for setup first.
+    """
+    from app.services.workspace_service import WorkspaceNotFoundError
+
+    if suite_id:
+        suite = get_eval_suite(db, suite_id)
+        if not suite or str(suite.get("workspace_id")) != str(workspace_id):
+            raise WorkspaceNotFoundError()
+    else:
+        suite = next(
+            (x for x in list_eval_suites(db, workspace_id)
+             if x.get("name") == "Regression from runs"),
+            None,
+        ) or create_eval_suite(
+            db, workspace_id, "Regression from runs",
+            "Cases captured from real runs with Make test. "
+            "Each case replays the input and checks the tool trajectory.",
+        )
+    tools = [
+        str(c.get("tool"))
+        for c in (run.get("tool_calls") or [])
+        if c.get("tool") and c.get("ok")
+    ]
+    case = add_test_case(
+        db, str(suite["id"]),
+        input_text=str(run.get("input") or ""),
+        expected_output=expected_output,
+        criteria=(
+            f"Regression case from run {run.get('id')} "
+            f"(status {run.get('status')})."
+        ),
+        tags=["from-run"],
+        expected_tools=tools,
+        source_run_id=str(run.get("id") or ""),
+    )
+    return {"suite_id": str(suite["id"]), "suite_name": suite.get("name"), "test_case": case}
 
 
 # ─── Eval Runs ───────────────────────────────────────
@@ -295,8 +376,9 @@ async def execute_eval_run(db: AnyDB, run_id: str) -> dict:
             "created_at": now_iso(),
         }
         try:
-            actual, agent_run_id = await _execute_case(db, run, tc)
+            actual, agent_run_id, actual_tools = await _execute_case(db, run, tc)
             result["agent_run_id"] = agent_run_id
+            result["trajectory"] = check_trajectory(tc, actual_tools)
             if _is_all_providers_error(actual):
                 raise RuntimeError("No LLM provider available to run this evaluation")
             result["actual_output"] = actual
@@ -304,6 +386,19 @@ async def execute_eval_run(db: AnyDB, run_id: str) -> dict:
                 result["judge_reasoning"] = "Agent produced no output"
             else:
                 result.update(await _judge_case(db, run, tc, actual))
+            traj = result.get("trajectory") or {}
+            if (tc.get("expected_tools") or tc.get("forbidden_tools")) and not traj.get("passed", True):
+                # Right answer, wrong path is still a failure.
+                result["passed"] = False
+                result["score"] = min(float(result.get("score") or 0.0), 0.49)
+                bits = []
+                if traj.get("missing_tools"):
+                    bits.append("missing tools: " + ", ".join(traj["missing_tools"]))
+                if traj.get("forbidden_tools_used"):
+                    bits.append("forbidden tools used: " + ", ".join(traj["forbidden_tools_used"]))
+                result["judge_reasoning"] = (
+                    (result.get("judge_reasoning") or "") + " Trajectory failed (" + "; ".join(bits) + ")."
+                ).strip()
         except Exception as exc:
             result["judge_reasoning"] = f"Execution failed: {exc}"
             result["score"] = 0.0
@@ -352,7 +447,7 @@ async def execute_eval_run(db: AnyDB, run_id: str) -> dict:
     return run
 
 
-async def _execute_case(db: AnyDB, run: dict, tc: dict) -> tuple[str, str | None]:
+async def _execute_case(db: AnyDB, run: dict, tc: dict) -> tuple[str, str | None, list[str]]:
     """Run one test case through the run's agent or model; return (output, run id).
 
     T7 (G16): the case runs on the runs API, not on a legacy execution
@@ -376,7 +471,12 @@ async def _execute_case(db: AnyDB, run: dict, tc: dict) -> tuple[str, str | None
         )
         if result.get("status") != "completed":
             raise RuntimeError(result.get("error") or "Agent execution failed")
-        return str(result.get("output") or ""), result.get("run_id")
+        tools = [
+            str(c.get("tool"))
+            for c in (result.get("tool_calls") or [])
+            if c.get("tool") and c.get("ok")
+        ]
+        return str(result.get("output") or ""), result.get("run_id"), tools
 
     response = await mcp_service.route_chat_completion(
         db,
@@ -403,7 +503,7 @@ async def _execute_case(db: AnyDB, run: dict, tc: dict) -> tuple[str, str | None
                 run_store.save_run(db, gateway_run)
         except Exception:
             pass
-    return content, gateway_run_id
+    return content, gateway_run_id, []
 
 
 async def _judge_case(db: AnyDB, run: dict, tc: dict, actual: str) -> dict:

@@ -83,6 +83,24 @@ def _delegate_schema(member: dict) -> dict:
                         "type": "string",
                         "description": "The task for this member, in one or two sentences.",
                     },
+                    "context": {
+                        "type": "string",
+                        "description": "Facts the member needs that are not in the task: ids, names, earlier results. Raw values, not a summary of a summary.",
+                    },
+                    "constraints": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Hard limits for this task, e.g. read-only, budget, format.",
+                    },
+                    "expected_output": {
+                        "type": "string",
+                        "description": "What a finished result looks like, so the member knows when it is done.",
+                    },
+                    "artifacts": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Artifact ids or urls the member should read or produce.",
+                    },
                 },
                 "required": ["task"],
             },
@@ -318,11 +336,33 @@ async def run_team(
             state["failed_retries"][fn_name] = state["failed_retries"].get(fn_name, 0) + 1
         state["handoffs"] += 1
         delegated_at = time.monotonic()
-        worker_input = (
-            f"Task from your supervisor ({team.get('name')}): {task}\n\n"
-            f"Original request: {input_text[:TASK_CONTEXT_CHARS]}\n\n"
-            "Reply with only the result of this task."
-        )
+        # Typed handoff: the member sees exactly these fields, and the
+        # same object lands on the trace step, so what the next agent
+        # saw is inspectable instead of a summary of a summary.
+        handoff = {
+            "from_agent": "supervisor",
+            "to_agent": member["agent_name"],
+            "to_agent_id": member["agent_id"],
+            "role": member["role"],
+            "task": task,
+            "context": str((args or {}).get("context") or "").strip() or None,
+            "constraints": [str(c) for c in ((args or {}).get("constraints") or []) if str(c).strip()],
+            "expected_output": str((args or {}).get("expected_output") or "").strip() or None,
+            "artifacts": [str(a) for a in ((args or {}).get("artifacts") or []) if str(a).strip()],
+            "original_request": input_text[:TASK_CONTEXT_CHARS],
+        }
+        parts = [f"Task from your supervisor ({team.get('name')}): {task}"]
+        if handoff["context"]:
+            parts.append(f"Context:\n{handoff['context']}")
+        if handoff["constraints"]:
+            parts.append("Constraints:\n" + "\n".join(f"- {c}" for c in handoff["constraints"]))
+        if handoff["expected_output"]:
+            parts.append(f"Expected output: {handoff['expected_output']}")
+        if handoff["artifacts"]:
+            parts.append("Artifacts:\n" + "\n".join(f"- {a}" for a in handoff["artifacts"]))
+        parts.append(f"Original request: {handoff['original_request']}")
+        parts.append("Reply with only the result of this task.")
+        worker_input = "\n\n".join(parts)
         result = await agent_runtime.run_agent(
             db, member["agent"], worker_input,
             session_id=str(run["session_id"]),
@@ -333,6 +373,7 @@ async def run_team(
         child_row = await run_store.get_run(db, str(child_id)) if child_id else None
         if child_row is not None:
             child_row["parent_run_id"] = str(run["id"])
+            child_row["handoff"] = handoff
             if orchestrator_id:
                 child_row["orchestrator_id"] = orchestrator_id
                 child_row["team_id"] = None
@@ -360,7 +401,8 @@ async def run_team(
             "name": f"delegate to {member['agent_name']}",
             "status": "completed" if ok else "failed",
             "tool_name": fn_name,
-            "tool_args": {"task": task},
+            "tool_args": {k: v for k, v in handoff.items() if k != "original_request"},
+            "handoff": handoff,
             "input": task,
             "output": (
                 (result.get("output") or "")[:WORKER_RESULT_CHARS]

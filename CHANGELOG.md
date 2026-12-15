@@ -2,6 +2,19 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.6 - 2026-12-15
+
+- 100-gaps batch 2: typed team handoffs (task, context, constraints,
+  expected output, artifacts) stored on the trace and shown as what
+  the next agent saw, tool-use verification flags final answers that
+  claim tool work that never ran, Make test from run saves a real run
+  as a regression case with its tool trajectory and evals fail on a
+  wrong path even with a right answer, Replay run re-runs a finished
+  run with replay lineage on the trace, memory inbox (agent-proposed
+  facts wait pending, approve or reject, provenance shown), pinned
+  memory survives compression and session clear, memory entries are
+  editable in place.
+
 ## v0.4.5 - 2026-12-15
 
 - 100-gaps batch 1: connection health truth for connectors,

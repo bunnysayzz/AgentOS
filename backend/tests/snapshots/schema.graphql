@@ -1250,6 +1250,7 @@ type MemoryEntry {
   content: String!
   memoryType: String!
   importanceScore: Float
+  pinned: Boolean!
   metadata: JSON
   createdAt: DateTime!
 }

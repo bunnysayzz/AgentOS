@@ -39,6 +39,7 @@ from app.services import (
     agent_runtime,
     agent_service,
     budget_service,
+    eval_service,
     outbound_webhooks,
     run_store,
 )
@@ -485,3 +486,100 @@ async def continue_run_endpoint(
         decision=decision,
     )
     return _envelope(result)
+
+
+class ReplayRun(BaseModel):
+    mode: str = Field("background", pattern="^(sync|background)$")
+
+
+class MakeTestCase(BaseModel):
+    suite_id: str | None = None
+    # Only set when the run output is confirmed correct. A failed
+    # run becomes a case with trajectory expectations, not fake
+    # ground truth copied from its own bad answer.
+    expected_output: str | None = None
+
+
+@router.post("/{run_id}/replay")
+async def replay_run(
+    run_id: UUID,
+    body: ReplayRun,
+    agent_id: UUID,
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Replay a finished run: same agent, same input, new run row.
+
+    The new row carries replay_of so the trace shows the lineage.
+    Tool side effects run again for real, so replay is Member+ and
+    never automatic. Background by default: a replay can be long.
+    """
+    agent = await _get_agent_or_404(db, workspace, agent_id)
+    original = await _get_run_or_404(db, agent, run_id)
+    if original.get("status") in ("running", "pending"):
+        raise HTTPException(status_code=400, detail="Run is still in progress")
+    status_error = agent_service.agent_status_error(agent)
+    if status_error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=status_error)
+    user_id = str(current_user.get("id") or "")
+    replay_body = RunCreate(
+        input=str(original.get("input") or ""),
+        session_id=original.get("session_id"),
+        mode=body.mode,
+        trigger_source="replay",
+    )
+    if body.mode == "background":
+        run = await run_store.create_run(
+            db, agent, replay_body.input,
+            session_id=replay_body.session_id, user_id=user_id,
+            mode="background", trigger_source="replay",
+        )
+        run["replay_of"] = str(original["id"])
+        run_store.save_run(db, run)
+        from app.services.execution_engine import schedule
+
+        schedule(db, lambda: _run_background(db, agent, run, replay_body, user_id))
+        return {"run_id": str(run["id"]), "replay_of": str(original["id"]), "status": "pending"}
+    result = await agent_runtime.run_agent(
+        db, agent, replay_body.input,
+        session_id=replay_body.session_id, user_id=user_id,
+        trigger_source="replay",
+    )
+    if result.get("run_id"):
+        row = await run_store.get_run(db, str(result["run_id"]))
+        if row is not None:
+            row["replay_of"] = str(original["id"])
+            run_store.save_run(db, row)
+    await _notify_run_finished(db, agent, result)
+    return {**_envelope(result), "replay_of": str(original["id"])}
+
+
+@router.post("/{run_id}/make-test-case")
+async def make_test_case(
+    run_id: UUID,
+    body: MakeTestCase,
+    agent_id: UUID,
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
+):
+    """Failure-to-test: save this run as a permanent eval case.
+
+    Captures input plus the successful tool trajectory. Lands in the
+    workspace Regression from runs suite unless a suite is named.
+    """
+    agent = await _get_agent_or_404(db, workspace, agent_id)
+    run = await _get_run_or_404(db, agent, run_id)
+    if not run.get("tool_calls"):
+        steps = await run_store.list_steps(db, str(run["id"]))
+        run = {**run, "tool_calls": [
+            {"tool": st.get("tool_name"), "ok": st.get("status") == "completed"}
+            for st in steps if st.get("kind") in ("tool", "handoff") and st.get("tool_name")
+        ]}
+    try:
+        return eval_service.create_case_from_run(
+            db, str(workspace.id), run,
+            suite_id=body.suite_id, expected_output=body.expected_output,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail="Suite not found") from exc
