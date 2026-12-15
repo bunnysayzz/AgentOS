@@ -1146,12 +1146,72 @@ async def _node_is_write_tool(db: AnyDB, node: dict) -> bool:
     return str(tool.get("slug") or "").strip().lower() not in READ_ONLY_BUILTIN_TOOL_SLUGS
 
 
-async def _write_nodes(db: AnyDB, nodes: list[dict]) -> list[dict]:
+async def _agent_has_write_tool(db: AnyDB, agent: dict) -> bool:
+    """True when any tool bound to the agent writes outside AgentOS."""
+    from app.services import tool_service
+
+    for tool_id in agent.get("tool_ids") or []:
+        tid = str(tool_id)
+        if tid.startswith("mcp:"):
+            # MCP tools can write; preflight cannot prove read-only.
+            return True
+        tool = await tool_service.get_tool_by_id(db, tid)
+        if tool is None:
+            continue
+        params = tool.get("parameters") or {}
+        if params.get("connector_action"):
+            # Connector tools carry their write flag on the row.
+            if params.get("connector_write"):
+                return True
+            continue
+        if str(tool.get("slug") or "").strip().lower() not in READ_ONLY_BUILTIN_TOOL_SLUGS:
+            return True
+    return False
+
+
+async def _team_like_agents(db: AnyDB, workspace_id: str, node: dict) -> list[dict]:
+    """Supervisor plus member agents of a team/orchestrator node."""
+    from app.core.collections import AGENT_TEAMS, ORCHESTRATORS
+
+    config = node.get("config") or {}
+    ntype = (node.get("type") or "").lower()
+    if ntype == "team":
+        row_id = str(node.get("team_id") or config.get("team_id") or "")
+        coll = AGENT_TEAMS
+    else:
+        row_id = str(node.get("orchestrator_id") or config.get("orchestrator_id") or "")
+        coll = ORCHESTRATORS
+    if not row_id:
+        return []
+    row = db.get(coll, row_id)
+    if (
+        row is None
+        or row.get("deleted_at")
+        or str(row.get("workspace_id") or "") != str(workspace_id)
+    ):
+        return []
+    agent_ids = [row.get("supervisor_agent_id")]
+    agent_ids += [m.get("agent_id") for m in row.get("members") or []]
+    agents = []
+    for agent_id in agent_ids:
+        if not agent_id:
+            continue
+        agent = await agent_service.get_agent_by_id(db, str(agent_id))
+        if agent is not None and str(agent.get("workspace_id") or "") == str(workspace_id):
+            agents.append(agent)
+    return agents
+
+
+async def _write_nodes(
+    db: AnyDB, nodes: list[dict], workspace_id: str = ""
+) -> list[dict]:
     """Nodes whose run writes outside AgentOS, in DAG order.
 
-    Deliver nodes (slack/webhook/email) and tool nodes that are not
-    read-only. A loop counts as a write when any node in its body
-    writes: one confirmation covers all iterations (plan section 7.3).
+    Deliver nodes, tool nodes that are not read-only, agent nodes
+    whose bound tools write, and team/orchestrator nodes with any
+    member holding a write tool. A loop or iteration counts as a
+    write when any node in its body writes: one confirmation covers
+    all iterations (plan section 7.3).
     """
     found: list[dict] = []
     for node in nodes or []:
@@ -1161,14 +1221,104 @@ async def _write_nodes(db: AnyDB, nodes: list[dict]) -> list[dict]:
             channel = str(config.get("channel") or "").lower()
             if channel in ("slack", "webhook", "email"):
                 found.append(node)
-        elif ntype == "tool":
+        elif ntype in ("tool", "tool_call"):
             if await _node_is_write_tool(db, node):
                 found.append(node)
-        elif ntype == "loop":
+        elif ntype in ("agent", "agent_call"):
+            agent_id = str(config.get("agent_id") or "").strip()
+            agent = (
+                await agent_service.get_agent_by_id(db, agent_id)
+                if agent_id else None
+            )
+            if agent is not None and (
+                not workspace_id
+                or str(agent.get("workspace_id") or "") == str(workspace_id)
+            ):
+                effective = dict(agent)
+                if "tool_ids" in config:
+                    effective["tool_ids"] = config.get("tool_ids") or []
+                if await _agent_has_write_tool(db, effective):
+                    found.append(node)
+        elif ntype in ("team", "orchestrator"):
+            for agent in await _team_like_agents(db, workspace_id, node):
+                if await _agent_has_write_tool(db, agent):
+                    found.append(node)
+                    break
+        elif ntype in ("loop", "iteration"):
             body = config.get("nodes") or []
-            if isinstance(body, list) and await _write_nodes(db, body):
+            if isinstance(body, list) and await _write_nodes(
+                db, body, workspace_id
+            ):
                 found.append(node)
     return found
+
+
+def _loop_iterations(node: dict) -> int:
+    config = node.get("config") or {}
+    for key in ("iterations", "max_iterations", "count", "repeat"):
+        value = config.get(key)
+        if isinstance(value, (int, float)) and value > 0:
+            return max(1, min(int(value), 100))
+    items = config.get("items")
+    if isinstance(items, list) and items:
+        return max(1, min(len(items), 100))
+    return 1
+
+
+async def _estimate_nodes_cost(
+    db: AnyDB, workspace_id: str, nodes: list[dict]
+) -> float:
+    """Cost estimate across agent, team, orchestrator and loop nodes."""
+    from app.services.guardrails import estimate_call_cost_usd
+
+    def agent_cost(agent: dict | None, config: dict) -> float:
+        model = "gpt-4o"
+        max_tokens = config.get("max_tokens")
+        prompt_text = ""
+        if agent is not None:
+            model = str(agent.get("model_name") or model)
+            if max_tokens is None:
+                max_tokens = (agent.get("config") or {}).get("max_tokens")
+            prompt_text = str(agent.get("system_prompt") or "")
+        override = config.get("model_override") or {}
+        if isinstance(override, dict) and override.get("model"):
+            model = str(override["model"])
+        if config.get("prompt"):
+            prompt_text = str(config.get("prompt"))
+        elif config.get("instructions"):
+            prompt_text = str(config.get("instructions"))
+        messages = [{"content": prompt_text}] if prompt_text else []
+        try:
+            return estimate_call_cost_usd(model, messages, max_tokens)
+        except Exception:
+            return 0.0
+
+    total = 0.0
+    for node in nodes or []:
+        ntype = (node.get("type") or "").lower()
+        config = node.get("config") or {}
+        if ntype in ("agent", "agent_call"):
+            agent = None
+            agent_id = str(config.get("agent_id") or "").strip()
+            if agent_id:
+                candidate = await agent_service.get_agent_by_id(db, agent_id)
+                # A cross-workspace agent never runs here, so it
+                # must not move the estimate either.
+                if candidate is not None and str(
+                    candidate.get("workspace_id") or ""
+                ) == str(workspace_id):
+                    agent = candidate
+            total += agent_cost(agent, config)
+        elif ntype in ("team", "orchestrator"):
+            for agent in await _team_like_agents(db, workspace_id, node):
+                total += agent_cost(agent, {})
+        elif ntype in ("loop", "iteration"):
+            body = config.get("nodes") or []
+            if isinstance(body, list):
+                total += _loop_iterations(node) * await _estimate_nodes_cost(
+                    db, workspace_id, body
+                )
+    return total
 
 
 async def compute_test_preflight(
@@ -1176,15 +1326,16 @@ async def compute_test_preflight(
 ) -> dict:
     """Pre-flight numbers for a test run (canvas C7, plan 7.1).
 
-    Returns the write-node list (tool nodes that are not read-only
-    plus deliver nodes), the cost estimate for the agent nodes in
-    scope, and the workspace budget with remaining daily/monthly
+    Returns the write-node list (deliver nodes, write tool nodes,
+    agent/team/orchestrator nodes holding write tools, loops over
+    any of those), the cost estimate for every model-calling node
+    in scope with loop iterations multiplied in, and the workspace
+    budget with remaining daily/monthly
     amounts. ``blocked`` is True when the estimate would exceed the
     remaining budget under a hard limit, or the limit is already hit.
     ``from_node`` scopes the estimate to a single-node re-run.
     """
     from app.services import budget_service
-    from app.services.guardrails import estimate_call_cost_usd
 
     dag = workflow.get("dag_definition") or {}
     nodes = dag.get("nodes") or []
@@ -1192,38 +1343,8 @@ async def compute_test_preflight(
     scope = set(_downstream_node_ids(nodes, edges, str(from_node))) if from_node else None
     in_scope = [n for n in nodes if scope is None or n.get("id") in scope]
 
-    write_nodes = await _write_nodes(db, in_scope)
-    estimate = 0.0
-    for node in in_scope:
-        if (node.get("type") or "").lower() not in ("agent", "agent_call"):
-            continue
-        config = node.get("config") or {}
-        model = "gpt-4o"
-        max_tokens = config.get("max_tokens")
-        prompt_text = ""
-        agent_id = str(config.get("agent_id") or "").strip()
-        if agent_id:
-            agent = await agent_service.get_agent_by_id(db, agent_id)
-            if agent is not None:
-                model = str(agent.get("model_name") or model)
-                if max_tokens is None:
-                    max_tokens = (agent.get("config") or {}).get("max_tokens")
-                prompt_text = str(agent.get("system_prompt") or "")
-        override = config.get("model_override") or {}
-        if isinstance(override, dict):
-            if override.get("model"):
-                model = str(override["model"])
-        if config.get("prompt"):
-            prompt_text = str(config.get("prompt"))
-        elif config.get("instructions"):
-            prompt_text = str(config.get("instructions"))
-        messages = [{"content": prompt_text}] if prompt_text else []
-        try:
-            estimate += estimate_call_cost_usd(model, messages, max_tokens)
-        except Exception:
-            # An unpriced model must not block the drawer: the ledger
-            # still bills the real cost after the run.
-            estimate += 0.0
+    write_nodes = await _write_nodes(db, in_scope, str(workspace_id))
+    estimate = await _estimate_nodes_cost(db, str(workspace_id), in_scope)
 
     budget = budget_service.check_budget(db, workspace_id)
     budget_row = budget.get("budget") or {}

@@ -16,6 +16,8 @@ import { ListErrorCard, StaleBadge } from '@/components/StaleBadge'
 import { toast } from '@/stores/toastStore'
 import { apiErrorMessage } from '@/types/api'
 import { keys } from '@/api/keys'
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
+import { useIsGuest } from '@/utils/guest'
 
 interface TeamMember {
   agent_id: string
@@ -86,6 +88,8 @@ export default function Teams() {
 
 function TeamsContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
+  const isGuest = useIsGuest()
+  const { canWrite } = useWorkspaceRole(wsId)
   const [showCreate, setShowCreate] = useState(false)
   const [form, setForm] = useState(DEFAULT_FORM)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -137,6 +141,7 @@ function TeamsContent({ wsId }: { wsId: string }) {
     onSuccess: (data) => {
       setRunResult(data)
       qc.invalidateQueries({ queryKey: keys.teamRuns(wsId, selectedId) })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats(wsId) })
       if (data.status !== 'completed') {
         toast.error('Team run failed', data.error || 'The supervisor run failed.')
       }
@@ -171,13 +176,23 @@ function TeamsContent({ wsId }: { wsId: string }) {
         title="Teams"
         subtitle="A supervisor agent that delegates to member agents, then synthesizes their results. Supervisor routing only for now."
         actions={
-          <button
-            type="button"
-            className="btn-primary flex items-center gap-2"
-            onClick={() => setShowCreate(true)}
-          >
-            <PlusIcon size={16} /> New team
-          </button>
+          isGuest ? (
+            <Link
+              to="/login?next=/teams&reason=Creating+teams+needs+an+account"
+              className="btn-primary flex items-center gap-2"
+              title="Creating teams needs an account"
+            >
+              <PlusIcon size={16} /> New team
+            </Link>
+          ) : canWrite ? (
+            <button
+              type="button"
+              className="btn-primary flex items-center gap-2"
+              onClick={() => setShowCreate(true)}
+            >
+              <PlusIcon size={16} /> New team
+            </button>
+          ) : undefined
         }
       />
 
@@ -190,8 +205,26 @@ function TeamsContent({ wsId }: { wsId: string }) {
         <EmptyState
           icon={<BotIcon size={24} />}
           title="No teams yet"
-          description="Create a team: pick a supervisor agent and the member agents it can delegate to. Runs and schedules live on each team, and appear here once a team exists."
-          action={<button onClick={() => setShowCreate(true)} className="btn-primary">New team</button>}
+          description={
+            agents.length === 0
+              ? 'A team is a supervisor agent plus member agents. Create an agent first, then come back and build the team around it.'
+              : 'Create a team: pick a supervisor agent and the member agents it can delegate to. Runs and schedules live on each team, and appear here once a team exists.'
+          }
+          action={
+            isGuest ? (
+              <Link to="/login?next=/teams&reason=Creating+teams+needs+an+account" className="btn-primary">
+                Sign in to create a team
+              </Link>
+            ) : !canWrite ? (
+              <p className="text-sm text-[var(--hatch-widget-muted)]">
+                Viewers can look, but creating and running teams needs a member role.
+              </p>
+            ) : agents.length === 0 ? (
+              <Link to="/agents" className="btn-primary">Create an agent first</Link>
+            ) : (
+              <button onClick={() => setShowCreate(true)} className="btn-primary">New team</button>
+            )
+          }
         />
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
@@ -231,14 +264,20 @@ function TeamsContent({ wsId }: { wsId: string }) {
                 rows={3}
                 className="input-field w-full"
               />
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={running || runInput.trim() === ''}
-                onClick={() => runTeam(runInput.trim())}
-              >
-                {running ? 'Running...' : 'Run team'}
-              </button>
+              {canWrite && !isGuest ? (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={running || runInput.trim() === ''}
+                  onClick={() => runTeam(runInput.trim())}
+                >
+                  {running ? 'Running...' : 'Run team'}
+                </button>
+              ) : (
+                <p className="text-sm text-[var(--hatch-widget-muted)]">
+                  Running a team needs a member role in this workspace.
+                </p>
+              )}
               <Link
                 to={`/playground?type=team&teamId=${encodeURIComponent(selected.id)}`}
                 className="btn-secondary flex items-center gap-2 text-sm"
@@ -306,7 +345,7 @@ function TeamsContent({ wsId }: { wsId: string }) {
         </div>
       )}
 
-      {showCreate && (
+      {showCreate && canWrite && !isGuest && (
         <CreateModal
           title="New team"
           onClose={() => setShowCreate(false)}
@@ -319,6 +358,18 @@ function TeamsContent({ wsId }: { wsId: string }) {
             </>
           }
         >
+          {agents.length === 0 ? (
+            <div className="space-y-3">
+              <p className="text-sm">
+                A team needs a supervisor agent and at least one member
+                agent, and this workspace has no agents yet.
+              </p>
+              <Link to="/agents" className="btn-primary inline-flex">
+                Create an agent first
+              </Link>
+            </div>
+          ) : (
+          <>
           <div>
             <label className="block text-sm font-medium text-surface-300 mb-1.5">Name</label>
             <input
@@ -384,6 +435,8 @@ function TeamsContent({ wsId }: { wsId: string }) {
               Only supervisor routing exists for now. Sequential and parallel come later.
             </p>
           </div>
+          </>
+          )}
         </CreateModal>
       )}
     </div>

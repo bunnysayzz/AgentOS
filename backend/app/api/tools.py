@@ -185,7 +185,7 @@ async def _check_tool_access(db, tool, current_user) -> dict:
 async def list_tools(
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     include_inactive: bool = Query(False),
     db: AnyDB = Depends(get_db),
 ):
@@ -349,7 +349,7 @@ async def create_tool(
 @router.get("/tools/public", response_model=list[ToolResponse])
 async def list_public_tools(
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
 ):
     """List all public/builtin tools."""
@@ -437,7 +437,7 @@ async def delete_tool(
 async def list_tool_executions(
     tool: dict = Depends(get_tool_for_read),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
 ):
     """List executions for a tool."""

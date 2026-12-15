@@ -201,7 +201,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
           return list.some((t) => t.id === row.id) ? list : [...list, row]
         })
       }
-      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); qc.invalidateQueries({ queryKey: keys.connectors(wsId) }); qc.invalidateQueries({ queryKey: keys.agents(wsId) })
       setShowCreate(false)
       if (created?.id) setDetailId(created.id)
       toast.success('Tool created', 'It is ready to test below, then bind it to an agent.')
@@ -212,7 +212,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
   const { mutate: update, isPending: updating } = useMutation({
     mutationFn: ({ id, d }: { id: string; d: ToolFormPayload }) => api.patch(`/tools/${id}`, d).then((r) => r.data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); qc.invalidateQueries({ queryKey: keys.connectors(wsId) }); qc.invalidateQueries({ queryKey: keys.agents(wsId) })
       setEditing(null)
       toast.success('Tool updated', 'Agents bound to it pick up the new version on their next run.')
     },
@@ -236,7 +236,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
       toast.error('Could not change tool', e instanceof Error ? e.message : 'Unknown error')
     },
     onSettled: () => {
-      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); qc.invalidateQueries({ queryKey: keys.connectors(wsId) }); qc.invalidateQueries({ queryKey: keys.agents(wsId) })
     },
     onSuccess: (_data, vars) => {
       toast.success(vars.active ? 'Tool enabled' : 'Tool disabled', vars.active ? 'Agents can use it again.' : 'Agents can no longer use it. Turn on "Show disabled" to bring it back.')
@@ -259,7 +259,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
       if (context?.previous) qc.setQueryData(keys.tools(wsId, showDisabled), context.previous)
     },
     onSettled: () => {
-      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); qc.invalidateQueries({ queryKey: keys.connectors(wsId) }); qc.invalidateQueries({ queryKey: keys.agents(wsId) })
     },
     onSuccess: () => { toast.success('Tool deleted', 'The tool has been removed.') },
   })

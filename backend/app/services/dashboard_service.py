@@ -367,9 +367,30 @@ async def _workspace_stats(
     # Per-run usage from the ledger, one sum per recent run: the run
     # row's cached totals are the same projection, but the Dashboard
     # reads the source, not the copy.
+    async def _run_total_usage(run_row):
+        # Parent row includes child spend, same meaning as
+        # total_usage on the run trace.
+        own = await asyncio.to_thread(
+            run_store.ledger_usage, db, str(run_row["id"])
+        )
+        total_tokens = own["total_tokens"]
+        cost = own["cost_usd"]
+        failed = own["failed_call_count"]
+        for child_id in run_row.get("child_run_ids") or []:
+            child = await asyncio.to_thread(
+                run_store.ledger_usage, db, str(child_id)
+            )
+            total_tokens += child["total_tokens"]
+            cost += child["cost_usd"]
+            failed += child["failed_call_count"]
+        return {
+            "total_tokens": total_tokens,
+            "cost_usd": round(cost, 6),
+            "failed_call_count": failed,
+        }
+
     recent_usage = await asyncio.gather(*[
-        asyncio.to_thread(run_store.ledger_usage, db, str(r["id"]))
-        for r in recent_runs
+        _run_total_usage(r) for r in recent_runs
     ])
 
     return {

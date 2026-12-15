@@ -128,7 +128,14 @@ export default function CustomMcpServers({ wsId, hasWorkspaces, prefill, onPrefi
   })
   const list: CustomMcpServer[] = Array.isArray(servers) ? servers : []
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: keys.customMcpServers(wsId) })
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: keys.customMcpServers(wsId) })
+    // MCP tools feed the tools list, agent tool pickers and canvas.
+    qc.invalidateQueries({ queryKey: keys.tools(wsId) })
+    qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+    qc.invalidateQueries({ queryKey: keys.mcpTools(wsId) })
+    qc.invalidateQueries({ queryKey: keys.dashboardStats(wsId) })
+  }
 
   const verifyMutation = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
@@ -383,6 +390,9 @@ export default function CustomMcpServers({ wsId, hasWorkspaces, prefill, onPrefi
                         {server.enabled ? 'Enabled' : 'Disabled'}
                       </span>
                       <span className="text-[10px] font-medium rounded-full px-2 py-0.5 border text-surface-400 bg-surface-800/60 border-surface-700/30">{server.transport}</span>
+                      {server.workspace_id !== wsId && (
+                        <span className="text-[10px] font-medium rounded-full px-2 py-0.5 border text-surface-400 bg-surface-800/60 border-surface-700/30">Instance</span>
+                      )}
                     </div>
                     <p className="text-xs text-surface-500 mt-0.5 truncate">
                       {server.url ? server.url : `${server.command || ''} ${(server.args || []).join(' ')}`}
@@ -390,18 +400,24 @@ export default function CustomMcpServers({ wsId, hasWorkspaces, prefill, onPrefi
                     </p>
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-2 flex-shrink-0">
-                  <button onClick={() => testMutation.mutate(server.id)} disabled={testMutation.isPending} className="btn-secondary text-xs">Test</button>
-                  <button onClick={() => toggleMutation.mutate({ id: server.id, enable: !server.enabled })} disabled={toggleMutation.isPending} className="btn-secondary text-xs">
-                    {server.enabled ? 'Disable' : 'Enable'}
-                  </button>
-                  <button
-                    onClick={() => confirm.danger('Remove MCP server?', `Remove "${server.name}"? Agents using this server will fail loudly until it is fixed or removed.`, async () => deleteMutation.mutate(server.id))}
-                    className="btn-secondary text-xs text-red-400 hover:text-red-300 flex items-center gap-1"
-                  >
-                    <Trash2Icon size={12} />
-                  </button>
-                </div>
+                {server.workspace_id === wsId ? (
+                  <div className="flex flex-wrap gap-2 flex-shrink-0">
+                    <button onClick={() => testMutation.mutate(server.id)} disabled={testMutation.isPending} className="btn-secondary text-xs">Test</button>
+                    <button onClick={() => toggleMutation.mutate({ id: server.id, enable: !server.enabled })} disabled={toggleMutation.isPending} className="btn-secondary text-xs">
+                      {server.enabled ? 'Disable' : 'Enable'}
+                    </button>
+                    <button
+                      onClick={() => confirm.danger('Remove MCP server?', `Remove "${server.name}"? Agents using this server will fail loudly until it is fixed or removed.`, async () => deleteMutation.mutate(server.id))}
+                      className="btn-secondary text-xs text-red-400 hover:text-red-300 flex items-center gap-1"
+                    >
+                      <Trash2Icon size={12} />
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-xs text-surface-500 flex-shrink-0">
+                    Managed by the instance admin
+                  </p>
+                )}
               </div>
 
               {server.last_error && (

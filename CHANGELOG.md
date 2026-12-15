@@ -2,6 +2,18 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.4 - 2026-12-15
+
+- Workspace sync round 2: workflow nodes cannot reference another
+  workspace, viewers cannot run, draft agents cannot run anywhere,
+  invites and role changes cannot grant or demote owner, ownership
+  transfer, workspace delete cleans credentials and secrets,
+  Personal cannot be deleted or duplicated, gallery demo is
+  guest-only and clones land in the selected workspace, removing
+  the last MCP tool stays off, run totals include child spend,
+  preflight counts write tools and loop iterations, Teams guides
+  to create an agent first.
+
 ## v0.4.3 - 2026-12-15
 
 - Sync fixes: Playground no longer poisons the Teams and

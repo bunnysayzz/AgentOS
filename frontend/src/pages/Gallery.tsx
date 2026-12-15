@@ -17,6 +17,7 @@ import { toast } from '@/stores/toastStore'
 import DemoChat from '@/components/DemoChat'
 import { type DemoAgent } from '@/services/demo'
 import { keys } from '@/api/keys'
+import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 
 interface GalleryAgent {
   id: string
@@ -33,6 +34,7 @@ interface GalleryAgent {
   tool_count?: number
   clone_count?: number
   tags?: string[]
+  clone_warnings?: string[]
   featured?: boolean
   published_at?: string | null
   created_at?: string
@@ -42,6 +44,7 @@ export default function Gallery() {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
+  const selectedWsId = useWorkspaceId()
   const [detail, setDetail] = useState<GalleryAgent | null>(null)
   const [cloneError, setCloneError] = useState('')
   const [chatAgent, setChatAgent] = useState<DemoAgent | null>(null)
@@ -54,11 +57,24 @@ export default function Gallery() {
   })
 
   const { mutate: clone, isPending: cloning } = useMutation({
-    mutationFn: (id: string) => api.post<GalleryAgent>(`/gallery/${id}/clone`).then((r) => r.data),
+    mutationFn: (id: string) =>
+      api
+        .post<GalleryAgent>(
+          `/gallery/${id}/clone`,
+          selectedWsId ? { workspace_id: selectedWsId } : undefined,
+        )
+        .then((r) => r.data),
     onSuccess: (agent) => {
       qc.invalidateQueries({ queryKey: keys.agents() })
       qc.invalidateQueries({ queryKey: keys.dashboardStats() })
-      toast.success('Agent cloned', `"${agent.name}" was added to your workspace as a draft.`)
+      qc.invalidateQueries({ queryKey: keys.gallery })
+      const warnings = agent.clone_warnings ?? []
+      toast.success(
+        'Agent cloned',
+        warnings.length > 0
+          ? `"${agent.name}" was added as a draft. Heads up: ${warnings.join(' ')}`
+          : `"${agent.name}" was added to your workspace as a draft.`,
+      )
       // Land inside the freshly cloned agent, ready to run or edit.
       navigate(`/agents/${agent.id}`)
     },
