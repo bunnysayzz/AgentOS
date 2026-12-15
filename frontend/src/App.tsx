@@ -54,11 +54,11 @@ function SessionTimeoutWatcher() {
 // setup, …) sit outside Layout, which is the only Suspense boundary in
 // the app - while their chunk downloads they rendered nothing at all, a
 // bare black page on a slow first load (cold dyno). This fallback keeps
-// the logo outline loader + text on screen instead.
+// the logo loader + text on screen instead.
 function RouteLoading() {
   return (
     <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-surface-950">
-      <LogoLoader size={96} variant="liquid" />
+      <LogoLoader size={200} />
       <span className="text-sm text-surface-400">Loading…</span>
     </div>
   )
