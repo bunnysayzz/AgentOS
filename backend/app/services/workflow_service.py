@@ -1829,7 +1829,8 @@ async def request_approval(db: AnyDB, execution: dict) -> dict:
 
 
 async def approve_execution(
-    db: AnyDB, execution: dict, decision: dict | None = None
+    db: AnyDB, execution: dict, decision: dict | None = None,
+    decided_by: str | None = None,
 ) -> dict:
     if execution.get("status") != WorkflowExecutionStatus.AWAITING_APPROVAL.value:
         raise WorkflowError(f"Cannot approve execution in '{execution.get('status')}' status")
@@ -1853,6 +1854,8 @@ async def approve_execution(
             parked_run["approval_decision"] = {
                 "decision": choice,
                 "note": (decision or {}).get("note") or "",
+                "decided_by": decided_by or (decision or {}).get("decided_by"),
+                "decided_at": now_iso(),
             }
             run_store.save_run(db, parked_run)
     # T10 G6: a parked tool node carries the decision on the snapshot
@@ -1866,6 +1869,8 @@ async def approve_execution(
         snapshot["pending_tool_decision"] = {
             "decision": choice,
             "note": (decision or {}).get("note") or "",
+            "decided_by": decided_by or (decision or {}).get("decided_by"),
+            "decided_at": now_iso(),
         }
         execution["snapshot"] = snapshot
     execution["status"] = WorkflowExecutionStatus.RUNNING.value

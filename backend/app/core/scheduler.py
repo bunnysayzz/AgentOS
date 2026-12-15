@@ -259,7 +259,16 @@ async def scheduler_tick(db: AnyDB, now: datetime | None = None) -> int:
         fired += await run_schedule_service.fire_due_schedules(db, now)
     except Exception:
         pass
-
+    # Dead-man heartbeat: if this row goes stale, the scheduler died
+    # and scheduled work is silently not running.
+    try:
+        db.set(SYSTEM_STATE, "scheduler_heartbeat", {
+            "id": "scheduler_heartbeat",
+            "last_tick_at": now.isoformat(),
+            "fired": fired,
+        })
+    except Exception:
+        pass
     return fired
 
 

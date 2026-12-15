@@ -26,6 +26,7 @@ from app.core.config import settings
 from app.core.db import AnyDB, AttrDict, new_id, now_iso
 from app.schemas.mcp import CustomMCPServerCreate, CustomMCPServerUpdate
 from app.services import secret_service
+from app.services.health_state import health_state
 from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed
 
 TRANSPORTS = ("streamable-http", "sse", "stdio")
@@ -142,6 +143,7 @@ def _public_server(row: dict) -> dict:
         "enabled": row.get("enabled", True),
         "tool_count": row.get("tool_count"),
         "tools": row.get("tools"),
+        "health": health_state(row.get("last_tested_at"), row.get("last_error")),
         "last_tested_at": row.get("last_tested_at"),
         "last_error": row.get("last_error"),
         "created_at": row.get("created_at"),

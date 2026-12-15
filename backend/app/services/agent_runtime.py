@@ -71,9 +71,22 @@ DEFAULT_MAX_TOKENS_TOTAL = 50000
 DEFAULT_MAX_WALL_SECONDS = 300
 HARD_MAX_WALL_SECONDS = 900
 MAX_REPEATED_TOOL_CALLS = 3
+MAX_TOOL_CALLS_PER_TURN = 10
+APPROVAL_TTL_HOURS = 24
 
 # How much session history the model sees at run start.
 SESSION_HISTORY_MESSAGES = 10
+
+
+def _approval_expiry_iso() -> str:
+    from datetime import datetime, timedelta, timezone
+    return (datetime.now(timezone.utc) + timedelta(hours=APPROVAL_TTL_HOURS)).isoformat()
+
+
+def approval_expired(pending: dict | None) -> bool:
+    if not pending or not pending.get("expires_at"):
+        return False
+    return str(pending["expires_at"]) <= now_iso()
 
 
 class RunError(Exception):
@@ -901,7 +914,7 @@ async def run_agent_stream(
     resumed = False
     messages: list[ChatMessage] = []
     tool_calls_out: list[dict] = []
-    repeated: dict[str, int] = {}
+    repeated: dict = {}
 
     # ─── Run row + fail-fast tool check ──────────────────────────
     try:
@@ -1070,6 +1083,12 @@ async def run_agent_stream(
             not yielded, so both the loop and the resume path use this.
             """
             events: list[dict] = []
+            if len(tool_calls) > MAX_TOOL_CALLS_PER_TURN:
+                raise RunError(
+                    f"stopped: model asked for {len(tool_calls)} tool calls in "
+                    f"one turn, cap is {MAX_TOOL_CALLS_PER_TURN}. Split the work "
+                    "or raise the cap deliberately."
+                )
             for idx, tc in enumerate(tool_calls):
                 fn = tc.get("function") or {}
                 fn_name = fn.get("name") or ""
@@ -1082,6 +1101,13 @@ async def run_agent_stream(
                     args = {"input": args}
                 call_key = fn_name + ":" + json.dumps(args, sort_keys=True, default=str)
                 repeated[call_key] = repeated.get(call_key, 0) + 1
+                seq = repeated.setdefault("__seq__", [])
+                seq.append(call_key)
+                if len(seq) >= 6 and seq[-6:-3] == seq[-3:] and len(set(seq[-3:])) > 1:
+                    raise RunError(
+                        "stopped: tool calls are cycling with no progress "
+                        f"({', '.join(k.split(':')[0] for k in seq[-3:])} repeating)."
+                    )
                 if repeated[call_key] > MAX_REPEATED_TOOL_CALLS:
                     raise RunError(
                         f"stopped after {MAX_REPEATED_TOOL_CALLS} identical calls to "
@@ -1133,7 +1159,9 @@ async def run_agent_stream(
                                 "args": args,
                                 "remaining_calls": tool_calls[idx + 1:],
                                 "requested_at": now_iso(),
+                                "expires_at": _approval_expiry_iso(),
                                 "reason": reason,
+                                "args_redacted": guardrails.redact_args(args),
                             }
                             run_store.checkpoint_run(db, run, [m.model_dump() for m in messages])
                             await run_store.add_step(db, run, {
@@ -1236,6 +1264,8 @@ async def run_agent_stream(
                     "args": args,
                     "ok": bool(result.get("ok")),
                     "attempts": attempts,
+                    "idempotency_key": result.get("idempotency_key"),
+                    "deduped": bool(result.get("deduped")),
                     "output": run_store.summarize(result_for_model),
                 })
                 await run_store.add_step(db, run, {
@@ -1751,8 +1781,55 @@ async def continue_run(
                 },
                 "events": [],
             }
+        if approval_expired(run.get("pending_approval")):
+            return {
+                "run_id": str(run["id"]),
+                "session_id": run.get("session_id"),
+                "status": run.get("status"),
+                "output": run.get("output"),
+                "error": (
+                    "Approval expired at "
+                    f"{(run.get('pending_approval') or {}).get('expires_at')}. "
+                    "The parked write was not executed. Re-run the agent "
+                    "so a fresh approval is requested against current state."
+                ),
+                "tool_calls": [],
+                "usage": {
+                    "prompt_tokens": run.get("prompt_tokens") or 0,
+                    "completion_tokens": run.get("completion_tokens") or 0,
+                    "total_tokens": run.get("total_tokens") or 0,
+                    "cost_usd": run.get("cost_usd") or 0.0,
+                },
+                "events": [],
+            }
+        decision = dict(decision)
+        decision.setdefault("decided_by", user_id)
+        decision.setdefault("decided_at", now_iso())
         run["approval_decision"] = decision
+        pending = run.get("pending_approval") or {}
+        run["last_approval"] = {
+            "tool": pending.get("tool"),
+            "decision": decision.get("decision"),
+            "decided_by": decision.get("decided_by"),
+            "decided_at": decision.get("decided_at"),
+            "note": decision.get("note"),
+            "args_redacted": guardrails.redact_args(pending.get("args") or {}),
+            "edited_args_redacted": (
+                guardrails.redact_args(decision["edited_args"])
+                if decision.get("edited_args") else None
+            ),
+            "requested_at": pending.get("requested_at"),
+            "expires_at": pending.get("expires_at"),
+        }
         run_store.save_run(db, run)
+        try:
+            await telemetry_service.create_audit_log(
+                db, run.get("workspace_id"), decision.get("decided_by"),
+                "approval_decision", "agent_run", str(run["id"]),
+                details=dict(run["last_approval"]),
+            )
+        except Exception:
+            pass
     if not (run.get("checkpoint") or {}).get("messages"):
         return {
             "run_id": str(run["id"]),

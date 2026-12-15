@@ -79,6 +79,7 @@ WEBHOOK_LOGS = "webhook_logs"
 # ─── Deployment and scheduler state ────────────────────────────────
 DEPLOYMENT_SETTINGS = "deployment_settings"
 SCHEDULER_CLAIMS = "scheduler_claims"
+IDEMPOTENCY_KEYS = "idempotency_keys"
 SYSTEM_STATE = "system_state"
 
 #: Closed set of collection names the app owns. A name outside this set
@@ -134,6 +135,7 @@ ALL_COLLECTIONS = frozenset(
         WEBHOOK_LOGS,
         DEPLOYMENT_SETTINGS,
         SCHEDULER_CLAIMS,
+        IDEMPOTENCY_KEYS,
         SYSTEM_STATE,
     }
 )

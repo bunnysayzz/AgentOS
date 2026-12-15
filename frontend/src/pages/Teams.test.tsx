@@ -158,8 +158,10 @@ describe('Teams', () => {
       return Promise.resolve({ data: [] })
     })
     renderTeams()
-    const link = await screen.findByRole('link', { name: /create an agent first/i })
-    expect(link).toHaveAttribute('href', '/agents')
+    const links = await screen.findAllByRole('link', { name: /create an agent first/i })
+    expect(links.length).toBeGreaterThanOrEqual(2)
+    for (const link of links) expect(link).toHaveAttribute('href', '/agents')
+    expect(screen.queryByText('New team')).not.toBeInTheDocument()
     expect(screen.getByText(/Create an agent first, then come back/)).toBeInTheDocument()
   })
 

@@ -734,10 +734,38 @@ async def clone_agent(db: AnyDB, source: dict, target_workspace_id: str) -> dict
         if str(tool.get("workspace_id") or "") == str(target_workspace_id) or tool.get("is_public"):
             copied_tool_ids.append(str(tool["id"]))
             continue
-        match = next(
-            (t for t in target_tools if (t.get("slug") or "") == (tool.get("slug") or "")),
-            None,
-        )
+        params = tool.get("parameters") or {}
+        match = None
+        if params.get("connector_id") and params.get("connector_action"):
+            # Connector tool slugs embed the source connection id, so
+            # slug match never works across workspaces. Match the
+            # target workspace's own connection for the same action;
+            # credentials themselves never copy.
+            candidates = [
+                t for t in target_tools
+                if (t.get("parameters") or {}).get("connector_id") == params.get("connector_id")
+                and (t.get("parameters") or {}).get("connector_action") == params.get("connector_action")
+            ]
+            candidates.sort(key=lambda t: str(t.get("id")))
+            match = candidates[0] if candidates else None
+            if len(candidates) > 1:
+                clone_warnings.append(
+                    f"tool '{tool.get('name')}' matched multiple "
+                    f"{params.get('connector_id')} connections in the target "
+                    "workspace; the first was used, check the binding"
+                )
+            if match is None:
+                clone_warnings.append(
+                    f"tool '{tool.get('name')}' was not copied: connect "
+                    f"{params.get('connector_id')} in this workspace first, "
+                    "then re-clone or bind the tool"
+                )
+                continue
+        if match is None:
+            match = next(
+                (t for t in target_tools if (t.get("slug") or "") == (tool.get("slug") or "")),
+                None,
+            )
         if match is not None:
             copied_tool_ids.append(str(match["id"]))
         else:
@@ -785,6 +813,16 @@ async def clone_agent(db: AnyDB, source: dict, target_workspace_id: str) -> dict
                 prompt_id = None
                 prompt_version = None
 
+    # Provider credential check, same warning template creation shows.
+    try:
+        for warning in await agent_provider_warnings(
+            db, source.get("model_provider", "openai"),
+            str(target_workspace_id),
+        ):
+            if warning not in clone_warnings:
+                clone_warnings.append(warning)
+    except Exception:
+        pass
     source_desc = (source.get("description") or "").strip()
     description = source_desc + (
         "\n\nCloned from the AgentOS community gallery." if source_desc

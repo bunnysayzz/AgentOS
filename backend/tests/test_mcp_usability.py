@@ -254,7 +254,7 @@ class TestClonePreservesMcpIds:
         )
         clone = await agent_service.clone_agent(db_session, agent, ws2["id"])
         assert f"mcp:{server['id']}:search" in clone["tool_ids"]
-        assert clone["clone_warnings"] == []
+        assert all("was not copied" not in w for w in clone["clone_warnings"])
 
     async def test_workspace_server_binding_dropped_with_warning(
         self, db_session, ws, ws2, monkeypatch

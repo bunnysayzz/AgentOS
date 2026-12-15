@@ -305,6 +305,7 @@ async def resolve_approve_workflow_execution(
         execution = await workflow_service.approve_execution(
             ctx.db, execution,
             decision={"decision": decision, "note": note} if decision else None,
+            decided_by=str(ctx.user.get("id") or "") or None,
         )
     except (WorkflowError, InvalidDAGError) as exc:
         raise map_service_error(exc)
