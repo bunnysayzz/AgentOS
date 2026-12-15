@@ -135,7 +135,7 @@ def test_public_run_carries_handoff_replay_and_verification():
 def test_delegate_schema_is_typed_handoff():
     from app.services.supervisor_service import _delegate_schema
 
-    schema = _delegate_schema({"agent_name": "Writer", "role": "writer"})
+    schema = _delegate_schema({"agent_name": "Writer", "role": "writer", "tool_name": "delegate_to_writer"})
     props = schema["function"]["parameters"]["properties"]
     for field in ("task", "context", "constraints", "expected_output", "artifacts"):
         assert field in props
