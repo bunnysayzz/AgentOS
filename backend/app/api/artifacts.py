@@ -19,6 +19,27 @@ router = APIRouter(
     tags=["Artifacts"],
 )
 
+# Types that execute or render as active content on our origin.
+# Downloads of these are forced to octet-stream + attachment.
+_ACTIVE_CONTENT_TYPES = {
+    "text/html", "application/xhtml+xml", "image/svg+xml",
+    "text/javascript", "application/javascript", "text/x-html",
+}
+
+
+def _safe_content_type(value: str | None) -> str:
+    media = (value or "").split(";")[0].strip().lower()
+    if not media or "/" not in media or media in _ACTIVE_CONTENT_TYPES:
+        return "application/octet-stream"
+    return media
+
+
+def _safe_filename(name: str | None) -> str:
+    cleaned = "".join(
+        c if c.isalnum() or c in "._-" else "_" for c in (name or "artifact")
+    ).strip("._") or "artifact"
+    return cleaned[:128]
+
 
 def _to_response(artifact: dict) -> ArtifactResponse:
     """ArtifactResponse with the stored-bytes flag filled in: True only
@@ -102,13 +123,24 @@ async def upload_artifact_bytes(
     artifact = await artifact_service.get_artifact_by_id(db, artifact_id)
     if artifact is None or artifact.workspace_id != workspace.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact not found")
-    data = await file.read()
+    # Stream with the cap enforced as bytes arrive: reading the
+    # whole upload first would let an oversized file exhaust
+    # memory before the size check ever runs.
     cap = object_storage.max_upload_bytes(db)
-    if len(data) > cap:
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail=f"File is larger than the {cap // (1024 * 1024)} MB artifact cap.",
-        )
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > cap:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=f"File is larger than the {cap // (1024 * 1024)} MB artifact cap.",
+            )
+        chunks.append(chunk)
+    data = b"".join(chunks)
     try:
         artifact = await artifact_service.update_artifact(
             db, artifact, ArtifactUpdate(), data=data
@@ -118,7 +150,7 @@ async def upload_artifact_bytes(
     except object_storage.StorageConfigError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     if file.content_type:
-        artifact["content_type"] = file.content_type
+        artifact["content_type"] = _safe_content_type(file.content_type)
         db.set(artifact_service.ARTIFACTS, artifact["id"], artifact)
     return _to_response(artifact)
 
@@ -147,8 +179,13 @@ async def download_artifact_bytes(
         )
     return StreamingResponse(
         iter([data]),
-        media_type=artifact.get("content_type") or "application/octet-stream",
-        headers={"Content-Disposition": f'attachment; filename="{artifact.get("name")}"'},
+        media_type=_safe_content_type(artifact.get("content_type")),
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{_safe_filename(artifact.get("name"))}"'
+            ),
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 

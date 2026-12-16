@@ -3757,11 +3757,11 @@ export type TelemetryStats = {
 };
 
 export type Tool = {
-  authConfig?: Maybe<Scalars['JSON']['output']>;
   authType: Scalars['String']['output'];
   circuitBreaker?: Maybe<Scalars['JSON']['output']>;
   createdAt: Scalars['DateTime']['output'];
   description?: Maybe<Scalars['String']['output']>;
+  hasAuthConfig: Scalars['Boolean']['output'];
   id: Scalars['ID']['output'];
   isActive: Scalars['Boolean']['output'];
   isPublic: Scalars['Boolean']['output'];

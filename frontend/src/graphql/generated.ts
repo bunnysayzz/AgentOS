@@ -46,12 +46,12 @@ export type ToolsQueryVariables = Exact<{
 }>;
 
 
-export type ToolsQuery = { tools: { edges: Array<{ node: { id: string, name: string, slug: string | null, description: string | null, toolType: string, source: string | null, schemaDefinition: unknown, parameters: unknown, authType: string, authConfig: unknown, isActive: boolean, createdAt: string } }> } };
+export type ToolsQuery = { tools: { edges: Array<{ node: { id: string, name: string, slug: string | null, description: string | null, toolType: string, source: string | null, schemaDefinition: unknown, parameters: unknown, authType: string, hasAuthConfig: boolean, isActive: boolean, createdAt: string } }> } };
 
 export type PublicToolsQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type PublicToolsQuery = { publicTools: { edges: Array<{ node: { id: string, name: string, slug: string | null, description: string | null, toolType: string, source: string | null, schemaDefinition: unknown, parameters: unknown, authType: string, authConfig: unknown, isActive: boolean, createdAt: string } }> } };
+export type PublicToolsQuery = { publicTools: { edges: Array<{ node: { id: string, name: string, slug: string | null, description: string | null, toolType: string, source: string | null, schemaDefinition: unknown, parameters: unknown, authType: string, hasAuthConfig: boolean, isActive: boolean, createdAt: string } }> } };
 
 export type McpToolsQueryVariables = Exact<{
   workspaceId: string | number;

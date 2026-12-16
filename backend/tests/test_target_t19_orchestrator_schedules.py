@@ -101,10 +101,10 @@ async def setup(client: AsyncClient, auth_headers: dict, db_session: FirestoreDB
             {"agent_id": writer["id"], "role": "writer"},
         ],
         strategy="sequential",
-        created_by="tester",
+        created_by=test_user["id"],
     )
     return {"ws": ws, "supervisor": supervisor, "researcher": researcher, "writer": writer,
-            "orchestrator": orchestrator}
+            "orchestrator": orchestrator, "user": test_user}
 
 
 def _schedules_url(setup):
@@ -273,7 +273,7 @@ class TestOrchestratorScheduleFires:
             db_session, setup["ws"]["id"], "orchestrator", setup["orchestrator"]["id"],
             "Research then write.", "once",
             run_at=(now + timedelta(minutes=1)).isoformat(),
-            created_by="tester",
+            created_by=setup["user"]["id"],
         )
         assert await run_schedule_service.fire_due_schedules(db_session, now) == 0
         assert await run_schedule_service.fire_due_schedules(
@@ -325,7 +325,7 @@ class TestOrchestratorScheduleFires:
         schedule = await run_schedule_service.create_schedule(
             db_session, setup["ws"]["id"], "agent", setup["researcher"]["id"],
             "Tick once.", "once", run_at=(now + timedelta(minutes=1)).isoformat(),
-            created_by="tester",
+            created_by=setup["user"]["id"],
         )
         assert await run_schedule_service.fire_due_schedules(
             db_session, now + timedelta(minutes=1)
@@ -351,7 +351,7 @@ class TestOrchestratorScheduleFires:
             db_session, setup["ws"]["id"], "team", team["id"],
             "Brief on fusion.", "once",
             run_at=(now + timedelta(minutes=1)).isoformat(),
-            created_by="tester",
+            created_by=setup["user"]["id"],
         )
         assert await run_schedule_service.fire_due_schedules(
             db_session, now + timedelta(minutes=1)
@@ -372,7 +372,7 @@ class TestNestedOrchestratorStillRefused:
                 "Nested Flow",
                 members=[{"agent_id": setup["orchestrator"]["id"], "role": "researcher"}],
                 strategy="sequential",
-                created_by="tester",
+                created_by=setup["user"]["id"],
             )
 
     async def test_member_naming_orchestrator_fails_api(self, client, auth_headers, setup):

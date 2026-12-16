@@ -135,6 +135,50 @@ async def _fetch_discovery(issuer: str) -> dict:
     return doc
 
 
+# One-time login exchange codes live 2 minutes: the callback
+# redirect carries only this code, never session tokens, and the
+# login page trades it once over POST. A leaked redirect URL is
+# useless after the trade or the TTL, whichever comes first.
+EXCHANGE_TTL_SECONDS = 120
+
+
+def create_exchange_code(db: AnyDB, payload: dict) -> str:
+    """Store a one-time login payload, return the code for the URL.
+
+    Only the hash is the doc id; the payload holds a user id (and
+    next path / 2FA flags), never tokens: the session is issued at
+    exchange time.
+    """
+    code = secrets.token_urlsafe(32)
+    doc_id = "exchange:" + hashlib.sha256(code.encode()).hexdigest()
+    db.set(
+        SSO_STATES,
+        doc_id,
+        {
+            "id": doc_id,
+            "kind": "exchange",
+            "payload": payload,
+            "created_at": now_iso(),
+            "created_at_ts": time.time(),
+        },
+    )
+    return code
+
+
+def consume_exchange_code(db: AnyDB, code: str) -> dict | None:
+    """Trade a one-time code for its payload, exactly once."""
+    if not code:
+        return None
+    doc_id = "exchange:" + hashlib.sha256(code.encode()).hexdigest()
+    row = db.get(SSO_STATES, doc_id)
+    if row is None or row.get("kind") != "exchange":
+        return None
+    db.delete(SSO_STATES, doc_id)
+    if time.time() - float(row.get("created_at_ts") or 0) > EXCHANGE_TTL_SECONDS:
+        return None
+    return row.get("payload") or {}
+
+
 def _sweep_expired_states(db: AnyDB) -> None:
     """Delete state rows older than the TTL (best effort, never fatal)."""
     try:
@@ -202,6 +246,7 @@ def _build_login_url(
             "redirect_uri": redirect_uri,
             "next_path": (next_path or "/dashboard")
             if (next_path or "").startswith("/")
+            and not (next_path or "").startswith(("//", "/\\"))
             else "/dashboard",
             "frontend_origin": frontend_origin or "",
             "created_at": now_iso(),

@@ -387,7 +387,7 @@ async def resolve_two_factor_regenerate_backup_codes(
     require_signed_in(ctx)
     require_api_key_scope("admin")
     try:
-        result = await auth_api.twofa_regenerate_backup_codes(ctx.user, ctx.db)
+        result = await auth_api.twofa_regenerate_backup_codes(None, ctx.user, ctx.db)
     except HTTPException as exc:
         raise map_http_error(exc)
     return BackupCodesPayload(

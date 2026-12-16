@@ -20,6 +20,7 @@ from app.graphql.mutations.common import (
     _not_found,
     build_input,
     require_api_key_scope,
+    require_session_only,
     require_signed_in,
     set_fields,
 )
@@ -59,6 +60,7 @@ async def resolve_update_user(
     """Update a user profile. REST twin: PATCH /users/{id} (self or superuser)."""
     ctx = info.context
     require_signed_in(ctx)
+    require_session_only()
     is_self = str(ctx.user.get("id") or "") == str(id)
     if not is_self and not ctx.user.get("is_superuser"):
         raise _forbidden("Access denied")
@@ -67,11 +69,10 @@ async def resolve_update_user(
         raise _not_found("User not found")
     body = build_input(UserUpdate, set_fields(input))
     updates = body.model_dump(exclude_unset=True)
-    if updates.get("email"):
-        existing = auth_service.get_user_by_email(ctx.db, updates["email"])
-        if existing and str(existing.get("id") or "") != str(id):
-            raise _bad_input("A user with this email already exists")
-    updated = auth_service.update_user(ctx.db, str(id), updates)
+    try:
+        updated = auth_service.update_user(ctx.db, str(id), updates)
+    except auth_service.EmailChangeNotAllowedError as exc:
+        raise _bad_input(exc.message)
     if updated is None:
         raise _not_found("User not found")
     return User.from_dict(updated)

@@ -266,12 +266,15 @@ class TestTwoFactor:
         assert "errors" not in body, body
         assert body["data"]["twoFactorChallenge"]["accessToken"]
 
+        # Regeneration needs a current code; the GraphQL field has
+        # no code argument yet, so it fails closed instead of
+        # minting codes from a session alone.
         body = await _gql(
             client,
             "mutation { twoFactorRegenerateBackupCodes { backupCodes } }",
             headers=headers,
         )
-        assert len(body["data"]["twoFactorRegenerateBackupCodes"]["backupCodes"]) == 10
+        assert body.get("errors"), body
 
         body = await _gql(
             client,
@@ -493,9 +496,12 @@ class TestApiKeyScopeParity:
         body = await _gql(client, "{ adminSettings { mode } }", headers=key_headers)
         assert _error_code(body) == "FORBIDDEN"
 
-        body = await _gql(
-            client,
-            'mutation { twoFactorDisable(code: "000000") { message } }',
+        # 2FA changes are session-only: any API key is refused
+        # outright, whatever scope it carries.
+        resp = await client.post(
+            "/graphql",
+            json={"query": 'mutation { twoFactorDisable(code: "000000") { message } }'},
             headers=key_headers,
         )
-        assert _error_code(body) == "FORBIDDEN"
+        assert resp.status_code == 403
+        assert "API keys cannot" in resp.text

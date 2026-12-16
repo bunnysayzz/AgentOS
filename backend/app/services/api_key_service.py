@@ -25,10 +25,14 @@ _SCOPE_IMPLIES = {
 def parse_key_scopes(scopes_value) -> set[str] | None:
     """Parse the stored comma-joined scopes of a key row.
 
-    Returns None when the row carries no scope list at all: keys created
-    before scopes shipped have ``scopes`` NULL, and those keep full
-    access so existing keys do not break on deploy. An explicitly empty
-    string means the key was created with no scopes, and grants nothing.
+    Returns None when the row carries no scope list at all: keys
+    created before scopes shipped have ``scopes`` NULL. Those legacy
+    keys are capped at read+write (never admin, and session-only
+    operations refuse keys outright) so old integrations keep
+    working without silently keeping full account access. Owners
+    should rotate them into explicitly scoped keys. An explicitly
+    empty string means the key was created with no scopes, and
+    grants nothing.
     """
     if scopes_value is None:
         return None
@@ -40,12 +44,13 @@ def parse_key_scopes(scopes_value) -> set[str] | None:
 def key_has_scope(key_row: dict, *required: str) -> bool:
     """True when the key row grants every required scope.
 
-    A row with no scope list (NULL, pre-scopes keys) grants everything.
-    Unknown stored values grant nothing beyond what they literally name.
+    A row with no scope list (NULL, pre-scopes keys) grants
+    read+write only, never admin. Unknown stored values grant
+    nothing beyond what they literally name.
     """
     stored = parse_key_scopes(key_row.get("scopes"))
     if stored is None:
-        return True
+        return all(r in ("read", "write") for r in required)
     granted: set[str] = set()
     for scope in stored:
         granted |= _SCOPE_IMPLIES.get(scope, set())
@@ -113,14 +118,29 @@ async def create_api_key(
 ) -> tuple[dict, str]:
     """Create a new API key for a user. Returns (key_record, full_key)."""
     full_key, key_prefix, key_hash = generate_api_key()
+    if key_in.expires_at is not None:
+        expires = key_in.expires_at
+        if expires.tzinfo is None:
+            from datetime import timezone as _tz
 
-    # Scopes are stored comma-joined, as before. No scopes passed means
-    # the caller is an old client that predates scopes: default to all
-    # three so existing integrations keep working. An explicit empty
-    # list is a real choice (a key that can do nothing) and stores as
-    # an empty string. Anything outside the vocabulary is rejected.
+            expires = expires.replace(tzinfo=_tz.utc)
+        now = datetime.now(timezone.utc)
+        if expires <= now:
+            raise ApiKeyError("expires_at must be in the future", status_code=400)
+        if (expires - now).days > 366:
+            raise ApiKeyError(
+                "expires_at must be within one year. Create a shorter-lived key "
+                "and rotate it instead.",
+                status_code=400,
+            )
+
+    # Scopes are stored comma-joined, as before. No scopes passed
+    # defaults to read-only: full access must be an explicit choice,
+    # never the omission default. An explicit empty list is a real
+    # choice (a key that can do nothing) and stores as an empty
+    # string. Anything outside the vocabulary is rejected.
     if key_in.scopes is None:
-        scopes = list(API_KEY_SCOPES)
+        scopes = ["read"]
     else:
         scopes = list(dict.fromkeys(key_in.scopes))
         bad = sorted(set(scopes) - set(API_KEY_SCOPES))
@@ -149,6 +169,11 @@ async def list_user_api_keys(db: AnyDB, user_id: str) -> list[dict]:
     """List all API keys for a user."""
     rows = [r for r in db.query(API_KEYS, "user_id", str(user_id)) if not r.get("deleted_at")]
     rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+    for row in rows:
+        if row.get("scopes") is None:
+            # Show the effective legacy cap, not a blank that reads
+            # as no access while the key still works.
+            row["scopes"] = "read,write"
     return rows
 
 

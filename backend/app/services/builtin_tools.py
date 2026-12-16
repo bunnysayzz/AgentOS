@@ -1406,9 +1406,9 @@ async def _slack_notify(tool: dict, params: dict, db) -> dict:
     message = str(params.get("message") or "").strip()
     if not message:
         return {"ok": False, "error": "slack-notify needs a 'message' argument"}
-    url = str(
-        ((tool.get("parameters") or {}).get("webhook_url") or params.get("webhook_url") or "")
-    ).strip()
+    # Configured URL only: a model-supplied webhook_url would let
+    # the model post the message (and channel) to any host it picks.
+    url = str(((tool.get("parameters") or {}).get("webhook_url") or "")).strip()
     if not url:
         return {
             "ok": False,
@@ -1431,7 +1431,7 @@ async def _slack_notify(tool: dict, params: dict, db) -> dict:
                 extensions=target.extensions or None,
             )
     except Exception as exc:  # noqa: BLE001 - network failure is a retryable tool error
-        logger.warning("slack-notify failed for %r: %s", url, exc)
+        logger.warning("slack-notify failed: %s", type(exc).__name__)
         return {"ok": False, "error": f"Slack post failed: {exc}", "retryable": True}
     if resp.status_code >= 400:
         return {"ok": False, "error": f"Slack webhook answered {resp.status_code}"}

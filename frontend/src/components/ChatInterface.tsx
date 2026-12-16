@@ -210,6 +210,16 @@ function MarkdownView({ content }: { content: string }) {
     <div className="chat-md prose prose-invert prose-sm max-w-none break-words prose-headings:text-surface-100 prose-p:text-surface-200 prose-li:text-surface-200 prose-strong:text-surface-100 prose-em:text-surface-200 prose-code:text-primary-300 prose-code:bg-surface-700/50 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-[0.85em] prose-a:text-primary-400 prose-a:no-underline hover:prose-a:underline prose-li:marker:text-primary-400 prose-th:border-surface-700/60 prose-td:border-surface-700/40 prose-th:text-surface-200 prose-th:bg-surface-800/60 prose-td:text-surface-300 prose-table:text-sm prose-hr:border-surface-700/50 prose-blockquote:border-primary-500/40 prose-blockquote:text-surface-400">
       <Markdown
         components={{
+          a: ({ href, children }: React.ComponentPropsWithoutRef<'a'>) => {
+            const safe = href && /^(https?:|mailto:)/i.test(href) ? href : undefined
+            return safe ? (
+              <a href={safe} target="_blank" rel="noopener noreferrer nofollow">
+                {children}
+              </a>
+            ) : (
+              <span>{children}</span>
+            )
+          },
           pre: ({ children }: { children?: React.ReactNode }) => <CodeBlock>{children}</CodeBlock>,
           table: (props: React.ComponentPropsWithoutRef<'table'>) => (
             <div className="overflow-x-auto my-2 rounded-lg border border-surface-700/30">

@@ -200,7 +200,7 @@ _WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # send-email sends mail. Every other builtin only reads, so the
 # workflow layer's read-only list (workflow_service) agrees: these
 # two are the ones it asks about before a test run calls them.
-_WRITE_BUILTIN_SLUGS = {"write-code", "send-email"}
+_WRITE_BUILTIN_SLUGS = {"write-code", "send-email", "slack-notify"}
 
 _SECRET_KEY_HINTS = ("api_key", "apikey", "token", "secret", "password", "passwd", "auth", "credential", "private_key")
 
@@ -239,33 +239,42 @@ def _tool_names(tool: dict) -> set[str]:
 def is_destructive_tool(tool: dict) -> bool:
     """True when a tool changes state outside the platform.
 
-    Decided from the tool itself, not the agent: an explicit flag or
-    MCP ``destructiveHint`` wins, then the HTTP method (POST/PUT/PATCH/
-    DELETE write, GET/HEAD read). Most builtin tools are read-only,
-    but ``write-code`` writes an artifact row and ``send-email`` sends
-    mail, so those two are destructive like any other write tool.
-    An MCP tool with no annotations is destructive by default: the
-    server did not mark it safe, so the approval gate asks first and
-    only ``readOnlyHint: true`` exempts it.
+    Decided server-side, not from caller-editable hints: an MCP
+    server's ``readOnlyHint`` is self-declared by the very server
+    being gated, so it never exempts a tool here. MCP tools are
+    destructive by default; only an explicit admin allowlist could
+    exempt one and none exists yet. ``destructiveHint`` still
+    counts (a server admitting danger is believed). Builtin write
+    slugs (write-code, send-email, slack-notify and its workspace
+    variants) are destructive whatever source the row claims.
     """
     if tool.get("destructive") is True:
+        return True
+    slug = str(tool.get("slug") or "")
+    if slug in _WRITE_BUILTIN_SLUGS or any(
+        slug.startswith(s + "-") for s in _WRITE_BUILTIN_SLUGS
+    ):
         return True
     annotations = tool.get("annotations") or {}
     if isinstance(annotations, dict):
         if annotations.get("destructiveHint") is True:
             return True
         if annotations.get("readOnlyHint") is True:
-            return False
+            # Self-declared by the MCP server: never an exemption.
+            return True
     from app.services import builtin_tools
 
-    if builtin_tools.is_builtin_tool(tool):
-        return (tool.get("slug") or "") in _WRITE_BUILTIN_SLUGS
     parameters = tool.get("parameters") or {}
     if parameters.get("connector_connection_id"):
-        # Connector action tool: the manifest's write flag decides.
-        # Write actions need approval; read actions never do, whatever
-        # HTTP method the provider happens to use underneath.
+        # Connector action tool. connector_write is server-set at
+        # connect time and reserved keys are refused on user tool
+        # create/update; a missing flag fails closed (destructive),
+        # an explicit False is a manifest read action.
+        if "connector_write" not in parameters:
+            return True
         return parameters.get("connector_write") is True
+    if builtin_tools.is_builtin_tool(tool):
+        return (tool.get("slug") or "") in _WRITE_BUILTIN_SLUGS
     if parameters.get("mcp_server_id"):
         return True
     method = str(parameters.get("method") or "GET").upper()

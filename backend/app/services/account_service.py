@@ -42,19 +42,48 @@ _SECRET_KEYS = {
     "refresh_token_sha256",
 }
 
+# Substrings that mark a key as credential-bearing wherever they
+# appear in the name (auth_config, webhook_secret, x-api-key,
+# bearer_token, session_cookie, ...). Broad on purpose: an export
+# that over-redacts a metadata field is a nuisance, one that
+# under-redacts a credential is a breach.
+_SECRET_KEY_PARTS = (
+    "secret", "password", "passwd", "api_key", "apikey", "api-key",
+    "token", "credential", "auth_config", "authorization", "cookie",
+    "private_key", "access_key", "session_key", "signing_key",
+    "webhook_url", "connection_string", "dsn",
+)
+
+
+def _is_secret_key(key) -> bool:
+    lk = str(key).lower()
+    if lk in ("has_auth_config", "secret_configured", "secrets_redacted"):
+        return False
+    return (
+        lk in _SECRET_KEYS
+        or lk.startswith("encrypted_")
+        or any(part in lk for part in _SECRET_KEY_PARTS)
+        or lk.endswith(("_hash", "_sha256"))
+    )
+
 
 def redact_secrets(value):
     """Recursively replace raw secret material with a marker."""
     if isinstance(value, dict):
-        out = {}
-        for k, v in value.items():
-            lk = str(k).lower()
-            if lk in _SECRET_KEYS or lk.endswith("_secret") or lk.startswith("encrypted_"):
-                out[k] = REDACTED
-            else:
-                out[k] = redact_secrets(v)
-        return out
+        # Containers recurse even under a secret-ish key: a
+        # collections dict has a "secrets" list whose rows must
+        # stay rows, with their own secret fields redacted.
+        return {
+            k: REDACTED
+            if k.lower() == "auth_config"
+            else redact_secrets(v)
+            if isinstance(v, (dict, list, tuple))
+            else REDACTED if _is_secret_key(k) else v
+            for k, v in value.items()
+        }
     if isinstance(value, list):
+        return [redact_secrets(v) for v in value]
+    if isinstance(value, tuple):
         return [redact_secrets(v) for v in value]
     return value
 

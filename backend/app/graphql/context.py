@@ -29,7 +29,7 @@ from app.api.deps import (
     get_guest_user,
     is_guest_user,
 )
-from app.graphql.operation import PRE_AUTH_FIELDS, operation_fields_allowed
+from app.graphql.operation import PRE_AUTH_FIELDS, operation_fields_allowed, root_field_names
 from app.core.database import get_db
 from app.core.db import AnyDB
 from app.core.enums import MembershipRole
@@ -83,6 +83,27 @@ async def _is_pre_auth_operation(request: Request) -> bool:
     )
 
 
+async def _operation_root_fields(request: Request) -> set[str]:
+    """Root field names across a (possibly batched) GraphQL request."""
+    if request.method == "GET":
+        return root_field_names(
+            request.query_params.get("query"),
+            request.query_params.get("operationName"),
+        ) or set()
+    try:
+        payload = json.loads(await request.body() or b"{}")
+    except Exception:
+        return set()
+    entries = payload if isinstance(payload, list) else [payload]
+    fields: set[str] = set()
+    for entry in entries:
+        if isinstance(entry, dict):
+            fields |= root_field_names(
+                entry.get("query"), entry.get("operationName")
+            ) or set()
+    return fields
+
+
 async def get_graphql_context(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
@@ -101,6 +122,25 @@ async def get_graphql_context(
     login page must be able to reach them. Each such resolver
     enforces its own rules from there.
     """
+    if api_key:
+        # Session-only mutations refuse API keys whatever the scope:
+        # 2FA changes, profile update, invite accept/decline,
+        # workspace creation, provider probes. Checked on root
+        # field names before any resolver runs, aliases included
+        # (root_field_names collects real field names).
+        sensitive = {
+            "twoFactorSetup", "twoFactorVerifySetup", "twoFactorDisable",
+            "twoFactorRegenerateBackupCodes", "updateUser",
+            "acceptInvite", "declineInvite", "createWorkspace",
+            "fetchProviderModels", "testProvider",
+            "fetchWorkspaceProviderModels", "testWorkspaceProvider",
+        }
+        fields = await _operation_root_fields(request)
+        if fields and fields & sensitive:
+            raise HTTPException(
+                status_code=403,
+                detail="API keys cannot do this. Sign in instead.",
+            )
     try:
         user = await get_current_user_or_guest(
             credentials=credentials, api_key=api_key, db=db

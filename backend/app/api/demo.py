@@ -265,7 +265,7 @@ async def demo_chat(
             )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=result.get("error") or "Demo chat failed.",
+            detail="Demo chat failed. Please try again.",
         )
     usage = result.get("usage") or {}
     return ChatCompletionResponse(

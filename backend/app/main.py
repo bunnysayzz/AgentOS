@@ -668,6 +668,11 @@ app = FastAPI(
     version=settings.VERSION,
     description="Production-grade IDE for agentic AI systems",
     lifespan=lifespan,
+    # Interactive docs and the OpenAPI schema are a full API map:
+    # DEBUG installs only, never a public production surface.
+    docs_url="/docs" if settings.DEBUG else None,
+    redoc_url="/redoc" if settings.DEBUG else None,
+    openapi_url="/openapi.json" if settings.DEBUG else None,
 )
 
 
@@ -805,6 +810,66 @@ async def _graphql_pre_setup_allowed(request: Request) -> bool:
     )
 
 
+from app.services.auth_service import EmailChangeNotAllowedError as _EmailChangeError
+
+
+@app.exception_handler(_EmailChangeError)
+async def _email_change_handler(request: Request, exc: _EmailChangeError):
+    return JSONResponse(status_code=400, content={"detail": exc.message})
+
+
+def _is_session_only_path(method: str, path: str) -> bool:
+    """REST operations an API key must never perform, any scope.
+
+    Account security (2FA setup/disable/backup codes), profile
+    update, invite accept/decline, workspace creation and provider
+    probes (stored-key spend) need a signed-in session. Central
+    path check so routes in files other work owns stay covered.
+    """
+    import re as _re
+
+    prefix = settings.API_V1_PREFIX
+    if not path.startswith(prefix + "/"):
+        return False
+    rest = path[len(prefix):].rstrip("/") or "/"
+    if method == "POST" and rest in (
+        "/auth/2fa/setup",
+        "/auth/2fa/verify-setup",
+        "/auth/2fa/disable",
+        "/auth/2fa/backup-codes/regenerate",
+        "/workspaces",
+        "/invites/accept",
+    ):
+        return True
+    if method == "PATCH" and _re.fullmatch(r"/users/[^/]+", rest):
+        return True
+    if method == "POST" and _re.fullmatch(
+        r"/(invites/[^/]+/(accept|decline)|invites/by-id/[^/]+/decline"
+        r"|workspaces/[^/]+/team/invites/accept)",
+        rest,
+    ):
+        return True
+    if method == "POST" and _re.fullmatch(
+        r"/(mcp/providers/[^/]+/(fetch-models|test)"
+        r"|workspaces/[^/]+/providers/[^/]+/(fetch-models|test))",
+        rest,
+    ):
+        return True
+    return False
+
+
+@app.middleware("http")
+async def session_only_api_key_gate(request: Request, call_next):
+    if request.headers.get("x-api-key") and _is_session_only_path(
+        request.method, request.url.path
+    ):
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "API keys cannot do this. Sign in instead."},
+        )
+    return await call_next(request)
+
+
 @app.middleware("http")
 async def setup_gate(request: Request, call_next):
     path = request.url.path
@@ -928,8 +993,17 @@ def _request_origin(scope, headers) -> str:
         headers.get("x-forwarded-proto", scope.get("scheme", "http") or "http")
         .split(",")[0]
         .strip()
+        .lower()
         or "http"
     )
+    if scheme not in ("http", "https"):
+        scheme = "http"
+    # Host is attacker-controlled: only a plain hostname[:port]
+    # may be reflected into the page, never markup or quotes.
+    import re as _re
+
+    if not _re.fullmatch(r"[A-Za-z0-9.\-]+(:[0-9]{1,5})?", host):
+        return ""
     return f"{scheme}://{host}"
 
 
@@ -1358,7 +1432,11 @@ def _public_origin(request: Request) -> str:
     """
     if settings.public_url:
         return settings.public_url
-    return str(request.base_url).rstrip("/")
+    # Escape the reflected origin: Host headers are untrusted and
+    # this value lands in XML and plain-text responses.
+    from xml.sax.saxutils import escape as _xml_escape
+
+    return _xml_escape(str(request.base_url).rstrip("/"), {'"': "&quot;"})
 
 
 # Paths the SPA serves, for the generated sitemap (same six pages the
@@ -1430,7 +1508,12 @@ if frontend_dist is not None:
 
 @app.api_route("/admin", methods=["GET", "HEAD"], include_in_schema=False)
 async def admin_console():
-    """Backend admin console - the interactive API docs (Swagger UI)."""
+    """Backend admin console - the interactive API docs (Swagger UI).
+
+    DEBUG only, same gate as /docs itself.
+    """
+    if not settings.DEBUG:
+        raise HTTPException(status_code=404, detail="Not found")
     return RedirectResponse("/docs")
 
 

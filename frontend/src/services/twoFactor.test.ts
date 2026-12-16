@@ -59,8 +59,8 @@ describe('twoFactor service', () => {
 
   it('regenerates backup codes and unwraps them', async () => {
     mockApi.post.mockResolvedValue({ data: { backup_codes: ['x'] } })
-    const result = await regenerateBackupCodes()
-    expect(mockApi.post).toHaveBeenCalledWith('/auth/2fa/backup-codes/regenerate', {})
+    const result = await regenerateBackupCodes('123456')
+    expect(mockApi.post).toHaveBeenCalledWith('/auth/2fa/backup-codes/regenerate', { code: '123456' })
     expect(result).toEqual(['x'])
   })
 

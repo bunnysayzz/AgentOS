@@ -7,6 +7,7 @@ from app.api.deps import get_current_active_user
 from app.api.workspaces import require_workspace_access
 from app.core.database import get_db
 from app.core.db import AnyDB
+from app.core.enums import MembershipRole
 from app.core.rows import UserRow
 from app.services import eval_service
 
@@ -66,7 +67,7 @@ async def create_suite(
     current_user: UserRow = Depends(get_current_active_user),
 ):
     """Create a new evaluation suite."""
-    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write", minimum_role=MembershipRole.MEMBER)
     return eval_service.create_eval_suite(
         db, workspace["id"],
         name=suite_in.name,
@@ -99,7 +100,7 @@ async def add_test_case(
     current_user: UserRow = Depends(get_current_active_user),
 ):
     """Add a test case to an eval suite."""
-    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write", minimum_role=MembershipRole.MEMBER)
     suite = eval_service.get_eval_suite(db, suite_id)
     if not suite or suite.get("workspace_id") != workspace["id"]:
         raise HTTPException(status_code=404, detail="Suite not found")
@@ -136,7 +137,16 @@ async def create_run(
     current_user: UserRow = Depends(get_current_active_user),
 ):
     """Create a new evaluation run."""
-    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write", minimum_role=MembershipRole.MEMBER)
+    suite = eval_service.get_eval_suite(db, run_in.suite_id)
+    if not suite or str(suite.get("workspace_id") or "") != str(workspace["id"]):
+        raise HTTPException(status_code=404, detail="Suite not found")
+    if run_in.agent_id:
+        from app.services import agent_service
+
+        agent = await agent_service.get_agent_by_id(db, run_in.agent_id)
+        if agent is None or str(agent.get("workspace_id") or "") != str(workspace["id"]):
+            raise HTTPException(status_code=404, detail="Agent not found")
     return eval_service.create_eval_run(
         db, workspace["id"],
         suite_id=run_in.suite_id,
@@ -169,7 +179,10 @@ async def record_result(
     current_user: UserRow = Depends(get_current_active_user),
 ):
     """Record an eval result for a run."""
-    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write", minimum_role=MembershipRole.MEMBER)
+    run = eval_service.get_eval_run(db, run_id)
+    if not run or str(run.get("workspace_id") or "") != str(workspace["id"]):
+        raise HTTPException(status_code=404, detail="Run not found")
     return eval_service.record_eval_result(
         db, run_id,
         test_case_id=result_in.test_case_id,
@@ -189,7 +202,10 @@ async def complete_run(
     current_user: UserRow = Depends(get_current_active_user),
 ):
     """Mark an eval run as completed and compute summary."""
-    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write", minimum_role=MembershipRole.MEMBER)
+    run = eval_service.get_eval_run(db, run_id)
+    if not run or str(run.get("workspace_id") or "") != str(workspace["id"]):
+        raise HTTPException(status_code=404, detail="Run not found")
     return eval_service.complete_eval_run(db, run_id)
 
 
@@ -201,7 +217,7 @@ async def execute_run(
     current_user: UserRow = Depends(get_current_active_user),
 ):
     """Auto-execute every test case in a run and judge the outputs."""
-    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write", minimum_role=MembershipRole.MEMBER)
     run = eval_service.get_eval_run(db, run_id)
     if not run or run.get("workspace_id") != workspace["id"]:
         raise HTTPException(status_code=404, detail="Run not found")

@@ -29,7 +29,7 @@ from app.graphql.mutations.common import (
 from app.graphql.mutations.inputs import ToolCreateInput, ToolUpdateInput
 from app.graphql.types.tool import Tool, ToolExecuteResult
 from app.schemas.tool import ToolCreate, ToolUpdate
-from app.services import agent_runtime, tool_registry, tool_service
+from app.services import agent_runtime, guardrails, tool_registry, tool_service
 
 
 @strawberry.type
@@ -69,7 +69,8 @@ async def resolve_create_tool(
     tool_in = build_input(ToolCreate, set_fields(input))
     try:
         row = await tool_service.create_tool(
-            ctx.db, tool_in, workspace_id=str(workspace["id"])
+            ctx.db, tool_in, workspace_id=str(workspace["id"]),
+            server_managed=False,
         )
     except tool_service.ToolError as exc:
         raise map_service_error(exc)
@@ -89,7 +90,7 @@ async def resolve_update_tool(
     row = await _tool_in_workspace(ctx, workspace, tool_id)
     tool_in = build_input(ToolUpdate, set_fields(input))
     try:
-        row = await tool_service.update_tool(ctx.db, row, tool_in)
+        row = await tool_service.update_tool(ctx.db, row, tool_in, server_managed=False)
     except tool_service.ToolError as exc:
         raise map_service_error(exc)
     return Tool.from_row(row)
@@ -101,7 +102,7 @@ async def resolve_delete_tool(
     """Delete a tool. REST twin: DELETE /tools/{id}."""
     ctx = info.context
     require_signed_in(ctx)
-    workspace = await require_workspace(ctx, str(workspace_id), "write")
+    workspace = await require_workspace(ctx, str(workspace_id), "admin")
     row = await _tool_in_workspace(ctx, workspace, tool_id)
     await tool_service.delete_tool(ctx.db, row)
     return DeleteToolPayload(success=True, tool=Tool.from_row(row))
@@ -122,6 +123,16 @@ async def resolve_execute_tool(
     tool = await tool_registry.resolve_tool(ctx.db, str(workspace["id"]), tool_id)
     if tool is None:
         raise _not_found("Tool not found")
+    # Same gate as REST/MCP direct execute: destructive tools need
+    # an agent run where the approval gate can ask first.
+    needs, reason = guardrails.requires_approval(tool, None)
+    if needs:
+        from app.graphql.mutations.common import _forbidden
+
+        raise _forbidden(
+            f"Tool '{tool.get('slug') or tool.get('name')}' is destructive "
+            f"({reason}) and needs approval. Run it through an agent instead."
+        )
     problems = agent_runtime.validate_tool_args(tool, args or {})
     if problems:
         raise _bad_input("Invalid tool arguments: " + "; ".join(problems))

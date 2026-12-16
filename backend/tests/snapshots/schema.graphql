@@ -2329,7 +2329,7 @@ type Tool {
   parameters: JSON
   retryConfig: JSON
   authType: String!
-  authConfig: JSON
+  hasAuthConfig: Boolean!
   isPublic: Boolean!
   tags: [String!]
   source: String

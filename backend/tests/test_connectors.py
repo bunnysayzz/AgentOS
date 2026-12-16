@@ -285,7 +285,7 @@ class TestToolBinding:
         assert TOKEN not in json.dumps(resp.json())
         for tool in connector_tools:
             assert tool["parameters"]["connector_connection_id"] == connection["id"]
-            assert tool["auth_config"] is None
+            assert "auth_config" not in tool and tool["has_auth_config"] is False
 
         rows = {
             r["parameters"]["connector_action"]: r
@@ -533,7 +533,7 @@ class TestHttpConnector:
         upstream.add("POST", "93.184.216.34/echo", {"echo": True})
         connection = await connect(
             client, auth_headers, test_workspace, "http",
-            {"api_key": TOKEN, "auth_header": "X-Api-Key"},
+            {"api_key": TOKEN, "auth_header": "X-Api-Key", "base_url": "https://93.184.216.34"},
         )
         outcome = await run_action(
             client, auth_headers, test_workspace, connection["id"], "request",
@@ -576,7 +576,7 @@ class TestHttpConnector:
         upstream.add("GET", "93.184.216.34/redir", {}, status=302,
                      headers={"location": "http://127.0.0.1/admin"})
         connection = await connect(
-            client, auth_headers, test_workspace, "http", {"api_key": TOKEN}
+            client, auth_headers, test_workspace, "http", {"api_key": TOKEN, "base_url": "https://93.184.216.34"}
         )
         outcome = await run_action(
             client, auth_headers, test_workspace, connection["id"], "request",
@@ -591,7 +591,7 @@ class TestHttpConnector:
         upstream.add("GET", "93.184.216.34/fail",
                      {"message": f"bad key {TOKEN}"}, status=401)
         connection = await connect(
-            client, auth_headers, test_workspace, "http", {"api_key": TOKEN}
+            client, auth_headers, test_workspace, "http", {"api_key": TOKEN, "base_url": "https://93.184.216.34"}
         )
         outcome = await run_action(
             client, auth_headers, test_workspace, connection["id"], "request",
@@ -1222,7 +1222,7 @@ class TestHttpBaseUrlAndRedirects:
         upstream.add("GET", "8.8.8.8/target", {"landed": True})
         connection = await connect(
             client, auth_headers, test_workspace, "http",
-            {"api_key": TOKEN},
+            {"api_key": TOKEN, "base_url": "https://93.184.216.34"},
         )
         out = await run_action(
             client, auth_headers, test_workspace, connection["id"],

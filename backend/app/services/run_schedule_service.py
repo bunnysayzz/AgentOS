@@ -25,7 +25,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.core.collections import RUN_SCHEDULES, SCHEDULER_CLAIMS, WORKSPACES
+from app.core.collections import MEMBERS, RUN_SCHEDULES, SCHEDULER_CLAIMS, USERS, WORKSPACES
 from app.core.db import AnyDB, now_iso, stamp
 from app.core.scheduler import cron_matches, parse_cron_field, validate_cron
 from app.services import (
@@ -45,6 +45,49 @@ TARGET_TYPES = ("agent", "team", "orchestrator")
 SCHEDULE_TYPES = ("once", "cron")
 
 MAX_INPUT_CHARS = 20000
+# A schedule is unattended spend: cap how many a workspace can arm
+# and how often one may fire.
+MAX_ENABLED_SCHEDULES_PER_WORKSPACE = 50
+MIN_CRON_INTERVAL_MINUTES = 5
+
+
+def _check_min_interval(cron: str, tz_name: str) -> None:
+    """Reject cron expressions that fire more often than the floor."""
+    now = datetime.now(timezone.utc)
+    first = _next_cron_run(cron, tz_name, now)
+    if first is None:
+        return
+    first_dt = datetime.fromisoformat(first.replace("Z", "+00:00"))
+    second = _next_cron_run(cron, tz_name, first_dt)
+    if second is None:
+        return
+    second_dt = datetime.fromisoformat(second.replace("Z", "+00:00"))
+    if (second_dt - first_dt) < timedelta(minutes=MIN_CRON_INTERVAL_MINUTES):
+        raise ScheduleValidationError(
+            f"a recurring schedule may fire at most every "
+            f"{MIN_CRON_INTERVAL_MINUTES} minutes"
+        )
+
+
+def _creator_still_authorized(db: AnyDB, schedule: dict) -> bool:
+    """Creator must still be a member (member+) or superuser.
+
+    A removed member's schedules must stop spending the
+    workspace's budget. Schedules with no creator (legacy rows)
+    keep firing; there is nobody to revoke.
+    """
+    creator = str(schedule.get("created_by") or "")
+    if not creator:
+        return True
+    user = db.get(USERS, creator)
+    if user is not None and user.get("is_superuser"):
+        return True
+    if user is None or user.get("deleted_at") or not user.get("is_active", True):
+        return False
+    for row in db.query(MEMBERS, "workspace_id", str(schedule.get("workspace_id") or "")):
+        if str(row.get("user_id") or "") == creator:
+            return str(row.get("role") or "") in ("member", "admin", "owner")
+    return False
 # Worst case scan for the next cron hit: a year of minutes.
 _NEXT_RUN_SCAN_LIMIT = 366 * 24 * 60
 
@@ -188,6 +231,15 @@ async def create_schedule(
         raise ScheduleValidationError("a schedule needs the input the run should start with")
     if len(input_text) > MAX_INPUT_CHARS:
         raise ScheduleValidationError(f"input is too long (max {MAX_INPUT_CHARS} chars)")
+    enabled = [
+        r for r in db.query(RUN_SCHEDULES, "workspace_id", str(workspace_id))
+        if r.get("enabled") and not r.get("deleted_at")
+    ]
+    if len(enabled) >= MAX_ENABLED_SCHEDULES_PER_WORKSPACE:
+        raise ScheduleValidationError(
+            f"this workspace already has {MAX_ENABLED_SCHEDULES_PER_WORKSPACE} "
+            "enabled schedules. Disable one first."
+        )
     target = await _load_target(db, str(workspace_id), target_type, target_id)
     tz_name = _timezone_or_error(timezone_name)
     now = datetime.now(timezone.utc)
@@ -224,6 +276,7 @@ async def create_schedule(
             row["cron"] = validate_cron(cron)
         except ValueError as exc:
             raise ScheduleValidationError(str(exc))
+        _check_min_interval(row["cron"], tz_name)
         row["next_run_at"] = _compute_next_run(row, now)
         if row["next_run_at"] is None:
             raise ScheduleValidationError("cron expression never matches in the next year")
@@ -290,6 +343,8 @@ async def update_schedule(db: AnyDB, schedule: dict, patch: dict) -> dict:
             except ValueError as exc:
                 raise ScheduleValidationError(str(exc))
         schedule["run_at"] = None
+    if schedule.get("schedule_type") == "cron" and schedule.get("cron"):
+        _check_min_interval(schedule["cron"], schedule.get("timezone") or "UTC")
     if "enabled" in patch:
         schedule["enabled"] = bool(patch["enabled"])
     schedule["next_run_at"] = _compute_next_run(schedule, now)
@@ -508,8 +563,23 @@ async def fire_due_schedules(db: AnyDB, now: datetime | None = None) -> int:
             logger.warning("schedule %s skipped: %s", schedule.get("id"), exc)
             continue
 
+        if not _creator_still_authorized(db, schedule):
+            schedule["enabled"] = False
+            schedule["last_error"] = "schedule creator is no longer a workspace member"
+            schedule["updated_at"] = now_iso()
+            db.set(RUN_SCHEDULES, schedule["id"], schedule)
+            logger.warning(
+                "schedule %s disabled: creator no longer authorized",
+                schedule.get("id"),
+            )
+            continue
         claim_id = f"schedule:{schedule['id']}:{now.strftime('%Y-%m-%dT%H:%M')}"
-        if not db.set_if_absent(SCHEDULER_CLAIMS, claim_id, {"id": claim_id}):
+        try:
+            claimed = db.set_if_absent(SCHEDULER_CLAIMS, claim_id, {"id": claim_id})
+        except Exception as exc:  # noqa: BLE001 - fail closed
+            logger.warning("schedule claim for %s failed: %s", schedule.get("id"), exc)
+            continue
+        if not claimed:
             continue
         # Mark fired first: one-time schedules disable themselves, cron
         # schedules get their next run recomputed from now.

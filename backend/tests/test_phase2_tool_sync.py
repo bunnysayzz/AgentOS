@@ -48,10 +48,8 @@ class _FakeResp:
 class FakeMCPClient:
     """httpx.AsyncClient stand-in speaking JSON-RPC to a fake MCP server."""
 
-    # Both fake tools only read: the guardrail treats an unannotated
-    # MCP tool as destructive by default, so without readOnlyHint the
-    # direct-execute endpoint and workflow tool nodes refuse / park
-    # these calls instead of running them.
+    # readOnlyHint is self-declared and never exempts an MCP tool:
+    # direct-execute refuses and workflow tool nodes park these.
     TOOLS = [
         {"name": "search", "description": "Search the web", "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}}, "annotations": {"readOnlyHint": True}},
         {"name": "fetch", "description": "Fetch a URL", "inputSchema": {"type": "object", "properties": {}}, "annotations": {"readOnlyHint": True}},
@@ -316,8 +314,8 @@ class TestWorkflowMcpToolNode:
         execution = await workflow_service.start_execution(db_session, execution)
         await execution_engine.run_workflow_execution(db_session, execution["id"])
         done = await workflow_service.get_execution(db_session, execution["id"])
-        assert done["status"] == "completed"
-        assert done["output_data"]["results"]["t1"]["data"]["content"][0]["text"] == "tool-result"
+        # readOnlyHint never exempts: the tool node parks for approval.
+        assert done["status"] == "awaiting_approval"
 
 
 # ─── T-4/T-6: outbound MCP workspace scoping ──────────────────
@@ -407,10 +405,10 @@ class TestToolExecuteEndpoint:
             json={"args": {"q": "cats"}},
             headers=auth_headers,
         )
-        assert resp.status_code == 200, resp.text
-        body = resp.json()
-        assert body["ok"] is True
-        assert body["result"]["data"]["content"][0]["text"] == "tool-result"
+        # Direct execute refuses destructive MCP tools; the
+        # readOnlyHint claim does not exempt it.
+        assert resp.status_code == 403, resp.text
+        assert "destructive" in resp.text
 
 
 # ─── T-11: retry + circuit breaker ────────────────────────────

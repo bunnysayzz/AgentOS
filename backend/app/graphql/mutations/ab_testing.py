@@ -49,7 +49,7 @@ async def resolve_create_ab_test(
     """Create an A/B test. REST twin: POST .../ab-tests."""
     ctx = info.context
     require_signed_in(ctx)
-    workspace = await require_workspace(ctx, str(workspace_id), "strict")
+    workspace = await require_workspace(ctx, str(workspace_id), "write")
     body = build_input(ABTestCreate, set_fields(input))
     row = ab_testing.create_ab_test(
         ctx.db,
@@ -69,7 +69,7 @@ async def resolve_start_ab_test(
     """Start an A/B test. REST twin: POST .../ab-tests/{id}/start."""
     ctx = info.context
     require_signed_in(ctx)
-    workspace = await require_workspace(ctx, str(workspace_id), "strict")
+    workspace = await require_workspace(ctx, str(workspace_id), "write")
     await _test_in_workspace(ctx, workspace, id)
     try:
         row = ab_testing.start_ab_test(ctx.db, str(id))
@@ -84,7 +84,7 @@ async def resolve_stop_ab_test(
     """Stop an A/B test. REST twin: POST .../ab-tests/{id}/stop."""
     ctx = info.context
     require_signed_in(ctx)
-    workspace = await require_workspace(ctx, str(workspace_id), "strict")
+    workspace = await require_workspace(ctx, str(workspace_id), "write")
     await _test_in_workspace(ctx, workspace, id)
     try:
         row = ab_testing.stop_ab_test(ctx.db, str(id))
@@ -102,7 +102,7 @@ async def resolve_record_ab_test_result(
     """Record a result for an A/B test variant. REST twin: POST .../ab-tests/{id}/results."""
     ctx = info.context
     require_signed_in(ctx)
-    workspace = await require_workspace(ctx, str(workspace_id), "strict")
+    workspace = await require_workspace(ctx, str(workspace_id), "write")
     await _test_in_workspace(ctx, workspace, test_id)
     body = build_input(ABResultCreate, set_fields(input))
     row = ab_testing.record_ab_result(
@@ -129,7 +129,7 @@ async def resolve_update_ab_test_variant(
     """Update a variant. REST twin: PATCH .../ab-tests/{id}/variants/{vid}."""
     ctx = info.context
     require_signed_in(ctx)
-    workspace = await require_workspace(ctx, str(workspace_id), "strict")
+    workspace = await require_workspace(ctx, str(workspace_id), "write")
     await _test_in_workspace(ctx, workspace, test_id)
     variant = ab_testing.get_variant(ctx.db, str(variant_id))
     if variant is None or str(variant.get("test_id") or "") != str(test_id):
