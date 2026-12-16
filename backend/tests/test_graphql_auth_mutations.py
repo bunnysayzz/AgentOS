@@ -8,6 +8,7 @@ bucket. Business rules themselves stay covered by the REST suites.
 """
 
 import pyotp
+from datetime import datetime, timedelta, timezone
 import pytest
 from httpx import AsyncClient
 
@@ -283,7 +284,11 @@ class TestTwoFactor:
               twoFactorDisable(code: $code) { message }
             }
             """,
-            {"code": pyotp.TOTP(setup["secret"]).now()},
+            # Next time step: the challenge above already spent the
+            # current code, and TOTP codes are single-use now.
+            {"code": pyotp.TOTP(setup["secret"]).at(
+                datetime.now(timezone.utc) + timedelta(seconds=30)
+            )},
             headers=headers,
         )
         assert "errors" not in body, body

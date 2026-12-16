@@ -173,10 +173,17 @@ async def test_delete_account_requires_auth(client: AsyncClient):
 
 
 async def _reauth(client, headers, monkeypatch, purpose, email="test@example.com"):
+    from tests.conftest import fake_firebase_uid
+
     monkeypatch.setattr(
         firebase_core,
         "verify_firebase_token",
-        lambda token: {"uid": "u", "email": email, "auth_time": time.time() - 5},
+        lambda token: {
+            "uid": fake_firebase_uid(email),
+            "email": email,
+            "email_verified": True,
+            "auth_time": time.time() - 5,
+        },
     )
     resp = await client.post(
         "/api/v1/users/me/reauth/verify",
