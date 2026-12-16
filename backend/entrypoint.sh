@@ -39,4 +39,8 @@ ROOT_PATH_ARGS=()
 if [ -n "${ROOT_PATH:-}" ]; then
   ROOT_PATH_ARGS=(--root-path "$ROOT_PATH")
 fi
-exec uvicorn app.main:app --host "$HOST" --port "${PORT:-8000}" "${ROOT_PATH_ARGS[@]}"
+# --no-proxy-headers: uvicorn must not rewrite the client address from
+# X-Forwarded-For (its default trusts the leftmost, client-supplied
+# entry). The app resolves the client itself from the trusted proxy
+# hop, TRUSTED_PROXY_HOPS in app/core/rate_limit.py.
+exec uvicorn app.main:app --host "$HOST" --port "${PORT:-8000}" --no-proxy-headers "${ROOT_PATH_ARGS[@]}"

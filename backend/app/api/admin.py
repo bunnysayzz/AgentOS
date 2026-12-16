@@ -281,6 +281,36 @@ async def run_setup(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="id_token is for a different email than admin_email.",
             )
+        # Admin claim needs a verified email, checked before anything
+        # is saved: an unverified token for the admin address proves
+        # nothing about who owns it.
+        if not auth_service.claim_verified(claims.get("email_verified")):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "Verify the admin email address first, then run setup "
+                    "again. Admin access needs a verified email."
+                ),
+            )
+        existing = auth_service.get_user_by_email(db, admin_email)
+        bound_uid = str((existing or {}).get("firebase_uid") or "")
+        if bound_uid and bound_uid != str(claims.get("uid") or ""):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "This email is already linked to a different Firebase "
+                    "account. Sign in with the original account."
+                ),
+            )
+        for row in db.query(auth_service.USERS, "firebase_uid", claims.get("uid")):
+            if (row.get("email") or "").strip().lower() != admin_email:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=(
+                        "This Firebase account is already linked to a "
+                        "different email address. Sign in with that email."
+                    ),
+                )
 
     # Same rule for a local admin password: validate it BEFORE saving
     # anything, so a bad password cannot complete setup with no admin.
@@ -335,8 +365,14 @@ async def run_setup(
         claimed = True
     if body.admin_password:
         try:
+            # Setup-token gated, so this claim is operator-proved:
+            # verified and superuser, unlike a plain local signup.
             auth_service.create_local_user(
-                db, admin_email, body.admin_password, full_name=body.admin_name
+                db,
+                admin_email,
+                body.admin_password,
+                full_name=body.admin_name,
+                operator_claimed=True,
             )
         except auth_service.UserAlreadyExistsError:
             # The admin account already exists (headless bootstrap, or a
@@ -351,8 +387,10 @@ async def run_setup(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="admin_password does not match the existing admin account.",
                 )
-            if not user.get("is_superuser"):
+            # Setup token plus the account password is the claim proof.
+            if not user.get("is_superuser") or not user.get("is_verified"):
                 user["is_superuser"] = True
+                user["is_verified"] = True
                 auth_service._preserve_password_hash(db, user)
                 db.set(auth_service.USERS, user["id"], dict(user))
         claimed = True

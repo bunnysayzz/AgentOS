@@ -38,7 +38,7 @@ from strawberry.types import Info
 
 from app.api import auth as auth_api
 from app.core.config import settings
-from app.core.rate_limit import check_scoped_limit
+from app.core.rate_limit import check_scoped_limit, client_ip
 from app.graphql.context import GraphQLContext
 from graphql import GraphQLError
 
@@ -131,10 +131,7 @@ def _request(info: Info[GraphQLContext, None]):
 
 
 def _client_ip(request) -> str:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip() or "unknown"
-    return (request.client.host if request.client else None) or "unknown"
+    return client_ip(request)
 
 
 def _charge_auth_rate_limit(info: Info[GraphQLContext, None]) -> None:

@@ -18,7 +18,7 @@ class Settings(BaseSettings):
 
     # Project
     PROJECT_NAME: str = "AgentOS Studio"
-    VERSION: str = "0.4.13"
+    VERSION: str = "0.4.14"
     API_V1_PREFIX: str = "/api/v1"
     DEBUG: bool = False
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
@@ -355,6 +355,12 @@ class Settings(BaseSettings):
     RATE_LIMIT_CHAT_PER_MIN: int = 60
     RATE_LIMIT_DEFAULT_PER_MIN: int = 300
     RATE_LIMIT_GRAPHQL_PER_MIN: int = 300
+    # Trusted proxies that append to X-Forwarded-For. 1 = the Heroku
+    # router (rightmost entry is the client it saw; anything left of it
+    # is client-supplied and ignored). Behind a CDN plus Heroku use 2.
+    # Directly exposed with no proxy use 0: the header is ignored and
+    # the socket peer is the client. See app/core/rate_limit.py.
+    TRUSTED_PROXY_HOPS: int = 1
 
     # Workflow scheduler (cron triggers, runs in-process while the service is up)
     SCHEDULER_ENABLED: bool = True

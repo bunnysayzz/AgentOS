@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from app.api.deps import get_current_active_user, require_superuser
 from app.core.database import get_db
 from app.core.enums import LLMProvider
+from app.core.rate_limit import client_ip
 from app.core.rows import UserRow
 from app.schemas.mcp import ChatCompletionResponse, ChatMessage
 from app.services import agent_service, demo_service, mcp_service
@@ -42,11 +43,8 @@ _chat_hits_lock = threading.Lock()
 
 
 def _guest_ip(request: Request) -> str:
-    """Best-effort client IP (first X-Forwarded-For entry on Heroku)."""
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip() or "unknown"
-    return (request.client.host if request.client else None) or "unknown"
+    """Client IP from the trusted proxy hop, never a spoofed XFF entry."""
+    return client_ip(request)
 
 
 def _check_guest_chat_cap(ip: str, per_minute: int, per_hour: int) -> tuple[int, int]:

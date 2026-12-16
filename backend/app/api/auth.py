@@ -45,6 +45,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.db import AnyDB
 from app.core.firebase import verify_firebase_token
+from app.core.rate_limit import client_ip
 from app.core.rows import UserRow
 from app.schemas.user import UserResponse
 from app.services import auth_service, session_service, two_factor
@@ -121,7 +122,7 @@ def _local_token_response(
             db,
             str(user["id"]),
             user_agent=request.headers.get("user-agent") if request else None,
-            ip=request.client.host if request and request.client else None,
+            ip=client_ip(request) if request else None,
         )
     except session_service.SessionCapError as e:
         raise HTTPException(
@@ -241,9 +242,13 @@ async def firebase_login(body: FirebaseAuthRequest, db: AnyDB = Depends(get_db))
         user = auth_service.get_or_create_user_from_firebase(db, claims)
     except auth_service.RegistrationClosedError as e:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
+            status_code=status.HTTP_403_FORBIDDEN,
             detail=str(e),
         )
+    except auth_service.AuthError as e:
+        # Unverified email or a provider subject already bound to a
+        # different account: the token is real, the claim is refused.
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     _two_factor_challenge(db, user)
     return user
 
@@ -362,6 +367,8 @@ async def sso_callback(
         return _fail(e.message)
     except auth_service.RegistrationClosedError as e:
         return _fail(str(e))
+    except auth_service.AuthError as e:
+        return _fail(e.message)
     user = result["user"]
     decision = two_factor.login_2fa_decision(db, user)
     if decision is not None:
@@ -453,7 +460,7 @@ async def twofa_verify_setup(
                         db,
                         str(user["id"]),
                         user_agent=request.headers.get("user-agent"),
-                        ip=request.client.host if request.client else None,
+                        ip=client_ip(request),
                     )
                 except session_service.SessionCapError as e:
                     raise HTTPException(

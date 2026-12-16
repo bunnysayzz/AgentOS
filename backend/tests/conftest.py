@@ -100,8 +100,11 @@ def fake_verify_firebase_token(token: str) -> dict:
 
     Token format: ``firebase.<email>`` (or ``firebase.<email>:<name>``).
     A token whose name ends with ``~<url>`` carries a picture claim (mirrors
-    the Google ``picture`` claim). Anything else raises ValueError, mirroring
-    an invalid token.
+    the Google ``picture`` claim). A name ending in ``!unverified`` carries
+    ``email_verified=False``; every other token is verified, because the
+    backend now refuses to create or link an account for an unverified
+    email and the suite signs in as established users. Anything else
+    raises ValueError, mirroring an invalid token.
     """
     if not token.startswith("firebase."):
         raise ValueError("Invalid Firebase token")
@@ -113,15 +116,16 @@ def fake_verify_firebase_token(token: str) -> dict:
     picture = None
     if "~" in name:
         name, picture = name.split("~", 1)
+    email_verified = True
+    if name.endswith("!unverified"):
+        name = name[: -len("!unverified")] or email.split("@")[0]
+        email_verified = False
     return {
         "uid": hashlib.sha256(token.encode()).hexdigest()[:28],
         "email": email,
         "name": name,
         "picture": picture,
-        # Google accounts (which supply a picture claim) have pre-verified
-        # emails; plain email/password signups start unverified until they
-        # click the verification link.
-        "email_verified": bool(picture),
+        "email_verified": email_verified,
     }
 
 

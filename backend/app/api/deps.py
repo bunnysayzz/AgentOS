@@ -276,6 +276,14 @@ def _get_user_from_token(token: str, db: AnyDB) -> UserRow:
             status_code=status.HTTP_403_FORBIDDEN,
             detail=str(e),
         )
+    except auth_service.AuthError as e:
+        # Unverified email, or the provider subject is bound to a
+        # different account. Same reasoning: valid token, refused
+        # claim, so 403 with the plain reason, never a 500.
+        raise HTTPException(
+            status_code=e.status_code,
+            detail=e.message,
+        )
 
     if not user.get("is_active"):
         raise HTTPException(
