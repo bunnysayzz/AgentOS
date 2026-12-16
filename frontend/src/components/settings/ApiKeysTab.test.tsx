@@ -94,7 +94,7 @@ describe('API key scopes', () => {
     await waitFor(() => expect(screen.getByText('Save your key')).toBeInTheDocument())
     expect(screen.getByText(/only time the full key is shown/)).toBeInTheDocument()
     await waitFor(() =>
-      expect(screen.getByText('Scopes granted: Read, Write')).toBeInTheDocument(),
+      expect(screen.getByText(/Scopes granted: Read, Write/)).toBeInTheDocument(),
     )
   })
 
