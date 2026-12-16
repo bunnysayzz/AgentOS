@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Members from './Members'
@@ -54,6 +54,24 @@ describe('Members page', () => {
       }
       return Promise.resolve({ data: [] })
     })
+  })
+
+  it('transfer is multi-step, never one click', async () => {
+    renderMembers()
+    fireEvent.click(await screen.findByRole('button', { name: /make owner/i }))
+    expect(await screen.findByText(/Step 1 of 3/)).toBeInTheDocument()
+    expect(screen.getByText(/never instant/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/revoke my api keys/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /continue/i }))
+    expect(await screen.findByText(/Step 2 of 3/)).toBeInTheDocument()
+    const continueBtn = screen.getByRole('button', { name: /continue/i })
+    expect(continueBtn).toBeDisabled()
+    fireEvent.change(screen.getByLabelText(/type workspace name/i), { target: { value: 'My Workspace' } })
+    fireEvent.change(screen.getByLabelText(/type new owner email/i), { target: { value: 'ada@example.com' } })
+    expect(continueBtn).not.toBeDisabled()
+    // No transfer call has been made by opening or stepping the modal.
+    expect(api.post).not.toHaveBeenCalledWith(
+      '/workspaces/ws-1/transfer', expect.anything())
   })
 
   it('shows the selected workspace members with remove controls', async () => {

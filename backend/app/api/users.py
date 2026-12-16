@@ -36,11 +36,11 @@ router = APIRouter(prefix="/users", tags=["Users"])
 
 
 class ReauthCodeRequest(BaseModel):
-    purpose: str = Field(..., max_length=16)
+    purpose: str = Field(..., max_length=32)
 
 
 class ReauthVerifyRequest(BaseModel):
-    purpose: str = Field(..., max_length=16)
+    purpose: str = Field(..., max_length=32)
     method: str = Field(..., max_length=32)
     password: str = Field("", max_length=512)
     code: str = Field("", max_length=64)

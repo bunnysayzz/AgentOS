@@ -38,7 +38,7 @@ from app.core.config import settings
 from app.core.db import AnyDB, now_iso
 from app.core.security import verify_password
 
-PURPOSES = ("delete", "export")
+PURPOSES = ("delete", "export", "admin_grant", "ownership_transfer")
 REAUTH_TOKEN_MINUTES = 5
 EMAIL_CODE_MINUTES = 10
 EMAIL_CODE_MAX_ATTEMPTS = 5
@@ -171,11 +171,12 @@ async def send_email_code(db: AnyDB, user: dict, purpose: str) -> dict:
                 f"Your confirmation code is {code}. It expires in "
                 f"{EMAIL_CODE_MINUTES} minutes.\n\n"
                 "It was requested to "
-                + (
-                    "schedule deletion of your AgentOS account."
-                    if purpose == "delete"
-                    else "export your AgentOS data."
-                )
+                + {
+                    "delete": "schedule deletion of your AgentOS account.",
+                    "export": "export your AgentOS data.",
+                    "admin_grant": "grant workspace admin access.",
+                    "ownership_transfer": "start a workspace ownership transfer.",
+                }[purpose]
                 + "\nIf this was not you, ignore this email and change "
                 "your password. Nothing happens without the code."
             ),
@@ -293,6 +294,15 @@ async def verify_reauth(
         db, user["id"], "account_reauth_ok", {"purpose": purpose, "method": method}
     )
     return {"reauth_token": token, "expires_in_seconds": REAUTH_TOKEN_MINUTES * 60}
+
+
+def require_purpose_reauth(user_id, purpose: str, token: str | None) -> None:
+    """Purpose-bound reauth for member security actions (admin grant,
+    ownership transfer). Local mode has one implicit user and no
+    credential to re-prove, so it is exempt, same as its auth."""
+    if settings.is_local_mode:
+        return
+    require_reauth_token({"id": str(user_id)}, purpose, token or "")
 
 
 def require_reauth_token(user: dict, purpose: str, token: str) -> None:
