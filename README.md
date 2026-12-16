@@ -14,7 +14,7 @@ and your data stays where you put it.
 
 No per-seat pricing. No inference markup. No data leaving your infrastructure.
 
-<img src="docs/assets/demo.gif" width="960" alt="AgentOS Studio demo: dashboard overview, opening an agent, composing a workflow on the canvas, then running it in the Playground with the live trace, tokens and cost">
+<img src="docs/assets/demo.gif" width="960" alt="AgentOS Studio demo: dashboard, opening an agent, click-to-map on the canvas, then a Playground run with live trace, tokens and cost">
 
 ## The problem it solves
 
@@ -37,15 +37,19 @@ shows the tool call, and the memory it wrote is there on the next run.
 
 ## Screenshots
 
-Dashboard and agent chat from the guest demo (no sign-in), Teams and
-Settings from a local run. Fresh screenshots are in progress; the images
-below will be replaced with current ones.
+Recorded from a seeded local run at 1920x1080. The demo above zooms in
+on the exact click, and the same capture pipeline lives in
+`.github/demo-capture/` so the assets can be re-recorded any release.
 
 | Dashboard | Agent chat with trace |
 |---|---|
-| ![Dashboard - workspace overview with agent, workflow, prompt, tool and artifact counts](docs/assets/dashboard.png) | ![Agent chat - a run with its trace, tokens and cost](docs/assets/chat-trace.png) |
-| Teams | Settings |
-| ![Teams - supervisor team with member agents, runs and schedules](docs/assets/teams.png) | ![Settings - Profile, Security, API Keys and Admin tabs on one page](docs/assets/settings.png) |
+| ![Dashboard - onboarding checklist, workspace counts, usage and spend](docs/assets/dashboard.png) | ![Playground - a run with its tool call, trace, tokens and cost](docs/assets/chat-trace.png) |
+| Canvas with click-to-map | Knowledge with citations |
+| ![Canvas - workflow nodes and the inspector field mapper](docs/assets/canvas.png) | ![Knowledge - test search returning numbered citation chunks](docs/assets/knowledge.png) |
+| Connectors | Members and roles |
+| ![Connectors - catalog of apps agents can use, read and write actions marked](docs/assets/connectors.png) | ![Members - roles, pending invite and access log](docs/assets/members.png) |
+| Settings, version and updates | Budget and cost |
+| ![Settings - About tab with current version, latest release and upgrade steps](docs/assets/settings.png) | ![Budget - caps, usage and cost breakdown](docs/assets/budget.png) |
 
 ## What is inside
 
