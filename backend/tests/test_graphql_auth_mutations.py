@@ -496,9 +496,12 @@ class TestApiKeyScopeParity:
         body = await _gql(client, "{ adminSettings { mode } }", headers=key_headers)
         assert _error_code(body) == "FORBIDDEN"
 
-        body = await _gql(
-            client,
-            'mutation { twoFactorDisable(code: "000000") { message } }',
+        # 2FA changes are session-only: any API key is refused
+        # outright, whatever scope it carries.
+        resp = await client.post(
+            "/graphql",
+            json={"query": 'mutation { twoFactorDisable(code: "000000") { message } }'},
             headers=key_headers,
         )
-        assert _error_code(body) == "FORBIDDEN"
+        assert resp.status_code == 403
+        assert "API keys cannot" in resp.text

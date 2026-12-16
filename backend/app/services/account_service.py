@@ -70,8 +70,15 @@ def _is_secret_key(key) -> bool:
 def redact_secrets(value):
     """Recursively replace raw secret material with a marker."""
     if isinstance(value, dict):
+        # Containers recurse even under a secret-ish key: a
+        # collections dict has a "secrets" list whose rows must
+        # stay rows, with their own secret fields redacted.
         return {
-            k: REDACTED if _is_secret_key(k) else redact_secrets(v)
+            k: REDACTED
+            if k.lower() == "auth_config"
+            else redact_secrets(v)
+            if isinstance(v, (dict, list, tuple))
+            else REDACTED if _is_secret_key(k) else v
             for k, v in value.items()
         }
     if isinstance(value, list):

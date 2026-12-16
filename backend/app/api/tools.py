@@ -335,7 +335,7 @@ async def create_tool(
 ):
     """Create a new tool in a workspace (Admin+)."""
     try:
-        tool = await tool_service.create_tool(db, tool_in, workspace_id=workspace.id)
+        tool = await tool_service.create_tool(db, tool_in, workspace_id=workspace.id, server_managed=False)
         return ToolResponse.model_validate(tool)
     except tool_service.ToolError as e:
         # Invalid schema is a 400, a taken slug a 409; both used to
@@ -412,7 +412,7 @@ async def update_tool(
 ):
     """Update a tool."""
     try:
-        tool = await tool_service.update_tool(db, tool, tool_in)
+        tool = await tool_service.update_tool(db, tool, tool_in, server_managed=False)
     except tool_service.ToolError as e:
         # An invalid schema on update is a 400, not a 500.
         raise HTTPException(status_code=e.status_code, detail=e.message)

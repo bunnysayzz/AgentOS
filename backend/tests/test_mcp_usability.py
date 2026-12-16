@@ -44,8 +44,8 @@ class FakeMCPClient:
     """httpx.AsyncClient stand-in speaking JSON-RPC to a fake MCP server."""
 
     # Both fake tools only read: the guardrail treats an unannotated
-    # MCP tool as destructive by default, so without readOnlyHint the
-    # agent run parks at awaiting_approval instead of completing.
+    # readOnlyHint is self-declared and never exempts an MCP tool:
+    # runs park at awaiting_approval until a human approves.
     TOOLS = [
         {"name": "search", "description": "Search the web", "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}}, "annotations": {"readOnlyHint": True}},
         {"name": "fetch", "description": "Fetch a URL", "inputSchema": {"type": "object", "properties": {}}, "annotations": {"readOnlyHint": True}},
@@ -227,21 +227,13 @@ class TestMcpToolRunEndToEnd:
 
         result = await agent_runtime.run_agent(db_session, agent, "search the web for hello")
 
-        assert result["status"] == "completed"
-        assert result["output"] == "Found it: tool-result."
-        assert len(result["tool_calls"]) == 1
-        assert result["tool_calls"][0]["tool"] == "search"
-        assert result["tool_calls"][0]["ok"] is True
-        assert "tool-result" in json.dumps(result["tool_calls"][0])
-
+        # The server claimed readOnlyHint; that never exempts an
+        # MCP tool, so the run parks for approval instead of
+        # calling it.
+        assert result["status"] == "awaiting_approval"
         run = await run_store.get_run(db_session, result["run_id"])
         assert run is not None
-        assert run["status"] == "completed"
-        steps = await run_store.list_steps(db_session, result["run_id"])
-        tool_steps = [s for s in steps if s["kind"] == "tool"]
-        assert len(tool_steps) == 1
-        assert tool_steps[0]["tool_name"] == "search"
-        assert tool_steps[0]["tool_args"] == {"q": "hello"}
+        assert run["status"] == "awaiting_approval"
 
 
 class TestClonePreservesMcpIds:

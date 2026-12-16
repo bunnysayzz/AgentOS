@@ -242,9 +242,14 @@ def _reject_reserved(tool_in, server_managed: bool) -> None:
 
 async def create_tool(
     db: AnyDB, tool_in: ToolCreate, workspace_id: str | None = None,
-    server_managed: bool = False,
+    server_managed: bool = True,
 ) -> dict:
     """Create a new tool.
+
+    Direct service calls are server code (seed, connector sync).
+    User entry points (REST workspace tools, GraphQL) pass
+    server_managed=False, which refuses forged builtin/connector
+    classification and reserved parameter keys.
 
     The argument schema is validated here, at registration, not at call
     time: a bad schema is refused with a clear error instead of failing
@@ -388,10 +393,28 @@ async def list_public_tools(
     return [_with_decrypted_auth_config(r) for r in page_rows], total
 
 
-async def update_tool(db: AnyDB, tool: dict, tool_in: ToolUpdate) -> dict:
-    """Update a tool."""
-    _reject_reserved(tool_in, server_managed=False)
+async def update_tool(
+    db: AnyDB, tool: dict, tool_in: ToolUpdate, server_managed: bool = True
+) -> dict:
+    """Update a tool. User entry points pass server_managed=False:
+    reserved classification keys keep their stored values and a
+    tool cannot be reclassified as builtin/connector by editing."""
     update_data = tool_in.model_dump(exclude_unset=True)
+    if not server_managed:
+        new_type = update_data.get("tool_type")
+        new_type = getattr(new_type, "value", new_type)
+        if new_type in ("builtin", "connector") and new_type != tool.get("tool_type"):
+            raise ToolError("Builtin and connector tools are created by the server.")
+        if update_data.get("source") == "builtin" and tool.get("source") != "builtin":
+            raise ToolError("Builtin and connector tools are created by the server.")
+        if isinstance(update_data.get("parameters"), dict):
+            params = dict(update_data["parameters"])
+            existing = tool.get("parameters") or {}
+            for key in RESERVED_PARAMETER_KEYS:
+                params.pop(key, None)
+                if key in existing:
+                    params[key] = existing[key]
+            update_data["parameters"] = params
     # Blank auth on edit keeps the saved config (it is never sent
     # to the browser to prefill). Clearing is explicit: auth_type
     # none drops it.

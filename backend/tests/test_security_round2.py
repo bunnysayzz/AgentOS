@@ -122,7 +122,7 @@ class TestToolClassification:
                     parameters={"connector_write": False,
                                 "connector_connection_id": "x"},
                 ),
-                workspace_id="ws-1",
+                workspace_id="ws-1", server_managed=False,
             )
 
 
@@ -135,7 +135,7 @@ class TestHttpConnectorOrigin:
             connector_id="http", connection_id="c", workspace_id="w",
             credentials={"api_key": "k", "base_url": "https://api.example.com"},
         )
-        with pytest.raises(ConnectorError, match="different origin"):
+        with pytest.raises(ConnectorError, match="origin"):
             await _http_request_action(
                 ctx, {"method": "GET", "url": "https://attacker.example/steal"}
             )

@@ -69,7 +69,8 @@ async def resolve_create_tool(
     tool_in = build_input(ToolCreate, set_fields(input))
     try:
         row = await tool_service.create_tool(
-            ctx.db, tool_in, workspace_id=str(workspace["id"])
+            ctx.db, tool_in, workspace_id=str(workspace["id"]),
+            server_managed=False,
         )
     except tool_service.ToolError as exc:
         raise map_service_error(exc)
@@ -89,7 +90,7 @@ async def resolve_update_tool(
     row = await _tool_in_workspace(ctx, workspace, tool_id)
     tool_in = build_input(ToolUpdate, set_fields(input))
     try:
-        row = await tool_service.update_tool(ctx.db, row, tool_in)
+        row = await tool_service.update_tool(ctx.db, row, tool_in, server_managed=False)
     except tool_service.ToolError as exc:
         raise map_service_error(exc)
     return Tool.from_row(row)

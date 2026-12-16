@@ -50,9 +50,12 @@ async def create_api_key(
     Creating keys needs the ``admin`` scope when auth came via an API
     key: a read-only key must not be able to mint itself a full key.
     """
-    api_key, full_key = await api_key_service.create_api_key(
-        db, current_user.id, key_in
-    )
+    try:
+        api_key, full_key = await api_key_service.create_api_key(
+            db, current_user.id, key_in
+        )
+    except api_key_service.ApiKeyError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
     audit_service.record_security_event(
         db, "api_key.created",
         user_id=str(current_user.id),
