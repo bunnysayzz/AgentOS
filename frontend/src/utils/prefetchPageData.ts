@@ -47,7 +47,7 @@ export function prefetchPageData(
   if (isGuest && ACCOUNT_PATHS.has(path)) return
   const wsId = workspaceId
   const prefetch = <T,>(queryKey: readonly unknown[], queryFn: () => Promise<T>) => {
-    void queryClient.prefetchQuery({ queryKey: [...queryKey], queryFn })
+    void queryClient.prefetchQuery({ queryKey, queryFn })
   }
 
   switch (path) {
