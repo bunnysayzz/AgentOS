@@ -44,6 +44,7 @@ export const pageImporters: Record<
   setup: () => import('@/pages/Setup'),
   inviteAccept: () => import('@/pages/InviteAccept'),
   invites: () => import('@/pages/Invites'),
+  members: () => import('@/pages/Members'),
   orchestrators: () => import('@/pages/Orchestrators'),
   teams: () => import('@/pages/Teams'),
   playground: () => import('@/pages/Playground'),
@@ -78,6 +79,7 @@ export const PATH_TO_PAGE: Record<string, string> = {
   '/settings': 'settings',
   '/admin': 'admin',
   '/invites': 'invites',
+  '/members': 'members',
   '/evaluations': 'evaluations',
   '/ab-testing': 'abTesting',
   '/iac': 'iac',
@@ -113,7 +115,7 @@ export const IDLE_PRELOAD_PATHS = [
   '/orchestrators', '/connectors', '/mcp', '/playground', '/memory',
   '/gallery', '/artifacts', '/providers', '/settings', '/telemetry',
   '/graphs', '/evaluations', '/budget', '/keys', '/secrets',
-  '/workspaces', '/invites', '/ab-testing', '/iac', '/webhook-debugger',
+  '/workspaces', '/invites', '/members', '/ab-testing', '/iac', '/webhook-debugger',
 ]
 
 function scheduleIdle(run: () => void): void {

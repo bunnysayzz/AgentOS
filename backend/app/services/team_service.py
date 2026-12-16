@@ -305,16 +305,60 @@ def accept_invite(db: AnyDB, invite_id: str, user: dict) -> dict:
     return _accept_invite_row(db, invite, user["id"])
 
 
-def cancel_invite(db: AnyDB, workspace_id: str, invite_id: str) -> None:
-    """Cancel a pending invitation. The invite must belong to the workspace."""
+def cancel_invite(db: AnyDB, workspace_id: str, invite_id: str, actor_id=None) -> None:
+    """Revoke a pending invitation. The invite must belong to the
+    workspace. The token hash is dropped too, so the copied link is
+    dead even if a status check is ever missed. Revoking twice is a
+    no-op; an accepted invite cannot be revoked (remove the member)."""
     from app.services.workspace_service import WorkspaceError
 
     invite = db.get(TEAM_INVITES, invite_id)
     if not invite or str(invite.get("workspace_id")) != str(workspace_id):
         raise WorkspaceError("Invite not found", status_code=404)
-    if invite.get("status") == "pending":
-        invite["status"] = "cancelled"
-        db.set(TEAM_INVITES, invite_id, invite)
+    if invite.get("status") == "cancelled":
+        return
+    _expire_if_stale(db, invite)
+    if invite.get("status") != "pending":
+        raise WorkspaceError(
+            f"This invite is {invite.get('status')} and cannot be revoked",
+            status_code=400,
+        )
+    invite["status"] = "cancelled"
+    invite["token_hash"] = None
+    db.set(TEAM_INVITES, invite_id, invite)
+    log_activity(db, workspace_id, "invite_revoked", actor_id,
+                 f"Revoked invite for {invite.get('email')}")
+
+
+def resend_invite(db: AnyDB, workspace_id: str, invite_id: str, actor_id=None) -> dict:
+    """Issue a fresh link for a pending (or just-expired) invite.
+
+    Only the newest link works: the old token hash is replaced, the
+    7 day window restarts, and the raw token is returned once, same
+    as create. A revoked, declined or accepted invite stays dead;
+    invite the person again instead."""
+    from app.services.workspace_service import WorkspaceError
+
+    invite = db.get(TEAM_INVITES, invite_id)
+    if not invite or str(invite.get("workspace_id")) != str(workspace_id):
+        raise WorkspaceError("Invite not found", status_code=404)
+    _expire_if_stale(db, invite)
+    if invite.get("status") not in ("pending", "expired"):
+        raise WorkspaceError(
+            f"This invite is {invite.get('status')} and cannot be resent. "
+            "Send a new invite instead.",
+            status_code=400,
+        )
+    token = secrets.token_urlsafe(32)
+    invite["token_hash"] = _hash_token(token)
+    invite["expires_at"] = _expiry_iso()
+    invite["status"] = "pending"
+    db.set(TEAM_INVITES, invite_id, invite)
+    log_activity(db, workspace_id, "invite_resent", actor_id,
+                 f"Resent invite for {invite.get('email')}")
+    out = _public_invite(invite)
+    out["invite_token"] = token
+    return out
 
 
 # ─── Role Management ─────────────────────────────────
@@ -341,12 +385,34 @@ async def update_member_role(
                 raise WorkspaceError(
                     "Cannot change the owner's role", status_code=400
                 )
+            # Same actor rules as workspace_service: no self-change,
+            # and only the owner re-roles an admin.
+            if updated_by is not None:
+                if str(updated_by) == str(user_id):
+                    raise WorkspaceError(
+                        "You cannot change your own role", status_code=400
+                    )
+                actor = next(
+                    (r for r in db.query(WORKSPACE_MEMBERS, "workspace_id", workspace_id)
+                     if str(r.get("user_id")) == str(updated_by)),
+                    None,
+                )
+                if actor is None or actor.get("role") not in ("owner", "admin"):
+                    raise WorkspaceError(
+                        "Only workspace owners and admins can manage members",
+                        status_code=403,
+                    )
+                if actor.get("role") != "owner" and row.get("role") == "admin":
+                    raise WorkspaceError(
+                        "Only the workspace owner can change the role of an admin",
+                        status_code=403,
+                    )
             old_role = row.get("role")
             row["role"] = new_role
             db.set(WORKSPACE_MEMBERS, row["id"], row)
             
             # Log activity
-            log_activity(db, workspace_id, "role_changed", updated_by, 
+            log_activity(db, workspace_id, "role_changed", updated_by,
                         f"Changed role from {old_role} to {new_role}")
             
             return row

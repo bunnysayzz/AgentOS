@@ -103,6 +103,7 @@ const IaC = lazyWithRetry(pageImporters.iac)
 const Setup = lazyWithRetry(pageImporters.setup)
 const InviteAccept = lazyWithRetry(pageImporters.inviteAccept)
 const Invites = lazyWithRetry(pageImporters.invites)
+const Members = lazyWithRetry(pageImporters.members)
 const Orchestrators = lazyWithRetry(pageImporters.orchestrators)
 const Teams = lazyWithRetry(pageImporters.teams)
 const Playground = lazyWithRetry(pageImporters.playground)
@@ -243,6 +244,8 @@ function App() {
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/invite/:token" element={<InviteAccept />} />
             <Route path="/invites" element={<Invites />} />
+            <Route path="/members" element={<Members />} />
+            <Route path="/workspaces/:workspaceId/members" element={<Members />} />
             <Route path="/workspaces" element={<Workspaces />} />
             <Route path="/workspaces/:workspaceId" element={<WorkspaceDetail />} />
             <Route path="/workspaces/:workspaceId/agents" element={<Agents />} />

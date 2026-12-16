@@ -1,23 +1,19 @@
 import { useEffect, useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ActivityIcon, ArchiveIcon, ArrowLeftIcon, BarChart3Icon, BotIcon, BrainIcon, CheckIcon, EditIcon, FileTextIcon, GitBranchIcon, KeyIcon, MailIcon, ServerIcon, SettingsIcon, Trash2Icon, TrendingUpIcon, UserMinusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon } from '@/components/Icons'
+import { ActivityIcon, ArchiveIcon, ArrowLeftIcon, BarChart3Icon, BotIcon, BrainIcon, CheckIcon, EditIcon, FileTextIcon, GitBranchIcon, KeyIcon, ServerIcon, SettingsIcon, Trash2Icon, TrendingUpIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { apiErrorMessage } from '@/types/api'
 import { describeFailure } from '@/utils/apiError'
 import { confirm } from '@/stores/confirmStore'
 import { toast } from '@/stores/toastStore'
-import { cn } from '@/utils/cn'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useWorkspaces, type WorkspaceListItem } from '@/api/workspaces'
 import { useIsGuest } from '@/utils/guest'
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 import { pickDefaultWorkspace } from '@/utils/defaultWorkspace'
 import { keys } from '@/api/keys'
-
-interface WorkspaceMember { user_id: string; username?: string; email?: string; role: string }
-
-interface TeamInvite { id: string; email: string; role: string; status: string; created_at: string; expires_at?: string | null }
+import MembersPanel from '@/components/MembersPanel'
 
 const tabs = [
   { label: 'Overview', key: 'overview', icon: SettingsIcon },
@@ -46,12 +42,6 @@ export default function WorkspaceDetail() {
   const clearSelectedWorkspace = useWorkspaceStore((s) => s.clearSelectedWorkspace)
   const [editingName, setEditingName] = useState(false)
   const [renameValue, setRenameValue] = useState('')
-  const [inviteEmail, setInviteEmail] = useState('')
-  const [inviteRole, setInviteRole] = useState('member')
-  const [inviteError, setInviteError] = useState('')
-  const [createdInviteLink, setCreatedInviteLink] = useState('')
-  const [linkCopied, setLinkCopied] = useState(false)
-
   const { data: workspace, isLoading } = useQuery({
     queryKey: keys.workspace(workspaceId),
     queryFn: () => api.get(`/workspaces/${workspaceId}`).then((r) => r.data),
@@ -93,49 +83,6 @@ export default function WorkspaceDetail() {
     }
   }, [workspace, setSelectedWorkspace])
 
-  const { data: members } = useQuery({
-    queryKey: keys.workspaceMembers(workspaceId),
-    queryFn: () => api.get<WorkspaceMember[]>(`/workspaces/${workspaceId}/members`).then((r) => r.data),
-    // Members are auth-only (backend 401s guests); don't even fetch for them.
-    // A signed-in viewer of the demo workspace has no membership, so this
-    // 403s for them - react-query holds the error quietly and the members
-    // section below stays hidden (gated on myRole), so nothing shows.
-    enabled: !!workspaceId && !isGuest,
-  })
-
-  const { data: invites } = useQuery({
-    queryKey: keys.workspaceInvites(workspaceId),
-    queryFn: () => api.get<TeamInvite[]>(`/workspaces/${workspaceId}/team/invites`).then((r) => r.data),
-    enabled: !!workspaceId && !isGuest,
-  })
-
-  const { mutate: sendInvite, isPending: sendingInvite } = useMutation({
-    mutationFn: (payload: { email: string; role: string }) =>
-      api.post(`/workspaces/${workspaceId}/team/invites`, payload).then((r) => r.data),
-    onSuccess: (data) => {
-      qc.invalidateQueries({ queryKey: keys.workspaceInvites(workspaceId) })
-      setInviteEmail('')
-      setInviteError('')
-      // No email is sent (this app has no mail transport): the link below
-      // is the invite. The token is shown once, at creation.
-      if (data?.invite_token) {
-        setCreatedInviteLink(`${window.location.origin}/invite/${data.invite_token}`)
-        setLinkCopied(false)
-      }
-      toast.success('Invite created', 'No email is sent. Copy the link below and send it to them yourself.')
-    },
-    onError: (err: unknown) => setInviteError(apiErrorMessage(err, 'Could not send the invite.')),
-  })
-
-  const { mutate: cancelInvite } = useMutation({
-    mutationFn: (inviteId: string) => api.post(`/workspaces/${workspaceId}/team/invites/${inviteId}/cancel`).then((r) => r.data),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: keys.workspaceInvites(workspaceId) })
-      toast.success('Invite cancelled', 'The invite can no longer be accepted.')
-    },
-    onError: (err: unknown) => toast.error('Cancel failed', apiErrorMessage(err, 'Could not cancel the invite.')),
-  })
-
   // Real counts for the overview cards. The page used to hardcode "-" for
   // agents/workflows/secrets (nothing ever fetched the numbers), and members
   // showed 0 for guests because the members list above is auth-only. The
@@ -152,29 +99,6 @@ export default function WorkspaceDetail() {
   // there was no error and no retry. The cards below show a dash once
   // the request has failed, and the banner here says why, with Retry.
   const statsFailureDetail = statsError ? describeFailure('Workspace stats', statsFailure) : undefined
-
-  const { mutate: removeMember } = useMutation({
-    mutationFn: (userId: string) => api.delete(`/workspaces/${workspaceId}/members/${userId}`),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: keys.workspaceMembers(workspaceId) })
-      qc.invalidateQueries({ queryKey: keys.workspace(workspaceId) })
-      toast.success('Member removed', 'The member no longer has access to this workspace.')
-    },
-    onError: (err: unknown) => {
-      toast.error('Remove failed', apiErrorMessage(err, 'Could not remove the member.'))
-    },
-  })
-
-  const { mutate: updateRole } = useMutation({
-    mutationFn: ({ userId, role }: { userId: string; role: string }) => api.patch(`/workspaces/${workspaceId}/members/${userId}`, { role }).then((r) => r.data),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: keys.workspaceMembers(workspaceId) })
-      toast.success('Role updated', 'The member\'s role has been changed.')
-    },
-    onError: (err: unknown) => {
-      toast.error('Update failed', apiErrorMessage(err, 'Could not update the role.'))
-    },
-  })
 
   // Rename: keep every consumer in sync - workspace list, this page's data,
   // dashboard tiles, and the persisted sidebar selection.
@@ -259,7 +183,6 @@ export default function WorkspaceDetail() {
     )
   }
 
-  const memberList: WorkspaceMember[] = Array.isArray(members) ? members : []
   // A signed-in user with no membership here (the public demo workspace)
   // is a read-only viewer, not a member: the backend returns role null
   // for them, and the old `|| 'member'` fallback showed them member UI
@@ -407,144 +330,13 @@ export default function WorkspaceDetail() {
       {/* Members Section - members only; guests never manage members, and
           a signed-in viewer of the demo workspace has no membership, so
           the panel stays hidden for them too. */}
-      {myRole !== 'guest' && (
-      <div id="members-section" className="glass-panel p-5">
-        <div className="mb-3">
-          <h3 className="font-medium flex items-center gap-2"><UsersIcon size={16} />Members ({memberList.length})</h3>
-        </div>
-        <div className="space-y-2">
-          {memberList.length === 0 ? (
-            <div className="py-4 text-center">
-              <p className="text-sm text-surface-500">No members yet. Invite someone below to add them.</p>
-            </div>
-          ) : (
-            memberList.map((m) => (
-              <div key={m.user_id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50 hover:bg-surface-800 transition-colors group">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded-full bg-gradient-to-br from-primary-500/20 to-primary-600/20 flex items-center justify-center text-xs font-bold text-primary-400 flex-shrink-0">
-                    {(m.username?.[0] || m.email?.[0] || '?').toUpperCase()}
-                  </div>
-                  <div className="min-w-0">
-                    <span className="text-sm font-medium truncate block">{m.username || m.email || m.user_id}</span>
-                    <span className="text-xs text-surface-500">{m.email}</span>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 flex-shrink-0">
-                  {/* Role selector */}
-                  <select
-                    value={m.role}
-                    onChange={(e) => {
-                      // No-op when the option didn't actually change.
-                      if (e.target.value !== m.role) updateRole({ userId: m.user_id, role: e.target.value })
-                    }}
-                    className={cn(
-                      'text-xs rounded-lg px-2 py-1 border transition-colors cursor-pointer',
-                      m.role === 'owner' ? 'border-primary-500/30 bg-primary-500/10 text-primary-400' :
-                      m.role === 'admin' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400' :
-                      'border-surface-700 bg-surface-800 text-surface-400'
-                    )}
-                    disabled={m.role === 'owner'}
-                  >
-                    <option value="viewer">Viewer</option>
-                    <option value="member">Member</option>
-                    <option value="admin">Admin</option>
-                    <option value="owner" disabled>Owner</option>
-                  </select>
-                  {m.role !== 'owner' && (
-                    <button
-                      onClick={() => confirm.danger('Remove Member?',`Remove this member from the workspace? This cannot be undone.`,async () => removeMember(m.user_id))}
-                      className="p-1.5 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 opacity-0 group-hover:opacity-100 transition-all"
-                      title="Remove member"
-                    >
-                      <UserMinusIcon size={14} />
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-        {canManage && (
-          <div className="mt-6 pt-5 border-t border-surface-700/30">
-            <h4 className="font-medium flex items-center gap-2 mb-1">
-              <MailIcon size={15} />Pending invites ({Array.isArray(invites) ? invites.length : 0})
-            </h4>
-            <p className="text-xs text-surface-500 mb-3">
-              Invite someone by email. No email is sent: copy the invite link after creating it and send it yourself. The link works for 7 days and only the invited address can accept it.
-            </p>
-            <form
-              className="flex flex-wrap items-center gap-2 mb-3"
-              onSubmit={(e) => { e.preventDefault(); if (inviteEmail.includes('@') && !sendingInvite) sendInvite({ email: inviteEmail.trim(), role: inviteRole }) }}
-            >
-              <input
-                type="email"
-                placeholder="teammate@example.com"
-                value={inviteEmail}
-                onChange={(e) => setInviteEmail(e.target.value)}
-                className="input-field flex-1 min-w-[200px] py-2 text-sm"
-                aria-label="Invite email"
-              />
-              <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} className="input-field w-32 py-2 text-sm" aria-label="Invite role">
-                <option value="viewer">Viewer</option>
-                <option value="member">Member</option>
-                <option value="admin">Admin</option>
-              </select>
-              <button type="submit" disabled={!inviteEmail.includes('@') || sendingInvite} className="btn-primary text-xs py-2 px-3">
-                {sendingInvite ? 'Sending…' : 'Send invite'}
-              </button>
-            </form>
-            {inviteError && (
-              <div className="px-3 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm mb-3">{inviteError}</div>
-            )}
-            {createdInviteLink && (
-              <div className="px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-sm mb-3">
-                <p className="text-emerald-300 font-medium mb-1.5">Invite link, copy it now. It is only shown once.</p>
-                <div className="flex items-center gap-2">
-                  <code className="flex-1 min-w-0 truncate text-xs text-surface-300 bg-surface-900/60 rounded-lg px-2 py-1.5">{createdInviteLink}</code>
-                  <button
-                    type="button"
-                    onClick={() => { navigator.clipboard.writeText(createdInviteLink); setLinkCopied(true); setTimeout(() => setLinkCopied(false), 2000) }}
-                    className="btn-primary text-xs py-1.5 px-3 flex-shrink-0"
-                  >
-                    {linkCopied ? 'Copied' : 'Copy link'}
-                  </button>
-                </div>
-                <p className="text-xs text-surface-500 mt-1.5">Expires in 7 days. Only the invited email address can accept it.</p>
-              </div>
-            )}
-            {Array.isArray(invites) && invites.length > 0 && (
-              <div className="space-y-2">
-                {invites.map((inv) => (
-                  <div key={inv.id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50">
-                    <div className="min-w-0">
-                      <span className="text-sm font-medium truncate block">{inv.email}</span>
-                      <span className="text-xs text-surface-500">{inv.role} · invited {inv.created_at?.slice(0, 10)}{inv.expires_at ? ` · expires ${inv.expires_at.slice(0, 10)}` : ''}</span>
-                    </div>
-                    <button
-                      onClick={() => cancelInvite(inv.id)}
-                      className="text-xs px-2.5 py-1 rounded-lg border border-surface-700 text-surface-400 hover:text-red-400 hover:border-red-500/40 transition-colors flex-shrink-0"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-            {Array.isArray(invites) && invites.length === 0 && (
-              <p className="text-sm text-surface-500">No pending invites.</p>
-            )}
-          </div>
-        )}
-        {!canManage && (
-          <div className="mt-6 pt-5 border-t border-surface-700/30">
-            <h4 className="font-medium flex items-center gap-2 mb-1">
-              <MailIcon size={15} />Pending invites
-            </h4>
-            <p className="text-sm text-surface-500">Only owners and admins can invite teammates. Ask a workspace admin to send the invite.</p>
-          </div>
-        )}
-      </div>
-
+      {myRole !== 'guest' && workspaceId && (
+        <MembersPanel
+          workspaceId={workspaceId}
+          workspaceName={workspace.name}
+          isPersonal={!!workspace.is_personal}
+          myRole={myRole}
+        />
       )}
       {/* Danger Zone - owner only */}
       {isOwner && (

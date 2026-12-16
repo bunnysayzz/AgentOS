@@ -86,6 +86,31 @@ describe('Sidebar brand link', () => {
     expect(links.indexOf('Workflows')).toBe(links.indexOf('Orchestrators') + 1)
   })
 
+  it('has a Members entry directly below Invites, linking to /members', async () => {
+    renderSidebar()
+
+    const members = await screen.findByRole('link', { name: 'Members' })
+    expect(members).toHaveAttribute('href', '/members')
+    const links = screen.getAllByRole('link').map((l) => l.textContent)
+    expect(links.indexOf('Members')).toBe(links.indexOf('Invites') + 1)
+    // Build order is untouched.
+    const build = ['Agents', 'Agent Teams', 'Orchestrators', 'Workflows', 'Prompts', 'Tools', 'MCP', 'Connectors']
+    const positions = build.map((label) => links.indexOf(label))
+    expect(positions).toEqual([...positions].sort((a, b) => a - b))
+    expect(positions.every((pos) => pos >= 0)).toBe(true)
+  })
+
+  it('hides Members for guests', async () => {
+    useAuthStore.setState({
+      accessToken: null, refreshToken: null, user: null,
+      isAuthenticated: false, justSignedIn: false, signedInAt: null,
+    })
+    renderSidebar()
+
+    await screen.findByText('Dashboard')
+    expect(screen.queryByRole('link', { name: 'Members' })).not.toBeInTheDocument()
+  })
+
   it('switcher dropdown has New workspace and View all, and switching stays on the same page', async () => {
     ;(api.get as any).mockResolvedValue({
       data: [

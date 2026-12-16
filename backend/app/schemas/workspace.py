@@ -83,6 +83,9 @@ class WorkspaceMemberResponse(BaseModel):
     username: str = ""
     email: str = ""
     created_at: datetime
+    # Last sign-in of the member account, so an admin can spot a
+    # stale seat before removing it. None when never recorded.
+    last_active_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 
