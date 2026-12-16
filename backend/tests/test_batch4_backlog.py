@@ -336,6 +336,7 @@ class TestKnowledge:
             headers=auth_headers,
         )
         assert resp.status_code == 200, resp.text
+        assert calls, resp.text
         system_text = "\n".join(
             str(m.get("content") or "") for m in calls[0]
             if m.get("role") == "system"
@@ -447,7 +448,7 @@ class TestConnectorsGraphQL:
         )
         assert "errors" not in ran, ran
         result = ran["data"]["invokeConnectorAction"]
-        assert result["ok"] is True
+        assert result["ok"] is True, result
         assert result["status"] == "completed"
         assert TOKEN not in json.dumps(ran)
 
@@ -494,7 +495,7 @@ class TestConnectorsGraphQL:
             headers=second_user["auth_headers"],
         )
         assert approved.status_code == 200, approved.text
-        assert approved.json()["status"] == "completed"
+        assert approved.json()["status"] == "completed", approved.text
         assert approved.json()["result"]["result"]["number"] == 42
 
         polled = await _gql(

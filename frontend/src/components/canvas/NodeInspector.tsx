@@ -420,7 +420,6 @@ const AGENT_ADVANCED_FIELDS = new Set([
     Advanced. The input offers one-click fills from the trigger or
     the previous node's output instead of a bare template box. */
 function AgentNodeFields({
-  node,
   config,
   setField,
   props,
@@ -429,14 +428,12 @@ function AgentNodeFields({
   focusSlot,
   mapSources,
 }: {
-  node: import('@/types/canvas').CanvasNode
   config: Record<string, unknown>
   setField: (key: string, value: unknown) => void
   props: Record<string, Record<string, unknown>>
   options: Record<string, RefOption[]>
   providers: ProviderConfig[]
   focusSlot: 'model' | 'memory' | 'tools' | null
-  workflow: WorkflowSummary
   mapSources: MapSource[]
 }) {
   // Open Advanced on first sight when something is already set there,
@@ -1138,14 +1135,12 @@ export default function NodeInspector({
       )}
       {node.data.nodeType === 'agent' ? (
         <AgentNodeFields
-          node={node}
           config={config}
           setField={setField}
           props={props as Record<string, Record<string, unknown>>}
           options={options}
           providers={providers}
           focusSlot={selectedSubSlot}
-          workflow={workflow}
           mapSources={mapSources}
         />
       ) : (
