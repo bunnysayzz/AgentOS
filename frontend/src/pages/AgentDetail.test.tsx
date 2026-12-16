@@ -154,6 +154,35 @@ describe('AgentDetail - MCP tools live on the Tools page, not the picker', () =>
     )
   })
 
+  it('edit form saves budget envelope fields into agent config', async () => {
+    const user = userEvent.setup()
+    renderDetail()
+    await screen.findByText('Assigned Tools (1)')
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    await user.click(screen.getByTestId('edit-envelope-enabled'))
+    await user.type(screen.getByLabelText('Downgrade at (% of cap)'), '80')
+    await user.type(screen.getByLabelText('Fallback provider'), 'mistral')
+    await user.type(screen.getByLabelText('Fallback model'), 'open-mistral-nemo')
+    await user.click(screen.getByTestId('edit-envelope-partial'))
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith(
+        '/workspaces/ws1/agents/agent-1',
+        expect.objectContaining({
+          config: expect.objectContaining({
+            budget_envelope: {
+              enabled: true,
+              downgrade_at_pct: 80,
+              fallback_model: 'open-mistral-nemo',
+              fallback_provider: 'mistral',
+              partial_at_cap: true,
+            },
+          }),
+        }),
+      ),
+    )
+  })
+
   it('shows a Delete button on fresh load for an admin, and confirming deletes the agent', async () => {
     const user = userEvent.setup()
     // Owner role, so the Admin-gated Delete button renders.

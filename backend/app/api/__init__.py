@@ -10,6 +10,7 @@ from app.api.users import router as users_router
 from app.api.workspaces import router as workspaces_router
 from app.api.agents import router as agents_router, templates_router
 from app.api.agent_runs import router as agent_runs_router
+from app.api.agent_runs import workspace_runs_router
 from app.api.tools import router as tools_router
 from app.api.mcp import router as mcp_router
 from app.api.prompts import router as prompts_router
@@ -55,6 +56,7 @@ router.include_router(users_router)
 router.include_router(workspaces_router)
 router.include_router(agents_router)
 router.include_router(agent_runs_router)
+router.include_router(workspace_runs_router)
 router.include_router(templates_router)
 router.include_router(tools_router)
 router.include_router(mcp_router)

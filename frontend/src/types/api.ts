@@ -180,11 +180,20 @@ export interface WorkflowExecution {
 
 // ─── Agent config (free-form dict the backend persists; detail + create agree) ──
 
+export interface BudgetEnvelope {
+  enabled: boolean
+  downgrade_at_pct?: number | null
+  fallback_model?: string | null
+  fallback_provider?: string | null
+  partial_at_cap?: boolean
+}
+
 export interface AgentConfig {
   memory_mode?: string
   memory_enabled?: boolean
   knowledge_enabled?: boolean
   injected_secrets?: string[]
+  budget_envelope?: BudgetEnvelope
   [key: string]: unknown
 }
 

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import RunList, { type PublicRun } from './RunList'
 
@@ -56,5 +56,57 @@ describe('RunList fork from step', () => {
     expect(buttons).toHaveLength(1)
     fireEvent.click(buttons[0])
     expect(onFork).toHaveBeenCalledWith('run-12345678', 2)
+  })
+})
+
+describe('RunList outcome, partial landing and context meter', () => {
+  it('accepts, then clears on second click, and shows partial landing plus context estimate', async () => {
+    const onOutcome = vi.fn()
+      .mockResolvedValueOnce({ ...run, outcome: 'accepted' })
+      .mockResolvedValueOnce({ ...run, outcome: null })
+    const partial: PublicRun = {
+      ...run,
+      partial: true,
+      landing: {
+        reason: 'Budget cap reached, landed with the draft so far.',
+        degraded_model: 'small-model',
+        next_action: 'Raise the cap or rerun tomorrow.',
+      },
+      steps: [
+        { seq: 1, kind: 'guardrail', name: 'budget envelope', status: 'completed' },
+        {
+          seq: 2, kind: 'model', name: 'model turn', status: 'completed',
+          context_breakdown: {
+            system: 100, tools: 50, history: 200, tool_results: 30, retrieval: 20,
+            total_estimated: 400, prompt_tokens_reported: 410,
+          },
+        },
+      ],
+    }
+    render(<RunList runs={[partial]} onOutcome={onOutcome} />)
+    expect(screen.getByText('Partial')).toBeTruthy()
+    fireEvent.click(screen.getByText('completed'))
+    const landing = screen.getByTestId('run-landing')
+    expect(landing.textContent).toContain('Budget cap reached')
+    expect(landing.textContent).toContain('Finished on small-model')
+    expect(landing.textContent).toContain('Raise the cap or rerun tomorrow')
+    expect(screen.getByText('Guardrail')).toBeTruthy()
+    const meter = screen.getByTestId('context-budget-meter')
+    expect(meter.textContent).toContain('System 100')
+    expect(meter.textContent).toContain('Tool results 30')
+    expect(meter.textContent).toContain('Estimated 400 context tokens')
+    expect(meter.textContent).toContain('provider reported 410 prompt tokens')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
+    await waitFor(() => expect(onOutcome).toHaveBeenCalledWith('run-12345678', 'accepted'))
+    await waitFor(() => expect(screen.getByText(/Marked accepted/)).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
+    await waitFor(() => expect(onOutcome).toHaveBeenLastCalledWith('run-12345678', null))
+  })
+
+  it('shows no outcome buttons on a running run', () => {
+    render(<RunList runs={[{ ...run, status: 'running' }]} onOutcome={vi.fn()} />)
+    fireEvent.click(screen.getByText('running'))
+    expect(screen.queryByTestId('run-outcome')).toBeNull()
   })
 })

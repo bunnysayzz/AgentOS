@@ -292,7 +292,13 @@ def agent_status_error(agent: dict) -> str | None:
     workflow, schedule, API): only an active agent runs. A row with
     no status at all is a synthetic/internal agent and passes.
     """
-    status = str(agent.get("status") or "").strip().lower()
+    raw_status = agent.get("status")
+    status = str(getattr(raw_status, "value", raw_status) or "").strip().lower()
+    # Rows written before status was normalized can carry the enum
+    # repr ("agentstatus.active") after a store round trip. Read
+    # the value part so those agents are not locked out of running.
+    if status.startswith("agentstatus."):
+        status = status.removeprefix("agentstatus.")
     if status and status != AgentStatus.ACTIVE.value:
         return (
             f"Agent '{agent.get('name') or agent.get('id')}' is "
@@ -323,6 +329,11 @@ async def list_workspace_agents(
 async def update_agent(db: AnyDB, agent: dict, agent_in: AgentUpdate) -> dict:
     """Update an agent."""
     update_data = agent_in.model_dump(exclude_unset=True)
+    if update_data.get("status") is not None:
+        # Store the plain value, never the enum: a store round trip
+        # turns the enum into its repr and the run gate then reads
+        # "agentstatus.active" and refuses an active agent.
+        update_data["status"] = AgentStatus(update_data["status"]).value
     if "system_prompt" in update_data:
         _reject_secret_refs_in_prompt(update_data.get("system_prompt"))
     if "model_provider" in update_data and update_data.get("model_provider"):

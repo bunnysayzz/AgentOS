@@ -211,8 +211,10 @@ export type AgentRunsArgs = {
 };
 
 export type AgentCostEntry = {
+  acceptedRuns: Scalars['Int']['output'];
   agentId: Scalars['String']['output'];
   calls: Scalars['Int']['output'];
+  costPerAcceptedOutcomeUsd?: Maybe<Scalars['Float']['output']>;
   costUsd: Scalars['Float']['output'];
   name: Scalars['String']['output'];
   tokens: Scalars['Int']['output'];
@@ -573,18 +575,22 @@ export type ContinueRunPayload = {
 };
 
 export type CostBreakdown = {
+  acceptedRuns: Scalars['Int']['output'];
   byAgent: Array<AgentCostEntry>;
   byOutcome: Array<LabelledCostEntry>;
   byTool: Array<LabelledCostEntry>;
   byTrigger: Array<LabelledCostEntry>;
   byUser: Array<UserCostEntry>;
   completedRuns: Scalars['Int']['output'];
+  costPerAcceptedOutcomeUsd?: Maybe<Scalars['Float']['output']>;
   costPerCompletedRunUsd?: Maybe<Scalars['Float']['output']>;
   period: Scalars['String']['output'];
   periodLabel: Scalars['String']['output'];
+  rejectedRuns: Scalars['Int']['output'];
   startDate: Scalars['String']['output'];
   totalCalls: Scalars['Int']['output'];
   totalCostUsd: Scalars['Float']['output'];
+  unmarkedCompletedRuns: Scalars['Int']['output'];
 };
 
 export type CreateApiKeyPayload = {
@@ -831,6 +837,7 @@ export type EvaluationRun = {
   createdAt: Scalars['DateTime']['output'];
   id: Scalars['ID']['output'];
   modelName?: Maybe<Scalars['String']['output']>;
+  repeatK: Scalars['Int']['output'];
   results?: Maybe<Scalars['JSON']['output']>;
   status: Scalars['String']['output'];
   suiteId: Scalars['ID']['output'];

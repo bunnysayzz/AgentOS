@@ -212,7 +212,10 @@ async def demo_workspace_summary(db: AnyDB) -> dict | None:
         "counts": {
             "agents": len(agents),
             "workflows": len(db.query(WORKFLOWS, "workspace_id", ws_id)),
-            "prompts": len(db.query(PROMPTS, "workspace_id", ws_id)),
+            # Same definition as the Prompts page (workspace +
+            # public): the raw count said 3 while the page and the
+            # dashboard both listed 9.
+            "prompts": await prompt_service.count_workspace_prompts(db, ws_id),
             # Same definition as the Tools page (workspace + public tools):
             # a raw workspace_id count said 3 while the page listed 5.
             "tools": await tool_service.count_workspace_tools(db, ws_id),

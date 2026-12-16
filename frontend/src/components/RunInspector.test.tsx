@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import RunInspector from './RunInspector'
 
@@ -265,5 +265,41 @@ describe('RunInspector approval edit args', () => {
     fireEvent.click(screen.getByTestId('run-inspector-edit-approve'))
     expect(screen.getByRole('alert')).toHaveTextContent('valid JSON')
     expect(onDecision).not.toHaveBeenCalled()
+  })
+})
+
+describe('RunInspector partial, outcome and context meter', () => {
+  it('shows landing, context estimate and marks the outcome', async () => {
+    const onOutcome = vi.fn().mockResolvedValue({ run_id: 'run-abc-123', status: 'completed', outcome: 'rejected' })
+    render(
+      <MemoryRouter>
+        <RunInspector
+          runId="run-abc-123"
+          status="completed"
+          usage={null}
+          liveEvents={[]}
+          trace={{
+            run_id: 'run-abc-123',
+            status: 'completed',
+            partial: true,
+            landing: { reason: 'Cap reached.', degraded_model: 'small-model', next_action: 'Rerun with a higher cap.' },
+            steps: [{
+              seq: 1, kind: 'model', name: 'turn', status: 'completed',
+              context_breakdown: { system: 10, history: 90, total_estimated: 100, prompt_tokens_reported: 98 },
+            }],
+          }}
+          traceLoading={false}
+          targetLabel="an agent"
+          onOutcome={onOutcome}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('Partial')).toBeInTheDocument()
+    expect(screen.getByTestId('run-landing')).toHaveTextContent('Cap reached.')
+    expect(screen.getByTestId('run-landing')).toHaveTextContent('Rerun with a higher cap.')
+    expect(screen.getByTestId('context-budget-meter')).toHaveTextContent('Estimated 100 context tokens')
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+    await waitFor(() => expect(onOutcome).toHaveBeenCalledWith('rejected'))
+    await waitFor(() => expect(screen.getByText(/Marked rejected/)).toBeInTheDocument())
   })
 })

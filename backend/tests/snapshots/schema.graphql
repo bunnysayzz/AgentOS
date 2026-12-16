@@ -197,6 +197,8 @@ type AgentCostEntry {
   calls: Int!
   tokens: Int!
   costUsd: Float!
+  acceptedRuns: Int!
+  costPerAcceptedOutcomeUsd: Float
 }
 
 type AgentCountedConnection {
@@ -571,6 +573,10 @@ type CostBreakdown {
   totalCalls: Int!
   completedRuns: Int!
   costPerCompletedRunUsd: Float
+  acceptedRuns: Int!
+  rejectedRuns: Int!
+  unmarkedCompletedRuns: Int!
+  costPerAcceptedOutcomeUsd: Float
   byAgent: [AgentCostEntry!]!
   byUser: [UserCostEntry!]!
   byTool: [LabelledCostEntry!]!
@@ -825,6 +831,7 @@ type EvaluationRun {
   suiteId: ID!
   agentId: String
   modelName: String
+  repeatK: Int!
   status: String!
   results: JSON
   summary: JSON

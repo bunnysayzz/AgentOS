@@ -51,9 +51,10 @@ MAX_DRAFT_BYTES = 512_000
 
 
 class DraftError(Exception):
-    def __init__(self, message: str, status_code: int = 400):
+    def __init__(self, message: str, status_code: int = 400, gate: dict | None = None):
         self.message = message
         self.status_code = status_code
+        self.gate = gate
         super().__init__(self.message)
 
 
@@ -179,7 +180,15 @@ async def review(db: AnyDB, kind: str, row: dict) -> dict:
         prompt_content = current.get("content") if current else ""
     live = _live_fields(kind, row, prompt_content)
     changes = diff_fields(kind, live, (draft or {}).get("fields") or {})
+    eval_gate = None
+    if kind == "agent":
+        from app.services import eval_service
+
+        eval_gate = eval_service.eval_gate_for_agent(
+            db, str(row.get("workspace_id") or ""), str(row["id"])
+        )
     return {
+        "eval_gate": eval_gate,
         "kind": kind,
         "id": str(row["id"]),
         "has_draft": draft is not None,
@@ -196,7 +205,7 @@ async def review(db: AnyDB, kind: str, row: dict) -> dict:
     }
 
 
-async def publish(db: AnyDB, kind: str, row: dict, *, user_id: str | None) -> dict:
+async def publish(db: AnyDB, kind: str, row: dict, *, user_id: str | None, override_reason: str | None = None) -> dict:
     """Apply the draft to the live row through the normal update path.
 
     The draft is cleared only after the update succeeds, so a
@@ -210,6 +219,24 @@ async def publish(db: AnyDB, kind: str, row: dict, *, user_id: str | None) -> di
     if not draft or not draft.get("fields"):
         raise DraftError("There is no draft to publish", status_code=404)
     fields = _clean_fields(kind, dict(draft["fields"]))
+
+    # Eval publish gate (agents): a clear regression on saved evals
+    # blocks publish. Override needs a typed reason and lands in
+    # the audit log, so shipping past a red gate is a recorded
+    # decision, not a silent click. No evals never blocks.
+    gate = None
+    if kind == "agent":
+        from app.services import eval_service
+
+        gate = eval_service.eval_gate_for_agent(
+            db, str(row.get("workspace_id") or ""), str(row["id"])
+        )
+        if gate["status"] == "blocked" and not str(override_reason or "").strip():
+            raise DraftError(
+                "Eval gate blocked publish: " + gate["reason"]
+                + " Fix the regression or publish with an override reason.",
+                status_code=409, gate=gate,
+            )
 
     if kind == "agent":
         from app.schemas.agent import AgentUpdate
@@ -262,6 +289,29 @@ async def publish(db: AnyDB, kind: str, row: dict, *, user_id: str | None) -> di
         updated = row
 
     updated["draft"] = None
+    if gate is not None:
+        updated["last_eval_gate"] = gate
+        if gate["status"] == "blocked":
+            updated["eval_gate_override"] = {
+                "reason": str(override_reason).strip(),
+                "by": str(user_id) if user_id else None,
+                "at": now_iso(),
+                "eval_run_id": gate.get("eval_run_id"),
+            }
+            from app.services import audit_service
+
+            audit_service.record_security_event(
+                db, "eval_gate_override",
+                user_id=user_id,
+                workspace_id=str(row.get("workspace_id") or "") or None,
+                resource_type="agent", resource_id=str(row["id"]),
+                details={
+                    "reason": str(override_reason).strip(),
+                    "latest_pass_rate": gate.get("latest_pass_rate"),
+                    "previous_pass_rate": gate.get("previous_pass_rate"),
+                    "eval_run_id": gate.get("eval_run_id"),
+                },
+            )
     updated["draft_published_at"] = now_iso()
     updated["draft_published_by"] = str(user_id) if user_id else None
     db.set(COLLECTIONS[kind], str(updated["id"]), updated)

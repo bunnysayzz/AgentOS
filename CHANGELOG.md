@@ -2,6 +2,32 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.25 - 2026-12-16
+
+- Portable export and import, hardened. Exports strip secret-shaped
+  fields and key-shaped strings and name what was held back,
+  references travel by slug instead of source-instance ids, and
+  import dry run and real import both return a broken-reference
+  report. Imported agents land unpublished, workflows land as
+  drafts, tool auth is reported as a reconnect step, never exported.
+- Pass^k reliability score. Eval runs can repeat every case k times
+  (1 to 8) with fresh context per trial; the summary reports pass^1,
+  pass^k and per-case consistency with trial counts.
+- Eval publish gate. Publishing an agent draft checks saved eval
+  runs for that agent: a pass-rate drop over 10 points blocks
+  publish, override needs a typed reason and lands in the audit
+  log. No evals means no gate, shown plainly in the review.
+- Cost per accepted outcome. Completed runs can be marked accepted
+  or rejected; the Budget page shows total spend including failed
+  runs divided by accepted runs, per workspace and per agent.
+- Budget envelope with graceful landing. Per agent opt-in: at a set
+  share of the run cap, remaining turns switch to a fallback model;
+  at the cap the run returns a partial result with a next action
+  instead of failing and discarding the work.
+- Context budget meter. Every model step records estimated context
+  tokens by category (system, tool schemas, history, tool results,
+  retrieval and memory) next to provider-reported prompt tokens.
+
 ## v0.4.24 - 2026-12-16
 
 - Demo assets re-recorded in HD: 1920x1080 video with a visible cursor,

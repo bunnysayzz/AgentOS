@@ -473,6 +473,87 @@ def _check_budget(budget: dict, run: dict, started_mono: float) -> None:
         )
 
 
+
+def resolve_envelope(agent: dict) -> dict:
+    """Budget envelope config: graceful landing instead of a hard kill.
+
+    Opt-in per agent (config.budget_envelope). At ``downgrade_at_pct``
+    of the run cap, remaining turns switch to the fallback model. At
+    the cap, ``partial_at_cap`` returns the work already done as a
+    partial result with a next action, instead of failing the run
+    and throwing the work away.
+    """
+    raw = (agent.get("config") or {}).get("budget_envelope") or {}
+    if not isinstance(raw, dict):
+        raw = {}
+    try:
+        pct = float(raw.get("downgrade_at_pct") or 80)
+    except (TypeError, ValueError):
+        pct = 80.0
+    return {
+        "enabled": bool(raw.get("enabled")),
+        "downgrade_at_pct": max(1.0, min(99.0, pct)),
+        "fallback_model": raw.get("fallback_model") or None,
+        "fallback_provider": raw.get("fallback_provider") or None,
+        "partial_at_cap": bool(raw.get("partial_at_cap", True)),
+    }
+
+
+def _budget_fraction(budget: dict, run: dict) -> float:
+    """How much of the tightest run cap is spent, 0..1+."""
+    fractions = []
+    total_tokens = (run.get("total_tokens") or 0) + (run.get("child_tokens") or 0)
+    if budget.get("max_tokens_total"):
+        fractions.append(total_tokens / budget["max_tokens_total"])
+    total_cost = (run.get("cost_usd") or 0.0) + (run.get("child_cost_usd") or 0.0)
+    if budget.get("max_cost_usd"):
+        fractions.append(total_cost / budget["max_cost_usd"])
+    return max(fractions) if fractions else 0.0
+
+
+def context_breakdown(messages, tool_schemas, prompt_tokens_reported=None) -> dict:
+    """Estimated context tokens by category for one model call.
+
+    Estimate is chars/4 per message, labelled as an estimate in the
+    UI and reconciled against the provider-reported prompt tokens
+    stored beside it. The point is the split: system vs tool
+    schemas vs history vs tool results vs retrieval/memory, so a
+    bloated category is visible before it rots the answer.
+    """
+    import json as _json
+    import math as _math
+
+    def est(text) -> int:
+        return _math.ceil(len(str(text or "")) / 4)
+
+    parts = {"system": 0, "tools": 0, "history": 0, "tool_results": 0, "retrieval": 0}
+    for message in messages or []:
+        role = getattr(message, "role", None)
+        if role is None and isinstance(message, dict):
+            role = message.get("role")
+        content = getattr(message, "content", None)
+        if content is None and isinstance(message, dict):
+            content = message.get("content")
+        text = str(content or "")
+        if role == "tool":
+            parts["tool_results"] += est(text)
+        elif role == "system" and (
+            text.startswith("Answer using the numbered workspace sources")
+            or text.startswith("Workspace knowledge was searched")
+            or text.startswith("Remembered context from earlier")
+        ):
+            parts["retrieval"] += est(text)
+        elif role == "system":
+            parts["system"] += est(text)
+        else:
+            parts["history"] += est(text)
+    if tool_schemas:
+        parts["tools"] = est(_json.dumps(tool_schemas, default=str))
+    parts["total_estimated"] = sum(parts.values())
+    parts["prompt_tokens_reported"] = prompt_tokens_reported
+    return parts
+
+
 # ─── Model call ─────────────────────────────────────────────────────
 
 
@@ -1102,6 +1183,9 @@ async def run_agent_stream(
         provider_used = ""
         model_used = ""
         output_retries = 0
+        envelope = resolve_envelope(agent)
+        envelope_degraded = False
+        last_assistant_content = ""
 
         # ─── Tool calls: one function for the loop and for resume ──
         async def process_tool_calls(tool_calls: list[dict], decisions: dict) -> tuple[str, list[dict]]:
@@ -1426,7 +1510,65 @@ async def run_agent_stream(
             run_store.save_run(db, run)
 
         # ─── The loop ────────────────────────────────────────────
+        def _land_partial(reason: str) -> bool:
+            # Turn a budget stop into a partial result, if allowed.
+            # Only when the envelope is on, partial landing is
+            # allowed, and real work exists to return. No work means
+            # the run fails honestly, a partial with nothing in it
+            # is a lie.
+            nonlocal final_content
+            if not (envelope["enabled"] and envelope["partial_at_cap"]):
+                return False
+            bits = []
+            if last_assistant_content.strip():
+                bits.append(last_assistant_content.strip())
+            done_tools = [c for c in tool_calls_out if c.get("ok")]
+            if done_tools:
+                bits.append(
+                    "Completed tool steps: "
+                    + ", ".join(str(c.get("tool")) for c in done_tools)
+                )
+            if not bits:
+                return False
+            run["partial"] = True
+            run["landing"] = {
+                "reason": reason,
+                "degraded_model": agent.get("model_name") if envelope_degraded else None,
+                "next_action": "Rerun with a higher budget cap to finish, "
+                               "or accept this partial result.",
+            }
+            final_content = (
+                "\n\n".join(bits)
+                + "\n\n[Partial result: budget cap reached. "
+                + run["landing"]["next_action"] + "]"
+            )
+            return True
+
         for turn in range(budget["max_turns"]):
+            if (
+                envelope["enabled"] and not envelope_degraded
+                and envelope["fallback_model"]
+                and _budget_fraction(budget, run) * 100 >= envelope["downgrade_at_pct"]
+            ):
+                envelope_degraded = True
+                agent = dict(agent)
+                agent["model_name"] = envelope["fallback_model"]
+                if envelope["fallback_provider"]:
+                    agent["model_provider"] = envelope["fallback_provider"]
+                run["landing"] = {
+                    "reason": f"Budget envelope: switched to "
+                              f"{envelope['fallback_model']} at "
+                              f"{envelope['downgrade_at_pct']:.0f}% of the run cap",
+                    "degraded_model": envelope["fallback_model"],
+                    "next_action": "Raise the cap or keep the cheaper model.",
+                }
+                await run_store.add_step(db, run, {
+                    "kind": "guardrail",
+                    "name": "budget envelope",
+                    "status": "completed",
+                    "input": "downgrade threshold reached",
+                    "output": run["landing"]["reason"],
+                })
             try:
                 _check_budget(budget, run, started_mono)
             except BudgetExceededError as exc:
@@ -1437,6 +1579,8 @@ async def run_agent_stream(
                     "input": "next model call",
                     "error_message": str(exc),
                 })
+                if _land_partial(str(exc)):
+                    break
                 raise
             fresh = await run_store.get_run(db, str(run["id"]))
             if fresh is not None:
@@ -1468,6 +1612,8 @@ async def run_agent_stream(
                     "input": "next model call",
                     "error_message": str(exc),
                 })
+                if _land_partial(str(exc)):
+                    break
                 raise
             except Exception as exc:
                 raise RunError(str(exc))
@@ -1483,7 +1629,12 @@ async def run_agent_stream(
             content = message.get("content") or ""
             tool_calls = message.get("tool_calls") or []
 
+            breakdown = context_breakdown(messages, tool_schemas, prompt_tokens)
+            run["context_breakdown"] = breakdown
+            if content.strip():
+                last_assistant_content = content
             await run_store.add_step(db, run, {
+                "context_breakdown": breakdown,
                 "kind": "model",
                 "name": f"model turn {turn + 1}",
                 "status": "completed",
@@ -1601,6 +1752,8 @@ async def run_agent_stream(
             "session_id": run.get("session_id"),
             "status": "completed",
             "output": final_content,
+            "partial": bool(run.get("partial")),
+            "landing": run.get("landing"),
             "tool_calls": tool_calls_out,
             "ab_variant_id": run.get("ab_variant_id"),
             "usage": {
@@ -1789,6 +1942,8 @@ async def run_agent(
         "session_id": final.get("session_id") or (run or {}).get("session_id"),
         "status": final.get("status") or "failed",
         "output": final.get("output"),
+        "partial": bool(final.get("partial") or (run or {}).get("partial")),
+        "landing": final.get("landing") or (run or {}).get("landing"),
         "error": final.get("error"),
         "tool_calls": final.get("tool_calls") or [],
         "artifact_id": final.get("artifact_id"),

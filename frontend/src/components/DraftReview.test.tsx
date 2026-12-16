@@ -85,4 +85,82 @@ describe('DraftReview', () => {
       ),
     )
   })
+
+  it('blocked eval gate needs an override reason and sends it', async () => {
+    const user = userEvent.setup()
+    ;(api.get as any).mockResolvedValue({
+      data: {
+        ...review,
+        eval_gate: {
+          status: 'blocked',
+          reason: 'Pass rate dropped below the previous run.',
+          latest_pass_rate: 0.5,
+          previous_pass_rate: 0.9,
+          failed_cases: ['refund flow', 'tone check'],
+          eval_run_id: 'evalrun123',
+        },
+      },
+    })
+    renderPanel()
+    const gate = await screen.findByTestId('eval-gate')
+    expect(gate).toHaveTextContent('Eval gate: blocked')
+    expect(gate).toHaveTextContent('latest pass rate 50% (was 90%)')
+    expect(gate).toHaveTextContent('refund flow')
+    expect(screen.getByTestId('draft-publish')).toBeDisabled()
+    await user.type(screen.getByTestId('draft-override-reason'), 'Known flaky case, shipping anyway')
+    expect(screen.getByTestId('draft-publish')).toBeEnabled()
+    await user.click(screen.getByTestId('draft-publish'))
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        '/workspaces/ws1/agents/a1/draft/publish',
+        { override_reason: 'Known flaky case, shipping anyway' },
+      ),
+    )
+  })
+
+  it('a 409 gate response shows the blocked state and override input', async () => {
+    const user = userEvent.setup()
+    ;(api.post as any).mockRejectedValueOnce({
+      response: {
+        status: 409,
+        data: {
+          detail: {
+            message: 'Eval gate blocked this publish.',
+            gate: {
+              status: 'blocked',
+              reason: 'Latest eval run failed cases.',
+              latest_pass_rate: 40,
+              previous_pass_rate: 80,
+              failed_cases: ['refund flow'],
+              eval_run_id: 'evalrun999',
+            },
+          },
+        },
+      },
+    })
+    renderPanel()
+    await user.click(await screen.findByTestId('draft-publish'))
+    const gate = await screen.findByTestId('eval-gate')
+    expect(gate).toHaveTextContent('Eval gate: blocked')
+    expect(gate).toHaveTextContent('refund flow')
+    expect(screen.getByTestId('draft-publish')).toBeDisabled()
+    await user.type(screen.getByTestId('draft-override-reason'), 'Reviewed the failure')
+    await user.click(screen.getByTestId('draft-publish'))
+    await waitFor(() =>
+      expect(api.post).toHaveBeenLastCalledWith(
+        '/workspaces/ws1/agents/a1/draft/publish',
+        { override_reason: 'Reviewed the failure' },
+      ),
+    )
+  })
+
+  it('no_evals gate explains publishing is not gated', async () => {
+    ;(api.get as any).mockResolvedValue({
+      data: { ...review, eval_gate: { status: 'no_evals', reason: null, latest_pass_rate: null, previous_pass_rate: null, failed_cases: [], eval_run_id: null } },
+    })
+    renderPanel()
+    expect(await screen.findByTestId('eval-gate')).toHaveTextContent('no evals yet')
+    expect(screen.getByTestId('draft-publish')).toBeEnabled()
+    expect(screen.queryByTestId('draft-override-reason')).not.toBeInTheDocument()
+  })
 })

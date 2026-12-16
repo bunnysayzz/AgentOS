@@ -231,6 +231,7 @@ async def save_agent_draft(
 
 @router.post("/{agent_id}/draft/publish")
 async def publish_agent_draft(
+    body: dict | None = Body(None),
     agent: dict = Depends(get_agent_or_404),
     workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     current_user: UserRow = Depends(get_current_user),
@@ -239,10 +240,14 @@ async def publish_agent_draft(
     """Publish the reviewed draft onto the live agent (Member+)."""
     try:
         updated = await draft_service.publish(
-            db, "agent", agent, user_id=str(current_user.id)
+            db, "agent", agent, user_id=str(current_user.id),
+            override_reason=(body or {}).get("override_reason"),
         )
     except draft_service.DraftError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
+        detail = (
+            {"message": e.message, "gate": e.gate} if e.gate else e.message
+        )
+        raise HTTPException(status_code=e.status_code, detail=detail)
     return AgentResponse.model_validate(updated)
 
 

@@ -302,7 +302,44 @@ def get_cost_breakdown(db: AnyDB, workspace_id: str, period: str = "monthly") ->
             row["label"] = row[id_key]
         return rows
 
+    # Cost per accepted outcome: total spend in period, failed runs
+    # included, divided by runs a human marked accepted. Completed
+    # alone is not accepted, a confidently wrong agent must not look
+    # cheap. Zero accepted reads as null, never a fake zero cost.
+    start_iso = normalize_iso(start_of_period.isoformat())
+    accepted_runs = 0
+    rejected_runs = 0
+    unmarked_completed = 0
+    accepted_by_agent: dict[str, int] = {}
+    for run in db.query(RUNS, "workspace_id", str(workspace_id)):
+        if run.get("status") != "completed":
+            continue
+        when = normalize_iso(str(run.get("completed_at") or run.get("created_at") or ""))
+        if when and when < start_iso:
+            continue
+        if run.get("outcome") == "accepted":
+            accepted_runs += 1
+            key = str(run.get("agent_id") or "unknown")
+            accepted_by_agent[key] = accepted_by_agent.get(key, 0) + 1
+        elif run.get("outcome") == "rejected":
+            rejected_runs += 1
+        else:
+            unmarked_completed += 1
+    by_agent_rows = _sorted(by_agent, "agent_id", _agent_display_name)
+    for row in by_agent_rows:
+        accepted = accepted_by_agent.get(str(row["agent_id"]), 0)
+        row["accepted_runs"] = accepted
+        row["cost_per_accepted_outcome_usd"] = (
+            round(row["cost_usd"] / accepted, 6) if accepted else None
+        )
+
     return {
+        "accepted_runs": accepted_runs,
+        "rejected_runs": rejected_runs,
+        "unmarked_completed_runs": unmarked_completed,
+        "cost_per_accepted_outcome_usd": (
+            round(total_cost / accepted_runs, 6) if accepted_runs else None
+        ),
         "period": period,
         "period_label": period_label,
         "start_date": normalize_iso(start_of_period.isoformat()),
@@ -313,7 +350,7 @@ def get_cost_breakdown(db: AnyDB, workspace_id: str, period: str = "monthly") ->
         "cost_per_completed_run_usd": (
             round(total_cost / len(completed_runs), 6) if completed_runs else None
         ),
-        "by_agent": _sorted(by_agent, "agent_id", _agent_display_name),
+        "by_agent": by_agent_rows,
         "by_user": _sorted(by_user, "user_id", _user_display_name),
         "by_tool": _labelled(by_tool, "tool"),
         "by_outcome": _labelled(by_outcome, "outcome"),
