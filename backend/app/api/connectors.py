@@ -24,7 +24,7 @@ from app.schemas.connector import (
     ConnectionResponse,
     TestResponse,
 )
-from app.services import connector_service
+from app.services import connector_approval_service, connector_service
 from app.services.connectors.sdk import ConnectorError
 
 router = APIRouter(
@@ -185,5 +185,65 @@ async def run_action(
                 details={"ok": bool(result.get("ok"))},
             )
         return result
+    except ConnectorError as exc:
+        raise _raise(exc) from None
+
+
+# ─── Write approvals (GraphQL-invoked writes park here) ─────
+
+@router.get("/approvals")
+async def list_connector_approvals(
+    status_filter: str | None = None,
+    workspace: WorkspaceRow = Depends(
+        workspace_access(minimum_role=MembershipRole.MEMBER)
+    ),
+    db: AnyDB = Depends(get_db),
+):
+    """Pending/decided connector write requests (Member+)."""
+    return {
+        "approvals": connector_approval_service.list_approvals(
+            db, str(workspace.id), status=status_filter
+        )
+    }
+
+
+@router.post("/approvals/{approval_id}/approve")
+async def approve_connector_write(
+    approval_id: str,
+    workspace: WorkspaceRow = Depends(
+        workspace_access(minimum_role=MembershipRole.MEMBER)
+    ),
+    current_user: UserRow = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Approve and run the exact bound write once (Member+).
+
+    Four-eyes: the requester cannot approve their own request when
+    another eligible approver exists (solo fallback is audited).
+    """
+    try:
+        return await connector_approval_service.decide(
+            db, str(workspace.id), approval_id,
+            approve=True, user_id=str(current_user.id),
+        )
+    except ConnectorError as exc:
+        raise _raise(exc) from None
+
+
+@router.post("/approvals/{approval_id}/reject")
+async def reject_connector_write(
+    approval_id: str,
+    workspace: WorkspaceRow = Depends(
+        workspace_access(minimum_role=MembershipRole.MEMBER)
+    ),
+    current_user: UserRow = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Reject a pending connector write; nothing runs (Member+)."""
+    try:
+        return await connector_approval_service.decide(
+            db, str(workspace.id), approval_id,
+            approve=False, user_id=str(current_user.id),
+        )
     except ConnectorError as exc:
         raise _raise(exc) from None

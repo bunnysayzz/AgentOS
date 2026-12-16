@@ -42,6 +42,7 @@ from app.api.workspace_providers import router as workspace_providers_router
 from app.api.custom_mcp import router as custom_mcp_router
 from app.api.connectors import router as connectors_router
 from app.api.trash import router as trash_router
+from app.api.knowledge import router as knowledge_router
 
 router = APIRouter()
 
@@ -85,6 +86,7 @@ router.include_router(workspace_providers_router)
 router.include_router(custom_mcp_router)
 router.include_router(connectors_router)
 router.include_router(trash_router)
+router.include_router(knowledge_router)
 
 
 @router.get("/")

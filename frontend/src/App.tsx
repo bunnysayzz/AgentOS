@@ -85,6 +85,7 @@ const Prompts = lazyWithRetry(pageImporters.prompts)
 const Secrets = lazyWithRetry(pageImporters.secrets)
 const Artifacts = lazyWithRetry(pageImporters.artifacts)
 const Memory = lazyWithRetry(pageImporters.memory)
+const Knowledge = lazyWithRetry(pageImporters.knowledge)
 const MCPGateway = lazyWithRetry(pageImporters.mcp)
 const Connectors = lazyWithRetry(pageImporters.connectors)
 const Telemetry = lazyWithRetry(pageImporters.telemetry)
@@ -258,6 +259,7 @@ function App() {
             <Route path="/workspaces/:workspaceId/prompts" element={<Prompts />} />
             <Route path="/workspaces/:workspaceId/artifacts" element={<Artifacts />} />
             <Route path="/workspaces/:workspaceId/memory" element={<Memory />} />
+            <Route path="/workspaces/:workspaceId/knowledge" element={<Knowledge />} />
             <Route path="/workspaces/:workspaceId/telemetry" element={<Telemetry />} />
             <Route path="/workspaces/:workspaceId/graphs" element={<ExecutionGraphs />} />
             <Route path="/agents" element={<Agents />} />
@@ -276,6 +278,7 @@ function App() {
             <Route path="/prompts" element={<Prompts />} />
             <Route path="/artifacts" element={<Artifacts />} />
             <Route path="/memory" element={<Memory />} />
+            <Route path="/knowledge" element={<Knowledge />} />
             <Route path="/gallery" element={<Gallery />} />
             <Route path="/mcp" element={<MCPGateway />} />
             <Route path="/connectors" element={<Connectors />} />

@@ -183,6 +183,7 @@ export interface WorkflowExecution {
 export interface AgentConfig {
   memory_mode?: string
   memory_enabled?: boolean
+  knowledge_enabled?: boolean
   injected_secrets?: string[]
   [key: string]: unknown
 }

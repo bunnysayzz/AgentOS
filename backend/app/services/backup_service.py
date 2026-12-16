@@ -23,6 +23,7 @@ import json
 
 from app.core.collections import (
     ACCOUNT_SECURITY,
+    CONNECTOR_APPROVALS,
     ALL_COLLECTIONS,
     IDEMPOTENCY_KEYS,
     RUN_QUEUE,
@@ -48,6 +49,9 @@ EXCLUDED_COLLECTIONS = frozenset({
     RUN_QUEUE,
     ACCOUNT_SECURITY,
     SYSTEM_STATE,
+    # A pending connector write restored from an old backup would
+    # run long after the moment it was approved for.
+    CONNECTOR_APPROVALS,
 })
 
 BACKUP_COLLECTIONS = tuple(sorted(ALL_COLLECTIONS - EXCLUDED_COLLECTIONS))

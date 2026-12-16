@@ -69,6 +69,7 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     label: 'Data',
     items: [
       { label: 'Memory', path: '/memory', icon: BrainIcon },
+      { label: 'Knowledge', path: '/knowledge', icon: FileTextIcon, signedInOnly: true },
       { label: 'Artifacts', path: '/artifacts', icon: ArchiveIcon },
       { label: 'Trash', path: '/trash', icon: TrashIcon, signedInOnly: true },
       { label: 'Graphs', path: '/graphs', icon: GitBranchIcon, advanced: true },

@@ -149,7 +149,7 @@ describe('AgentDetail - MCP tools live on the Tools page, not the picker', () =>
         model_name: 'llama-3.3-70b-versatile',
         // No prompt bound: follow latest (null pin).
         prompt_version: null,
-        config: { memory_mode: 'workspace', memory_enabled: true },
+        config: { memory_mode: 'workspace', memory_enabled: true, knowledge_enabled: false },
       }),
     )
   })

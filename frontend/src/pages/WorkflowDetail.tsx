@@ -16,6 +16,7 @@ import { SkeletonCard } from '@/components/Skeleton'
 import ExecutionGraphView from '@/components/ExecutionGraphView'
 import WorkflowCanvas from '@/pages/WorkflowCanvas'
 import { TriggerSettings } from '@/components/canvas/NodeInspector'
+import DraftReview from '@/components/DraftReview'
 import { toast } from '@/stores/toastStore'
 import { deletedWithUndo } from '@/utils/trash'
 import { cn } from '@/utils/cn'
@@ -283,6 +284,15 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
               Open canvas
             </button>
           </div>
+          <DraftReview
+            title="Draft and publish changes"
+            draftPath={`/workspaces/${wsId}/workflows/${wf.id}/draft`}
+            fields={[
+              { key: 'name', label: 'Name' },
+              { key: 'description', label: 'Description', type: 'textarea' },
+            ]}
+            onPublished={() => qc.invalidateQueries({ queryKey: keys.workflows(wsId) })}
+          />
           {execList.length > 0 && (
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="card"><ActivityIcon size={18} className="text-primary-400 mb-2" /><p className="text-2xl font-bold">{execList.length}</p><p className="text-xs text-surface-500">Total Executions</p></div>

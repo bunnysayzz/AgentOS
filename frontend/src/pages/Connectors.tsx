@@ -133,6 +133,94 @@ function fieldsFromSchema(schema: Record<string, unknown> | null | undefined): P
   })
 }
 
+
+interface ConnectorApproval {
+  id: string
+  connector_id?: string | null
+  action_name: string
+  params?: Record<string, unknown>
+  status: string
+  requested_by?: string | null
+  expires_at?: string | null
+}
+
+/**
+ * Pending connector writes requested over GraphQL. A write never
+ * runs from the API key that asked: a member reviews the exact
+ * params here and approves or rejects. Four-eyes is enforced by
+ * the server; the error toast says so when it blocks you.
+ */
+function ApprovalsPanel({ wsId }: { wsId: string }) {
+  const qc = useQueryClient()
+  const { data } = useQuery({
+    queryKey: keys.connectorApprovals(wsId),
+    queryFn: () =>
+      api
+        .get<{ approvals: ConnectorApproval[] }>(
+          `/workspaces/${wsId}/connectors/approvals`,
+          { params: { status_filter: 'pending' } },
+        )
+        .then((r) => r.data),
+    refetchInterval: 15000,
+  })
+  const approvals = data?.approvals || []
+  const decide = useMutation({
+    mutationFn: ({ id, approve }: { id: string; approve: boolean }) =>
+      api
+        .post(`/workspaces/${wsId}/connectors/approvals/${id}/${approve ? 'approve' : 'reject'}`)
+        .then((r) => r.data),
+    onSuccess: (_data, { approve }) => {
+      qc.invalidateQueries({ queryKey: keys.connectorApprovals(wsId) })
+      toast.success(
+        approve ? 'Write approved and run' : 'Write rejected',
+        approve ? 'The exact approved params ran once.' : 'Nothing ran.',
+      )
+    },
+    onError: (err: unknown) =>
+      toast.error('Could not decide', apiErrorDetail(err)),
+  })
+  if (!approvals.length) return null
+  return (
+    <div className="glass-panel p-5 space-y-3" data-testid="connector-approvals">
+      <h3 className="font-medium">Write approvals waiting</h3>
+      <p className="text-sm text-surface-400">
+        These connector writes were requested over the API and parked. Review
+        the exact params before approving. Requests expire after 24 hours.
+      </p>
+      {approvals.map((approval) => (
+        <div key={approval.id} className="rounded-xl bg-surface-800/50 p-3 space-y-2">
+          <p className="text-sm font-medium">
+            {approval.connector_id || 'connector'} · {approval.action_name}
+          </p>
+          <pre className="text-xs font-mono whitespace-pre-wrap text-surface-300">
+            {JSON.stringify(approval.params || {}, null, 2)}
+          </pre>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="btn-primary text-sm py-1.5 px-3"
+              disabled={decide.isPending}
+              onClick={() => decide.mutate({ id: approval.id, approve: true })}
+              data-testid={`approve-write-${approval.id}`}
+            >
+              Approve and run
+            </button>
+            <button
+              type="button"
+              className="btn-secondary text-sm py-1.5 px-3 text-red-400"
+              disabled={decide.isPending}
+              onClick={() => decide.mutate({ id: approval.id, approve: false })}
+              data-testid={`reject-write-${approval.id}`}
+            >
+              Reject
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export default function Connectors() {
   const wsId = useWorkspaceId()
   return (
@@ -398,6 +486,8 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
         right from its card. Read actions only look. Write actions can change things, and they
         are marked.
       </p>
+
+      {!isGuest && <ApprovalsPanel wsId={wsId} />}
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[200px] max-w-sm">

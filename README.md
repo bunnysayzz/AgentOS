@@ -62,6 +62,8 @@ below will be replaced with current ones.
 | Workflows | DAG workflows on a visual canvas with manual, webhook, form, and schedule triggers |
 | Chat | LLM chat completions through your own providers (OpenAI-compatible) |
 | Memory | Session-based persistent memory with search, consolidation, and importance scoring. Chats write it, agents read it |
+| Knowledge | Documents with parse preview before ingest, chunk-level citations, and cited answers for agents with knowledge on. Keyword retrieval today, stated plainly |
+| Drafts | Agent, workflow and prompt edits save as drafts with a diff review; live runs never see a draft until it is published |
 | Tools | Versioned tool definitions with per-agent binding |
 | Prompts | Version-controlled prompt templates with variables and rollback |
 | Secrets | Encrypted credential storage, workspace and environment scoped |
