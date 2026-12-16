@@ -2,6 +2,19 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.15 - 2026-12-16
+
+- Update notices: Settings has an About tab with the current version,
+  the latest release, and manual upgrade steps for Docker Compose,
+  Heroku, and source installs, with a back-up-first warning
+  (database plus ENCRYPTION_KEY). Admins get a small dismissible
+  banner on the dashboard and in About when a newer release exists,
+  urgent red for security releases. The check is admin-only, cached
+  6 hours, sends no telemetry or user data, fails quietly offline,
+  and can be turned off with AGENTOS_UPDATE_CHECK_ENABLED=false or
+  AGENTOS_OFFLINE_MODE=true. AgentOS never auto-updates. See
+  docs/UPDATING.md.
+
 ## v0.4.14 - 2026-12-16
 
 - Account pre-claim hole closed. An unverified email can no longer

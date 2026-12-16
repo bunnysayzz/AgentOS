@@ -31,7 +31,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.firebase import verify_firebase_token
 from app.core.rows import UserRow
-from app.services import auth_service, object_storage
+from app.services import auth_service, object_storage, update_check
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
@@ -517,6 +517,24 @@ async def reset_user_twofa(
         {"user_id": str(user_id)},
     )
     return {"message": "Two-factor authentication has been cleared for this user."}
+
+
+
+@router.get("/update-check")
+async def get_update_check(
+    refresh: bool = False,
+    current_user: UserRow = Depends(require_superuser),
+):
+    """Superuser: is a newer AgentOS release available?
+
+    Admin-only on purpose: on a shared hosted instance a workspace
+    owner is not the operator, and upgrade notices are operator
+    business. The check only notifies, it never updates anything.
+    Offline or opted out (AGENTOS_UPDATE_CHECK_ENABLED=false /
+    AGENTOS_OFFLINE_MODE=true) still answers 200 with the current
+    version and check_failed / enabled flags. See docs/UPDATING.md.
+    """
+    return await update_check.check_for_update(refresh=refresh)
 
 
 # ─── Object storage (any S3-compatible bucket) ────────────────────────

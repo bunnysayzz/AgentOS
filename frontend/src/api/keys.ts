@@ -109,6 +109,7 @@ export const keys = {
   deploymentSettings: ['deployment-settings'] as const,
   storageSettings: ['storage-settings'] as const,
   providerConfigs: ['provider-configs'] as const,
+  updateCheck: ['update-check'] as const,
 
   // ─── Budget / MCP / gallery / evals / IaC ────────────────────────
   secrets: (wsId: QueryKeyId) => ['secrets', wsId] as const,
