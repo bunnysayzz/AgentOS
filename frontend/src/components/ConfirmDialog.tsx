@@ -44,6 +44,18 @@ export default function ConfirmDialog() {
     }
   }, [options, close])
 
+  useEffect(() => {
+    if (!isOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        options?.onCancel?.()
+        close()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [isOpen, options, close])
+
   const handleCancel = useCallback(() => {
     options?.onCancel?.()
     close()
@@ -67,6 +79,9 @@ export default function ConfirmDialog() {
       {/* Dialog */}
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
         <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label={options.title}
           className={cn(
             'w-full max-w-md solid-panel p-6 transition-all duration-200',
             animating ? 'scale-100 opacity-100' : 'scale-95 opacity-0',
@@ -88,7 +103,8 @@ export default function ConfirmDialog() {
             </div>
             <button
               onClick={handleCancel}
-              className="flex-shrink-0 p-1.5 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-colors"
+              aria-label="Close dialog"
+              className="flex-shrink-0 p-2 min-w-9 min-h-9 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-colors"
             >
               <XIcon size={16} />
             </button>

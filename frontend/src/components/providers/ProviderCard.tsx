@@ -133,7 +133,7 @@ function UpdateKeyForm({ showPassword, onTogglePassword, onSave, isPending }: {
       <div className="relative flex-1">
         <input type={showPassword ? 'text' : 'password'} placeholder="Enter new API key..." value={key}
           onChange={(e) => setKey(e.target.value)} className="input-field w-full font-mono text-sm pr-10" />
-        <button type="button" onClick={onTogglePassword} className="absolute right-3 top-1/2 -translate-y-1/2 text-surface-500 hover:text-surface-300">
+        <button type="button" onClick={onTogglePassword} aria-label="Show or hide API key" className="absolute right-3 top-1/2 -translate-y-1/2 text-surface-500 hover:text-surface-300">
           {showPassword ? <EyeOffIcon size={14} /> : <EyeIcon size={14} />}
         </button>
       </div>

@@ -49,6 +49,8 @@ export const pageImporters: Record<
   teams: () => import('@/pages/Teams'),
   playground: () => import('@/pages/Playground'),
   settings: () => import('@/pages/Settings'),
+  trash: () => import('@/pages/Trash'),
+  help: () => import('@/pages/Help'),
 }
 
 // Sidebar paths to the page they open. Workspace-scoped twins
@@ -83,6 +85,8 @@ export const PATH_TO_PAGE: Record<string, string> = {
   '/evaluations': 'evaluations',
   '/ab-testing': 'abTesting',
   '/iac': 'iac',
+  '/trash': 'trash',
+  '/help': 'help',
   '/webhook-debugger': 'webhookDebugger',
 }
 
@@ -116,6 +120,7 @@ export const IDLE_PRELOAD_PATHS = [
   '/gallery', '/artifacts', '/providers', '/settings', '/telemetry',
   '/graphs', '/evaluations', '/budget', '/keys', '/secrets',
   '/workspaces', '/invites', '/members', '/ab-testing', '/iac', '/webhook-debugger',
+  '/trash', '/help',
 ]
 
 function scheduleIdle(run: () => void): void {

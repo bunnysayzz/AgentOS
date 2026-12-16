@@ -21,6 +21,7 @@ import TabBar, { type TabItem } from '@/components/TabBar'
 import RunSchedules from '@/components/RunSchedules'
 import RunList, { type PublicRun } from '@/components/RunList'
 import { toast } from '@/stores/toastStore'
+import { deletedWithUndo } from '@/utils/trash'
 import { confirm } from '@/stores/confirmStore'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
@@ -283,14 +284,17 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
     },
     onSuccess: (data) => {
       const affected = (data?.affected_workflows ?? []) as { name: string }[]
-      if (affected.length > 0) {
-        toast.warning(
-          'Agent deleted',
-          `Its nodes in ${affected.map((w) => `"${w.name}"`).join(', ')} are now orphaned - rebind or delete them on the canvas.`,
-        )
-      } else {
-        toast.success('Agent deleted', 'The agent was deleted.')
-      }
+      deletedWithUndo({
+        workspaceId: wsId, type: 'agent', id: String(agentId),
+        title: 'Agent moved to trash',
+        message: affected.length > 0
+          ? `Its nodes in ${affected.map((w) => `"${w.name}"`).join(', ')} are now orphaned - rebind or delete them on the canvas. Restore it from Trash any time.`
+          : 'Restore it from Trash any time.',
+        onRestored: () => {
+          qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+          qc.invalidateQueries({ queryKey: keys.trash(wsId) })
+        },
+      })
       navigate(backPath)
     },
     onSettled: () => {
@@ -412,7 +416,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
             <button
               type="button"
               disabled={deleting}
-              onClick={() => confirm.danger('Delete agent?', `Delete "${agent.name}"? This cannot be undone. Its memory stays in the workspace under Memory.`, async () => deleteAgent(), 'Delete Agent')}
+              onClick={() => confirm.danger('Delete agent?', `Delete "${agent.name}"? It moves to Trash and can be restored there. Its memory stays in the workspace under Memory.`, async () => deleteAgent(), 'Delete Agent')}
               className="btn-secondary flex items-center gap-2 text-sm py-1.5 px-3 text-red-400 hover:text-red-300"
             >
               <Trash2Icon size={14} /> Delete

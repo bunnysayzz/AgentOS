@@ -1,7 +1,7 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/utils/cn'
-import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, FileTextIcon, GitBranchIcon, GlobeIcon, KeyIcon, LinkIcon, LogInIcon, LogoIcon, LogOutIcon, PlayIcon, PlusIcon, ServerIcon, SettingsIcon, TrendingUpIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
+import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, FileTextIcon, GitBranchIcon, GlobeIcon, InfoIcon, KeyIcon, LinkIcon, LogInIcon, LogoIcon, LogOutIcon, PlayIcon, PlusIcon, ServerIcon, SettingsIcon, TrashIcon, TrendingUpIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
 import type { IconProps } from '@/components/Icons'
 import { useAuthStore } from '@/stores/authStore'
 import { useUIStore } from '@/stores/uiStore'
@@ -70,6 +70,7 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     items: [
       { label: 'Memory', path: '/memory', icon: BrainIcon },
       { label: 'Artifacts', path: '/artifacts', icon: ArchiveIcon },
+      { label: 'Trash', path: '/trash', icon: TrashIcon, signedInOnly: true },
       { label: 'Graphs', path: '/graphs', icon: GitBranchIcon, advanced: true },
       { label: 'Telemetry', path: '/telemetry', icon: ActivityIcon },
     ],
@@ -577,6 +578,8 @@ export default function Sidebar() {
             <>
               <button
                 onClick={() => navigate('/settings')}
+                aria-label="Settings"
+                title="Settings"
                 className={cn(
                   'w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200 mb-1',
                   'text-surface-400 hover:text-surface-200 hover:bg-surface-800/50',
@@ -591,6 +594,8 @@ export default function Sidebar() {
               {!isLocalMode() && (
                 <button
                   onClick={handleSignOut}
+                  aria-label="Sign out"
+                  title="Sign out"
                   className={cn(
                     'w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200',
                     'text-surface-400 hover:text-red-400 hover:bg-red-500/10',
@@ -629,6 +634,19 @@ export default function Sidebar() {
             </div>
           )}
 
+          <button
+            onClick={() => navigate('/help', { state: { from: location.pathname } })}
+            aria-label="Help and bug report"
+            title="Help and bug report"
+            className={cn(
+              'w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200 mb-1',
+              'text-surface-400 hover:text-surface-200 hover:bg-surface-800/50',
+              collapsed && 'justify-center px-2',
+            )}
+          >
+            <InfoIcon size={18} />
+            {!collapsed && <span>Help</span>}
+          </button>
           <button
             onClick={toggleSidebar}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}

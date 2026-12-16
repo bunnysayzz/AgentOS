@@ -21,6 +21,7 @@ import { toast } from '@/stores/toastStore'
 import { confirm } from '@/stores/confirmStore'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
+import { deletedWithUndo } from '@/utils/trash'
 
 interface Agent {
   id: string; name: string; description?: string; system_prompt?: string;
@@ -278,16 +279,19 @@ function AgentsContent({ wsId }: { wsId: string }) {
       if (ctx?.previous) qc.setQueryData(keys.agents(wsId), ctx.previous)
       toast.error('Could not delete agent', apiErrorMessage(err))
     },
-    onSuccess: (data) => {
+    onSuccess: (data, agentId) => {
       const affected = (data?.affected_workflows ?? []) as { name: string }[]
-      if (affected.length > 0) {
-        toast.warning(
-          'Agent deleted',
-          `Its nodes in ${affected.map((w) => `"${w.name}"`).join(', ')} are now orphaned - rebind or delete them on the canvas.`,
-        )
-      } else {
-        toast.success('Agent deleted', 'The agent was deleted.')
-      }
+      deletedWithUndo({
+        workspaceId: wsId, type: 'agent', id: agentId,
+        title: 'Agent moved to trash',
+        message: affected.length > 0
+          ? `Its nodes in ${affected.map((w) => `"${w.name}"`).join(', ')} are now orphaned - rebind or delete them on the canvas. Restore it from Trash any time.`
+          : 'Restore it from Trash any time.',
+        onRestored: () => {
+          qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+          qc.invalidateQueries({ queryKey: keys.trash(wsId) })
+        },
+      })
     },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: keys.agents(wsId) })
@@ -425,7 +429,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
                   <div className="flex items-center gap-1">
                     {canAdmin && (
                       <button
-                        onClick={(e) => { e.stopPropagation(); confirm.danger('Delete agent?', `Delete "${agent.name}"? This cannot be undone. Its memory stays in the workspace under Memory.`, async () => deleteAgent(agent.id), 'Delete Agent') }}
+                        onClick={(e) => { e.stopPropagation(); confirm.danger('Delete agent?', `Delete "${agent.name}"? It moves to Trash and can be restored there. Its memory stays in the workspace under Memory.`, async () => deleteAgent(agent.id), 'Delete Agent') }}
                         className="p-2 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
                         title="Delete agent"
                       >

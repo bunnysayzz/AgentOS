@@ -17,6 +17,7 @@ import ExecutionGraphView from '@/components/ExecutionGraphView'
 import WorkflowCanvas from '@/pages/WorkflowCanvas'
 import { TriggerSettings } from '@/components/canvas/NodeInspector'
 import { toast } from '@/stores/toastStore'
+import { deletedWithUndo } from '@/utils/trash'
 import { cn } from '@/utils/cn'
 import { apiErrorMessage, type ExecutionGraph, type WorkflowExecution } from '@/types/api'
 import { keys } from '@/api/keys'
@@ -153,7 +154,15 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
       qc.invalidateQueries({ queryKey: keys.dashboardStats() })
-      toast.success('Workflow deleted', `"${wf?.name ?? 'Workflow'}" was deleted.`)
+      deletedWithUndo({
+        workspaceId: wsId, type: 'workflow', id: String(workflowId),
+        title: 'Workflow moved to trash',
+        message: 'Restore it from Trash any time. It comes back as a draft.',
+        onRestored: () => {
+          qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
+          qc.invalidateQueries({ queryKey: keys.trash(wsId) })
+        },
+      })
       navigate(backPath)
     },
     onError: (err: unknown) => toast.error('Could not delete workflow', apiErrorMessage(err)),
@@ -247,7 +256,7 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
             {canAdmin && (
               <button
                 type="button"
-                onClick={() => confirm.danger('Delete workflow?', `Delete "${wf.name}"? This cannot be undone.`, async () => deleteWorkflow(), 'Delete workflow')}
+                onClick={() => confirm.danger('Delete workflow?', `Delete "${wf.name}"? It moves to Trash and can be restored there as a draft.`, async () => deleteWorkflow(), 'Delete workflow')}
                 disabled={deleting}
                 className="btn-secondary flex items-center gap-2 text-sm text-red-400 hover:text-red-300"
               >

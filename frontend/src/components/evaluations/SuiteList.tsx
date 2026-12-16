@@ -21,7 +21,7 @@ export default function SuiteList({ suites, selectedSuiteId, onSelect, onRefresh
           Suites ({suites.length})
         </h3>
         <button
-          onClick={onRefresh}
+          onClick={onRefresh} aria-label="Refresh suites"
           className="p-1.5 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-all"
         >
           <RefreshCwIcon size={14} />
