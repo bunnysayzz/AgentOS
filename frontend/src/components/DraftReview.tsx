@@ -28,6 +28,15 @@ interface DraftChange {
   line_diff?: string[]
 }
 
+export interface EvalGate {
+  status: 'no_evals' | 'passed' | 'blocked' | 'warning'
+  reason?: string | null
+  latest_pass_rate?: number | null
+  previous_pass_rate?: number | null
+  failed_cases?: string[]
+  eval_run_id?: string | null
+}
+
 interface DraftReviewData {
   has_draft: boolean
   draft: { fields: Record<string, unknown>; updated_at?: string } | null
@@ -35,6 +44,23 @@ interface DraftReviewData {
   changes: DraftChange[]
   live_version: number
   stale_base: boolean
+  eval_gate?: EvalGate | null
+}
+
+/** Pass rates arrive as 0-1 or 0-100 depending on the run summary
+    that produced them; render either honestly. */
+function fmtRate(rate: number | null | undefined): string {
+  if (rate == null) return '-'
+  return `${Math.round(rate <= 1 ? rate * 100 : rate)}%`
+}
+
+/** A blocked publish answers 409 with detail {message, gate}. */
+function gateFromError(err: unknown): { message: string; gate: EvalGate } | null {
+  const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+  if (!detail || typeof detail !== 'object') return null
+  const d = detail as { message?: unknown; gate?: EvalGate }
+  if (!d.gate || d.gate.status !== 'blocked') return null
+  return { message: typeof d.message === 'string' ? d.message : 'Eval gate blocked this publish.', gate: d.gate }
 }
 
 function showValue(value: unknown): string {
@@ -63,6 +89,10 @@ export default function DraftReview({
   })
   const [form, setForm] = useState<Record<string, string>>({})
   const [seededFor, setSeededFor] = useState<string>('')
+  const [overrideReason, setOverrideReason] = useState('')
+  // Gate state from a 409 publish response, when the review payload
+  // did not already say blocked (evals finished after page load).
+  const [blockedGate, setBlockedGate] = useState<EvalGate | null>(null)
 
   // Seed the editor from the draft when one exists, else from live.
   // Re-seed only when the server state identity changes, so typing
@@ -94,13 +124,28 @@ export default function DraftReview({
     onError: (err: unknown) => toast.error('Could not save draft', apiErrorMessage(err)),
   })
   const publish = useMutation({
-    mutationFn: () => api.post(`${draftPath}/publish`).then((r) => r.data),
+    mutationFn: () =>
+      (overrideReason.trim()
+        ? api.post(`${draftPath}/publish`, { override_reason: overrideReason.trim() })
+        : api.post(`${draftPath}/publish`)
+      ).then((r) => r.data),
     onSuccess: () => {
+      setBlockedGate(null)
+      setOverrideReason('')
       invalidate()
       onPublished?.()
       toast.success('Draft published', 'The live version now uses your changes.')
     },
-    onError: (err: unknown) => toast.error('Could not publish', apiErrorMessage(err)),
+    onError: (err: unknown) => {
+      const blocked = gateFromError(err)
+      if (blocked) {
+        setBlockedGate(blocked.gate)
+        invalidate()
+        toast.error('Publish blocked by eval gate', blocked.message)
+        return
+      }
+      toast.error('Could not publish', apiErrorMessage(err))
+    },
   })
   const discard = useMutation({
     mutationFn: () => api.delete(draftPath).then((r) => r.data),
@@ -120,6 +165,8 @@ export default function DraftReview({
       </div>
     )
   }
+
+  const gate = blockedGate ?? data.eval_gate ?? null
 
   return (
     <div className="glass-panel p-5 space-y-4" data-testid="draft-review">
@@ -165,6 +212,59 @@ export default function DraftReview({
           </label>
         ))}
       </div>
+      {gate && (
+        <div
+          className={
+            gate.status === 'blocked'
+              ? 'rounded-xl border border-red-500/30 bg-red-500/5 p-3 space-y-2'
+              : gate.status === 'warning'
+                ? 'rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-2'
+                : 'rounded-xl border border-surface-700/40 bg-surface-800/40 p-3 space-y-2'
+          }
+          data-testid="eval-gate"
+        >
+          <p className="text-sm font-medium text-surface-200">
+            Eval gate: {gate.status === 'no_evals' ? 'no evals yet' : gate.status}
+            {gate.latest_pass_rate != null && (
+              <span className="text-surface-400 font-normal">
+                {' '}· latest pass rate {fmtRate(gate.latest_pass_rate)}
+                {gate.previous_pass_rate != null && <> (was {fmtRate(gate.previous_pass_rate)})</>}
+              </span>
+            )}
+          </p>
+          {gate.reason && <p className="text-sm text-surface-400">{gate.reason}</p>}
+          {gate.status === 'no_evals' && (
+            <p className="text-sm text-surface-400">
+              No completed eval run covers this agent yet, so publishing is not gated. Run a suite first if you want a check.
+            </p>
+          )}
+          {(gate.failed_cases?.length ?? 0) > 0 && (
+            <div>
+              <p className="text-xs font-medium text-red-300">Failed cases</p>
+              <ul className="list-disc pl-5 text-sm text-surface-300 space-y-0.5">
+                {gate.failed_cases!.map((c) => <li key={c} className="break-words">{c}</li>)}
+              </ul>
+            </div>
+          )}
+          {gate.eval_run_id && (
+            <p className="text-[11px] text-surface-500">Eval run <span className="font-mono">{gate.eval_run_id.slice(0, 8)}</span></p>
+          )}
+          {gate.status === 'blocked' && (
+            <label className="block">
+              <span className="text-sm font-medium text-surface-300">Override reason (required to publish anyway)</span>
+              <input
+                type="text"
+                value={overrideReason}
+                onChange={(e) => setOverrideReason(e.target.value)}
+                placeholder="Why is publishing safe despite the failed evals?"
+                className="input-field w-full mt-1"
+                data-testid="draft-override-reason"
+              />
+              <span className="text-[11px] text-surface-500">The reason is recorded with the publish.</span>
+            </label>
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
@@ -178,7 +278,7 @@ export default function DraftReview({
         <button
           type="button"
           className="btn-primary"
-          disabled={!data.has_draft || publish.isPending}
+          disabled={!data.has_draft || publish.isPending || (gate?.status === 'blocked' && !overrideReason.trim())}
           onClick={() => publish.mutate()}
           data-testid="draft-publish"
         >

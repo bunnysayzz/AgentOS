@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { RunEvent } from '@/components/ChatInterface'
-import { HandoffView, type PublicRun, type PublicRunStep } from '@/components/RunList'
+import { ContextBudgetMeter, HandoffView, RunOutcomeButtons, type PublicRun, type PublicRunStep, type RunOutcome } from '@/components/RunList'
 import { cn } from '@/utils/cn'
 import { CopyIcon, CheckIcon } from '@/components/Icons'
 
@@ -67,6 +67,7 @@ export default function RunInspector({
   targetLabel,
   onDecision,
   decisionPending,
+  onOutcome,
 }: {
   runId: string | null
   status: string | null
@@ -83,8 +84,12 @@ export default function RunInspector({
       shows its waiting text, as before. */
   onDecision?: (decision: 'approve' | 'reject' | 'edit', editedArgs?: Record<string, unknown>) => void
   decisionPending?: boolean
+  /** Mark the completed run accepted/rejected, or clear with null. */
+  onOutcome?: (outcome: RunOutcome | null) => Promise<PublicRun | void>
 }) {
   const [copied, setCopied] = useState(false)
+  const [outcomeOverride, setOutcomeOverride] = useState<{ runId: string; outcome: RunOutcome | null } | null>(null)
+  const [outcomePending, setOutcomePending] = useState(false)
   const pendingApproval = trace?.pending_approval ?? null
   const [editedArgsText, setEditedArgsText] = useState('')
   const [editedArgsError, setEditedArgsError] = useState('')
@@ -205,6 +210,7 @@ export default function RunInspector({
     <div className="glass-panel p-4 sm:p-5 space-y-4" data-testid="run-inspector">
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-medium text-surface-100">Run inspector</h3>
+        {trace?.partial && <span className="chip text-amber-400 bg-amber-500/10">Partial</span>}
         {status && (
           <span className={cn(
             'chip capitalize',
@@ -246,6 +252,29 @@ export default function RunInspector({
 
       {currentStep && (
         <p className="text-sm text-surface-300" data-testid="run-current-step">{currentStep}</p>
+      )}
+
+      {trace?.partial && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-sm space-y-1" data-testid="run-landing">
+          <p className="font-medium text-amber-300">Partial result</p>
+          {trace.landing?.reason && <p className="text-surface-300">{trace.landing.reason}</p>}
+          {trace.landing?.degraded_model && <p className="text-surface-400">Finished on {trace.landing.degraded_model}.</p>}
+          {trace.landing?.next_action && <p className="text-surface-400">Next: {trace.landing.next_action}</p>}
+        </div>
+      )}
+
+      {status === 'completed' && runId && (onOutcome || trace?.outcome) && (
+        <RunOutcomeButtons
+          outcome={outcomeOverride?.runId === runId ? outcomeOverride.outcome : trace?.outcome ?? null}
+          pending={outcomePending}
+          onOutcome={onOutcome ? (outcome) => {
+            setOutcomePending(true)
+            onOutcome(outcome)
+              .then((updated) => setOutcomeOverride({ runId, outcome: updated?.outcome ?? outcome }))
+              .catch(() => {})
+              .finally(() => setOutcomePending(false))
+          } : undefined}
+        />
       )}
 
       {/* Paused run: approve or reject here, where you are watching
@@ -394,7 +423,11 @@ export default function RunInspector({
                 {formatDuration(step.duration_ms) && (
                   <span className="text-surface-500">{formatDuration(step.duration_ms)}</span>
                 )}
+                {step.kind === 'guardrail' && <span className="chip text-[10px]">Guardrail</span>}
                 {step.error_message ? <span className="text-red-400">{step.error_message}</span> : null}
+                {step.context_breakdown && (
+                  <span className="block w-full"><ContextBudgetMeter breakdown={step.context_breakdown} /></span>
+                )}
                 {step.handoff && <span className="block w-full"><HandoffView handoff={step.handoff} /></span>}
               </li>
             ))}

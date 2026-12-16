@@ -13,6 +13,7 @@ import EmptyState from '@/components/EmptyState'
 import ChatInterface, { type RunEvent } from '@/components/ChatInterface'
 import RunInspector, { type RunUsage } from '@/components/RunInspector'
 import type { PublicRun } from '@/components/RunList'
+import { postRunOutcome } from '@/api/runOutcome'
 import TabBar from '@/components/TabBar'
 import { BotIcon, GitBranchIcon, LogInIcon, PlayIcon, UsersIcon } from '@/components/Icons'
 import { keys } from '@/api/keys'
@@ -368,6 +369,17 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
             targetLabel={selected.name}
             onDecision={(decision, editedArgs) => { if (runId) void handleRunDecision(decision, runId, editedArgs) }}
             decisionPending={decideMutation.isPending}
+            onOutcome={async (outcome) => {
+              if (!runId) return
+              try {
+                const updated = await postRunOutcome(wsId, runId, outcome)
+                toast.success(outcome ? `Run marked ${outcome}` : 'Outcome cleared')
+                return updated
+              } catch (err) {
+                toast.error('Could not mark outcome', apiErrorMessage(err))
+                throw err
+              }
+            }}
           />
         </div>
       ) : null}

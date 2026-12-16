@@ -637,6 +637,7 @@ async def add_step(db: AnyDB, run: dict, step: dict) -> dict:
         "idempotency_key": step.get("idempotency_key"),
         "deduped": bool(step.get("deduped")),
         "handoff": step.get("handoff"),
+        "context_breakdown": step.get("context_breakdown"),
         "trust": step.get("trust"),
     })
     db.add(RUN_STEPS, row)
@@ -740,6 +741,16 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
         "child_tokens": run.get("child_tokens") or 0,
         "child_cost_usd": run.get("child_cost_usd") or 0.0,
         "status": run.get("status"),
+        # Human verdict on the result, the denominator of cost per
+        # accepted outcome. None until someone marks it.
+        "outcome": run.get("outcome"),
+        "outcome_at": run.get("outcome_at"),
+        "outcome_by": run.get("outcome_by"),
+        # Budget envelope landing: partial is completed work that
+        # stopped at the cap, never dressed up as full success.
+        "partial": bool(run.get("partial")),
+        "landing": run.get("landing"),
+        "context_breakdown": run.get("context_breakdown"),
         "mode": run.get("mode"),
         "trigger_source": run.get("trigger_source") or "manual",
         "input": run.get("input"),
@@ -808,6 +819,7 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
                 "idempotency_key": s.get("idempotency_key"),
                 "deduped": bool(s.get("deduped")),
                 "handoff": s.get("handoff"),
+                "context_breakdown": s.get("context_breakdown"),
                 "trust": s.get("trust"),
                 "created_at": s.get("created_at"),
             }

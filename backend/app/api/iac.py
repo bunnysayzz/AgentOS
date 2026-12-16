@@ -74,6 +74,7 @@ async def import_iac(
 @router.post("/import/yaml")
 async def import_iac_yaml(
     workspace_id: str,
+    dry_run: bool = False,
     body: str = Body(..., media_type="text/plain", description="Raw YAML IaC manifest"),
     db: AnyDB = Depends(get_db),
     current_user: UserRow = Depends(get_current_active_user),
@@ -86,4 +87,4 @@ async def import_iac_yaml(
         raise HTTPException(status_code=400, detail=f"Invalid YAML: {str(e)}")
     if not isinstance(manifest, dict):
         raise HTTPException(status_code=400, detail="Invalid YAML: expected a mapping at the root")
-    return iac_service.import_iac_to_workspace(db, workspace["id"], manifest=manifest)
+    return iac_service.import_iac_to_workspace(db, workspace["id"], manifest=manifest, dry_run=dry_run)

@@ -15,18 +15,15 @@ vi.mock('@/services/api', () => ({
   },
 }))
 
-// The Budget page reads through the GraphQL client: mock the fetchers
-// at the module boundary with the row shape the real client returns.
-// The headline stats come off the budget query itself, which already
-// returns the monthly/daily totals, so there is no separate
-// cost-summary fetch on this page.
+// The budget headline reads through the GraphQL client; the cost
+// breakdown reads its REST twin, which carries the accepted-outcome
+// fields. Mock both at the module boundary.
 vi.mock('@/services/graphql', () => ({
   fetchBudget: vi.fn(),
-  fetchCostBreakdown: vi.fn(),
 }))
 
 import api from '@/services/api'
-import { fetchBudget, fetchCostBreakdown } from '@/services/graphql'
+import { fetchBudget } from '@/services/graphql'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
@@ -34,6 +31,13 @@ const queryClient = new QueryClient({
 
 const EMPTY_COSTS = { total_cost_usd: 0, total_calls: 0, total_tokens: 0, by_model: {} }
 const EMPTY_BREAKDOWN = { total_cost_usd: 0, total_calls: 0, by_agent: [], by_user: [] }
+
+function mockBreakdown(breakdown: Record<string, unknown>) {
+  ;(api.get as any).mockImplementation((url: string) => {
+    if (url.includes('/budget/costs/breakdown')) return Promise.resolve({ data: breakdown })
+    return Promise.resolve({ data: [] })
+  })
+}
 
 function mockBudget(
   budget: Record<string, unknown>,
@@ -51,7 +55,7 @@ function mockBudget(
     per_agent: caps.per_agent ?? [],
     per_user: caps.per_user ?? [],
   })
-  ;(fetchCostBreakdown as any).mockResolvedValue(EMPTY_BREAKDOWN)
+  mockBreakdown(EMPTY_BREAKDOWN)
 }
 
 function renderBudget() {
@@ -67,6 +71,7 @@ function renderBudget() {
 beforeEach(() => {
   queryClient.clear()
   vi.clearAllMocks()
+  mockBreakdown(EMPTY_BREAKDOWN)
   useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1', selectedWorkspaceMode: 'signed-in' })
 })
 
@@ -166,7 +171,7 @@ describe('Budget headline counts (B8)', () => {
       resolveBudget = resolve
     })
     ;(fetchBudget as any).mockReturnValue(budgetPromise)
-    ;(fetchCostBreakdown as any).mockResolvedValue(EMPTY_BREAKDOWN)
+    mockBreakdown(EMPTY_BREAKDOWN)
     renderBudget()
     const label = screen.getByText('Calls This Month')
     expect(label.previousElementSibling?.textContent).toBe('—')
@@ -331,7 +336,7 @@ describe('Budget names, caps and alert labels', () => {
       hard_limit: true,
       alert_webhook: null,
     })
-    ;(fetchCostBreakdown as any).mockResolvedValue({
+    mockBreakdown({
       total_cost_usd: 0.02,
       total_calls: 2,
       by_agent: [{ agent_id: 'agent-uuid-1', name: 'Researcher', calls: 1, tokens: 50, cost_usd: 0.01 }],
@@ -437,7 +442,7 @@ describe('Budget cost attribution', () => {
       per_user: [],
       active_reservations: { count: 2, amount_usd: 0.5 },
     })
-    ;(fetchCostBreakdown as any).mockResolvedValue({
+    mockBreakdown({
       total_cost_usd: 1.75,
       total_calls: 3,
       completed_runs: 1,
@@ -455,5 +460,61 @@ describe('Budget cost attribution', () => {
     expect(screen.getByText('calculator')).toBeInTheDocument()
     expect(screen.getByTestId('cost-per-completed-run')).toHaveTextContent('per completed run')
     expect(screen.getByTestId('active-reservations')).toHaveTextContent('2 running call(s) have reserved')
+  })
+})
+
+describe('Budget cost per accepted outcome', () => {
+  it('shows the card, definition, counts and per-agent accepted cost', async () => {
+    mockBudget({
+      monthly_limit_usd: 25,
+      daily_limit_usd: 5,
+      alert_threshold_pct: 80,
+      hard_limit: true,
+      alert_webhook: null,
+    })
+    mockBreakdown({
+      total_cost_usd: 3,
+      total_calls: 4,
+      accepted_runs: 2,
+      rejected_runs: 1,
+      unmarked_completed_runs: 1,
+      cost_per_accepted_outcome_usd: 1.5,
+      by_agent: [{ agent_id: 'a1', name: 'Researcher', calls: 4, tokens: 100, cost_usd: 3, accepted_runs: 2, cost_per_accepted_outcome_usd: 1.5 }],
+      by_user: [],
+    })
+    renderBudget()
+    const card = await screen.findByTestId('cost-per-accepted-outcome')
+    expect(card).toHaveTextContent('$1.50')
+    expect(card).toHaveTextContent('Total spend including failed runs, divided by runs marked accepted.')
+    expect(card).toHaveTextContent('2 accepted, 1 rejected, 1 completed unmarked')
+    expect(await screen.findByText(/2 accepted · \$1\.50 per accepted/)).toBeInTheDocument()
+    expect(api.get).toHaveBeenCalledWith(
+      '/workspaces/ws-1/budget/costs/breakdown',
+      { params: { period: 'monthly' } },
+    )
+  })
+
+  it('shows a dash when no run is marked accepted', async () => {
+    mockBudget({
+      monthly_limit_usd: 25,
+      daily_limit_usd: 5,
+      alert_threshold_pct: 80,
+      hard_limit: true,
+      alert_webhook: null,
+    })
+    mockBreakdown({
+      total_cost_usd: 1,
+      total_calls: 1,
+      accepted_runs: 0,
+      rejected_runs: 0,
+      unmarked_completed_runs: 1,
+      cost_per_accepted_outcome_usd: null,
+      by_agent: [{ agent_id: 'a1', name: 'Researcher', calls: 1, tokens: 10, cost_usd: 1, accepted_runs: 0, cost_per_accepted_outcome_usd: null }],
+      by_user: [],
+    })
+    renderBudget()
+    const card = await screen.findByTestId('cost-per-accepted-outcome')
+    expect(card).toHaveTextContent('No runs marked accepted yet')
+    expect(await screen.findByText(/0 accepted · - per accepted/)).toBeInTheDocument()
   })
 })

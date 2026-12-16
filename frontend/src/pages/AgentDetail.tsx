@@ -20,6 +20,7 @@ import ChatInterface from '@/components/ChatInterface'
 import TabBar, { type TabItem } from '@/components/TabBar'
 import RunSchedules from '@/components/RunSchedules'
 import RunList, { type PublicRun } from '@/components/RunList'
+import { postRunOutcome } from '@/api/runOutcome'
 import DraftReview from '@/components/DraftReview'
 import { toast } from '@/stores/toastStore'
 import { deletedWithUndo } from '@/utils/trash'
@@ -75,7 +76,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   const { canAdmin } = useWorkspaceRole(wsId)
   const [chatAgent, setChatAgent] = useState<DemoAgent | null>(null)
   const [showEdit, setShowEdit] = useState(false)
-  const [editForm, setEditForm] = useState({ name: '', description: '', model_name: '', system_prompt: '', memory_mode: 'off', prompt_version: '', knowledge_enabled: false })
+  const [editForm, setEditForm] = useState({ name: '', description: '', model_name: '', system_prompt: '', memory_mode: 'off', prompt_version: '', knowledge_enabled: false, envelope_enabled: false, envelope_downgrade_at_pct: '', envelope_fallback_model: '', envelope_fallback_provider: '', envelope_partial_at_cap: false })
   const { id: agentId, workspaceId: paramWsId } = useParams<{ id?: string; workspaceId?: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const tabParam = searchParams.get('tab')
@@ -192,7 +193,25 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
         model_name: d.model_name,
         // '' = follow the prompt's latest version; a number pins it.
         prompt_version: d.prompt_version ? Number(d.prompt_version) : null,
-        config: { ...agent?.config, memory_mode: d.memory_mode, memory_enabled: d.memory_mode !== 'off', knowledge_enabled: d.knowledge_enabled },
+        config: {
+          ...agent?.config,
+          memory_mode: d.memory_mode,
+          memory_enabled: d.memory_mode !== 'off',
+          knowledge_enabled: d.knowledge_enabled,
+          // Only write the envelope once it is on, or to turn an
+          // existing one off. Untouched agents keep their config as is.
+          ...(d.envelope_enabled || agent?.config?.budget_envelope
+            ? {
+                budget_envelope: {
+                  enabled: d.envelope_enabled,
+                  downgrade_at_pct: d.envelope_downgrade_at_pct ? Number(d.envelope_downgrade_at_pct) : null,
+                  fallback_model: d.envelope_fallback_model.trim() || null,
+                  fallback_provider: d.envelope_fallback_provider.trim() || null,
+                  partial_at_cap: d.envelope_partial_at_cap,
+                },
+              }
+            : {}),
+        },
       }).then((r) => r.data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: keys.agents(wsId) })
@@ -406,6 +425,11 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
                   memory_mode: agent.config?.memory_mode || 'off',
                   prompt_version: agent.prompt_version ? String(agent.prompt_version) : '',
                   knowledge_enabled: agent.config?.knowledge_enabled === true,
+                  envelope_enabled: agent.config?.budget_envelope?.enabled === true,
+                  envelope_downgrade_at_pct: agent.config?.budget_envelope?.downgrade_at_pct != null ? String(agent.config.budget_envelope.downgrade_at_pct) : '',
+                  envelope_fallback_model: agent.config?.budget_envelope?.fallback_model ?? '',
+                  envelope_fallback_provider: agent.config?.budget_envelope?.fallback_provider ?? '',
+                  envelope_partial_at_cap: agent.config?.budget_envelope?.partial_at_cap === true,
                 })
                 setShowEdit(true)
               }}
@@ -611,6 +635,16 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
                 const r = await api.post(`/workspaces/${wsId}/agents/${agentId}/runs/${runId}/fork`, { from_step: fromStep, mode: 'background' })
                 toast.success('Fork started', `New run ${String(r.data.run_id || '').slice(0, 8)} continues from step ${fromStep}. The original run is untouched.`)
               } catch (err) { toast.error('Fork failed', apiErrorDetail(err)) }
+            }}
+            onOutcome={async (runId, outcome) => {
+              try {
+                const updated = await postRunOutcome(wsId, runId, outcome)
+                toast.success(outcome ? `Run marked ${outcome}` : 'Outcome cleared')
+                return updated
+              } catch (err) {
+                toast.error('Could not mark outcome', apiErrorDetail(err))
+                throw err
+              }
             }}
             onMakeTest={async (runId) => {
               try {
@@ -855,6 +889,79 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
               </span>
             </span>
           </label>
+          <div className="space-y-3 rounded-xl border border-surface-700/40 p-3" data-testid="budget-envelope-fields">
+            <label className="flex items-start gap-2 text-sm text-surface-300">
+              <input
+                type="checkbox"
+                checked={editForm.envelope_enabled}
+                onChange={(e) => setEditForm({ ...editForm, envelope_enabled: e.target.checked })}
+                className="accent-primary-500 mt-0.5"
+                data-testid="edit-envelope-enabled"
+              />
+              <span>
+                Budget envelope
+                <span className="block text-[11px] text-surface-500">
+                  As this agent nears its budget cap, switch to a cheaper fallback model instead of failing mid-run.
+                </span>
+              </span>
+            </label>
+            {editForm.envelope_enabled && (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label htmlFor="edit-envelope-downgrade" className="block text-xs font-medium text-surface-300 mb-1">Downgrade at (% of cap)</label>
+                    <input
+                      id="edit-envelope-downgrade"
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={editForm.envelope_downgrade_at_pct}
+                      onChange={(e) => setEditForm({ ...editForm, envelope_downgrade_at_pct: e.target.value })}
+                      placeholder="80"
+                      className="input-field text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="edit-envelope-fallback-provider" className="block text-xs font-medium text-surface-300 mb-1">Fallback provider</label>
+                    <input
+                      id="edit-envelope-fallback-provider"
+                      type="text"
+                      value={editForm.envelope_fallback_provider}
+                      onChange={(e) => setEditForm({ ...editForm, envelope_fallback_provider: e.target.value })}
+                      placeholder="e.g. mistral"
+                      className="input-field text-sm"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="edit-envelope-fallback-model" className="block text-xs font-medium text-surface-300 mb-1">Fallback model</label>
+                  <input
+                    id="edit-envelope-fallback-model"
+                    type="text"
+                    value={editForm.envelope_fallback_model}
+                    onChange={(e) => setEditForm({ ...editForm, envelope_fallback_model: e.target.value })}
+                    placeholder="Cheaper model to finish the run on"
+                    className="input-field font-mono text-sm"
+                  />
+                </div>
+                <label className="flex items-start gap-2 text-sm text-surface-300">
+                  <input
+                    type="checkbox"
+                    checked={editForm.envelope_partial_at_cap}
+                    onChange={(e) => setEditForm({ ...editForm, envelope_partial_at_cap: e.target.checked })}
+                    className="accent-primary-500 mt-0.5"
+                    data-testid="edit-envelope-partial"
+                  />
+                  <span>
+                    Return a partial result at the cap
+                    <span className="block text-[11px] text-surface-500">
+                      Land with what is done so far, marked partial, instead of failing the run.
+                    </span>
+                  </span>
+                </label>
+              </>
+            )}
+          </div>
         </CreateModal>
       )}
     </div>

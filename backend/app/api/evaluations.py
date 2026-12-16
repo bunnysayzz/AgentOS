@@ -35,6 +35,7 @@ class EvalRunCreate(BaseModel):
     suite_id: str
     agent_id: str | None = None
     model_name: str | None = None
+    repeat_k: int = Field(1, ge=1, le=8)
 
 
 class EvalResultCreate(BaseModel):
@@ -152,6 +153,7 @@ async def create_run(
         suite_id=run_in.suite_id,
         agent_id=run_in.agent_id,
         model_name=run_in.model_name,
+        repeat_k=run_in.repeat_k,
     )
 
 

@@ -14,6 +14,7 @@ import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
 import RunList, { type PublicRun } from '@/components/RunList'
+import { postRunOutcome } from '@/api/runOutcome'
 import RunSchedules from '@/components/RunSchedules'
 import { SkeletonCard } from '@/components/Skeleton'
 import { ListErrorCard, StaleBadge } from '@/components/StaleBadge'
@@ -491,6 +492,16 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
                     .then((r) => r.data as PublicRun)
                     .catch(() => null)
                 }
+                onOutcome={async (runId, outcome) => {
+                  try {
+                    const updated = await postRunOutcome(wsId, runId, outcome)
+                    toast.success(outcome ? `Run marked ${outcome}` : 'Outcome cleared')
+                    return updated
+                  } catch (err) {
+                    toast.error('Could not mark outcome', apiErrorMessage(err))
+                    throw err
+                  }
+                }}
               />
             </div>
 

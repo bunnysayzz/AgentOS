@@ -52,6 +52,14 @@ router = APIRouter(
     tags=["Agent Runs"],
 )
 
+# Workspace-scoped run verdicts: team, orchestrator and playground
+# run lists do not carry an agent id, so outcome marking also lives
+# here, scoped by the run row's own workspace.
+workspace_runs_router = APIRouter(
+    prefix="/workspaces/{workspace_id}/runs",
+    tags=["Agent Runs"],
+)
+
 # sse-starlette is not a dependency; stream with plain StreamingResponse.
 _SSE_EVENT_NAMES = {
     "run_started": "RunStarted",
@@ -128,6 +136,8 @@ def _envelope(result: dict) -> dict:
         "session_id": result.get("session_id"),
         "status": result.get("status"),
         "output": result.get("output"),
+        "partial": bool(result.get("partial")),
+        "landing": result.get("landing"),
         "error": result.get("error"),
         "tool_calls": result.get("tool_calls") or [],
         "artifact_id": result.get("artifact_id"),
@@ -431,6 +441,79 @@ async def stream_run(
             await asyncio.sleep(1)
 
     return StreamingResponse(_event_source(), media_type="text/event-stream")
+
+
+# ─── Outcome verdict ────────────────────────────────────────────
+
+
+class RunOutcome(BaseModel):
+    outcome: str | None = Field(None, pattern="^(accepted|rejected)$")
+
+
+@router.post("/{run_id}/outcome")
+async def set_run_outcome(
+    run_id: UUID,
+    agent_id: UUID,
+    body: RunOutcome,
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Mark a finished run accepted or rejected, or clear the mark.
+
+    This is the denominator of cost per accepted outcome, so only a
+    completed run can carry a verdict and the mark records who set
+    it and when. Clearing returns the run to unmarked.
+    """
+    from app.core.db import now_iso
+
+    agent = await _get_agent_or_404(db, workspace, agent_id)
+    run = await _get_run_or_404(db, agent, run_id)
+    if body.outcome is not None and run.get("status") != "completed":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only a completed run can be marked accepted or rejected",
+        )
+    run["outcome"] = body.outcome
+    run["outcome_at"] = now_iso() if body.outcome else None
+    run["outcome_by"] = (
+        str(current_user.get("id") or "") if body.outcome else None
+    )
+    run_store.save_run(db, run)
+    return run_store.public_run(run)
+
+
+@workspace_runs_router.post("/{run_id}/outcome")
+async def set_workspace_run_outcome(
+    run_id: UUID,
+    body: RunOutcome,
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Workspace-scoped twin of the agent run outcome endpoint.
+
+    Same rules: completed runs only, verdict records who and when,
+    clearing returns the run to unmarked. A run from another
+    workspace reads as not found.
+    """
+    from app.core.db import now_iso
+
+    run = await run_store.get_run(db, str(run_id))
+    if run is None or str(run.get("workspace_id") or "") != str(workspace.id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
+    if body.outcome is not None and run.get("status") != "completed":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only a completed run can be marked accepted or rejected",
+        )
+    run["outcome"] = body.outcome
+    run["outcome_at"] = now_iso() if body.outcome else None
+    run["outcome_by"] = (
+        str(current_user.get("id") or "") if body.outcome else None
+    )
+    run_store.save_run(db, run)
+    return run_store.public_run(run)
 
 
 # ─── Cancel / continue ──────────────────────────────────────────

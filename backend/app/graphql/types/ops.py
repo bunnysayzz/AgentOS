@@ -199,6 +199,8 @@ class AgentCostEntry:
     calls: int
     tokens: int
     cost_usd: float
+    accepted_runs: int
+    cost_per_accepted_outcome_usd: float | None
 
     @staticmethod
     def from_row(row: dict) -> "AgentCostEntry":
@@ -208,6 +210,8 @@ class AgentCostEntry:
             calls=int(row.get("calls") or 0),
             tokens=int(row.get("tokens") or 0),
             cost_usd=float(row.get("cost_usd") or 0.0),
+            accepted_runs=int(row.get("accepted_runs") or 0),
+            cost_per_accepted_outcome_usd=row.get("cost_per_accepted_outcome_usd"),
         )
 
 
@@ -268,6 +272,10 @@ class CostBreakdown:
     total_calls: int
     completed_runs: int
     cost_per_completed_run_usd: float | None
+    accepted_runs: int
+    rejected_runs: int
+    unmarked_completed_runs: int
+    cost_per_accepted_outcome_usd: float | None
     by_agent: list[AgentCostEntry]
     by_user: list[UserCostEntry]
     by_tool: list[LabelledCostEntry]
@@ -290,6 +298,10 @@ class CostBreakdown:
             ],
             completed_runs=int(row.get("completed_runs") or 0),
             cost_per_completed_run_usd=row.get("cost_per_completed_run_usd"),
+            accepted_runs=int(row.get("accepted_runs") or 0),
+            rejected_runs=int(row.get("rejected_runs") or 0),
+            unmarked_completed_runs=int(row.get("unmarked_completed_runs") or 0),
+            cost_per_accepted_outcome_usd=row.get("cost_per_accepted_outcome_usd"),
             by_tool=[
                 LabelledCostEntry.from_row(t, "tool")
                 for t in (row.get("by_tool") or [])
@@ -346,6 +358,7 @@ class EvaluationRun:
     suite_id: strawberry.ID
     agent_id: str | None
     model_name: str | None
+    repeat_k: int
     status: str
     results: JSON | None
     summary: JSON | None
@@ -360,6 +373,7 @@ class EvaluationRun:
             suite_id=strawberry.ID(str(row.get("suite_id") or "")),
             agent_id=row.get("agent_id"),
             model_name=row.get("model_name"),
+            repeat_k=int(row.get("repeat_k") or 1),
             status=str(row.get("status") or "pending"),
             results=row.get("results"),
             summary=row.get("summary"),

@@ -596,12 +596,41 @@ async def continue_orchestrator_run(
         )
     decision = None
     if body is not None and body.decision is not None:
+        # Four-eyes: the member who started the run cannot approve
+        # its own parked write when another approver exists. Same
+        # check and audit as the single-agent continue endpoint.
+        from app.services import approval_service, audit_service
+
+        decider_id = str(current_user.get("id") or "")
+        allowed, solo_fallback, reason = approval_service.check_decider(
+            db, str(workspace.id), run.get("user_id"), decider_id
+        )
+        if not allowed:
+            audit_service.record_security_event(
+                db, "approval.self_approve_blocked",
+                user_id=decider_id, workspace_id=str(workspace.id),
+                resource_type="agent_run", resource_id=str(run.get("id") or ""),
+                details={"decision": body.decision},
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail=reason
+            )
+        audit_service.record_security_event(
+            db, f"approval.{body.decision}",
+            user_id=decider_id, workspace_id=str(workspace.id),
+            resource_type="agent_run", resource_id=str(run.get("id") or ""),
+            details={
+                "requester_id": str(run.get("user_id") or "") or None,
+                "solo_fallback": solo_fallback,
+            },
+        )
         decision = {
             "decision": body.decision,
             "edited_args": body.edited_args,
             "note": body.note,
-            "decided_by": str(current_user.get("id") or ""),
+            "decided_by": decider_id,
             "decided_at": now_iso(),
+            "solo_fallback": solo_fallback,
         }
     run_agent = await _get_run_agent(db, orchestrator)
     user_id = str(current_user.get("id") or "")

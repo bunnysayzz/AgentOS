@@ -87,7 +87,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
   })
 
   const { mutateAsync: createRun, isPending: creatingRun } = useMutation({
-    mutationFn: (d: { suite_id: string; agent_id?: string; model_name?: string }) =>
+    mutationFn: (d: { suite_id: string; agent_id?: string; model_name?: string; repeat_k?: number }) =>
       api.post<EvalRun>(`/workspaces/${wsId}/evaluations/runs`, d).then((r) => r.data),
     onSuccess: (run) => {
       qc.invalidateQueries({ queryKey: keys.evalRuns(wsId, selectedSuiteId) })
