@@ -150,7 +150,7 @@ describe('Memory', () => {
 
     renderMemory()
 
-    expect(await screen.findByText(/No sessions yet/)).toBeInTheDocument()
+    expect(await screen.findByTestId('memory-empty-guidance')).toBeInTheDocument()
     // No ID box any more: sessions are picked from the list above,
     // never pasted in.
     expect(screen.queryByPlaceholderText(/Jump to a session by ID/)).not.toBeInTheDocument()

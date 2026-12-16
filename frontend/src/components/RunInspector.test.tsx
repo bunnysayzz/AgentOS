@@ -241,7 +241,7 @@ describe('RunInspector approval edit args', () => {
     const box = screen.getByTestId('approval-edited-args') as HTMLTextAreaElement
     expect(JSON.parse(box.value)).toEqual({ to: 'a@example.com', subject: 'hi' })
     fireEvent.change(box, { target: { value: '{"to":"b@example.com","subject":"fixed"}' } })
-    screen.getByTestId('run-inspector-edit-approve').click()
+    fireEvent.click(screen.getByTestId('run-inspector-edit-approve'))
     expect(onDecision).toHaveBeenCalledWith('edit', { to: 'b@example.com', subject: 'fixed' })
   })
 
@@ -262,7 +262,7 @@ describe('RunInspector approval edit args', () => {
       </MemoryRouter>,
     )
     fireEvent.change(screen.getByTestId('approval-edited-args'), { target: { value: 'not json' } })
-    screen.getByTestId('run-inspector-edit-approve').click()
+    fireEvent.click(screen.getByTestId('run-inspector-edit-approve'))
     expect(screen.getByRole('alert')).toHaveTextContent('valid JSON')
     expect(onDecision).not.toHaveBeenCalled()
   })

@@ -297,7 +297,10 @@ def get_cost_breakdown(db: AnyDB, workspace_id: str, period: str = "monthly") ->
         return rows
 
     def _labelled(bucket: dict, id_key: str) -> list[dict]:
-        return _sorted(bucket, id_key, lambda _db, key: key)
+        rows = _sorted(bucket, id_key, lambda _db, key: key)
+        for row in rows:
+            row["label"] = row[id_key]
+        return rows
 
     return {
         "period": period,
