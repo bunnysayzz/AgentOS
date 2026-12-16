@@ -74,10 +74,6 @@ async def _http_request_action(ctx: ConnectorContext, params: dict) -> dict:
             "request needs a 'url' param (or a base_url on the connection)",
             status_code=400,
         )
-    try:
-        url = check_url_allowed(raw_url, allow_private=False)
-    except SSRFBlockedError as exc:
-        raise ConnectorError(str(exc), status_code=400) from None
     if ctx.cred("api_key"):
         # A stored credential only ever goes to the configured
         # base_url origin. A model/caller URL on another origin
@@ -90,14 +86,19 @@ async def _http_request_action(ctx: ConnectorContext, params: dict) -> dict:
                 "the key for arbitrary URLs.",
                 status_code=400,
             )
-        if urlparse(url).netloc.lower() != urlparse(base_url).netloc.lower() or (
-            urlparse(url).scheme.lower() != urlparse(base_url).scheme.lower()
+        if urlparse(raw_url).netloc.lower() != urlparse(base_url).netloc.lower() or (
+            urlparse(raw_url).scheme.lower() != urlparse(base_url).scheme.lower()
         ):
             raise ConnectorError(
                 "Refusing to send the stored API key to a different "
                 "origin than the connection base URL.",
                 status_code=400,
             )
+
+    try:
+        url = check_url_allowed(raw_url, allow_private=False)
+    except SSRFBlockedError as exc:
+        raise ConnectorError(str(exc), status_code=400) from None
 
     headers: dict[str, str] = {}
     for key, value in (params.get("headers") or {}).items():

@@ -234,10 +234,20 @@ def _reject_reserved(tool_in, server_managed: bool) -> None:
             f"Parameter(s) {', '.join(forged)} are set by the server "
             "when a connector is connected and cannot be set on a tool."
         )
-    if str(getattr(tool_in, "tool_type", "") or "") in ("builtin", "connector") or (
-        str(getattr(tool_in, "source", "") or "") == "builtin"
-    ):
-        raise ToolError("Builtin and connector tools are created by the server.")
+    _raw_type = getattr(tool_in, "tool_type", "") or ""
+    tool_type = str(getattr(_raw_type, "value", _raw_type))
+    if tool_type == "connector":
+        raise ToolError("Connector tools are created by the server.")
+    if tool_type == "builtin" or str(getattr(tool_in, "source", "") or "") == "builtin":
+        # A workspace admin may register a known builtin (the
+        # calculator and friends); write builtins still hit the
+        # approval gate by slug. Unknown builtin identity is
+        # forged classification and refused.
+        from app.services.builtin_tools import _BUILTIN_SLUGS
+
+        slug = str(getattr(tool_in, "slug", "") or "")
+        if not any(slug == b or slug.startswith(b + "-") for b in _BUILTIN_SLUGS):
+            raise ToolError("Builtin and connector tools are created by the server.")
 
 
 async def create_tool(
@@ -403,10 +413,14 @@ async def update_tool(
     if not server_managed:
         new_type = update_data.get("tool_type")
         new_type = getattr(new_type, "value", new_type)
-        if new_type in ("builtin", "connector") and new_type != tool.get("tool_type"):
-            raise ToolError("Builtin and connector tools are created by the server.")
-        if update_data.get("source") == "builtin" and tool.get("source") != "builtin":
-            raise ToolError("Builtin and connector tools are created by the server.")
+        if new_type == "connector" and new_type != tool.get("tool_type"):
+            raise ToolError("Connector tools are created by the server.")
+        if (new_type == "builtin" or update_data.get("source") == "builtin") and tool.get("tool_type") != "builtin":
+            from app.services.builtin_tools import _BUILTIN_SLUGS
+
+            slug = str(update_data.get("slug") or tool.get("slug") or "")
+            if not any(slug == b or slug.startswith(b + "-") for b in _BUILTIN_SLUGS):
+                raise ToolError("Builtin and connector tools are created by the server.")
         if isinstance(update_data.get("parameters"), dict):
             params = dict(update_data["parameters"])
             existing = tool.get("parameters") or {}
