@@ -1,9 +1,10 @@
 """Team management API endpoints."""
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
-from app.api.deps import get_current_active_user
+from app.api.deps import current_api_key, get_current_active_user
+from app.core.rate_limit import check_scoped_limit
 from app.api.workspaces import require_workspace_access
 from app.core.database import get_db
 from app.core.db import AnyDB
@@ -33,18 +34,63 @@ async def _require_admin_async(db: AnyDB, workspace_id: str, current_user: dict)
 
 # ─── Schemas ─────────────────────────────────────────
 
+def _clean_role(value):
+    return value.strip().lower() if isinstance(value, str) else value
+
+
 class InviteCreate(BaseModel):
+    model_config = {"extra": "forbid"}
+
     email: EmailStr
     # Invites never grant owner: ownership moves by transfer only.
     role: str = Field("member", pattern="^(admin|member|viewer)$")
+    reauth_token: str | None = Field(None, max_length=4096)
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def _role_case(cls, value):
+        return _clean_role(value)
 
 
 class RoleUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+
     role: str = Field(..., pattern="^(admin|member|viewer)$")
+    reauth_token: str | None = Field(None, max_length=4096)
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def _role_case(cls, value):
+        return _clean_role(value)
 
 
 class InviteAccept(BaseModel):
+    model_config = {"extra": "forbid"}
+
     invite_id: str
+
+
+class InviteResend(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    reauth_token: str | None = Field(None, max_length=4096)
+
+
+def _rate_limit_invites(user) -> None:
+    if not check_scoped_limit(f"invite-send:{user['id']}", 10):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many invites. Wait a minute and try again.",
+            headers={"Retry-After": "60"},
+        )
+
+
+def _block_api_key_admin_grant(role: str) -> None:
+    if role == "admin" and current_api_key.get() is not None:
+        raise HTTPException(
+            status_code=403,
+            detail="API keys cannot grant admin. Sign in instead.",
+        )
 
 
 # ─── Invitations ─────────────────────────────────────
@@ -57,6 +103,7 @@ async def list_invites(
 ):
     """List pending invitations for a workspace."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
+    await _require_admin_async(db, workspace["id"], current_user)
     return team_service.list_invites(db, workspace["id"])
 
 
@@ -75,14 +122,19 @@ async def create_invite(
     """
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     await _require_admin_async(db, workspace["id"], current_user)
-
-    return team_service.create_invite(
-        db, workspace["id"],
-        email=invite_in.email,
-        role=invite_in.role,
-        invited_by=current_user["id"],
-        invited_by_email=current_user.get("email"),
-    )
+    _rate_limit_invites(current_user)
+    _block_api_key_admin_grant(invite_in.role)
+    try:
+        return team_service.create_invite(
+            db, workspace["id"],
+            email=invite_in.email,
+            role=invite_in.role,
+            invited_by=current_user["id"],
+            invited_by_email=current_user.get("email"),
+            reauth_token=invite_in.reauth_token,
+        )
+    except WorkspaceError as e:
+        raise _as_http_error(e)
 
 
 @router.post("/invites/{invite_id}/cancel")
@@ -108,6 +160,7 @@ async def cancel_invite(
 async def resend_invite(
     workspace_id: str,
     invite_id: str,
+    body: InviteResend | None = None,
     db: AnyDB = Depends(get_db),
     current_user: UserRow = Depends(get_current_active_user),
 ):
@@ -116,9 +169,16 @@ async def resend_invite(
     returned link and send it yourself, same as create."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     await _require_admin_async(db, workspace["id"], current_user)
+    _rate_limit_invites(current_user)
+    if current_api_key.get() is not None:
+        raise HTTPException(
+            status_code=403,
+            detail="API keys cannot resend invites. Sign in instead.",
+        )
     try:
         return team_service.resend_invite(
-            db, workspace["id"], invite_id, actor_id=current_user["id"]
+            db, workspace["id"], invite_id, actor_id=current_user["id"],
+            reauth_token=body.reauth_token if body else None,
         )
     except WorkspaceError as e:
         raise _as_http_error(e)
@@ -256,9 +316,14 @@ async def update_member_role(
     if not membership or membership.get("role") not in ("owner", "admin"):
         raise HTTPException(status_code=403, detail="Only admins can change roles")
 
-    return await team_service.update_member_role(
-        db, workspace["id"], user_id, role_in.role, current_user["id"]
-    )
+    _block_api_key_admin_grant(role_in.role)
+    try:
+        return await team_service.update_member_role(
+            db, workspace["id"], user_id, role_in.role, current_user["id"],
+            reauth_token=role_in.reauth_token,
+        )
+    except WorkspaceError as e:
+        raise _as_http_error(e)
 
 
 # ─── Activity Feed ───────────────────────────────────
@@ -272,6 +337,7 @@ async def get_activity_feed(
 ):
     """Get recent activity for a workspace."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
+    await _require_admin_async(db, workspace["id"], current_user)
     return team_service.get_activity_feed(db, workspace["id"], limit)
 
 
@@ -283,4 +349,5 @@ async def get_activity_stats(
 ):
     """Get activity statistics for a workspace."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
+    await _require_admin_async(db, workspace["id"], current_user)
     return team_service.get_activity_stats(db, workspace["id"])

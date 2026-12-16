@@ -950,6 +950,7 @@ export type InviteCountedConnection = {
 
 export type InviteCreateInput = {
   email: Scalars['String']['input'];
+  reauthToken?: InputMaybe<Scalars['String']['input']>;
   role?: InputMaybe<Scalars['String']['input']>;
 };
 
@@ -2146,6 +2147,7 @@ export type MutationUpdateMcpServerArgs = {
 
 
 export type MutationUpdateMemberRoleArgs = {
+  reauthToken?: InputMaybe<Scalars['String']['input']>;
   role: Scalars['String']['input'];
   userId: Scalars['ID']['input'];
   workspaceId: Scalars['ID']['input'];

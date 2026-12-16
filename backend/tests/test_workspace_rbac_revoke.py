@@ -26,11 +26,39 @@ async def _make_user(client, email):
 
 
 async def _add(client, headers, ws_id, user_id, role):
+    body = {"user_id": user_id, "role": role}
+    if role == "admin":
+        body["reauth_token"] = await _admin_grant_token(client, headers)
     resp = await client.post(
         f"/api/v1/workspaces/{ws_id}/members",
-        json={"user_id": user_id, "role": role},
+        json=body,
         headers=headers,
     )
+
+async def _admin_grant_token(client, headers):
+    """Mint an admin_grant reauth token for the signed-in owner via
+    the real reauth endpoint with a fresh Firebase sign-in."""
+    import time
+
+    from app.core import firebase as firebase_core
+
+    me = (await client.get("/api/v1/auth/me", headers=headers)).json()
+    original = firebase_core.verify_firebase_token
+    firebase_core.verify_firebase_token = lambda token: {
+        "uid": "uid1", "email": me["email"], "auth_time": time.time() - 10,
+    }
+    try:
+        resp = await client.post(
+            "/api/v1/users/me/reauth/verify",
+            json={"purpose": "admin_grant", "method": "firebase",
+                  "firebase_id_token": "fresh"},
+            headers=headers,
+        )
+    finally:
+        firebase_core.verify_firebase_token = original
+    assert resp.status_code == 200, resp.text
+    return resp.json()["reauth_token"]
+
     assert resp.status_code == 201, resp.text
     return resp.json()
 
@@ -148,14 +176,14 @@ class TestRemovalRevokesAccess:
     async def test_removal_cancels_pending_invite_for_that_email(
         self, client, auth_headers, second_user, test_workspace
     ):
-        await _add(client, auth_headers, test_workspace["id"], second_user["id"], "member")
         invite = (
             await client.post(
                 f"/api/v1/workspaces/{test_workspace['id']}/team/invites",
-                json={"email": second_user["email"], "role": "admin"},
+                json={"email": second_user["email"], "role": "member"},
                 headers=auth_headers,
             )
         ).json()
+        await _add(client, auth_headers, test_workspace["id"], second_user["id"], "member")
         await client.delete(
             f"/api/v1/workspaces/{test_workspace['id']}/members/{second_user['id']}",
             headers=auth_headers,
@@ -201,7 +229,7 @@ class TestLeave:
 
 
 class TestTransfer:
-    async def test_transfer_makes_old_owner_admin_and_logs(
+    async def test_old_one_click_transfer_is_gone(
         self, client, auth_headers, second_user, test_workspace
     ):
         await _add(client, auth_headers, test_workspace["id"], second_user["id"], "member")
@@ -210,19 +238,17 @@ class TestTransfer:
             json={"user_id": second_user["id"]},
             headers=auth_headers,
         )
-        assert resp.status_code == 200, resp.text
-        assert resp.json()["role"] == "admin"
+        # Reauth plus typed confirm are required now; nothing moved.
+        assert resp.status_code == 422, resp.text
         members = (
             await client.get(
                 f"/api/v1/workspaces/{test_workspace['id']}/members",
-                headers=second_user["auth_headers"],
+                headers=auth_headers,
             )
         ).json()
         roles = {m["user_id"]: m["role"] for m in members}
-        assert roles[second_user["id"]] == "owner"
+        assert roles[second_user["id"]] == "member"
         assert list(roles.values()).count("owner") == 1
-        actions = [a["action"] for a in await _activity(client, auth_headers, test_workspace["id"])]
-        assert "ownership_transferred" in actions
 
     async def test_admin_cannot_transfer(
         self, client, auth_headers, second_user, test_workspace
@@ -232,7 +258,9 @@ class TestTransfer:
         await _add(client, auth_headers, test_workspace["id"], third["id"], "member")
         resp = await client.post(
             f"/api/v1/workspaces/{test_workspace['id']}/transfer",
-            json={"user_id": third["id"]},
+            json={"user_id": third["id"], "reauth_token": "x",
+                  "confirm_workspace_name": test_workspace["name"],
+                  "confirm_email": third["email"]},
             headers=second_user["auth_headers"],
         )
         assert resp.status_code == 403, resp.text

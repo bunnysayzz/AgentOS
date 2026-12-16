@@ -16,6 +16,11 @@ from app.core.db import AnyDB, new_id, now_iso
 # An invite link works for 7 days, then it is dead. The row comment used to
 # promise this while expires_at stayed None.
 INVITE_TTL_DAYS = 7
+# Abuse caps: pending invites per workspace, and invite sends
+# (create + resend) per inviter per day, counted from invite rows.
+INVITE_PENDING_CAP = 50
+INVITE_SENDS_PER_DAY = 20
+INVITE_ROLES = ("admin", "member", "viewer")
 
 
 def _hash_token(token: str) -> str:
@@ -37,6 +42,88 @@ def _is_expired(invite: dict) -> bool:
 def _public_invite(invite: dict) -> dict:
     """Invite row safe to return: the token hash never leaves the server."""
     return {k: v for k, v in invite.items() if k != "token_hash"}
+
+
+def _actor_role(db: AnyDB, workspace_id: str, actor_id) -> str | None:
+    if actor_id is None:
+        return None
+    for row in db.query(WORKSPACE_MEMBERS, "workspace_id", str(workspace_id)):
+        if str(row.get("user_id")) == str(actor_id):
+            return row.get("role")
+    return None
+
+
+def _blocked(db, workspace_id, actor_id, details: str) -> None:
+    log_activity(db, workspace_id, "escalation_blocked", actor_id, details)
+
+
+def _check_invite_grant(db, workspace, actor_id, role: str, reauth_token) -> None:
+    """Only the owner invites an admin, and only with fresh reauth.
+    Admins invite viewers and members. Nobody else invites."""
+    from app.services.workspace_service import WorkspaceError
+
+    if actor_id is None:
+        return
+    actor_role = _actor_role(db, workspace["id"], actor_id)
+    if actor_role not in ("owner", "admin"):
+        _blocked(db, workspace["id"], actor_id,
+                 "Blocked invite by non-admin")
+        raise WorkspaceError(
+            "Only workspace owners and admins can invite members",
+            status_code=403,
+        )
+    if role == "admin" and actor_role != "owner":
+        _blocked(db, workspace["id"], actor_id,
+                 "Blocked admin inviting an admin")
+        raise WorkspaceError(
+            "Only the workspace owner can invite an admin", status_code=403
+        )
+    if role == "admin":
+        from app.services import account_security_service
+
+        try:
+            account_security_service.require_purpose_reauth(
+                actor_id, "admin_grant", reauth_token
+            )
+        except account_security_service.AccountSecurityError:
+            _blocked(db, workspace["id"], actor_id,
+                     "Blocked admin invite without fresh reauthentication")
+            raise WorkspaceError(
+                "Confirm it is you again before inviting an admin. "
+                "A signed-in session alone is not enough.",
+                status_code=403,
+            )
+
+
+def _check_invite_caps(db, workspace_id: str, actor_id, *, new_row: bool) -> None:
+    from app.services.workspace_service import WorkspaceError
+
+    rows = db.query(TEAM_INVITES, "workspace_id", str(workspace_id))
+    pending = 0
+    for row in rows:
+        _expire_if_stale(db, row)
+        if row.get("status") == "pending":
+            pending += 1
+    if new_row and pending >= INVITE_PENDING_CAP:
+        raise WorkspaceError(
+            f"This workspace already has {INVITE_PENDING_CAP} pending "
+            "invites. Revoke some before inviting more.",
+            status_code=429,
+        )
+    if actor_id is not None:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        sends = sum(
+            int(r.get("send_count") or 1)
+            for r in db.query(TEAM_INVITES, "invited_by", str(actor_id))
+            if str(r.get("last_sent_at") or r.get("created_at") or "") >= cutoff
+        )
+        if sends >= INVITE_SENDS_PER_DAY:
+            _blocked(db, workspace_id, actor_id,
+                     "Blocked invite send: daily cap reached")
+            raise WorkspaceError(
+                "Too many invites sent today. Wait a day and try again.",
+                status_code=429,
+            )
 
 
 def _workspace_name(db: AnyDB, workspace_id: str) -> str | None:
@@ -73,6 +160,7 @@ def create_invite(
     role: str = "member",
     invited_by: str | None = None,
     invited_by_email: str | None = None,
+    reauth_token: str | None = None,
 ) -> dict:
     """Create a team invitation.
 
@@ -82,9 +170,12 @@ def create_invite(
     app, so the token link the caller copies is the delivery mechanism.
     """
     email = (email or "").strip().lower()
-    if role not in ("admin", "member", "viewer"):
+    role = (role or "").strip().lower()
+    if role not in INVITE_ROLES:
         from app.services.workspace_service import WorkspaceError
 
+        _blocked(db, workspace_id, invited_by,
+                 f"Blocked invite with role {role!r}")
         raise WorkspaceError(
             "Invites cannot grant the owner role", status_code=400
         )
@@ -93,6 +184,28 @@ def create_invite(
         from app.services.workspace_service import WorkspaceError
 
         raise WorkspaceError("Workspace not found", status_code=404)
+    if workspace.get("is_personal") or workspace.get("is_demo"):
+        from app.services.workspace_service import WorkspaceError
+
+        _blocked(db, workspace_id, invited_by,
+                 "Blocked invite to a personal or demo workspace")
+        raise WorkspaceError(
+            "Members cannot be invited to a personal or demo workspace",
+            status_code=400,
+        )
+    _check_invite_grant(db, workspace, invited_by, role, reauth_token)
+    # Inviting an existing member is a role-change in disguise; refuse
+    # it so admin can only be granted through the reauth role path.
+    from app.services import auth_service
+
+    existing_user = auth_service.get_user_by_email(db, email)
+    if existing_user and _actor_role(db, workspace_id, existing_user["id"]):
+        from app.services.workspace_service import WorkspaceError
+
+        raise WorkspaceError(
+            "That person is already a member. Change their role instead.",
+            status_code=409,
+        )
 
     # A live pending invite for the same email gets a fresh token and a
     # fresh 7 day window instead of a second row.
@@ -102,15 +215,23 @@ def create_invite(
                 row["status"] = "expired"
                 db.set(TEAM_INVITES, row["id"], row)
                 break
+            _check_invite_caps(db, workspace_id, invited_by, new_row=False)
             token = secrets.token_urlsafe(32)
             row["token_hash"] = _hash_token(token)
             row["expires_at"] = _expiry_iso()
             row["role"] = role
+            row["invited_by"] = invited_by
+            row["invited_by_email"] = invited_by_email
+            row["send_count"] = int(row.get("send_count") or 1) + 1
+            row["last_sent_at"] = now_iso()
             db.set(TEAM_INVITES, row["id"], row)
+            log_activity(db, workspace_id, "invite_resent", invited_by,
+                         f"Resent invite for {email} as {role}")
             out = _public_invite(row)
             out["invite_token"] = token
             return out
 
+    _check_invite_caps(db, workspace_id, invited_by, new_row=True)
     token = secrets.token_urlsafe(32)
     invite = {
         "id": new_id(),
@@ -123,6 +244,8 @@ def create_invite(
         "token_hash": _hash_token(token),
         "created_at": now_iso(),
         "expires_at": _expiry_iso(),
+        "send_count": 1,
+        "last_sent_at": now_iso(),
     }
     db.add(TEAM_INVITES, invite)
 
@@ -263,7 +386,13 @@ def _accept_invite_row(db: AnyDB, invite: dict, user_id: str) -> dict:
     workspace = db.get(WORKSPACES, str(invite["workspace_id"]))
     if workspace is None or workspace.get("deleted_at"):
         raise WorkspaceError("This workspace no longer exists", status_code=410)
-    if invite.get("role") == "owner":
+    if workspace.get("is_personal") or workspace.get("is_demo"):
+        raise WorkspaceError(
+            "Members cannot join a personal or demo workspace", status_code=400
+        )
+    if invite.get("role") not in INVITE_ROLES:
+        _blocked(db, invite["workspace_id"], user_id,
+                 f"Blocked invite accept with role {invite.get('role')!r}")
         raise WorkspaceError("Invites cannot grant the owner role", status_code=400)
     # Already a member: the invite is spent, no duplicate row.
     for row in db.query(WORKSPACE_MEMBERS, "workspace_id", invite["workspace_id"]):
@@ -284,7 +413,8 @@ def _accept_invite_row(db: AnyDB, invite: dict, user_id: str) -> dict:
     invite["status"] = "accepted"
     db.set(TEAM_INVITES, invite["id"], invite)
 
-    log_activity(db, invite["workspace_id"], "member_joined", user_id, "Accepted invite")
+    log_activity(db, invite["workspace_id"], "member_joined", user_id,
+                 f"Accepted invite as {invite.get('role', 'member')}")
     return membership
 
 
@@ -339,6 +469,33 @@ def accept_invite(db: AnyDB, invite_id: str, user: dict) -> dict:
     return _accept_invite_row(db, invite, user["id"])
 
 
+def _check_invite_manage(db, workspace_id, invite, actor_id, reauth_token=None,
+                         *, resend: bool = False) -> None:
+    """Admin invites are owner-managed: an admin cannot resend one
+    (that hands them a fresh admin link) or revoke one. Resending an
+    admin invite also needs fresh reauth, like creating it."""
+    from app.services.workspace_service import WorkspaceError
+
+    if actor_id is None:
+        return
+    actor_role = _actor_role(db, workspace_id, actor_id)
+    if actor_role not in ("owner", "admin"):
+        _blocked(db, workspace_id, actor_id, "Blocked invite management by non-admin")
+        raise WorkspaceError(
+            "Only workspace owners and admins can manage invites", status_code=403
+        )
+    if invite.get("role") == "admin" and actor_role != "owner":
+        _blocked(db, workspace_id, actor_id,
+                 "Blocked admin managing an admin invite")
+        raise WorkspaceError(
+            "Only the workspace owner can manage an admin invite",
+            status_code=403,
+        )
+    if resend and invite.get("role") == "admin":
+        workspace = db.get(WORKSPACES, str(workspace_id)) or {"id": workspace_id}
+        _check_invite_grant(db, workspace, actor_id, "admin", reauth_token)
+
+
 def cancel_invite(db: AnyDB, workspace_id: str, invite_id: str, actor_id=None) -> None:
     """Revoke a pending invitation. The invite must belong to the
     workspace. The token hash is dropped too, so the copied link is
@@ -349,6 +506,7 @@ def cancel_invite(db: AnyDB, workspace_id: str, invite_id: str, actor_id=None) -
     invite = db.get(TEAM_INVITES, invite_id)
     if not invite or str(invite.get("workspace_id")) != str(workspace_id):
         raise WorkspaceError("Invite not found", status_code=404)
+    _check_invite_manage(db, workspace_id, invite, actor_id)
     if invite.get("status") == "cancelled":
         return
     _expire_if_stale(db, invite)
@@ -364,7 +522,8 @@ def cancel_invite(db: AnyDB, workspace_id: str, invite_id: str, actor_id=None) -
                  f"Revoked invite for {invite.get('email')}")
 
 
-def resend_invite(db: AnyDB, workspace_id: str, invite_id: str, actor_id=None) -> dict:
+def resend_invite(db: AnyDB, workspace_id: str, invite_id: str, actor_id=None,
+                  reauth_token: str | None = None) -> dict:
     """Issue a fresh link for a pending (or just-expired) invite.
 
     Only the newest link works: the old token hash is replaced, the
@@ -376,6 +535,9 @@ def resend_invite(db: AnyDB, workspace_id: str, invite_id: str, actor_id=None) -
     invite = db.get(TEAM_INVITES, invite_id)
     if not invite or str(invite.get("workspace_id")) != str(workspace_id):
         raise WorkspaceError("Invite not found", status_code=404)
+    _check_invite_manage(db, workspace_id, invite, actor_id, reauth_token,
+                         resend=True)
+    _check_invite_caps(db, workspace_id, actor_id, new_row=False)
     _expire_if_stale(db, invite)
     if invite.get("status") not in ("pending", "expired"):
         raise WorkspaceError(
@@ -387,6 +549,10 @@ def resend_invite(db: AnyDB, workspace_id: str, invite_id: str, actor_id=None) -
     invite["token_hash"] = _hash_token(token)
     invite["expires_at"] = _expiry_iso()
     invite["status"] = "pending"
+    invite["send_count"] = int(invite.get("send_count") or 1) + 1
+    invite["last_sent_at"] = now_iso()
+    if actor_id is not None:
+        invite["invited_by"] = actor_id
     db.set(TEAM_INVITES, invite_id, invite)
     log_activity(db, workspace_id, "invite_resent", actor_id,
                  f"Resent invite for {invite.get('email')}")
@@ -403,57 +569,30 @@ async def update_member_role(
     user_id: str,
     new_role: str,
     updated_by: str | None = None,
+    reauth_token: str | None = None,
 ) -> dict:
-    """Update a member's role in a workspace."""
+    """Update a member's role. Delegates to workspace_service so the
+    team path and the workspace path can never drift: owner-only
+    admin grant with reauth, no self-change, no peer-admin changes."""
+    from app.core.enums import MembershipRole
+    from app.services import workspace_service
     from app.services.workspace_service import WorkspaceError
 
-    if new_role not in ("admin", "member", "viewer"):
+    role = (new_role or "").strip().lower()
+    if role not in INVITE_ROLES:
+        _blocked(db, workspace_id, updated_by,
+                 f"Blocked setting role to {role!r}")
         raise WorkspaceError(
             "Role cannot be set to owner here; transfer ownership instead",
             status_code=400,
         )
-    # Find the membership
-    for row in db.query(WORKSPACE_MEMBERS, "workspace_id", workspace_id):
-        if str(row.get("user_id")) == str(user_id):
-            if row.get("role") == "owner":
-                raise WorkspaceError(
-                    "Cannot change the owner's role", status_code=400
-                )
-            # Same actor rules as workspace_service: no self-change,
-            # and only the owner re-roles an admin.
-            if updated_by is not None:
-                if str(updated_by) == str(user_id):
-                    raise WorkspaceError(
-                        "You cannot change your own role", status_code=400
-                    )
-                actor = next(
-                    (r for r in db.query(WORKSPACE_MEMBERS, "workspace_id", workspace_id)
-                     if str(r.get("user_id")) == str(updated_by)),
-                    None,
-                )
-                if actor is None or actor.get("role") not in ("owner", "admin"):
-                    raise WorkspaceError(
-                        "Only workspace owners and admins can manage members",
-                        status_code=403,
-                    )
-                if actor.get("role") != "owner" and row.get("role") == "admin":
-                    raise WorkspaceError(
-                        "Only the workspace owner can change the role of an admin",
-                        status_code=403,
-                    )
-            old_role = row.get("role")
-            row["role"] = new_role
-            db.set(WORKSPACE_MEMBERS, row["id"], row)
-            
-            # Log activity
-            log_activity(db, workspace_id, "role_changed", updated_by,
-                        f"Changed role from {old_role} to {new_role}")
-            
-            return row
-    
-    from app.services.workspace_service import MembershipNotFoundError
-    raise MembershipNotFoundError()
-
+    workspace = db.get(WORKSPACES, str(workspace_id))
+    if workspace is None or workspace.get("deleted_at"):
+        raise WorkspaceError("Workspace not found", status_code=404)
+    return await workspace_service.update_member_role(
+        db, workspace, user_id, MembershipRole(role),
+        actor_id=updated_by, reauth_token=reauth_token,
+    )
 
 def get_member_permissions(role: str) -> dict:
     """Get permissions for a role."""

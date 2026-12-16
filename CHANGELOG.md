@@ -2,6 +2,33 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.18 - 2026-12-16
+
+- Member role and invite security hardened. Only the owner can grant
+  admin, by role change, direct add or invite, and only after fresh
+  reauthentication for that purpose. Admins invite and manage viewers
+  and members only: they cannot promote anyone to admin, touch a peer
+  admin or the owner, or resend/revoke an admin invite. Invites are
+  capped (50 pending per workspace, 20 sends per inviter per day),
+  personal and demo workspaces take no invites or added members,
+  inviting an existing member is refused, spent invite links stay dead, invite list and access log are admin-only,
+  and blocked escalation attempts are audit logged. Role strings are
+  normalised and extra fields rejected on member and invite writes,
+  REST and GraphQL alike. Demoted or removed members lose admin
+  surfaces immediately, including through API keys; API keys cannot
+  grant admin or transfer ownership at all.
+- Ownership transfer is multi-step, never one click. The owner
+  reviews their sessions and API keys, chooses whether keys are
+  revoked on completion, types the workspace name and new owner
+  email exactly, and reauthenticates. The new owner must accept
+  within 7 days (or decline), then a 24 hour cooling period runs
+  during which the current owner can cancel. Ownership moves only
+  after accept plus cooling, completing on next workspace access;
+  until then the current owner stays owner and the new owner has no
+  owner powers. One pending transfer per workspace, attempts are
+  rate limited, personal workspaces cannot be transferred, and every
+  step is audit logged.
+
 ## v0.4.17 - 2026-12-16
 
 - Runs survive a deploy now. Every background run (agent, team,

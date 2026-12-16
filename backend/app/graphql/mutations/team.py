@@ -79,6 +79,7 @@ async def resolve_create_invite(
             role=body.role,
             invited_by=str(ctx.user.get("id") or ""),
             invited_by_email=ctx.user.get("email"),
+            reauth_token=body.reauth_token,
         )
     except workspace_service.WorkspaceError as exc:
         raise map_service_error(exc)
@@ -161,12 +162,13 @@ async def resolve_update_member_role(
     workspace_id: str,
     user_id: str,
     role: str,
+    reauth_token: str | None = None,
 ) -> MemberRole:
     """Update a member's role. REST twin: PATCH .../team/members/{uid}/role (Admin+)."""
     ctx = info.context
     require_signed_in(ctx)
     workspace = await require_workspace(ctx, str(workspace_id), "admin")
-    body = build_input(RoleUpdate, {"role": role})
+    body = build_input(RoleUpdate, {"role": role, "reauth_token": reauth_token})
     try:
         row = await team_service.update_member_role(
             ctx.db,
@@ -174,6 +176,7 @@ async def resolve_update_member_role(
             str(user_id),
             body.role,
             str(ctx.user.get("id") or ""),
+            reauth_token=body.reauth_token,
         )
     except workspace_service.WorkspaceError as exc:
         raise map_service_error(exc)

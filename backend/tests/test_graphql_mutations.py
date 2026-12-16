@@ -80,11 +80,39 @@ async def _make_workspace(client: AsyncClient, headers: dict, name: str) -> dict
 async def _add_member(
     client: AsyncClient, owner_headers: dict, ws_id: str, user_id: str, role: str = "member"
 ) -> dict:
+    body = {"user_id": user_id, "role": role}
+    if role == "admin":
+        body["reauth_token"] = await _admin_grant_token(client, owner_headers)
     resp = await client.post(
         f"/api/v1/workspaces/{ws_id}/members",
-        json={"user_id": user_id, "role": role},
+        json=body,
         headers=owner_headers,
     )
+
+async def _admin_grant_token(client, headers):
+    """Mint an admin_grant reauth token for the signed-in owner via
+    the real reauth endpoint with a fresh Firebase sign-in."""
+    import time
+
+    from app.core import firebase as firebase_core
+
+    me = (await client.get("/api/v1/auth/me", headers=headers)).json()
+    original = firebase_core.verify_firebase_token
+    firebase_core.verify_firebase_token = lambda token: {
+        "uid": "uid1", "email": me["email"], "auth_time": time.time() - 10,
+    }
+    try:
+        resp = await client.post(
+            "/api/v1/users/me/reauth/verify",
+            json={"purpose": "admin_grant", "method": "firebase",
+                  "firebase_id_token": "fresh"},
+            headers=headers,
+        )
+    finally:
+        firebase_core.verify_firebase_token = original
+    assert resp.status_code == 200, resp.text
+    return resp.json()["reauth_token"]
+
     assert resp.status_code == 201, resp.text
     return resp.json()
 
@@ -1550,11 +1578,13 @@ class TestInviteMutations:
         await _add_member(
             client, auth_headers, test_workspace["id"], second_user["id"]
         )
+        token = await _admin_grant_token(client, auth_headers)
         data = await _mut(
             client,
             f"""mutation {{
               updateMemberRole(workspaceId: "{test_workspace["id"]}",
-                userId: "{second_user['id']}", role: "admin") {{
+                userId: "{second_user['id']}", role: "admin",
+                reauthToken: "{token}") {{
                 userId role permissions {{ manageMembers }}
               }}
             }}""",

@@ -91,8 +91,12 @@ class WorkspaceMemberResponse(BaseModel):
 
 
 class WorkspaceMemberAdd(BaseModel):
+    model_config = {"extra": "forbid"}
+
     user_id: UUID
     role: MembershipRole = MembershipRole.MEMBER
+    # Required only when granting admin (owner-only, purpose-bound).
+    reauth_token: str | None = Field(None, max_length=4096)
 
     @field_validator("role", mode="before")
     @classmethod
@@ -101,7 +105,10 @@ class WorkspaceMemberAdd(BaseModel):
 
 
 class WorkspaceMemberUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+
     role: MembershipRole
+    reauth_token: str | None = Field(None, max_length=4096)
 
     @field_validator("role", mode="before")
     @classmethod
