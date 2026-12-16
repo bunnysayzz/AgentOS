@@ -75,7 +75,7 @@ export default function DraftReview({
     const source = data.has_draft ? data.draft?.fields || {} : data.live
     const next: Record<string, string> = {}
     for (const f of fields) {
-      const value = source[f.key] ?? data.live[f.key]
+      const value = source?.[f.key] ?? data.live?.[f.key]
       next[f.key] = typeof value === 'string' ? value : value == null ? '' : String(value)
     }
     setForm(next)

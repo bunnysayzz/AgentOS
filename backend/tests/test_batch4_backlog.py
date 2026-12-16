@@ -327,8 +327,38 @@ class TestKnowledge:
             record_ledger_row(db, request, resp, kwargs)
             return resp
 
+        async def fake_plain(db, request, **kwargs):
+            calls.append([m.model_dump() for m in request.messages])
+            from datetime import datetime, timezone
+
+            from app.core.enums import LLMProvider
+            from app.schemas.mcp import ChatCompletionResponse
+
+            return ChatCompletionResponse(
+                id="chatcmpl-fake",
+                model=request.model,
+                provider=LLMProvider.GROQ,
+                choices=[{
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": "Refunds land in 14 days [1].",
+                    },
+                    "finish_reason": "stop",
+                }],
+                usage={
+                    "prompt_tokens": 10, "completion_tokens": 5,
+                    "total_tokens": 15,
+                },
+                cost_usd=0.0001,
+                created=datetime.now(timezone.utc),
+            )
+
         monkeypatch.setattr(
             agent_runtime.mcp_service, "route_chat_completion_raw", fake_raw
+        )
+        monkeypatch.setattr(
+            agent_runtime.mcp_service, "route_chat_completion", fake_plain
         )
         resp = await client.post(
             f"/api/v1/workspaces/{test_workspace['id']}/agents/{agent['id']}/runs",
@@ -384,7 +414,8 @@ def upstream(monkeypatch):
             return _FakeResponse(404, {"message": "no fake route"})
 
     monkeypatch.setattr(
-        connector_sdk, "_async_client_factory", lambda: FakeAsyncClient
+        connector_sdk, "_async_client_factory",
+        lambda *a, **k: FakeAsyncClient()
     )
     return calls
 
