@@ -11,7 +11,9 @@ Flow:
    6-digit email code (SMTP deployments), or a Firebase ID token whose
    ``auth_time`` is fresh (the client reauthenticates with Firebase
    first, password credential or Google popup). Success mints a
-   purpose-bound reauth token that lives 5 minutes.
+   purpose-bound reauth token that lives 5 minutes and works exactly
+   once: the token id is stored hashed and consumed by the action it
+   authorizes, so a captured token cannot be replayed.
 2. Delete additionally needs typed DELETE plus the account email, then
    only *schedules* deletion 7 days out. Other sessions are revoked
    and API keys disabled immediately (the lock), an audit entry and
@@ -23,7 +25,11 @@ Flow:
    5 minutes. The export itself never contains raw secrets.
 
 State lives in one ``account_security`` doc per user. Codes and tokens
-are stored only as HMAC hashes, with expiry and attempt caps.
+are stored only as HMAC hashes, with expiry and attempt caps. Every
+code and token here is single-use and bound to one purpose: email
+codes, the reauth token itself, the export download token, and the
+deletion cancel token are all consumed (or invalidated) on use, and
+TOTP/backup codes are consumed in ``two_factor``.
 """
 
 import hashlib
@@ -197,9 +203,15 @@ def _verify_email_code(db: AnyDB, user: dict, purpose: str, code: str) -> bool:
     if not entry:
         return False
     expires = _parse(entry.get("expires_at"))
-    if expires is None or expires < _now():
-        return False
-    if int(entry.get("attempts") or 0) >= EMAIL_CODE_MAX_ATTEMPTS:
+    if expires is None or expires < _now() or (
+        int(entry.get("attempts") or 0) >= EMAIL_CODE_MAX_ATTEMPTS
+    ):
+        # Dead code: drop it so it can never be revived by a later
+        # write of a stale doc, and a fresh code must be requested.
+        codes = dict(doc.get("email_codes") or {})
+        codes.pop(purpose, None)
+        doc["email_codes"] = codes
+        _save(db, doc)
         return False
     entry["attempts"] = int(entry.get("attempts") or 0) + 1
     ok = hmac.compare_digest(
@@ -221,15 +233,32 @@ def _verify_email_code(db: AnyDB, user: dict, purpose: str, code: str) -> bool:
 # ─── Reauthentication ────────────────────────────────────────────────
 
 
-def _verify_firebase_reauth(user: dict, token: str) -> bool:
+def _verify_firebase_reauth(db: AnyDB, user: dict, token: str) -> bool:
     """True when the Firebase token proves a sign-in in the last 5 min
     for this same account. The client reauthenticates first, which
-    refreshes ``auth_time``; a long-lived session token alone fails."""
+    refreshes ``auth_time``; a long-lived session token alone fails.
+
+    The subject must match the ``firebase_uid`` bound to the account
+    and the email must be verified, same as sign-in: an email match
+    alone proves nothing, because anyone can register an unverified
+    Firebase account with someone else's address and get a fresh
+    ``auth_time`` for it. That token must never reauthenticate the
+    real account."""
     from app.core.firebase import verify_firebase_token
+    from app.services.auth_service import claim_verified
 
     try:
         claims = verify_firebase_token(token or "")
     except Exception:
+        return False
+    raw = _raw_user(db, str(user["id"])) or {}
+    bound_uid = str(raw.get("firebase_uid") or "").strip()
+    claim_uid = str(
+        claims.get("uid") or claims.get("user_id") or claims.get("sub") or ""
+    ).strip()
+    if not bound_uid or not claim_uid or claim_uid != bound_uid:
+        return False
+    if not claim_verified(claims.get("email_verified")):
         return False
     email = str(claims.get("email") or "").strip().lower()
     if not email or email != str(user.get("email") or "").strip().lower():
@@ -265,7 +294,7 @@ async def verify_reauth(
     elif method == "email_code":
         ok = _verify_email_code(db, user, purpose, code)
     elif method == "firebase":
-        ok = _verify_firebase_reauth(user, firebase_id_token)
+        ok = _verify_firebase_reauth(db, user, firebase_id_token)
     else:
         raise AccountSecurityError("Unknown confirmation method.")
     if not ok:
@@ -278,6 +307,7 @@ async def verify_reauth(
             status_code=403,
         )
     now = _now()
+    jti = secrets.token_hex(16)
     token = jwt.encode(
         {
             "sub": str(user["id"]),
@@ -285,28 +315,53 @@ async def verify_reauth(
             "iat": now,
             "type": "account_reauth",
             "purpose": purpose,
-            "jti": secrets.token_hex(8),
+            "jti": jti,
         },
         settings.SECRET_KEY,
         algorithm=settings.JWT_ALGORITHM,
     )
+    # Record the token id (hashed) so the action it authorizes can
+    # consume it exactly once. Without this row the JWT alone would
+    # be replayable for its whole 5 minutes. Expired rows are pruned
+    # here so the doc stays small.
+    doc = _load(db, str(user["id"]))
+    live = {
+        key: entry
+        for key, entry in (doc.get("reauth_tokens") or {}).items()
+        if (_parse((entry or {}).get("expires_at")) or now) > now
+    }
+    live[_hash(jti)] = {
+        "purpose": purpose,
+        "expires_at": (now + timedelta(minutes=REAUTH_TOKEN_MINUTES)).isoformat(),
+    }
+    doc["reauth_tokens"] = live
+    _save(db, doc)
     await _audit(
         db, user["id"], "account_reauth_ok", {"purpose": purpose, "method": method}
     )
     return {"reauth_token": token, "expires_in_seconds": REAUTH_TOKEN_MINUTES * 60}
 
 
-def require_purpose_reauth(user_id, purpose: str, token: str | None) -> None:
+def require_purpose_reauth(db: AnyDB, user_id, purpose: str, token: str | None) -> None:
     """Purpose-bound reauth for member security actions (admin grant,
     ownership transfer). Local mode has one implicit user and no
     credential to re-prove, so it is exempt, same as its auth."""
     if settings.is_local_mode:
         return
-    require_reauth_token({"id": str(user_id)}, purpose, token or "")
+    require_reauth_token(db, {"id": str(user_id)}, purpose, token or "")
 
 
-def require_reauth_token(user: dict, purpose: str, token: str) -> None:
-    """Raise unless ``token`` is a live reauth token for this user+purpose."""
+def require_reauth_token(db: AnyDB, user: dict, purpose: str, token: str) -> None:
+    """Consume a reauth token, or raise.
+
+    The token must be a live JWT for this user and purpose AND its id
+    must still be on file from when it was minted. The row is removed
+    here, before the authorized action runs, so the same token can
+    never authorize a second action (replay inside the 5-minute
+    window included). A token minted before single-use rows existed
+    has no row and is refused; it would have expired in 5 minutes
+    anyway, and the user just confirms again.
+    """
     try:
         payload = jwt.decode(
             token or "", settings.SECRET_KEY, algorithms=[settings.JWT_ALGORITHM]
@@ -319,10 +374,26 @@ def require_reauth_token(user: dict, purpose: str, token: str) -> None:
         payload.get("type") != "account_reauth"
         or payload.get("purpose") != purpose
         or str(payload.get("sub") or "") != str(user["id"])
+        or not payload.get("jti")
     ):
         raise AccountSecurityError(
             "Confirmation expired. Confirm it is you again.", status_code=403
         )
+    doc = _load(db, str(user["id"]))
+    rows = dict(doc.get("reauth_tokens") or {})
+    entry = rows.pop(_hash(str(payload["jti"])), None)
+    expires = _parse((entry or {}).get("expires_at"))
+    if (
+        entry is None
+        or entry.get("purpose") != purpose
+        or expires is None
+        or expires < _now()
+    ):
+        raise AccountSecurityError(
+            "Confirmation expired. Confirm it is you again.", status_code=403
+        )
+    doc["reauth_tokens"] = rows
+    _save(db, doc)
 
 
 # ─── Scheduled deletion with grace period ────────────────────────────
@@ -338,16 +409,18 @@ async def schedule_deletion(
     reason: str = "",
     current_session_id: str = "",
 ) -> dict:
-    require_reauth_token(user, "delete", reauth_token)
+    # Validate the typed confirmation before consuming the single-use
+    # reauth token, so a typo does not burn it.
     if (confirm_text or "").strip() != "DELETE":
         raise AccountSecurityError('Type DELETE exactly to confirm.')
     if (confirm_email or "").strip().lower() != str(
         user.get("email") or ""
     ).strip().lower():
         raise AccountSecurityError("The email you typed does not match this account.")
-    doc = _load(db, str(user["id"]))
-    if doc.get("deletion"):
+    if _load(db, str(user["id"])).get("deletion"):
         raise AccountSecurityError("Deletion is already scheduled for this account.")
+    require_reauth_token(db, user, "delete", reauth_token)
+    doc = _load(db, str(user["id"]))
     cancel_token = secrets.token_urlsafe(32)
     execute_after = _now() + timedelta(days=DELETION_GRACE_DAYS)
     doc["deletion"] = {
@@ -437,6 +510,10 @@ async def cancel_deletion_with_token(db: AnyDB, user_id: str, token: str) -> dic
     the safe direction, and the token is 256-bit, hashed at rest)."""
     doc = _load(db, str(user_id))
     deletion = doc.get("deletion") or {}
+    execute_after = _parse(deletion.get("execute_after"))
+    if execute_after is not None and execute_after <= _now():
+        # Grace period is over; the token dies with it.
+        raise AccountSecurityError("That cancel token is not valid.", status_code=403)
     if not deletion or not hmac.compare_digest(
         _hash(token or ""), str(deletion.get("cancel_token_hash") or "")
     ):
@@ -487,7 +564,7 @@ async def execute_due_deletions(db: AnyDB) -> int:
 
 
 async def issue_export_token(db: AnyDB, user: dict, reauth_token: str) -> dict:
-    require_reauth_token(user, "export", reauth_token)
+    require_reauth_token(db, user, "export", reauth_token)
     token = secrets.token_urlsafe(32)
     doc = _load(db, str(user["id"]))
     doc["export_token"] = {

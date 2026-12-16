@@ -13,6 +13,13 @@ hashes and consumed on use, and the secret and code hashes are never
 returned by any API (``normalize_user`` strips them, like the password
 hash). The secret is shown exactly once, at setup.
 
+Codes are single-use: the last accepted TOTP time step is stored on
+the user doc and any code from that step or earlier is refused, so a
+code seen once (login, reauth, disable, backup regeneration) cannot
+be replayed inside its validity window for another action. Failed
+attempts are capped: 5 wrong codes lock code verification for 15
+minutes, backup codes included.
+
 Login enforcement: a user with TOTP enabled cannot finish sign-in
 with a password or Firebase token alone. Every login path (local
 signin, Firebase exchange, SSO callback) returns a short-lived
@@ -49,6 +56,13 @@ CHALLENGE_TOKEN_MINUTES = 10
 BACKUP_CODE_COUNT = 10
 _BACKUP_CODE_LENGTH = 10
 _BACKUP_CODE_ALPHABET = "23456789abcdefghjkmnpqrstuvwxyz"
+
+# Wrong-code cap shared by login challenge, reauth, disable and
+# backup regeneration: 5 failures lock verification for 15 minutes.
+# Without it a 6-digit code could be guessed online without limit
+# (the challenge endpoint has no other throttle).
+MAX_FAILED_ATTEMPTS = 5
+LOCKOUT_MINUTES = 15
 
 
 class TwoFactorError(Exception):
@@ -172,7 +186,10 @@ def verify_setup(db: AnyDB, user_id: str, code: str) -> list[str]:
     user = _raw_user(db, user_id)
     if user is None:
         raise TwoFactorError("User not found.", status_code=404)
-    ciphertext = user.get("totp_pending_secret") or user.get("totp_secret")
+    # Only a pending secret can be confirmed. Falling back to the live
+    # secret would let a replayed setup code mint fresh backup codes
+    # for an account that already has TOTP on.
+    ciphertext = user.get("totp_pending_secret")
     if not ciphertext:
         raise TwoFactorError(
             "Two-factor setup has not started. Scan the QR code first."
@@ -191,6 +208,13 @@ def verify_setup(db: AnyDB, user_id: str, code: str) -> list[str]:
     user["totp_enabled"] = True
     user["totp_backup_codes"] = hashes
     user["totp_enrolled_at"] = now_iso()
+    # New secret, new replay/attempt state. The setup code itself is
+    # not consumed as a time step, so signing in right after enrolment
+    # with the code still on screen works once; every use after that
+    # is single-use via _verify_user_code.
+    user["totp_last_counter"] = None
+    user["totp_failed_attempts"] = 0
+    user["totp_locked_until"] = None
     _save_raw_user(db, user)
     return codes
 
@@ -203,6 +227,7 @@ def disable(db: AnyDB, user_id: str, code: str) -> None:
     if not user.get("totp_enabled"):
         raise TwoFactorError("Two-factor authentication is not on for this account.")
     if not _verify_user_code(user, code):
+        _save_raw_user(db, user)  # persist the failed-attempt count
         raise TwoFactorError(
             "That code is not right. Check the authenticator and try again."
         )
@@ -211,6 +236,9 @@ def disable(db: AnyDB, user_id: str, code: str) -> None:
     user["totp_pending_secret"] = None
     user["totp_backup_codes"] = []
     user["totp_enrolled_at"] = None
+    user["totp_last_counter"] = None
+    user["totp_failed_attempts"] = 0
+    user["totp_locked_until"] = None
     _save_raw_user(db, user)
 
 
@@ -226,6 +254,7 @@ def regenerate_backup_codes(db: AnyDB, user_id: str, code: str = "") -> list[str
     if not user.get("totp_enabled"):
         raise TwoFactorError("Two-factor authentication is not on for this account.")
     if not _verify_user_code(user, code):
+        _save_raw_user(db, user)  # persist the failed-attempt count
         raise TwoFactorError(
             "Type a current code from your authenticator app to make new backup codes."
         )
@@ -249,27 +278,79 @@ def reset_for_user(db: AnyDB, user_id: str) -> None:
     user["totp_pending_secret"] = None
     user["totp_backup_codes"] = []
     user["totp_enrolled_at"] = None
+    user["totp_last_counter"] = None
+    user["totp_failed_attempts"] = 0
+    user["totp_locked_until"] = None
     _save_raw_user(db, user)
+
+
+def _match_totp_counter(secret: str, code: str) -> int | None:
+    """The TOTP time step ``code`` belongs to, or None.
+
+    Accepts the previous, current and next step (clock skew), same
+    window as ``valid_window=1`` before, but returns which step
+    matched so the caller can refuse replays of a step already used.
+    """
+    totp = _totp_for_secret(secret)
+    now = datetime.now(timezone.utc)
+    counter = int(now.timestamp()) // totp.interval
+    for offset in (0, -1, 1):
+        at = datetime.fromtimestamp(
+            (counter + offset) * totp.interval, tz=timezone.utc
+        )
+        if hmac.compare_digest(totp.at(at), code):
+            return counter + offset
+    return None
+
+
+def _record_failure(user: dict) -> None:
+    attempts = int(user.get("totp_failed_attempts") or 0) + 1
+    user["totp_failed_attempts"] = attempts
+    if attempts >= MAX_FAILED_ATTEMPTS:
+        user["totp_locked_until"] = (
+            datetime.now(timezone.utc) + timedelta(minutes=LOCKOUT_MINUTES)
+        ).isoformat()
 
 
 def _verify_user_code(user: dict, code: str) -> bool:
     """Check a TOTP code, else an unused backup code (consumed on use).
 
-    The caller saves the user doc afterwards when a backup code was
-    consumed: this helper mutates the doc in place and returns True.
-    A blank code never verifies.
+    Single-use and attempt-capped: a TOTP code from a time step that
+    already verified once is refused, a backup code is removed on
+    use, and 5 failures lock verification for 15 minutes. The caller
+    saves the user doc afterwards in both outcomes: this helper
+    mutates the doc in place (consumed code, last time step, failure
+    count). A blank code never verifies.
     """
     code = (code or "").strip()
     if not code:
         return False
+    locked_until = user.get("totp_locked_until")
+    if locked_until:
+        try:
+            until = datetime.fromisoformat(str(locked_until).replace("Z", "+00:00"))
+        except ValueError:
+            until = None
+        if until is not None and until > datetime.now(timezone.utc):
+            return False
+        user["totp_locked_until"] = None
+        user["totp_failed_attempts"] = 0
     ciphertext = user.get("totp_secret")
     if ciphertext:
         try:
             secret = _decrypt_secret(ciphertext)
         except Exception:
             secret = None
-        if secret and _totp_for_secret(secret).verify(code, valid_window=1):
-            return True
+        if secret:
+            counter = _match_totp_counter(secret, code)
+            if counter is not None:
+                last = user.get("totp_last_counter")
+                if last is not None and counter <= int(last):
+                    _record_failure(user)  # replay of a spent code
+                    return False
+                user["totp_last_counter"] = counter
+                user["totp_failed_attempts"] = 0
+                return True
     # Backup codes: compare hashes in constant time, consume on match.
     hashes = list(user.get("totp_backup_codes") or [])
     digest = _backup_code_hash(code)
@@ -277,7 +358,9 @@ def _verify_user_code(user: dict, code: str) -> bool:
         if hmac.compare_digest(digest, stored):
             hashes.remove(stored)
             user["totp_backup_codes"] = hashes
+            user["totp_failed_attempts"] = 0
             return True
+    _record_failure(user)
     return False
 
 
@@ -288,10 +371,11 @@ def verify_challenge_code(db: AnyDB, user_id: str, code: str) -> bool:
         return False
     if not user.get("totp_enabled"):
         return False
-    if not _verify_user_code(user, code):
-        return False
+    ok = _verify_user_code(user, code)
+    # Save either way: success consumes the code/time step, failure
+    # counts toward the lockout.
     _save_raw_user(db, user)
-    return True
+    return ok
 
 
 # ─── Challenge tokens (login second step) ────────────────────────────

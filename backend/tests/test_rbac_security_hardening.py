@@ -35,9 +35,12 @@ async def _make_user(client, email):
 
 
 async def _reauth(client, headers, monkeypatch, purpose, email="test@example.com"):
+    from tests.conftest import fake_firebase_uid
+
     monkeypatch.setattr(
         firebase_core, "verify_firebase_token",
-        lambda token: {"uid": "uid1", "email": email,
+        lambda token: {"uid": fake_firebase_uid(email), "email": email,
+                       "email_verified": True,
                        "auth_time": time.time() - 10},
     )
     resp = await client.post(

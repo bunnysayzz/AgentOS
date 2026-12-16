@@ -2,6 +2,25 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.20 - 2026-12-16
+
+- Reauth codes and tokens are single-use now. The purpose-bound
+  reauth token is consumed by the action it authorizes instead of
+  being replayable for its whole 5 minutes, TOTP codes cannot be
+  replayed inside their validity window, backup codes stay one-time,
+  and 5 wrong TOTP or backup guesses lock code verification for 15
+  minutes. Email codes, the export download token and the deletion
+  cancel token were already single-use, purpose-bound, hashed and
+  expiring; tests now pin all of it.
+- Firebase reauth checks the bound subject, not just the email. A
+  fresh token for the same address from a different Firebase account,
+  or with an unverified email, no longer reauthenticates the account.
+  Sign-in already bound the provider subject immutably and required
+  a verified email; this closes the same hole on the reauth path.
+- Dependabot security bumps merged: react-router 7.18.7,
+  websocket-driver 0.8.3, cross-spawn 7.1.2, follow-redirects 1.16.3,
+  re2js 2.11.0, undici 8.14.1, axios 1.22.0, vitest 4.1.11.
+
 ## v0.4.19 - 2026-12-16
 
 - Security audit round 2. Stored provider keys never go to a

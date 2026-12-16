@@ -83,7 +83,7 @@ def _check_invite_grant(db, workspace, actor_id, role: str, reauth_token) -> Non
 
         try:
             account_security_service.require_purpose_reauth(
-                actor_id, "admin_grant", reauth_token
+                db, actor_id, "admin_grant", reauth_token
             )
         except account_security_service.AccountSecurityError:
             _blocked(db, workspace["id"], actor_id,

@@ -140,6 +140,9 @@ def normalize_user(user: dict) -> dict:
     user.pop("totp_secret", None)
     user.pop("totp_pending_secret", None)
     user.pop("totp_backup_codes", None)
+    user.pop("totp_last_counter", None)
+    user.pop("totp_failed_attempts", None)
+    user.pop("totp_locked_until", None)
     user.setdefault("totp_enabled", False)
     user["full_name"] = _clean_str(user.get("full_name"))
     user["avatar_url"] = _clean_str(user.get("avatar_url"))
@@ -584,6 +587,11 @@ def _preserve_password_hash(db: AnyDB, user: dict) -> None:
             user["totp_pending_secret"] = raw["totp_pending_secret"]
         if raw.get("totp_backup_codes") is not None:
             user["totp_backup_codes"] = raw["totp_backup_codes"]
+        # Replay/lockout state must survive a normalized-user write
+        # back too, or the next login would reset both.
+        for field in ("totp_last_counter", "totp_failed_attempts", "totp_locked_until"):
+            if raw.get(field) is not None:
+                user[field] = raw[field]
 
 
 def _new_user_id(db: AnyDB) -> str:
