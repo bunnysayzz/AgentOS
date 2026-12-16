@@ -2,6 +2,16 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.24 - 2026-12-16
+
+- Demo assets re-recorded in HD: 1920x1080 video with a visible cursor,
+  click ripple and zoom on the exact click, a 960px README GIF, and
+  fresh screenshots for dashboard, canvas click-to-map, playground
+  trace, connectors, knowledge citations, members, settings About and
+  budget attribution. Capture runs in CI against a seeded local-mode
+  backend with a local mock LLM (`.github/demo-capture/`), so assets
+  can be re-recorded any release.
+
 ## v0.4.23 - 2026-12-16
 
 - Click-to-map on the workflow canvas. Every text field in the node
