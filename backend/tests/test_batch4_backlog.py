@@ -407,9 +407,12 @@ def upstream(monkeypatch):
         async def request(self, method, url, headers=None, params=None,
                           json=None, data=None):
             calls.append({"method": method, "url": url, "json": json})
-            if "api.github.com" in url and method == "GET":
+            from urllib.parse import urlparse
+
+            host = urlparse(url).hostname
+            if host == "api.github.com" and method == "GET":
                 return _FakeResponse(200, [{"name": "repo-one"}])
-            if "api.github.com" in url and method == "POST":
+            if host == "api.github.com" and method == "POST":
                 return _FakeResponse(201, {"number": 42, "title": (json or {}).get("title")})
             return _FakeResponse(404, {"message": "no fake route"})
 
