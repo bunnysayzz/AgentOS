@@ -113,6 +113,13 @@ class Settings(BaseSettings):
     # outbound call entirely. See docs/UPDATING.md.
     AGENTOS_UPDATE_CHECK_ENABLED: bool = True
     AGENTOS_OFFLINE_MODE: bool = False
+
+    # Schema gate escape hatch: data stamped with a newer
+    # schema_version than this code supports refuses to serve (the
+    # rollback guard, see app/core/schema_gate.py). Set true only
+    # after verifying this code can read the newer schema; the stamp
+    # is never lowered.
+    AGENTOS_ALLOW_NEWER_SCHEMA: bool = False
     # Lock-out recovery (Open WebUI RESET_CONFIG_ON_START): true wipes the
     # stored deployment settings once at startup, then the operator must
     # unset it. One-shot by design.

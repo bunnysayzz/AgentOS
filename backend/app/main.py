@@ -90,6 +90,7 @@ async def lifespan(app: FastAPI):
     credential only degrades data endpoints, never startup.
     """
     warmup_tasks = [
+        _spawn_bounded_warmup("schema version gate", _schema_gate_sync),
         _spawn_bounded_warmup("model registry seed", _seed_models_sync),
         _spawn_bounded_warmup("public content seed", _seed_public_content_sync),
         _spawn_bounded_warmup("execution reaper", _reap_sync),
@@ -210,6 +211,30 @@ def _spawn_bounded_warmup(label: str, fn) -> asyncio.Task:
             print(f"⚠️  {label} skipped: {e}")
 
     return asyncio.create_task(runner())
+
+
+def _schema_gate_sync() -> None:
+    """Boot schema check: migrate older data, stamp, refuse newer.
+
+    Bounded warmup like the rest, so a slow store never blocks the
+    port bind. Refusal is enforced on the request path (schema gate
+    middleware + /ready), not by killing the process: /health stays
+    up so the operator can see the instance and read the log line.
+    A store error here just logs; the middleware check fails open
+    while the store is unreachable and retries on its cache expiry.
+    """
+    from app.core import schema_gate
+
+    verdict = schema_gate.migrate_and_stamp(
+        make_db(),
+        settings.VERSION,
+        allow_newer=settings.AGENTOS_ALLOW_NEWER_SCHEMA,
+    )
+    reset_schema_gate_cache()
+    print(
+        f"\U0001f9ed Schema gate: {verdict['status']} "
+        f"(stored {verdict['stored']}, supported {verdict['supported']})"
+    )
 
 
 def _deployment_bootstrap_sync() -> None:
@@ -745,6 +770,76 @@ async def setup_gate(request: Request, call_next):
     return response
 
 
+# ─── Schema version gate ──────────────────────────────────────
+# Data stamped with a newer schema_version than this code supports
+# (a rollback across a schema bump, or a restore from a newer
+# backup) must not be served by old code: it would misread and then
+# overwrite newer documents. The API answers 503 until the operator
+# upgrades the code or restores a matching backup. /health is not
+# gated, so the instance stays visible; /ready reports the verdict.
+# The check is cached 60s and fails OPEN on a DB error, like the
+# setup gate: an unreachable store degrades data endpoints anyway,
+# it must not also brick the process. Only a proven too-new, invalid
+# or not-yet-migrated stamp blocks. See app/core/schema_gate.py and
+# docs/UPDATING.md.
+_schema_gate_cache: dict = {"ts": None, "verdict": None}
+
+
+def reset_schema_gate_cache() -> None:
+    """Drop the cached gate verdict (boot stamp, tests)."""
+    _schema_gate_cache.update({"ts": None, "verdict": None})
+
+
+def _schema_verdict() -> dict | None:
+    """Cached gate verdict, or None when the store cannot be read.
+
+    A failed read is cached too: a dead store must not turn every
+    request into a fresh connection attempt.
+    """
+    now = _time.monotonic()
+    if _schema_gate_cache["ts"] is not None and now - _schema_gate_cache["ts"] < 60:
+        return _schema_gate_cache["verdict"]
+    verdict = None
+    try:
+        from app.core import schema_gate
+
+        db, gen = _open_db()
+        try:
+            verdict = schema_gate.check_schema(
+                db, allow_newer=settings.AGENTOS_ALLOW_NEWER_SCHEMA
+            )
+        finally:
+            gen.close()
+    except Exception as e:
+        print(f"⚠️  Schema gate check skipped (DB unreachable): {e}")
+        verdict = None
+    _schema_gate_cache.update({"ts": now, "verdict": verdict})
+    return verdict
+
+
+@app.middleware("http")
+async def schema_gate_middleware(request: Request, call_next):
+    path = request.url.path
+    if path.startswith((settings.API_V1_PREFIX + "/", "/graphql")):
+        verdict = _schema_verdict()
+        if verdict and verdict["status"] in ("too_new", "invalid", "needs_migration"):
+            detail = verdict.get("detail") or (
+                f"Stored data is at schema_version {verdict['stored']} and "
+                f"this code supports {verdict['supported']}; migration has "
+                "not completed yet. Check the boot log, or see docs/UPDATING.md."
+            )
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "detail": detail,
+                    "schema_too_new": verdict["status"] == "too_new",
+                    "schema_version_stored": verdict["stored"],
+                    "schema_version_supported": verdict["supported"],
+                },
+            )
+    return await call_next(request)
+
+
 # ─── Real MCP protocol server ────────────────────────────────
 # External MCP clients (Claude Desktop, Cursor, MCP Inspector…) connect at
 # /mcp via the Streamable HTTP transport. Auth: Bearer API key, or the
@@ -1046,10 +1141,13 @@ async def health_check():
     Orchestrators use this for liveness (restart if it fails) and
     ``/ready`` for readiness (do not send traffic until it passes).
     """
+    from app.core.schema_gate import CURRENT_SCHEMA_VERSION
+
     return {
         "status": "healthy",
         "version": settings.VERSION,
         "service": settings.PROJECT_NAME,
+        "schema_version_supported": CURRENT_SCHEMA_VERSION,
     }
 
 
@@ -1095,13 +1193,24 @@ async def readiness_check():
     from fastapi.responses import JSONResponse
 
     ok, detail = _db_ready()
+    # Schema gate verdict rides along: too-new / invalid / pending
+    # migration data is not ready to serve, even when the store
+    # answers. Unstamped (boot stamp pending) and an unreadable
+    # verdict do not flap readiness.
+    verdict = _schema_verdict() if ok else None
+    schema_blocked = bool(
+        verdict and verdict["status"] in ("too_new", "invalid", "needs_migration")
+    )
     body = {
-        "status": "ready" if ok else "not_ready",
+        "status": "ready" if ok and not schema_blocked else "not_ready",
         "version": settings.VERSION,
         "storage_backend": settings.effective_storage_backend,
         "detail": detail,
+        "schema": verdict,
     }
-    return JSONResponse(status_code=200 if ok else 503, content=body)
+    return JSONResponse(
+        status_code=200 if ok and not schema_blocked else 503, content=body
+    )
 
 
 @app.api_route("/health/db", methods=["GET", "HEAD"])

@@ -76,9 +76,12 @@ RUN apt-get update && \
         libpq-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Backend dependencies (cached layer)
-COPY backend/requirements.txt /srv/backend/requirements.txt
-RUN pip install --no-cache-dir -r /srv/backend/requirements.txt
+# Backend dependencies (cached layer). The lockfile pins every
+# package, so two builds of the same commit install the same code.
+# Refresh it with the Release image workflow (refresh-lock) after
+# changing backend/requirements.txt.
+COPY backend/requirements.lock /srv/backend/requirements.lock
+RUN pip install --no-cache-dir -r /srv/backend/requirements.lock
 
 # Backend application code + entrypoint
 COPY backend/ /srv/backend/
@@ -91,6 +94,9 @@ RUN chmod +x entrypoint.sh
 
 EXPOSE 8000
 
-# Starts uvicorn (see backend/entrypoint.sh). Data lives in Cloud Firestore
-# - no SQL database, no migrations.
+# Starts uvicorn (see backend/entrypoint.sh). Storage is pluggable:
+# Firestore by default in shared mode, or SQLite/Postgres/MySQL/Mongo
+# (see docs/STORAGE_BACKENDS.md). For SQLite or local-disk artifacts,
+# mount a volume at /srv/backend/data or the data dies with the
+# container; docker-compose.prod.yml already does.
 ENTRYPOINT ["./entrypoint.sh"]

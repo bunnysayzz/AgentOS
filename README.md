@@ -158,11 +158,13 @@ a single URL.
 1. Push this repo to GitHub.
 2. In Render: **New + -> Blueprint** (recommended) and select the repo,
    or **New + -> Web Service** and let it pick up the root `Dockerfile`.
-3. Set the env vars: `SECRET_KEY`, `ENCRYPTION_KEY`, Firebase
-   credentials, and the `VITE_FIREBASE_*` web config if you want Google
-   Sign-In.
-4. Deploy. No database migrations: shared mode stores everything in
-   Cloud Firestore (local mode uses SQLite instead).
+3. Set the env vars: `SECRET_KEY`, `ENCRYPTION_KEY`, and your storage
+   config (Firebase credentials for Firestore, or a Postgres/MySQL/
+   Mongo connection string; see docs/STORAGE_BACKENDS.md). Add the
+   `VITE_FIREBASE_*` web config only if you want Google Sign-In.
+4. Deploy. Collections and tables are created on first use, and the
+   schema version gate stamps and migrates stored data on boot
+   (docs/UPDATING.md).
 
 Free-tier note: Render spins down free web services after about 15
 minutes of inactivity; the first request after idle takes 30-50 seconds
@@ -173,13 +175,14 @@ Other hosts, same image:
 - **Render**: Blueprint (`render.yaml`) or Web Service from the root `Dockerfile`
 - **Railway**: deploy from the repo, see `railway.json`
 - **Fly.io**: `flyctl launch` with `fly.toml`
-- **Docker / self-host**: `docker build -t agentos . && docker run -p 8000:8000 --env-file backend/.env agentos`, or `docker compose -f docker-compose.prod.yml up --build -d`
+- **Docker / self-host**: pull the released image `ghcr.io/bunnysayzz/agentos:<version>` (digest artifact on each release workflow run), build it yourself with `docker build -t agentos .`, or use `docker compose -f docker-compose.prod.yml up --build -d`, which keeps SQLite and artifact data in a named volume
 - **Vercel / Netlify**: frontend only and browse-only; the API needs a backend host (see the docs)
 
-Every deploy needs the same env vars: `SECRET_KEY`, `ENCRYPTION_KEY`,
-Firebase credentials, and any LLM provider keys you want. The default
-data store is Cloud Firestore; Postgres, MySQL, MongoDB, and SQLite are
-supported instead, see [docs/STORAGE_BACKENDS.md](docs/STORAGE_BACKENDS.md).
+Every deploy needs `SECRET_KEY`, `ENCRYPTION_KEY`, your storage
+config, and any LLM provider keys you want. Firebase is not
+required: shared mode defaults to Cloud Firestore, but Postgres,
+MySQL, MongoDB, and SQLite run with no Firebase project at all, see
+[docs/STORAGE_BACKENDS.md](docs/STORAGE_BACKENDS.md).
 Full steps, env vars, and cost notes:
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
@@ -318,10 +321,11 @@ API Keys page fills it in from the app you are looking at). Tools:
 | `VITE_FIREBASE_MESSAGING_SENDER_ID` | | Firebase sender ID |
 | `VITE_FIREBASE_APP_ID` | | Firebase web app ID |
 
-Firebase is optional: email/password auth and the full agent engine work
-with zero Firebase config beyond Firestore itself. Google Sign-In
-activates only when the `VITE_FIREBASE_*` vars are present. In local
-mode Firebase is not needed at all.
+Firebase is optional: email/password auth and the full agent engine
+work with zero Firebase config on the SQLite/Postgres/MySQL/Mongo
+backends. Only Firestore storage and Google Sign-In need it, and
+Google Sign-In activates only when the `VITE_FIREBASE_*` vars are
+present.
 
 ## Testing
 
