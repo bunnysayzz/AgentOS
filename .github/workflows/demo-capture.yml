@@ -89,7 +89,7 @@ jobs:
 
       - name: Install Playwright chromium
         working-directory: frontend
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install chromium
 
       - name: Start mock LLM, backend and frontend
         run: |
