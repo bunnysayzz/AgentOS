@@ -15,6 +15,8 @@ import SuiteDetail from '@/components/evaluations/SuiteDetail'
 import RunDetail from '@/components/evaluations/RunDetail'
 import type { EvalAgent, EvalRun, EvalSuite, Regression } from '@/components/evaluations/types'
 import { keys } from '@/api/keys'
+import { SkeletonCard } from '@/components/Skeleton'
+import { ListErrorCard } from '@/components/StaleBadge'
 
 export default function Evaluations() {
   const wsId = useWorkspaceId()
@@ -35,7 +37,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
   const [regression, setRegression] = useState<Regression | null>(null)
 
-  const { data: suites } = useQuery({
+  const { data: suites, isLoading: suitesLoading, isError: suitesError, error: suitesErr, refetch: refetchSuites } = useQuery({
     queryKey: keys.evalSuites(wsId),
     queryFn: () => fetchEvalSuites({ workspaceId: wsId }),
     enabled: !!wsId,
@@ -194,7 +196,22 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
         </CreateModal>
       )}
 
-      {/* Suites + Detail */}
+      {/* Suites + Detail. Loading and failure get their own states:
+          without them the list rendered as "no suites yet" while
+          loading and stayed that way on error, which reads as stuck
+          or empty when it is neither. */}
+      {suitesLoading ? (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6" aria-busy="true">
+          <SkeletonCard />
+          <SkeletonCard />
+        </div>
+      ) : suitesError ? (
+        <ListErrorCard
+          title="Could not load evaluation suites"
+          error={suitesErr}
+          onRetry={() => void refetchSuites()}
+        />
+      ) : (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <SuiteList
           suites={suiteList}
@@ -215,6 +232,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
           creatingRun={creatingRun}
         />
       </div>
+      )}
 
       {/* Run detail */}
       {selectedSuite && selectedRun && (

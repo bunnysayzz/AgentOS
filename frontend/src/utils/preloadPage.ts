@@ -52,7 +52,8 @@ export const pageImporters: Record<
 
 // Sidebar paths to the page they open. Workspace-scoped twins
 // (/workspaces/:id/prompts) strip to the same base path.
-const PATH_TO_PAGE: Record<string, string> = {
+// Exported for tests: every idle path must resolve to a real page.
+export const PATH_TO_PAGE: Record<string, string> = {
   '/': 'dashboard',
   '/dashboard': 'dashboard',
   '/workspaces': 'workspaces',
@@ -85,31 +86,51 @@ const PATH_TO_PAGE: Record<string, string> = {
 
 /** Warm the chunk for a sidebar path, best effort. Safe to call on
  * hover/focus: a failed preload never throws and never blocks the
- * navigation that follows it. */
-export function preloadPage(pathname: string): void {
+ * navigation that follows it. Resolves when the chunk is in (or the
+ * attempt failed), so the idle walker below can go one at a time. */
+export function preloadPage(pathname: string): Promise<void> {
   const normalized = pathname.replace(/^\/workspaces\/[^/]+/, '') || '/'
   const page = PATH_TO_PAGE[normalized]
-  if (!page) return
+  if (!page) return Promise.resolve()
   const importer = pageImporters[page]
-  if (!importer) return
-  void importer().catch(() => {})
+  if (!importer) return Promise.resolve()
+  return importer().then(
+    () => undefined,
+    () => undefined,
+  )
 }
 
-// The pages a guest or new user opens first, warmed on idle after the
-// first paint so a sidebar click after landing finds the chunk already
-// cached. Four chunks, not all 37: the whole app used to preload at
-// boot and cost 1.62 MB before first paint.
-export const IDLE_PRELOAD_PATHS = ['/prompts', '/agents', '/workflows', '/tools']
+// Every sidebar functionality, most opened first. Warmed one at a
+// time on idle after first paint, so opening any of them finds the
+// chunk cached instead of fetching it cold while a skeleton sits
+// there. One at a time, never all at once: the old boot preload
+// fetched every chunk up front (1.62 MB) and first paint waited on
+// code the user might never open. Idle + sequential keeps the
+// network free for the page actually on screen; a hover or click
+// mid-walk just jumps the queue through preloadPage above.
+export const IDLE_PRELOAD_PATHS = [
+  '/agents', '/workflows', '/prompts', '/tools', '/teams',
+  '/orchestrators', '/connectors', '/mcp', '/playground', '/memory',
+  '/gallery', '/artifacts', '/providers', '/settings', '/telemetry',
+  '/graphs', '/evaluations', '/budget', '/keys', '/secrets',
+  '/workspaces', '/invites', '/ab-testing', '/iac', '/webhook-debugger',
+]
 
-export function preloadIdlePages(): void {
-  const run = () => IDLE_PRELOAD_PATHS.forEach(preloadPage)
-  if (typeof window === 'undefined') return
+function scheduleIdle(run: () => void): void {
   const w = window as unknown as {
     requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void
   }
   if (typeof w.requestIdleCallback === 'function') {
     w.requestIdleCallback(run, { timeout: 5000 })
   } else {
-    window.setTimeout(run, 2000)
+    window.setTimeout(run, 300)
   }
+}
+
+export function preloadIdlePages(paths: string[] = IDLE_PRELOAD_PATHS): void {
+  if (typeof window === 'undefined' || paths.length === 0) return
+  const [first, ...rest] = paths
+  scheduleIdle(() => {
+    void preloadPage(first).then(() => preloadIdlePages(rest))
+  })
 }

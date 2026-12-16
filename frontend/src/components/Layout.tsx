@@ -172,12 +172,10 @@ export default function Layout() {
               shared boundary the transition kept the old page on screen
               until the new chunk arrived, and the URL already said
               /prompts while the main area still showed the dashboard. */}
-          <motion.div
-            key={location.pathname}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.15, ease: 'easeOut' }}
-          >
+          {/* No fade-in from opacity 0: a navigation that starts
+              invisible reads as stuck and delays the click feedback.
+              Content (or its skeleton) paints in the first frame. */}
+          <motion.div key={location.pathname} initial={false}>
             <Suspense key={location.pathname} fallback={<RouteSkeleton pathname={location.pathname} />}>
               <Outlet />
             </Suspense>

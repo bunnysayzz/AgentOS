@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { GlobeIcon, PlusIcon, SearchIcon, Trash2Icon, WrenchIcon, ChevronRightIcon, ArrowLeftIcon, CodeIcon, CpuIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { fetchMcpTools, fetchPublicTools, fetchTools } from '@/services/graphql'
@@ -154,16 +154,21 @@ function ToolsContent({ wsId }: { wsId: string }) {
     runTest(args)
   }
 
+  // All three lists load in parallel on open, not gated by the active
+  // tab: the tab-gated version made the first switch to Public (and
+  // back) sit on a skeleton for a full round trip. Tab switches now
+  // render from cache. keepPreviousData covers the show-disabled
+  // toggle the same way.
   const { data: workspaceTools, isLoading: wsLoading, isError: wsError, error: wsQueryError, refetch: refetchWorkspace } = useQuery({
     queryKey: keys.tools(wsId, showDisabled),
     queryFn: () => fetchTools({ workspaceId: wsId, includeInactive: showDisabled ? true : null }),
-    enabled: !!wsId && tab === 'workspace',
+    enabled: !!wsId,
+    placeholderData: keepPreviousData,
   })
 
   const { data: publicTools, isLoading: pubLoading, isError: pubError, error: pubQueryError, refetch: refetchPublic } = useQuery({
     queryKey: keys.publicTools,
     queryFn: () => fetchPublicTools(),
-    enabled: tab === 'public',
   })
 
   // ── MCP tools: tools from the workspace's enabled MCP servers.
@@ -172,7 +177,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
   const { data: mcpToolsData } = useQuery({
     queryKey: keys.mcpTools(wsId),
     queryFn: () => fetchMcpTools({ workspaceId: wsId }),
-    enabled: !!wsId && tab === 'workspace',
+    enabled: !!wsId,
   })
   const mcpTools: McpTool[] = tab === 'workspace'
     ? (Array.isArray(mcpToolsData) ? mcpToolsData : [])

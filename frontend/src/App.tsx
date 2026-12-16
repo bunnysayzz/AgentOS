@@ -54,12 +54,11 @@ function SessionTimeoutWatcher() {
 // setup, …) sit outside Layout, which is the only Suspense boundary in
 // the app - while their chunk downloads they rendered nothing at all, a
 // bare black page on a slow first load (cold dyno). This fallback keeps
-// the logo loader + text on screen instead.
+// the logo loader on screen instead, logo only, no bar, no text.
 function RouteLoading() {
   return (
     <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-surface-950">
       <LogoLoader size={200} />
-      <span className="text-sm text-surface-400">Loading…</span>
     </div>
   )
 }
@@ -109,12 +108,12 @@ const Teams = lazyWithRetry(pageImporters.teams)
 const Playground = lazyWithRetry(pageImporters.playground)
 const Settings = lazyWithRetry(pageImporters.settings)
 
-// Route chunks load on demand only. An eager preload used to fetch all
+// Route chunks load on demand. An eager preload used to fetch all
 // 27 page chunks at boot (1.62 MB JS, WorkflowDetail alone 276 KB of
 // React Flow), so first paint waited on code the user might never open.
-// Lazy routes + Suspense already handle the load; navigation preloads
-// nothing up front. If a route ever needs warming, preload that one
-// chunk on hover or idle, never the whole app.
+// Warming happens off the critical path instead: hover and focus
+// preload one chunk plus its list data, and an idle walker warms the
+// sidebar functionalities one at a time after first paint.
 
 // Account & security pages - require a signed-in user in shared mode.
 // Guests are redirected to /login?redirect=<target> and return after auth.
@@ -188,9 +187,9 @@ export function AgentNewRoute() {
 
 function App() {
   const location = useLocation()
-  // Warm the pages a new visitor opens first, on idle after first
-  // paint: a sidebar click then finds the chunk cached instead of
-  // fetching it from a cold dyno while the old page sits there.
+  // Warm every sidebar functionality on idle after first paint, one
+  // chunk at a time: a sidebar click then finds the chunk cached
+  // instead of fetching it from a cold dyno behind a skeleton.
   useEffect(() => {
     preloadIdlePages()
   }, [])
