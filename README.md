@@ -454,8 +454,10 @@ them go through the same runtime.
   `failed` and zero model spend.
 - **Budget reservation.** Before every model call, the estimated max
   cost of the call is reserved against the run budget (`max_cost_usd`)
-  and the workspace hard limit. A call that would exceed either is
-  blocked before the provider is called.
+  and the workspace hard limit. The reservation is a held row written
+  under a per-workspace lock, so parallel runs count each other's
+  held money and cannot race the same cap. A call that would exceed
+  either is blocked before the provider is called.
 - **Approval pause.** A tool that writes (POST/PUT/PATCH/DELETE, an
   explicit destructive flag, or an MCP `destructiveHint`) pauses the
   run before executing. State is checkpointed and the run status
@@ -478,6 +480,12 @@ them go through the same runtime.
 - **Tool-output rail.** A tool result carrying instruction-like text
   has those lines stripped before it re-enters the reasoning loop. The
   full result stays in the trace.
+- **Injection policy.** Tool output is untrusted content. Once a run
+  has consumed it, the run is tainted and a destructive or egress
+  tool needs human approval even when exempted, so planted
+  instructions in a page or ticket cannot reach an exit on the
+  model's say-so. Opt out with
+  `config.guardrails.injection_policy: "off"`.
 - **Audit trail.** Every tool call is written to the audit log (caller,
   tool, redacted args, status, duration, run id) and every run step
   carries the caller's user id, so the run trace answers who called
@@ -486,7 +494,8 @@ them go through the same runtime.
 Per-agent config lives in `config.guardrails`: `input_rail` (default
 true), `output_schema`, `output_max_retries`, `approval_mode`
 (`destructive` default, `all`, or `none`),
-`approval_required_tools`, `approval_exempt_tools`.
+`approval_required_tools`, `approval_exempt_tools`,
+`injection_policy` (`approval` default, or `off`).
 
 ## Teams (supervisor)
 

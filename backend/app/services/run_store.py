@@ -39,7 +39,7 @@ RUN_STATUSES = ("pending", "running", "completed", "failed", "cancelled", "pause
 # "manual" is the default: the browser UI and curl without a value.
 # "schedule" is set by the scheduler, "api" by an external caller that
 # says so in the request body, "webhook" by a webhook trigger.
-TRIGGER_SOURCES = ("manual", "api", "schedule", "webhook")
+TRIGGER_SOURCES = ("manual", "api", "schedule", "webhook", "replay", "fork")
 
 
 def resolve_agent_name(db: AnyDB, run: dict) -> str | None:
@@ -192,6 +192,15 @@ async def create_run(
         "pending_approval": None,
         "approval_decision": None,
         "checkpoint": None,
+        # Per-step checkpoint snapshots for fork-from-step, keyed by
+        # step seq. Capped in checkpoint_run so a long run cannot
+        # grow the row without bound.
+        "step_checkpoints": {},
+        # Lineage when this run was forked from another run's step.
+        "forked_from": None,
+        # Injection policy taint: set once untrusted tool output
+        # enters the run, never cleared within the run.
+        "untrusted_content": None,
     })
     db.add(RUNS, run)
     return run
@@ -268,6 +277,15 @@ async def create_gateway_run(
         "pending_approval": None,
         "approval_decision": None,
         "checkpoint": None,
+        # Per-step checkpoint snapshots for fork-from-step, keyed by
+        # step seq. Capped in checkpoint_run so a long run cannot
+        # grow the row without bound.
+        "step_checkpoints": {},
+        # Lineage when this run was forked from another run's step.
+        "forked_from": None,
+        # Injection policy taint: set once untrusted tool output
+        # enters the run, never cleared within the run.
+        "untrusted_content": None,
     }
     if run_id:
         row["id"] = run_id
@@ -526,6 +544,22 @@ def checkpoint_run(db: AnyDB, run: dict, messages: list[dict]) -> dict:
         "completion_tokens": run.get("completion_tokens") or 0,
         "cost_usd": run.get("cost_usd") or 0.0,
     }
+    # Fork-from-step snapshot: the same scrubbed messages keyed by
+    # the step they follow. Last 50 steps kept; older forks get a
+    # clear error from the fork endpoint instead of a wrong state.
+    snapshots = dict(run.get("step_checkpoints") or {})
+    # Size guard: snapshots are full message lists, and a run row is
+    # one document. Past roughly 200KB of context the snapshot is
+    # skipped and that step simply is not forkable; the latest
+    # checkpoint above still resumes the run itself.
+    import json as _json
+
+    if len(_json.dumps(scrubbed, default=str)) <= 200_000:
+        snapshots[str(run.get("step_count") or 0)] = scrubbed
+    if len(snapshots) > 50:
+        for key in sorted(snapshots, key=lambda k: int(k))[: len(snapshots) - 50]:
+            snapshots.pop(key, None)
+    run["step_checkpoints"] = snapshots
     _merge_control_flags(db, run)
     db.set(RUNS, run["id"], run)
     return run
@@ -603,6 +637,7 @@ async def add_step(db: AnyDB, run: dict, step: dict) -> dict:
         "idempotency_key": step.get("idempotency_key"),
         "deduped": bool(step.get("deduped")),
         "handoff": step.get("handoff"),
+        "trust": step.get("trust"),
     })
     db.add(RUN_STEPS, row)
     run["step_count"] = seq
@@ -739,6 +774,12 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
         "pending_approval": run.get("pending_approval"),
         "handoff": run.get("handoff"),
         "replay_of": run.get("replay_of"),
+        "forked_from": run.get("forked_from"),
+        "untrusted_content": run.get("untrusted_content"),
+        "forkable_steps": sorted(
+            int(k) for k in (run.get("step_checkpoints") or {}).keys()
+            if str(k).isdigit()
+        ),
         "tool_verification": run.get("tool_verification"),
         "approval_decision": run.get("approval_decision"),
         "last_approval": run.get("last_approval"),
@@ -767,6 +808,7 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
                 "idempotency_key": s.get("idempotency_key"),
                 "deduped": bool(s.get("deduped")),
                 "handoff": s.get("handoff"),
+                "trust": s.get("trust"),
                 "created_at": s.get("created_at"),
             }
             for s in (steps or [])

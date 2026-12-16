@@ -1160,6 +1160,15 @@ async def run_agent_stream(
                         result_for_model = result
                     elif decision is None:
                         needs, reason = guardrails.requires_approval(tool, agent)
+                        if not needs:
+                            # Injection policy outside the model: once
+                            # untrusted tool output entered this run, a
+                            # destructive or egress call needs a human
+                            # even if the tool was exempted.
+                            needs, reason = guardrails.injection_policy_gate(
+                                tool, agent,
+                                bool((run.get("untrusted_content") or {}).get("tainted")),
+                            )
                         if needs:
                             run["pending_approval"] = {
                                 "tool": fn_name,
@@ -1170,6 +1179,7 @@ async def run_agent_stream(
                                 "expires_at": _approval_expiry_iso(),
                                 "reason": reason,
                                 "args_redacted": guardrails.redact_args(args),
+                                "untrusted_content": run.get("untrusted_content"),
                             }
                             run_store.checkpoint_run(db, run, [m.model_dump() for m in messages])
                             await run_store.add_step(db, run, {
@@ -1267,6 +1277,20 @@ async def run_agent_stream(
                             ),
                         })
                         result_for_model = guardrails.sanitize_tool_output(result)
+                if result.get("ok") and tool is not None:
+                    # Trust label: every tool result is untrusted
+                    # content entering the model context. Mark the run
+                    # tainted once; the label never drops, so later
+                    # egress calls go through the injection policy.
+                    taint = dict(run.get("untrusted_content") or {})
+                    sources = list(taint.get("sources") or [])
+                    if fn_name not in sources:
+                        sources.append(fn_name)
+                    run["untrusted_content"] = {
+                        "tainted": True,
+                        "sources": sources,
+                        "first_at": taint.get("first_at") or now_iso(),
+                    }
                 tool_calls_out.append({
                     "tool": fn_name,
                     "args": args,
@@ -1288,8 +1312,8 @@ async def run_agent_stream(
                     "duration_ms": duration_ms,
                     "error_message": None if result.get("ok") else str(result.get("error") or "tool call failed"),
                     "attempts": attempts,
+                    "trust": "untrusted_tool_output" if tool is not None else None,
                 })
-                run_store.checkpoint_run(db, run, [m.model_dump() for m in messages])
                 events.append({
                     "type": "tool_call_completed",
                     "run_id": str(run["id"]),
@@ -1303,6 +1327,11 @@ async def run_agent_stream(
                     content=json.dumps(result_for_model, default=str),
                     tool_call_id=tc_id,
                 ))
+                # Checkpoint after the tool result lands in context:
+                # the snapshot for this step is a valid message list
+                # a fork can continue from, not an assistant tool call
+                # with no result behind it.
+                run_store.checkpoint_run(db, run, [m.model_dump() for m in messages])
             return "done", events
 
         # ─── Input rail: fresh runs only, before any model spend ──

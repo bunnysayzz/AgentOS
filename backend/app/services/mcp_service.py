@@ -675,6 +675,7 @@ def _record_call(
     trace_id: str | None = None,
     user_id: str | None = None,
     ab_variant_id: str | None = None,
+    tool_names: list[str] | None = None,
 ) -> dict:
     """Persist an LLM call record to Firestore.
 
@@ -710,6 +711,10 @@ def _record_call(
         "eval_run_id": str(eval_run_id) if eval_run_id else None,
         "trace_id": str(trace_id) if trace_id else None,
         "ab_variant_id": str(ab_variant_id) if ab_variant_id else None,
+        # Tools this model call invoked, for cost attribution by tool.
+        # Empty for a plain answer; the breakdown splits the call cost
+        # evenly across the distinct names.
+        "tool_names": sorted({str(t) for t in (tool_names or []) if t}),
         "duration_ms": duration_ms,
         "is_cached": False,
         "is_error": is_error,
@@ -1337,7 +1342,7 @@ async def _enforce_reservation(
     user_id: str | None = None,
     standalone: bool = False,
     tools: list[dict] | None = None,
-) -> None:
+) -> str | None:
     """The one budget enforcement point, inside the gateway.
 
     Runs exactly once per model call, before any provider is called.
@@ -1360,10 +1365,12 @@ async def _enforce_reservation(
         for child_id in run.get("child_run_ids") or []:
             run_cost += run_store.ledger_usage(db, str(child_id))["cost_usd"]
     try:
-        guardrails.check_reservation(
+        return guardrails.reserve_budget(
             db, workspace_id, budget or {}, run_cost,
             model, messages, max_tokens,
             agent_id=agent_id, user_id=user_id, tools=tools,
+            run_id=str(run["id"]),
+            parent_run_id=run.get("parent_run_id"),
         )
     except guardrails.BudgetExceededError as exc:
         if standalone:
@@ -1688,7 +1695,7 @@ async def route(
         # Reservation assumes a cap; the provider call must send the
         # same cap or actual spend can blow past the reservation.
         request.max_tokens = 1024
-    await _enforce_reservation(
+    reservation_id = await _enforce_reservation(
         db, run, workspace_id, budget,
         request.model, request.messages, request.max_tokens,
         agent_id=agent_id, user_id=user_id, standalone=standalone,
@@ -1895,7 +1902,17 @@ async def route(
                 trace_id=trace_id,
                 user_id=user_id,
                 ab_variant_id=ab_variant["id"] if ab_variant is not None else None,
+                tool_names=[
+                    str((tc.get("function") or {}).get("name") or "")
+                    for tc in (message.get("tool_calls") or [])
+                    if isinstance(tc, dict)
+                ],
             )
+            # Ledger row landed: real spend counts now, the held
+            # estimate must stop counting.
+            from app.services import guardrails as _guardrails
+
+            _guardrails.settle_reservation(db, reservation_id)
 
             # A/B routing: record which variant served this request, so
             # the results ledger is fed by real traffic, not by hand.
@@ -2002,6 +2019,9 @@ async def route(
         final_status = 429
         final_retry_after = rate_limit_retry_after
     if not simulate_on_failure:
+        from app.services import guardrails as _guardrails
+
+        _guardrails.settle_reservation(db, reservation_id)
         if standalone:
             await _finish_gateway_run(
                 db, run,
@@ -2043,6 +2063,9 @@ async def route(
         user_id=user_id,
         ab_variant_id=ab_variant["id"] if ab_variant is not None else None,
     )
+    from app.services import guardrails as _guardrails
+
+    _guardrails.settle_reservation(db, reservation_id)
 
     if standalone:
         await _finish_gateway_run(
@@ -2303,7 +2326,7 @@ async def stream_chat_completion(
         # creates the run row now, so the check lives here, once.
         if not request.max_tokens:
             request.max_tokens = 1024
-        await _enforce_reservation(
+        reservation_id = await _enforce_reservation(
             db, gateway_run, workspace_id, None,
             request.model, request.messages, request.max_tokens,
             agent_id=agent_id, user_id=user_id, standalone=True,
@@ -2453,6 +2476,9 @@ async def stream_chat_completion(
                 cost_usd=cost_usd, duration_ms=duration_ms,
             )
 
+            from app.services import guardrails as _guardrails
+
+            _guardrails.settle_reservation(db, reservation_id)
             yield {
                 "type": "done",
                 "model": actual_model,
@@ -2523,6 +2549,9 @@ async def stream_chat_completion(
         status="failed",
         error_message=final_error,
     )
+    from app.services import guardrails as _guardrails
+
+    _guardrails.settle_reservation(db, reservation_id)
     yield {"type": "error", "message": final_error}
 
 

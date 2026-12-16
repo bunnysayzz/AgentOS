@@ -17,8 +17,12 @@ so estimates and recorded costs never disagree about a model price.
 import json
 import logging
 import re
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
 
 from app.core import deployment
+from app.core.collections import BUDGET_RESERVATIONS
 
 logger = logging.getLogger(__name__)
 
@@ -225,6 +229,11 @@ def guardrail_config(agent: dict | None) -> dict:
         # Anti-fabrication: final answers claiming a tool action that
         # never ran get sent back to the model. On unless switched off.
         "tool_verification": raw.get("tool_verification", True),
+        # Injection policy: "approval" (default) forces a human decision
+        # before a destructive or egress tool runs in a run that already
+        # consumed untrusted tool output. "off" restores the old
+        # behaviour for agents whose owner accepts the risk.
+        "injection_policy": str(raw.get("injection_policy") or "approval").lower(),
     }
 
 
@@ -279,6 +288,61 @@ def is_destructive_tool(tool: dict) -> bool:
         return True
     method = str(parameters.get("method") or "GET").upper()
     return method in _WRITE_METHODS
+
+
+# Builtin tools that send data outside the platform even though they
+# only read: the query itself is the exit. A tainted run asking web
+# search for a string built from private data exfiltrates it.
+_EGRESS_BUILTIN_SLUGS = {"web-search", "web-extract", "github-search"}
+
+
+def is_egress_tool(tool: dict) -> bool:
+    """True when calling this tool can move data outside the platform.
+
+    Destructive tools qualify by definition. So do read tools that
+    talk to the outside: an HTTP tool with a URL, a connector or MCP
+    tool (the server sees the args), and the builtin search/fetch
+    tools whose query leaves the box. Pure local builtins
+    (calculator, datetime, formatters) do not.
+    """
+    if is_destructive_tool(tool):
+        return True
+    slug = str(tool.get("slug") or "")
+    if slug in _EGRESS_BUILTIN_SLUGS or any(
+        slug.startswith(s + "-") for s in _EGRESS_BUILTIN_SLUGS
+    ):
+        return True
+    parameters = tool.get("parameters") or {}
+    if parameters.get("connector_connection_id") or parameters.get("mcp_server_id"):
+        return True
+    if parameters.get("url") or parameters.get("endpoint"):
+        return True
+    return False
+
+
+def injection_policy_gate(tool: dict, agent: dict | None, tainted: bool) -> tuple[bool, str]:
+    """Policy outside the model for runs that ate untrusted content.
+
+    Tool output is untrusted by default (it can carry instructions
+    planted by whoever wrote the page, ticket or API response). Once
+    it enters a run, the run is tainted and labels never drop: a
+    later destructive or egress tool call needs a human decision
+    even when the agent exempted the tool or set approval mode none.
+    That is the lethal-trifecta break: private data plus untrusted
+    content may not reach an exit on the model's say-so alone.
+    """
+    if not tainted:
+        return False, ""
+    if guardrail_config(agent).get("injection_policy") == "off":
+        return False, ""
+    if is_egress_tool(tool):
+        label = tool.get("slug") or tool.get("name") or "tool"
+        return True, (
+            f"injection policy: this run already consumed untrusted tool "
+            f"output, so '{label}' needs approval before it can send "
+            f"data out or change state"
+        )
+    return False, ""
 
 
 def requires_approval(tool: dict, agent: dict | None) -> tuple[bool, str]:
@@ -365,31 +429,111 @@ def estimate_call_cost_usd(model: str, messages, max_tokens: int | None, db=None
     )
 
 
-def check_reservation(
-    db, workspace_id: str | None, budget: dict, run_cost_usd: float, model: str, messages, max_tokens: int | None,
-    agent_id: str | None = None, user_id: str | None = None, tools=None,
-) -> None:
-    """Reserve the next call against every budget that applies.
+# ─── Atomic reservation rows ────────────────────────────────────
+#
+# check_reservation alone is a read: two parallel runs both read the
+# same ledger, both fit, both call, cap blown. reserve_budget closes
+# that: under a per-workspace lock row (set_if_absent is atomic on
+# every backend) it re-reads ledger spend plus held reservations,
+# and only then writes its own held row. The next run sees that row
+# and counts it. Settle flips the row to settled once the ledger row
+# lands, so money is never counted twice for long. A held row
+# expires after RESERVATION_TTL_SECONDS, so a crashed process cannot
+# wedge a workspace forever; the lock lease is short for the same
+# reason.
 
-    Raises :class:`BudgetExceededError` before the provider call when
-    the run budget or the workspace hard limit would be exceeded by
-    the estimated max cost of the next call. Parallel runs share the
-    workspace ledger, so each call re-reads it: two runs racing the
-    same cap both see the other's spend on their next call.
+RESERVATION_TTL_SECONDS = 600
+_LOCK_LEASE_SECONDS = 30
+_LOCK_WAIT_SECONDS = 10
 
-    A per-agent or per-user cap blocks only that agent or user: the
-    check reads that scope's spend from the same llm_calls ledger and
-    never touches other agents' or users' runs.
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(dt: datetime) -> str:
+    return dt.isoformat().replace("+00:00", "Z")
+
+
+def held_reservations(db, workspace_id: str | None) -> list[dict]:
+    """Unexpired held reservation rows for a workspace."""
+    if not workspace_id:
+        return []
+    now = _iso(_now())
+    return [
+        row
+        for row in db.query(BUDGET_RESERVATIONS, "workspace_id", str(workspace_id))
+        if row.get("status") == "held" and str(row.get("expires_at") or "") > now
+    ]
+
+
+def _held_sum(rows: list[dict], **scope) -> float:
+    total = 0.0
+    for row in rows:
+        if all(str(row.get(k) or "") == str(v) for k, v in scope.items() if v):
+            total += float(row.get("amount_usd") or 0.0)
+    return total
+
+
+def _acquire_budget_lock(db, workspace_id: str) -> str:
+    """Take the per-workspace budget lock or raise BudgetExceededError.
+
+    The lock row id is deterministic, set_if_absent picks one winner.
+    An expired lease (holder crashed) is deleted and retried; two
+    stealers race on set_if_absent again, still one winner.
     """
-    estimate = estimate_call_cost_usd(model, messages, max_tokens, db=db, tools=tools)
+    lock_id = f"lock:{workspace_id}"
+    deadline = time.monotonic() + _LOCK_WAIT_SECONDS
+    while True:
+        won = db.set_if_absent(BUDGET_RESERVATIONS, lock_id, {
+            "id": lock_id,
+            "kind": "lock",
+            "status": "lock",
+            "workspace_id": str(workspace_id),
+            "expires_at": _iso(_now() + timedelta(seconds=_LOCK_LEASE_SECONDS)),
+        })
+        if won:
+            return lock_id
+        current = db.get(BUDGET_RESERVATIONS, lock_id)
+        if current is None:
+            continue
+        if str(current.get("expires_at") or "") <= _iso(_now()):
+            db.delete(BUDGET_RESERVATIONS, lock_id)
+            continue
+        if time.monotonic() >= deadline:
+            raise BudgetExceededError(
+                "budget check is busy with another run in this workspace; "
+                "retry in a few seconds"
+            )
+        time.sleep(0.05)
+
+
+def _release_budget_lock(db, lock_id: str | None) -> None:
+    if lock_id:
+        try:
+            db.delete(BUDGET_RESERVATIONS, lock_id)
+        except Exception:  # noqa: BLE001 - lease expiry is the backstop
+            logger.warning("budget lock release failed for %s", lock_id)
+
+
+def _check_caps(
+    db, workspace_id, budget, run_cost_usd, estimate,
+    agent_id=None, user_id=None, run_id=None, parent_run_id=None,
+) -> None:
+    """Raise when ledger spend plus held reservations plus estimate
+    would pass any cap that applies. Caller holds the lock when it
+    needs the answer to stay true until its row lands."""
+    held = held_reservations(db, workspace_id)
     max_cost = budget.get("max_cost_usd")
-    if max_cost is not None and (run_cost_usd or 0.0) + estimate > float(max_cost):
-        raise BudgetExceededError(
-            f"run budget ${float(max_cost):g} would be exceeded by the next "
-            f"model call (estimated ${estimate:.6f}, already spent "
-            f"${(run_cost_usd or 0.0):.6f}). Lower max_tokens or raise "
-            "the run budget."
-        )
+    if max_cost is not None:
+        run_held = _held_sum(held, run_id=run_id) + _held_sum(held, parent_run_id=run_id)
+        if (run_cost_usd or 0.0) + run_held + estimate > float(max_cost):
+            raise BudgetExceededError(
+                f"run budget ${float(max_cost):g} would be exceeded by the next "
+                f"model call (estimated ${estimate:.6f}, already spent "
+                f"${(run_cost_usd or 0.0):.6f}, reserved ${run_held:.6f}). "
+                "Lower max_tokens or raise the run budget."
+            )
     if not workspace_id:
         return
     from app.services import budget_service
@@ -403,42 +547,141 @@ def check_reservation(
     user_limit = (settings.get("per_user_limits") or {}).get(str(user_id)) if user_id else None
     if monthly_limit is None and daily_limit is None and agent_limit is None and user_limit is None:
         return
+    total_held = _held_sum(held)
     if monthly_limit is not None:
         spent = budget_service.get_period_costs(db, str(workspace_id), "monthly")["total_cost_usd"]
-        if spent + estimate > float(monthly_limit):
+        if spent + total_held + estimate > float(monthly_limit):
             raise BudgetExceededError(
                 f"workspace monthly budget ${float(monthly_limit):g} would be "
                 f"exceeded by the next model call (estimated ${estimate:.6f}, "
-                f"already spent ${spent:.6f} this month)."
+                f"already spent ${spent:.6f} this month, reserved "
+                f"${total_held:.6f} by running calls)."
             )
     if daily_limit is not None:
         spent = budget_service.get_period_costs(db, str(workspace_id), "daily")["total_cost_usd"]
-        if spent + estimate > float(daily_limit):
+        if spent + total_held + estimate > float(daily_limit):
             raise BudgetExceededError(
                 f"workspace daily budget ${float(daily_limit):g} would be "
                 f"exceeded by the next model call (estimated ${estimate:.6f}, "
-                f"already spent ${spent:.6f} today)."
+                f"already spent ${spent:.6f} today, reserved "
+                f"${total_held:.6f} by running calls)."
             )
-    if agent_id:
-        if agent_limit is not None:
-            spent = budget_service.get_agent_spend(db, str(workspace_id), str(agent_id), "monthly")
-            if spent + estimate > float(agent_limit):
-                raise BudgetExceededError(
-                    f"agent budget ${float(agent_limit):g} would be exceeded "
-                    f"by the next model call (estimated ${estimate:.6f}, agent "
-                    f"already spent ${spent:.6f} this month). Other agents are "
-                    "not affected."
-                )
-    if user_id:
-        if user_limit is not None:
-            spent = budget_service.get_user_spend(db, str(workspace_id), str(user_id), "monthly")
-            if spent + estimate > float(user_limit):
-                raise BudgetExceededError(
-                    f"user budget ${float(user_limit):g} would be exceeded "
-                    f"by the next model call (estimated ${estimate:.6f}, user "
-                    f"already spent ${spent:.6f} this month). Other users are "
-                    "not affected."
-                )
+    if agent_id and agent_limit is not None:
+        spent = budget_service.get_agent_spend(db, str(workspace_id), str(agent_id), "monthly")
+        agent_held = _held_sum(held, agent_id=agent_id)
+        if spent + agent_held + estimate > float(agent_limit):
+            raise BudgetExceededError(
+                f"agent budget ${float(agent_limit):g} would be exceeded "
+                f"by the next model call (estimated ${estimate:.6f}, agent "
+                f"already spent ${spent:.6f} this month, reserved "
+                f"${agent_held:.6f}). Other agents are not affected."
+            )
+    if user_id and user_limit is not None:
+        spent = budget_service.get_user_spend(db, str(workspace_id), str(user_id), "monthly")
+        user_held = _held_sum(held, user_id=user_id)
+        if spent + user_held + estimate > float(user_limit):
+            raise BudgetExceededError(
+                f"user budget ${float(user_limit):g} would be exceeded "
+                f"by the next model call (estimated ${estimate:.6f}, user "
+                f"already spent ${spent:.6f} this month, reserved "
+                f"${user_held:.6f}). Other users are not affected."
+            )
+
+
+def _caps_apply(db, workspace_id, budget, agent_id=None, user_id=None) -> bool:
+    """True when any hard cap could bind this call. No cap, no row:
+    unlimited workspaces pay zero reservation writes."""
+    if budget.get("max_cost_usd") is not None:
+        return True
+    if not workspace_id:
+        return False
+    from app.services import budget_service
+
+    settings = budget_service.get_budget_settings(db, str(workspace_id))
+    if not settings.get("hard_limit"):
+        return False
+    if settings.get("monthly_limit_usd") is not None or settings.get("daily_limit_usd") is not None:
+        return True
+    if agent_id and (settings.get("per_agent_limits") or {}).get(str(agent_id)) is not None:
+        return True
+    if user_id and (settings.get("per_user_limits") or {}).get(str(user_id)) is not None:
+        return True
+    return False
+
+
+def reserve_budget(
+    db, workspace_id: str | None, budget: dict, run_cost_usd: float, model: str, messages, max_tokens: int | None,
+    agent_id: str | None = None, user_id: str | None = None, tools=None,
+    run_id: str | None = None, parent_run_id: str | None = None,
+) -> str | None:
+    """Atomically reserve the estimated max cost of the next call.
+
+    Returns the reservation row id to settle after the call, or None
+    when no hard cap applies (nothing to reserve against). Raises
+    BudgetExceededError before any provider spend when the call
+    would pass a cap, counting other runs' held reservations, so
+    parallel runs cannot race the same cap.
+    """
+    estimate = estimate_call_cost_usd(model, messages, max_tokens, db=db, tools=tools)
+    if not _caps_apply(db, workspace_id, budget, agent_id=agent_id, user_id=user_id):
+        return None
+    lock_id = _acquire_budget_lock(db, str(workspace_id)) if workspace_id else None
+    try:
+        _check_caps(
+            db, workspace_id, budget, run_cost_usd, estimate,
+            agent_id=agent_id, user_id=user_id,
+            run_id=run_id, parent_run_id=parent_run_id,
+        )
+        row_id = str(uuid.uuid4())
+        db.set(BUDGET_RESERVATIONS, row_id, {
+            "id": row_id,
+            "kind": "reservation",
+            "status": "held",
+            "workspace_id": str(workspace_id) if workspace_id else None,
+            "agent_id": str(agent_id) if agent_id else None,
+            "user_id": str(user_id) if user_id else None,
+            "run_id": str(run_id) if run_id else None,
+            "parent_run_id": str(parent_run_id) if parent_run_id else None,
+            "amount_usd": round(estimate, 6),
+            "model": model,
+            "expires_at": _iso(_now() + timedelta(seconds=RESERVATION_TTL_SECONDS)),
+        })
+        return row_id
+    finally:
+        _release_budget_lock(db, lock_id)
+
+
+def settle_reservation(db, reservation_id: str | None) -> None:
+    """Mark a held reservation settled: the ledger row now counts the
+    real spend, so the estimate must stop counting. Best effort; an
+    unsettled row expires on its own."""
+    if not reservation_id:
+        return
+    try:
+        row = db.get(BUDGET_RESERVATIONS, str(reservation_id))
+        if row is None or row.get("status") != "held":
+            return
+        row["status"] = "settled"
+        row["settled_at"] = _iso(_now())
+        db.set(BUDGET_RESERVATIONS, str(reservation_id), row)
+    except Exception:  # noqa: BLE001 - expiry is the backstop
+        logger.warning("budget reservation settle failed for %s", reservation_id)
+
+
+def check_reservation(
+    db, workspace_id: str | None, budget: dict, run_cost_usd: float, model: str, messages, max_tokens: int | None,
+    agent_id: str | None = None, user_id: str | None = None, tools=None,
+) -> None:
+    """Read-only cap check, held reservations included.
+
+    Kept for callers that only need the verdict. The gateway uses
+    reserve_budget, which makes the verdict stick with a row.
+    """
+    estimate = estimate_call_cost_usd(model, messages, max_tokens, db=db, tools=tools)
+    _check_caps(
+        db, workspace_id, budget, run_cost_usd, estimate,
+        agent_id=agent_id, user_id=user_id,
+    )
 
 
 # ─── Output validation (CrewAI guardrail shape) ──────────────────

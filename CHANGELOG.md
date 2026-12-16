@@ -2,6 +2,40 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.22 - 2026-12-16
+
+- Injection policy outside the model. Tool output is labelled
+  untrusted in the trace, and once a run has consumed it the run is
+  tainted: a destructive or egress tool (write tools, HTTP tools,
+  connector and MCP tools, web search) then needs human approval
+  even when the agent exempted it or set approval mode to none.
+  Opt out per agent with `config.guardrails.injection_policy: "off"`.
+- Atomic budget reservations. Reserving a call now writes a held
+  reservation row under a per-workspace lock, and held rows count
+  against monthly, daily, per-agent, per-user and run caps until
+  the call settles into the ledger. Parallel runs can no longer
+  race the same cap. Held rows expire after 10 minutes so a crashed
+  process cannot wedge a workspace. The Budget page shows how much
+  running calls have reserved.
+- Approval edit-args UI. The Playground run inspector shows the
+  exact pending tool and arguments, editable as JSON, with an
+  Edit args and approve action. Invalid JSON is caught in the
+  browser; the server still validates edited args against the tool
+  schema before anything runs.
+- Fork from step. Runs checkpoint after every step, and the trace
+  offers Fork from here on forkable steps: a new run continues from
+  that exact context, optionally with an edited instruction, and
+  the original run stays untouched. Runs from before per-step
+  checkpoints get a clear error naming the forkable steps.
+- Cost attribution. The ledger stamps the tools each model call
+  invoked, and the Budget page now breaks spend down by tool
+  (split evenly across tools a call invoked), by run outcome and
+  by trigger source, plus cost per completed run. Same numbers on
+  REST and GraphQL.
+- Empty Memory and Evaluations pages teach the first step: what
+  memory is for, how to save or create a session, how suites,
+  cases and runs fit together, and the Make test from run shortcut.
+
 ## v0.4.21 - 2026-12-16
 
 - Contrast pass. Muted text tokens now meet WCAG AA in both themes

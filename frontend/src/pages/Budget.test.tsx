@@ -417,3 +417,43 @@ describe('Budget names, caps and alert labels', () => {
     )
   })
 })
+
+describe('Budget cost attribution', () => {
+  it('shows tool, outcome, trigger, cost per completed run and reservations', async () => {
+    mockBudget({
+      monthly_limit_usd: 25,
+      daily_limit_usd: 5,
+      alert_threshold_pct: 80,
+      hard_limit: true,
+      alert_webhook: null,
+    })
+    ;(fetchBudget as any).mockResolvedValue({
+      budget: { monthly_limit_usd: 25, daily_limit_usd: 5, alert_threshold_pct: 80, hard_limit: true, alert_webhook: null },
+      monthly: EMPTY_COSTS,
+      daily: EMPTY_COSTS,
+      alerts: [],
+      blocked: false,
+      per_agent: [],
+      per_user: [],
+      active_reservations: { count: 2, amount_usd: 0.5 },
+    })
+    ;(fetchCostBreakdown as any).mockResolvedValue({
+      total_cost_usd: 1.75,
+      total_calls: 3,
+      completed_runs: 1,
+      cost_per_completed_run_usd: 1.75,
+      by_agent: [],
+      by_user: [],
+      by_tool: [{ label: 'calculator', name: 'calculator', calls: 1.5, tokens: 30, cost_usd: 0.75 }],
+      by_outcome: [{ label: 'completed', name: 'completed', calls: 2, tokens: 40, cost_usd: 1.5 }],
+      by_trigger: [{ label: 'api', name: 'api', calls: 2, tokens: 40, cost_usd: 1.5 }],
+    })
+    renderBudget()
+    await waitFor(() => expect(screen.getByText('Cost by Tool (This Month)')).toBeInTheDocument())
+    expect(screen.getByText('Cost by Outcome (This Month)')).toBeInTheDocument()
+    expect(screen.getByText('Cost by Trigger (This Month)')).toBeInTheDocument()
+    expect(screen.getByText('calculator')).toBeInTheDocument()
+    expect(screen.getByTestId('cost-per-completed-run')).toHaveTextContent('per completed run')
+    expect(screen.getByTestId('active-reservations')).toHaveTextContent('2 running call(s) have reserved')
+  })
+})

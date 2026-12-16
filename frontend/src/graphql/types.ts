@@ -123,6 +123,11 @@ export type AbTestVariantUpdateInput = {
   name?: InputMaybe<Scalars['String']['input']>;
 };
 
+export type ActiveReservations = {
+  amountUsd: Scalars['Float']['output'];
+  count: Scalars['Int']['output'];
+};
+
 export type AdminAuditEntry = {
   action?: Maybe<Scalars['String']['output']>;
   actor?: Maybe<Scalars['String']['output']>;
@@ -422,6 +427,7 @@ export type BackupCodesPayload = {
 };
 
 export type Budget = {
+  activeReservations: ActiveReservations;
   alerts: Array<BudgetAlert>;
   blocked: Scalars['Boolean']['output'];
   budget: BudgetSettings;
@@ -517,7 +523,12 @@ export type ContinueRunPayload = {
 
 export type CostBreakdown = {
   byAgent: Array<AgentCostEntry>;
+  byOutcome: Array<LabelledCostEntry>;
+  byTool: Array<LabelledCostEntry>;
+  byTrigger: Array<LabelledCostEntry>;
   byUser: Array<UserCostEntry>;
+  completedRuns: Scalars['Int']['output'];
+  costPerCompletedRunUsd?: Maybe<Scalars['Float']['output']>;
   period: Scalars['String']['output'];
   periodLabel: Scalars['String']['output'];
   startDate: Scalars['String']['output'];
@@ -966,6 +977,14 @@ export type InvokeMcpToolPayload = {
   data?: Maybe<Scalars['JSON']['output']>;
   error?: Maybe<Scalars['String']['output']>;
   ok: Scalars['Boolean']['output'];
+};
+
+export type LabelledCostEntry = {
+  calls: Scalars['Float']['output'];
+  costUsd: Scalars['Float']['output'];
+  label: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  tokens: Scalars['Int']['output'];
 };
 
 export type LogoutPayload = {

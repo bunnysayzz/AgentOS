@@ -519,7 +519,7 @@ async def test_enforce_reservation_counts_child_spend(db_session, test_workspace
 
     captured = {}
     monkeypatch.setattr(
-        guardrails, "check_reservation",
+        guardrails, "reserve_budget",
         lambda db, ws, budget, run_cost, model, messages, max_tokens, **kw: captured.setdefault("run_cost", run_cost),
     )
 

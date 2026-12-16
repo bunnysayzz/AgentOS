@@ -48,6 +48,8 @@ describe('Evaluations', () => {
     renderPage()
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Evaluations')
     expect(await screen.findByText('No evaluation suites yet')).toBeInTheDocument()
+    expect(await screen.findByTestId('eval-empty-guidance')).toBeInTheDocument()
+    expect(screen.getByText(/Make test from run/)).toBeInTheDocument()
   })
 
   it('auto-runs a selected run via the execute endpoint', async () => {

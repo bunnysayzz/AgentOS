@@ -604,6 +604,12 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
                 toast.success('Replay started', `New run ${String(r.data.run_id || '').slice(0, 8)} is running in the background. Tool side effects run again for real.`)
               } catch (err) { toast.error('Replay failed', apiErrorDetail(err)) }
             }}
+            onFork={async (runId, fromStep) => {
+              try {
+                const r = await api.post(`/workspaces/${wsId}/agents/${agentId}/runs/${runId}/fork`, { from_step: fromStep, mode: 'background' })
+                toast.success('Fork started', `New run ${String(r.data.run_id || '').slice(0, 8)} continues from step ${fromStep}. The original run is untouched.`)
+              } catch (err) { toast.error('Fork failed', apiErrorDetail(err)) }
+            }}
             onMakeTest={async (runId) => {
               try {
                 const r = await api.post(`/workspaces/${wsId}/agents/${agentId}/runs/${runId}/make-test-case`, {})

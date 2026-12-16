@@ -276,7 +276,14 @@ function MemoryContent({ wsId }: { wsId: string }) {
         {sessionsLoading ? (
           <div className="space-y-2">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-14 rounded-xl" />)}</div>
         ) : sessionList.length === 0 ? (
-          <p className="text-sm text-surface-500 py-4 text-center">No sessions yet. Sessions appear here after an agent chat stores memory, or save your first entry above.</p>
+          <div className="py-4" data-testid="memory-empty-guidance">
+            <p className="text-sm text-surface-300 text-center">No memory yet. Memory is what your agents remember between chats.</p>
+            <ol className="mt-3 space-y-1.5 text-sm text-surface-400 list-decimal list-inside max-w-xl mx-auto">
+              <li>Save a first entry above, for example a fact or preference an agent should keep.</li>
+              <li>Or run an agent in the <Link to="/playground" className="text-primary-400 hover:text-primary-300">Playground</Link>; the chat becomes a session here.</li>
+              <li>Pin entries that must survive compression. Pending entries need your review before agents can recall them.</li>
+            </ol>
+          </div>
         ) : (
           <div className="space-y-2 mb-4">
             {sessionList.map((s) => (

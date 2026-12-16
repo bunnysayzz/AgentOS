@@ -37,3 +37,24 @@ describe('RunList batch 2 actions', () => {
     expect(onMakeTest).toHaveBeenCalledWith('run-12345678')
   })
 })
+
+describe('RunList fork from step', () => {
+  it('offers fork only on forkable steps and fires with the seq', () => {
+    const onFork = vi.fn()
+    const forkable: PublicRun = {
+      ...run,
+      forkable_steps: [2],
+      steps: [
+        { seq: 1, kind: 'model', name: 'model turn 1', status: 'completed' },
+        { seq: 2, kind: 'tool', name: 'calculator', status: 'completed', tool_name: 'calculator', trust: 'untrusted_tool_output' },
+      ],
+    }
+    render(<RunList runs={[forkable]} onFork={onFork} />)
+    fireEvent.click(screen.getByText('completed'))
+    expect(screen.getByText(/untrusted output/)).toBeTruthy()
+    const buttons = screen.getAllByText('Fork from here')
+    expect(buttons).toHaveLength(1)
+    fireEvent.click(buttons[0])
+    expect(onFork).toHaveBeenCalledWith('run-12345678', 2)
+  })
+})
