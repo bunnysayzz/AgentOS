@@ -84,7 +84,9 @@ describe('WorkspaceDetail - members', () => {
     expect(await screen.findByText('Owner', { selector: 'span.chip' })).toBeInTheDocument()
 
     // Owner's role selector is disabled and shows Owner; member's is editable.
-    const selects = await screen.findAllByRole('combobox')
+    // Wait for the member rows: the invite role select renders first.
+    await screen.findByText('ada')
+    const selects = screen.getAllByRole('combobox')
     const ownerSelect = selects.find((s) => (s as HTMLSelectElement).value === 'owner') as HTMLSelectElement
     expect(ownerSelect).toBeDisabled()
     const memberSelect = selects.find((s) => (s as HTMLSelectElement).value === 'member') as HTMLSelectElement
