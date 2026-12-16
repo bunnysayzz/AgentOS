@@ -39,6 +39,7 @@ from app.services import (
     agent_service,
     agent_team_service,
     orchestrator_service,
+    run_queue,
     run_store,
 )
 
@@ -293,7 +294,12 @@ async def resolve_run_agent(
         from app.services.execution_engine import schedule
 
         schedule(
-            ctx.db, lambda: _run_background(ctx.db, agent, run, body, caller_id)
+            ctx.db,
+            lambda: _run_background(ctx.db, agent, run, body, caller_id),
+            job=run_queue.descriptor(
+                "agent_run", run["id"], agent.get("workspace_id"),
+                run_queue.run_payload(body, caller_id),
+            ),
         )
         return _invocation_payload(
             {
@@ -388,6 +394,10 @@ async def resolve_run_orchestrator(
             lambda: _run_orchestrator_background(
                 ctx.db, orchestrator, run, body, caller_id
             ),
+            job=run_queue.descriptor(
+                "orchestrator_run", run["id"], orchestrator.get("workspace_id"),
+                run_queue.run_payload(body, caller_id),
+            ),
         )
         return _invocation_payload(
             {
@@ -480,6 +490,10 @@ async def resolve_run_team(
         schedule(
             ctx.db,
             lambda: _run_team_background(ctx.db, team, run, body, caller_id),
+            job=run_queue.descriptor(
+                "team_run", run["id"], team.get("workspace_id"),
+                run_queue.run_payload(body, caller_id),
+            ),
         )
         return _invocation_payload(
             {

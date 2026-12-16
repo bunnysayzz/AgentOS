@@ -207,8 +207,14 @@ def _rows_in_period(db: AnyDB, workspace_id: str, period: str = "monthly") -> li
     """
     start_of_period, _ = _period_start(period)
     start_iso = normalize_iso(start_of_period.isoformat())
+    # Date-bounded targeted query (workspace_id + created_at composite
+    # index): the old shape read the workspace's whole ledger history
+    # on every budget check and filtered the period in Python, so
+    # quota burn grew with account age. The normalize filter stays as
+    # the correctness check for legacy timestamp spellings.
     return [
-        call for call in db.query(LLM_CALLS, "workspace_id", workspace_id)
+        call
+        for call in db.query_since(LLM_CALLS, "workspace_id", workspace_id, start_iso)
         if normalize_iso(call.get("created_at")) >= start_iso
         and call.get("created_at")
         and not call.get("is_error")

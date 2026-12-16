@@ -33,6 +33,7 @@ from app.services import (
     agent_service,
     agent_team_service,
     orchestrator_service,
+    run_queue,
     run_store,
     supervisor_service,
 )
@@ -300,6 +301,9 @@ async def update_schedule(db: AnyDB, schedule: dict, patch: dict) -> dict:
 
 async def delete_schedule(db: AnyDB, schedule: dict) -> None:
     schedule["deleted_at"] = now_iso()
+    # Disabled too, so the per-minute due-list query (enabled only)
+    # stops reading this row at all.
+    schedule["enabled"] = False
     db.set(RUN_SCHEDULES, schedule["id"], schedule)
 
 
@@ -340,10 +344,17 @@ async def _start_run(db: AnyDB, schedule: dict, trigger_source: str) -> dict:
         run = await run_store.create_run(
             db, agent, input_text, user_id=user_id, trigger_source=trigger_source,
         )
-        _schedule(db, lambda: agent_runtime.run_agent(
-            db, agent, input_text,
-            user_id=user_id, existing_run=run, trigger_source=trigger_source,
-        ))
+        _schedule(
+            db,
+            lambda: agent_runtime.run_agent(
+                db, agent, input_text,
+                user_id=user_id, existing_run=run, trigger_source=trigger_source,
+            ),
+            job=run_queue.descriptor(
+                "agent_run", run["id"], workspace_id,
+                {"input": input_text, "user_id": user_id, "trigger_source": trigger_source},
+            ),
+        )
         return run
     if target_type == "orchestrator":
         # Same start as the orchestrator runs endpoint in background
@@ -363,7 +374,7 @@ async def _start_run(db: AnyDB, schedule: dict, trigger_source: str) -> dict:
         body = OrchestratorRunCreate(
             input=input_text, mode="background", trigger_source=trigger_source,
         )
-        _schedule(db, lambda: _run_orchestrator_background(db, orchestrator, run, body, user_id))
+        _schedule(db, lambda: _run_orchestrator_background(db, orchestrator, run, body, user_id), job=run_queue.descriptor("orchestrator_run", run["id"], workspace_id, run_queue.run_payload(body, user_id)))
         return run
     team = await _load_target(db, workspace_id, target_type, str(schedule["target_id"]))
     supervisor = await agent_service.get_agent_by_id(db, str(team["supervisor_agent_id"]))
@@ -373,10 +384,17 @@ async def _start_run(db: AnyDB, schedule: dict, trigger_source: str) -> dict:
         db, supervisor, input_text,
         user_id=user_id, team_id=str(team["id"]), trigger_source=trigger_source,
     )
-    _schedule(db, lambda: supervisor_service.run_team(
-        db, team, input_text,
-        user_id=user_id, existing_run=run, trigger_source=trigger_source,
-    ))
+    _schedule(
+        db,
+        lambda: supervisor_service.run_team(
+            db, team, input_text,
+            user_id=user_id, existing_run=run, trigger_source=trigger_source,
+        ),
+        job=run_queue.descriptor(
+            "team_run", run["id"], workspace_id,
+            {"input": input_text, "user_id": user_id, "trigger_source": trigger_source},
+        ),
+    )
     return run
 
 
@@ -408,13 +426,22 @@ async def fire_due_schedules(db: AnyDB, now: datetime | None = None) -> int:
     """
     now = now or datetime.now(timezone.utc)
     fired = 0
-    for schedule in db.query(RUN_SCHEDULES):
-        if schedule.get("deleted_at") or not schedule.get("enabled", True):
+    # Targeted due-list: only enabled schedules are read each minute,
+    # never every schedule ever created (disabled, fired one-timers,
+    # deleted). Due-ness itself is still checked per row below,
+    # because next_run_at alone cannot express the missed-fire and
+    # once-schedule rules. Workspace checks are cached per tick.
+    workspace_deleted_cache: dict[str, bool] = {}
+    for schedule in db.query(RUN_SCHEDULES, "enabled", True):
+        if schedule.get("deleted_at"):
             continue
         # A deleted workspace must never fire again: the user cannot see
         # or disable the schedule afterwards (workspace access 404s),
         # so the tick retires it here instead of letting it spend.
-        if _workspace_is_deleted(db, schedule.get("workspace_id") or ""):
+        ws_key = str(schedule.get("workspace_id") or "")
+        if ws_key not in workspace_deleted_cache:
+            workspace_deleted_cache[ws_key] = _workspace_is_deleted(db, ws_key)
+        if workspace_deleted_cache[ws_key]:
             schedule["enabled"] = False
             schedule["deleted_at"] = now_iso()
             schedule["last_error"] = "workspace is deleted"

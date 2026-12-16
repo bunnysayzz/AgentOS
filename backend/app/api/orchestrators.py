@@ -45,6 +45,7 @@ from app.services import (
     orchestrator_runner,
     orchestrator_service,
     outbound_webhooks,
+    run_queue,
     run_store,
     supervisor_service,
 )
@@ -354,7 +355,7 @@ async def run_orchestrator_endpoint(
             session_id=body.session_id, user_id=user_id,
             orchestrator_id=str(orchestrator["id"]), trigger_source=body.trigger_source,
         )
-        _schedule(db, lambda: _run_orchestrator_background(db, orchestrator, run, body, user_id))
+        _schedule(db, lambda: _run_orchestrator_background(db, orchestrator, run, body, user_id), job=run_queue.descriptor("orchestrator_run", run["id"], orchestrator.get("workspace_id"), run_queue.run_payload(body, user_id)))
         return JSONResponse(
             status_code=status.HTTP_202_ACCEPTED,
             content={
@@ -373,7 +374,7 @@ async def run_orchestrator_endpoint(
             session_id=body.session_id, user_id=user_id,
             orchestrator_id=str(orchestrator["id"]), trigger_source=body.trigger_source,
         )
-        _schedule(db, lambda: _run_orchestrator_background(db, orchestrator, run, body, user_id))
+        _schedule(db, lambda: _run_orchestrator_background(db, orchestrator, run, body, user_id), job=run_queue.descriptor("orchestrator_run", run["id"], orchestrator.get("workspace_id"), run_queue.run_payload(body, user_id)))
         return StreamingResponse(_orchestrator_run_events(db, run), media_type="text/event-stream")
     try:
         result = await orchestrator_runner.run_orchestrator(
@@ -604,9 +605,16 @@ async def continue_orchestrator_run(
         }
     run_agent = await _get_run_agent(db, orchestrator)
     user_id = str(current_user.get("id") or "")
-    _schedule(db, lambda: _continue_orchestrator_background(
-        db, orchestrator, run, run_agent, user_id, decision,
-    ))
+    _schedule(
+        db,
+        lambda: _continue_orchestrator_background(
+            db, orchestrator, run, run_agent, user_id, decision,
+        ),
+        job=run_queue.descriptor(
+            "orchestrator_continue", run["id"], orchestrator.get("workspace_id"),
+            {"user_id": user_id, "decision": decision, "continue": True},
+        ),
+    )
     return {
         "run_id": str(run["id"]),
         "orchestrator_run_id": str(run["id"]),

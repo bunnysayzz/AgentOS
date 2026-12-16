@@ -125,6 +125,21 @@ async def lifespan(app: FastAPI):
     app.state.scheduler_task = scheduler_task
     app.state.scheduler_error = scheduler_error
 
+    # Durable queue recovery on the main loop: jobs queued or leased
+    # by the previous process dispatch now, not at the next scheduler
+    # tick. Best-effort and bounded by the queue's own claim/lease
+    # rules; the scheduler tick keeps recovering after this.
+    if settings.RUN_QUEUE_ENABLED:
+        async def _recover_queue():
+            try:
+                from app.services import run_queue
+
+                await run_queue.recover_once(make_db())
+            except Exception as e:
+                print(f"⚠️  Run queue recovery skipped: {e}")
+
+        asyncio.create_task(_recover_queue())
+
     # Hourly demo reset: the public demo workspace is re-seeded to seed
     # state every hour, so the guest banner's "data resets hourly" is
     # literally true. Guests are read-only and non-members cannot mutate
@@ -483,43 +498,76 @@ def _dedupe_cloned_agents_sync() -> None:
 
 
 async def _reap_orphaned_executions(db: AnyDB | None = None) -> None:
-    """Fail executions still in-flight from before a restart.
+    """Recover executions still in-flight from before a restart.
 
-    Pass a ``db`` handle for tests; defaults to the live Firestore wrapper.
+    Resumable rows are requeued on the durable run queue (agent runs
+    resume from their checkpoint, workflow executions from their
+    snapshot) instead of being failed outright: a deploy is not a
+    user error. Only rows that cannot be rebuilt (no agent, no
+    input, workflow and snapshot both gone, child/gateway rows) are
+    failed, with the same telemetry and webhook the old reaper sent.
+    Approval-parked and paused runs are left alone, and a run waiting
+    on an approval decision is parked, never auto-approved.
+
+    Pass a ``db`` handle for tests; defaults to the live wrapper.
+    Targeted status queries only: in-flight rows, never full scans.
     """
     from datetime import datetime, timedelta, timezone
 
     from app.core.enums import ExecutionStatus, WorkflowExecutionStatus
-    from app.services import agent_service, workflow_service
+    from app.services import agent_service, run_queue, workflow_service
 
     db = db or make_db()
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
     reaped = 0
+    requeued = 0
 
-    # Agent runs that have been idle since before the cutoff. Use
-    # started_at (falling back to created_at for never-started PENDING rows)
-    # so a long-queued run that only just began is not reaped. T7: the
-    # run row is the execution row, so reaping it reaps the execution.
-    # Approval-parked and paused runs are left alone, as before.
-    # A reaped run gets a telemetry event and a webhook, so the flip
-    # shows up somewhere besides the row itself.
     from app.services import agent_runtime, outbound_webhooks, run_store
+    from app.services.execution_engine import schedule
 
-    for row in db.query(run_store.RUNS):
-        if row.get("status") not in (
-            ExecutionStatus.RUNNING.value,
-            ExecutionStatus.PENDING.value,
-        ):
-            continue
-        if (row.get("started_at") or row.get("created_at") or "") < cutoff:
+    def _idle(row: dict) -> bool:
+        # started_at (falling back to created_at for never-started
+        # PENDING rows), so a long-queued run that only just began
+        # is not touched.
+        return (row.get("started_at") or row.get("created_at") or "") < cutoff
+
+    for status in (ExecutionStatus.PENDING.value, ExecutionStatus.RUNNING.value):
+        for row in db.query(run_store.RUNS, "status", status):
+            if not _idle(row):
+                continue
+            if row.get("pending_approval") and not row.get("approval_decision"):
+                row["status"] = ExecutionStatus.AWAITING_APPROVAL.value
+                run_store.save_run(db, row)
+                continue
+            desc = run_queue.orphan_descriptor_for_run(row)
+            agent = None
+            if desc is not None:
+                agent = await agent_service.get_agent_by_id(db, str(row["agent_id"]))
+                if agent is None or agent.get("deleted_at"):
+                    desc = None
+            if desc is not None:
+                if run_queue.active_job(db, desc["kind"], desc["target_id"]) is None:
+                    job = run_queue.enqueue(db, desc)
+                    if job is not None:
+                        schedule(
+                            db,
+                            lambda job=job: run_queue.dispatch(db, job),
+                            job=desc,
+                        )
+                        requeued += 1
+                continue
+            if row.get("parent_run_id"):
+                # Child runs are driven by their parent; the parent
+                # recovery re-delegates or fails honestly. Failing the
+                # child here would race that.
+                continue
             error = "Execution interrupted by service restart"
             run_store.finish_run(
                 db, row, ExecutionStatus.FAILED.value,
                 error_message=error,
             )
             try:
-                agent = None
-                if row.get("agent_id"):
+                if agent is None and row.get("agent_id"):
                     agent = await agent_service.get_agent_by_id(db, str(row["agent_id"]))
                 if agent is not None:
                     await agent_runtime._record_run_telemetry(db, row, agent, "failed", error)
@@ -541,16 +589,34 @@ async def _reap_orphaned_executions(db: AnyDB | None = None) -> None:
                 pass
             reaped += 1
 
-    # Same for workflow executions (respect approvals - leave those parked).
-    # A reaped execution is failed through the service (totals included)
-    # with a telemetry event and a webhook, not a bare status write.
-    for row in db.query(workflow_service.WORKFLOW_EXECUTIONS):
-        if row.get("status") not in (
-            WorkflowExecutionStatus.RUNNING.value,
-            WorkflowExecutionStatus.PENDING.value,
-        ):
-            continue
-        if (row.get("started_at") or row.get("created_at") or "") < cutoff:
+    for status in (
+        WorkflowExecutionStatus.PENDING.value,
+        WorkflowExecutionStatus.RUNNING.value,
+    ):
+        for row in db.query(workflow_service.WORKFLOW_EXECUTIONS, "status", status):
+            if not _idle(row):
+                continue
+            workflow = await workflow_service.get_workflow_by_id(
+                db, str(row.get("workflow_id") or "")
+            )
+            has_snapshot = bool((row.get("run_definition") or {}).get("dag_definition"))
+            if workflow is not None or has_snapshot:
+                desc = run_queue.descriptor(
+                    "workflow_execution", str(row["id"]),
+                    (row.get("run_definition") or {}).get("workspace_id")
+                    or (workflow or {}).get("workspace_id"),
+                    {"from_node": row.get("from_node")},
+                )
+                if run_queue.active_job(db, desc["kind"], desc["target_id"]) is None:
+                    job = run_queue.enqueue(db, desc)
+                    if job is not None:
+                        schedule(
+                            db,
+                            lambda job=job: run_queue.dispatch(db, job),
+                            job=desc,
+                        )
+                        requeued += 1
+                continue
             error = "Execution interrupted by service restart"
             await workflow_service.fail_execution(db, row, error)
             try:
@@ -567,9 +633,10 @@ async def _reap_orphaned_executions(db: AnyDB | None = None) -> None:
             )
             reaped += 1
 
+    if requeued:
+        print(f"♻️  Requeued {requeued} orphaned execution(s) on the durable run queue")
     if reaped:
         print(f"♻️  Reaped {reaped} orphaned execution(s) from the previous run")
-
 
 app = FastAPI(
     title=settings.PROJECT_NAME,

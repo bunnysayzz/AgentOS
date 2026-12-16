@@ -17,7 +17,7 @@ from app.schemas.workflow import (
     WorkflowResponse,
     WorkflowUpdate,
 )
-from app.services import workflow_node_registry, workflow_service
+from app.services import run_queue, workflow_node_registry, workflow_service
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/workflows",
@@ -216,7 +216,7 @@ async def start_execution(
         execution = await workflow_service.start_execution(db, execution)
         if auto_run:
             from app.services.execution_engine import run_workflow_execution, schedule
-            schedule(db, lambda: run_workflow_execution(db, str(execution["id"])))
+            schedule(db, lambda: run_workflow_execution(db, str(execution["id"])), job=run_queue.descriptor("workflow_execution", execution["id"], workspace.id))
         return WorkflowExecutionResponse.model_validate(execution)
     except workflow_service.WorkflowError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
@@ -255,7 +255,7 @@ async def resume_execution(
         if auto_run:
             from app.services.execution_engine import run_workflow_execution, schedule
 
-            schedule(db, lambda: run_workflow_execution(db, str(execution["id"])))
+            schedule(db, lambda: run_workflow_execution(db, str(execution["id"])), job=run_queue.descriptor("workflow_execution", execution["id"], workspace.id))
         return WorkflowExecutionResponse.model_validate(execution)
     except workflow_service.WorkflowError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
@@ -392,7 +392,7 @@ async def approve_execution(
         )
         # Resume the DAG from where it parked at the approval gate.
         from app.services.execution_engine import run_workflow_execution, schedule
-        schedule(db, lambda: run_workflow_execution(db, str(execution["id"])))
+        schedule(db, lambda: run_workflow_execution(db, str(execution["id"])), job=run_queue.descriptor("workflow_execution", execution["id"], workspace.id))
         return WorkflowExecutionResponse.model_validate(execution)
     except workflow_service.WorkflowError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)

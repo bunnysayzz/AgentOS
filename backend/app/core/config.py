@@ -376,6 +376,17 @@ class Settings(BaseSettings):
     SCHEDULER_ENABLED: bool = True
     SCHEDULER_INTERVAL_SECONDS: int = 60
 
+    # Durable run queue (app.services.run_queue): background runs are
+    # persisted as queue jobs with a lease + heartbeat before they start,
+    # so a deploy or restart requeues them instead of losing them. The
+    # concurrency cap bounds simultaneous background runs in this
+    # process (0 = unlimited); the lease is how long a claimed job may
+    # go without a heartbeat before another worker may reclaim it.
+    RUN_QUEUE_ENABLED: bool = True
+    RUN_QUEUE_MAX_CONCURRENT: int = 4
+    RUN_QUEUE_LEASE_SECONDS: int = 120
+    RUN_QUEUE_MAX_ATTEMPTS: int = 3
+
     # Hard cap (seconds) on each startup warmup (model-registry seed, Firebase
     # cert cache, orphan reaper). Warmups run in background worker threads and
     # are abandoned when they exceed this - a dead/expired Firebase credential

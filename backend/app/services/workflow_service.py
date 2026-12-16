@@ -1658,6 +1658,8 @@ async def rerun_execution_node(
     # so the engine can only be pulled in once the call is running.
     from app.services.execution_engine import run_workflow_execution, schedule
 
+    from app.services import run_queue
+
     schedule(
         db,
         lambda: run_workflow_execution(
@@ -1665,6 +1667,10 @@ async def rerun_execution_node(
             str(new_execution["id"]),
             from_node=str(node_id),
             input_override=input_override,
+        ),
+        job=run_queue.descriptor(
+            "workflow_execution", new_execution["id"], workflow.get("workspace_id"),
+            {"from_node": str(node_id), "input_override": input_override},
         ),
     )
     return new_execution

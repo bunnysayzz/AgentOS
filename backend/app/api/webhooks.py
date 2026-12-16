@@ -32,7 +32,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, sta
 
 from app.core.database import get_db
 from app.core.db import AnyDB
-from app.services import inbound_webhooks, webhook_debugger, workflow_service
+from app.services import inbound_webhooks, run_queue, webhook_debugger, workflow_service
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +94,7 @@ async def _start_agent_run(db: AnyDB, agent: dict, payload: Any) -> dict:
     run = await run_store.create_run(
         db, agent, body.input, mode="background", trigger_source="webhook",
     )
-    schedule(db, lambda: _run_background(db, agent, run, body, None))
+    schedule(db, lambda: _run_background(db, agent, run, body, None), job=run_queue.descriptor("agent_run", run["id"], agent.get("workspace_id"), run_queue.run_payload(body)))
     return {"status": "accepted", "run_id": str(run["id"]), "target_type": "agent",
             "target_id": str(agent["id"])}
 
@@ -111,7 +111,7 @@ async def _start_team_run(db: AnyDB, team: dict, payload: Any) -> dict:
         db, supervisor, body.input,
         team_id=str(team["id"]), trigger_source="webhook",
     )
-    schedule(db, lambda: _run_team_background(db, team, run, body, None))
+    schedule(db, lambda: _run_team_background(db, team, run, body, None), job=run_queue.descriptor("team_run", run["id"], team.get("workspace_id"), run_queue.run_payload(body)))
     return {"status": "accepted", "run_id": str(run["id"]), "target_type": "team",
             "target_id": str(team["id"])}
 
@@ -132,7 +132,7 @@ async def _start_orchestrator_run(db: AnyDB, orchestrator: dict, payload: Any) -
         db, run_agent, body.input,
         orchestrator_id=str(orchestrator["id"]), trigger_source="webhook",
     )
-    schedule(db, lambda: _run_orchestrator_background(db, orchestrator, run, body, None))
+    schedule(db, lambda: _run_orchestrator_background(db, orchestrator, run, body, None), job=run_queue.descriptor("orchestrator_run", run["id"], orchestrator.get("workspace_id"), run_queue.run_payload(body)))
     return {"status": "accepted", "run_id": str(run["id"]), "target_type": "orchestrator",
             "target_id": str(orchestrator["id"])}
 
@@ -258,7 +258,7 @@ async def trigger_webhook(
             execution = await workflow_service.start_execution(db, execution)
 
             from app.services.execution_engine import run_workflow_execution, schedule
-            schedule(db, lambda: run_workflow_execution(db, str(execution["id"])))
+            schedule(db, lambda: run_workflow_execution(db, str(execution["id"])), job=run_queue.descriptor("workflow_execution", execution["id"], workflow.get("workspace_id")))
 
             response = {
                 "status": "accepted",

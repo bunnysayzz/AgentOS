@@ -256,8 +256,23 @@ async def _count_live(db: AnyDB, coll: str, ws_id: str) -> int:
     tally after the list page had already dropped it. Count the live
     rows here, so the aggregate and the list can never disagree.
     """
-    rows = await asyncio.to_thread(db.query, coll, "workspace_id", str(ws_id))
-    return sum(1 for r in rows if not r.get("deleted_at"))
+    # Server-side count minus the soft-deleted rows: the aggregate
+    # reads no documents, and the deleted-row query is targeted
+    # (workspace_id + deleted_at composite index), so a dashboard
+    # load no longer downloads every agent/workflow/secret/artifact
+    # row in the workspace just to count the live ones. When the
+    # composite index is missing the db layer falls back to the
+    # workspace query and this stays correct, just less cheap.
+    total, deleted_rows = await asyncio.gather(
+        asyncio.to_thread(db.count, coll, "workspace_id", str(ws_id)),
+        asyncio.to_thread(
+            db.query_filters,
+            coll,
+            [("workspace_id", "==", str(ws_id)), ("deleted_at", ">=", "0")],
+        ),
+    )
+    deleted = sum(1 for r in deleted_rows if r.get("deleted_at"))
+    return max(total - deleted, 0)
 
 
 async def get_workspace_resource_counts(db: AnyDB, ws_id: str) -> dict:

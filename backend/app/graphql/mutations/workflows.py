@@ -30,7 +30,7 @@ from app.graphql.mutations.inputs import (
 )
 from app.graphql.types.workflow import Workflow, WorkflowExecution
 from app.schemas.workflow import WorkflowCreate, WorkflowUpdate
-from app.services import workflow_service
+from app.services import run_queue, workflow_service
 from app.services.workflow_service import InvalidDAGError, WorkflowError
 
 
@@ -83,7 +83,9 @@ def _schedule_workflow_run(ctx: GraphQLContext, execution: dict) -> None:
     from app.services.execution_engine import run_workflow_execution, schedule
 
     schedule(
-        ctx.db, lambda: run_workflow_execution(ctx.db, str(execution["id"]))
+        ctx.db,
+        lambda: run_workflow_execution(ctx.db, str(execution["id"])),
+        job=run_queue.descriptor("workflow_execution", execution["id"]),
     )
 
 
