@@ -1,0 +1,141 @@
+name: Demo capture
+
+# Manual only. Records the demo scenes (raw 1920x1080 video per scene,
+# click logs, 1x/2x stills) against a local-mode backend seeded via
+# the API, with a local mock LLM. No real keys, no deployment: the
+# provider points at 127.0.0.1 mock, the frontend env carries the
+# same dummy Firebase values as the e2e job.
+#
+# Expected layout in the repo:
+#   .github/workflows/demo-capture.yml   (this file)
+#   .github/demo-capture/mock_llm.py
+#   .github/demo-capture/seed.py
+#   .github/demo-capture/record.mjs
+# Change DEMO_CAPTURE_DIR below if the scripts land elsewhere.
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenes:
+        description: 'Comma-separated scenes (blank = all)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  DEMO_CAPTURE_DIR: .github/demo-capture
+  CAPTURE_OUT: ${{ github.workspace }}/capture-output
+  VITE_LOCAL_MODE: '1'
+
+jobs:
+  capture:
+    name: Record demo scenes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.lock
+
+      - name: Check ffmpeg (preinstalled on the runner)
+        run: ffmpeg -version | head -1
+
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.lock
+
+      # Same env as the e2e job in ci.yml: local mode, SQLite,
+      # synthetic local user, dummy Firebase values so the frontend
+      # bundle does not throw at import.
+      - name: Create frontend env
+        run: |
+          cat > frontend/.env <<'EOF'
+          VITE_API_URL=http://127.0.0.1:8000/api/v1
+          VITE_LOCAL_MODE=1
+          VITE_FIREBASE_API_KEY=dummy-api-key-for-demo-capture
+          VITE_FIREBASE_AUTH_DOMAIN=dummy.firebaseapp.com
+          VITE_FIREBASE_PROJECT_ID=dummy
+          VITE_FIREBASE_STORAGE_BUCKET=dummy.appspot.com
+          VITE_FIREBASE_MESSAGING_SENDER_ID=dummy
+          VITE_FIREBASE_APP_ID=dummy
+          EOF
+
+      - name: Create backend env
+        run: |
+          cat > backend/.env <<'EOF'
+          AGENTOS_MODE=local
+          CORS_ORIGINS=["http://127.0.0.1:5173","http://localhost:5173"]
+          SECRET_KEY=demo-capture-secret-not-for-production
+          ENCRYPTION_KEY=demo-capture-encryption-key-not-for-production
+          RATE_LIMIT_ENABLED=false
+          EOF
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: Install Playwright chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Start mock LLM, backend and frontend
+        run: |
+          mkdir -p "$CAPTURE_OUT/logs"
+          nohup python "$DEMO_CAPTURE_DIR/mock_llm.py" \
+            > "$CAPTURE_OUT/logs/mock-llm.log" 2>&1 &
+          echo $! > "$CAPTURE_OUT/logs/mock-llm.pid"
+          (cd backend && nohup python -m uvicorn app.main:app \
+            --host 127.0.0.1 --port 8000 \
+            > "$CAPTURE_OUT/logs/backend.log" 2>&1 & echo $! > "$CAPTURE_OUT/logs/backend.pid")
+          (cd frontend && nohup npx vite --port 5173 --strictPort --host 127.0.0.1 \
+            > "$CAPTURE_OUT/logs/frontend.log" 2>&1 & echo $! > "$CAPTURE_OUT/logs/frontend.pid")
+          for url in http://127.0.0.1:8899/health http://127.0.0.1:8000/health http://127.0.0.1:5173; do
+            echo "waiting for $url"
+            for i in $(seq 1 60); do
+              if curl -sf "$url" > /dev/null; then echo "up: $url"; break; fi
+              if [ "$i" = 60 ]; then
+                echo "::error::$url never came up"
+                tail -n 50 "$CAPTURE_OUT"/logs/*.log || true
+                exit 1
+              fi
+              sleep 2
+            done
+          done
+
+      - name: Seed demo data (API only, mock provider)
+        env:
+          AGENTOS_API: http://127.0.0.1:8000/api/v1
+          MOCK_LLM_URL: http://127.0.0.1:8899/v1
+          SEED_JSON: ${{ github.workspace }}/capture-output/seed.json
+        run: python "$DEMO_CAPTURE_DIR/seed.py" 2>&1 | tee "$CAPTURE_OUT/logs/seed.log"
+
+      - name: Record scenes
+        env:
+          FRONTEND_URL: http://127.0.0.1:5173
+          SEED_JSON: ${{ github.workspace }}/capture-output/seed.json
+          SCENES: ${{ inputs.scenes }}
+        run: node "$DEMO_CAPTURE_DIR/record.mjs" 2>&1 | tee "$CAPTURE_OUT/logs/record.log"
+
+      - name: Show capture summary
+        if: always()
+        run: |
+          cat "$CAPTURE_OUT/summary.json" 2>/dev/null || echo "no summary.json"
+          find "$CAPTURE_OUT" -type f | sort
+
+      - name: Upload capture artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: demo-capture
+          path: capture-output/
+          retention-days: 14
+          if-no-files-found: warn
