@@ -26,6 +26,7 @@ SESSIONS = "sessions"
 SSO_STATES = "sso_states"
 TEAM_INVITES = "team_invites"
 ACTIVITY_LOG = "activity_log"
+ACCOUNT_SECURITY = "account_security"
 
 # ─── Agents, tools, prompts ────────────────────────────────────────
 AGENTS = "agents"
@@ -94,6 +95,7 @@ ALL_COLLECTIONS = frozenset(
         SSO_STATES,
         TEAM_INVITES,
         ACTIVITY_LOG,
+        ACCOUNT_SECURITY,
         AGENTS,
         TOOLS,
         TOOL_EXECUTIONS,

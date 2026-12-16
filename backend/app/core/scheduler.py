@@ -179,6 +179,12 @@ async def scheduler_tick(db: AnyDB, now: datetime | None = None) -> int:
         maybe_prune_retention(db)
     except Exception:
         pass
+    try:
+        from app.services import account_security_service
+
+        await account_security_service.execute_due_deletions(db)
+    except Exception:
+        pass
     now = now or datetime.now(timezone.utc)
     fired = 0
 

@@ -2,6 +2,20 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.11 - 2026-12-16
+
+- Account deletion and data export are locked down. Being signed in is
+  no longer enough: both need fresh reauthentication (password,
+  authenticator code, emailed code, or a fresh Firebase sign-in).
+  Deletion is multi-step with typed DELETE plus email, then only
+  schedules a 7-day grace period: other sessions are revoked and API
+  keys disabled immediately, and it can be cancelled until the grace
+  period ends. Export uses a single-use 5-minute download token and
+  secret values are redacted, never exported. The old one-call delete
+  and export endpoints (REST and GraphQL) are disabled, API keys
+  cannot use these routes, and every step is audit logged and rate
+  limited.
+
 ## v0.4.10 - 2026-12-16
 
 - Settings API Keys redesigned: keys list first with one Create key
