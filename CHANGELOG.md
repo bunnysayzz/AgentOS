@@ -2,6 +2,29 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.21 - 2026-12-16
+
+- Contrast pass. Muted text tokens now meet WCAG AA in both themes
+  (the dark muted step was 2.6:1 across 528 small-text uses), light
+  mode status colours use darker steps, icon buttons are bigger and
+  the unnamed ones got labels, toasts announce politely and the
+  confirm dialog is a proper alertdialog with Escape to cancel.
+- Trash. Deleted agents, workflows, prompts and tools land in a
+  workspace Trash page (admin only) with restore and permanent
+  delete behind a confirm. Delete toasts carry an Undo button.
+  Nothing auto-deletes: items stay until restored, permanently
+  deleted, or the workspace or account goes away. Restored agents
+  and workflows come back as drafts.
+- Help page in the sidebar footer: instance version, support routes
+  and a bug report form that previews exactly what gets filed
+  (version, page path, browser, workspace role, no secrets) and
+  opens a prefilled GitHub issue or copies the text.
+- Privacy page tells the truth: bcrypt hashes for local accounts,
+  Firebase hashing where Firebase is used, Heroku and Firestore on
+  the hosted instance, self-host database choices, trash and log
+  retention, export redaction, and the real contact route. There is
+  no support email and the page no longer implies one exists.
+
 ## v0.4.20 - 2026-12-16
 
 - Reauth codes and tokens are single-use now. The purpose-bound

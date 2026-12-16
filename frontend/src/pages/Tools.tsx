@@ -18,6 +18,7 @@ import { confirm } from '@/stores/confirmStore'
 import { toast } from '@/stores/toastStore'
 import ToolForm, { type ToolFormPayload, type ToolRow } from '@/components/ToolForm'
 import { keys } from '@/api/keys'
+import { deletedWithUndo } from '@/utils/trash'
 
 interface Tool {
   id: string; name: string; slug: string; description?: string; tool_type: string; source?: string | null
@@ -266,7 +267,21 @@ function ToolsContent({ wsId }: { wsId: string }) {
     onSettled: () => {
       qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); qc.invalidateQueries({ queryKey: keys.connectors(wsId) }); qc.invalidateQueries({ queryKey: keys.agents(wsId) })
     },
-    onSuccess: () => { toast.success('Tool deleted', 'The tool has been removed.') },
+    onSuccess: (_data, toolId) => {
+      if (tab === 'workspace') {
+        deletedWithUndo({
+          workspaceId: wsId, type: 'tool', id: toolId,
+          title: 'Tool moved to trash',
+          message: 'Restore it from Trash any time. Agent bindings were removed, so bind it again after a restore.',
+          onRestored: () => {
+            qc.invalidateQueries({ queryKey: keys.tools(wsId) })
+            qc.invalidateQueries({ queryKey: keys.trash(wsId) })
+          },
+        })
+      } else {
+        toast.success('Tool deleted', 'The tool has been removed.')
+      }
+    },
   })
 
   const allTools: Tool[] = tab === 'workspace'
@@ -494,7 +509,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
                 )}
                 {canAdmin && (
                 <button
-                  onClick={(e) => { e.stopPropagation(); confirm.danger('Delete Tool?', `Delete "${tool.name}"? This cannot be undone.`, async () => removeTool(tool.id)) }}
+                  onClick={(e) => { e.stopPropagation(); confirm.danger('Delete Tool?', `Delete "${tool.name}"? Workspace tools move to Trash and can be restored there. Agent bindings are removed either way.`, async () => removeTool(tool.id)) }}
                   className="p-1.5 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
                   title="Delete tool"
                 >

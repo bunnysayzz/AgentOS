@@ -108,6 +108,8 @@ const Orchestrators = lazyWithRetry(pageImporters.orchestrators)
 const Teams = lazyWithRetry(pageImporters.teams)
 const Playground = lazyWithRetry(pageImporters.playground)
 const Settings = lazyWithRetry(pageImporters.settings)
+const Trash = lazyWithRetry(pageImporters.trash)
+const Help = lazyWithRetry(pageImporters.help)
 
 // Route chunks load on demand. An eager preload used to fetch all
 // 27 page chunks at boot (1.62 MB JS, WorkflowDetail alone 276 KB of
@@ -279,6 +281,8 @@ function App() {
             <Route path="/connectors" element={<Connectors />} />
             <Route path="/telemetry" element={<Telemetry />} />
             <Route path="/graphs" element={<ExecutionGraphs />} />
+            <Route path="/trash" element={<Trash />} />
+            <Route path="/help" element={<Help />} />
 
             {/* Account & security pages - RequireAuth in shared mode only.
                 In local mode they render ungated: the local user is already

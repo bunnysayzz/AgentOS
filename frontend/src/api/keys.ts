@@ -38,6 +38,7 @@ export const keys = {
   workspaceTransferReview: (id: QueryKeyId) => ['workspace-transfer-review', id] as const,
   securityStatus: ['security-status'] as const,
   workspaceRole: (wsId: QueryKeyId) => ['workspace-role', wsId] as const,
+  trash: (wsId: QueryKeyId) => ['trash', wsId] as const,
   workspaceProviders: (wsId: QueryKeyId) => ['workspace-providers', wsId] as const,
   demoWorkspace: ['demo-workspace'] as const,
 
@@ -113,6 +114,7 @@ export const keys = {
   storageSettings: ['storage-settings'] as const,
   providerConfigs: ['provider-configs'] as const,
   updateCheck: ['update-check'] as const,
+  instanceVersion: ['instance-version'] as const,
 
   // ─── Budget / MCP / gallery / evals / IaC ────────────────────────
   secrets: (wsId: QueryKeyId) => ['secrets', wsId] as const,

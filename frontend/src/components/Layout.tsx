@@ -118,7 +118,7 @@ export default function Layout() {
       profile: 'Profile', login: 'Sign in', register: 'Create account',
       teams: 'Teams', orchestrators: 'Orchestrators', settings: 'Settings',
       invites: 'Invites', members: 'Members', invite: 'Accept invite', setup: 'Setup',
-      privacy: 'Privacy', terms: 'Terms',
+      privacy: 'Privacy', terms: 'Terms', trash: 'Trash', help: 'Help',
       'forgot-password': 'Reset password', 'verify-email': 'Verify email',
     }
     const segments = location.pathname.split('/').filter(Boolean)
