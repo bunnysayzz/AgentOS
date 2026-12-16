@@ -363,12 +363,15 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
       params,
     }
     if (tryAction.write) {
-      // Write actions change things outside AgentOS. The backend
-      // requires approval from members, so confirm first and only
-      // then send approved=true.
+      // Write actions change things outside AgentOS. Running one
+      // directly is admin/owner work: confirming your own request
+      // is not approval, so members get the backend refusal with
+      // the agent-run path named instead of a fake approval.
       confirm.warning(
         'Run write action?',
-        `"${tryAction.name}" can change things in ${tryTarget.connector.name}. Run it with the values you entered?`,
+        `"${tryAction.name}" can change things in ${tryTarget.connector.name}. ` +
+          'Workspace admins and owners run writes directly. Members run them ' +
+          'through an agent, where another member approves. Run it with the values you entered?',
         async () => runAction({ ...payload, approved: true }),
         'Yes, run it',
       )

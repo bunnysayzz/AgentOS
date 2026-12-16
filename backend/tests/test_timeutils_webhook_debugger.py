@@ -148,26 +148,26 @@ class _FakeClient:
     def __exit__(self, *exc):
         return False
 
-    def _record(self, method, url, headers=None, json=None):
+    def _record(self, method, url, headers=None, json=None, extensions=None):
         _FakeClient.calls.append(
             {"method": method, "url": url, "headers": headers, "json": json}
         )
         return _FakeResponse()
 
-    def get(self, url, headers=None):
-        return self._record("GET", url, headers)
+    def get(self, url, headers=None, extensions=None):
+        return self._record("GET", url, headers, extensions=extensions)
 
-    def post(self, url, headers=None, json=None):
-        return self._record("POST", url, headers, json)
+    def post(self, url, headers=None, json=None, extensions=None):
+        return self._record("POST", url, headers, json, extensions=extensions)
 
-    def put(self, url, headers=None, json=None):
-        return self._record("PUT", url, headers, json)
+    def put(self, url, headers=None, json=None, extensions=None):
+        return self._record("PUT", url, headers, json, extensions=extensions)
 
-    def patch(self, url, headers=None, json=None):
-        return self._record("PATCH", url, headers, json)
+    def patch(self, url, headers=None, json=None, extensions=None):
+        return self._record("PATCH", url, headers, json, extensions=extensions)
 
-    def delete(self, url, headers=None):
-        return self._record("DELETE", url, headers)
+    def delete(self, url, headers=None, extensions=None):
+        return self._record("DELETE", url, headers, extensions=extensions)
 
 
 class TestTestWebhook:
@@ -212,7 +212,7 @@ class TestTestWebhook:
 
     def test_network_error_is_logged_not_raised(self, db, monkeypatch):
         class ExplodingClient(_FakeClient):
-            def post(self, url, headers=None, json=None):
+            def post(self, url, headers=None, json=None, extensions=None):
                 raise httpx.ConnectError("connection refused")
 
         monkeypatch.setattr(webhook_debugger.httpx, "Client", ExplodingClient)

@@ -132,32 +132,58 @@ async def run_action(
 ):
     """Run one connector action (Member+).
 
-    A write action run directly by a member needs explicit approval
-    (approved=true after a confirm), same gate agent runs park on.
-    Admins and owners run writes directly. Upstream failures come
+    A write action changes things outside AgentOS, so running one
+    directly is Admin+ (or superuser). ``approved=true`` in the same
+    request is not approval, it is the requester approving
+    themselves, and it no longer opens the gate for members.
+    Members run writes through an agent run instead, where the run
+    parks and a different member approves it (solo-workspace
+    fallback aside, see approval_service). Upstream failures come
     back as {ok: false, result: {error}} with HTTP 200; unknown
     connection/action and bad params are HTTP errors.
     """
     try:
-        if not body.approved and connector_service.action_is_write(
+        is_write = connector_service.action_is_write(
             db, str(workspace.id), connection_id, action_name
-        ):
-            from app.services import workspace_service
+        )
+        if is_write:
+            from app.services import audit_service, workspace_service
 
             membership = await workspace_service.get_workspace_membership(
                 db, str(current_user.id), str(workspace.id)
             )
             role = (membership or {}).get("role")
             if not current_user.get("is_superuser") and role not in ("admin", "owner"):
+                audit_service.record_security_event(
+                    db, "approval.self_approve_blocked",
+                    user_id=str(current_user.id), workspace_id=str(workspace.id),
+                    resource_type="connector_action",
+                    resource_id=f"{connection_id}:{action_name}",
+                    details={"surface": "connector_direct"},
+                )
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail=(
                         "This connector action writes outside AgentOS. "
-                        "Confirm the approval to run it."
+                        "A workspace admin or owner runs it directly, "
+                        "or run it through an agent so another member "
+                        "can approve it. Confirming your own request "
+                        "is not approval."
                     ),
                 )
-        return await connector_service.run_action(
+        result = await connector_service.run_action(
             db, str(workspace.id), connection_id, action_name, body.params
         )
+        if is_write:
+            from app.services import audit_service
+
+            audit_service.record_security_event(
+                db, "approval.connector_write_run",
+                user_id=str(current_user.id), workspace_id=str(workspace.id),
+                resource_type="connector_action",
+                resource_id=f"{connection_id}:{action_name}",
+                details={"ok": bool(result.get("ok"))},
+            )
+        return result
     except ConnectorError as exc:
         raise _raise(exc) from None

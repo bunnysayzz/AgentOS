@@ -30,7 +30,7 @@ from app.schemas.user import (
     UserResponse,
     UserUpdate,
 )
-from app.services import account_security_service, account_service, auth_service
+from app.services import account_security_service, account_service, audit_service, auth_service
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
@@ -394,4 +394,9 @@ async def delete_user(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot delete yourself")
 
     auth_service.soft_delete_user(db, user_id)
+    audit_service.record_security_event(
+        db, "account.deleted_by_admin",
+        user_id=str(current_user["id"]),
+        resource_type="account", resource_id=str(user_id),
+    )
     return None

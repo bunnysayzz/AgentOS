@@ -525,6 +525,15 @@ def log_activity(
         "created_at": now_iso(),
     }
     db.add(ACTIVITY_LOG, entry)
+    from app.services import audit_service
+
+    audit_service.record_security_event(
+        db, f"member.{action}",
+        user_id=str(user_id) if user_id else None,
+        workspace_id=str(workspace_id),
+        resource_type="workspace_member",
+        details={"summary": details},
+    )
     return entry
 
 

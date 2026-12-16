@@ -1414,13 +1414,22 @@ async def _slack_notify(tool: dict, params: dict, db) -> dict:
             "ok": False,
             "error": "Slack Notify has no webhook URL configured. Set webhook_url on the tool to wire it up.",
         }
+    from app.services.ssrf_guard import SSRFBlockedError, pinned_target
+
+    try:
+        target = pinned_target(url)
+    except SSRFBlockedError as exc:
+        return {"ok": False, "error": f"Blocked by the SSRF guard: {exc}"}
     channel = str(params.get("channel") or (tool.get("parameters") or {}).get("channel") or "")
     payload: dict = {"text": message}
     if channel:
         payload["channel"] = channel
     try:
         async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.post(url, json=payload)
+            resp = await client.post(
+                target.url, json=payload, headers=target.headers or None,
+                extensions=target.extensions or None,
+            )
     except Exception as exc:  # noqa: BLE001 - network failure is a retryable tool error
         logger.warning("slack-notify failed for %r: %s", url, exc)
         return {"ok": False, "error": f"Slack post failed: {exc}", "retryable": True}

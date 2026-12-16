@@ -635,3 +635,141 @@ async def export_settings(
         },
         "secrets": "redacted (deployment settings never hold secrets; keys live in env only)",
     }
+
+
+# ─── Backup and restore ──────────────────────────────────────────────
+
+
+class BackupRestoreRequest(BaseModel):
+    backup: dict
+    mode: str = Field("merge", pattern="^(merge|replace)$")
+    # Restore writes over live data, so it needs a typed confirm,
+    # never a bare click. Replace mode deletes current rows first.
+    confirm: str = Field(..., max_length=32)
+    force_key_mismatch: bool = False
+
+
+@router.get("/backup/status")
+async def backup_status(
+    db=Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
+):
+    """Superuser: key fingerprint, last backup, recovery guidance."""
+    from app.services import backup_service
+
+    return backup_service.backup_status(db)
+
+
+@router.post("/backup")
+async def create_backup(
+    db=Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
+):
+    """Superuser: download one checksummed backup file.
+
+    Secrets stay encrypted inside it. Store the file and the
+    ENCRYPTION_KEY in different places: together they are the whole
+    instance, apart neither one leaks the other. See docs/BACKUP.md.
+    """
+    from fastapi.responses import JSONResponse
+
+    from app.services import audit_service, backup_service
+
+    backup = backup_service.create_backup(db, created_by=str(current_user.get("id")))
+    audit_service.record_security_event(
+        db, "backup.created",
+        user_id=str(current_user.get("id")),
+        resource_type="backup",
+        details={"total_rows": backup["manifest"]["total_rows"]},
+    )
+    _audit(
+        db, "backup.created",
+        str(current_user.get("email") or current_user.get("id")),
+        {"total_rows": backup["manifest"]["total_rows"]},
+    )
+    stamp = backup["manifest"]["created_at"][:10]
+    return JSONResponse(
+        content=backup,
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="agentos-backup-{stamp}.json"'
+            )
+        },
+    )
+
+
+@router.post("/backup/verify")
+async def verify_backup(
+    body: dict,
+    db=Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
+):
+    """Superuser: verify a backup file without writing anything."""
+    from app.services import audit_service, backup_service
+
+    report = backup_service.verify_backup(body.get("backup") or body)
+    audit_service.record_security_event(
+        db, "backup.verified",
+        user_id=str(current_user.get("id")),
+        resource_type="backup",
+        details={
+            "ok": report["ok"],
+            "key_matches_this_install": report["key_matches_this_install"],
+            "total_rows": report["total_rows"],
+        },
+    )
+    return report
+
+
+@router.post("/backup/restore")
+async def restore_backup(
+    body: BackupRestoreRequest,
+    db=Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
+):
+    """Superuser: restore a verified backup (typed RESTORE confirm).
+
+    Merge upserts by id, replace deletes current rows in the
+    backed-up collections first. Sessions and one-time codes are
+    never restored. A backup made under a different
+    ENCRYPTION_KEY is refused unless forced.
+    """
+    from app.services import audit_service, backup_service
+
+    if body.confirm != "RESTORE":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Type RESTORE to confirm the restore.",
+        )
+    try:
+        result = backup_service.restore_backup(
+            db, body.backup, mode=body.mode,
+            force_key_mismatch=body.force_key_mismatch,
+        )
+    except backup_service.BackupError as e:
+        audit_service.record_security_event(
+            db, "backup.restore_refused",
+            user_id=str(current_user.get("id")),
+            resource_type="backup",
+            details={"mode": body.mode, "reason": str(e)[:300]},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
+        ) from None
+    audit_service.record_security_event(
+        db, "backup.restored",
+        user_id=str(current_user.get("id")),
+        resource_type="backup",
+        details={
+            "mode": body.mode,
+            "total_rows": result["total_rows"],
+            "deleted_rows": result["deleted_rows"],
+            "key_matches_this_install": result["key_matches_this_install"],
+        },
+    )
+    _audit(
+        db, "backup.restored",
+        str(current_user.get("email") or current_user.get("id")),
+        {"mode": body.mode, "total_rows": result["total_rows"]},
+    )
+    return result

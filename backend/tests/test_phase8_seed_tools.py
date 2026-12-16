@@ -161,6 +161,14 @@ async def test_slack_notify_posts_to_configured_webhook(db_session: FirestoreDB,
         def log_message(self, *args):  # noqa: ANN002, ANN202 - silence the test server
             pass
 
+    # The SSRF guard blocks loopback in hosted mode; this test is
+    # about the post itself, so pinning is stubbed to the local URL.
+    from app.services.ssrf_guard import PinnedTarget
+
+    monkeypatch.setattr(
+        "app.services.ssrf_guard.pinned_target",
+        lambda url: PinnedTarget(url=url),
+    )
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

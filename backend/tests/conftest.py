@@ -153,6 +153,24 @@ def fake_firebase_token_auth(monkeypatch, firestore_client):
     from app.services.read_cache import clear_read_cache
     clear_read_cache()
 
+    # Deterministic DNS for fake hosts: the SSRF guard resolves at
+    # registration and pins at send time, so example/test hosts must
+    # resolve to a public address offline. Real hosts keep real DNS,
+    # and tests that stub _resolve_host themselves still win.
+    from app.services import ssrf_guard as ssrf_module
+
+    real_resolve = ssrf_module._resolve_host
+
+    def fake_resolve(hostname):
+        host = (hostname or "").lower()
+        if host.endswith((".example.com", ".example.org", ".example.net", ".test")) or host in (
+            "example.com", "example.org", "example.net", "hooks.slack.com",
+        ):
+            return ["93.184.216.34"]
+        return real_resolve(hostname)
+
+    monkeypatch.setattr(ssrf_module, "_resolve_host", fake_resolve)
+
     monkeypatch.setattr(deps_module, "verify_firebase_token", fake_verify_firebase_token)
     monkeypatch.setattr(auth_module, "verify_firebase_token", fake_verify_firebase_token)
     monkeypatch.setattr(firebase_core, "verify_firebase_token", fake_verify_firebase_token)

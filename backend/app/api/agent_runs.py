@@ -138,10 +138,22 @@ def _envelope(result: dict) -> dict:
 
 
 async def _post_webhook(url: str, payload: dict) -> None:
-    """POST the run result to the caller's webhook URL. Best-effort."""
+    """POST the run result to the caller's webhook URL. Best-effort.
+
+    The URL is caller-supplied, so it goes through the SSRF guard
+    and the connection is pinned to the checked IP, same as
+    subscription deliveries.
+    """
+    from app.services.ssrf_guard import pinned_target
+
     try:
+        target = pinned_target(url)
         async with httpx.AsyncClient(timeout=10) as client:
-            await client.post(url, json=payload)
+            await client.post(
+                target.url, json=payload,
+                headers=target.headers or None,
+                extensions=target.extensions or None,
+            )
     except Exception as exc:  # noqa: BLE001 - a dead webhook never fails the run
         logger.warning("run webhook POST to %s failed: %s", url, exc)
 
@@ -474,12 +486,38 @@ async def continue_run_endpoint(
         )
     decision = None
     if body is not None and body.decision is not None:
+        from app.services import approval_service, audit_service
+
+        decider_id = str(current_user.get("id") or "")
+        allowed, solo_fallback, reason = approval_service.check_decider(
+            db, str(workspace.id), run.get("user_id"), decider_id
+        )
+        if not allowed:
+            audit_service.record_security_event(
+                db, "approval.self_approve_blocked",
+                user_id=decider_id, workspace_id=str(workspace.id),
+                resource_type="agent_run", resource_id=str(run.get("id") or ""),
+                details={"decision": body.decision},
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail=reason
+            )
+        audit_service.record_security_event(
+            db, f"approval.{body.decision}",
+            user_id=decider_id, workspace_id=str(workspace.id),
+            resource_type="agent_run", resource_id=str(run.get("id") or ""),
+            details={
+                "requester_id": str(run.get("user_id") or "") or None,
+                "solo_fallback": solo_fallback,
+            },
+        )
         decision = {
             "decision": body.decision,
             "edited_args": body.edited_args,
             "note": body.note,
-            "decided_by": str(current_user.get("id") or ""),
+            "decided_by": decider_id,
             "decided_at": now_iso(),
+            "solo_fallback": solo_fallback,
         }
     result = await agent_runtime.continue_run(
         db, run, agent, user_id=str(current_user.get("id") or ""),

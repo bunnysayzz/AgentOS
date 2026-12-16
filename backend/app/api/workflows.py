@@ -349,6 +349,7 @@ async def approve_execution(
     workflow: dict = Depends(get_workflow_or_404),
     workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
     body: dict | None = Body(default=None),
 ):
     """Approve a workflow execution that's waiting for approval (Admin+).
@@ -360,8 +361,35 @@ async def approve_execution(
     execution = await workflow_service.get_execution(db, execution_id)
     if execution is None or execution.workflow_id != workflow.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
+    from app.services import approval_service, audit_service
+
+    decider_id = str(current_user.get("id") or "")
+    allowed, solo_fallback, reason = approval_service.check_decider(
+        db, str(workspace.id), execution.get("triggered_by"), decider_id
+    )
+    if not allowed:
+        audit_service.record_security_event(
+            db, "approval.self_approve_blocked",
+            user_id=decider_id, workspace_id=str(workspace.id),
+            resource_type="workflow_execution",
+            resource_id=str(execution.get("id") or ""),
+            details={"decision": (body or {}).get("decision") or "approve"},
+        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=reason)
+    audit_service.record_security_event(
+        db, f"approval.{(body or {}).get('decision') or 'approve'}",
+        user_id=decider_id, workspace_id=str(workspace.id),
+        resource_type="workflow_execution",
+        resource_id=str(execution.get("id") or ""),
+        details={
+            "requester_id": str(execution.get("triggered_by") or "") or None,
+            "solo_fallback": solo_fallback,
+        },
+    )
     try:
-        execution = await workflow_service.approve_execution(db, execution, decision=body)
+        execution = await workflow_service.approve_execution(
+            db, execution, decision=body, decided_by=decider_id
+        )
         # Resume the DAG from where it parked at the approval gate.
         from app.services.execution_engine import run_workflow_execution, schedule
         schedule(db, lambda: run_workflow_execution(db, str(execution["id"])))
