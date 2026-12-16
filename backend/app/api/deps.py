@@ -183,10 +183,25 @@ async def get_current_user(
         return get_local_user(db)
 
     if credentials:
-        return _get_user_from_token(credentials.credentials, db)
+        user = _get_user_from_token(credentials.credentials, db)
+    elif api_key:
+        user = _get_user_from_api_key(api_key, db)
+    else:
+        user = None
 
-    if api_key:
-        return _get_user_from_api_key(api_key, db)
+    if user is not None:
+        # A scheduled deletion whose grace period has passed executes
+        # on the next request from that account, scheduler or not.
+        from app.services import account_security_service
+
+        if account_security_service.deletion_due(db, str(user.get("id") or "")):
+            await account_security_service.execute_deletion_if_due(db, user)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="This account has been deleted.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return user
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,

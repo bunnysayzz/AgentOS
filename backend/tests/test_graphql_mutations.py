@@ -4288,12 +4288,14 @@ class TestUserMutations:
         assert _code(body) == "FORBIDDEN"
 
     async def test_delete_current_user(self, client, auth_headers, test_user):
-        data = await _mut(
+        # One-call deletion is disabled: it needs reauth, typed
+        # confirmation and a grace period via REST. GraphQL must not
+        # be a bypass around that gate.
+        body = await _gql(
             client,
             """mutation {
               deleteCurrentUser { success userId }
             }""",
             auth_headers,
         )
-        assert data["deleteCurrentUser"]["success"] is True
-        assert data["deleteCurrentUser"]["userId"] == test_user["id"]
+        assert _code(body) == "FORBIDDEN"

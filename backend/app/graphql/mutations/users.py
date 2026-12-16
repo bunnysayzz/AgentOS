@@ -26,7 +26,7 @@ from app.graphql.mutations.common import (
 from app.graphql.mutations.inputs import UserUpdateInput
 from app.graphql.types.admin import User
 from app.schemas.user import UserUpdate
-from app.services import account_service, auth_service
+from app.services import auth_service
 
 
 @strawberry.type
@@ -43,9 +43,14 @@ async def resolve_delete_current_user(
     """Permanently delete my own account and all my data. REST twin: DELETE /users/me."""
     ctx = info.context
     require_signed_in(ctx)
-    user_id = str(ctx.user.get("id") or "")
-    await account_service.delete_user_data(ctx.db, ctx.user)
-    return DeleteUserPayload(success=True, user_id=user_id)
+    # One-call deletion is disabled everywhere, GraphQL included: it
+    # needs reauth, typed confirmation and a grace period (REST
+    # /users/me/delete/schedule). A signed-in session alone must never
+    # be enough to wipe an account.
+    raise _forbidden(
+        "One-call account deletion is disabled. Use Settings, Profile, "
+        "Danger Zone to confirm it is you and schedule deletion."
+    )
 
 
 async def resolve_update_user(

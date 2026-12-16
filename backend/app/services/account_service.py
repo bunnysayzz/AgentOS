@@ -12,6 +12,11 @@ owns or participates in. ``delete_user_data`` permanently removes it:
 
 Provider configs are deployment-level singletons (no owner field) and are
 intentionally not part of a single account's data.
+
+Exports never carry raw secret material: secret values, API key hashes,
+password/TOTP material and provider keys are redacted (names and metadata
+stay, so the snapshot still shows what existed). A stolen export file must
+not be a credential dump.
 """
 
 from datetime import datetime, timezone
@@ -27,6 +32,31 @@ from app.core.collections import (
 )
 from app.core.db import AnyDB
 from app.services import auth_service, workspace_service
+
+REDACTED = "[redacted]"
+_SECRET_KEYS = {
+    "password_hash", "totp_secret", "totp_pending_secret",
+    "totp_backup_codes", "key_hash", "encrypted_value", "api_key",
+    "access_token", "refresh_token", "client_secret", "secret_key",
+    "private_key", "cancel_token_hash", "code_hash", "token_hash",
+    "refresh_token_sha256",
+}
+
+
+def redact_secrets(value):
+    """Recursively replace raw secret material with a marker."""
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            lk = str(k).lower()
+            if lk in _SECRET_KEYS or lk.endswith("_secret") or lk.startswith("encrypted_"):
+                out[k] = REDACTED
+            else:
+                out[k] = redact_secrets(v)
+        return out
+    if isinstance(value, list):
+        return [redact_secrets(v) for v in value]
+    return value
 
 # ─── Collections scoped by workspace_id ─────────────────────────────────────
 WORKSPACE_SCOPED = {
@@ -93,14 +123,11 @@ async def _workspace_snapshot(db: AnyDB, workspace: dict) -> dict:
     for coll, field in WORKSPACE_SCOPED.items():
         rows = [dict(r) for r in db.query(coll, field, ws_id)]
         if coll == "secrets":
-            # Decrypt values so the user keeps their own credentials.
-            from app.services.secret_service import get_secret_value
+            # Names/metadata only. Values are never exported, decrypted
+            # or not: an export file must not become a credential dump.
             for row in rows:
                 row.pop("encrypted_value", None)
-                try:
-                    row["value"] = await get_secret_value(db, row["id"])
-                except Exception:
-                    row["value"] = None
+                row["value"] = REDACTED
         snapshot["collections"][coll] = rows
 
     # Cascade child collections (executions, versions, graph nodes) per parent.
@@ -121,7 +148,8 @@ async def export_user_data(db: AnyDB, user: dict) -> dict:
     user_id = str(user["id"])
     export: dict = {
         "exported_at": datetime.now(timezone.utc).isoformat(),
-        "schema_version": "1.0",
+        "schema_version": "1.1",
+        "secrets_redacted": True,
         "user": {k: v for k, v in user.items() if k != "id"},
     }
 
@@ -144,7 +172,7 @@ async def export_user_data(db: AnyDB, user: dict) -> dict:
                 "membership": dict(m),
             })
     export["workspaces"] = workspaces
-    return export
+    return redact_secrets(export)
 
 
 async def delete_user_data(db: AnyDB, user: dict) -> dict:
