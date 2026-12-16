@@ -75,7 +75,7 @@ export default function MembersPanel({
   })
 
   const { data: transferData } = useQuery({
-    queryKey: ['workspace-transfer', workspaceId],
+    queryKey: keys.workspaceTransfer(workspaceId),
     queryFn: () => api.get<{ transfer: PendingTransfer | null }>(`/workspaces/${workspaceId}/transfer`).then((r) => r.data),
     enabled: !!workspaceId && !isPersonal,
   })
@@ -83,14 +83,14 @@ export default function MembersPanel({
   const iAmTransferTarget = !!pendingTransfer && !!myUserId && pendingTransfer.to_user_id === myUserId
 
   const { data: securityStatus } = useQuery({
-    queryKey: ['security-status'],
+    queryKey: keys.securityStatus,
     queryFn: () => api.get('/users/me/security-status').then((r) => r.data),
     enabled: !!reauthAction || !!transferTarget,
   })
   const reauthMethods = securityStatus?.methods ?? { local_password: false, totp: false, email_code: false, firebase: true }
 
   const { data: transferReview } = useQuery({
-    queryKey: ['workspace-transfer-review', workspaceId],
+    queryKey: keys.workspaceTransferReview(workspaceId),
     queryFn: () => api.get(`/workspaces/${workspaceId}/transfer/review`).then((r) => r.data),
     enabled: !!transferTarget,
   })
@@ -160,7 +160,7 @@ export default function MembersPanel({
       revoke_old_owner_keys: revokeKeys,
     }).then((r) => r.data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['workspace-transfer', workspaceId] })
+      qc.invalidateQueries({ queryKey: keys.workspaceTransfer(workspaceId) })
       setTransferTarget(null)
       toast.success('Transfer started', 'Nothing has changed yet. The new owner must accept, then a 24 hour cooling period runs. You can cancel any time before it completes.')
     },
@@ -172,7 +172,7 @@ export default function MembersPanel({
   const { mutate: doTransferAction } = useMutation({
     mutationFn: transferAction,
     onSuccess: (_data, verb) => {
-      qc.invalidateQueries({ queryKey: ['workspace-transfer', workspaceId] })
+      qc.invalidateQueries({ queryKey: keys.workspaceTransfer(workspaceId) })
       qc.invalidateQueries({ queryKey: keys.workspaceMembers(workspaceId) })
       qc.invalidateQueries({ queryKey: keys.workspace(workspaceId) })
       toast.success(

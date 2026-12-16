@@ -252,7 +252,7 @@ class TestInviteAccept:
 
     def test_verified_accept_by_id_ok(self, db_session, test_workspace, second_user):
         invite = self._invite(
-            db_session, test_workspace["id"], email=second_user["email"]
+            db_session, test_workspace, email=second_user["email"]
         )
         user = {**second_user, "is_verified": True}
         membership = team_service.accept_invite(db_session, invite["id"], user)
