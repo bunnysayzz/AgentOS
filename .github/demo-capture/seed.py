@@ -279,7 +279,7 @@ def ensure_workflow(ws_id, agent_ids):
                 "id": "research",
                 "name": "Research topic",
                 "type": "agent",
-                "position": {"x": 340, "y": 120},
+                "position": {"x": 240, "y": 120},
                 "config": {
                     "agent_id": agent_ids["Research Analyst"],
                     "input": "Research the topic behind this classification: {{classify.response}}",
@@ -291,7 +291,7 @@ def ensure_workflow(ws_id, agent_ids):
                 "id": "brief",
                 "name": "Write brief",
                 "type": "agent",
-                "position": {"x": 680, "y": 120},
+                "position": {"x": 480, "y": 120},
                 "config": {
                     "agent_id": agent_ids["Brief Writer"],
                     "input": "Turn these findings into a tight executive brief: {{research.response}}",
@@ -303,7 +303,7 @@ def ensure_workflow(ws_id, agent_ids):
                 "id": "review",
                 "name": "Review brief",
                 "type": "agent",
-                "position": {"x": 1020, "y": 120},
+                "position": {"x": 720, "y": 120},
                 "config": {
                     "agent_id": agent_ids["Reviewer"],
                     "input": "Review this brief against the launch checklist: {{brief.response}}",

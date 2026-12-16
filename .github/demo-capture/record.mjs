@@ -230,6 +230,9 @@ const SCENES = {
     await s.scroll(520, 1100); // recent runs
     await s.moveTo(1100, 700, 800);
     await s.hold(1300);
+    await s.scroll(-900, 900); // back to the top for the still
+    await s.moveTo(1150, 360, 700);
+    await s.hold(900);
   },
 
   async agents(s) {
@@ -262,7 +265,14 @@ const SCENES = {
     await s.hold(700);
     await s.clickLoc(s.page.getByText('Canvas', { exact: true }).first(), 'canvas-tab', 650);
     await s.page.locator('.react-flow__node').first().waitFor({ timeout: 20000 });
-    await s.hold(1400);
+    await s.hold(1200);
+    // Fit view shrinks the nodes; zoom in twice on the real control so
+    // node labels stay readable in the recording.
+    const zoomIn = s.page.locator('.react-flow__controls-zoomin');
+    for (let i = 0; i < 2; i++) {
+      await s.clickLoc(zoomIn, 'canvas-zoomin', 550);
+      await s.hold(450);
+    }
     const node = s.page.locator('.react-flow__node', { hasText: 'Write brief' }).first();
     await s.clickLoc(node, 'canvas-node-write-brief', 800);
     const toggle = s.page.getByTestId('map-field-toggle-input');
