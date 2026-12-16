@@ -207,7 +207,7 @@ const SKELETON_TITLES: Record<string, string> = {
   playground: 'Playground', budget: 'Budget', 'webhook-debugger': 'Webhook Debugger',
   evaluations: 'Evaluations', 'ab-testing': 'A/B Testing', iac: 'Infrastructure',
   profile: 'Profile', teams: 'Teams', orchestrators: 'Orchestrators', settings: 'Settings',
-  invites: 'Invites', setup: 'Setup',
+  invites: 'Invites', members: 'Members', setup: 'Setup',
 }
 
 function skeletonTitle(pathname: string): string {

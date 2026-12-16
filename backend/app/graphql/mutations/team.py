@@ -97,7 +97,10 @@ async def resolve_cancel_invite(
     require_signed_in(ctx)
     workspace = await require_workspace(ctx, str(workspace_id), "admin")
     try:
-        team_service.cancel_invite(ctx.db, str(workspace["id"]), str(invite_id))
+        team_service.cancel_invite(
+            ctx.db, str(workspace["id"]), str(invite_id),
+            actor_id=str(ctx.user.get("id") or ""),
+        )
     except workspace_service.WorkspaceError as exc:
         raise map_service_error(exc)
     row = ctx.db.get(team_service.TEAM_INVITES, str(invite_id))

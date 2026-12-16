@@ -96,10 +96,32 @@ async def cancel_invite(
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
     await _require_admin_async(db, workspace["id"], current_user)
     try:
-        team_service.cancel_invite(db, workspace["id"], invite_id)
+        team_service.cancel_invite(
+            db, workspace["id"], invite_id, actor_id=current_user["id"]
+        )
     except WorkspaceError as e:
         raise _as_http_error(e)
     return {"status": "cancelled"}
+
+
+@router.post("/invites/{invite_id}/resend")
+async def resend_invite(
+    workspace_id: str,
+    invite_id: str,
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
+):
+    """Resend a pending invitation (Admin+ only). Issues a fresh
+    one-time link and kills the old one; no email is sent, copy the
+    returned link and send it yourself, same as create."""
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
+    await _require_admin_async(db, workspace["id"], current_user)
+    try:
+        return team_service.resend_invite(
+            db, workspace["id"], invite_id, actor_id=current_user["id"]
+        )
+    except WorkspaceError as e:
+        raise _as_http_error(e)
 
 
 @router.post("/invites/accept")

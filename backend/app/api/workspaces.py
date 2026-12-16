@@ -350,6 +350,7 @@ async def transfer_workspace(
     body: WorkspaceTransfer,
     workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.OWNER)),
     db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Transfer ownership to an existing member (Owner only).
 
@@ -357,7 +358,7 @@ async def transfer_workspace(
     """
     try:
         workspace = await workspace_service.transfer_ownership(
-            db, workspace, str(body.user_id)
+            db, workspace, str(body.user_id), actor_id=current_user["id"]
         )
     except workspace_service.WorkspaceError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
@@ -390,10 +391,13 @@ async def add_member(
     member_in: WorkspaceMemberAdd,
     workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
     """Add a member to a workspace (Admin+)."""
     try:
-        membership = await workspace_service.add_member(db, workspace, member_in)
+        membership = await workspace_service.add_member(
+            db, workspace, member_in, actor_id=current_user["id"]
+        )
         # Get user details for response
         user = get_user_by_id(db, member_in.user_id)
         return WorkspaceMemberResponse(
@@ -414,11 +418,13 @@ async def update_member_role(
     member_in: WorkspaceMemberUpdate,
     workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
-    """Update a member's role (Admin+). Cannot change the owner's role."""
+    """Update a member's role (Admin+). Cannot change the owner's
+    role, your own role, or (as an admin) another admin's role."""
     try:
         membership = await workspace_service.update_member_role(
-            db, workspace, user_id, member_in.role
+            db, workspace, user_id, member_in.role, actor_id=current_user["id"]
         )
         user = get_user_by_id(db, user_id)
         return WorkspaceMemberResponse(
@@ -440,10 +446,32 @@ async def remove_member(
     user_id: UUID,
     workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
-    """Remove a member from a workspace (Admin+). Cannot remove the owner."""
+    """Remove a member from a workspace (Admin+). Cannot remove the
+    owner, yourself (use leave), or, as an admin, another admin.
+    Access ends immediately: membership is re-checked per request."""
     try:
-        await workspace_service.remove_member(db, workspace, user_id)
+        await workspace_service.remove_member(
+            db, workspace, user_id, actor_id=current_user["id"]
+        )
+        return None
+    except workspace_service.MembershipNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
+    except workspace_service.WorkspaceError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.post("/{workspace_id}/leave", status_code=status.HTTP_204_NO_CONTENT)
+async def leave_workspace(
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
+):
+    """Leave a workspace you belong to. The owner cannot leave:
+    transfer ownership first (Personal can never be left)."""
+    try:
+        await workspace_service.leave_workspace(db, workspace, current_user["id"])
         return None
     except workspace_service.MembershipNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")

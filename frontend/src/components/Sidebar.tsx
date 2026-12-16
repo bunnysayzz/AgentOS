@@ -45,6 +45,10 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     items: [
       { label: 'Dashboard', path: '/dashboard', icon: DashboardIcon },
       { label: 'Invites', path: '/invites', icon: UserPlusIcon },
+      // People and roles for the selected workspace, right under
+      // Invites: member management used to be buried at the bottom
+      // of the workspace page where nobody found Remove.
+      { label: 'Members', path: '/members', icon: UsersIcon, signedInOnly: true },
       { label: 'Gallery', path: '/gallery', icon: GlobeIcon },
     ],
   },
@@ -52,7 +56,7 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     label: 'Build',
     items: [
       { label: 'Agents', path: '/agents', icon: BotIcon },
-      { label: 'Teams', path: '/teams', icon: UsersIcon },
+      { label: 'Agent Teams', path: '/teams', icon: UsersIcon },
       { label: 'Orchestrators', path: '/orchestrators', icon: GitBranchIcon },
       { label: 'Workflows', path: '/workflows', icon: WorkflowIcon },
       { label: 'Prompts', path: '/prompts', icon: FileTextIcon },

@@ -2,6 +2,19 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.12 - 2026-12-16
+
+- Workspace members are manageable now: visible Remove with a confirm
+  naming the member, role change, Make owner (transfer), Leave
+  workspace, last active per member, and an access log. Admins manage
+  members and viewers only; only the owner touches an admin; nobody
+  removes or demotes themselves. Removal cuts access right away,
+  session and API keys included, and cancels pending invites to that
+  email. Pending invites get Resend (fresh link, old one dead) and
+  Revoke. Sidebar Teams is Agent Teams now, and a Members entry sits under
+  Invites in the sidebar opening the same member controls for the
+  selected workspace.
+
 ## v0.4.11 - 2026-12-16
 
 - Account deletion and data export are locked down. Being signed in is

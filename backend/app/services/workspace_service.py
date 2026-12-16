@@ -4,6 +4,7 @@ import asyncio
 import re
 
 from app.core.collections import (
+    ACTIVITY_LOG,
     AGENTS,
     AGENT_TEAMS,
     ARTIFACTS,
@@ -29,7 +30,7 @@ from app.core.collections import (
     WORKSPACES,
 )
 from app.core.config import settings
-from app.core.db import AnyDB, now_iso, stamp
+from app.core.db import AnyDB, new_id, now_iso, stamp
 from app.core.enums import MembershipRole
 from app.schemas.workspace import WorkspaceCreate, WorkspaceMemberAdd, WorkspaceUpdate
 from app.services import auth_service
@@ -123,6 +124,75 @@ async def get_user_workspace_ids(db: AnyDB, user_id: str) -> list[str]:
     """
     rows = db.query(MEMBERS, "user_id", str(user_id))
     return [str(r["workspace_id"]) for r in rows if r.get("workspace_id")]
+
+
+_ROLE_RANK = {"viewer": 0, "member": 1, "admin": 2, "owner": 3}
+
+
+def _log(db: AnyDB, workspace_id, action: str, actor_id, details: str) -> None:
+    """Audit entry for a membership change. Same activity_log rows the
+    team feed reads, so remove/role/transfer/leave show up next to
+    invite events instead of vanishing."""
+    db.add(ACTIVITY_LOG, {
+        "id": new_id(),
+        "workspace_id": str(workspace_id),
+        "action": action,
+        "user_id": str(actor_id) if actor_id else None,
+        "details": details,
+        "created_at": now_iso(),
+    })
+
+
+def _member_label(db: AnyDB, user_id) -> str:
+    user = auth_service.get_user_by_id(db, str(user_id)) or {}
+    return user.get("email") or user.get("username") or str(user_id)
+
+
+async def _check_actor_can_manage(db, workspace, actor_id, target) -> None:
+    """Who may remove or re-role whom (Slack/Linear shape): the owner
+    manages everyone, an admin manages members and viewers only, and
+    nobody manages themselves here (leaving is its own action, so an
+    admin cannot quietly demote or remove themselves mid-incident).
+    actor_id None is the trusted internal caller (account deletion)."""
+    if actor_id is None:
+        return
+    if str(actor_id) == str(target.get("user_id")):
+        raise WorkspaceError(
+            "You cannot change your own role or remove yourself. "
+            "Use Leave workspace instead.",
+            status_code=400,
+        )
+    actor = await get_workspace_membership(db, str(actor_id), workspace["id"])
+    if actor is None:
+        # Instance superusers bypass membership everywhere else; keep
+        # that here so support can still revoke a member.
+        actor_user = auth_service.get_user_by_id(db, str(actor_id)) or {}
+        if actor_user.get("is_superuser"):
+            return
+    if actor is None or _ROLE_RANK.get(actor.get("role"), -1) < 2:
+        raise WorkspaceError(
+            "Only workspace owners and admins can manage members",
+            status_code=403,
+        )
+    if actor.get("role") != "owner" and _ROLE_RANK.get(target.get("role"), -1) >= 2:
+        raise WorkspaceError(
+            "Only the workspace owner can remove or change the role of an admin",
+            status_code=403,
+        )
+
+
+def _cancel_pending_invites_for(db: AnyDB, workspace_id, user_id) -> None:
+    """A removed or departed member must not walk back in on an old
+    pending invite addressed to their email."""
+    user = auth_service.get_user_by_id(db, str(user_id)) or {}
+    email = (user.get("email") or "").strip().lower()
+    if not email:
+        return
+    for row in db.query(TEAM_INVITES, "email", email):
+        if str(row.get("workspace_id")) == str(workspace_id) and row.get("status") == "pending":
+            row["status"] = "cancelled"
+            row["token_hash"] = None
+            db.set(TEAM_INVITES, row["id"], row)
 
 
 # ─── CRUD Operations ─────────────────────────────────
@@ -476,7 +546,7 @@ _CHILD_COLLECTIONS = (
 
 
 async def add_member(
-    db: AnyDB, workspace: dict, member_in: WorkspaceMemberAdd
+    db: AnyDB, workspace: dict, member_in: WorkspaceMemberAdd, actor_id=None
 ) -> dict:
     """Add a member to a workspace."""
     if member_in.role == MembershipRole.OWNER:
@@ -498,6 +568,8 @@ async def add_member(
         "role": member_in.role.value,
     })
     db.add(MEMBERS, membership)
+    _log(db, workspace["id"], "member_added", actor_id,
+         f"Added {_member_label(db, member_in.user_id)} as {member_in.role.value}")
     return membership
 
 
@@ -506,6 +578,7 @@ async def update_member_role(
     workspace: dict,
     user_id: str,
     new_role: MembershipRole,
+    actor_id=None,
 ) -> dict:
     """Update a member's role in a workspace."""
     if new_role == MembershipRole.OWNER:
@@ -519,26 +592,60 @@ async def update_member_role(
 
     if membership.get("role") == MembershipRole.OWNER.value:
         raise WorkspaceError("Cannot change the owner's role", status_code=400)
+    await _check_actor_can_manage(db, workspace, actor_id, membership)
 
+    old_role = membership.get("role")
     membership["role"] = new_role.value
     db.set(MEMBERS, membership["id"], membership)
+    _log(db, workspace["id"], "role_changed", actor_id,
+         f"Changed {_member_label(db, user_id)} from {old_role} to {new_role.value}")
     return membership
 
 
-async def remove_member(db: AnyDB, workspace: dict, user_id: str) -> None:
-    """Remove a member from a workspace."""
+async def remove_member(db: AnyDB, workspace: dict, user_id: str, actor_id=None) -> None:
+    """Remove a member from a workspace. Access ends on their next
+    request: every surface re-checks membership per call, so their
+    session and their (user-scoped) API keys stop reaching this
+    workspace at once while their own Personal workspace is untouched.
+    Pending invites to their email are cancelled so they cannot
+    rejoin on an old link."""
     membership = await get_workspace_membership(db, user_id, workspace["id"])
     if membership is None:
         raise MembershipNotFoundError()
 
     if membership.get("role") == MembershipRole.OWNER.value:
         raise WorkspaceError("Cannot remove the workspace owner", status_code=400)
+    await _check_actor_can_manage(db, workspace, actor_id, membership)
 
+    label = _member_label(db, user_id)
     db.delete(MEMBERS, membership["id"])
+    _cancel_pending_invites_for(db, workspace["id"], user_id)
+    _log(db, workspace["id"], "member_removed", actor_id,
+         f"Removed {label} (was {membership.get('role')})")
+
+
+async def leave_workspace(db: AnyDB, workspace: dict, user_id: str) -> None:
+    """Leave a workspace you belong to. The owner cannot leave: a
+    workspace with no owner is unmanageable, so transfer ownership
+    (or delete the workspace) first. Personal is owner-only by
+    construction, so this also keeps Personal un-leavable."""
+    membership = await get_workspace_membership(db, user_id, workspace["id"])
+    if membership is None:
+        raise MembershipNotFoundError()
+    if membership.get("role") == MembershipRole.OWNER.value:
+        raise WorkspaceError(
+            "The owner cannot leave. Transfer ownership to another "
+            "member first, or delete the workspace.",
+            status_code=400,
+        )
+    label = _member_label(db, user_id)
+    db.delete(MEMBERS, membership["id"])
+    _cancel_pending_invites_for(db, workspace["id"], user_id)
+    _log(db, workspace["id"], "member_left", user_id, f"{label} left the workspace")
 
 
 async def transfer_ownership(
-    db: AnyDB, workspace: dict, new_owner_id: str
+    db: AnyDB, workspace: dict, new_owner_id: str, actor_id=None
 ) -> dict:
     """Transfer ownership to an existing member (owner-only caller).
 
@@ -567,6 +674,8 @@ async def transfer_ownership(
     workspace["owner_id"] = str(new_owner_id)
     workspace["updated_at"] = now_iso()
     db.set(WORKSPACES, workspace["id"], workspace)
+    _log(db, workspace["id"], "ownership_transferred", actor_id,
+         f"Transferred ownership to {_member_label(db, new_owner_id)}")
     return workspace
 
 
@@ -585,6 +694,7 @@ async def list_members(db: AnyDB, workspace: dict) -> list[dict]:
             "username": user.get("username", ""),
             "email": user.get("email", ""),
             "created_at": member["created_at"],
+            "last_active_at": user.get("last_login_at"),
         })
     return members
 

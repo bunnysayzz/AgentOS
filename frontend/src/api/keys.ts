@@ -33,6 +33,7 @@ export const keys = {
   workspaceStats: (id: QueryKeyId) => ['workspace-stats', id] as const,
   workspaceMembers: (id: QueryKeyId) => ['workspace-members', id] as const,
   workspaceInvites: (id: QueryKeyId) => ['workspace-invites', id] as const,
+  workspaceActivity: (id: QueryKeyId) => ['workspace-activity', id] as const,
   workspaceRole: (wsId: QueryKeyId) => ['workspace-role', wsId] as const,
   workspaceProviders: (wsId: QueryKeyId) => ['workspace-providers', wsId] as const,
   demoWorkspace: ['demo-workspace'] as const,
