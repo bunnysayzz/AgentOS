@@ -5,7 +5,7 @@ import { motion } from 'framer-motion'
 import {
   ActivityIcon, ArchiveIcon, ArrowRightIcon, BotIcon,
   CheckIcon, CheckCircleIcon, CpuIcon, FileTextIcon, GlobeIcon, KeyIcon, LogInIcon, LogoIcon,
-  RocketIcon, SparklesIcon, UsersIcon, WorkflowIcon, WrenchIcon, DollarSignIcon,
+  RocketIcon, SparklesIcon, UsersIcon, WorkflowIcon, WrenchIcon, DollarSignIcon, XIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
 import {
@@ -290,6 +290,32 @@ export default function Dashboard() {
   useEffect(() => {
     if (showWelcome) useAuthStore.getState().acknowledgeWelcome()
   }, [showWelcome])
+
+  // Getting-started checklist dismissal, persisted per user so it
+  // survives reloads and never comes back for that account. It is
+  // also written automatically once the core steps are done (see the
+  // effect below), so finishing setup in one workspace does not
+  // resurrect the checklist in a later empty workspace.
+  const [checklistDismissedFor, setChecklistDismissedFor] = useState<string | null>(null)
+  useEffect(() => {
+    if (!user?.id) return
+    try {
+      if (window.localStorage.getItem(`agentos-onboarding-dismissed:${user.id}`) === '1') {
+        setChecklistDismissedFor(user.id)
+      }
+    } catch {
+      // Storage unavailable (private mode): the checklist just shows.
+    }
+  }, [user?.id])
+  const dismissChecklist = () => {
+    if (!user?.id) return
+    try {
+      window.localStorage.setItem(`agentos-onboarding-dismissed:${user.id}`, '1')
+    } catch {
+      // Still hide it for this session below.
+    }
+    setChecklistDismissedFor(user.id)
+  }
 
   // One-click demo workspace for first-run users.
   const { mutate: seedDemo, isPending: seeding } = useMutation({
@@ -582,6 +608,42 @@ export default function Dashboard() {
     enabled: !!listWsId,
   })
 
+  // Connector connections for the getting-started checklist: same
+  // cache key the Connectors page reads, so connecting one there
+  // ticks the step here with no extra fetch. Only fetched while the
+  // checklist can still show (signed in, not a guest, core steps not
+  // all done in the stats payload), so established users never pay
+  // for it.
+  const coreDoneInStats =
+    !!stats &&
+    stats.configuredProviders > 0 &&
+    (stats.ws?.agentCount ?? 0) > 0 &&
+    (stats.ws?.runCount ?? 0) > 0
+  const { data: connectorsData } = useQuery({
+    queryKey: keys.connectors(listWsId),
+    queryFn: () => api.get(`/workspaces/${listWsId}/connectors`).then((r) => r.data),
+    enabled: isAuthenticated && !isGuest && !!listWsId && !coreDoneInStats,
+  })
+  const connectorList: { connections?: unknown[] }[] = Array.isArray(connectorsData)
+    ? connectorsData
+    : Array.isArray(connectorsData?.connectors)
+      ? connectorsData.connectors
+      : []
+  const hasConnector = connectorList.some((c) => (c.connections?.length ?? 0) > 0)
+
+  // Once the core steps are done, persist the dismissal: the
+  // checklist disappears for good for this account, including in a
+  // brand-new empty workspace later.
+  useEffect(() => {
+    if (!coreDoneInStats || !user?.id) return
+    try {
+      window.localStorage.setItem(`agentos-onboarding-dismissed:${user.id}`, '1')
+    } catch {
+      // Nothing to persist to; the done gate below still hides it.
+    }
+    setChecklistDismissedFor(user.id)
+  }, [coreDoneInStats, user?.id])
+
   // The resource counts in the workspace block below already come from
   // the same backend function the standalone workspaceStats query
   // reads, so a second query for them was pure duplicate work: an
@@ -667,42 +729,58 @@ export default function Dashboard() {
   const workspaceTotal = stats.workspaceCount + (isGuest && stats.demoWorkspace ? 1 : 0)
 
   // ─── Onboarding state ─────────────────────────────────────────────
-  const isNewUser = isAuthenticated && !isLoading && stats.workspaceCount === 0
-  // Guests never see the landing hero or the checklist: they get the demo
-  // workspace stats below instead (the third state - empty hero with
-  // nothing to do - is removed).
-  const showGettingStarted = (!isAuthenticated || isNewUser) && !isGuest
-  const established = isAuthenticated && !isNewUser
-  // No workspace yet (guest or brand-new user): the compact empty state
-  // below is the onboarding entry point, not a marketing hero.
+  // Gated on actual setup progress, never on workspaceCount: every
+  // signed-in user gets a Personal workspace auto-created, so the old
+  // workspaceCount === 0 gate meant a fresh account looked established
+  // and landed on an empty dashboard with no next step. The checklist
+  // now shows until a provider is configured, an agent exists and a
+  // first run has happened (runCount is all-time, not windowed), or
+  // the user dismisses it. Guests never see it: they get the demo
+  // workspace stats below instead.
+  const providerDone = stats.configuredProviders > 0
+  const agentDone = agentCount > 0
+  const runDone = (wsStats?.runCount ?? 0) > 0
+  const onboardingDone = providerDone && agentDone && runDone
+  const checklistDismissed = !!user?.id && checklistDismissedFor === user.id
+  const showGettingStarted =
+    !isGuest && !isLoading && !checklistDismissed && (!isAuthenticated || !onboardingDone)
+  // The data dashboard shows once there is a workspace and any real
+  // progress; a fresh Personal workspace with nothing done yet gets
+  // the checklist and quick actions, not a wall of zeros. Dismissing
+  // the checklist also brings the data view back.
+  const anyProgress = providerDone || agentDone || runDone
+  const established =
+    isAuthenticated && stats.workspaceCount > 0 && (anyProgress || checklistDismissed)
 
   const checklistSteps = [
     {
-      key: 'workspace', label: 'Create a workspace',
-      desc: 'Your isolated home for agents, workflows & data',
-      icon: UsersIcon, color: 'text-primary-400', path: '/workspaces?new=1',
-      done: stats.workspaceCount > 0,
-    },
-    {
-      key: 'provider', label: 'Connect an AI provider',
-      desc: 'Add OpenAI, Anthropic or Gemini keys',
+      key: 'provider', label: 'Add an AI provider',
+      desc: 'Bring your own OpenAI, Anthropic, Gemini or other key',
       icon: GlobeIcon, color: 'text-sky-400', path: '/providers?new=1',
-      done: stats.configuredProviders > 0,
+      done: providerDone, optional: false,
     },
     {
-      key: 'agent', label: 'Build your first agent',
-      desc: 'Give it a system prompt, tools & memory',
+      key: 'agent', label: 'Create your first agent',
+      desc: 'Start from a template in one click, or write your own prompt',
       icon: BotIcon, color: 'text-emerald-400', path: '/agents?new=1',
-      done: agentCount > 0,
+      done: agentDone, optional: false,
     },
     {
-      key: 'workflow', label: 'Run your first workflow',
-      desc: 'Chain steps & approvals into automations',
-      icon: WorkflowIcon, color: 'text-primary-400', path: '/workflows?new=1',
-      done: workflowCount > 0,
+      key: 'run', label: 'Run it in the Playground',
+      desc: 'Send a first message and watch the reply, tokens and cost',
+      icon: RocketIcon, color: 'text-primary-400', path: '/playground',
+      done: runDone, optional: false,
+    },
+    {
+      key: 'connect', label: 'Connect a tool or connector',
+      desc: 'Optional: give your agent GitHub, Slack, HTTP and more',
+      icon: WrenchIcon, color: 'text-rose-400', path: '/connectors',
+      done: hasConnector, optional: true,
     },
   ]
-  const stepsDone = checklistSteps.filter((s) => s.done).length
+  const coreSteps = checklistSteps.filter((s) => !s.optional)
+  const stepsDone = coreSteps.filter((s) => s.done).length
+  const nextStepKey = coreSteps.find((s) => !s.done)?.key
 
   // ─── Stat cards (established users with data) ─────────────────────
   const resourceCards = [
@@ -1099,9 +1177,19 @@ export default function Dashboard() {
             <h2 className="microlabel">Getting Started</h2>
             <div className="ml-auto flex items-center gap-2">
               {isAuthenticated || isLocalMode() ? (
-                <span className="chip">{stepsDone}/{checklistSteps.length} complete</span>
+                <span className="chip">{stepsDone}/{coreSteps.length} complete</span>
               ) : (
                 <span className="text-[11px] text-surface-500">Sign in to unlock creation</span>
+              )}
+              {isAuthenticated && (
+                <button
+                  onClick={dismissChecklist}
+                  className="flex items-center gap-1 text-xs text-surface-500 hover:text-surface-200 px-2 py-1.5 rounded-lg hover:bg-surface-800 transition-all duration-200"
+                  aria-label="Dismiss getting started checklist"
+                >
+                  <XIcon size={13} />
+                  Dismiss
+                </button>
               )}
               {isAuthenticated && (
                 <button
@@ -1125,7 +1213,10 @@ export default function Dashboard() {
               <Link
                 key={step.key}
                 to={step.path}
-                className="group flex items-start gap-3 p-5 rounded-2xl bg-surface-800/50 border border-surface-700/30 hover:border-primary-500/30 hover:bg-surface-800 transition-all duration-200"
+                className={cn(
+                  'group flex items-start gap-3 p-5 rounded-2xl bg-surface-800/50 border hover:border-primary-500/30 hover:bg-surface-800 transition-all duration-200',
+                  step.key === nextStepKey ? 'border-primary-500/40' : 'border-surface-700/30',
+                )}
               >
                 <div
                   className={cn(
@@ -1136,7 +1227,12 @@ export default function Dashboard() {
                   {step.done ? <CheckIcon size={18} className="text-emerald-400" /> : <step.icon size={18} className={step.color} />}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-surface-100 group-hover:text-primary-300 transition-colors duration-200">{step.label}</p>
+                  <p className="text-sm font-medium text-surface-100 group-hover:text-primary-300 transition-colors duration-200">
+                    {step.label}
+                    {step.key === nextStepKey && (
+                      <span className="chip text-[10px] ml-2 text-primary-400 bg-primary-500/10">Next</span>
+                    )}
+                  </p>
                   <p className="text-xs text-surface-500 mt-0.5">{step.desc}</p>
                 </div>
                 <ArrowRightIcon size={15} className="text-surface-600 group-hover:text-primary-400 group-hover:translate-x-0.5 transition-all duration-200 mt-1" />

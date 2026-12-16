@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { LayersIcon, MessageSquareIcon, SearchIcon, Trash2Icon } from '@/components/Icons'
 import api from '@/services/api'
@@ -317,7 +318,15 @@ function MemoryContent({ wsId }: { wsId: string }) {
         {isLoading ? (
           <div className="space-y-2">{[1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-12 rounded-xl" />)}</div>
         ) : sessionId && entryList.length === 0 ? (
-          <p className="text-sm text-surface-500 py-4 text-center">No memory entries for this session</p>
+          <div className="py-4 text-center">
+            <p className="text-sm text-surface-400">No memory entries for this session yet.</p>
+            <p className="text-xs text-surface-500 mt-1">
+              Entries appear here after an agent chat stores memory. Add one above,
+              or run an agent in the{' '}
+              <Link to="/playground" className="text-primary-400 hover:text-primary-300">Playground</Link>{' '}
+              to start a session.
+            </p>
+          </div>
         ) : (
           <div className="space-y-2 max-h-[500px] overflow-y-auto">
             {entryList.map((e) => (

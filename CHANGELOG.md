@@ -2,6 +2,22 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.13 - 2026-12-16
+
+- Fresh accounts get a real first step. The dashboard getting-started
+  checklist was gated on having no workspace, but Personal is
+  auto-created, so it never showed and new users landed on an empty
+  dashboard. It now gates on actual progress: add a provider, create
+  an agent (template in one click), run it in the Playground, with an
+  optional connect-a-connector step. Each step links straight to the
+  page that does it, the next step is marked, and the checklist is
+  dismissible per user and disappears for good once setup is done.
+  Guests still get the demo only. Memory and Evaluations empty states
+  now say what to do next. Repo security is on: Dependabot alerts and
+  security updates, private vulnerability reporting, CodeQL default
+  setup, and branch protection on main. SECURITY.md now points at the
+  enabled private reporting channel.
+
 ## v0.4.12 - 2026-12-16
 
 - Workspace members are manageable now: visible Remove with a confirm

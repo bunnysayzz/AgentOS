@@ -142,6 +142,7 @@ describe('Dashboard - authenticated', () => {
   }
 
   beforeEach(() => {
+    localStorage.clear()
     mockAuth({ justSignedIn: true })
     useWorkspaceStore.setState({ selectedWorkspaceId: null })
     queryClient.clear()
@@ -169,6 +170,7 @@ describe('Dashboard - authenticated', () => {
       workspace: {
         agentCount: 1, workflowCount: 1, promptCount: 0, toolCount: 0,
         secretCount: 0, artifactCount: 0, telemetryEvents: 0, telemetryErrors: 0,
+        runCount: 1,
       },
     })
 
@@ -205,7 +207,7 @@ describe('Dashboard - authenticated', () => {
         agentCount: 2, workflowCount: 1, promptCount: 4, toolCount: 3,
         teamCount: 1, secretCount: 2, artifactCount: 5,
         callCount: 42, totalTokens: 12000, totalCostUsd: 0.0042,
-        telemetryEvents: 120, telemetryErrors: 3,
+        telemetryEvents: 120, telemetryErrors: 3, runCount: 9,
       },
     })
 
@@ -481,6 +483,85 @@ describe('Dashboard - authenticated', () => {
     await waitFor(() => {
       expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('ws-1')
     })
+  })
+
+  it('shows the checklist for a fresh Personal workspace with no progress', async () => {
+    // Regression: Personal is auto-created, so workspaceCount is 1
+    // from the first login and the old workspaceCount === 0 gate
+    // never showed the checklist. A fresh account landed on zeros.
+    mockAuth({ justSignedIn: false })
+    mockGraphQLStats({
+      workspaces: [{ id: 'ws-1', name: 'Personal' }], workspaceCount: 1,
+      modelCount: 0, callCount: 0, totalTokens: 0, totalCostUsd: 0,
+      keyCount: 0, configuredProviders: 0, firstWs: 'ws-1',
+      workspace: {
+        agentCount: 0, workflowCount: 0, promptCount: 0, toolCount: 0,
+        secretCount: 0, artifactCount: 0, telemetryEvents: 0, telemetryErrors: 0,
+        runCount: 0, recentRuns: [],
+      },
+    })
+
+    renderDashboard()
+
+    expect(await screen.findByText('Getting Started')).toBeInTheDocument()
+    expect(screen.getByText('0/3 complete')).toBeInTheDocument()
+    // Every step is one click to the page that does it.
+    expect(screen.getByText('Add an AI provider').closest('a')).toHaveAttribute('href', '/providers?new=1')
+    expect(screen.getByText('Create your first agent').closest('a')).toHaveAttribute('href', '/agents?new=1')
+    expect(screen.getByText('Run it in the Playground').closest('a')).toHaveAttribute('href', '/playground')
+    expect(screen.getByText('Connect a tool or connector').closest('a')).toHaveAttribute('href', '/connectors')
+    // No zero-stat wall while nothing is set up yet.
+    expect(screen.queryByText('Resources')).not.toBeInTheDocument()
+    expect(screen.queryByText('Usage & Providers')).not.toBeInTheDocument()
+  })
+
+  it('ticks steps from real progress and hides the checklist once provider, agent and run are done', async () => {
+    mockAuth({ justSignedIn: false })
+    mockGraphQLStats({
+      workspaces: [{ id: 'ws-1', name: 'Personal' }], workspaceCount: 1,
+      modelCount: 1, callCount: 0, totalTokens: 0, totalCostUsd: 0,
+      keyCount: 1, configuredProviders: 1, firstWs: 'ws-1',
+      workspace: {
+        agentCount: 1, workflowCount: 0, promptCount: 0, toolCount: 0,
+        secretCount: 0, artifactCount: 0, telemetryEvents: 0, telemetryErrors: 0,
+        runCount: 0, recentRuns: [],
+      },
+    })
+
+    renderDashboard()
+
+    expect(await screen.findByText('Getting Started')).toBeInTheDocument()
+    expect(screen.getByText('2/3 complete')).toBeInTheDocument()
+    expect(screen.getByText('Next')).toBeInTheDocument()
+  })
+
+  it('dismissing the checklist persists per user and brings the data view back', async () => {
+    mockAuth({ justSignedIn: false })
+    mockGraphQLStats({
+      workspaces: [{ id: 'ws-1', name: 'Personal' }], workspaceCount: 1,
+      modelCount: 0, callCount: 0, totalTokens: 0, totalCostUsd: 0,
+      keyCount: 0, configuredProviders: 0, firstWs: 'ws-1',
+      workspace: {
+        agentCount: 0, workflowCount: 0, promptCount: 0, toolCount: 0,
+        secretCount: 0, artifactCount: 0, telemetryEvents: 0, telemetryErrors: 0,
+        runCount: 0, recentRuns: [],
+      },
+    })
+
+    const first = renderDashboard()
+    expect(await screen.findByText('Getting Started')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /dismiss getting started/i }))
+    await waitFor(() => {
+      expect(screen.queryByText('Getting Started')).not.toBeInTheDocument()
+    })
+    expect(localStorage.getItem('agentos-onboarding-dismissed:u1')).toBe('1')
+    expect(await screen.findByText('Resources')).toBeInTheDocument()
+    first.unmount()
+
+    // A fresh mount for the same user stays dismissed.
+    renderDashboard()
+    expect(await screen.findByText('Resources')).toBeInTheDocument()
+    expect(screen.queryByText('Getting Started')).not.toBeInTheDocument()
   })
 })
 
