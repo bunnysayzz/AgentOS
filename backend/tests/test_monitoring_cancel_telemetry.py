@@ -703,6 +703,7 @@ class TestReaperFanOut:
         db_session.set(WORKFLOW_EXECUTIONS, "wf-exec-stale", {
             "id": "wf-exec-stale",
             "workflow_id": "wf-gone",
+            "run_definition": {"workspace_id": ws["id"]},
             "status": "running",
             "created_at": _iso(120),
             "started_at": _iso(30),

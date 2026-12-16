@@ -1729,6 +1729,11 @@ async def emit_execution_event(
     except Exception:  # noqa: BLE001 - a missing workflow skips the fan-out, not the flip
         workflow = None
     workspace_id = workflow.get("workspace_id") if workflow else None
+    if not workspace_id:
+        # Workflow row gone (deleted mid-run): the frozen run
+        # definition still knows the workspace, so telemetry and
+        # webhooks land in the right place instead of nowhere.
+        workspace_id = (execution.get("run_definition") or {}).get("workspace_id")
     try:
         await telemetry_service.create_event(
             db,
