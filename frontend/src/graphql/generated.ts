@@ -167,7 +167,7 @@ export type CostBreakdownQueryVariables = Exact<{
 }>;
 
 
-export type CostBreakdownQuery = { costBreakdown: { totalCostUsd: number, totalCalls: number, byAgent: Array<{ agentId: string, name: string, calls: number, tokens: number, costUsd: number }>, byUser: Array<{ userId: string, name: string, calls: number, tokens: number, costUsd: number }>, completedRuns: number, costPerCompletedRunUsd: number | null, byTool: Array<{ label: string, name: string, calls: number, tokens: number, costUsd: number }>, byOutcome: Array<{ label: string, name: string, calls: number, tokens: number, costUsd: number }>, byTrigger: Array<{ label: string, name: string, calls: number, tokens: number, costUsd: number }> } };
+export type CostBreakdownQuery = { costBreakdown: { totalCostUsd: number, totalCalls: number, completedRuns: number, costPerCompletedRunUsd: number | null, byAgent: Array<{ agentId: string, name: string, calls: number, tokens: number, costUsd: number }>, byUser: Array<{ userId: string, name: string, calls: number, tokens: number, costUsd: number }>, byTool: Array<{ label: string, name: string, calls: number, tokens: number, costUsd: number }>, byOutcome: Array<{ label: string, name: string, calls: number, tokens: number, costUsd: number }>, byTrigger: Array<{ label: string, name: string, calls: number, tokens: number, costUsd: number }> } };
 
 export type EvalSuitesQueryVariables = Exact<{
   workspaceId: string | number;
