@@ -97,7 +97,6 @@ export default function RunInspector({
       setEditedArgsText(JSON.stringify(pendingApproval.args ?? {}, null, 2))
       setEditedArgsError('')
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingKey])
 
   const submitEdit = () => {
