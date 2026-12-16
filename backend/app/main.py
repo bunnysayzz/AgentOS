@@ -755,9 +755,9 @@ def _request_origin(scope, headers) -> str:
     """Public origin of this deployment, derived from the request, never hardcoded.
 
     Behind a proxy (Heroku, Render) the app sees plain http, so the scheme
-    comes from X-Forwarded-Proto when the proxy sets it, the same way
-    demo.py reads X-Forwarded-For. Only used to render a URL in the
-    landing page, never for auth.
+    comes from X-Forwarded-Proto when the proxy sets it. Only used to
+    render a URL in the landing page, never for auth or rate limits
+    (those resolve the client from the trusted proxy hop).
     """
     host = headers.get("host", "")
     if not host:

@@ -190,8 +190,32 @@ def _resolve_invite_for_action(db: AnyDB, token: str, user: dict) -> dict:
 
 
 def accept_invite_by_token(db: AnyDB, token: str, user: dict) -> dict:
-    """Accept an invite via its link token. Bound to the invited email."""
+    """Accept an invite via its link token. Bound to the invited email.
+
+    The invite goes to a verified email only. One exception: a local
+    password account has no mail verification, so presenting the
+    invite link token (delivered to the invitee out of band) plus the
+    matching account email is its verification proof, and the account
+    is marked verified. An unverified external account must verify at
+    its provider first; the token alone does not verify it.
+    """
+    from app.services.workspace_service import WorkspaceError
+
     invite = _resolve_invite_for_action(db, token, user)
+    if not user.get("is_verified"):
+        raw = db.get(USERS, str(user["id"])) or {}
+        is_local_only = bool(raw.get("password_hash")) and not (
+            raw.get("firebase_uid") or raw.get("oidc_sub")
+        )
+        if not is_local_only:
+            raise WorkspaceError(
+                "Verify your email address first, then accept the invite. "
+                "Invites need a verified email.",
+                status_code=403,
+            )
+        raw["is_verified"] = True
+        db.set(USERS, str(user["id"]), raw)
+        user["is_verified"] = True
     return _accept_invite_row(db, invite, user["id"])
 
 
@@ -301,6 +325,16 @@ def accept_invite(db: AnyDB, invite_id: str, user: dict) -> dict:
     if (invite.get("email") or "").strip().lower() != user_email:
         raise WorkspaceError(
             "This invite was sent to a different email address", status_code=403
+        )
+    # Accepting by id needs no token, so the email itself must be
+    # verified. Otherwise anyone who registered the invited address
+    # unverified could take the seat. Local accounts verify through
+    # the invite link token instead (accept_invite_by_token).
+    if not user.get("is_verified"):
+        raise WorkspaceError(
+            "Verify your email address first, then accept the invite. "
+            "Invites need a verified email.",
+            status_code=403,
         )
     return _accept_invite_row(db, invite, user["id"])
 

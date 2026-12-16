@@ -2,6 +2,23 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.14 - 2026-12-16
+
+- Account pre-claim hole closed. An unverified email can no longer
+  create an account, link a Firebase or SSO identity, accept an
+  invite, or claim admin. The provider subject binds to the account
+  and a different subject for the same email is refused instead of
+  overwriting the old one. SSO sign-in with no email_verified claim
+  counts as unverified. Local password signups start unverified and
+  never become admin by email match alone; the first account and the
+  setup-token admin claim still work, and a local invitee verifies
+  with the invite link. Existing verified users sign in as before.
+- Rate limits cannot be dodged with a spoofed X-Forwarded-For header.
+  Only the address the trusted proxy appended counts (rightmost entry
+  on Heroku, TRUSTED_PROXY_HOPS to configure), across auth, demo
+  chat caps, public forms and GraphQL. Rotating fake addresses no
+  longer mints a fresh bucket.
+
 ## v0.4.13 - 2026-12-16
 
 - Fresh accounts get a real first step. The dashboard getting-started

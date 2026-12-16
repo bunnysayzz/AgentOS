@@ -378,7 +378,9 @@ async def handle_callback(db: AnyDB, code: str, state: str) -> dict:
             "email": email,
             "name": full_name,
             "picture": avatar_url,
-            "email_verified": bool(claims.get("email_verified", True)),
+            # Missing claim means unverified. auth_service refuses to
+            # create, link, or promote on an unverified email.
+            "email_verified": claims.get("email_verified"),
             "sub": str(claims.get("sub") or ""),
             "issuer": config["issuer_url"],
         },
