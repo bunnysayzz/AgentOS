@@ -1,6 +1,7 @@
 #!/bin/bash
 # ─── AgentOS Studio Backend Entrypoint ──────────────────
-# Data lives in Cloud Firestore (no database migrations needed).
+# Storage is pluggable (Firestore, SQLite, Postgres, MySQL, Mongo).
+# The schema version gate runs at boot in the app, not here.
 set -e
 
 echo "→ Starting AgentOS Studio API server..."
