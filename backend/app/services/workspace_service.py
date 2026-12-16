@@ -175,7 +175,7 @@ def _require_reauth(db, workspace, actor_id, purpose: str, token) -> None:
     from app.services import account_security_service
 
     try:
-        account_security_service.require_purpose_reauth(actor_id, purpose, token)
+        account_security_service.require_purpose_reauth(db, actor_id, purpose, token)
     except account_security_service.AccountSecurityError:
         _blocked(
             db, workspace["id"], actor_id,

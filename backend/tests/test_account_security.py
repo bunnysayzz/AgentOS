@@ -24,13 +24,17 @@ def _db():
     raise RuntimeError("get_db override not found")
 
 
-def _fresh_firebase(monkeypatch, email="test@example.com", age_seconds=10):
+def _fresh_firebase(monkeypatch, email="test@example.com", age_seconds=10,
+                    uid=None, email_verified=True):
+    from tests.conftest import fake_firebase_uid
+
     monkeypatch.setattr(
         firebase_core,
         "verify_firebase_token",
         lambda token: {
-            "uid": "uid1",
+            "uid": uid if uid is not None else fake_firebase_uid(email),
             "email": email,
+            "email_verified": email_verified,
             "auth_time": time.time() - age_seconds,
         },
     )
@@ -325,3 +329,175 @@ async def test_audit_entries_written(
     actions = [r.get("action") for r in _db().query(AUDIT)]
     assert "account_reauth_ok" in actions
     assert "account_deletion_scheduled" in actions
+
+
+async def test_reauth_token_single_use_export(
+    client: AsyncClient, auth_headers: dict, monkeypatch
+):
+    # One reauth, one export token. Replaying the same reauth token
+    # inside its 5 minutes must not mint a second download.
+    token = await _reauth(client, auth_headers, monkeypatch, purpose="export")
+    resp = await client.post(
+        "/api/v1/users/me/export/request",
+        json={"reauth_token": token},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    resp = await client.post(
+        "/api/v1/users/me/export/request",
+        json={"reauth_token": token},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 403
+
+
+async def test_reauth_token_single_use_delete_and_typo_keeps_it(
+    client: AsyncClient, auth_headers: dict, monkeypatch
+):
+    token = await _reauth(client, auth_headers, monkeypatch)
+    # A typed-confirmation typo does not burn the token.
+    resp = await client.post(
+        "/api/v1/users/me/delete/schedule",
+        json={
+            "reauth_token": token,
+            "confirm_text": "delete",
+            "confirm_email": "test@example.com",
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 400
+    resp = await client.post(
+        "/api/v1/users/me/delete/schedule",
+        json={
+            "reauth_token": token,
+            "confirm_text": "DELETE",
+            "confirm_email": "test@example.com",
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    # Cancel, then replay the same reauth token: refused.
+    resp = await client.post("/api/v1/users/me/delete/cancel", headers=auth_headers)
+    assert resp.status_code == 200
+    resp = await client.post(
+        "/api/v1/users/me/delete/schedule",
+        json={
+            "reauth_token": token,
+            "confirm_text": "DELETE",
+            "confirm_email": "test@example.com",
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 403
+
+
+async def test_firebase_reauth_wrong_subject_refused(
+    client: AsyncClient, auth_headers: dict, monkeypatch
+):
+    # Fresh token, right email, different Firebase account. Anyone can
+    # register an unverified account with a victim address; the bound
+    # subject is what counts, so this must not reauthenticate.
+    _fresh_firebase(monkeypatch, uid="attacker-uid")
+    resp = await client.post(
+        "/api/v1/users/me/reauth/verify",
+        json={"purpose": "delete", "method": "firebase", "firebase_id_token": "fresh"},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 403
+
+
+async def test_firebase_reauth_unverified_email_refused(
+    client: AsyncClient, auth_headers: dict, monkeypatch
+):
+    _fresh_firebase(monkeypatch, email_verified=False)
+    resp = await client.post(
+        "/api/v1/users/me/reauth/verify",
+        json={"purpose": "delete", "method": "firebase", "firebase_id_token": "fresh"},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 403
+
+
+async def test_email_code_purpose_bound_and_attempt_cap(
+    client: AsyncClient, auth_headers: dict, monkeypatch
+):
+    sent = {}
+
+    async def fake_send(params, ctx=None):
+        sent.update(params)
+        return {"ok": True}
+
+    monkeypatch.setattr("app.services.builtin_tools._send_email", fake_send)
+    monkeypatch.setattr(sec.settings, "SMTP_HOST", "smtp.example.com")
+    resp = await client.post(
+        "/api/v1/users/me/reauth/code",
+        json={"purpose": "export"},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    code = sent["message"].split("code is ")[1].split(".")[0]
+    # The export code does not confirm a deletion.
+    resp = await client.post(
+        "/api/v1/users/me/reauth/verify",
+        json={"purpose": "delete", "method": "email_code", "code": code},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 403
+    # Five wrong guesses kill the code, even for the right digits.
+    # The route also rate limits verify calls, so reset that window
+    # to test the code attempt cap itself, not the throttle.
+    from app.core.rate_limit import reset_rate_limits
+
+    wrong = "000000" if code != "000000" else "111111"
+    for _ in range(sec.EMAIL_CODE_MAX_ATTEMPTS):
+        reset_rate_limits()
+        resp = await client.post(
+            "/api/v1/users/me/reauth/verify",
+            json={"purpose": "export", "method": "email_code", "code": wrong},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 403
+    reset_rate_limits()
+    resp = await client.post(
+        "/api/v1/users/me/reauth/verify",
+        json={"purpose": "export", "method": "email_code", "code": code},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 403
+
+
+async def test_cancel_token_single_use(
+    client: AsyncClient, auth_headers: dict, monkeypatch
+):
+    sent = {}
+
+    async def fake_send(params, ctx=None):
+        sent.update(params)
+        return {"ok": True}
+
+    monkeypatch.setattr("app.services.builtin_tools._send_email", fake_send)
+    monkeypatch.setattr(sec.settings, "SMTP_HOST", "smtp.example.com")
+    token = await _reauth(client, auth_headers, monkeypatch)
+    resp = await client.post(
+        "/api/v1/users/me/delete/schedule",
+        json={
+            "reauth_token": token,
+            "confirm_text": "DELETE",
+            "confirm_email": "test@example.com",
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    cancel_token = sent["message"].split("Cancel token: ")[1].strip()
+    me = (await client.get("/api/v1/users/me", headers=auth_headers)).json()
+    resp = await client.post(
+        "/api/v1/users/me/delete/cancel-token",
+        json={"user_id": me["id"], "token": cancel_token},
+    )
+    assert resp.status_code == 200, resp.text
+    # Same token again: deletion is gone, token is spent.
+    resp = await client.post(
+        "/api/v1/users/me/delete/cancel-token",
+        json={"user_id": me["id"], "token": cancel_token},
+    )
+    assert resp.status_code == 403

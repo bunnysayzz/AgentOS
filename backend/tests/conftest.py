@@ -95,6 +95,15 @@ def firestore_client() -> FakeFirestoreClient:
 # ─── Fake Firebase token verification ────────────────
 
 
+def fake_firebase_uid(email: str) -> str:
+    """The uid the fake verifier binds to ``firebase.<email>`` tokens.
+
+    Reauth tests must present this uid: Firebase reauth now requires
+    the token subject to match the uid bound to the account.
+    """
+    return hashlib.sha256(f"firebase.{email}".encode()).hexdigest()[:28]
+
+
 def fake_verify_firebase_token(token: str) -> dict:
     """Stand-in for app.core.firebase.verify_firebase_token.
 
@@ -121,7 +130,7 @@ def fake_verify_firebase_token(token: str) -> dict:
         name = name[: -len("!unverified")] or email.split("@")[0]
         email_verified = False
     return {
-        "uid": hashlib.sha256(token.encode()).hexdigest()[:28],
+        "uid": fake_firebase_uid(email),
         "email": email,
         "name": name,
         "picture": picture,
