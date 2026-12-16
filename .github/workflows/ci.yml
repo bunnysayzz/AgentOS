@@ -19,7 +19,7 @@ jobs:
           python-version: '3.12'
           cache: pip
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.lock
       - name: Lockfile covers requirements.txt
         # Every direct dependency must be pinned in requirements.lock
         # (the file the Dockerfiles install). Refresh it with the
@@ -123,7 +123,7 @@ jobs:
           python-version: '3.12'
           cache: pip
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.lock
       - name: Run live-database integration tests
         env:
           TEST_STORAGE_BACKEND: ${{ matrix.backend }}
@@ -211,7 +211,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install backend dependencies
-        run: pip install -r backend/requirements.txt
+        run: pip install -r backend/requirements.lock
       # firebase.ts throws at import when VITE_FIREBASE_* are missing, so the
       # dev server would serve a crashing bundle. Dummy values pass the guard
       # and are safe: the E2E flows don't depend on Firebase succeeding.

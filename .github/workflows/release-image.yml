@@ -11,7 +11,9 @@ name: Release image
 # - refresh-lock: regenerate backend/requirements.lock from
 #   backend/requirements.txt in a clean Python 3.12 env and commit it
 #   back to the chosen branch. Refuses main/master: run it on a
-#   branch and merge through a PR like any other change.
+#   branch and merge through a PR like any other change. Note:
+#   workflow_dispatch only finds this workflow once it is on main,
+#   then it can be dispatched against any branch.
 #
 # No extra secrets: GHCR push uses the workflow GITHUB_TOKEN with
 # packages: write. First publish creates the package private by
