@@ -656,7 +656,7 @@ body,
 
 /* LogoLoader: SVG recreation of the AgentOS logo for full-page loading
    only (route chunks, session restore). Head float + eye blink, platform
-   tiles light in sequence, indeterminate bar. No spin, no zoom, no fake
+   tiles light in sequence. Logo only, no bar. No spin, no zoom, no fake
    percent, no minimum display time: it unmounts when loading finishes. */
 .logo-loader {
   display: flex; flex-direction: column; align-items: center; gap: 14px;
@@ -711,23 +711,8 @@ body,
   0%, 28%, 100% { stroke: #ffffff; }
   8%, 20% { stroke: #0f131a; }
 }
-/* Indeterminate bar: slides, never fills to a made-up percent. */
-.logo-loader__bar {
-  display: block; width: min(220px, 90%); height: 4px; border-radius: 999px;
-  background: rgb(127 127 127 / .22); overflow: hidden;
-}
-.logo-loader__bar span {
-  display: block; height: 100%; width: 40%; border-radius: 999px;
-  background: currentColor; animation: logo-bar-slide 1.4s ease-in-out infinite;
-}
-@keyframes logo-bar-slide {
-  0% { transform: translateX(-110%); }
-  100% { transform: translateX(280%); }
-}
 @media (prefers-reduced-motion: reduce) {
   .logo-loader__head, .logo-loader__eye, .logo-loader__shadow,
   .logo-loader__tile, .logo-loader__tile-cap,
-  .logo-loader__glyph-fill, .logo-loader__glyph-stroke,
-  .logo-loader__bar span { animation: none !important; }
-  .logo-loader__bar span { margin: 0 auto; transform: none; }
+  .logo-loader__glyph-fill, .logo-loader__glyph-stroke { animation: none !important; }
 }

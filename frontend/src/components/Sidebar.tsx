@@ -351,14 +351,25 @@ export default function Sidebar() {
     return under(`/${scoped[1] || ''}`)
   }
 
+  // Nav intent warms both halves of the next page: its chunk now,
+  // its main list data via a dynamically imported prefetcher (keeps
+  // the GraphQL fetchers out of the eager bundle). The click then
+  // lands on content instead of a skeleton. Best effort only.
+  const warmNavItem = (path: string) => {
+    void preloadPage(path)
+    void import('@/utils/prefetchPageData')
+      .then((m) => m.prefetchPageData(queryClient, path, selectedWorkspaceId, isGuest))
+      .catch(() => {})
+  }
+
   const renderNavItem = (item: { label: string; path: string; icon: React.FC<IconProps> }) => {
     const active = isNavItemActive(item.path, location.pathname)
     return (
       <NavLink
         key={item.path}
         to={item.path}
-        onMouseEnter={() => preloadPage(item.path)}
-        onFocus={() => preloadPage(item.path)}
+        onMouseEnter={() => warmNavItem(item.path)}
+        onFocus={() => warmNavItem(item.path)}
         aria-current={active ? 'page' : undefined}
         aria-label={item.label}
         title={item.label}

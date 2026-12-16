@@ -42,10 +42,7 @@ export default function ProtectedRoute() {
   if (!hydrated) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-surface-950">
-        <div className="flex flex-col items-center gap-3">
-          <LogoLoader size={180} />
-          <p className="text-surface-400 text-sm">Loading...</p>
-        </div>
+        <LogoLoader size={180} />
       </div>
     )
   }

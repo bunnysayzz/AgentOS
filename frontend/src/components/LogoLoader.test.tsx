@@ -29,11 +29,9 @@ describe('LogoLoader', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('uses an indeterminate bar and never spins', () => {
+  it('is logo only: no bar, no progressbar, never spins', () => {
     const { container } = render(<LogoLoader />)
-    const bar = container.querySelector('.logo-loader__bar')
-    expect(bar).toBeTruthy()
-    expect(bar?.getAttribute('aria-hidden')).toBe('true')
+    expect(container.querySelector('.logo-loader__bar')).toBeNull()
     expect(container.innerHTML).not.toContain('animate-spin')
     expect(container.querySelector('[role="progressbar"]')).toBeNull()
   })

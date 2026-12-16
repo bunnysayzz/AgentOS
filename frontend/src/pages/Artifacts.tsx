@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArchiveIcon, ArrowLeftIcon, ChevronRightIcon, CodeIcon, DownloadIcon, FileIcon, ImageIcon, PlusIcon } from '@/components/Icons'
 import Markdown from 'react-markdown'
 import api from '@/services/api'
@@ -75,6 +75,9 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
     queryKey: keys.artifacts(wsId, filterType),
     queryFn: () => api.get(`/workspaces/${wsId}/artifacts/`, { params: { content_type: filterType || undefined } }).then((r) => r.data),
     enabled: !!wsId,
+    // Filter change keeps the previous list on screen while the new
+    // one loads, instead of dropping back to skeletons.
+    placeholderData: keepPreviousData,
   })
 
   const { mutate: create, isPending: creating } = useMutation({

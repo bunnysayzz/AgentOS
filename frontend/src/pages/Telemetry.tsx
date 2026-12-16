@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ActivityIcon, AlertTriangleIcon, BarChart3Icon, ClockIcon, DollarSignIcon, ListOrderedIcon, PhoneIcon, PlusIcon, SendIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { fetchAuditLogs, fetchTelemetryEvents, fetchTelemetryStats } from '@/services/graphql'
@@ -103,6 +103,7 @@ function TelemetryContent({ wsId }: { wsId: string }) {
     queryKey: keys.telemetryEvents(wsId, sevFilter, runFilter),
     queryFn: () => fetchTelemetryEvents({ workspaceId: wsId, severity: sevFilter || null, executionId: runFilter || null }),
     enabled: !!wsId,
+    placeholderData: keepPreviousData,
   })
 
   const { data: auditLogs } = useQuery({

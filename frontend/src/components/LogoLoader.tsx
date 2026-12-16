@@ -1,7 +1,8 @@
 /**
  * Full-page loading mark: SVG recreation of the AgentOS logo (robot head
  * over the isometric platform with its five icon tiles). Head floats
- * gently, eyes blink, tiles light in sequence, indeterminate bar below.
+ * gently, eyes blink, tiles light in sequence. Logo only: no bar,
+ * no text under it.
  * No spin, no zoom, no fake percent, no timers: this renders only while
  * real loading is in flight (route chunk, session restore) and unmounts
  * the moment that work is done. Small inline loaders stay small spinners
@@ -410,7 +411,6 @@ export function LogoLoader({ size = 200, label = 'Loading', className }: LogoLoa
                 />
               </g>
             </svg>
-      <span className="logo-loader__bar" aria-hidden="true"><span /></span>
     </div>
   )
 }

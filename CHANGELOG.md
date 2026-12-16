@@ -2,6 +2,23 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.9 - 2026-12-16
+
+- Loader proper use: the logo loader is logo only now, no bar and no
+  text under it, and it shows only on first boot and session restore.
+  In-app navigation keeps the sidebar and paints content or a
+  content-shaped skeleton in the first frame, no fade-in from blank.
+- Opening a functionality no longer waits cold: every sidebar page
+  warms its chunk one at a time on idle, and hovering or focusing a
+  sidebar entry also prefetches that page's main list data, so the
+  click lands on content instead of a skeleton.
+- Stuck skeletons bounded: timed-out and 4xx list queries no longer
+  replay behind a skeleton for up to ~90 seconds, they settle into
+  the error card with Retry. Tools loads its workspace, public, and
+  MCP lists in parallel instead of per tab, filter and toggle changes
+  keep the previous list on screen, and Evaluations gets real
+  loading and error states instead of a false empty list.
+
 ## v0.4.8 - 2026-12-16
 
 - Loading mark replaced with the approved logo recreation: robot head

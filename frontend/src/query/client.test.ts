@@ -6,6 +6,7 @@ import {
   PERSISTED_CACHE_VERSION,
   QUERY_GC_TIME_MS,
   QUERY_RETRY_COUNT,
+  shouldRetryQuery,
   QUERY_STALE_TIME_MS,
   buildPersistedPayload,
   createQueryClient,
@@ -21,10 +22,20 @@ describe('query cache defaults', () => {
     const queries = client.getDefaultOptions().queries
     expect(queries?.staleTime).toBe(QUERY_STALE_TIME_MS)
     expect(queries?.gcTime).toBe(QUERY_GC_TIME_MS)
-    expect(queries?.retry).toBe(QUERY_RETRY_COUNT)
+    expect(queries?.retry).toBe(shouldRetryQuery)
     expect(queries?.refetchOnWindowFocus).toBe(false)
     expect(queries?.refetchOnReconnect).toBe(true)
     client.clear()
+  })
+
+  it('retries transient failures but never timeouts or 4xx', () => {
+    expect(shouldRetryQuery(0, new Error('network down'))).toBe(true)
+    expect(shouldRetryQuery(0, { response: { status: 503 } })).toBe(true)
+    expect(shouldRetryQuery(QUERY_RETRY_COUNT, { response: { status: 503 } })).toBe(false)
+    expect(shouldRetryQuery(0, { code: 'ECONNABORTED' })).toBe(false)
+    expect(shouldRetryQuery(0, { name: 'AbortError' })).toBe(false)
+    expect(shouldRetryQuery(0, { response: { status: 403 } })).toBe(false)
+    expect(shouldRetryQuery(0, { response: { status: 404 } })).toBe(false)
   })
 })
 
