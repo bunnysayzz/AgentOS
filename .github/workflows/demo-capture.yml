@@ -14,6 +14,10 @@ name: Demo capture
 # Change DEMO_CAPTURE_DIR below if the scripts land elsewhere.
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/demo-capture.yml'
+      - '.github/demo-capture/**'
   workflow_dispatch:
     inputs:
       scenes:
