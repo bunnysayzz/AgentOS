@@ -2,6 +2,46 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.17 - 2026-12-16
+
+- Runs survive a deploy now. Every background run (agent, team,
+  orchestrator, workflow, webhook, schedule, rerun) writes a job row
+  to a durable run queue before it starts, with a lease, heartbeat,
+  and attempt cap. After a restart, queued jobs and expired leases
+  are picked back up: agent runs resume from checkpointed messages,
+  workflows resume from their snapshot, and a run that was waiting
+  on an approval is parked back at awaiting approval, never
+  auto-approved. Jobs that keep failing dead-letter with the reason
+  on the run instead of sitting in running forever. Honest limit:
+  at-least-once, so a tool call in flight at the kill can run again;
+  completed checkpointed steps do not repeat. Still one web process,
+  no separate worker. Config: RUN_QUEUE_ENABLED,
+  RUN_QUEUE_MAX_CONCURRENT, RUN_QUEUE_LEASE_SECONDS,
+  RUN_QUEUE_MAX_ATTEMPTS.
+- The scheduler stops reading whole collections every minute.
+  Workflow ticks, run schedules, budget period rows, dashboard live
+  counts, and the retention prune now use targeted queries
+  (query_filters and query_range on all four backends). Firestore
+  pushes the filters down; the composite indexes are in
+  firestore.indexes.json and need deploying for the full quota
+  saving, with a safe fallback until they exist.
+- Schema version gate: the stored schema version is stamped on boot,
+  an older stamp migrates in order, and a newer stamp refuses to
+  serve (503, /ready not ready, /health stays up) instead of running
+  old code on new data. AGENTOS_ALLOW_NEWER_SCHEMA=true is the
+  documented escape hatch. See docs/UPDATING.md.
+- Release image and lockfile: tagging vX.Y.Z publishes
+  ghcr.io/bunnysayzz/agentos with semver and sha tags plus a digest
+  and sha256 checksum artifact. backend/requirements.lock pins 121
+  packages; both Dockerfiles and CI install the lock, and CI fails
+  if a direct dependency is not pinned in it. The first GHCR package
+  starts private and has to be made public once by the owner.
+- Self-host docs tell the truth now: Firebase is optional where it
+  was wrongly listed as required, render.yaml no longer carries a
+  hardcoded deployment URL or Firebase project id, and
+  docker-compose.prod.yml keeps SQLite and artifact data in the
+  agentos_data named volume so it survives restarts and upgrades.
+
 ## v0.4.16 - 2026-12-16
 
 - Backup and restore are real now. Admin page Backup section (and
