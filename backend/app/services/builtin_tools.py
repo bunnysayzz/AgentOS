@@ -1425,7 +1425,7 @@ async def _slack_notify(tool: dict, params: dict, db) -> dict:
     if channel:
         payload["channel"] = channel
     try:
-        async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=10) as client:
             resp = await client.post(
                 target.url, json=payload, headers=target.headers or None,
                 extensions=target.extensions or None,

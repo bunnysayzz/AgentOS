@@ -249,7 +249,7 @@ class TestHttpExecution:
             db_session, tool, params={"word": "hello"}, workspace_id=str(ws["id"])
         )
         assert out["ok"] is True
-        assert out["data"]["echo"] == "https://api.example.com/echo/hello?word=hello"
+        assert out["data"]["echo"] == "https://93.184.216.34/echo/hello?word=hello"
         call = FakeHTTPClient.calls[-1]
         assert call["method"] == "GET"
         assert call["headers"]["X-Tenant"] == "acme"

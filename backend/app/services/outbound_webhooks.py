@@ -212,7 +212,7 @@ async def _post_signed(
     try:
         target = pinned_target(url)
         send_headers = {**headers, **target.headers}
-        async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=10) as client:
             resp = await client.post(
                 target.url, content=body, headers=send_headers,
                 extensions=target.extensions or None,

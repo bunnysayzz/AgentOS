@@ -231,7 +231,11 @@ function BackupSection() {
   const [mode, setMode] = useState<'merge' | 'replace'>('merge')
 
   useEffect(() => {
-    api.get('/admin/backup/status').then(({ data }) => setStatus(data)).catch(() => setStatus(null))
+    let live = true
+    Promise.resolve(api.get('/admin/backup/status'))
+      .then(({ data }) => { if (live) setStatus(data) })
+      .catch(() => { if (live) setStatus(null) })
+    return () => { live = false }
   }, [])
 
   const download = async () => {

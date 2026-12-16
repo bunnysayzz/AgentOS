@@ -699,7 +699,7 @@ async def _run_tool_once(
         except SSRFBlockedError as exc:
             raise ValueError(f"Blocked by the SSRF guard: {exc}")
         send_headers = {**(headers or {}), **target.headers}
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.request(
                 method, target.url, json=body or None, headers=send_headers,
                 params=query_params, extensions=target.extensions or None,
@@ -2155,7 +2155,7 @@ async def _run_workflow_deliver(
                     secret, int(_time.time()), body
                 )
             pinned = pinned_target(target)
-            async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+            async with httpx.AsyncClient(timeout=10) as client:
                 resp = await client.post(
                     pinned.url, content=body,
                     headers={**headers, **pinned.headers},

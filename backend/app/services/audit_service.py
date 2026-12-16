@@ -17,7 +17,7 @@ from app.core.db import AnyDB, stamp
 logger = logging.getLogger(__name__)
 
 _SECRET_HINTS = (
-    "password", "secret", "token", "api_key", "apikey", "authorization",
+    "password", "secret", "token", "api_key", "apikey", "full_key", "authorization",
     "cookie", "credential", "private_key", "otp",
 )
 
