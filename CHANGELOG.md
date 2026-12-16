@@ -2,6 +2,41 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.23 - 2026-12-16
+
+- Click-to-map on the workflow canvas. Every text field in the node
+  inspector has a Map a field picker: trigger and form fields, the
+  workflow input, and upstream node outputs (with scalar fields
+  from the last run or a pinned output) insert the exact
+  {{node.field}} token on click, with a preview resolved from
+  last-run values. No hand-typed template syntax needed, and the
+  raw token stays editable.
+- Draft and publish review for agents, workflows and prompts.
+  Edits save as a draft that live runs never see, the review shows
+  a server-computed field diff with line diffs for long text, and
+  publish applies the draft through the normal update path so all
+  validation still runs. Prompt drafts publish as the next prompt
+  version. Discard drops the draft, live untouched. Viewers cannot
+  draft or publish.
+- Knowledge page with cited retrieval. Parse preview runs the real
+  parser and chunker and stores nothing, so the chunks you see are
+  the chunks that get stored, with headings, character offsets and
+  warnings. Test search returns numbered citations, and an agent
+  with Use workspace knowledge on gets those sources injected as
+  [1], [2] with the citations stored on the run. No match says the
+  sources are insufficient instead of guessing. Retrieval is
+  keyword scoring today, stated plainly, not vector embeddings.
+  Deleting a document deletes its chunks at once.
+- Connectors over GraphQL. The external GraphQL API now lists
+  connectors with connection status and actions (no credential
+  material anywhere in the payload) and invokeConnectorAction runs
+  read actions immediately for Member+ with a write-scoped key.
+  Write actions never run from the key that asked: they park as a
+  pending approval binding the exact params, a member approves or
+  rejects on the Connectors page, four-eyes applies, and requests
+  expire after 24 hours. Poll connectorApproval for the outcome.
+  Internal REST and the frontend are unchanged.
+
 ## v0.4.22 - 2026-12-16
 
 - Injection policy outside the model. Tool output is labelled

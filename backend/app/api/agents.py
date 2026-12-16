@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 
 from app.api.deps import get_current_user
 from app.api.workspaces import require_workspace_access, workspace_access
@@ -19,7 +19,7 @@ from app.schemas.agent import (
     AgentTemplate,
     AgentUpdate,
 )
-from app.services import agent_service, agent_templates, run_queue
+from app.services import agent_service, agent_templates, draft_service, run_queue
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/agents", tags=["Agents"])
 
@@ -192,6 +192,68 @@ async def unpublish_agent(
     """Remove an agent from the public community gallery (Member+)."""
     agent = await agent_service.set_published(db, agent, False)
     return AgentResponse.model_validate(agent)
+
+
+
+# ─── Draft / publish review ─────────────────────────
+# A draft never touches live fields: runs keep using the published
+# agent until the draft is reviewed and published. Distinct from
+# the gallery publish above.
+
+@router.get("/{agent_id}/draft")
+async def get_agent_draft(
+    agent: dict = Depends(get_agent_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
+):
+    """Draft + semantic diff against the live agent (Member+)."""
+    return await draft_service.review(db, "agent", agent)
+
+
+@router.put("/{agent_id}/draft")
+async def save_agent_draft(
+    body: dict = Body(...),
+    agent: dict = Depends(get_agent_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Save draft fields without changing the live agent (Member+)."""
+    try:
+        draft_service.save_draft(
+            db, "agent", agent, body.get("fields") or {},
+            user_id=str(current_user.id),
+        )
+    except draft_service.DraftError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    return await draft_service.review(db, "agent", agent)
+
+
+@router.post("/{agent_id}/draft/publish")
+async def publish_agent_draft(
+    agent: dict = Depends(get_agent_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Publish the reviewed draft onto the live agent (Member+)."""
+    try:
+        updated = await draft_service.publish(
+            db, "agent", agent, user_id=str(current_user.id)
+        )
+    except draft_service.DraftError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    return AgentResponse.model_validate(updated)
+
+
+@router.delete("/{agent_id}/draft")
+async def discard_agent_draft(
+    agent: dict = Depends(get_agent_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
+):
+    """Discard the draft; the live agent is untouched (Member+)."""
+    return {"discarded": draft_service.discard_draft(db, "agent", agent)}
 
 
 # ─── Agent Execution ────────────────────────────────

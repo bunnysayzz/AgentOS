@@ -495,6 +495,57 @@ export type CompleteSetupPayload = {
   mode: Scalars['String']['output'];
 };
 
+export type Connector = {
+  actions: Array<ConnectorAction>;
+  authType: Scalars['String']['output'];
+  category: Scalars['String']['output'];
+  connected: Scalars['Boolean']['output'];
+  connections: Array<ConnectorConnection>;
+  description: Scalars['String']['output'];
+  id: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+};
+
+export type ConnectorAction = {
+  description: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  paramsSchema?: Maybe<Scalars['JSON']['output']>;
+  write: Scalars['Boolean']['output'];
+};
+
+export type ConnectorActionResult = {
+  approvalId?: Maybe<Scalars['ID']['output']>;
+  detail?: Maybe<Scalars['String']['output']>;
+  ok: Scalars['Boolean']['output'];
+  result?: Maybe<Scalars['JSON']['output']>;
+  status: Scalars['String']['output'];
+};
+
+export type ConnectorApproval = {
+  actionName: Scalars['String']['output'];
+  connectionId?: Maybe<Scalars['String']['output']>;
+  connectorId?: Maybe<Scalars['String']['output']>;
+  createdAt?: Maybe<Scalars['String']['output']>;
+  decidedAt?: Maybe<Scalars['String']['output']>;
+  decidedBy?: Maybe<Scalars['String']['output']>;
+  expiresAt?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  params?: Maybe<Scalars['JSON']['output']>;
+  requestedBy?: Maybe<Scalars['String']['output']>;
+  result?: Maybe<Scalars['JSON']['output']>;
+  status: Scalars['String']['output'];
+};
+
+export type ConnectorConnection = {
+  health?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  lastError?: Maybe<Scalars['String']['output']>;
+  lastTestedAt?: Maybe<Scalars['String']['output']>;
+  name: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+  toolCount: Scalars['Int']['output'];
+};
+
 export type ConsolidateMemoryPayload = {
   deleted: Scalars['Int']['output'];
   success: Scalars['Boolean']['output'];
@@ -1408,6 +1459,7 @@ export type Mutation = {
   fetchProviderModels: ProviderModels;
   fetchWorkspaceProviderModels: ProviderModels;
   firebaseSignin: AuthPayload;
+  invokeConnectorAction: ConnectorActionResult;
   invokeMcpTool: InvokeMcpToolPayload;
   localSignin: AuthPayload;
   localSignup: AuthPayload;
@@ -1850,6 +1902,14 @@ export type MutationFetchWorkspaceProviderModelsArgs = {
 
 export type MutationFirebaseSigninArgs = {
   idToken: Scalars['String']['input'];
+};
+
+
+export type MutationInvokeConnectorActionArgs = {
+  actionName: Scalars['String']['input'];
+  connectionId: Scalars['ID']['input'];
+  params?: InputMaybe<Scalars['JSON']['input']>;
+  workspaceId: Scalars['ID']['input'];
 };
 
 
@@ -2502,6 +2562,8 @@ export type Query = {
   artifacts: ArtifactCountedConnection;
   auditLogs: AuditLogCountedConnection;
   budget: Budget;
+  connectorApproval: ConnectorApproval;
+  connectors: Array<Connector>;
   costBreakdown: CostBreakdown;
   costSummary: PeriodCosts;
   dashboardStats: DashboardStats;
@@ -2686,6 +2748,17 @@ export type QueryAuditLogsArgs = {
 
 
 export type QueryBudgetArgs = {
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryConnectorApprovalArgs = {
+  approvalId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryConnectorsArgs = {
   workspaceId: Scalars['ID']['input'];
 };
 

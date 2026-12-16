@@ -486,6 +486,57 @@ type CompleteSetupPayload {
   lockedKeysSkipped: [String!]!
 }
 
+type Connector {
+  id: String!
+  name: String!
+  description: String!
+  category: String!
+  authType: String!
+  connected: Boolean!
+  actions: [ConnectorAction!]!
+  connections: [ConnectorConnection!]!
+}
+
+type ConnectorAction {
+  name: String!
+  description: String!
+  write: Boolean!
+  paramsSchema: JSON
+}
+
+type ConnectorActionResult {
+  ok: Boolean!
+  status: String!
+  result: JSON
+  approvalId: ID
+  detail: String
+}
+
+type ConnectorApproval {
+  id: ID!
+  connectionId: String
+  connectorId: String
+  actionName: String!
+  params: JSON
+  status: String!
+  requestedBy: String
+  decidedBy: String
+  createdAt: String
+  expiresAt: String
+  decidedAt: String
+  result: JSON
+}
+
+type ConnectorConnection {
+  id: ID!
+  name: String!
+  status: String!
+  health: String
+  lastTestedAt: String
+  lastError: String
+  toolCount: Int!
+}
+
 type ConsolidateMemoryPayload {
   success: Boolean!
   deleted: Int!
@@ -1425,6 +1476,7 @@ type Mutation {
   testWebhookDebugger(workspaceId: ID!, input: WebhookTestInput!): WebhookLog!
   retryWebhookLog(workspaceId: ID!, id: ID!): WebhookLog!
   updateBudget(workspaceId: ID!, input: BudgetUpdateInput!): Budget!
+  invokeConnectorAction(workspaceId: ID!, connectionId: ID!, actionName: String!, params: JSON = null): ConnectorActionResult!
   createEvaluationSuite(workspaceId: ID!, input: EvaluationSuiteCreateInput!): EvaluationSuite!
   addEvaluationTestCase(workspaceId: ID!, suiteId: ID!, input: EvaluationTestCaseInput!): EvaluationTestCase!
   createEvaluationRun(workspaceId: ID!, input: EvaluationRunCreateInput!): EvaluationRun!
@@ -1802,6 +1854,8 @@ type Query {
   budget(workspaceId: ID!): Budget!
   costSummary(workspaceId: ID!, period: String! = "monthly"): PeriodCosts!
   costBreakdown(workspaceId: ID!, period: String! = "monthly"): CostBreakdown!
+  connectors(workspaceId: ID!): [Connector!]!
+  connectorApproval(workspaceId: ID!, approvalId: ID!): ConnectorApproval!
   evaluationSuites(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): EvaluationSuiteCountedConnection!
   evaluationSuite(workspaceId: ID!, id: ID!): EvaluationSuite!
   evaluationRuns(workspaceId: ID!, suiteId: ID = null, first: Int = null, after: String = null, last: Int = null, before: String = null): EvaluationRunCountedConnection!

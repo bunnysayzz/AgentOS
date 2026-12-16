@@ -17,7 +17,7 @@ from app.schemas.workflow import (
     WorkflowResponse,
     WorkflowUpdate,
 )
-from app.services import run_queue, workflow_node_registry, workflow_service
+from app.services import draft_service, run_queue, workflow_node_registry, workflow_service
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/workflows",
@@ -112,6 +112,68 @@ async def delete_workflow(
 ):
     await workflow_service.delete_workflow(db, workflow)
     return None
+
+
+
+# ─── Draft / publish review ─────────────────────────
+# Canvas saves still edit the live workflow; a draft is the safe
+# path: save changes aside, review the diff, publish when ready.
+# Executions and triggers only ever read the live fields.
+
+@router.get("/{workflow_id}/draft")
+async def get_workflow_draft(
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
+):
+    """Draft + semantic diff against the live workflow (Member+)."""
+    return await draft_service.review(db, "workflow", workflow)
+
+
+@router.put("/{workflow_id}/draft")
+async def save_workflow_draft(
+    body: dict = Body(...),
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Save draft fields without changing the live workflow (Member+)."""
+    try:
+        draft_service.save_draft(
+            db, "workflow", workflow, body.get("fields") or {},
+            user_id=str(current_user.id),
+        )
+    except draft_service.DraftError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    return await draft_service.review(db, "workflow", workflow)
+
+
+@router.post("/{workflow_id}/draft/publish")
+async def publish_workflow_draft(
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Publish the reviewed draft onto the live workflow (Member+)."""
+    try:
+        updated = await draft_service.publish(
+            db, "workflow", workflow, user_id=str(current_user.id)
+        )
+    except draft_service.DraftError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    return WorkflowResponse.model_validate(updated)
+
+
+@router.delete("/{workflow_id}/draft")
+async def discard_workflow_draft(
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
+):
+    """Discard the draft; the live workflow is untouched (Member+)."""
+    return {"discarded": draft_service.discard_draft(db, "workflow", workflow)}
 
 
 # ─── Execution ─────────────────────────────────────

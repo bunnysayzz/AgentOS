@@ -1056,6 +1056,30 @@ async def run_agent_stream(
             instruction = tool_use_instruction(tools)
             if instruction:
                 messages.append(ChatMessage(role="system", content=instruction))
+            # Workspace knowledge (opt-in per agent): retrieve cited
+            # chunks for this input and inject them as numbered
+            # sources. The citations actually injected are stored on
+            # the run so the trace shows what the answer could cite.
+            # No match injects an insufficient-sources note instead
+            # of letting the model free-generate. A knowledge failure
+            # never fails the run, same as memory.
+            if (agent.get("config") or {}).get("knowledge_enabled"):
+                try:
+                    from app.services import knowledge_service
+
+                    found = knowledge_service.search(
+                        db, str(agent.get("workspace_id") or ""),
+                        input_text, limit=5,
+                    )
+                    citations = found.get("citations") or []
+                    run["citations"] = citations
+                    run_store.save_run(db, run)
+                    messages.append(ChatMessage(
+                        role="system",
+                        content=knowledge_service.citation_context(citations),
+                    ))
+                except Exception as exc:  # noqa: BLE001 - best-effort
+                    logger.warning("knowledge retrieval failed: %s", exc)
             # Memory mode is the agent's own setting: off means this run
             # starts fresh and stores nothing, workspace mode reads
             # every session of this agent in the workspace.

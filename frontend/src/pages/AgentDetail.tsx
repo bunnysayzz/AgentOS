@@ -20,6 +20,7 @@ import ChatInterface from '@/components/ChatInterface'
 import TabBar, { type TabItem } from '@/components/TabBar'
 import RunSchedules from '@/components/RunSchedules'
 import RunList, { type PublicRun } from '@/components/RunList'
+import DraftReview from '@/components/DraftReview'
 import { toast } from '@/stores/toastStore'
 import { deletedWithUndo } from '@/utils/trash'
 import { confirm } from '@/stores/confirmStore'
@@ -74,7 +75,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   const { canAdmin } = useWorkspaceRole(wsId)
   const [chatAgent, setChatAgent] = useState<DemoAgent | null>(null)
   const [showEdit, setShowEdit] = useState(false)
-  const [editForm, setEditForm] = useState({ name: '', description: '', model_name: '', system_prompt: '', memory_mode: 'off', prompt_version: '' })
+  const [editForm, setEditForm] = useState({ name: '', description: '', model_name: '', system_prompt: '', memory_mode: 'off', prompt_version: '', knowledge_enabled: false })
   const { id: agentId, workspaceId: paramWsId } = useParams<{ id?: string; workspaceId?: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const tabParam = searchParams.get('tab')
@@ -191,7 +192,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
         model_name: d.model_name,
         // '' = follow the prompt's latest version; a number pins it.
         prompt_version: d.prompt_version ? Number(d.prompt_version) : null,
-        config: { ...agent?.config, memory_mode: d.memory_mode, memory_enabled: d.memory_mode !== 'off' },
+        config: { ...agent?.config, memory_mode: d.memory_mode, memory_enabled: d.memory_mode !== 'off', knowledge_enabled: d.knowledge_enabled },
       }).then((r) => r.data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: keys.agents(wsId) })
@@ -404,6 +405,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
                   system_prompt: agent.system_prompt ?? '',
                   memory_mode: agent.config?.memory_mode || 'off',
                   prompt_version: agent.prompt_version ? String(agent.prompt_version) : '',
+                  knowledge_enabled: agent.config?.knowledge_enabled === true,
                 })
                 setShowEdit(true)
               }}
@@ -730,6 +732,19 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
       )}
 
       {/* ── Publish Tab ── */}
+      {agentDetailTab === 'publish' && !isGuest && (
+        <DraftReview
+          title="Draft and publish changes"
+          draftPath={`/workspaces/${wsId}/agents/${agent.id}/draft`}
+          fields={[
+            { key: 'name', label: 'Name' },
+            { key: 'description', label: 'Description', type: 'textarea' },
+            { key: 'model_name', label: 'Model' },
+            { key: 'system_prompt', label: 'System prompt', type: 'textarea' },
+          ]}
+          onPublished={() => qc.invalidateQueries({ queryKey: keys.agents(wsId) })}
+        />
+      )}
       {agentDetailTab === 'publish' && (
         <div className="glass-panel p-5">
           <h3 className="font-medium mb-1 flex items-center gap-2">
@@ -824,6 +839,22 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
               {MEMORY_OPTIONS.find((m) => m.value === editForm.memory_mode)?.desc}
             </p>
           </div>
+          <label className="flex items-start gap-2 text-sm text-surface-300">
+            <input
+              type="checkbox"
+              checked={editForm.knowledge_enabled}
+              onChange={(e) => setEditForm({ ...editForm, knowledge_enabled: e.target.checked })}
+              className="accent-primary-500 mt-0.5"
+              data-testid="edit-knowledge-enabled"
+            />
+            <span>
+              Use workspace knowledge
+              <span className="block text-[11px] text-surface-500">
+                Runs search Knowledge documents and cite sources as [1], [2].
+                Add documents on the Knowledge page first.
+              </span>
+            </span>
+          </label>
         </CreateModal>
       )}
     </div>

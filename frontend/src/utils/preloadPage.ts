@@ -26,6 +26,7 @@ export const pageImporters: Record<
   secrets: () => import('@/pages/Secrets'),
   artifacts: () => import('@/pages/Artifacts'),
   memory: () => import('@/pages/Memory'),
+  knowledge: () => import('@/pages/Knowledge'),
   mcp: () => import('@/pages/MCPGateway'),
   connectors: () => import('@/pages/Connectors'),
   telemetry: () => import('@/pages/Telemetry'),
@@ -69,6 +70,7 @@ export const PATH_TO_PAGE: Record<string, string> = {
   '/mcp': 'mcp',
   '/connectors': 'connectors',
   '/memory': 'memory',
+  '/knowledge': 'knowledge',
   '/artifacts': 'artifacts',
   '/graphs': 'graphs',
   '/telemetry': 'telemetry',
@@ -116,7 +118,7 @@ export function preloadPage(pathname: string): Promise<void> {
 // mid-walk just jumps the queue through preloadPage above.
 export const IDLE_PRELOAD_PATHS = [
   '/agents', '/workflows', '/prompts', '/tools', '/teams',
-  '/orchestrators', '/connectors', '/mcp', '/playground', '/memory',
+  '/orchestrators', '/connectors', '/mcp', '/playground', '/memory', '/knowledge',
   '/gallery', '/artifacts', '/providers', '/settings', '/telemetry',
   '/graphs', '/evaluations', '/budget', '/keys', '/secrets',
   '/workspaces', '/invites', '/members', '/ab-testing', '/iac', '/webhook-debugger',

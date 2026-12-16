@@ -3,10 +3,10 @@
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import ValidationError
 
-from app.api.deps import get_current_active_user, get_current_user_or_guest
+from app.api.deps import check_api_key_scope, get_current_active_user, get_current_user_or_guest
 from app.api.workspaces import require_workspace_access, workspace_access
 from app.core.database import get_db
 from app.core.db import AnyDB
@@ -19,7 +19,7 @@ from app.schemas.prompt import (
     PromptVersionCreate,
     PromptVersionResponse,
 )
-from app.services import prompt_service
+from app.services import draft_service, prompt_service
 
 router = APIRouter(tags=["Prompts"], redirect_slashes=False)
 
@@ -365,6 +365,66 @@ async def rollback_version(
         return PromptVersionResponse.model_validate(ver)
     except prompt_service.VersionNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found")
+
+
+
+# ─── Draft / publish review ─────────────────────────
+# A prompt draft holds new content aside; agents keep running the
+# current version until the draft is published as the next version.
+
+@router.get("/prompts/{prompt_id}/draft")
+async def get_prompt_draft(
+    prompt: dict = Depends(require_prompt_edit_permission),
+    db: AnyDB = Depends(get_db),
+):
+    """Draft + diff against the current prompt version (Member+)."""
+    return await draft_service.review(db, "prompt", prompt)
+
+
+@router.put("/prompts/{prompt_id}/draft")
+async def save_prompt_draft(
+    body: dict = Body(...),
+    prompt: dict = Depends(require_prompt_edit_permission),
+    current_user: UserRow = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Save draft content without creating a version (Member+)."""
+    check_api_key_scope("write")
+    try:
+        draft_service.save_draft(
+            db, "prompt", prompt, body.get("fields") or {},
+            user_id=str(current_user.id),
+        )
+    except draft_service.DraftError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    return await draft_service.review(db, "prompt", prompt)
+
+
+@router.post("/prompts/{prompt_id}/draft/publish")
+async def publish_prompt_draft(
+    prompt: dict = Depends(require_prompt_edit_permission),
+    current_user: UserRow = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Publish the draft as the next prompt version (Member+)."""
+    check_api_key_scope("write")
+    try:
+        updated = await draft_service.publish(
+            db, "prompt", prompt, user_id=str(current_user.id)
+        )
+    except draft_service.DraftError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    return PromptResponse.model_validate(updated)
+
+
+@router.delete("/prompts/{prompt_id}/draft")
+async def discard_prompt_draft(
+    prompt: dict = Depends(require_prompt_edit_permission),
+    db: AnyDB = Depends(get_db),
+):
+    """Discard the draft; the current version is untouched (Member+)."""
+    check_api_key_scope("write")
+    return {"discarded": draft_service.discard_draft(db, "prompt", prompt)}
 
 
 # ─── Template Rendering ─────────────────────────────

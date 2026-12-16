@@ -132,6 +132,9 @@ export const keys = {
   mcpMarketplace: ['mcp-marketplace'] as const,
   customMcpServers: (wsId: QueryKeyId) => ['custom-mcp-servers', wsId] as const,
   connectors: (wsId: QueryKeyId) => ['connectors', wsId] as const,
+  connectorApprovals: (wsId: QueryKeyId) => ['connector-approvals', wsId] as const,
+  knowledgeDocuments: (wsId: QueryKeyId) => ['knowledge-documents', wsId] as const,
+  knowledgeChunks: (wsId: QueryKeyId, docId: QueryKeyId) => ['knowledge-chunks', wsId, docId] as const,
   guideMcpServers: (wsIdOrInstance: string) =>
     ['guide-mcp-servers', wsIdOrInstance] as const,
   publicTools: ['public-tools'] as const,

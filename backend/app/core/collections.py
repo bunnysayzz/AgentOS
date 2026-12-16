@@ -39,6 +39,9 @@ ARTIFACTS = "artifacts"
 MEMORY = "memory_entries"
 CUSTOM_MCP_SERVERS = "custom_mcp_servers"
 CONNECTOR_CONNECTIONS = "connector_connections"
+CONNECTOR_APPROVALS = "connector_approvals"
+KNOWLEDGE_DOCUMENTS = "knowledge_documents"
+KNOWLEDGE_CHUNKS = "knowledge_chunks"
 PROVIDER_CONFIGS = "provider_configs"
 WORKSPACE_PROVIDER_CONFIGS = "workspace_provider_configs"
 MODEL_REGISTRY = "model_registry"
@@ -108,6 +111,9 @@ ALL_COLLECTIONS = frozenset(
         MEMORY,
         CUSTOM_MCP_SERVERS,
         CONNECTOR_CONNECTIONS,
+        CONNECTOR_APPROVALS,
+        KNOWLEDGE_DOCUMENTS,
+        KNOWLEDGE_CHUNKS,
         PROVIDER_CONFIGS,
         WORKSPACE_PROVIDER_CONFIGS,
         MODEL_REGISTRY,

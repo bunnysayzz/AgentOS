@@ -13,6 +13,7 @@ import CreateModal from '@/components/CreateModal'
 import { SkeletonCard } from '@/components/Skeleton'
 import { ListErrorCard, StaleBadge } from '@/components/StaleBadge'
 import RequireWorkspace from '@/components/RequireWorkspace'
+import DraftReview from '@/components/DraftReview'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
@@ -214,6 +215,18 @@ function PromptsContent({ wsId }: { wsId: string }) {
             <p className="text-sm text-surface-400">Loading content...</p>
           )}
         </div>
+        <DraftReview
+          title="Draft next version"
+          draftPath={`/prompts/${p.id}/draft`}
+          fields={[
+            { key: 'content', label: 'Prompt content', type: 'textarea' },
+            { key: 'commit_message', label: 'Version note' },
+          ]}
+          onPublished={() => {
+            qc.invalidateQueries({ queryKey: keys.prompts(wsId) })
+            qc.invalidateQueries({ queryKey: keys.promptVersions(p.id) })
+          }}
+        />
         <div className="glass-panel p-5">
           <div className="flex items-center justify-between mb-3">
             <h3 className="font-medium flex items-center gap-2"><HistoryIcon size={16} />Version History</h3>
