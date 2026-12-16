@@ -240,7 +240,7 @@ class TestToolExecution:
             async def __aexit__(self, *a):
                 return False
 
-            async def request(self, method, url, json=None, headers=None, params=None):
+            async def request(self, method, url, json=None, headers=None, params=None, extensions=None):
                 captured["method"] = method
                 captured["url"] = url
                 captured["json"] = json
@@ -262,7 +262,7 @@ class TestToolExecution:
         output, _attempts = await run_tool(db_session, tool, params={"msg": "hello"}, execution_id="exec-1")
 
         assert captured["method"] == "GET"
-        assert captured["url"] == "https://example.test/api/echo/hello?msg=hello"
+        assert captured["url"] == "https://93.184.216.34/api/echo/hello?msg=hello"
         assert output["ok"] is True
 
         execs, total = await tool_service.list_tool_executions(db_session, tool["id"])

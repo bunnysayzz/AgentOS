@@ -9,7 +9,7 @@ from app.core.database import get_db
 from app.core.db import AnyDB
 from app.core.rows import UserRow
 from app.schemas.user import ApiKeyCreate, ApiKeyCreatedResponse, ApiKeyResponse
-from app.services import api_key_service
+from app.services import api_key_service, audit_service
 
 router = APIRouter(prefix="/api-keys", tags=["API Keys"])
 
@@ -53,6 +53,16 @@ async def create_api_key(
     api_key, full_key = await api_key_service.create_api_key(
         db, current_user.id, key_in
     )
+    audit_service.record_security_event(
+        db, "api_key.created",
+        user_id=str(current_user.id),
+        resource_type="api_key", resource_id=str(api_key.id),
+        details={
+            "name": api_key.name,
+            "key_prefix": api_key.key_prefix,
+            "scopes": list(api_key.scopes or []),
+        },
+    )
     return ApiKeyCreatedResponse(
         id=api_key.id,
         name=api_key.name,
@@ -80,6 +90,11 @@ async def revoke_api_key(
     """
     try:
         await api_key_service.revoke_api_key(db, key_id, current_user.id)
+        audit_service.record_security_event(
+            db, "api_key.revoked",
+            user_id=str(current_user.id),
+            resource_type="api_key", resource_id=str(key_id),
+        )
     except api_key_service.ApiKeyNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

@@ -244,7 +244,7 @@ async def resolve_firebase_signin(
     _charge_auth_rate_limit(info)
     body = build_input(auth_api.FirebaseAuthRequest, {"id_token": id_token})
     try:
-        user = await auth_api.firebase_login(body, info.context.db)
+        user = await auth_api.firebase_login(body, _request(info), info.context.db)
     except HTTPException as exc:
         challenge = _challenge_payload(exc)
         if challenge is not None:

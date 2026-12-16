@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { fetchDeploymentSettings, saveDeploymentSettings, exportSettings, type DeploymentSetting } from '@/services/demo'
 import { saveStorageSettings, testStorageConnection } from '@/services/storage'
+import api from '@/services/api'
 import { fetchStorageSettingsGraphQL } from '@/services/graphql'
 import { useAuthStore } from '@/stores/authStore'
 import { SettingsIcon, DownloadIcon, CheckIcon } from '@/components/Icons'
@@ -212,6 +213,162 @@ function ObjectStorageSection() {
         old ones keep working from where they are. To copy local files into a bucket, run
         <span className="font-mono"> scripts/migrate_storage.py</span>.
       </p>
+    </section>
+  )
+}
+
+function BackupSection() {
+  const [status, setStatus] = useState<{
+    encryption_key_fingerprint: string
+    last_backup_at: string | null
+    last_backup_rows: number | null
+    key_recovery: string
+  } | null>(null)
+  const [busy, setBusy] = useState('')
+  const [report, setReport] = useState('')
+  const [pending, setPending] = useState<unknown>(null)
+  const [confirmText, setConfirmText] = useState('')
+  const [mode, setMode] = useState<'merge' | 'replace'>('merge')
+
+  useEffect(() => {
+    api.get('/admin/backup/status').then(({ data }) => setStatus(data)).catch(() => setStatus(null))
+  }, [])
+
+  const download = async () => {
+    setBusy('download')
+    try {
+      const { data } = await api.post('/admin/backup')
+      const blob = new Blob([JSON.stringify(data)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `agentos-backup-${new Date().toISOString().slice(0, 10)}.json`
+      a.click()
+      URL.revokeObjectURL(url)
+      toast.success('Backup downloaded. Store it away from this server.')
+      const fresh = await api.get('/admin/backup/status')
+      setStatus(fresh.data)
+    } catch (e) {
+      toast.error('Backup failed', apiErrorDetail(e) || 'Could not create the backup.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const onFile = async (file: File | undefined) => {
+    if (!file) return
+    setBusy('verify')
+    setReport('')
+    setPending(null)
+    try {
+      const parsed = JSON.parse(await file.text())
+      const { data } = await api.post('/admin/backup/verify', { backup: parsed })
+      if (!data.ok) {
+        setReport(`This file failed verification: ${(data.problems || []).join('; ')}`)
+      } else if (!data.key_matches_this_install) {
+        setReport(
+          `File is intact (${data.total_rows} rows) but it was made with a different ` +
+          'ENCRYPTION_KEY. Set that key first, or restored secrets will not decrypt.',
+        )
+        setPending(parsed)
+      } else {
+        setReport(`Verified: ${data.total_rows} rows, key matches this install.`)
+        setPending(parsed)
+      }
+    } catch (e) {
+      setReport(apiErrorDetail(e) || 'That file could not be read as a backup.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const restore = async () => {
+    if (!pending || confirmText !== 'RESTORE') return
+    setBusy('restore')
+    try {
+      const { data } = await api.post('/admin/backup/restore', {
+        backup: pending, mode, confirm: confirmText,
+      })
+      toast.success(`Restored ${data.total_rows} rows (${mode}).`)
+      setPending(null)
+      setConfirmText('')
+      setReport('')
+    } catch (e) {
+      toast.error('Restore refused', apiErrorDetail(e) || 'The restore did not run.')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  return (
+    <section className="glass-panel p-6 min-w-0 space-y-3">
+      <h2 className="font-medium">Backup and restore</h2>
+      <p className="text-sm text-surface-400 break-words">
+        One checksummed file with the whole instance. Secrets stay encrypted inside it,
+        so keep the file and your ENCRYPTION_KEY in different places: together they are
+        the whole instance, apart neither leaks the other. Without that exact key,
+        restored provider keys and secrets cannot be decrypted.
+      </p>
+      {status && (
+        <p className="text-xs text-surface-500 break-words">
+          Key fingerprint <span className="text-surface-200 font-medium">{status.encryption_key_fingerprint}</span>
+          {status.last_backup_at
+            ? <> · last backup {status.last_backup_at} ({status.last_backup_rows} rows)</>
+            : <> · no backup taken yet</>}
+        </p>
+      )}
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+        <button onClick={download} disabled={busy !== ''} className="btn-primary flex items-center justify-center gap-2 disabled:opacity-50">
+          <DownloadIcon size={15} /> {busy === 'download' ? 'Preparing...' : 'Download backup'}
+        </button>
+        <label className="btn-secondary flex items-center justify-center gap-2 cursor-pointer">
+          {busy === 'verify' ? 'Verifying...' : 'Verify a backup file'}
+          <input
+            type="file"
+            accept="application/json"
+            className="hidden"
+            aria-label="Verify a backup file"
+            onChange={(e) => onFile(e.target.files?.[0])}
+          />
+        </label>
+      </div>
+      {report && <p className="text-sm text-surface-300 break-words" aria-live="polite">{report}</p>}
+      {pending != null && (
+        <div className="space-y-2">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <label className="text-sm text-surface-400">
+              Mode{' '}
+              <select
+                value={mode}
+                onChange={(e) => setMode(e.target.value as 'merge' | 'replace')}
+                className="input-field"
+                aria-label="Restore mode"
+              >
+                <option value="merge">Merge (upsert by id)</option>
+                <option value="replace">Replace (delete current rows first)</option>
+              </select>
+            </label>
+            <input
+              value={confirmText}
+              onChange={(e) => setConfirmText(e.target.value)}
+              placeholder="Type RESTORE to confirm"
+              aria-label="Type RESTORE to confirm"
+              className="input-field flex-1"
+            />
+            <button
+              onClick={restore}
+              disabled={confirmText !== 'RESTORE' || busy !== ''}
+              className="btn-primary disabled:opacity-50"
+            >
+              {busy === 'restore' ? 'Restoring...' : 'Restore backup'}
+            </button>
+          </div>
+          <p className="text-xs text-surface-500">
+            Sessions and one-time codes are never restored. Replace mode makes the
+            instance match the backup.
+          </p>
+        </div>
+      )}
     </section>
   )
 }
@@ -438,6 +595,8 @@ export default function AdminTab() {
           settings), so it follows the same filter: it shows with no
           search, or when the Storage section is picked. */}
       {(!query.trim() && (activeSection === 'All' || activeSection === 'Storage')) && <ObjectStorageSection />}
+
+      {!query.trim() && activeSection === 'All' && <BackupSection />}
 
       {/* Single sign-on and two-factor auth are live: SSO is configured
           in the section above (client secret stays env-only), and 2FA

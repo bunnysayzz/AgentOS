@@ -141,6 +141,15 @@ def _log(db: AnyDB, workspace_id, action: str, actor_id, details: str) -> None:
         "details": details,
         "created_at": now_iso(),
     })
+    from app.services import audit_service
+
+    audit_service.record_security_event(
+        db, f"member.{action}",
+        user_id=str(actor_id) if actor_id else None,
+        workspace_id=str(workspace_id),
+        resource_type="workspace_member",
+        details={"summary": details},
+    )
 
 
 def _member_label(db: AnyDB, user_id) -> str:

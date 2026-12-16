@@ -11,6 +11,7 @@ data model, and auth flow.
 - Deploy (Render, Docker, Railway, Fly.io): [README: Deploy](../README.md#deploy) and [DEPLOYMENT.md](DEPLOYMENT.md)
 - Storage backends (Firestore, SQLite, Postgres, MySQL, MongoDB): [STORAGE_BACKENDS.md](STORAGE_BACKENDS.md)
 - Updating, update notices, offline installs: [UPDATING.md](UPDATING.md)
+- Backup, restore and encryption key recovery: [BACKUP.md](BACKUP.md)
 - Contributing, checks, and PR process: [CONTRIBUTING](../CONTRIBUTING.md)
 
 ## Auth modes

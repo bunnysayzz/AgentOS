@@ -2024,7 +2024,7 @@ class TestDeliverNode:
         )
         execution = await _run(db_session, wf, input_data={"name": "Azhar"})
         assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
-        assert posted["url"] == "https://hooks.slack.com/services/T/B/xxx"
+        assert posted["url"] == "https://93.184.216.34/services/T/B/xxx"
         assert posted["json"]["text"] == "run done for Azhar"
 
     def test_email_without_smtp_fails_validation(self):

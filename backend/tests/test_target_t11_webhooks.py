@@ -130,7 +130,7 @@ def hook_calls(monkeypatch):
         async def __aexit__(self, *a):
             return False
 
-        async def post(self, url, json=None, content=None, headers=None):
+        async def post(self, url, json=None, content=None, headers=None, extensions=None):
             calls.append({"url": url, "json": json, "content": content, "headers": headers or {}})
             return FakeResponse()
 
@@ -243,7 +243,7 @@ class TestOrchestratorFanOut:
         assert body["status"] == "completed", body
         run_id = body["run_id"]
 
-        sub_calls = [c for c in hook_calls if c["url"] == HOOK_URL]
+        sub_calls = [c for c in hook_calls if (c["headers"] or {}).get("Host") == "hooks.example.com"]
         assert len(sub_calls) == 1
         payload = json.loads(sub_calls[0]["content"].decode())
         assert payload["event"] == "run.completed"
@@ -267,8 +267,8 @@ class TestOrchestratorFanOut:
         run_id = resp.json()["run_id"]
         deadline = asyncio.get_event_loop().time() + 10.0
         while True:
-            sub_calls = [c for c in hook_calls if c["url"] == HOOK_URL]
-            caller_calls = [c for c in hook_calls if c["url"] == CALLER_URL]
+            sub_calls = [c for c in hook_calls if (c["headers"] or {}).get("Host") == "hooks.example.com"]
+            caller_calls = [c for c in hook_calls if (c["headers"] or {}).get("Host") == "caller.example.com"]
             if sub_calls and caller_calls:
                 break
             if asyncio.get_event_loop().time() >= deadline:
@@ -292,7 +292,7 @@ class TestWorkflowFanOut:
         execution = await _run_execution(db_session, wf)
         assert execution["status"] == WorkflowExecutionStatus.COMPLETED.value
 
-        sub_calls = [c for c in hook_calls if c["url"] == HOOK_URL]
+        sub_calls = [c for c in hook_calls if (c["headers"] or {}).get("Host") == "hooks.example.com"]
         assert len(sub_calls) == 1
         payload = json.loads(sub_calls[0]["content"].decode())
         assert payload["event"] == "run.completed"
@@ -316,7 +316,7 @@ class TestWorkflowFanOut:
         execution = await _run_execution(db_session, wf)
         assert execution["status"] == WorkflowExecutionStatus.FAILED.value
 
-        sub_calls = [c for c in hook_calls if c["url"] == HOOK_URL]
+        sub_calls = [c for c in hook_calls if (c["headers"] or {}).get("Host") == "hooks.example.com"]
         assert len(sub_calls) == 1
         payload = json.loads(sub_calls[0]["content"].decode())
         assert payload["event"] == "run.failed"

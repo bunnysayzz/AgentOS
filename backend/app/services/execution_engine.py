@@ -53,7 +53,7 @@ from app.services import (
     tool_service,
     workflow_service,
 )
-from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed
+from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed, pinned_target
 
 # Tool resolution lives in agent_runtime and tool_registry now (single
 # copy). These names stay available here so existing imports keep working.
@@ -692,8 +692,18 @@ async def _run_tool_once(
             url = str(httpx.URL(url).copy_merge_params(query_params))
             query_params = None
 
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.request(method, url, json=body or None, headers=headers, params=query_params)
+        # Pin to the checked IP so DNS cannot rebind between the
+        # guard above and the connection. Host/SNI keep the name.
+        try:
+            target = pinned_target(url)
+        except SSRFBlockedError as exc:
+            raise ValueError(f"Blocked by the SSRF guard: {exc}")
+        send_headers = {**(headers or {}), **target.headers}
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+            response = await client.request(
+                method, target.url, json=body or None, headers=send_headers,
+                params=query_params, extensions=target.extensions or None,
+            )
 
         output: dict = {
             "status_code": response.status_code,
@@ -2144,8 +2154,13 @@ async def _run_workflow_deliver(
                 headers["X-AgentOS-Signature"] = outbound_webhooks.sign_payload(
                     secret, int(_time.time()), body
                 )
-            async with httpx.AsyncClient(timeout=10) as client:
-                resp = await client.post(target, content=body, headers=headers)
+            pinned = pinned_target(target)
+            async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+                resp = await client.post(
+                    pinned.url, content=body,
+                    headers={**headers, **pinned.headers},
+                    extensions=pinned.extensions or None,
+                )
             if resp.status_code >= 400:
                 raise ValueError(f"Webhook delivery answered {resp.status_code}")
             output = {"channel": "webhook", "target": target, "delivered": True, "status_code": resp.status_code}

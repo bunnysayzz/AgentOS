@@ -2,6 +2,42 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.16 - 2026-12-16
+
+- Backup and restore are real now. Admin page Backup section (and
+  `python scripts/backup.py`) downloads one checksummed file with the
+  whole instance, verifies a file without writing, and restores with
+  a typed RESTORE confirm in merge or replace mode. Sessions and
+  one-time codes never come back from a restore. Secrets stay
+  encrypted in the file: the manifest carries an ENCRYPTION_KEY
+  fingerprint, a mismatched key is refused unless forced, and
+  docs/BACKUP.md covers key escrow and restore drills.
+- SSRF guard hardened everywhere a user URL is fetched: webhook
+  subscriptions and deliveries, the webhook debugger, workflow
+  deliver nodes, Slack notify, HTTP tools, the HTTP connector and
+  custom MCP servers now resolve DNS at registration and pin the
+  connection to the checked IP at send time (Host and TLS SNI keep
+  the typed name), so DNS rebinding cannot swap in a private
+  address. Mapped IPv6, NAT64, 6to4, Teredo, obfuscated numeric
+  hosts, embedded credentials, internal suffixes and single-label
+  names are refused. An MCP SSE stream that points its POST
+  endpoint at another origin is refused instead of followed with
+  auth headers attached. Redirects are not followed silently.
+- Nobody approves their own action when a second approver exists.
+  The run starter cannot approve the parked tool call, workflow
+  executions follow the same rule, and a member confirming their
+  own connector write is not approval: direct connector writes are
+  admin/owner work, members go through an agent run another member
+  approves. A one-person workspace keeps working: the sole member
+  may self-approve and the audit log flags it solo_fallback.
+- Audit log covers the security story now: login success and
+  failure (local, Firebase, SSO, 2FA), signup, logout, API key
+  create/revoke, member add/remove/leave, role changes, invites,
+  ownership transfer, approval decisions and blocked
+  self-approvals, backup create/verify/restore, and admin account
+  deletion, next to the existing export/delete and tool-call
+  events. Secret-looking detail values are redacted.
+
 ## v0.4.15 - 2026-12-16
 
 - Update notices: Settings has an About tab with the current version,

@@ -122,13 +122,37 @@ async def resolve_continue_run(
     decision = None
     if body.decision is not None:
         from app.core.db import now_iso
+        from app.services import approval_service, audit_service
 
+        decider_id = str(ctx.user.get("id") or "")
+        allowed, solo_fallback, reason = approval_service.check_decider(
+            ctx.db, str(workspace_id), run.get("user_id"), decider_id
+        )
+        if not allowed:
+            audit_service.record_security_event(
+                ctx.db, "approval.self_approve_blocked",
+                user_id=decider_id, workspace_id=str(workspace_id),
+                resource_type="agent_run", resource_id=str(run.get("id") or ""),
+                details={"decision": body.decision, "surface": "graphql"},
+            )
+            raise _bad_input(reason)
+        audit_service.record_security_event(
+            ctx.db, f"approval.{body.decision}",
+            user_id=decider_id, workspace_id=str(workspace_id),
+            resource_type="agent_run", resource_id=str(run.get("id") or ""),
+            details={
+                "requester_id": str(run.get("user_id") or "") or None,
+                "solo_fallback": solo_fallback,
+                "surface": "graphql",
+            },
+        )
         decision = {
             "decision": body.decision,
             "edited_args": body.edited_args,
             "note": body.note,
-            "decided_by": str(ctx.user.get("id") or ""),
+            "decided_by": decider_id,
             "decided_at": now_iso(),
+            "solo_fallback": solo_fallback,
         }
     try:
         result = await agent_runtime.continue_run(

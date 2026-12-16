@@ -21,7 +21,7 @@ import httpx
 
 from app.core.collections import DELIVERIES, SUBSCRIPTIONS
 from app.core.db import AnyDB, new_id, now_iso
-from app.services.webhook_debugger import _is_safe_url
+from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed, pinned_target
 
 logger = logging.getLogger(__name__)
 
@@ -97,8 +97,13 @@ def create_subscription(
     clean_events = [e for e in (events or []) if e in EVENTS]
     if not clean_events:
         raise ValueError(f"events must be a non-empty subset of {list(EVENTS)}")
-    if not _is_safe_url(url):
-        raise ValueError("URL points to a private/internal network (SSRF protection)")
+    try:
+        # Registration-time check, DNS included. Delivery re-checks
+        # and pins at send time, so a name that later rebinds to a
+        # private address still cannot be reached.
+        check_url_allowed(url)
+    except SSRFBlockedError as exc:
+        raise ValueError(str(exc)) from None
     secret = secrets.token_urlsafe(32)
     sub = {
         "id": new_id(),
@@ -205,8 +210,13 @@ async def _post_signed(
         headers["X-AgentOS-Signature"] = sign_payload(secret, timestamp, body)
     start = time.monotonic()
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.post(url, content=body, headers=headers)
+        target = pinned_target(url)
+        send_headers = {**headers, **target.headers}
+        async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+            resp = await client.post(
+                target.url, content=body, headers=send_headers,
+                extensions=target.extensions or None,
+            )
         _ = time.monotonic() - start
         # httpx always returns a response; a None return only shows up
         # from test doubles that record the call and return nothing.
@@ -232,7 +242,9 @@ async def deliver_to_url(
     unreachable host or a blocked URL, is ``failed`` with a retry time,
     and is never recorded as delivered.
     """
-    if not _is_safe_url(url):
+    try:
+        check_url_allowed(url)
+    except SSRFBlockedError:
         return _log_delivery(
             db, workspace_id, subscription_id, event, url, "failed", None, 1,
             (datetime.now(timezone.utc) + timedelta(seconds=_backoff_seconds(1))).isoformat(),
@@ -312,7 +324,9 @@ async def _redeliver(db: AnyDB, delivery: dict) -> dict:
     url = sub["url"] if sub else delivery["url"]
     secret = sub.get("secret") if sub else None
     attempts = (delivery.get("attempts") or 0) + 1
-    if not _is_safe_url(url):
+    try:
+        check_url_allowed(url)
+    except SSRFBlockedError:
         delivery["attempts"] = attempts
         delivery["error"] = "Blocked: URL points to a private/internal network (SSRF protection)"
         delivery["next_retry_at"] = (

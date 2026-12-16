@@ -1,14 +1,13 @@
 """Webhook debugger service - test, inspect, and retry webhook calls."""
 
 import json
-import re
 import time
-from urllib.parse import urlparse
 
 import httpx
 
 from app.core.collections import WEBHOOK_LOGS
 from app.core.db import AnyDB, new_id, now_iso
+from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed, pinned_target
 
 
 def log_webhook(
@@ -71,23 +70,13 @@ def get_webhook_log(db: AnyDB, log_id: str) -> dict | None:
 
 
 def _is_safe_url(url: str) -> bool:
-    """SSRF protection: block private IPs, localhost, and cloud metadata endpoints."""
+    """SSRF protection via the shared guard: DNS is resolved and
+    every answer checked, so a public name pointing at a private
+    address is blocked, not just literal private IPs."""
     try:
-        parsed = urlparse(url)
-        if parsed.scheme not in ("http", "https"):
-            return False
-        hostname = parsed.hostname or ""
-        # Block localhost and private IPs
-        if hostname in ("localhost", "127.0.0.1", "0.0.0.0", "[::1]"):
-            return False
-        # Block cloud metadata endpoints
-        if hostname in ("169.254.169.254", "metadata.google.internal"):
-            return False
-        # Block private IP ranges (10.x, 172.16-31.x, 192.168.x)
-        if re.match(r"^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)", hostname):
-            return False
+        check_url_allowed(url)
         return True
-    except Exception:
+    except SSRFBlockedError:
         return False
 
 
@@ -123,8 +112,14 @@ def test_webhook(
         }
     
     try:
-        with httpx.Client(timeout=30.0) as client:
-            req_headers = headers or {}
+        # Send-time pin: connect to the exact IP the guard checked,
+        # never re-resolve. Redirects are not followed, a 3xx comes
+        # back as the result instead of bouncing to a new target.
+        target = pinned_target(url)
+        with httpx.Client(timeout=10.0, follow_redirects=False) as client:
+            req_headers = {**(headers or {}), **target.headers}
+            send_url = target.url
+            extensions = target.extensions or None
             req_body = None
             if body:
                 try:
@@ -133,15 +128,15 @@ def test_webhook(
                     req_body = body
             
             if method.upper() == "GET":
-                resp = client.get(url, headers=req_headers)
+                resp = client.get(send_url, headers=req_headers, extensions=extensions)
             elif method.upper() == "PUT":
-                resp = client.put(url, headers=req_headers, json=req_body if isinstance(req_body, dict) else None)
+                resp = client.put(send_url, headers=req_headers, json=req_body if isinstance(req_body, dict) else None, extensions=extensions)
             elif method.upper() == "PATCH":
-                resp = client.patch(url, headers=req_headers, json=req_body if isinstance(req_body, dict) else None)
+                resp = client.patch(send_url, headers=req_headers, json=req_body if isinstance(req_body, dict) else None, extensions=extensions)
             elif method.upper() == "DELETE":
-                resp = client.delete(url, headers=req_headers)
+                resp = client.delete(send_url, headers=req_headers, extensions=extensions)
             else:
-                resp = client.post(url, headers=req_headers, json=req_body if isinstance(req_body, dict) else None)
+                resp = client.post(send_url, headers=req_headers, json=req_body if isinstance(req_body, dict) else None, extensions=extensions)
             
             status_code = resp.status_code
             response_body = resp.text[:4000]
