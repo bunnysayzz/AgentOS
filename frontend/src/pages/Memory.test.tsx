@@ -107,7 +107,9 @@ describe('Memory', () => {
 
     renderMemory()
 
-    expect(await screen.findByText(/No sessions yet/)).toBeInTheDocument()
+    expect(await screen.findByTestId('memory-empty-guidance')).toBeInTheDocument()
+    expect(screen.getByText(/Save a first entry above/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Playground' })).toBeInTheDocument()
     expect(screen.getByText('New memory entry')).toBeInTheDocument()
     expect(screen.getByPlaceholderText(/Write something to remember/)).toBeInTheDocument()
     expect(screen.getByPlaceholderText(/Session name/)).toBeInTheDocument()

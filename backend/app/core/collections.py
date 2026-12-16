@@ -50,6 +50,7 @@ ORDERS = "orders"
 RUNS = "agent_runs"
 RUN_STEPS = "agent_run_steps"
 LLM_CALLS = "llm_calls"
+BUDGET_RESERVATIONS = "budget_reservations"
 EVENTS = "telemetry_events"
 AUDIT = "audit_logs"
 ADMIN_AUDIT = "admin_audit"
@@ -116,6 +117,7 @@ ALL_COLLECTIONS = frozenset(
         RUNS,
         RUN_STEPS,
         LLM_CALLS,
+        BUDGET_RESERVATIONS,
         EVENTS,
         AUDIT,
         ADMIN_AUDIT,

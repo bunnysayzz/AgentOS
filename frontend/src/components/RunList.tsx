@@ -24,6 +24,7 @@ export interface PublicRunStep {
   completion_tokens?: number
   cost_usd?: number
   handoff?: TypedHandoff | null
+  trust?: string | null
 }
 
 export interface PublicRun {
@@ -45,6 +46,10 @@ export interface PublicRun {
   steps?: PublicRunStep[]
   handoff?: TypedHandoff | null
   replay_of?: string | null
+  forked_from?: { run_id: string; from_step: number; instruction?: string | null } | null
+  forkable_steps?: number[]
+  untrusted_content?: { tainted?: boolean; sources?: string[] } | null
+  pending_approval?: { tool?: string; args?: Record<string, unknown>; reason?: string } | null
   tool_verification?: { checked?: boolean; tools_called?: string[]; problems?: string[] } | null
   created_at?: string
 }
@@ -54,6 +59,8 @@ const TRIGGER_LABELS: Record<string, string> = {
   api: 'API',
   schedule: 'Schedule',
   webhook: 'Webhook',
+  replay: 'Replay',
+  fork: 'Fork',
 }
 
 export function TriggerSourceBadge({ source }: { source?: string | null }) {
@@ -87,12 +94,15 @@ export default function RunList({
   onExpand,
   onReplay,
   onMakeTest,
+  onFork,
 }: {
   runs: PublicRun[]
   /** Fetch the full trace (steps + child runs) for a run id. */
   onExpand?: (runId: string) => Promise<PublicRun | null>
   onReplay?: (runId: string) => void
   onMakeTest?: (runId: string) => void
+  /** Fork a new run from one trace step, original untouched. */
+  onFork?: (runId: string, fromStep: number) => void
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [traces, setTraces] = useState<Record<string, PublicRun>>({})
@@ -136,6 +146,8 @@ export default function RunList({
                 <strong className="capitalize">{run.status}</strong>
                 <TriggerSourceBadge source={run.trigger_source} />
                 {full.replay_of && <span className="chip text-[10px]">Replay of {full.replay_of.slice(0, 8)}</span>}
+                {full.forked_from && <span className="chip text-[10px]">Fork of {full.forked_from.run_id.slice(0, 8)} step {full.forked_from.from_step}</span>}
+                {full.untrusted_content?.tainted && <span className="chip text-[10px]" title="This run consumed untrusted tool output; destructive or egress tools need approval">Untrusted content seen</span>}
                 {full.tool_verification?.checked && (
                   <span className="chip text-[10px]">{(full.tool_verification.problems || []).length ? 'Tool claims unverified' : 'Tool claims verified'}</span>
                 )}
@@ -202,7 +214,13 @@ export default function RunList({
                           {step.name ? ` ${step.name}` : ''}
                           {step.tool_name ? ` (${step.tool_name})` : ''}
                           {' - '}{step.status}
+                          {step.trust ? ' · untrusted output' : ''}
                           {step.error_message ? ` - ${step.error_message}` : ''}
+                          {onFork && step.seq != null && (full.forkable_steps ?? []).includes(step.seq) && run.status !== 'running' && run.status !== 'pending' && (
+                            <button type="button" className="btn-secondary text-[11px] px-2 py-0.5 ml-2" onClick={() => onFork(run.run_id, step.seq!)}>
+                              Fork from here
+                            </button>
+                          )}
                           {step.handoff && <span className="block mt-1"><HandoffView handoff={step.handoff} /></span>}
                         </li>
                       ))}

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import RunInspector from './RunInspector'
 
@@ -205,5 +205,65 @@ describe('RunInspector header usage', () => {
     )
 
     expect(screen.getByTestId('run-usage')).toHaveTextContent('15 tokens')
+  })
+})
+
+describe('RunInspector approval edit args', () => {
+  const trace = {
+    run_id: 'run-abc-123',
+    status: 'awaiting_approval',
+    steps: [],
+    pending_approval: {
+      tool: 'send-email',
+      args: { to: 'a@example.com', subject: 'hi' },
+      reason: 'injection policy: untrusted tool output seen',
+    },
+  }
+
+  it('shows exact pending args and sends edited args on edit approve', () => {
+    const onDecision = vi.fn()
+    render(
+      <MemoryRouter>
+        <RunInspector
+          runId="run-abc-123"
+          status="awaiting_approval"
+          usage={null}
+          liveEvents={[]}
+          trace={trace}
+          traceLoading={false}
+          targetLabel="an agent"
+          onDecision={onDecision}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText(/Approval needed/)).toBeInTheDocument()
+    expect(screen.getByText(/injection policy/)).toBeInTheDocument()
+    const box = screen.getByTestId('approval-edited-args') as HTMLTextAreaElement
+    expect(JSON.parse(box.value)).toEqual({ to: 'a@example.com', subject: 'hi' })
+    fireEvent.change(box, { target: { value: '{"to":"b@example.com","subject":"fixed"}' } })
+    screen.getByTestId('run-inspector-edit-approve').click()
+    expect(onDecision).toHaveBeenCalledWith('edit', { to: 'b@example.com', subject: 'fixed' })
+  })
+
+  it('rejects invalid JSON locally and does not call the decision', () => {
+    const onDecision = vi.fn()
+    render(
+      <MemoryRouter>
+        <RunInspector
+          runId="run-abc-123"
+          status="awaiting_approval"
+          usage={null}
+          liveEvents={[]}
+          trace={trace}
+          traceLoading={false}
+          targetLabel="an agent"
+          onDecision={onDecision}
+        />
+      </MemoryRouter>,
+    )
+    fireEvent.change(screen.getByTestId('approval-edited-args'), { target: { value: 'not json' } })
+    screen.getByTestId('run-inspector-edit-approve').click()
+    expect(screen.getByRole('alert')).toHaveTextContent('valid JSON')
+    expect(onDecision).not.toHaveBeenCalled()
   })
 })

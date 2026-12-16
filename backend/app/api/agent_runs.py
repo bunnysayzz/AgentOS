@@ -594,6 +594,108 @@ async def replay_run(
     return {**_envelope(result), "replay_of": str(original["id"])}
 
 
+class ForkRun(BaseModel):
+    from_step: int = Field(..., ge=0)
+    # Optional edited instruction appended as a user message at the
+    # fork point: the LangGraph update_state shape, change the past
+    # and take a different branch. Original run stays untouched.
+    instruction: str | None = Field(None, max_length=20000)
+    mode: str = Field("background", pattern="^(sync|background)$")
+
+
+@router.post("/{run_id}/fork")
+async def fork_run(
+    run_id: UUID,
+    body: ForkRun,
+    agent_id: UUID,
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Fork a run from one of its steps: new run, same context up to
+    that step, then the model continues from there.
+
+    The snapshot is the exact message list checkpointed after that
+    step. Runs from before per-step checkpoints only carry the
+    latest checkpoint, so forking them from an older step is a clear
+    400, never a silently wrong state. Tool side effects after the
+    fork point run again for real, so fork is Member+ like replay.
+    """
+    import copy
+
+    agent = await _get_agent_or_404(db, workspace, agent_id)
+    original = await _get_run_or_404(db, agent, run_id)
+    if original.get("status") in ("running", "pending"):
+        raise HTTPException(status_code=400, detail="Run is still in progress")
+    status_error = agent_service.agent_status_error(agent)
+    if status_error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=status_error)
+    snapshots = original.get("step_checkpoints") or {}
+    messages = snapshots.get(str(body.from_step))
+    if messages is None:
+        latest = original.get("checkpoint") or {}
+        if latest.get("messages") and int(latest.get("step_count") or 0) == body.from_step:
+            messages = latest["messages"]
+    if not messages:
+        available = sorted(int(k) for k in snapshots if str(k).isdigit())
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"No checkpoint for step {body.from_step} on this run. "
+                + (f"Forkable steps: {available}. " if available else
+                   "This run predates per-step checkpoints. ")
+                + "Replay the whole run instead."
+            ),
+        )
+    messages = copy.deepcopy(messages)
+    # A snapshot taken at an approval pause ends with an assistant
+    # tool call that never got a result. Providers reject that shape,
+    # so drop the dangling call and let the model decide again.
+    if messages and messages[-1].get("role") == "assistant" and messages[-1].get("tool_calls"):
+        messages = messages[:-1]
+    if body.instruction:
+        messages.append({"role": "user", "content": body.instruction})
+    user_id = str(current_user.get("id") or "")
+    run = await run_store.create_run(
+        db, agent, str(original.get("input") or ""),
+        session_id=original.get("session_id"), user_id=user_id,
+        mode=body.mode, trigger_source="fork",
+    )
+    run["forked_from"] = {
+        "run_id": str(original["id"]),
+        "from_step": body.from_step,
+        "instruction": body.instruction,
+    }
+    run["untrusted_content"] = original.get("untrusted_content")
+    run["checkpoint"] = {
+        "messages": messages,
+        "step_count": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "cost_usd": 0.0,
+    }
+    run["status"] = "paused"
+    run_store.save_run(db, run)
+    if body.mode == "background":
+        from app.services.execution_engine import schedule
+
+        fork_body = RunCreate(
+            input=str(original.get("input") or ""),
+            session_id=original.get("session_id"),
+            mode="background",
+            trigger_source="fork",
+        )
+        schedule(db, lambda: _run_background(db, agent, run, fork_body, user_id), job=run_queue.descriptor("agent_run", run["id"], agent.get("workspace_id"), run_queue.run_payload(fork_body, user_id)))
+        return {
+            "run_id": str(run["id"]),
+            "forked_from": run["forked_from"],
+            "status": "pending",
+        }
+    result = await agent_runtime.continue_run(db, run, agent, user_id=user_id)
+    await _notify_run_finished(db, agent, result)
+    return {**_envelope(result), "forked_from": run["forked_from"]}
+
+
 @router.post("/{run_id}/make-test-case")
 async def make_test_case(
     run_id: UUID,

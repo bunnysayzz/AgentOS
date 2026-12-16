@@ -112,6 +112,11 @@ input AbTestVariantUpdateInput {
   isControl: Boolean
 }
 
+type ActiveReservations {
+  count: Int!
+  amountUsd: Float!
+}
+
 type AdminAuditEntry {
   action: String
   actor: String
@@ -420,6 +425,7 @@ type Budget {
   blocked: Boolean!
   perAgent: [PerAgentLimit!]!
   perUser: [PerUserLimit!]!
+  activeReservations: ActiveReservations!
 }
 
 type BudgetAlert {
@@ -512,8 +518,13 @@ type CostBreakdown {
   startDate: String!
   totalCostUsd: Float!
   totalCalls: Int!
+  completedRuns: Int!
+  costPerCompletedRunUsd: Float
   byAgent: [AgentCostEntry!]!
   byUser: [UserCostEntry!]!
+  byTool: [LabelledCostEntry!]!
+  byOutcome: [LabelledCostEntry!]!
+  byTrigger: [LabelledCostEntry!]!
 }
 
 type CreateApiKeyPayload {
@@ -976,6 +987,14 @@ type InvokeMcpToolPayload {
 The `JSON` scalar type represents JSON values as specified by [ECMA-404](https://ecma-international.org/wp-content/uploads/ECMA-404_2nd_edition_december_2017.pdf).
 """
 scalar JSON @specifiedBy(url: "https://ecma-international.org/wp-content/uploads/ECMA-404_2nd_edition_december_2017.pdf")
+
+type LabelledCostEntry {
+  label: String!
+  name: String!
+  calls: Float!
+  tokens: Int!
+  costUsd: Float!
+}
 
 type LogoutPayload {
   success: Boolean!

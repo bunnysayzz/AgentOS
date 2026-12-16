@@ -31,9 +31,15 @@ export default function SuiteDetail({
   return (
     <div className="glass-panel p-5">
       {!suite ? (
-        <div className="py-12 text-center">
+        <div className="py-12 text-center" data-testid="eval-empty-guidance">
           <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-surface-800 border border-surface-700/50 flex items-center justify-center"><EyeIcon size={28} className="text-surface-500" /></div>
-          <p className="text-surface-500 text-sm">Select a suite to manage test cases and runs</p>
+          <p className="text-surface-300 text-sm font-medium">No suite selected</p>
+          <ol className="mt-3 space-y-1.5 text-sm text-surface-400 list-decimal list-inside text-left max-w-md mx-auto">
+            <li>Create a suite on the left, named for what it measures.</li>
+            <li>Add test cases: an input, and the expected output or criteria.</li>
+            <li>Run the suite against an agent before and after a prompt or model change, and compare pass rate.</li>
+            <li>Shortcut: open a finished run on an agent page and use Make test from run to turn a real failure into a case.</li>
+          </ol>
         </div>
       ) : (
         <div className="space-y-5">
@@ -47,6 +53,12 @@ export default function SuiteDetail({
             <div className="flex items-center justify-between mb-2">
               <p className="text-xs font-medium text-surface-400 uppercase tracking-wide">Test cases ({suite.test_cases?.length || 0})</p>
             </div>
+            {(suite.test_cases || []).length === 0 && (
+              <p className="text-xs text-surface-500 py-2" data-testid="eval-no-cases-guidance">
+                No test cases yet. Add the first one below: paste a real input your agent gets,
+                plus what a good answer looks like. Five honest cases beat fifty invented ones.
+              </p>
+            )}
             <div className="space-y-2 max-h-[200px] overflow-y-auto">
               {(suite.test_cases || []).map((tc) => (
                 <div key={tc.id} className="p-3 rounded-xl bg-surface-800/50 border border-surface-700/30">
@@ -139,7 +151,10 @@ export default function SuiteDetail({
 
             <div className="space-y-2 max-h-[200px] overflow-y-auto">
               {runs.length === 0 ? (
-                <p className="text-xs text-surface-600 py-4 text-center">No runs yet - click “New Run”</p>
+                <p className="text-xs text-surface-500 py-4 text-center" data-testid="eval-no-runs-guidance">
+                  No runs yet. Pick an agent above and click New Run; results score each case
+                  so a prompt change cannot silently make answers worse.
+                </p>
               ) : (
                 runs.map((run) => (
                   <div

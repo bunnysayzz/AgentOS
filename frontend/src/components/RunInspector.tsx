@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { RunEvent } from '@/components/ChatInterface'
 import { HandoffView, type PublicRun, type PublicRunStep } from '@/components/RunList'
@@ -81,10 +81,40 @@ export default function RunInspector({
   /** Decide on a paused run (approve/reject). The Playground wires
       this to the runs continue endpoint; absent, a paused run only
       shows its waiting text, as before. */
-  onDecision?: (decision: 'approve' | 'reject') => void
+  onDecision?: (decision: 'approve' | 'reject' | 'edit', editedArgs?: Record<string, unknown>) => void
   decisionPending?: boolean
 }) {
   const [copied, setCopied] = useState(false)
+  const pendingApproval = trace?.pending_approval ?? null
+  const [editedArgsText, setEditedArgsText] = useState('')
+  const [editedArgsError, setEditedArgsError] = useState('')
+  // Seed the editor with the exact args the model asked for. Keyed on
+  // the pending tool call so a second approval gate re-seeds instead
+  // of showing the first gate's edits.
+  const pendingKey = pendingApproval ? `${pendingApproval.tool}:${JSON.stringify(pendingApproval.args ?? {})}` : ''
+  useEffect(() => {
+    if (pendingApproval) {
+      setEditedArgsText(JSON.stringify(pendingApproval.args ?? {}, null, 2))
+      setEditedArgsError('')
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingKey])
+
+  const submitEdit = () => {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(editedArgsText)
+    } catch {
+      setEditedArgsError('Arguments must be valid JSON.')
+      return
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      setEditedArgsError('Arguments must be a JSON object.')
+      return
+    }
+    setEditedArgsError('')
+    onDecision?.('edit', parsed as Record<string, unknown>)
+  }
 
   // Live tool calls, built from the stream: a started call shows as
   // running until its completed event lands. Team streams never emit a
@@ -223,25 +253,64 @@ export default function RunInspector({
           it, instead of only on the canvas banner or the workflow
           executions list. */}
       {isPaused && onDecision && (
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onDecision('approve')}
-            disabled={decisionPending}
-            className="btn-primary text-xs py-1.5 px-3 disabled:opacity-40"
-            data-testid="run-inspector-approve"
-          >
-            Approve
-          </button>
-          <button
-            type="button"
-            onClick={() => onDecision('reject')}
-            disabled={decisionPending}
-            className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
-            data-testid="run-inspector-reject"
-          >
-            Reject
-          </button>
+        <div className="space-y-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3" data-testid="approval-card">
+          {pendingApproval?.tool ? (
+            <>
+              <p className="text-sm text-surface-200">
+                Approval needed: <strong className="font-mono">{pendingApproval.tool}</strong>
+              </p>
+              {pendingApproval.reason && (
+                <p className="text-xs text-surface-400">{pendingApproval.reason}</p>
+              )}
+              <label className="block text-xs text-surface-400" htmlFor="approval-edited-args">
+                Tool arguments (edit before approving if the model got them wrong)
+              </label>
+              <textarea
+                id="approval-edited-args"
+                data-testid="approval-edited-args"
+                className="input-field w-full font-mono text-xs min-h-[96px]"
+                value={editedArgsText}
+                onChange={(e) => setEditedArgsText(e.target.value)}
+                spellCheck={false}
+              />
+              {editedArgsError && (
+                <p className="text-xs text-red-400" role="alert">{editedArgsError}</p>
+              )}
+            </>
+          ) : (
+            <p className="text-sm text-surface-300">This run is paused and waiting for a decision.</p>
+          )}
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => onDecision('approve')}
+              disabled={decisionPending}
+              className="btn-primary text-xs py-1.5 px-3 disabled:opacity-40"
+              data-testid="run-inspector-approve"
+            >
+              Approve
+            </button>
+            {pendingApproval?.tool && (
+              <button
+                type="button"
+                onClick={submitEdit}
+                disabled={decisionPending}
+                className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
+                data-testid="run-inspector-edit-approve"
+              >
+                Edit args and approve
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onDecision('reject')}
+              disabled={decisionPending}
+              className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
+              data-testid="run-inspector-reject"
+            >
+              Reject
+            </button>
+          </div>
         </div>
       )}
 
