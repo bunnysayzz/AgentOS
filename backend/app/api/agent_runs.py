@@ -138,10 +138,22 @@ def _envelope(result: dict) -> dict:
 
 
 async def _post_webhook(url: str, payload: dict) -> None:
-    """POST the run result to the caller's webhook URL. Best-effort."""
+    """POST the run result to the caller's webhook URL. Best-effort.
+
+    The URL is caller-supplied, so it goes through the SSRF guard
+    and the connection is pinned to the checked IP, same as
+    subscription deliveries.
+    """
+    from app.services.ssrf_guard import pinned_target
+
     try:
+        target = pinned_target(url)
         async with httpx.AsyncClient(timeout=10) as client:
-            await client.post(url, json=payload)
+            await client.post(
+                target.url, json=payload,
+                headers=target.headers or None,
+                extensions=target.extensions or None,
+            )
     except Exception as exc:  # noqa: BLE001 - a dead webhook never fails the run
         logger.warning("run webhook POST to %s failed: %s", url, exc)
 

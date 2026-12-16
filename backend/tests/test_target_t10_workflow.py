@@ -153,7 +153,7 @@ def http_calls(monkeypatch):
         async def __aexit__(self, *a):
             return False
 
-        async def request(self, method, url, json=None, headers=None, params=None):
+        async def request(self, method, url, json=None, headers=None, params=None, extensions=None):
             calls.append({"method": method, "url": url, "json": json, "params": params})
             return FakeResp()
 
