@@ -19,7 +19,7 @@ from app.schemas.agent import (
     AgentTemplate,
     AgentUpdate,
 )
-from app.services import agent_service, agent_templates
+from app.services import agent_service, agent_templates, run_queue
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/agents", tags=["Agents"])
 
@@ -229,7 +229,7 @@ async def execute_agent(
         except agent_service.InvalidTransitionError as e:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
         from app.services.execution_engine import run_agent_execution, schedule
-        schedule(db, lambda: run_agent_execution(db, str(execution["id"])))
+        schedule(db, lambda: run_agent_execution(db, str(execution["id"])), job=run_queue.descriptor("agent_execution", execution["id"], workspace.id))
     return AgentExecutionResponse.model_validate(execution)
 
 
@@ -277,7 +277,7 @@ async def start_execution(
         execution = await agent_service.start_execution(db, execution)
         if auto_run:
             from app.services.execution_engine import run_agent_execution, schedule
-            schedule(db, lambda: run_agent_execution(db, str(execution["id"])))
+            schedule(db, lambda: run_agent_execution(db, str(execution["id"])), job=run_queue.descriptor("agent_execution", execution["id"], workspace.id))
         return AgentExecutionResponse.model_validate(execution)
     except agent_service.InvalidTransitionError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
@@ -360,7 +360,7 @@ async def resume_execution(
         execution = await agent_service.resume_execution(db, execution)
         if auto_run:
             from app.services.execution_engine import run_agent_execution, schedule
-            schedule(db, lambda: run_agent_execution(db, str(execution["id"])))
+            schedule(db, lambda: run_agent_execution(db, str(execution["id"])), job=run_queue.descriptor("agent_execution", execution["id"], workspace.id))
         return AgentExecutionResponse.model_validate(execution)
     except agent_service.InvalidTransitionError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)

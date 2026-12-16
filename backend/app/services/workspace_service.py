@@ -17,6 +17,7 @@ from app.core.collections import (
     MEMORY,
     ORCHESTRATORS,
     PROMPTS,
+    RUN_QUEUE,
     RUN_SCHEDULES,
     RUNS,
     SECRETS,
@@ -520,6 +521,17 @@ async def delete_workspace(db: AnyDB, workspace: dict) -> None:
         schedule["last_error"] = "workspace is deleted"
         schedule["updated_at"] = deleted_at
         db.set(RUN_SCHEDULES, schedule["id"], schedule)
+    # Queued durable jobs die with the workspace too: recovery must
+    # never dispatch work into a deleted workspace. A running job's
+    # worker keeps its lease row fenced by owner, so marking it
+    # cancelled here cannot be overwritten by its finish write.
+    for job in db.query(RUN_QUEUE, "workspace_id", str(workspace["id"])):
+        if job.get("status") in ("queued", "running"):
+            job["status"] = "cancelled"
+            job["lease_owner"] = None
+            job["lease_expires_at"] = None
+            job["last_error"] = "workspace is deleted"
+            db.set(RUN_QUEUE, job["id"], job)
     for collection in _CHILD_COLLECTIONS:
         for row in db.query(collection, "workspace_id", str(workspace["id"])):
             if row.get("deleted_at"):

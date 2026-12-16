@@ -3,7 +3,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 
-from app.core.collections import ADMIN_AUDIT, AUDIT, EVENTS
+from app.core.collections import ADMIN_AUDIT, AUDIT, EVENTS, RUN_QUEUE, SCHEDULER_CLAIMS
 from app.core.db import AnyDB, stamp
 from app.schemas.telemetry import TelemetryEventCreate
 
@@ -31,11 +31,19 @@ def prune_retention(db, telemetry_days: int | None = None, audit_days: int | Non
     audit_cutoff = (now - timedelta(days=max(audit_days, 0))).isoformat()
 
     def _prune(coll: str, cutoff: str) -> int:
+        # Targeted range query: only rows past the cutoff are read.
+        # The old shape downloaded the whole collection to find the
+        # few expired rows, daily, on quota. Rows with no created_at
+        # sort before any cutoff and are pruned too, as before: the
+        # range query cannot see a missing field, so those are caught
+        # by the explicit empty-string comparison below.
         deleted = 0
-        for row in db.query(coll):
-            if (row.get("created_at") or "") < cutoff:
-                db.delete(coll, row["id"])
-                deleted += 1
+        for row in db.query_range(coll, "created_at", "<", cutoff):
+            db.delete(coll, row["id"])
+            deleted += 1
+        for row in db.query(coll, "created_at", ""):
+            db.delete(coll, row["id"])
+            deleted += 1
         return deleted
 
     claims_cutoff = (now - timedelta(days=2)).isoformat()
@@ -45,9 +53,24 @@ def prune_retention(db, telemetry_days: int | None = None, audit_days: int | Non
         "admin_audit": _prune(ADMIN_AUDIT, audit_cutoff),
         # Scheduler firing claims (see app.core.scheduler): one small
         # row per firing, only needed to dedupe the minute it covers.
-        "scheduler_claims": _prune("scheduler_claims", claims_cutoff),
+        "scheduler_claims": _prune(SCHEDULER_CLAIMS, claims_cutoff),
+        # Finished durable-queue jobs: same 2-day evidence window.
+        # Queued/running jobs are never pruned by age alone here;
+        # recovery owns those (dead-letter after max attempts).
+        "run_queue": _prune_finished_jobs(db, claims_cutoff),
     }
 
+
+
+def _prune_finished_jobs(db, cutoff: str) -> int:
+    """Delete done/dead run-queue jobs older than the cutoff."""
+    deleted = 0
+    for status in ("done", "dead"):
+        for row in db.query(RUN_QUEUE, "status", status):
+            if (row.get("created_at") or "") < cutoff:
+                db.delete(RUN_QUEUE, row["id"])
+                deleted += 1
+    return deleted
 
 # ─── Errors ──────────────────────────────────────────
 

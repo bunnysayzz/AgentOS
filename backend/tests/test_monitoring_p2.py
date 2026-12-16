@@ -287,6 +287,12 @@ def test_rows_in_period_excludes_dateless_rows():
         def query(self, coll, field, value):
             return [r for r in rows if r.get(field) == value]
 
+        def query_since(self, coll, field, value, since_iso, limit=None):
+            return [
+                r for r in rows
+                if r.get(field) == value and (r.get("created_at") or "") >= since_iso
+            ]
+
     db = _StubDB()
     in_period = budget_service._rows_in_period(db, "ws-1", "monthly")
     assert [r["id"] for r in in_period] == ["in-period-1"]

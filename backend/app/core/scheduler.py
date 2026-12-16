@@ -1,10 +1,13 @@
 """Lightweight in-process cron scheduler for scheduled workflow triggers.
 
-Scans every ``SCHEDULER_INTERVAL_SECONDS`` for active workflows with
-``trigger_type=schedule`` whose 5-field cron expression matches the current
-minute, and fires them through the execution engine. Runs while the service
-process is alive (single instance); a dedicated worker process can
-replace it when scaling out. Guarded so a slow tick never blocks the API.
+Every ``SCHEDULER_INTERVAL_SECONDS`` it reads only schedule-triggered
+active workflows (one targeted query, never the whole workflows
+collection: on Firestore every document read is quota), fires the
+ones whose 5-field cron expression matches the current minute
+through the durable run queue, and recovers queued/orphaned runs
+whose lease expired. Runs while the service process is alive; the
+queue claims keep a second scheduler from double-firing. Guarded so
+a slow tick never blocks the API.
 """
 
 import asyncio
@@ -188,14 +191,26 @@ async def scheduler_tick(db: AnyDB, now: datetime | None = None) -> int:
     now = now or datetime.now(timezone.utc)
     fired = 0
 
-    for wf in db.query(workflow_service.WORKFLOWS):
-        if wf.get("deleted_at") or wf.get("status") != WorkflowStatus.ACTIVE.value:
-            continue
-        if (wf.get("trigger_type") or "") != "schedule":
+    # Targeted due-list: only schedule-triggered workflows are read,
+    # not every workflow in every workspace each minute. The status
+    # filter rides the same query (composite index declared in
+    # firestore.indexes.json; the db layer falls back safely when an
+    # index is missing). Workspace lookups are cached per tick, so
+    # many schedules in one workspace cost one read.
+    workspace_cache: dict[str, dict | None] = {}
+    scheduled = db.query_filters(
+        workflow_service.WORKFLOWS,
+        [("trigger_type", "==", "schedule"), ("status", "==", WorkflowStatus.ACTIVE.value)],
+    )
+    for wf in scheduled:
+        if wf.get("deleted_at"):
             continue
         # Same leak class as run schedules: a workflow in a deleted
         # workspace must never fire, the user cannot see it afterwards.
-        workspace = db.get(WORKSPACES, str(wf.get("workspace_id") or ""))
+        ws_id = str(wf.get("workspace_id") or "")
+        if ws_id not in workspace_cache:
+            workspace_cache[ws_id] = db.get(WORKSPACES, ws_id)
+        workspace = workspace_cache[ws_id]
         if workspace is None or workspace.get("deleted_at"):
             continue
         cron = wf.get("schedule_cron") or ""
@@ -247,7 +262,15 @@ async def scheduler_tick(db: AnyDB, now: datetime | None = None) -> int:
                 trigger_source="schedule",
             )
             execution = await workflow_service.start_execution(db, execution)
-            _schedule(db, lambda: run_workflow_execution(db, str(execution["id"])))
+            from app.services import run_queue
+
+            _schedule(
+                db,
+                lambda: run_workflow_execution(db, str(execution["id"])),
+                job=run_queue.descriptor(
+                    "workflow_execution", execution["id"], wf.get("workspace_id")
+                ),
+            )
             fired += 1
         except Exception as exc:
             # A broken scheduled workflow used to fail silently every
@@ -263,6 +286,15 @@ async def scheduler_tick(db: AnyDB, now: datetime | None = None) -> int:
         from app.services import run_schedule_service
 
         fired += await run_schedule_service.fire_due_schedules(db, now)
+    except Exception:
+        pass
+    # Durable queue recovery: requeue jobs whose lease expired (a
+    # deploy killed their worker) and orphaned legacy runs. Same
+    # tick, targeted status queries only, never breaks the tick.
+    try:
+        from app.services import run_queue
+
+        await run_queue.recover_once(db, now=now)
     except Exception:
         pass
     # Dead-man heartbeat: if this row goes stale, the scheduler died

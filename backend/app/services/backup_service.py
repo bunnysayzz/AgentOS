@@ -2,7 +2,8 @@
 
 One JSON file holds every collection the app owns, minus the
 ephemeral rows that must never come back from a restore (sessions,
-SSO states, scheduler claims, idempotency keys, account-security
+SSO states, scheduler claims, idempotency keys, queued run jobs,
+account-security
 one-time codes). Each collection carries a SHA-256 over its
 canonical JSON, and the manifest carries a checksum over those, so
 a truncated or edited backup fails verification before anything is
@@ -24,6 +25,7 @@ from app.core.collections import (
     ACCOUNT_SECURITY,
     ALL_COLLECTIONS,
     IDEMPOTENCY_KEYS,
+    RUN_QUEUE,
     SCHEDULER_CLAIMS,
     SESSIONS,
     SSO_STATES,
@@ -43,6 +45,7 @@ EXCLUDED_COLLECTIONS = frozenset({
     SSO_STATES,
     SCHEDULER_CLAIMS,
     IDEMPOTENCY_KEYS,
+    RUN_QUEUE,
     ACCOUNT_SECURITY,
     SYSTEM_STATE,
 })

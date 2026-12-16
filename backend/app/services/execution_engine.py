@@ -12,9 +12,10 @@ This is the runtime that turns execution *records* into real work:
   executing agent/tool nodes, recording a graph node per node, pausing at
   approval gates, and completing/failing the overall execution.
 
-Executions are kicked off in-process via ``asyncio.create_task`` (single
-service, no broker required). Every function is idempotent-guarded and
-never raises out of the background task.
+Executions are kicked off via ``schedule``: persisted as durable
+queue jobs first (see ``app.services.run_queue``), then run in-process
+under a lease and a concurrency cap, no broker required. Every
+function is idempotent-guarded and never raises out of the task.
 """
 
 import asyncio
@@ -123,8 +124,16 @@ async def _record_telemetry(
 # ─── Scheduling ───────────────────────────────────────
 
 
-def schedule(db: AnyDB, coro_factory) -> asyncio.Task:
-    """Create an in-process background task, swallowing startup issues.
+def schedule(db: AnyDB, coro_factory, job: dict | None = None) -> asyncio.Task:
+    """Create a background task for a run, durably when ``job`` is given.
+
+    With a job descriptor (see ``app.services.run_queue``) the work is
+    persisted as a queue job before the task starts, claimed under a
+    lease with a heartbeat, and bounded by the concurrency cap: a
+    deploy mid-run requeues it from its checkpoint/snapshot instead
+    of losing it. Without one the task still runs under the cap, but
+    only the run row itself is durable (legacy orphan recovery picks
+    it up). Either way startup issues are swallowed.
 
     The task keeps using the request's handle after the response is
     sent, so the handle is borrowed here (see ``app.core.database``):
@@ -133,12 +142,24 @@ def schedule(db: AnyDB, coro_factory) -> asyncio.Task:
     under the task and every scheduled run would stall in RUNNING.
     """
     from app.core.database import borrow_db, release_db
+    from app.services import run_queue
 
     borrow_db(db)
+    queued_job = None
+    if job is not None:
+        try:
+            queued_job = run_queue.enqueue(db, job)
+        except Exception as exc:  # noqa: BLE001 - queue down must not block the run
+            logger.warning("run queue enqueue failed, running in-process: %s", exc)
+            queued_job = None
 
     async def _runner():
         try:
-            await coro_factory()
+            if queued_job is not None:
+                await run_queue.execute_job(db, queued_job, coro_factory)
+            else:
+                async with run_queue.slot():
+                    await coro_factory()
         except Exception:
             # Never let a background task take the process down.
             import traceback

@@ -41,6 +41,7 @@ from app.services import (
     budget_service,
     eval_service,
     outbound_webhooks,
+    run_queue,
     run_store,
 )
 
@@ -231,7 +232,7 @@ async def create_run(
         )
         from app.services.execution_engine import schedule
 
-        schedule(db, lambda: _run_background(db, agent, run, body, user_id))
+        schedule(db, lambda: _run_background(db, agent, run, body, user_id), job=run_queue.descriptor("agent_run", run["id"], agent.get("workspace_id"), run_queue.run_payload(body, user_id)))
         return {
             "run_id": str(run["id"]),
             "session_id": run.get("session_id"),
@@ -577,7 +578,7 @@ async def replay_run(
         run_store.save_run(db, run)
         from app.services.execution_engine import schedule
 
-        schedule(db, lambda: _run_background(db, agent, run, replay_body, user_id))
+        schedule(db, lambda: _run_background(db, agent, run, replay_body, user_id), job=run_queue.descriptor("agent_run", run["id"], agent.get("workspace_id"), run_queue.run_payload(replay_body, user_id)))
         return {"run_id": str(run["id"]), "replay_of": str(original["id"]), "status": "pending"}
     result = await agent_runtime.run_agent(
         db, agent, replay_body.input,

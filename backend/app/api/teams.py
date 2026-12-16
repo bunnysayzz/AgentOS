@@ -42,6 +42,7 @@ from app.services import (
     agent_team_service,
     budget_service,
     outbound_webhooks,
+    run_queue,
     run_store,
     supervisor_service,
 )
@@ -347,7 +348,7 @@ async def run_team_endpoint(
             session_id=body.session_id, user_id=user_id,
             team_id=str(team["id"]), trigger_source=body.trigger_source,
         )
-        _schedule(db, lambda: _run_team_background(db, team, run, body, user_id))
+        _schedule(db, lambda: _run_team_background(db, team, run, body, user_id), job=run_queue.descriptor("team_run", run["id"], team.get("workspace_id"), run_queue.run_payload(body, user_id)))
         return JSONResponse(
             status_code=status.HTTP_202_ACCEPTED,
             content={
@@ -366,7 +367,7 @@ async def run_team_endpoint(
             session_id=body.session_id, user_id=user_id,
             team_id=str(team["id"]), trigger_source=body.trigger_source,
         )
-        _schedule(db, lambda: _run_team_background(db, team, run, body, user_id))
+        _schedule(db, lambda: _run_team_background(db, team, run, body, user_id), job=run_queue.descriptor("team_run", run["id"], team.get("workspace_id"), run_queue.run_payload(body, user_id)))
         return StreamingResponse(_team_run_events(db, run), media_type="text/event-stream")
     try:
         result = await supervisor_service.run_team(

@@ -1658,6 +1658,8 @@ async def rerun_execution_node(
     # so the engine can only be pulled in once the call is running.
     from app.services.execution_engine import run_workflow_execution, schedule
 
+    from app.services import run_queue
+
     schedule(
         db,
         lambda: run_workflow_execution(
@@ -1665,6 +1667,10 @@ async def rerun_execution_node(
             str(new_execution["id"]),
             from_node=str(node_id),
             input_override=input_override,
+        ),
+        job=run_queue.descriptor(
+            "workflow_execution", new_execution["id"], workflow.get("workspace_id"),
+            {"from_node": str(node_id), "input_override": input_override},
         ),
     )
     return new_execution
@@ -1723,6 +1729,11 @@ async def emit_execution_event(
     except Exception:  # noqa: BLE001 - a missing workflow skips the fan-out, not the flip
         workflow = None
     workspace_id = workflow.get("workspace_id") if workflow else None
+    if not workspace_id:
+        # Workflow row gone (deleted mid-run): the frozen run
+        # definition still knows the workspace, so telemetry and
+        # webhooks land in the right place instead of nowhere.
+        workspace_id = (execution.get("run_definition") or {}).get("workspace_id")
     try:
         await telemetry_service.create_event(
             db,

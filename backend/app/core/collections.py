@@ -62,6 +62,7 @@ WORKFLOW_EXECUTIONS = "workflow_executions"
 WORKFLOW_STATIC = "workflow_static"
 NODES = "execution_graph_nodes"
 RUN_SCHEDULES = "run_schedules"
+RUN_QUEUE = "run_queue"
 
 # ─── Evals and A/B tests ───────────────────────────────────────────
 EVAL_SUITES = "eval_suites"
@@ -125,6 +126,7 @@ ALL_COLLECTIONS = frozenset(
         WORKFLOW_STATIC,
         NODES,
         RUN_SCHEDULES,
+        RUN_QUEUE,
         EVAL_SUITES,
         EVAL_RUNS,
         EVAL_RESULTS,
