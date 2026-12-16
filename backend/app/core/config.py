@@ -18,7 +18,7 @@ class Settings(BaseSettings):
 
     # Project
     PROJECT_NAME: str = "AgentOS Studio"
-    VERSION: str = "0.4.14"
+    VERSION: str = "0.4.15"
     API_V1_PREFIX: str = "/api/v1"
     DEBUG: bool = False
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
@@ -103,6 +103,16 @@ class Settings(BaseSettings):
     # unset env vars; false means env vars are authoritative and Admin-UI
     # edits are NOT saved (PATCH answers 400 saying so).
     AGENTOS_ENABLE_PERSISTENT_CONFIG: bool = True
+
+    # Update check (Settings > About): an admin-only notice when a
+    # newer GitHub release exists. It never auto-updates and sends no
+    # telemetry or user data, just one unauthenticated GET of the
+    # public latest-release record, cached for 6 hours. Set
+    # AGENTOS_UPDATE_CHECK_ENABLED=false to turn it off, or
+    # AGENTOS_OFFLINE_MODE=true on an air-gapped install to stop the
+    # outbound call entirely. See docs/UPDATING.md.
+    AGENTOS_UPDATE_CHECK_ENABLED: bool = True
+    AGENTOS_OFFLINE_MODE: bool = False
     # Lock-out recovery (Open WebUI RESET_CONFIG_ON_START): true wipes the
     # stored deployment settings once at startup, then the operator must
     # unset it. One-shot by design.
