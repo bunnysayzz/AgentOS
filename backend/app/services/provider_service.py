@@ -601,6 +601,17 @@ async def fetch_provider_models(
 
     from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed
 
+    api_key = (api_key or "").strip() or None
+    base_url = (base_url or "").strip() or None
+    if base_url is not None and api_key is None:
+        # A caller-supplied URL must never receive the stored key:
+        # that pair is exactly how a stored credential gets sent to
+        # an attacker-chosen host. Supply a key with the URL, or
+        # omit both and use the stored config as saved.
+        raise ValueError(
+            "Supply an API key with a custom base URL, or omit both "
+            "to use the stored provider config."
+        )
     if api_key is None or base_url is None:
         config = None
         if workspace_id:

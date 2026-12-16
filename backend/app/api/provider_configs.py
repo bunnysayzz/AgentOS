@@ -109,6 +109,10 @@ async def fetch_provider_models(
     form uses this to fill the model picker before saving. Without a
     body the stored config is used.
     """
+    # Probing with the stored key is a provider-admin action; a
+    # caller-supplied key+URL pair only spends the caller's own key.
+    if not (body and body.api_key and body.base_url):
+        _require_provider_write(db, current_user)
     try:
         models = await provider_service.fetch_provider_models(
             db,
@@ -203,6 +207,7 @@ async def test_provider_connection(
     current_user: UserRow = Depends(get_current_active_user),
 ):
     """Test the connection to a configured provider."""
+    _require_provider_write(db, current_user)
     success, message = await provider_service.test_connection(db, provider)
     return {
         "provider": provider.value,

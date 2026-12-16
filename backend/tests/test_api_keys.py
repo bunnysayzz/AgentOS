@@ -42,15 +42,12 @@ class TestApiKeyAuth:
         assert resp.status_code == 401
 
     async def test_expired_api_key_rejected(self, client, auth_headers):
-        created = (
-            await client.post(
-                "/api/v1/api-keys/",
-                json={"name": "Expired Key", "expires_at": "2020-01-01T00:00:00Z"},
-                headers=auth_headers,
-            )
-        ).json()
-        resp = await client.get("/api/v1/auth/me", headers={"X-API-Key": created["full_key"]})
-        assert resp.status_code == 401
+        resp = await client.post(
+            "/api/v1/api-keys/",
+            json={"name": "Expired Key", "expires_at": "2020-01-01T00:00:00Z"},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 400
 
     async def test_missing_credentials_rejected(self, client):
         resp = await client.get("/api/v1/auth/me")
@@ -101,18 +98,18 @@ class TestApiKeyExpiryAndLastUsed:
                 json={
                     "name": "Expiring Key",
                     "scopes": ["read", "write"],
-                    "expires_at": "2030-01-01T00:00:00Z",
+                    "expires_at": "2027-06-01T00:00:00Z",
                 },
                 headers=auth_headers,
             )
         ).json()
         assert created["expires_at"] is not None
-        assert created["expires_at"].startswith("2030-01-01")
+        assert created["expires_at"].startswith("2027-06-01")
         assert created["last_used_at"] is None
 
         keys = (await client.get("/api/v1/api-keys/", headers=auth_headers)).json()
         listed = next(k for k in keys if k["id"] == created["id"])
-        assert listed["expires_at"].startswith("2030-01-01")
+        assert listed["expires_at"].startswith("2027-06-01")
         assert listed["scopes"] == "read,write"
         assert "full_key" not in listed
 

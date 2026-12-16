@@ -31,7 +31,7 @@ class Tool:
     parameters: JSON | None
     retry_config: JSON | None
     auth_type: str
-    auth_config: JSON | None
+    has_auth_config: bool
     is_public: bool
     tags: list[str] | None
     source: str | None
@@ -56,7 +56,7 @@ class Tool:
             parameters=row.get("parameters"),
             retry_config=row.get("retry_config"),
             auth_type=str(row.get("auth_type") or "none"),
-            auth_config=row.get("auth_config"),
+            has_auth_config=bool(row.get("auth_config") or row.get("encrypted_auth_config")),
             is_public=bool(row.get("is_public", False)),
             tags=row.get("tags"),
             source=row.get("source"),

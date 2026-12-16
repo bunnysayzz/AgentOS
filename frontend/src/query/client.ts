@@ -63,13 +63,22 @@ export const PERSISTED_CACHE_MAX_BYTES = 512 * 1024
 //   canvas save/reload e2e caught it (1 node instead of 3 after
 //   autosave). The list still caches in memory (gcTime), it just
 //   never survives a reload.
-const NON_PERSISTABLE_PREFIXES = ['api-keys', 'secrets', 'workflows'] as const
+// Allowlist, not denylist: only these list/count prefixes may be
+// written to localStorage. Anything new is memory-only until it is
+// deliberately added here, so a future sensitive query cannot leak
+// into persisted storage by default.
+const PERSISTABLE_PREFIXES = [
+  'workspaces', 'workspace', 'workspace-stats', 'demo-workspace',
+  'agents', 'agent-templates', 'teams', 'orchestrators',
+  'dashboard-stats', 'gallery', 'setup-status', 'provider-configs',
+  'tools', 'prompts', 'artifacts', 'budget', 'mcp-servers',
+] as const
 
 export function isPersistableQueryKey(queryKey: readonly unknown[]): boolean {
   const first = queryKey[0]
   return (
     typeof first === 'string' &&
-    !(NON_PERSISTABLE_PREFIXES as readonly string[]).includes(first)
+    (PERSISTABLE_PREFIXES as readonly string[]).includes(first)
   )
 }
 

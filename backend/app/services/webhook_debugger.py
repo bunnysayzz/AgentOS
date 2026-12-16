@@ -25,15 +25,36 @@ def log_webhook(
     error: str | None = None,
     dedupe_key: str | None = None,
 ) -> dict:
-    """Log a webhook request/response for debugging."""
+    """Log a webhook request/response for debugging.
+
+    The stored URL is origin + first path segment only: webhook
+    URLs carry tokens in path and query (Slack, Discord, signed
+    callbacks), and a debug log must not become a token store.
+    Credential headers are dropped the same way.
+    """
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url or "")
+    first_segment = (parsed.path or "/").split("/")[1] if parsed.path else ""
+    safe_url = (
+        f"{parsed.scheme}://{parsed.hostname or ''}"
+        + (f":{parsed.port}" if parsed.port else "")
+        + (f"/{first_segment}/..." if first_segment else "/")
+    ) if parsed.scheme and parsed.hostname else "[redacted url]"
     entry = {
         "id": new_id(),
         "workspace_id": workspace_id,
         "webhook_id": webhook_id,
         "direction": direction,
         "method": method,
-        "url": url,
-        "headers": {k: v for k, v in (headers or {}).items() if k.lower() not in ("authorization", "cookie")},
+        "url": safe_url,
+        "headers": {
+            k: v for k, v in (headers or {}).items()
+            if not any(
+                part in k.lower()
+                for part in ("authorization", "cookie", "api-key", "apikey", "token", "secret")
+            )
+        },
         "body": body,
         "status_code": status_code,
         "response_body": response_body[:4000] if response_body else None,

@@ -209,6 +209,7 @@ async def _create_action_tools(
                     source=f"connector:{connector.id}:{action.name}",
                 ),
                 workspace_id=str(workspace_id),
+                server_managed=True,
             )
             created.append(tool)
     except Exception:

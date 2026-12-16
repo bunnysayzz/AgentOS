@@ -243,9 +243,12 @@ async def scheduler_tick(db: AnyDB, now: datetime | None = None) -> int:
                     claim_id,
                     {"workflow_id": str(wf["id"]), "minute": stamp, "timezone": tz_name},
                 )
-            except Exception as exc:  # noqa: BLE001 - a claim store error never breaks the tick
+            except Exception as exc:  # noqa: BLE001 - fail closed on claim errors
+                # A claim we cannot verify must not fire: two
+                # schedulers racing a broken claim store would
+                # double-fire (and double-spend) every workflow.
                 logger.warning("schedule claim for workflow %s failed: %s", wf.get("id"), exc)
-                claimed = True
+                claimed = False
             if not claimed:
                 continue
 

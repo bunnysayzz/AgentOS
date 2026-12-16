@@ -542,7 +542,7 @@ export interface ListTool {
   schema_definition?: Record<string, unknown> | null
   parameters?: Record<string, unknown> | null
   auth_type?: string
-  auth_config?: Record<string, unknown> | null
+  has_auth_config?: boolean
   is_active?: boolean
   created_at: string
 }
@@ -561,7 +561,7 @@ export const TOOLS_QUERY = gql`
           schemaDefinition
           parameters
           authType
-          authConfig
+          hasAuthConfig
           isActive
           createdAt
         }
@@ -583,7 +583,7 @@ function mapTool(
     schema_definition: (n.schemaDefinition as Record<string, unknown> | null) ?? null,
     parameters: (n.parameters as Record<string, unknown> | null) ?? null,
     auth_type: n.authType,
-    auth_config: (n.authConfig as Record<string, unknown> | null) ?? null,
+    has_auth_config: Boolean((n as { hasAuthConfig?: boolean }).hasAuthConfig),
     is_active: n.isActive,
     created_at: n.createdAt,
   }
@@ -611,7 +611,7 @@ export const PUBLIC_TOOLS_QUERY = gql`
           schemaDefinition
           parameters
           authType
-          authConfig
+          hasAuthConfig
           isActive
           createdAt
         }

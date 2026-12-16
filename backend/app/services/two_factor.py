@@ -214,13 +214,21 @@ def disable(db: AnyDB, user_id: str, code: str) -> None:
     _save_raw_user(db, user)
 
 
-def regenerate_backup_codes(db: AnyDB, user_id: str) -> list[str]:
-    """Replace all backup codes with ten fresh ones (old ones stop working)."""
+def regenerate_backup_codes(db: AnyDB, user_id: str, code: str = "") -> list[str]:
+    """Replace all backup codes with ten fresh ones (old ones stop working).
+
+    Requires a current TOTP or unused backup code: a stolen session
+    alone must not mint fresh recovery codes.
+    """
     user = _raw_user(db, user_id)
     if user is None:
         raise TwoFactorError("User not found.", status_code=404)
     if not user.get("totp_enabled"):
         raise TwoFactorError("Two-factor authentication is not on for this account.")
+    if not _verify_user_code(user, code):
+        raise TwoFactorError(
+            "Type a current code from your authenticator app to make new backup codes."
+        )
     codes, hashes = _new_backup_codes()
     user["totp_backup_codes"] = hashes
     _save_raw_user(db, user)

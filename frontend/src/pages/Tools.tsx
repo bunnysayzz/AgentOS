@@ -24,7 +24,7 @@ interface Tool {
   schema_definition?: Record<string, unknown> | null
   parameters?: Record<string, unknown> | null
   auth_type?: string
-  auth_config?: Record<string, unknown> | null
+  has_auth_config?: boolean
   is_active?: boolean
   config?: Record<string, unknown>; created_at: string
 }

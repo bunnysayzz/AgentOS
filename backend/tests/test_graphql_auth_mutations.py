@@ -266,12 +266,15 @@ class TestTwoFactor:
         assert "errors" not in body, body
         assert body["data"]["twoFactorChallenge"]["accessToken"]
 
+        # Regeneration needs a current code; the GraphQL field has
+        # no code argument yet, so it fails closed instead of
+        # minting codes from a session alone.
         body = await _gql(
             client,
             "mutation { twoFactorRegenerateBackupCodes { backupCodes } }",
             headers=headers,
         )
-        assert len(body["data"]["twoFactorRegenerateBackupCodes"]["backupCodes"]) == 10
+        assert body.get("errors"), body
 
         body = await _gql(
             client,

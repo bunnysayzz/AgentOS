@@ -703,7 +703,7 @@ async def seed_public_content(db: AnyDB) -> dict:
         for row in db.query(TOOLS, "slug", tool.slug):
             if row.get("deleted_at"):
                 db.delete(TOOLS, str(row["id"]))
-        await tool_service.create_tool(db, tool, workspace_id=None)
+        await tool_service.create_tool(db, tool, workspace_id=None, server_managed=True)
         created["tools_created"].append(tool.slug)
         taken_slugs.add(tool.slug)
         live_public_slugs.add(tool.slug)
@@ -911,7 +911,7 @@ async def seed_demo_workspace(
             tags=["notify", "slack"],
         ),
     ]:
-        tools.append(await tool_service.create_tool(db, t, workspace_id=ws_id))
+        tools.append(await tool_service.create_tool(db, t, workspace_id=ws_id, server_managed=True))
 
     tool_ids = [str(t["id"]) for t in tools]
 

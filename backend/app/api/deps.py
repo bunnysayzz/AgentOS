@@ -64,6 +64,46 @@ def check_api_key_scope(*scopes: str) -> None:
         )
 
 
+def require_session_only() -> None:
+    """Deny API-key callers outright, whatever their scopes.
+
+    Account-security and credential-probe operations (2FA changes,
+    profile updates, invite accept/decline, workspace creation,
+    provider probes) are session-only: a leaked key, even an admin
+    one, must not be able to weaken the account that owns it.
+    """
+    if current_api_key.get() is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="API keys cannot do this. Sign in instead.",
+        )
+
+
+def session_only_dependency():
+    """Dependency form of require_session_only."""
+    async def _check() -> None:
+        require_session_only()
+    return _check
+
+
+async def enforce_deletion_due(db: AnyDB, user) -> None:
+    """Shared deletion-due gate for every auth path (REST, GraphQL,
+    optional-user and guest-or-user). A scheduled deletion whose
+    grace period passed executes on the next request from that
+    account, whichever surface it arrives on."""
+    if not user or user.get("is_guest"):
+        return
+    from app.services import account_security_service
+
+    if account_security_service.deletion_due(db, str(user.get("id") or "")):
+        await account_security_service.execute_deletion_if_due(db, user)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="This account has been deleted.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
 def require_api_key_scope(*scopes: str):
     """Dependency factory: the operation needs these key scopes.
 
@@ -190,17 +230,7 @@ async def get_current_user(
         user = None
 
     if user is not None:
-        # A scheduled deletion whose grace period has passed executes
-        # on the next request from that account, scheduler or not.
-        from app.services import account_security_service
-
-        if account_security_service.deletion_due(db, str(user.get("id") or "")):
-            await account_security_service.execute_deletion_if_due(db, user)
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="This account has been deleted.",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+        await enforce_deletion_due(db, user)
         return user
 
     raise HTTPException(
@@ -385,9 +415,11 @@ async def get_optional_user(
     if credentials is None:
         return None
     try:
-        return _get_user_from_token(credentials.credentials, db)
+        user = _get_user_from_token(credentials.credentials, db)
     except HTTPException:
         return None
+    await enforce_deletion_due(db, user)
+    return user
 
 
 async def get_current_user_or_guest(
@@ -422,7 +454,9 @@ async def get_current_user_or_guest(
 
     if credentials:
         try:
-            return _get_user_from_token(credentials.credentials, db)
+            user = _get_user_from_token(credentials.credentials, db)
+            await enforce_deletion_due(db, user)
+            return user
         except HTTPException as e:
             # A stale/expired token falls back to the guest role so a
             # visitor can still browse the public demo. A real auth
@@ -433,7 +467,9 @@ async def get_current_user_or_guest(
             raise
     if api_key:
         try:
-            return _get_user_from_api_key(api_key, db)
+            user = _get_user_from_api_key(api_key, db)
+            await enforce_deletion_due(db, user)
+            return user
         except HTTPException:
             return _guest_or_401()
     return _guest_or_401()

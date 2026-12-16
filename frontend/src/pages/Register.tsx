@@ -9,6 +9,7 @@ import { fetchSetupStatus } from '@/services/demo'
 import { passwordMinLength, instanceEyebrow, instanceName } from '@/utils/setupFlags'
 import { loginWithGoogle, signupWithFirebaseEmail, checkGoogleRedirect, firebaseUserToStoreUser, getCurrentFirebaseUser, hasGoogleRedirectFlag, type FirebaseUser } from '@/services/firebase'
 import { getApiBaseUrl } from '@/utils/runtimeEnv'
+import { safeRedirectPath } from '@/utils/safeRedirect'
 
 const API_BASE = getApiBaseUrl()
 
@@ -28,10 +29,7 @@ export default function Register() {
   // Where a guest was headed when the login-only guard redirected them to
   // /login (which then linked here). Internal paths only.
   const rawRedirect = searchParams.get('redirect')
-  const safeRedirect =
-    rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')
-      ? rawRedirect
-      : null
+  const safeRedirect = safeRedirectPath(rawRedirect)
   // Arriving from a workspace invite link: the invite is the way in
   // while public registration is closed, so the closed banner would
   // be wrong and confusing here.

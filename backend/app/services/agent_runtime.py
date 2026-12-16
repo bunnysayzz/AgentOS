@@ -1031,8 +1031,16 @@ async def run_agent_stream(
                         system_text = variant["content"]
                 run_store.save_run(db, run)
             if system_text:
-                system = await secret_service.resolve_secret_refs(
-                    db, agent.get("workspace_id"), system_text
+                # Never resolve secret refs into the model context
+                # (or the checkpoint built from it). New agents are
+                # refused at save time; a legacy prompt carrying a
+                # ref gets the ref blanked, not the secret value.
+                import re as _re
+
+                system = _re.sub(
+                    r"\{\{\s*secrets\.[A-Za-z0-9_\-]+\s*\}\}",
+                    "[secret reference removed]",
+                    system_text,
                 )
                 messages.append(ChatMessage(role="system", content=system))
             # Caller instructions go after the resolved prompt, never

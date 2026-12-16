@@ -307,7 +307,7 @@ describe('PR 9 list fetchers', () => {
             node: {
               id: 'tool-1', name: 'Calc', slug: 'calc', description: 'math',
               toolType: 'builtin', source: 'builtin', schemaDefinition: null,
-              parameters: null, authType: 'none', authConfig: null,
+              parameters: null, authType: 'none', hasAuthConfig: false,
               isActive: false, createdAt: '2026-01-01T00:00:00Z',
             },
           },
@@ -332,7 +332,7 @@ describe('PR 9 list fetchers', () => {
             node: {
               id: 'pt-1', name: 'Pub', slug: 'pub', description: null,
               toolType: 'webhook', source: 'public', schemaDefinition: null,
-              parameters: null, authType: 'none', authConfig: null,
+              parameters: null, authType: 'none', hasAuthConfig: false,
               isActive: true, createdAt: '2026-01-01T00:00:00Z',
             },
           },

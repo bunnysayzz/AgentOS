@@ -3755,7 +3755,7 @@ export type TelemetryStats = {
 };
 
 export type Tool = {
-  authConfig?: Maybe<Scalars['JSON']['output']>;
+  hasAuthConfig: Scalars['Boolean']['output'];
   authType: Scalars['String']['output'];
   circuitBreaker?: Maybe<Scalars['JSON']['output']>;
   createdAt: Scalars['DateTime']['output'];

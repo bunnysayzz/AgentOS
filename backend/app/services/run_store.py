@@ -505,8 +505,22 @@ def checkpoint_run(db: AnyDB, run: dict, messages: list[dict]) -> dict:
     # The checkpointed totals are the ledger projection, same as the
     # row itself, so a resumed run never restarts from a stale sum.
     refresh_run_usage(db, run)
+    scrubbed = copy.deepcopy(messages)
+    for message in scrubbed:
+        if isinstance(message, dict) and message.get("role") == "system":
+            content = message.get("content")
+            if isinstance(content, str):
+                # A checkpoint is stored run state: secret-ref
+                # literals never belong in it.
+                import re as _re
+
+                message["content"] = _re.sub(
+                    r"\{\{secrets\.[A-Za-z0-9_\-]+\}\}",
+                    "[secret reference removed]",
+                    content,
+                )
     run["checkpoint"] = {
-        "messages": copy.deepcopy(messages),
+        "messages": scrubbed,
         "step_count": run.get("step_count") or 0,
         "prompt_tokens": run.get("prompt_tokens") or 0,
         "completion_tokens": run.get("completion_tokens") or 0,

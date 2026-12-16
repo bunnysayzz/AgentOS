@@ -596,11 +596,39 @@ def _new_user_id(db: AnyDB) -> str:
             return candidate
 
 
+class EmailChangeNotAllowedError(AuthError):
+    """Profile updates cannot change the account email."""
+
+    def __init__(self):
+        super().__init__(
+            "Email cannot be changed from profile settings. "
+            "Sign in with the new email through your identity provider, "
+            "or ask an admin.",
+            status_code=400,
+        )
+
+
 def update_user(db: AnyDB, user_id: str, updates: dict) -> dict | None:
-    """Apply partial updates to a user document."""
+    """Apply partial profile updates to a user document.
+
+    Only display fields are writable here. Email is identity, not
+    profile: an unverified email change would let an account claim
+    invites and admin seats addressed to someone else, so a
+    different email is refused and the same email is a no-op.
+    Privilege flags are never writable through this path.
+    """
     user = get_user_by_id(db, user_id)
     if user is None:
         return None
+    updates = dict(updates or {})
+    if "email" in updates:
+        new_email = str(updates.pop("email") or "").strip().lower()
+        if new_email and new_email != str(user.get("email") or "").strip().lower():
+            raise EmailChangeNotAllowedError()
+    updates = {
+        k: v for k, v in updates.items()
+        if k in ("full_name", "avatar_url", "username")
+    }
     # Never let an empty string or the literal "None" overwrite a real value.
     for field in ("full_name", "avatar_url", "username"):
         if field in updates:

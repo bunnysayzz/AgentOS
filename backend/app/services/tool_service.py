@@ -211,8 +211,38 @@ def _duration_ms(started_iso: str | None) -> int | None:
 # ─── Tool CRUD ──────────────────────────────────────
 
 
+RESERVED_PARAMETER_KEYS = {
+    "connector_id", "connector_connection_id", "connector_action",
+    "connector_write",
+}
+
+
+def _reject_reserved(tool_in, server_managed: bool) -> None:
+    """User-created tools cannot forge server classification.
+
+    Connector binding keys and builtin identity are set by the
+    server (connector connect, demo seed). A user tool claiming
+    them could reclassify a write action as a read, or pose as a
+    builtin, and slip the approval gate.
+    """
+    if server_managed:
+        return
+    params = getattr(tool_in, "parameters", None) or {}
+    forged = sorted(RESERVED_PARAMETER_KEYS & set(params.keys()))
+    if forged:
+        raise ToolError(
+            f"Parameter(s) {', '.join(forged)} are set by the server "
+            "when a connector is connected and cannot be set on a tool."
+        )
+    if str(getattr(tool_in, "tool_type", "") or "") in ("builtin", "connector") or (
+        str(getattr(tool_in, "source", "") or "") == "builtin"
+    ):
+        raise ToolError("Builtin and connector tools are created by the server.")
+
+
 async def create_tool(
-    db: AnyDB, tool_in: ToolCreate, workspace_id: str | None = None
+    db: AnyDB, tool_in: ToolCreate, workspace_id: str | None = None,
+    server_managed: bool = False,
 ) -> dict:
     """Create a new tool.
 
@@ -222,6 +252,7 @@ async def create_tool(
     """
     from app.services.agent_runtime import validate_tool_schema
 
+    _reject_reserved(tool_in, server_managed)
     schema_problems = validate_tool_schema({"schema_definition": tool_in.schema_definition})
     if schema_problems:
         raise ToolError("Invalid tool schema: " + "; ".join(schema_problems))
@@ -359,7 +390,18 @@ async def list_public_tools(
 
 async def update_tool(db: AnyDB, tool: dict, tool_in: ToolUpdate) -> dict:
     """Update a tool."""
+    _reject_reserved(tool_in, server_managed=False)
     update_data = tool_in.model_dump(exclude_unset=True)
+    # Blank auth on edit keeps the saved config (it is never sent
+    # to the browser to prefill). Clearing is explicit: auth_type
+    # none drops it.
+    if update_data.get("auth_config") is None and "auth_config" in update_data:
+        new_type = update_data.get("auth_type")
+        new_type = getattr(new_type, "value", new_type)
+        if new_type == "none":
+            pass  # explicit clear
+        elif tool.get("auth_config"):
+            update_data.pop("auth_config")
 
     if "schema_definition" in update_data:
         from app.services.agent_runtime import validate_tool_schema
