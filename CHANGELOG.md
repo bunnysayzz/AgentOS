@@ -2,6 +2,34 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.19 - 2026-12-16
+
+- Security audit round 2. Stored provider keys never go to a
+  caller-supplied URL, email is no longer profile-editable, and
+  API keys are session-only for 2FA, profile, invites, workspace
+  creation and provider probes. Backup code regeneration needs a
+  current code. GraphQL tool execution follows the same approval
+  gate as REST and MCP, and tool deletion needs admin.
+- Tool auth config never serializes any more, only whether one is
+  saved. MCP readOnlyHint claims never exempt a tool from
+  approval, slack-notify uses its configured webhook only, and
+  the HTTP connector key is bound to the configured origin.
+  A/B tests, evaluations, webhook debugger and IaC import check
+  resource workspace and role. GraphQL limits cap aliases and
+  expensive fields and memoise fragment costing. Deletion-due
+  accounts are refused on GraphQL and optional-user paths too.
+  Account export redaction is broader.
+- API keys default to read-only with expiry capped at a year.
+  Legacy keys with no stored scopes are capped at read+write,
+  never admin; rotate them into explicitly scoped keys. SSO now
+  trades a one-time code over POST instead of putting session
+  tokens in the URL. Docs are DEBUG-only, HSTS works behind the
+  proxy, persisted query cache is an allowlist, secret refs are
+  refused in agent system prompts, artifacts use UUID storage
+  keys with safe content types, and schedules recheck creator
+  membership, with a 50 enabled cap and 5 minute minimum
+  interval.
+
 ## v0.4.18 - 2026-12-16
 
 - Member role and invite security hardened. Only the owner can grant
