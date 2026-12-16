@@ -44,15 +44,19 @@ describe('API key scopes', () => {
   async function openCreateForm() {
     renderPage()
     await waitFor(() => expect(screen.getByText(/Manage API keys/)).toBeInTheDocument())
-    fireEvent.click(screen.getAllByRole('button', { name: /Create Key/ })[0])
+    fireEvent.click(screen.getByRole('button', { name: /Create key/ }))
     await waitFor(() => expect(screen.getByText('New API Key')).toBeInTheDocument())
   }
 
-  it('shows the three scopes with plain language, all checked by default', async () => {
+  it('shows the three scopes with plain language, least privilege by default', async () => {
     await openCreateForm()
-    for (const name of [/Read/, /Write/, /Admin/]) {
-      expect(screen.getByRole('checkbox', { name })).toBeChecked()
-    }
+    // Read + Write on, Admin off: a new key should not be able to
+    // mint or revoke other keys unless someone asks for that.
+    expect(screen.getByRole('checkbox', { name: /Read/ })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /Write/ })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /Admin/ })).not.toBeChecked()
+    // Expiry defaults to 90 days so a forgotten key does not live forever.
+    expect(screen.getByLabelText('Expiration')).toHaveValue('90')
     expect(screen.getByText(/View workspaces, agents, runs, and costs/)).toBeInTheDocument()
     expect(screen.getByText(/Create and run things, including agent runs and chats/)).toBeInTheDocument()
     expect(screen.getByText(/Manage members, budgets, and other API keys/)).toBeInTheDocument()
@@ -76,14 +80,19 @@ describe('API key scopes', () => {
     fireEvent.change(screen.getByPlaceholderText('e.g., Production CI'), {
       target: { value: 'CI key' },
     })
-    fireEvent.click(screen.getByRole('checkbox', { name: /Admin/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Create' }))
-    await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/api-keys/', {
-        name: 'CI key',
-        scopes: ['read', 'write'],
-      }),
-    )
+    await waitFor(() => expect(api.post).toHaveBeenCalled())
+    const [url, body] = (api.post as any).mock.calls[0]
+    expect(url).toBe('/api-keys/')
+    expect(body.name).toBe('CI key')
+    expect(body.scopes).toEqual(['read', 'write'])
+    // Default expiry is about 90 days out, sent as a real timestamp.
+    const days = (new Date(body.expires_at).getTime() - Date.now()) / 86400000
+    expect(days).toBeGreaterThan(89)
+    expect(days).toBeLessThan(91)
+    // Show-once panel: copy affordance plus the only-time warning.
+    await waitFor(() => expect(screen.getByText('Save your key')).toBeInTheDocument())
+    expect(screen.getByText(/only time the full key is shown/)).toBeInTheDocument()
     await waitFor(() =>
       expect(screen.getByText('Scopes granted: Read, Write')).toBeInTheDocument(),
     )
@@ -250,5 +259,81 @@ describe('ApiKeys connect guide', () => {
     const row = screen.getByText('list_workspaces').closest('li')
     expect(row).not.toBeNull()
     expect(row!.className).toContain('grid-cols-[11rem_minmax(0,1fr)]')
+  })
+})
+
+describe('ApiKeys page layout', () => {
+  beforeEach(() => {
+    useToastStore.getState().clearToasts()
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(api.get as any).mockImplementation(() => Promise.resolve({ data: [] }))
+    Object.assign(navigator, {
+      clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
+    })
+  })
+
+  it('keys come first, one create button, no dead buttons', async () => {
+    ;(fetchApiKeys as any).mockResolvedValue([
+      {
+        id: '1',
+        name: 'CI key',
+        key_prefix: 'agos_1111',
+        is_active: true,
+        scopes: 'read,write',
+        last_used_at: null,
+        expires_at: '2027-01-01T00:00:00Z',
+        created_at: '2026-12-06T00:00:00Z',
+      },
+      {
+        id: '2',
+        name: 'Old key',
+        key_prefix: 'agos_2222',
+        is_active: false,
+        scopes: 'read',
+        last_used_at: '2026-12-10T00:00:00Z',
+        expires_at: null,
+        created_at: '2026-12-01T00:00:00Z',
+      },
+    ])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('CI key')).toBeInTheDocument())
+
+    // Exactly one create entry point on the whole tab.
+    expect(screen.getAllByRole('button', { name: /Create key/ })).toHaveLength(1)
+    // The old duplicate link and the raw endpoint link are gone.
+    expect(screen.queryByText('Create an API key')).not.toBeInTheDocument()
+    expect(screen.queryByText(/landing page/)).not.toBeInTheDocument()
+
+    // Keys list sits above the connect section in the document.
+    const keysHeading = screen.getByRole('heading', { name: 'Your API keys' })
+    const connectHeading = screen.getByRole('heading', { name: 'Connect a client' })
+    expect(
+      keysHeading.compareDocumentPosition(connectHeading) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      screen.getByText('CI key').compareDocumentPosition(connectHeading) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+
+    // Row metadata: masked prefix, scopes, last used, expiry, revoke.
+    expect(screen.getByText(/agos_1111/)).toBeInTheDocument()
+    expect(screen.getByText('Last used Never')).toBeInTheDocument()
+    expect(screen.getByText(/Expires/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Revoke' })).toBeInTheDocument()
+
+    // Revoked keys are separated under their own heading.
+    expect(screen.getByText('Revoked keys')).toBeInTheDocument()
+    expect(screen.getByText('Old key')).toBeInTheDocument()
+    expect(screen.getByText('Revoked')).toBeInTheDocument()
+    expect(screen.getByText('Never expires')).toBeInTheDocument()
+  })
+
+  it('empty state points at the one create button instead of adding another', async () => {
+    ;(fetchApiKeys as any).mockResolvedValue([])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('No API keys yet')).toBeInTheDocument())
+    expect(screen.getAllByRole('button', { name: /Create key/ })).toHaveLength(1)
   })
 })
