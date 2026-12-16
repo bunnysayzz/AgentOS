@@ -696,12 +696,13 @@ class TestReaperFanOut:
         calls = []
         monkeypatch.setattr("httpx.AsyncClient", _fake_http_client(calls))
 
-        db_session.set(WORKFLOWS, "wf-mon", {
-            "id": "wf-mon", "workspace_id": ws["id"], "name": "Mon WF",
-        })
+        # Non-resumable orphan: the workflow row and the run snapshot
+        # are both gone, so the reaper fails it (a resumable row is
+        # requeued on the durable queue instead, covered in
+        # test_run_queue.py) and the fan-out below must still happen.
         db_session.set(WORKFLOW_EXECUTIONS, "wf-exec-stale", {
             "id": "wf-exec-stale",
-            "workflow_id": "wf-mon",
+            "workflow_id": "wf-gone",
             "status": "running",
             "created_at": _iso(120),
             "started_at": _iso(30),

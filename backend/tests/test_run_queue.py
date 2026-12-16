@@ -26,6 +26,7 @@ def _iso(minutes_ago=0):
 
 
 def _agent_row(db, agent_id="agent-1", workspace_id="ws-1"):
+    db.set("workspaces", workspace_id, stamp({"id": workspace_id, "name": "WS"}))
     row = stamp({
         "id": agent_id,
         "workspace_id": workspace_id,
@@ -187,6 +188,8 @@ class TestRecoveryDispatch:
     @pytest.mark.asyncio
     async def test_workflow_pending_gate_parks(self, db_session):
         from app.services import workflow_service
+
+        db_session.set("workspaces", "ws-1", stamp({"id": "ws-1", "name": "WS"}))
 
         execution = stamp({
             "id": "exec-1",

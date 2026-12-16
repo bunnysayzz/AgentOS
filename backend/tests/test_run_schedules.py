@@ -493,7 +493,7 @@ class TestDeletedWorkspace:
         )
         wf["status"] = WorkflowStatus.ACTIVE.value
         db_session.set(workflow_service.WORKFLOWS, wf["id"], wf)
-        monkeypatch.setattr(sched, "_schedule", lambda db, fn: None)
+        monkeypatch.setattr(sched, "_schedule", lambda db, fn, **kw: None)
         ws["deleted_at"] = datetime.now(timezone.utc).isoformat()
         db_session.set(WORKSPACES, ws["id"], ws)
         assert await sched.scheduler_tick(db_session) == 0
@@ -565,7 +565,7 @@ class TestWorkflowCronTriggerSource:
         wf["status"] = WorkflowStatus.ACTIVE.value
         db_session.set(workflow_service.WORKFLOWS, wf["id"], wf)
 
-        monkeypatch.setattr(sched, "_schedule", lambda db, fn: None)
+        monkeypatch.setattr(sched, "_schedule", lambda db, fn, **kw: None)
 
         assert await sched.scheduler_tick(db_session) == 1
         execs, total = await workflow_service.list_executions(db_session, wf["id"])
