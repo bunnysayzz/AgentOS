@@ -2,6 +2,17 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.10 - 2026-12-16
+
+- Settings API Keys redesigned: keys list first with one Create key
+  button, name plus scopes (read and write by default, admin opt-in)
+  plus expiration (90 days by default) on create, full key shown once
+  with copy, rows show masked prefix, scopes, created, last used and
+  expiry, revoked keys separated. MCP connect moved below the keys
+  with an in-place explanation, copyable server URL and copy-ready
+  client configs. The duplicate create link that pointed back at the
+  same tab and the raw /mcp landing link are gone.
+
 ## v0.4.9 - 2026-12-16
 
 - Loader proper use: the logo loader is logo only now, no bar and no
