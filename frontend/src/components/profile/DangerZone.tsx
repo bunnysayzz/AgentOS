@@ -18,7 +18,8 @@ interface SecurityStatus {
   deletion: { scheduled_at: string; execute_after: string; grace_days: number } | null
 }
 
-type Purpose = 'delete' | 'export'
+export type ReauthPurpose = 'delete' | 'export' | 'admin_grant' | 'ownership_transfer'
+type Purpose = ReauthPurpose
 type Method = 'firebase' | 'password' | 'totp' | 'email_code'
 
 const inputCls =
@@ -37,7 +38,7 @@ function methodOptions(m: Methods): { id: Method; label: string }[] {
  * is never enough: the backend wants a fresh password, authenticator
  * code, emailed code, or a Firebase sign-in from the last 5 minutes,
  * and trades it for a 5-minute token bound to this one purpose. */
-function ReauthStep({
+export function ReauthStep({
   purpose,
   methods,
   onDone,
@@ -59,8 +60,8 @@ function ReauthStep({
     return (
       <p className="text-sm text-surface-400">
         This account has no way to confirm it is you yet. Turn on two-factor
-        authentication in the Security tab first, then come back. Nothing can
-        be exported or deleted without that confirmation.
+        authentication in the Security tab first, then come back. This change
+        cannot go ahead without that confirmation.
       </p>
     )
   }

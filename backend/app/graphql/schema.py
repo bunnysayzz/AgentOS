@@ -2333,10 +2333,11 @@ class Mutation:
         workspace_id: strawberry.ID,
         user_id: strawberry.ID,
         role: str,
+        reauth_token: str | None = None,
     ) -> MemberRole:
         """Update a member's role. REST twin: PATCH .../team/members/{uid}/role (Admin+)."""
         return await resolve_update_member_role(
-            info, str(workspace_id), str(user_id), role
+            info, str(workspace_id), str(user_id), role, reauth_token
         )
 
     # ─── PR 8: providers ──────────────────────────────────

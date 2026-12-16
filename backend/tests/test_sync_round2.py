@@ -252,22 +252,26 @@ class TestWorkspaceDeleteCascade:
         with pytest.raises(workspace_service.WorkspaceError):
             await workspace_service.delete_workspace(db_session, personal)
 
-    async def test_transfer_ownership(self, db_session, test_user, second_user):
+    async def test_transfer_ownership_is_not_instant(
+        self, db_session, test_user, second_user
+    ):
         ws = await _ws(db_session, test_user, "Transfer")
         db_session.add(MEMBERS, stamp({
             "workspace_id": ws["id"], "user_id": second_user["id"],
             "role": "member",
         }))
-        updated = await workspace_service.transfer_ownership(
-            db_session, ws, second_user["id"]
-        )
-        assert updated["owner_id"] == second_user["id"]
+        # The old one-call transfer no longer moves ownership: typed
+        # confirm and reauth are required, then accept plus cooling.
+        with pytest.raises(workspace_service.WorkspaceError):
+            await workspace_service.transfer_ownership(
+                db_session, ws, second_user["id"], actor_id=test_user["id"]
+            )
         roles = {
             r["user_id"]: r["role"]
             for r in db_session.query(MEMBERS, "workspace_id", ws["id"])
         }
-        assert roles[second_user["id"]] == "owner"
-        assert roles[test_user["id"]] == "admin"
+        assert roles[second_user["id"]] == "member"
+        assert roles[test_user["id"]] == "owner"
 
 
 class TestPublicPrompts:

@@ -303,6 +303,7 @@ class InviteCreateInput:
 
     email: str
     role: str | None = UNSET
+    reauth_token: str | None = UNSET
 
 
 # ─── Providers (PR 8) ───────────────────────────────────

@@ -229,15 +229,16 @@ class TestAdminClaim:
 
 
 class TestInviteAccept:
-    def _invite(self, db_session, workspace_id, email="invited@example.com"):
+    def _invite(self, db_session, workspace, email="invited@example.com"):
         return team_service.create_invite(
-            db_session, workspace_id, email, role="member", invited_by="owner-1"
+            db_session, workspace["id"], email, role="member",
+            invited_by=workspace["owner_id"],
         )
 
     def test_unverified_accept_by_id_refused(
         self, db_session, test_workspace
     ):
-        invite = self._invite(db_session, test_workspace["id"])
+        invite = self._invite(db_session, test_workspace)
         attacker = {
             "id": "attacker-1",
             "email": "invited@example.com",
@@ -260,7 +261,7 @@ class TestInviteAccept:
     def test_unverified_external_token_accept_refused(
         self, db_session, test_workspace
     ):
-        invite = self._invite(db_session, test_workspace["id"])
+        invite = self._invite(db_session, test_workspace)
         attacker = {
             "id": "attacker-1",
             "email": "invited@example.com",
@@ -285,7 +286,7 @@ class TestInviteAccept:
             db_session, "invited@example.com", "Str0ng-pass!"
         )
         assert invitee["is_verified"] is False
-        invite = self._invite(db_session, test_workspace["id"])
+        invite = self._invite(db_session, test_workspace)
         membership = team_service.accept_invite_by_token(
             db_session, invite["invite_token"], invitee
         )

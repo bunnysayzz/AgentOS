@@ -10,12 +10,23 @@ import { cn } from '@/utils/cn'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useAuthStore } from '@/stores/authStore'
 import { keys } from '@/api/keys'
+import { ReauthStep } from '@/components/profile/DangerZone'
 
 interface WorkspaceMember { user_id: string; username?: string; email?: string; role: string; created_at?: string; last_active_at?: string | null }
 
 interface ActivityEntry { id: string; action: string; details?: string; created_at: string }
 
 interface TeamInvite { id: string; email: string; role: string; status: string; created_at: string; expires_at?: string | null }
+
+interface PendingTransfer {
+  status: string; to_email?: string; to_user_id?: string; from_user_id?: string
+  expires_at?: string | null; completes_at?: string | null; cooling_hours?: number
+}
+
+type ReauthAction =
+  | { kind: 'role'; userId: string; role: string; label: string }
+  | { kind: 'invite' }
+  | { kind: 'resend'; inviteId: string }
 
 
 /** People with access to one workspace: list, roles, remove, transfer,
@@ -45,6 +56,13 @@ export default function MembersPanel({
   const [inviteError, setInviteError] = useState('')
   const [createdInviteLink, setCreatedInviteLink] = useState('')
   const [linkCopied, setLinkCopied] = useState(false)
+  const [reauthAction, setReauthAction] = useState<ReauthAction | null>(null)
+  const [transferTarget, setTransferTarget] = useState<WorkspaceMember | null>(null)
+  const [transferStep, setTransferStep] = useState(1)
+  const [typedName, setTypedName] = useState('')
+  const [typedEmail, setTypedEmail] = useState('')
+  const [revokeKeys, setRevokeKeys] = useState(true)
+  const [transferError, setTransferError] = useState('')
 
   const { data: members } = useQuery({
     queryKey: keys.workspaceMembers(workspaceId),
@@ -56,20 +74,41 @@ export default function MembersPanel({
     enabled: !!workspaceId,
   })
 
+  const { data: transferData } = useQuery({
+    queryKey: ['workspace-transfer', workspaceId],
+    queryFn: () => api.get<{ transfer: PendingTransfer | null }>(`/workspaces/${workspaceId}/transfer`).then((r) => r.data),
+    enabled: !!workspaceId && !isPersonal,
+  })
+  const pendingTransfer = transferData?.transfer ?? null
+  const iAmTransferTarget = !!pendingTransfer && !!myUserId && pendingTransfer.to_user_id === myUserId
+
+  const { data: securityStatus } = useQuery({
+    queryKey: ['security-status'],
+    queryFn: () => api.get('/users/me/security-status').then((r) => r.data),
+    enabled: !!reauthAction || !!transferTarget,
+  })
+  const reauthMethods = securityStatus?.methods ?? { local_password: false, totp: false, email_code: false, firebase: true }
+
+  const { data: transferReview } = useQuery({
+    queryKey: ['workspace-transfer-review', workspaceId],
+    queryFn: () => api.get(`/workspaces/${workspaceId}/transfer/review`).then((r) => r.data),
+    enabled: !!transferTarget,
+  })
+
   const { data: invites } = useQuery({
     queryKey: keys.workspaceInvites(workspaceId),
     queryFn: () => api.get<TeamInvite[]>(`/workspaces/${workspaceId}/team/invites`).then((r) => r.data),
-    enabled: !!workspaceId,
+    enabled: !!workspaceId && canManage,
   })
 
   const { data: activity } = useQuery({
     queryKey: keys.workspaceActivity(workspaceId),
     queryFn: () => api.get<ActivityEntry[]>(`/workspaces/${workspaceId}/team/activity`, { params: { limit: 20 } }).then((r) => r.data),
-    enabled: !!workspaceId,
+    enabled: !!workspaceId && canManage,
   })
 
   const { mutate: sendInvite, isPending: sendingInvite } = useMutation({
-    mutationFn: (payload: { email: string; role: string }) =>
+    mutationFn: (payload: { email: string; role: string; reauth_token?: string }) =>
       api.post(`/workspaces/${workspaceId}/team/invites`, payload).then((r) => r.data),
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: keys.workspaceInvites(workspaceId) })
@@ -96,7 +135,11 @@ export default function MembersPanel({
   })
 
   const { mutate: resendInvite } = useMutation({
-    mutationFn: (inviteId: string) => api.post(`/workspaces/${workspaceId}/team/invites/${inviteId}/resend`).then((r) => r.data),
+    mutationFn: ({ inviteId, reauthToken }: { inviteId: string; reauthToken?: string }) =>
+      (reauthToken
+        ? api.post(`/workspaces/${workspaceId}/team/invites/${inviteId}/resend`, { reauth_token: reauthToken })
+        : api.post(`/workspaces/${workspaceId}/team/invites/${inviteId}/resend`)
+      ).then((r) => r.data),
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: keys.workspaceInvites(workspaceId) })
       if (data?.invite_token) {
@@ -108,15 +151,38 @@ export default function MembersPanel({
     onError: (err: unknown) => toast.error('Resend failed', apiErrorMessage(err, 'Could not resend the invite.')),
   })
 
-  const { mutate: transferOwnership } = useMutation({
-    mutationFn: (userId: string) => api.post(`/workspaces/${workspaceId}/transfer`, { user_id: userId }).then((r) => r.data),
+  const { mutate: startTransfer, isPending: startingTransfer } = useMutation({
+    mutationFn: (reauthToken: string) => api.post(`/workspaces/${workspaceId}/transfer`, {
+      user_id: transferTarget?.user_id,
+      reauth_token: reauthToken,
+      confirm_workspace_name: typedName,
+      confirm_email: typedEmail,
+      revoke_old_owner_keys: revokeKeys,
+    }).then((r) => r.data),
     onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['workspace-transfer', workspaceId] })
+      setTransferTarget(null)
+      toast.success('Transfer started', 'Nothing has changed yet. The new owner must accept, then a 24 hour cooling period runs. You can cancel any time before it completes.')
+    },
+    onError: (err: unknown) => setTransferError(apiErrorMessage(err, 'Could not start the transfer.')),
+  })
+
+  const transferAction = (verb: 'accept' | 'decline' | 'cancel') =>
+    api.post(`/workspaces/${workspaceId}/transfer/${verb}`).then((r) => r.data)
+  const { mutate: doTransferAction } = useMutation({
+    mutationFn: transferAction,
+    onSuccess: (_data, verb) => {
+      qc.invalidateQueries({ queryKey: ['workspace-transfer', workspaceId] })
       qc.invalidateQueries({ queryKey: keys.workspaceMembers(workspaceId) })
       qc.invalidateQueries({ queryKey: keys.workspace(workspaceId) })
-      qc.invalidateQueries({ queryKey: keys.workspaces })
-      toast.success('Ownership transferred', 'You are now an admin of this workspace.')
+      toast.success(
+        verb === 'accept' ? 'Accepted. Cooling period started' : verb === 'decline' ? 'Transfer declined' : 'Transfer cancelled',
+        verb === 'accept'
+          ? 'Ownership moves after 24 hours unless the current owner cancels. You have no owner powers until then.'
+          : 'Ownership has not changed.',
+      )
     },
-    onError: (err: unknown) => toast.error('Transfer failed', apiErrorMessage(err, 'Could not transfer ownership.')),
+    onError: (err: unknown) => toast.error('Transfer update failed', apiErrorMessage(err, 'Could not update the transfer.')),
   })
 
   const { mutate: leaveWorkspace } = useMutation({
@@ -143,7 +209,8 @@ export default function MembersPanel({
   })
 
   const { mutate: updateRole } = useMutation({
-    mutationFn: ({ userId, role }: { userId: string; role: string }) => api.patch(`/workspaces/${workspaceId}/members/${userId}`, { role }).then((r) => r.data),
+    mutationFn: ({ userId, role, reauthToken }: { userId: string; role: string; reauthToken?: string }) =>
+      api.patch(`/workspaces/${workspaceId}/members/${userId}`, { role, ...(reauthToken ? { reauth_token: reauthToken } : {}) }).then((r) => r.data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: keys.workspaceMembers(workspaceId) })
       toast.success('Role updated', 'The member\'s role has been changed.')
@@ -165,6 +232,29 @@ export default function MembersPanel({
             Agent teams are separate, under Agent Teams.
           </p>
         </div>
+        {pendingTransfer && (
+          <div className="mb-4 px-3 py-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-sm">
+            <p className="font-medium text-amber-300">Ownership transfer pending</p>
+            <p className="text-xs text-surface-400 mt-1">
+              {pendingTransfer.status === 'pending_accept'
+                ? `Waiting for ${pendingTransfer.to_email} to accept${pendingTransfer.expires_at ? ` by ${pendingTransfer.expires_at.slice(0, 10)}` : ''}. Ownership has not changed.`
+                : `Accepted. Ownership moves to ${pendingTransfer.to_email} after the 24 hour cooling period${pendingTransfer.completes_at ? ` (${pendingTransfer.completes_at.slice(0, 16).replace('T', ' ')} UTC)` : ''} unless cancelled. The current owner stays owner until then.`}
+            </p>
+            <div className="flex flex-wrap gap-2 mt-2">
+              {iAmTransferTarget && pendingTransfer.status === 'pending_accept' && (
+                <>
+                  <button className="btn-primary text-xs py-1.5 px-3" onClick={() => doTransferAction('accept')}>Accept ownership</button>
+                  <button className="text-xs px-2.5 py-1.5 rounded-lg border border-surface-700 text-surface-300" onClick={() => doTransferAction('decline')}>Decline</button>
+                </>
+              )}
+              {(isOwner || (iAmTransferTarget && pendingTransfer.status === 'cooling')) && (
+                <button className="text-xs px-2.5 py-1.5 rounded-lg border border-surface-700 text-surface-300 hover:text-red-400" onClick={() => doTransferAction('cancel')}>
+                  Cancel transfer
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         <div className="space-y-2">
           {memberList.length === 0 ? (
             <div className="py-4 text-center">
@@ -194,7 +284,12 @@ export default function MembersPanel({
                     value={m.role}
                     aria-label={`Role for ${m.email || m.username || m.user_id}`}
                     onChange={(e) => {
-                      if (e.target.value !== m.role) updateRole({ userId: m.user_id, role: e.target.value })
+                      if (e.target.value === m.role) return
+                      if (e.target.value === 'admin') {
+                        setReauthAction({ kind: 'role', userId: m.user_id, role: 'admin', label: m.email || m.username || m.user_id })
+                      } else {
+                        updateRole({ userId: m.user_id, role: e.target.value })
+                      }
                     }}
                     className={cn(
                       'text-xs rounded-lg px-2 py-1 border transition-colors cursor-pointer',
@@ -206,7 +301,9 @@ export default function MembersPanel({
                   >
                     <option value="viewer">Viewer</option>
                     <option value="member">Member</option>
-                    <option value="admin">Admin</option>
+                    <option value="admin" disabled={!isOwner} title={isOwner ? undefined : 'Only the owner can grant admin'}>
+                      {isOwner ? 'Admin' : 'Admin (owner only)'}
+                    </option>
                     <option value="owner" disabled>Owner</option>
                   </select>
                   ) : (
@@ -214,7 +311,7 @@ export default function MembersPanel({
                   )}
                   {isOwner && !isSelf && m.role !== 'owner' && !isPersonal && (
                     <button
-                      onClick={() => confirm.danger('Transfer ownership?', `Make ${m.email || m.username} the owner of "${workspaceName}"? You become an admin. Only the new owner can transfer it back or delete the workspace.`, async () => transferOwnership(m.user_id))}
+                      onClick={() => { setTransferTarget(m); setTransferStep(1); setTypedName(''); setTypedEmail(''); setRevokeKeys(true); setTransferError('') }}
                       className="text-xs px-2.5 py-1 rounded-lg border border-surface-700 text-surface-300 hover:text-primary-300 hover:border-primary-500/40 transition-colors"
                     >
                       Make owner
@@ -246,17 +343,30 @@ export default function MembersPanel({
             </button>
           </div>
         )}
-        {canManage && (
+        {canManage && isPersonal && (
+          <div className="mt-6 pt-5 border-t border-surface-700/30">
+            <p className="text-sm text-surface-500">
+              This is your Personal workspace, so nobody can be invited to it. Create a team workspace to work with others.
+            </p>
+          </div>
+        )}
+        {canManage && !isPersonal && (
           <div className="mt-6 pt-5 border-t border-surface-700/30">
             <h4 className="font-medium flex items-center gap-2 mb-1">
               <MailIcon size={15} />Pending invites ({Array.isArray(invites) ? invites.length : 0})
             </h4>
             <p className="text-xs text-surface-500 mb-3">
               Invite someone by email. No email is sent: copy the invite link after creating it and send it yourself. The link works for 7 days and only the invited address can accept it.
+              {isOwner ? ' Inviting an admin needs you to confirm it is you again.' : ' Only the owner can invite an admin; admins invite viewers and members.'}
             </p>
             <form
               className="flex flex-wrap items-center gap-2 mb-3"
-              onSubmit={(e) => { e.preventDefault(); if (inviteEmail.includes('@') && !sendingInvite) sendInvite({ email: inviteEmail.trim(), role: inviteRole }) }}
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (!inviteEmail.includes('@') || sendingInvite) return
+                if (inviteRole === 'admin') setReauthAction({ kind: 'invite' })
+                else sendInvite({ email: inviteEmail.trim(), role: inviteRole })
+              }}
             >
               <input
                 type="email"
@@ -266,10 +376,10 @@ export default function MembersPanel({
                 className="input-field flex-1 min-w-[200px] py-2 text-sm"
                 aria-label="Invite email"
               />
-              <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} className="input-field w-32 py-2 text-sm" aria-label="Invite role">
+              <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} className="input-field w-40 py-2 text-sm" aria-label="Invite role">
                 <option value="viewer">Viewer</option>
                 <option value="member">Member</option>
-                <option value="admin">Admin</option>
+                <option value="admin" disabled={!isOwner}>{isOwner ? 'Admin' : 'Admin (owner only)'}</option>
               </select>
               <button type="submit" disabled={!inviteEmail.includes('@') || sendingInvite} className="btn-primary text-xs py-2 px-3">
                 {sendingInvite ? 'Sending…' : 'Send invite'}
@@ -303,13 +413,18 @@ export default function MembersPanel({
                       <span className="text-xs text-surface-500">{inv.role} · invited {inv.created_at?.slice(0, 10)}{inv.expires_at ? ` · expires ${inv.expires_at.slice(0, 10)}` : ''}</span>
                     </div>
                     <div className="flex items-center gap-2 flex-shrink-0">
+                      {inv.role === 'admin' && !isOwner && (
+                        <span className="text-xs text-surface-500">Owner manages admin invites</span>
+                      )}
                       <button
-                        onClick={() => resendInvite(inv.id)}
+                        disabled={inv.role === 'admin' && !isOwner}
+                        onClick={() => inv.role === 'admin' ? setReauthAction({ kind: 'resend', inviteId: inv.id }) : resendInvite({ inviteId: inv.id })}
                         className="text-xs px-2.5 py-1 rounded-lg border border-surface-700 text-surface-300 hover:text-primary-300 hover:border-primary-500/40 transition-colors"
                       >
                         Resend
                       </button>
                       <button
+                        disabled={inv.role === 'admin' && !isOwner}
                         onClick={() => cancelInvite(inv.id)}
                         className="text-xs px-2.5 py-1 rounded-lg border border-surface-700 text-surface-400 hover:text-red-400 hover:border-red-500/40 transition-colors"
                       >
@@ -331,6 +446,100 @@ export default function MembersPanel({
               <MailIcon size={15} />Pending invites
             </h4>
             <p className="text-sm text-surface-500">Only owners and admins can invite teammates. Ask a workspace admin to send the invite.</p>
+          </div>
+        )}
+        {reauthAction && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Confirm admin grant">
+            <div className="absolute inset-0 bg-black/60" onClick={() => setReauthAction(null)} />
+            <div className="relative w-full max-w-md solid-panel p-6 max-h-[90vh] overflow-y-auto">
+              <h3 className="text-base font-semibold mb-1">Grant admin access</h3>
+              <p className="text-xs text-surface-500 mb-4">
+                {reauthAction.kind === 'role'
+                  ? `Making ${reauthAction.label} an admin of "${workspaceName}". Only the owner can do this.`
+                  : reauthAction.kind === 'invite'
+                    ? `Inviting ${inviteEmail} as an admin of "${workspaceName}". Only the owner can do this.`
+                    : 'Resending an admin invite link. Only the owner can do this.'}
+              </p>
+              <ReauthStep
+                purpose="admin_grant"
+                methods={reauthMethods}
+                onDone={(token) => {
+                  const action = reauthAction
+                  setReauthAction(null)
+                  if (action.kind === 'role') updateRole({ userId: action.userId, role: action.role, reauthToken: token })
+                  else if (action.kind === 'invite') sendInvite({ email: inviteEmail.trim(), role: 'admin', reauth_token: token })
+                  else resendInvite({ inviteId: action.inviteId, reauthToken: token })
+                }}
+              />
+              <button type="button" className="mt-3 text-xs text-surface-500" onClick={() => setReauthAction(null)}>Cancel</button>
+            </div>
+          </div>
+        )}
+        {transferTarget && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Transfer ownership">
+            <div className="absolute inset-0 bg-black/60" onClick={() => setTransferTarget(null)} />
+            <div className="relative w-full max-w-md solid-panel p-6 max-h-[90vh] overflow-y-auto">
+              <h3 className="text-base font-semibold mb-1">Transfer ownership</h3>
+              <p className="text-xs text-surface-500 mb-4">
+                Step {transferStep} of 3. This is never instant: {transferTarget.email} must accept,
+                then a 24 hour cooling period runs. You stay owner until it completes and can cancel any time before then.
+              </p>
+              {transferStep === 1 && (
+                <div className="space-y-3 text-sm">
+                  <p className="text-surface-400">
+                    Review your access first. You become an admin when the transfer completes.
+                  </p>
+                  <p className="text-xs text-surface-500">
+                    Active sessions: {transferReview?.active_sessions ?? '…'} · API keys: {transferReview?.api_keys?.length ?? '…'}
+                  </p>
+                  {Array.isArray(transferReview?.api_keys) && transferReview.api_keys.map((k: { id: string; name?: string; key_prefix?: string; scopes?: string; last_used_at?: string }) => (
+                    <p key={k.id} className="text-xs text-surface-500">
+                      {k.name || 'API key'} · {k.key_prefix} · scopes {k.scopes || 'all'}
+                      {k.last_used_at ? ` · last used ${String(k.last_used_at).slice(0, 10)}` : ' · never used'}
+                    </p>
+                  ))}
+                  <label className="flex items-start gap-2 text-xs text-surface-400">
+                    <input type="checkbox" checked={revokeKeys} onChange={(e) => setRevokeKeys(e.target.checked)} />
+                    Revoke my API keys when the transfer completes (recommended)
+                  </label>
+                  <button type="button" className="btn-primary text-xs py-2 px-3 w-full" onClick={() => setTransferStep(2)}>
+                    Continue
+                  </button>
+                </div>
+              )}
+              {transferStep === 2 && (
+                <div className="space-y-3">
+                  <label className="block">
+                    <span className="text-xs text-surface-500">Type the workspace name: {workspaceName}</span>
+                    <input className="input-field w-full py-2 text-sm" value={typedName} onChange={(e) => setTypedName(e.target.value)} aria-label="Type workspace name" />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-surface-500">Type the new owner email: {transferTarget.email}</span>
+                    <input className="input-field w-full py-2 text-sm" value={typedEmail} onChange={(e) => setTypedEmail(e.target.value)} aria-label="Type new owner email" />
+                  </label>
+                  <button
+                    type="button"
+                    className="btn-primary text-xs py-2 px-3 w-full"
+                    disabled={typedName !== workspaceName || typedEmail.trim().toLowerCase() !== (transferTarget.email || '').toLowerCase()}
+                    onClick={() => setTransferStep(3)}
+                  >
+                    Continue
+                  </button>
+                </div>
+              )}
+              {transferStep === 3 && (
+                <div className="space-y-3">
+                  <ReauthStep
+                    purpose="ownership_transfer"
+                    methods={reauthMethods}
+                    onDone={(token) => startTransfer(token)}
+                  />
+                  {startingTransfer && <p className="text-xs text-surface-500">Starting transfer…</p>}
+                </div>
+              )}
+              {transferError && <p className="text-xs text-red-400 mt-3">{transferError}</p>}
+              <button type="button" className="mt-3 text-xs text-surface-500" onClick={() => setTransferTarget(null)}>Cancel</button>
+            </div>
           </div>
         )}
         {canManage && Array.isArray(activity) && activity.length > 0 && (
