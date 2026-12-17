@@ -2,6 +2,30 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.34 - 2026-12-17
+
+- Demo workspace is complete now. Guests and signed-in demo copies get
+  two agent teams, two orchestrators (sequential and parallel), three
+  more multi node workflows (Code Review Pipeline, Content Pipeline,
+  Incident Escalation, agent nodes only), three knowledge documents
+  with cited search, more memory and example artifacts, and one
+  disabled example MCP server that is clearly not connected.
+  Connectors stay disconnected: the catalog is guest readable and no
+  fake credentials are seeded. Already seeded demo workspaces are
+  backfilled by name on startup and on ensure, so the live demo gains
+  the new presets without waiting for a reset, and the demo summary
+  counts teams, orchestrators, knowledge, MCP servers and connector
+  connections. Guests can read knowledge and MCP servers on the
+  public demo only; every write stays member or admin gated.
+- Workflow canvas reads properly at narrow widths. The node palette
+  keeps its labels and search instead of collapsing to tiny icons,
+  the inspector is a solid panel that only overlays the canvas while
+  open below 1400px, Save trigger and the canvas toolbar are normal
+  36px buttons instead of a full width pill, the minimap is smaller
+  with rounded styled nodes, nodes are wider with a readable default
+  fit, and canvas pages get the full content column so the sidebar
+  edge is never clipped.
+
 ## v0.4.33 - 2026-12-17
 
 - Guest gallery no longer comes up empty on first hit. The demo

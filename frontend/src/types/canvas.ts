@@ -128,9 +128,9 @@ export interface CanvasNodeData extends Record<string, unknown> {
 export type CanvasNode = Node<CanvasNodeData, 'canvas' | 'trigger'>
 export type CanvasEdge = Edge<{ label?: string; condition?: string }>
 
-export const NODE_WIDTH = 220
+export const NODE_WIDTH = 240
 export const NODE_HEIGHT = 72
-export const COLUMN_GAP = 300
+export const COLUMN_GAP = 330
 /** Legacy single row pitch, kept for callers that only need a rough gap.
     autoLayout uses the per-type pitch below instead. */
 export const ROW_GAP = 130
@@ -293,7 +293,7 @@ export function dagToFlow(
       // Seed measured dimensions from the known rendered size (see the
       // per-node seeds below): React Flow only fits nodes it has
       // measured, and measurement lands a frame after mount.
-      measured: { width: 180, height: NODE_HEIGHT },
+      measured: { width: NODE_WIDTH, height: NODE_HEIGHT },
       data: {
         nodeType: 'trigger',
         group: 'Trigger',

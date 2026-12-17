@@ -214,32 +214,22 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   // hardcoded dark mode, so dots, edges, controls, and minimap match
   // the light theme instead of floating dark on white.
   const theme = useUIStore((s) => s.theme)
-  // V-P1-9: whether the inspector is floating as an overlay (narrow
-  // screens). The minimap shifts left when it is, so the overlay does
-  // not cover it. Below lg the overlay only shows while its toggle is
-  // open; from lg to 1400px it always shows.
+  // Whether the inspector floats as an overlay (narrow screens).
+  // The minimap shifts left while it is open, so the overlay does
+  // not cover it. The overlay only shows while open below 1400px.
   const [narrowCanvas, setNarrowCanvas] = useState(false)
-  const [belowLg, setBelowLg] = useState(false)
   useEffect(() => {
     // jsdom (unit tests) has no matchMedia: narrow stays false there
     // and the minimap keeps its default spot.
     if (typeof window.matchMedia !== 'function') return
     const mq = window.matchMedia(NARROW_CANVAS_QUERY)
-    const mqLg = window.matchMedia('(max-width: 1023px)')
-    const onChange = () => {
-      setNarrowCanvas(mq.matches)
-      setBelowLg(mqLg.matches)
-    }
+    const onChange = () => setNarrowCanvas(mq.matches)
     onChange()
     if (mq.addEventListener) mq.addEventListener('change', onChange)
     else mq.addListener(onChange)
-    if (mqLg.addEventListener) mqLg.addEventListener('change', onChange)
-    else mqLg.addListener(onChange)
     return () => {
       if (mq.removeEventListener) mq.removeEventListener('change', onChange)
       else mq.removeListener(onChange)
-      if (mqLg.removeEventListener) mqLg.removeEventListener('change', onChange)
-      else mqLg.removeListener(onChange)
     }
   }, [])
   // V-P1-6: fit the viewport to the graph after a template apply,
@@ -252,7 +242,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   // typical pane, so a fit clamped at 0.6x can never show all of it.
   // The floor still applies to manual zooming (minZoom on the flow).
   const fitViewToGraph = useCallback(() => {
-    reactFlow.fitView({ padding: 0.2, maxZoom: 1, minZoom: 0.1 })
+    reactFlow.fitView({ padding: 0.1, maxZoom: 1.1, minZoom: 0.1 })
   }, [reactFlow])
   // Which hard error the autosave-paused notice was dismissed for;
   // a new error shows it again.
@@ -736,13 +726,14 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   // below and the empty-state hint: one shared check, not two.
   const isEmptyCanvas = nodes.every((n) => n.id === 'trigger')
 
-  // V-P2-7 / V-P1-9: the minimap sits bottom-right, directly under
-  // the test drawer (320px) and under the inspector when it floats as
-  // an overlay below 1400px (288px). Shift it left of whichever panel
-  // is open, so opening Run/Test never hides it. Below lg the
-  // inspector overlay only shows while its toggle is open.
-  const inspectorOverlayOpen = narrowCanvas && (!belowLg || inspectorOpen)
-  const minimapClearance = testDrawerOpen ? 336 : inspectorOverlayOpen ? 304 : 0
+  // The minimap sits bottom-right, directly under the test drawer
+  // (320px) and under the inspector when it floats as an overlay
+  // below 1400px (320px). Shift it left of whichever panel is open,
+  // so opening Run/Test never hides it. The inspector overlay only
+  // shows while open at every narrow width now; treating it as
+  // always open panned selected nodes left under the palette.
+  const inspectorOverlayOpen = narrowCanvas && inspectorOpen
+  const minimapClearance = testDrawerOpen ? 336 : inspectorOverlayOpen ? 336 : 0
   const minimapStyle = minimapClearance > 0 ? { right: minimapClearance } : undefined
 
   // When the inspector floats as an overlay (narrow canvas), a node
@@ -757,7 +748,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     if (!node || !el) return
     const vp = reactFlow.getViewport()
     const nodeRight = (node.position.x + NODE_WIDTH) * vp.zoom + vp.x
-    const visibleRight = el.clientWidth - 288
+    const visibleRight = el.clientWidth - 320
     const overflow = nodeRight - visibleRight
     if (overflow <= 0) return
     reactFlow.setViewport({ x: vp.x - overflow - 8, y: vp.y, zoom: vp.zoom })
@@ -895,7 +886,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     // minimap and controls below the fold, which the old fixed
     // h-[calc(100vh-280px)] on the shell itself did.
     <div
-      className="flex flex-col gap-3 h-[calc(100dvh-204px)] min-h-[596px]"
+      className="flex flex-col gap-3 h-[calc(100dvh-204px)] min-h-[596px] w-full min-w-0"
       data-testid="workflow-canvas"
     >
       {/* Top bar: trigger badge, dirty state, run/test, tidy up.
@@ -927,7 +918,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           <button
             type="button"
             onClick={() => setPaletteOpen((v) => !v)}
-            className="btn-secondary text-xs py-1.5 px-3 lg:hidden"
+            className="btn-secondary h-9 px-3 text-[13px] lg:hidden"
             aria-expanded={paletteOpen}
             data-testid="canvas-palette-toggle"
           >
@@ -936,7 +927,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           <button
             type="button"
             onClick={() => setInspectorOpen((v) => !v)}
-            className="btn-secondary text-xs py-1.5 px-3 lg:hidden"
+            className="btn-secondary h-9 px-3 text-[13px] min-[1401px]:hidden"
             aria-expanded={inspectorOpen}
             data-testid="canvas-inspector-toggle"
           >
@@ -951,7 +942,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             type="button"
             onClick={() => setTemplatePickerOpen(true)}
             disabled={!registry}
-            className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
+            className="btn-secondary h-9 px-3 text-[13px] disabled:opacity-50"
             title="Start from a template"
             data-testid="canvas-templates"
           >
@@ -961,7 +952,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             type="button"
             onClick={() => selectedNodeId && copyNode(selectedNodeId)}
             disabled={!selectedNodeId}
-            className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
+            className="btn-secondary h-9 px-3 text-[13px] disabled:opacity-50"
             title="Copy selected node (Ctrl+C)"
             data-testid="canvas-copy"
           >
@@ -971,7 +962,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             type="button"
             onClick={() => pasteNode()}
             disabled={!copiedNode}
-            className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
+            className="btn-secondary h-9 px-3 text-[13px] disabled:opacity-50"
             title="Paste copied node (Ctrl+V)"
             data-testid="canvas-paste"
           >
@@ -981,7 +972,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             type="button"
             onClick={undo}
             disabled={!canUndo}
-            className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
+            className="btn-secondary h-9 px-3 text-[13px] disabled:opacity-50"
             title="Undo (Ctrl+Z)"
           >
             Undo
@@ -990,7 +981,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             type="button"
             onClick={redo}
             disabled={!canRedo}
-            className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
+            className="btn-secondary h-9 px-3 text-[13px] disabled:opacity-50"
             title="Redo (Ctrl+Shift+Z)"
           >
             Redo
@@ -998,7 +989,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           <button
             type="button"
             onClick={tidyUp}
-            className="btn-secondary text-xs py-1.5 px-3"
+            className="btn-secondary h-9 px-3 text-[13px]"
             title="Auto-arrange nodes"
           >
             Tidy Up
@@ -1007,7 +998,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             type="button"
             onClick={() => setTestDrawerOpen(true)}
             disabled={validationErrors.length > 0}
-            className="btn-secondary flex items-center gap-1.5 text-xs py-1.5 px-3 disabled:opacity-40"
+            className="btn-secondary flex items-center gap-1.5 h-9 px-3 text-[13px] disabled:opacity-50"
             title={validationErrors.length > 0 ? firstError : 'Run this workflow with test input'}
             data-testid="canvas-run-test"
           >
@@ -1082,7 +1073,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
                 type="button"
                 onClick={() => approveRun.mutate('approve')}
                 disabled={approveRun.isPending}
-                className="btn-primary text-xs py-1.5 px-3 disabled:opacity-40"
+                className="btn-primary h-9 px-3 text-[13px] disabled:opacity-50"
                 data-testid="canvas-run-approve"
               >
                 Approve
@@ -1091,7 +1082,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
                 type="button"
                 onClick={() => approveRun.mutate('reject')}
                 disabled={approveRun.isPending}
-                className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
+                className="btn-secondary h-9 px-3 text-[13px] disabled:opacity-50"
                 data-testid="canvas-run-reject"
               >
                 Reject
@@ -1102,7 +1093,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             <button
               type="button"
               onClick={debugRun}
-              className="btn-secondary text-xs py-1.5 px-3"
+              className="btn-secondary h-9 px-3 text-[13px]"
               data-testid="canvas-debug-run"
             >
               Debug this run
@@ -1115,7 +1106,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           >
             View trace
           </Link>
-          <button type="button" onClick={stopWatching} className="btn-secondary text-xs py-1.5 px-3 ml-auto">
+          <button type="button" onClick={stopWatching} className="btn-secondary h-9 px-3 text-[13px] ml-auto">
             Stop watching
           </button>
         </div>
@@ -1178,7 +1169,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             // Non-empty canvases keep the 2x cap. minZoom 0.1 lets a
             // fit zoom below the 0.6x manual floor, so a wide chain
             // actually fits; manual zooming still bottoms out at 0.6x.
-            fitViewOptions={{ padding: 0.2, maxZoom: isEmptyCanvas ? 1 : 2, minZoom: 0.1 }}
+            fitViewOptions={{ padding: 0.1, maxZoom: isEmptyCanvas ? 1 : 1.1, minZoom: 0.1 }}
             // V-P1-10: the flow follows the app theme instead of
             // hardcoding dark, so dots, edges, controls, and the
             // minimap match the light theme. V-P2-6: labels drop out
@@ -1199,11 +1190,20 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
               position="bottom-right"
               pannable
               zoomable
+              // Small and clean: the default 200x150 block with hard
+              // square nodes dominated the corner. Rounded nodes, a
+              // soft mask, and hidden on small screens where it only
+              // covers the graph.
+              className="canvas-minimap max-lg:hidden"
+              nodeBorderRadius={6}
+              nodeStrokeWidth={2}
+              maskColor={theme === 'light' ? 'rgba(244,244,245,0.7)' : 'rgba(9,9,11,0.7)'}
+              bgColor={theme === 'light' ? '#ffffff' : '#111113'}
               nodeColor={(node) => {
                 const group = (node.data as { group?: unknown } | undefined)?.group
                 return MINIMAP_NODE_COLORS[typeof group === 'string' ? group : ''] || '#64748b'
               }}
-              style={minimapStyle}
+              style={{ width: 168, height: 112, ...minimapStyle }}
             />
           </ReactFlow>
           {!runMode && dagLoaded && isEmptyCanvas && (
@@ -1257,12 +1257,12 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
               className={cn(
                 // V-P2-13: surface-600 keeps the panel edge visible in
                 // light mode, where surface-800 is nearly white.
-                'w-72 shrink-0 border-l border-surface-600 bg-surface-900/50 p-4 space-y-2 overflow-y-auto',
+                'w-80 max-w-[85vw] shrink-0 border-l border-surface-600 bg-surface-900 p-4 space-y-2 overflow-y-auto',
                 'max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl max-lg:bg-surface-900',
                 // V-P1-9: from lg to 1400px the panel floats as an
                 // overlay instead of squeezing the canvas.
                 'lg:max-[1400px]:absolute lg:max-[1400px]:inset-y-0 lg:max-[1400px]:right-0 lg:max-[1400px]:z-30 lg:max-[1400px]:shadow-2xl',
-                !inspectorOpen && 'max-lg:hidden',
+                !inspectorOpen && 'max-[1400px]:hidden',
               )}
             >
               <h3 className="font-medium text-sm">Inspector unavailable</h3>

@@ -941,6 +941,169 @@ WORKFLOW_NODE_PROMPTS: dict[str, dict[str, str]] = {
             "Needs an owner, so nothing silently drops."
         ),
     },
+    "Code Review Pipeline": {
+        "review": (
+            "Review the code change below like a careful teammate before "
+            "merge. Correctness first, then security, then performance, "
+            "then readability.\n\n"
+            "Change:\n{{input}}\n\n"
+            "Output exactly these sections, omitting any that are empty: "
+            "Verdict (approve, approve with nits, or request changes, one "
+            "line with why); Blocking (numbered, each with file and line "
+            "or function, the defect, why it breaks, and the smallest "
+            "concrete fix); Should fix (same shape, lower severity); "
+            "Nits (one line each).\n\n"
+            "Rules: never invent APIs, functions, or framework behaviour, "
+            "phrase uncertainty as a question; every finding needs an "
+            "exact location, vague risk talk is not a finding; if the "
+            "change is correct, say so plainly and stop instead of "
+            "manufacturing findings."
+        ),
+        "test_plan": (
+            "Write the test plan for the code change and review below. "
+            "The goal is proof the change works and proof it cannot "
+            "silently regress.\n\n"
+            "Change and review:\n{{input}}\n\n"
+            "Output a markdown table: | Case | Setup | Action | Expected "
+            "|. Cover the happy path, each blocking or should fix finding "
+            "from the review, the failure branch (bad input, missing "
+            "record, permission denied), and one boundary case (empty, "
+            "zero, or maximum). After the table, name the existing test "
+            "files that should run and any case that cannot be automated "
+            "and why.\n\n"
+            "Rules: every case must assert behaviour, never just that "
+            "code runs; a case that would pass without the change is "
+            "useless, say so and replace it; never invent test helpers "
+            "or fixtures that were not named in the input."
+        ),
+        "summary": (
+            "Write the merge summary for this code review run, for the "
+            "pull request description.\n\n"
+            "Review and test plan:\n{{input}}\n\n"
+            "Use exactly these sections: What changed (2 to 3 sentences, "
+            "plain language, user visible effect first); Review outcome "
+            "(verdict plus blocking findings and whether each is fixed "
+            "or still open); Tests (the cases that prove it, named, "
+            "with pass or not run stated honestly); Risk (one line: what "
+            "could still break and how it would be noticed).\n\n"
+            "Rules: never claim a test passed unless the input says it "
+            "ran; never soften an open blocking finding into a nit; if "
+            "the verdict was request changes, the summary must say the "
+            "change is not ready to merge."
+        ),
+    },
+    "Content Pipeline": {
+        "research": (
+            "Research the content topic below and return material a "
+            "writer can draft from without re-checking everything.\n\n"
+            "Topic:\n{{input}}\n\n"
+            "Structure: Audience and angle (who this is for and the one "
+            "idea the piece exists to deliver); Key facts (numbered, "
+            "each with its source named inline and its date); Examples "
+            "and numbers worth using; Claims to avoid (anything thin, "
+            "contested, or unsourced, with why).\n\n"
+            "Rules: never invent a statistic, quote, customer, or "
+            "source; separate verified facts from inference and label "
+            "each; if tools returned nothing useful, say so and mark "
+            "the gaps instead of filling them from memory."
+        ),
+        "draft": (
+            "Draft the content piece from the research below. Write in "
+            "the reader's language, not the company's.\n\n"
+            "Research:\n{{input}}\n\n"
+            "Structure: three headline options first; then the draft "
+            "with a hook in the first two lines, subheadings every 150 "
+            "to 250 words, concrete examples from the research, and one "
+            "specific low friction call to action at the end. Keep the "
+            "source tags from the research next to the claims they "
+            "support.\n\n"
+            "Rules: never add a fact, number, or quote that is not in "
+            "the research; mark anything a human must fill as [VERIFY: "
+            "...]; no buzzword soup (leverage, synergy, seamless, "
+            "cutting edge); short paragraphs, active verbs."
+        ),
+        "polish": (
+            "Polish the draft below for publication. Edit for clarity, "
+            "structure, and accuracy, not for a different voice.\n\n"
+            "Draft:\n{{input}}\n\n"
+            "Output two parts. First, the polished piece, complete and "
+            "ready to publish, with the strongest headline option kept. "
+            "Second, a short list titled Changes and flags: what you "
+            "cut or moved and why, every [VERIFY] item still open, and "
+            "any claim whose source tag does not support it.\n\n"
+            "Rules: never invent a replacement fact for a weak claim, "
+            "flag it or cut it; keep every number and name exactly as "
+            "drafted unless it contradicts its own source tag; cut the "
+            "first paragraph if the second starts better."
+        ),
+    },
+    "Incident Escalation": {
+        "triage": (
+            "Triage the incident report below. Speed matters, accuracy "
+            "matters more: a wrong severity call wastes the response.\n\n"
+            "Report:\n{{input}}\n\n"
+            "Reply with exactly these lines:\n"
+            "Severity: sev1, sev2, sev3, or sev4 (sev1 only when users "
+            "are blocked from a core flow or data or money is wrong)\n"
+            "Impact: who is affected and how, in one sentence, only "
+            "from the report\n"
+            "Suspected area: the component or change the report points "
+            "at, or unknown\n"
+            "First action: the single next step and who should own it\n\n"
+            "Rules: never invent impact numbers, start times, or a root "
+            "cause the report does not contain; if the report is too "
+            "thin to triage, severity is sev3 and the first action is "
+            "the exact question to ask the reporter."
+        ),
+        "impact": (
+            "Assess the blast radius of the incident below using the "
+            "triage and any context given.\n\n"
+            "Incident and triage:\n{{input}}\n\n"
+            "Structure: Affected (users, flows, regions, or accounts, "
+            "with evidence for each); Not affected (what is known to "
+            "still work); Data and money risk (none, possible, or "
+            "confirmed, with reasoning); Escalate to (the team or role "
+            "that must join now, and what they are needed for); Watch "
+            "(the two or three signals that would raise or lower "
+            "severity).\n\n"
+            "Rules: never state a user count, revenue figure, or data "
+            "loss that the input does not support; label guesses as "
+            "guesses; if a rollback or feature flag could stop the "
+            "bleeding, name it as an option with its trade off."
+        ),
+        "customer_update": (
+            "Draft the customer facing status update for the incident "
+            "below. Honest, plain, and useful beats polished.\n\n"
+            "Incident context:\n{{input}}\n\n"
+            "Structure: one line saying what is happening and who it "
+            "affects; what we are doing about it; what customers should "
+            "do now, if anything (workaround, retry later, nothing); "
+            "when the next update will come, only if the context gives "
+            "a time. Under 120 words.\n\n"
+            "Rules: never promise a fix time that was not given to "
+            "you; never blame a vendor, a user, or an unnamed team; do "
+            "not use internal jargon, severity codes, or ticket numbers "
+            "customers cannot see; if data or money is affected, say "
+            "so plainly in the first two lines."
+        ),
+        "postmortem": (
+            "Draft the blameless postmortem skeleton for the incident "
+            "below, from the triage, impact assessment, and customer "
+            "update in the context.\n\n"
+            "Incident context:\n{{input}}\n\n"
+            "Use exactly these sections: Summary (what broke, impact, "
+            "duration if known); Timeline (timestamped entries only "
+            "from the context, gaps marked as gap); Root cause (stated "
+            "only if the context proves it, otherwise the leading "
+            "hypothesis labelled as such); What went well; What went "
+            "poorly; Action items (table: action, owner, due, each "
+            "verifiable when done).\n\n"
+            "Rules: blameless, systems and process language only, "
+            "never a person's name as a cause; never invent timeline "
+            "entries or a root cause to make the document look "
+            "finished; an honest gap beats a tidy fiction."
+        ),
+    },
 }
 
 # A/B test variants for the Customer Reply prompt: same job, two tones,
@@ -958,3 +1121,143 @@ AB_VARIANT_CONTENT: dict[str, str] = {
         "Reply here if you need anything else."
     ),
 }
+
+
+# ─── Demo knowledge documents ────────────────────────────────────────
+# Real preset documents ingested into the demo workspace so the
+# Knowledge page, cited search and the support agent have sources to
+# quote. Same facts as the seeded memory (refund window, VIP terms),
+# written as documents a support team would actually keep.
+
+DEMO_KNOWLEDGE_DOCS: list[tuple[str, str]] = [
+    (
+        "Support Playbook",
+        """# Support Playbook
+
+## How we answer
+Lead with the answer, not an apology paragraph. Most replies are 2 to
+5 sentences. End with one clear next step or one question, never both.
+Plain language, no internal jargon, no ticket numbers the customer did
+not give us.
+
+## Order questions
+Always look the order up by its reference (for example ORD-1234)
+before answering. Never guess a status, a delivery date, or a tracking
+number. If the lookup finds nothing, say so plainly and ask the
+customer to double check the reference.
+
+## Escalation
+Escalate to a human when money is wrong, when the customer asks for
+account deletion or legal, or when two replies have not unstuck them.
+Hand over with a summary: what they asked, what we checked, what we
+promised. An angry customer gets impact acknowledged in one sentence,
+then a fix or an escalation. We do not argue about tone.
+
+## Secrets
+Never ask for passwords or full card numbers. If a customer sends one,
+tell them not to share it, do not repeat it back, and move on.
+""",
+    ),
+    (
+        "Refund and VIP Policy",
+        """# Refund and VIP Policy
+
+## Standard refunds
+Refunds are processed within 5 business days of approval, back to the
+original payment method. The customer gets an email when the refund is
+submitted and another when it lands. We never promise a faster refund
+than this policy allows; offer to escalate instead of inventing an
+exception.
+
+## VIP customers
+VIP customers (tier gold and above) get priority support and refunds
+processed within 48 hours. Priority support means their tickets jump
+the queue and a human reviews escalations the same business day.
+
+## What support may promise
+Support may confirm the refund window that applies to the customer's
+tier and may escalate for an exception. Support may not promise
+credits, discounts, or exceptions the policy does not already allow.
+""",
+    ),
+    (
+        "Incident Runbook",
+        """# Incident Runbook
+
+## Severity
+Sev1: users blocked from a core flow, or data or money is wrong.
+Sev2: a major feature is broken with no workaround. Sev3: degraded
+or a workaround exists. Sev4: cosmetic. When in doubt, triage at sev3
+and ask the reporter the one question that would change the call.
+
+## First 30 minutes
+Name an incident lead. Post the first customer update within 30
+minutes of a sev1 or sev2: what is happening, who it affects, what
+we are doing, what customers should do now. Never promise a fix time
+that engineering has not given. Update at the promised cadence even
+if the update is "still investigating".
+
+## After
+Every sev1 and sev2 gets a blameless postmortem within 5 business
+days: summary, timeline with gaps marked, root cause only when
+proven, action items with owners and due dates. Systems language
+only, never a person named as a cause.
+""",
+    ),
+]
+
+# ─── Demo artifacts ──────────────────────────────────────────────────
+# Finished example outputs a guest can open and download, next to the
+# IaC export. Written as the agents would write them, no placeholder
+# text.
+
+DEMO_ARTIFACTS: list[tuple[str, str, str]] = [
+    (
+        "support-reply-examples.md",
+        "text/markdown",
+        """# Support reply examples
+
+## Order status
+Customer: "Where is my order ORD-1234? It was supposed to arrive Monday."
+Reply: "I checked ORD-1234: it shipped and the carrier shows delivery
+this week. Sorry it missed Monday. If it has not arrived by the
+carrier date, reply here and I will escalate it the same day."
+
+## Refund policy
+Customer: "How long do refunds take?"
+Reply: "Refunds are processed within 5 business days of approval,
+back to your original payment method. You will get an email when it
+is submitted and another when it lands."
+
+## VIP refund
+Customer: "I am gold tier, do I get faster refunds?"
+Reply: "Yes. Gold tier and above get priority support and refunds
+processed within 48 hours. Want me to start one for a specific order?"
+""",
+    ),
+    (
+        "code-review-checklist.md",
+        "text/markdown",
+        """# Code review checklist
+
+## Correctness
+- Edge cases: empty, null, zero, maximum, duplicate input.
+- Error paths: every failure returns a clear error, nothing swallowed.
+- Invariants: the change cannot leave data half written.
+
+## Security
+- Authz check on every new path, workspace ownership included.
+- No secrets in code, logs, or error messages.
+- Injection, SSRF, and path traversal checked on new inputs.
+
+## Tests
+- A test fails without this change and passes with it.
+- The failure branch is covered, not only the happy path.
+- Existing tests for the touched area still pass.
+
+## Readability
+- Names say what things are. Dead code deleted, not commented out.
+- Comments explain why, and none of them lie.
+""",
+    ),
+]

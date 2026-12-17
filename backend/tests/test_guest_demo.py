@@ -155,7 +155,7 @@ async def test_workspace_stats_endpoint_guest(client: AsyncClient):
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert data["agent_count"] == 4
-    assert data["workflow_count"] == 3
+    assert data["workflow_count"] == 6
     # Public prompts merge into the workspace list like public
     # tools, so the count matches the prompts page, not just the
     # workspace-owned rows.

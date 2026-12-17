@@ -323,7 +323,7 @@ async def test_demo_reset_never_leaves_partial_counts(db_session):
         k: v for k, v in before_counts.items() if k not in ("stale", "cached_at")
     }
     assert after_counts["agent_count"] == 4
-    assert after_counts["workflow_count"] == 3
+    assert after_counts["workflow_count"] == 6
     demos = [
         r for r in db_session.query("workspaces", "is_demo", True)
         if not r.get("deleted_at")

@@ -55,6 +55,9 @@ def test_workflow_node_prompts_are_detailed():
         "Support Triage",
         "Research Brief",
         "Weekly Digest",
+        "Code Review Pipeline",
+        "Content Pipeline",
+        "Incident Escalation",
     }
     for workflow, nodes in preset_prompts.WORKFLOW_NODE_PROMPTS.items():
         for node_id, prompt in nodes.items():

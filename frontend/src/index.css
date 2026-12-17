@@ -770,3 +770,26 @@ body,
 :root.light .hover\:text-red-400:hover { color: #b91c1c; }
 :root.light .hover\:text-emerald-400:hover { color: #047857; }
 :root.light .hover\:text-amber-400:hover { color: #b45309; }
+
+
+/* Workflow canvas minimap and zoom controls: one clean card look
+   instead of the React Flow defaults (hard square blocks, no border
+   radius, washed mask). */
+.react-flow__minimap.canvas-minimap {
+  border: 1px solid hsl(var(--surface-600) / 0.7);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  margin: 12px;
+}
+.react-flow__controls {
+  border: 1px solid hsl(var(--surface-600) / 0.7);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  margin: 12px;
+}
+.react-flow__controls-button {
+  width: 30px;
+  height: 30px;
+}

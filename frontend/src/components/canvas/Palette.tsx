@@ -49,24 +49,25 @@ export default function Palette({ nodeTypes, onPick, disabled = false, overlayOp
   return (
     <div
       className={cn(
-        // V-P1-9: from lg to 1400px the palette collapses to an icon
-        // rail so the canvas keeps at least two node columns of clear
-        // space. Labels, search, and hints hide; the icon buttons keep
-        // their title tooltip and drag still works. Below lg the
-        // responsive overlay drawer owns the palette, so the rail only
-        // applies from lg up.
-        'w-72 shrink-0 border-r border-surface-600 bg-surface-900/50 flex flex-col min-h-0',
-        'lg:max-[1400px]:w-14',
+        // Labels stay readable at every width. The old lg to 1400px
+        // icon rail hid every label and search box, so at a narrow
+        // desktop width the palette was a strip of tiny unexplained
+        // icons. The palette is narrower instead (224px, 288px on
+        // wide screens) and labels wrap inside their button.
+        'w-56 xl:w-72 shrink-0 border-r border-surface-600 bg-surface-900 flex flex-col min-h-0',
         // Below lg the palette is an overlay drawer over the canvas
         // pane, not a flex sibling: side by side it leaves the pane
-        // zero width at 375/768px and under one node at 1024px.
-        'max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-30 max-lg:shadow-2xl max-lg:bg-surface-900',
+        // zero width at 375/768px and under one node at 1024px. It
+        // caps at 85vw so it never covers the whole screen.
+        'max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-30 max-lg:shadow-2xl max-lg:w-[min(18rem,85vw)]',
         !overlayOpen && 'max-lg:hidden',
-        disabled && 'opacity-50 pointer-events-none',
+        // Run mode: still readable, just not pickable. opacity-50
+        // washed the labels out to pale grey.
+        disabled && 'opacity-70 pointer-events-none',
       )}
       aria-disabled={disabled || undefined}
     >
-      <div className="p-3 border-b border-surface-800 lg:max-[1400px]:hidden">
+      <div className="p-3 border-b border-surface-800">
         <div className="flex items-center gap-2">
           <div className="relative flex-1 min-w-0">
             <SearchIcon size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-surface-500" />
@@ -92,7 +93,7 @@ export default function Palette({ nodeTypes, onPick, disabled = false, overlayOp
           )}
         </div>
         {pendingConnectionFrom && (
-          <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-primary-500/10 border border-primary-500/30 px-2.5 py-1.5 lg:max-[1400px]:hidden">
+          <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-primary-500/10 border border-primary-500/30 px-2.5 py-1.5">
             <p className="text-[11px] text-primary-300">Pick a node to connect after the selected one</p>
             <button
               type="button"
@@ -113,7 +114,7 @@ export default function Palette({ nodeTypes, onPick, disabled = false, overlayOp
         )}
         {groups.map((group) => (
           <div key={group}>
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-surface-500 px-2 mb-1.5 lg:max-[1400px]:hidden">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-surface-400 px-2 mb-1.5">
               {group}
             </p>
             <div className="space-y-1">
@@ -130,23 +131,22 @@ export default function Palette({ nodeTypes, onPick, disabled = false, overlayOp
                     data-testid={`palette-node-${t.type}`}
                     title={t.label}
                     className={cn(
-                      'w-full flex items-center gap-2 px-2.5 py-2 rounded-lg border border-transparent',
-                      'text-left text-sm text-surface-200 hover:bg-surface-800 hover:border-surface-700/50',
+                      'w-full min-h-11 flex items-center gap-2.5 px-2.5 py-2 rounded-lg border border-transparent',
+                      'text-left text-[13px] leading-snug text-surface-100 hover:bg-surface-800 hover:border-surface-700/50',
                       'cursor-grab active:cursor-grabbing transition-colors',
-                      'lg:max-[1400px]:justify-center lg:max-[1400px]:px-0',
                     )}
                   >
-                    <span className="text-primary-400 shrink-0">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-surface-800 text-primary-400">
                       <NodeCardIcon group={t.group} nodeType={t.type} />
                     </span>
-                    <span className="truncate lg:max-[1400px]:hidden">{t.label}</span>
+                    <span className="min-w-0 break-words">{t.label}</span>
                   </button>
                 ))}
             </div>
           </div>
         ))}
       </div>
-      <p className="p-3 text-[11px] text-surface-500 border-t border-surface-800 lg:max-[1400px]:hidden">
+      <p className="p-3 text-[11px] leading-relaxed text-surface-400 border-t border-surface-800">
         Drag a node onto the canvas, or click to add it. Drag from an output dot to an input dot to connect.
       </p>
     </div>
