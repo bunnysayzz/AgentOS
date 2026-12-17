@@ -58,7 +58,7 @@ async def list_workspace_mcp_servers(
     demo read entirely.
     """
     return await custom_mcp_service.list_custom_mcp_servers(
-        db, str(workspace.id), include_instance=not bool(workspace.is_demo)
+        db, str(workspace.id), include_instance=not bool(workspace.get('is_demo'))
     )
 
 

@@ -1580,7 +1580,7 @@ DEMO_EXTRA_MEMORY: list[tuple[str, str, str]] = [
     (
         "conversation",
         "Customer asked about ORD-5678: it is still processing, no tracking number yet, so do not invent a delivery date.",
-        "orders",
+        "order-status",
     ),
 ]
 
