@@ -784,11 +784,26 @@ async def _refresh_preset_content(db: AnyDB) -> list[str]:
             continue
         current = row.get("system_prompt") or ""
         in_demo = str(row.get("workspace_id") or "") in demo_ids
-        stale_gallery = bool(row.get("published")) and len(current) < 600
-        if current != content and (in_demo or stale_gallery):
+        # The gallery serves a frozen snapshot, not the live row, so a
+        # refreshed live prompt alone never reaches the gallery: the
+        # snapshot must be republished too. A short snapshot prompt is
+        # stale even when the live row was already refreshed.
+        snap = (
+            agent_service.get_latest_snapshot(db, row["id"])
+            if row.get("published")
+            else None
+        )
+        snap_prompt = (snap or {}).get("system_prompt") or ""
+        stale_gallery = bool(row.get("published")) and (
+            len(current) < 600 or (snap is not None and len(snap_prompt) < 600)
+        )
+        snap_stale = snap is not None and snap_prompt != content
+        if (current != content or snap_stale) and (in_demo or stale_gallery):
             row["system_prompt"] = content
             row["updated_at"] = now_iso()
             db.set(AGENTS, row["id"], dict(row))
+            if row.get("published") and row.get("status") == AgentStatus.ACTIVE.value:
+                await agent_service.set_published(db, row, True)
             refreshed.append(f"agent:{row['name']}")
     for ws_id in demo_ids:
         for row in db.query(PROMPTS, "workspace_id", ws_id):
