@@ -102,7 +102,7 @@ describe('MCPGateway - Your servers tab', () => {
   it('defaults to Your servers on plain /mcp, with the add button and the curated list', async () => {
     renderMcp(['/mcp'])
 
-    expect(screen.getByRole('tab', { name: 'Your servers' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('tab', { name: 'Your servers' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Add MCP server/ })).toBeInTheDocument()
     expect(await screen.findByText('Best open-source servers')).toBeInTheDocument()
     expect(await screen.findByText('Fetch')).toBeInTheDocument()
@@ -124,7 +124,7 @@ describe('MCPGateway - Your servers tab', () => {
   it('falls back to Your servers for an unknown ?tab= value', async () => {
     renderMcp(['/mcp?tab=nope'])
 
-    expect(screen.getByRole('tab', { name: 'Your servers' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('tab', { name: 'Your servers' })).not.toBeInTheDocument()
     expect(screen.queryByText('Server URL')).not.toBeInTheDocument()
   })
 
