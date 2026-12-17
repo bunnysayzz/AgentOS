@@ -7,12 +7,12 @@ const variantStyles = {
   danger: {
     icon: 'text-red-400',
     border: 'border-red-500/30',
-    button: 'bg-red-600 hover:bg-red-500 text-white',
+    button: 'btn-danger',
   },
   warning: {
     icon: 'text-amber-400',
     border: 'border-amber-500/30',
-    button: 'bg-amber-600 hover:bg-amber-500 text-white',
+    button: 'btn-danger bg-amber-600 hover:bg-amber-500',
   },
   info: {
     icon: 'text-blue-400',
@@ -121,7 +121,7 @@ export default function ConfirmDialog() {
             <button
               onClick={handleConfirm}
               disabled={loading}
-              className={cn('px-4 py-2 rounded-full font-medium text-sm transition-all duration-200', styles.button)}
+              className={styles.button}
             >
               {loading ? (
                 <span className="flex items-center gap-2">

@@ -55,7 +55,7 @@ export default function CreateModal({ title, subtitle, onClose, children, footer
           </button>
         </div>
         <div className="space-y-4">{children}</div>
-        {footer && <div className="flex gap-3 pt-4">{footer}</div>}
+        {footer && <div className="flex flex-wrap items-center justify-end gap-2 pt-4">{footer}</div>}
       </div>
     </div>
   )

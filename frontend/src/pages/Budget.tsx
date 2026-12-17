@@ -647,11 +647,11 @@ function BudgetContent({ wsId }: { wsId: string }) {
           onClose={() => setEditing(false)}
           footer={
             <>
-              <button onClick={() => setEditing(false)} className="btn-secondary flex-1">Cancel</button>
+              <button onClick={() => setEditing(false)} className="btn-secondary">Cancel</button>
               <button
                 onClick={() => updateBudget(form)}
                 disabled={isPending}
-                className="btn-primary flex-1 flex items-center justify-center gap-2"
+                className="btn-primary flex items-center justify-center gap-2"
               >
                 {isPending ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><SaveIcon size={16} />Save Budget</>}
               </button>

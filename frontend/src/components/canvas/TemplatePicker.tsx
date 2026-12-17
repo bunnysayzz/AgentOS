@@ -72,14 +72,14 @@ export default function TemplatePicker({
         </p>
       )}
       <div className="flex gap-3 pt-2">
-        <button type="button" onClick={onClose} className="btn-secondary flex-1">
+        <button type="button" onClick={onClose} className="btn-secondary">
           Cancel
         </button>
         <button
           type="button"
           disabled={!selected}
           onClick={() => selected && onApply(selected)}
-          className="btn-primary flex-1 disabled:opacity-40"
+          className="btn-primary disabled:opacity-40"
           data-testid="template-apply"
         >
           {selected && hasNodes ? 'Replace canvas' : 'Use template'}

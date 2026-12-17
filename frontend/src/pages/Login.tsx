@@ -555,7 +555,7 @@ export default function Login() {
         type="button"
         onClick={handleGoogleLogin}
         disabled={loading || googlePopupBusy}
-        className="w-full flex items-center justify-center gap-3 py-2.5 px-4 rounded-xl bg-surface-900/80 hover:bg-surface-800/80 border border-surface-700/50 text-surface-100 font-medium text-sm transition-all shadow-sm hover:shadow-md hover:border-surface-600 disabled:opacity-50"
+        className="btn-secondary w-full"
       >
         <GoogleIcon size={18} />
         <span>{googlePopupBusy ? 'Waiting for Google…' : 'Sign in with Google'}</span>
@@ -568,7 +568,7 @@ export default function Login() {
         type="button"
         onClick={() => { window.location.href = ssoLoginUrl(safeRedirect) }}
         disabled={loading}
-        className="w-full flex items-center justify-center gap-3 py-2.5 px-4 rounded-xl bg-surface-900/80 hover:bg-surface-800/80 border border-surface-700/50 text-surface-100 font-medium text-sm transition-all shadow-sm hover:shadow-md hover:border-surface-600 disabled:opacity-50"
+        className="btn-secondary w-full"
       >
         <LogInIcon size={18} />
         <span>Sign in with {ssoConfig.display_name}</span>

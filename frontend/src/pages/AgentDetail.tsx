@@ -825,8 +825,8 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
           onClose={() => setShowEdit(false)}
           footer={
             <>
-              <button onClick={() => setShowEdit(false)} className="btn-secondary flex-1">Cancel</button>
-              <button onClick={() => updateAgent(editForm)} disabled={!editForm.name.trim() || updating} className="btn-primary flex-1 flex items-center justify-center gap-2">
+              <button onClick={() => setShowEdit(false)} className="btn-secondary">Cancel</button>
+              <button onClick={() => updateAgent(editForm)} disabled={!editForm.name.trim() || updating} className="btn-primary flex items-center justify-center gap-2">
                 {updating ? 'Saving...' : 'Save changes'}
               </button>
             </>

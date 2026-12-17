@@ -223,14 +223,14 @@ export default function MCPGateway() {
                   <div className="flex gap-2 mt-3">
                     <button
                       onClick={() => addServer(server)}
-                      className="btn-primary flex-1 flex items-center justify-center gap-2 text-xs py-2"
+                      className="btn-primary flex items-center justify-center gap-2 text-xs py-2"
                     >
                       <PlusIcon size={13} />
                       Add
                     </button>
                     <button
                       onClick={() => copyServerConfig(server)}
-                      className="flex items-center justify-center gap-2 text-xs py-2 px-3 rounded-xl bg-surface-700/30 border border-surface-600/20 text-surface-300 hover:bg-surface-700/50 hover:text-surface-100 active:scale-[0.98] transition-all"
+                      className="btn-secondary text-xs"
                     >
                       <CopyIcon size={13} />
                       Copy config
