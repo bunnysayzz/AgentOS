@@ -5,6 +5,8 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import MyInvites from './MyInvites'
 
+import { useAuthStore } from '@/stores/authStore'
+
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
 }))
@@ -35,6 +37,7 @@ function renderInvites() {
 
 describe('MyInvites onward link', () => {
   beforeEach(() => {
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never })
     queryClient.clear()
     vi.clearAllMocks()
     ;(api.post as any).mockResolvedValue({ data: { ok: true } })

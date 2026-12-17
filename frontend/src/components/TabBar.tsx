@@ -82,7 +82,7 @@ export default function TabBar<T extends string>({ tabs, active, onChange, class
       aria-label={ariaLabel}
       onKeyDown={onKeyDown}
       className={cn(
-        'no-scrollbar flex w-full sm:w-fit max-w-full gap-1 overflow-x-auto p-1 rounded-xl bg-surface-800/40 border border-surface-700/20',
+        'no-scrollbar flex w-fit max-w-full gap-1 overflow-x-auto scroll-px-1 p-1 rounded-xl bg-surface-800/40 border border-surface-700/20',
         className,
       )}
     >
@@ -100,7 +100,7 @@ export default function TabBar<T extends string>({ tabs, active, onChange, class
             tabIndex={isActive ? 0 : -1}
             onClick={() => onChange(t.id)}
             className={cn(
-              'relative flex-1 sm:flex-none min-w-0 sm:min-w-max h-8 px-2 sm:px-3 rounded-lg text-[13px] font-medium transition-colors duration-150 whitespace-nowrap',
+              'relative flex-none min-w-max h-8 px-2 sm:px-3 rounded-lg text-[13px] font-medium transition-colors duration-150 whitespace-nowrap',
               isActive ? 'text-white' : 'text-surface-400 hover:text-surface-200',
             )}
           >
