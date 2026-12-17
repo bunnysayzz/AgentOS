@@ -79,6 +79,42 @@ def normalize_trigger_source(value: str | None) -> str:
         return value
     return "manual"
 
+
+# Run content a guest must never read. The public demo workspace is
+# shared by every visitor, and demo chat runs land in the same trace
+# store as any run, so a guest reading run lists, traces, executions
+# or streams would otherwise read other visitors' messages, model
+# output, errors and tool payloads. Guests keep the showcase fields
+# (status, agent name, tokens, cost, duration); content fields null
+# out. Signed-in members never pass through this.
+_RUN_CONTENT_KEYS = frozenset({
+    "input", "output", "error", "error_message",
+    "input_data", "output_data", "input_params",
+    "tool_args", "tool_calls", "tool_steps", "args", "arguments",
+    "content", "response", "messages", "checkpoint", "step_checkpoints",
+    "pending_approval", "approval_decision", "last_approval",
+    "handoff", "landing", "forked_from", "untrusted_content",
+    "trigger_event", "attributes", "details",
+    "session_id", "user_id", "outcome_by", "ip_address",
+})
+
+
+def redact_run_content(value):
+    """Deep copy with run content fields nulled, for guest readers.
+
+    Walks dicts and lists so nested steps, child runs, graph nodes
+    and telemetry events in a trace are covered by the same rule,
+    not by each endpoint remembering every field.
+    """
+    if isinstance(value, dict):
+        return {
+            key: None if key in _RUN_CONTENT_KEYS else redact_run_content(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [redact_run_content(item) for item in value]
+    return value
+
 # Result summaries are capped so one huge tool result cannot bloat the trace.
 STEP_OUTPUT_MAX_CHARS = 2000
 
@@ -311,7 +347,7 @@ EXECUTION_STATUS_FOR_RUN = {
 }
 
 
-def project_execution(run: dict) -> dict:
+def project_execution(run: dict, redact_content: bool = False) -> dict:
     """The legacy execution shape for one run row.
 
     T7 read view: ``agent_executions`` is gone as a collection, so
@@ -338,7 +374,7 @@ def project_execution(run: dict) -> dict:
     input_data = run.get("input_data")
     if input_data is None:
         input_data = {"input": run.get("input")} if run.get("input") is not None else None
-    return AttrDict({
+    payload = {
         "id": str(run["id"]),
         "agent_id": str(run.get("agent_id") or ""),
         "user_id": run.get("user_id"),
@@ -361,7 +397,10 @@ def project_execution(run: dict) -> dict:
         "parent_run_id": run.get("parent_run_id"),
         "child_run_ids": list(run.get("child_run_ids") or []),
         "eval_run_id": run.get("eval_run_id"),
-    })
+    }
+    if redact_content:
+        payload = redact_run_content(payload)
+    return AttrDict(payload)
 
 
 async def get_run(db: AnyDB, run_id: str) -> dict | None:
@@ -706,7 +745,7 @@ async def list_runs(
     return with_live_agent_names(db, page_rows), total
 
 
-def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict] | None = None, db: AnyDB | None = None) -> dict:
+def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict] | None = None, db: AnyDB | None = None, redact_content: bool = False) -> dict:
     """The trace shape the API returns: run + every step in order.
 
     ``child_runs`` is a list of already-public child runs (supervisor
@@ -718,7 +757,7 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
     in :func:`list_runs` already, so they do not need it here.
     """
     agent_name = resolve_agent_name(db, run) if db is not None else run.get("agent_name")
-    return {
+    payload = {
         "run_id": str(run["id"]),
         "agent_id": str(run.get("agent_id") or ""),
         "agent_name": agent_name,
@@ -826,3 +865,6 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
             for s in (steps or [])
         ],
     }
+    # Guest readers of the public demo get the showcase fields only:
+    # input, output, error, step payloads and session ids null out.
+    return redact_run_content(payload) if redact_content else payload

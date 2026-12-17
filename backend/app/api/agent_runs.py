@@ -29,7 +29,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_current_user_or_guest, is_guest_user
 from app.api.workspaces import workspace_access
 from app.core.database import get_db
 from app.core.db import AnyDB
@@ -314,6 +314,7 @@ async def create_run(
 async def list_runs(
     agent_id: UUID,
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     session_id: str | None = Query(None),
     status_filter: str | None = Query(None, alias="status"),
     trigger_source: str | None = Query(None, description="manual, api, schedule, webhook"),
@@ -337,7 +338,7 @@ async def list_runs(
         trigger_source=trigger_source,
     )
     return {
-        "runs": [run_store.public_run(r) for r in runs],
+        "runs": [run_store.public_run(r, redact_content=is_guest_user(current_user)) for r in runs],
         "total": total,
         "page": page,
         "page_size": page_size,
@@ -352,13 +353,14 @@ async def get_run(
     run_id: UUID,
     agent_id: UUID,
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     db: AnyDB = Depends(get_db),
 ):
     """The full trace for a run: every step in order, tokens, cost, output."""
     agent = await _get_agent_or_404(db, workspace, agent_id)
     run = await _get_run_or_404(db, agent, run_id)
     steps = await run_store.list_steps(db, str(run["id"]))
-    return run_store.public_run(run, steps, db=db)
+    return run_store.public_run(run, steps, db=db, redact_content=is_guest_user(current_user))
 
 
 # ─── Re-attach to a run's stream ────────────────────────────────
@@ -369,6 +371,7 @@ async def stream_run(
     run_id: UUID,
     agent_id: UUID,
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     db: AnyDB = Depends(get_db),
 ):
     """Replay a run's stored steps as SSE, then wait for it to finish.
@@ -380,6 +383,9 @@ async def stream_run(
     """
     agent = await _get_agent_or_404(db, workspace, agent_id)
     run = await _get_run_or_404(db, agent, run_id)
+    # Guests replay status and usage only, never another visitor's
+    # model output, tool payloads or error text.
+    guest = is_guest_user(current_user)
 
     async def _event_source():
         seen = 0
@@ -390,14 +396,14 @@ async def stream_run(
             if not seen:
                 yield "event: RunStarted\ndata: " + json.dumps({
                     "type": "run_started", "run_id": str(run["id"]),
-                    "session_id": fresh.get("session_id"),
+                    "session_id": None if guest else fresh.get("session_id"),
                     "agent_id": str(agent["id"]), "status": fresh.get("status"),
                 }, default=str) + "\n\n"
             for step in steps[seen:]:
                 if step.get("kind") == "model":
                     name, payload = "ModelDelta", {
                         "type": "model_delta", "run_id": str(run["id"]),
-                        "content": step.get("output") or "",
+                        "content": "" if guest else (step.get("output") or ""),
                         "model": step.get("model"),
                         "usage": {
                             "prompt_tokens": step.get("prompt_tokens") or 0,
@@ -411,7 +417,7 @@ async def stream_run(
                         "type": "tool_call_completed", "run_id": str(run["id"]),
                         "tool": step.get("tool_name"), "ok": ok,
                         "attempts": step.get("attempts") or 1,
-                        "output": step.get("output"),
+                        "output": None if guest else step.get("output"),
                     })
                 yield f"event: {name}\ndata: {json.dumps(payload, default=str)}\n\n"
             seen = len(steps)
@@ -424,10 +430,12 @@ async def stream_run(
                     event_type = "run_completed" if status == "completed" else "run_failed"
                 yield f"event: {name}\ndata: " + json.dumps({
                     "type": event_type,
-                    "run_id": str(run["id"]), "session_id": fresh.get("session_id"),
-                    "status": status, "output": fresh.get("output"),
-                    "error": fresh.get("error_message"),
-                    "pending_approval": fresh.get("pending_approval"),
+                    "run_id": str(run["id"]),
+                    "session_id": None if guest else fresh.get("session_id"),
+                    "status": status,
+                    "output": None if guest else fresh.get("output"),
+                    "error": None if guest else fresh.get("error_message"),
+                    "pending_approval": None if guest else fresh.get("pending_approval"),
                     "usage": {
                         "prompt_tokens": fresh.get("prompt_tokens") or 0,
                         "completion_tokens": fresh.get("completion_tokens") or 0,

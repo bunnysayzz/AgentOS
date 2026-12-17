@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_current_user_or_guest, is_guest_user
 from app.api.workspaces import require_workspace_access, workspace_access
 from app.core.database import get_db
 from app.core.db import AnyDB
@@ -19,7 +19,7 @@ from app.schemas.agent import (
     AgentTemplate,
     AgentUpdate,
 )
-from app.services import agent_service, agent_templates, draft_service, run_queue
+from app.services import agent_service, agent_templates, draft_service, run_queue, run_store
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/agents", tags=["Agents"])
 
@@ -303,6 +303,7 @@ async def execute_agent(
 @router.get("/{agent_id}/executions", response_model=list[AgentExecutionResponse])
 async def list_executions(
     agent: dict = Depends(get_agent_or_404),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     page: int = Query(1, ge=1),
     page_size: int = Query(100, ge=1, le=100),
     status_filter: ExecutionStatus | None = Query(None),
@@ -312,19 +313,28 @@ async def list_executions(
     executions, total = await agent_service.list_agent_executions(
         db, agent.id, page=page, page_size=page_size, status_filter=status_filter
     )
-    return [AgentExecutionResponse.model_validate(e) for e in executions]
+    guest = is_guest_user(current_user)
+    return [
+        AgentExecutionResponse.model_validate(
+            run_store.redact_run_content({**e}) if guest else e
+        )
+        for e in executions
+    ]
 
 
 @router.get("/{agent_id}/executions/{execution_id}", response_model=AgentExecutionResponse)
 async def get_execution(
     execution_id: UUID,
     agent: dict = Depends(get_agent_or_404),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     db: AnyDB = Depends(get_db),
 ):
     """Get an execution by ID."""
     execution = await agent_service.get_execution_by_id(db, execution_id)
     if execution is None or execution.agent_id != agent.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
+    if is_guest_user(current_user):
+        execution = run_store.redact_run_content({**execution})
     return AgentExecutionResponse.model_validate(execution)
 
 

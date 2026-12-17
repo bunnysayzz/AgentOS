@@ -2,6 +2,16 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.29 - 2026-12-17
+
+- Security: guests no longer read other demo visitors' run content.
+  The public demo workspace is shared, and demo chat runs land in the
+  trace store, so run lists, run detail, streams, executions, traces,
+  telemetry and audit logs (REST and GraphQL) now null input, output,
+  error, tool payloads and session ids for guest callers. Guests keep
+  status, agent name, tokens, cost and duration for the showcase.
+  Signed-in members see their runs exactly as before.
+
 ## v0.4.28 - 2026-12-17
 
 - Preset prompts are proper templates now. Demo agents, gallery

@@ -436,6 +436,7 @@ async def delete_tool(
 @router.get("/tools/{tool_id}/executions", response_model=list[ToolExecutionResponse])
 async def list_tool_executions(
     tool: dict = Depends(get_tool_for_read),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     page: int = Query(1, ge=1),
     page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
@@ -444,4 +445,13 @@ async def list_tool_executions(
     executions, total = await tool_service.list_tool_executions(
         db, tool.id, page=page, page_size=page_size
     )
-    return [ToolExecutionResponse.model_validate(e) for e in executions]
+    from app.api.deps import is_guest_user
+    from app.services import run_store
+
+    guest = is_guest_user(current_user)
+    return [
+        ToolExecutionResponse.model_validate(
+            run_store.redact_run_content({**e}) if guest else e
+        )
+        for e in executions
+    ]
