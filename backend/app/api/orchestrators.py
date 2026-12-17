@@ -32,7 +32,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.api.agent_runs import ContinueRun, _envelope, _post_webhook
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_current_user_or_guest, is_guest_user
 from app.api.workspaces import workspace_access
 from app.core.database import get_db
 from app.core.db import AnyDB
@@ -259,7 +259,7 @@ async def _notify_orchestrator_run_finished(db: AnyDB, orchestrator: dict, resul
         pass
 
 
-async def _orchestrator_run_events(db: AnyDB, run: dict):
+async def _orchestrator_run_events(db: AnyDB, run: dict, redact_content: bool = False):
     """Replay an orchestrator run's stored steps as SSE events, then wait for it.
 
     Same shape as the team stream: model steps become ModelDelta,
@@ -275,7 +275,7 @@ async def _orchestrator_run_events(db: AnyDB, run: dict):
         if not seen:
             yield "event: RunStarted\ndata: " + json.dumps({
                 "type": "run_started", "run_id": str(run["id"]),
-                "session_id": fresh.get("session_id"),
+                "session_id": None if redact_content else fresh.get("session_id"),
                 "orchestrator_id": fresh.get("orchestrator_id"), "status": fresh.get("status"),
             }, default=str) + "\n\n"
         for step in steps[seen:]:
@@ -283,7 +283,7 @@ async def _orchestrator_run_events(db: AnyDB, run: dict):
             if kind == "model":
                 name, payload = "ModelDelta", {
                     "type": "model_delta", "run_id": str(run["id"]),
-                    "content": step.get("output") or "",
+                    "content": "" if redact_content else (step.get("output") or ""),
                     "model": step.get("model"),
                     "usage": {
                         "prompt_tokens": step.get("prompt_tokens") or 0,
@@ -297,7 +297,7 @@ async def _orchestrator_run_events(db: AnyDB, run: dict):
                     "tool": step.get("tool_name"),
                     "ok": step.get("status") == "completed",
                     "attempts": step.get("attempts") or 1,
-                    "output": step.get("output"),
+                    "output": None if redact_content else step.get("output"),
                 }
             else:
                 continue
@@ -312,9 +312,11 @@ async def _orchestrator_run_events(db: AnyDB, run: dict):
                 event_type = "run_completed" if status == "completed" else "run_failed"
             yield "event: " + name + "\ndata: " + json.dumps({
                 "type": event_type,
-                "run_id": str(run["id"]), "session_id": fresh.get("session_id"),
-                "status": status, "output": fresh.get("output"),
-                "error": fresh.get("error_message"),
+                "run_id": str(run["id"]),
+                "session_id": None if redact_content else fresh.get("session_id"),
+                "status": status,
+                "output": None if redact_content else fresh.get("output"),
+                "error": None if redact_content else fresh.get("error_message"),
                 "usage": {
                     "prompt_tokens": fresh.get("prompt_tokens") or 0,
                     "completion_tokens": fresh.get("completion_tokens") or 0,
@@ -410,6 +412,7 @@ async def _get_run_agent(db: AnyDB, orchestrator: dict) -> dict:
 async def list_orchestrator_runs(
     orchestrator_id: UUID,
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     status_filter: str | None = Query(None, alias="status"),
     trigger_source: str | None = Query(None, description="manual, api, schedule, webhook"),
     page: int = Query(1, ge=1),
@@ -424,7 +427,7 @@ async def list_orchestrator_runs(
         parent_only=True, trigger_source=trigger_source,
     )
     return {
-        "runs": [run_store.public_run(r) for r in runs],
+        "runs": [run_store.public_run(r, redact_content=is_guest_user(current_user)) for r in runs],
         "total": total,
         "page": page,
         "page_size": page_size,
@@ -436,6 +439,7 @@ async def stream_orchestrator_run(
     orchestrator_id: UUID,
     run_id: UUID,
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     db: AnyDB = Depends(get_db),
 ):
     """Re-attach to an orchestrator run's event stream (same events as POST stream)."""
@@ -447,7 +451,10 @@ async def stream_orchestrator_run(
         or run.get("parent_run_id")
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Orchestrator run not found")
-    return StreamingResponse(_orchestrator_run_events(db, run), media_type="text/event-stream")
+    return StreamingResponse(
+        _orchestrator_run_events(db, run, redact_content=is_guest_user(current_user)),
+        media_type="text/event-stream",
+    )
 
 
 @router.get("/{orchestrator_id}/runs/{run_id}")
@@ -455,6 +462,7 @@ async def get_orchestrator_run(
     orchestrator_id: UUID,
     run_id: UUID,
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     db: AnyDB = Depends(get_db),
 ):
     """Parent trace for an orchestrator run, with each child run expanded."""
@@ -466,7 +474,7 @@ async def get_orchestrator_run(
         or run.get("parent_run_id")
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Orchestrator run not found")
-    return await supervisor_service.orchestrator_run_trace(db, run)
+    return await supervisor_service.orchestrator_run_trace(db, run, redact_content=is_guest_user(current_user))
 
 
 async def _continue_orchestrator_background(

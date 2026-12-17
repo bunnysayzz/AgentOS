@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
-from app.api.deps import get_current_active_user, get_current_user_or_guest
+from app.api.deps import get_current_active_user, get_current_user_or_guest, is_guest_user
 from app.api.workspaces import require_workspace_access, workspace_access
 from app.core.database import get_db
 from app.core.db import AnyDB
@@ -17,7 +17,7 @@ from app.schemas.workflow import (
     WorkflowResponse,
     WorkflowUpdate,
 )
-from app.services import draft_service, run_queue, workflow_node_registry, workflow_service
+from app.services import draft_service, run_queue, run_store, workflow_node_registry, workflow_service
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/workflows",
@@ -232,6 +232,7 @@ async def test_preflight(
 @router.get("/{workflow_id}/executions", response_model=list[WorkflowExecutionResponse])
 async def list_executions(
     workflow: dict = Depends(get_workflow_or_404),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     page: int = Query(1, ge=1),
     page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
@@ -239,28 +240,36 @@ async def list_executions(
     executions, total = await workflow_service.list_executions(
         db, workflow.id, page=page, page_size=page_size
     )
-    return [
-        WorkflowExecutionResponse.model_validate({
+    guest = is_guest_user(current_user)
+    items = []
+    for e in executions:
+        payload = {
             **e,
             "child_runs": await workflow_service.list_execution_child_runs(db, str(e["id"])),
-        })
-        for e in executions
-    ]
+        }
+        if guest:
+            payload = run_store.redact_run_content(payload)
+        items.append(WorkflowExecutionResponse.model_validate(payload))
+    return items
 
 
 @router.get("/{workflow_id}/executions/{execution_id}", response_model=WorkflowExecutionResponse)
 async def get_execution(
     execution_id: UUID,
     workflow: dict = Depends(get_workflow_or_404),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     db: AnyDB = Depends(get_db),
 ):
     execution = await workflow_service.get_execution(db, execution_id)
     if execution is None or execution.workflow_id != workflow.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
-    return WorkflowExecutionResponse.model_validate({
+    payload = {
         **execution,
         "child_runs": await workflow_service.list_execution_child_runs(db, str(execution["id"])),
-    })
+    }
+    if is_guest_user(current_user):
+        payload = run_store.redact_run_content(payload)
+    return WorkflowExecutionResponse.model_validate(payload)
 
 
 @router.post("/{workflow_id}/executions/{execution_id}/start", response_model=WorkflowExecutionResponse)

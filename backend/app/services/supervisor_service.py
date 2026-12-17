@@ -190,17 +190,17 @@ def _child_summary(result: dict) -> dict:
     }
 
 
-async def team_run_trace(db: AnyDB, run: dict) -> dict:
+async def team_run_trace(db: AnyDB, run: dict, redact_content: bool = False) -> dict:
     """Parent trace with each child run expanded, steps included."""
-    return await _parent_run_trace(db, run)
+    return await _parent_run_trace(db, run, redact_content=redact_content)
 
 
-async def orchestrator_run_trace(db: AnyDB, run: dict) -> dict:
+async def orchestrator_run_trace(db: AnyDB, run: dict, redact_content: bool = False) -> dict:
     """Parent trace for an orchestrator run, child runs expanded."""
-    return await _parent_run_trace(db, run)
+    return await _parent_run_trace(db, run, redact_content=redact_content)
 
 
-async def _parent_run_trace(db: AnyDB, run: dict) -> dict:
+async def _parent_run_trace(db: AnyDB, run: dict, redact_content: bool = False) -> dict:
     """Parent trace with each child run expanded, steps included."""
     steps = await run_store.list_steps(db, str(run["id"]))
     child_runs = []
@@ -209,8 +209,8 @@ async def _parent_run_trace(db: AnyDB, run: dict) -> dict:
         if child is None:
             continue
         child_steps = await run_store.list_steps(db, str(child["id"]))
-        child_runs.append(run_store.public_run(child, child_steps, db=db))
-    return run_store.public_run(run, steps, child_runs=child_runs, db=db)
+        child_runs.append(run_store.public_run(child, child_steps, db=db, redact_content=redact_content))
+    return run_store.public_run(run, steps, child_runs=child_runs, db=db, redact_content=redact_content)
 
 
 async def run_team(
