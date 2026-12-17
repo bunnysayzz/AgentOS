@@ -44,11 +44,15 @@ async def list_recent_executions(
     out: workflow node runs belong to their workflow execution row,
     and team/orchestrator member runs belong to their parent run.
     """
+    # Fetch wider than one page from each source, then merge and slice.
+    # Page sized fetches dropped runs whenever workflows filled the page,
+    # so this list disagreed with telemetry and the dashboard run count.
+    fetch_size = min(100, page * page_size)
     executions, _ = await workflow_service.list_workspace_executions(
-        db, str(workspace.id), page=page, page_size=page_size
+        db, str(workspace.id), page=1, page_size=fetch_size
     )
     runs, _ = await run_store.list_runs(
-        db, workspace_id=str(workspace.id), parent_only=True, page=page, page_size=page_size
+        db, workspace_id=str(workspace.id), parent_only=True, page=1, page_size=fetch_size
     )
 
     # Team/orchestrator runs carry the supervisor agent name on the
@@ -119,7 +123,15 @@ async def list_recent_executions(
             )
         )
     items.sort(key=lambda i: i.created_at, reverse=True)
-    return items[:page_size]
+    seen: set[str] = set()
+    unique: list[RecentExecutionResponse] = []
+    for item in items:
+        if str(item.id) in seen:
+            continue
+        seen.add(str(item.id))
+        unique.append(item)
+    start = (page - 1) * page_size
+    return unique[start : start + page_size]
 
 
 @router.get("/trace")

@@ -1,7 +1,7 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/utils/cn'
-import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, FileTextIcon, GitBranchIcon, GlobeIcon, InfoIcon, KeyIcon, LinkIcon, LogInIcon, LogoIcon, LogOutIcon, PlayIcon, PlusIcon, SearchIcon, ServerIcon, SettingsIcon, TrashIcon, TrendingUpIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
+import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, CompassIcon, LayersIcon, LockIcon, MessageSquareIcon, RouteIcon, ShieldCheckIcon, UserCogIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, GitBranchIcon, GlobeIcon, InfoIcon, KeyIcon, LinkIcon, LogInIcon, LogoIcon, LogOutIcon, PlayIcon, PlusIcon, SearchIcon, ServerIcon, SettingsIcon, TrashIcon, TrendingUpIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
 import type { IconProps } from '@/components/Icons'
 import { useAuthStore } from '@/stores/authStore'
 import { useUIStore } from '@/stores/uiStore'
@@ -48,8 +48,8 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
       // People and roles for the selected workspace, right under
       // Invites: member management used to be buried at the bottom
       // of the workspace page where nobody found Remove.
-      { label: 'Members', path: '/members', icon: UsersIcon, signedInOnly: true },
-      { label: 'Gallery', path: '/gallery', icon: GlobeIcon },
+      { label: 'Members', path: '/members', icon: UserCogIcon, signedInOnly: true },
+      { label: 'Gallery', path: '/gallery', icon: CompassIcon },
     ],
   },
   {
@@ -59,7 +59,7 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
       { label: 'Agent Teams', path: '/teams', icon: UsersIcon },
       { label: 'Orchestrators', path: '/orchestrators', icon: GitBranchIcon },
       { label: 'Workflows', path: '/workflows', icon: WorkflowIcon },
-      { label: 'Prompts', path: '/prompts', icon: FileTextIcon },
+      { label: 'Prompts', path: '/prompts', icon: MessageSquareIcon },
       { label: 'Tools', path: '/tools', icon: WrenchIcon },
       { label: 'MCP', path: '/mcp', icon: CpuIcon },
       { label: 'Connectors', path: '/connectors', icon: LinkIcon },
@@ -69,10 +69,10 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     label: 'Data',
     items: [
       { label: 'Memory', path: '/memory', icon: BrainIcon },
-      { label: 'Knowledge', path: '/knowledge', icon: FileTextIcon, signedInOnly: true },
+      { label: 'Knowledge', path: '/knowledge', icon: LayersIcon },
       { label: 'Artifacts', path: '/artifacts', icon: ArchiveIcon },
       { label: 'Trash', path: '/trash', icon: TrashIcon, signedInOnly: true },
-      { label: 'Graphs', path: '/graphs', icon: GitBranchIcon, advanced: true },
+      { label: 'Graphs', path: '/graphs', icon: RouteIcon, advanced: true },
       { label: 'Telemetry', path: '/telemetry', icon: ActivityIcon },
     ],
   },
@@ -98,7 +98,7 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     items: [
       { label: 'Keys & Secrets', path: '/keys', icon: KeyIcon, signedInOnly: true },
       { label: 'Providers', path: '/providers', icon: GlobeIcon, signedInOnly: true },
-      { label: 'Secrets', path: '/secrets', icon: KeyIcon, signedInOnly: true },
+      { label: 'Secrets', path: '/secrets', icon: LockIcon, signedInOnly: true },
     ],
   },
   {
@@ -106,7 +106,7 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     // page, and only superusers ever see the entry.
     label: 'Admin',
     items: [
-      { label: 'Admin', path: '/admin', icon: ServerIcon, signedInOnly: true, superuserOnly: true },
+      { label: 'Admin', path: '/admin', icon: ShieldCheckIcon, signedInOnly: true, superuserOnly: true },
     ],
   },
 ]

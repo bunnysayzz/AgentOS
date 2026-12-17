@@ -43,7 +43,7 @@ export default function Help() {
     version: version ? `v${version}` : 'unknown',
     page: fromPage,
     browser: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
-    role: isGuest ? 'guest' : role ?? 'signed in, no workspace role loaded',
+    role: isGuest ? 'guest, read-only demo' : role ?? 'signed in, no workspace role loaded',
   }
   const body = buildBugReportBody(ctx, description)
 
@@ -75,11 +75,24 @@ export default function Help() {
           </div>
         </dl>
         <p className="text-sm text-surface-400">
-          Update status lives in{' '}
-          <Link to="/settings?tab=about" className="text-primary-400 hover:underline">
-            Settings, About
-          </Link>
-          . There is no support email for this project. Bugs and questions go
+          {isGuest ? (
+            <>
+              You are browsing the read-only demo.{' '}
+              <Link to="/login?next=/help&reason=Settings+need+an+account" className="text-primary-400 hover:underline">
+                Sign in
+              </Link>{' '}
+              to create your own workspace and change settings.
+            </>
+          ) : (
+            <>
+              Update status lives in{' '}
+              <Link to="/settings?tab=about" className="text-primary-400 hover:underline">
+                Settings, About
+              </Link>
+              .
+            </>
+          )}{' '}
+          There is no support email for this project. Bugs and questions go
           to GitHub issues, security problems go through the private security
           form. If someone else runs this instance for you, they are your
           first contact for account and data questions.

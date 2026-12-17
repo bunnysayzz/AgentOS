@@ -195,9 +195,10 @@ async def demo_chat(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
-                "Demo chat is not configured: no demo provider key is set on "
-                "this deployment. Sign in and add your own provider key, or "
-                "paste your own key in the chat box to use it for this session only."
+                "Demo chat is unavailable: a provider is named for this demo, "
+                "but no usable provider key is set on this deployment. Sign in "
+                "and add your own provider key, or paste your own key in the "
+                "chat box to use it for this session only."
             ),
         )
 

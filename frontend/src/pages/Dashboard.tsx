@@ -5,7 +5,7 @@ import { motion } from 'framer-motion'
 import {
   ActivityIcon, ArchiveIcon, ArrowRightIcon, BotIcon,
   CheckIcon, CheckCircleIcon, CpuIcon, FileTextIcon, GlobeIcon, KeyIcon, LogInIcon, LogoIcon,
-  RocketIcon, SparklesIcon, UsersIcon, WorkflowIcon, WrenchIcon, DollarSignIcon, XIcon,
+  LayersIcon, MessageSquareIcon, PlayIcon, RocketIcon, SparklesIcon, UsersIcon, WorkflowIcon, WrenchIcon, DollarSignIcon, XIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
 import {
@@ -196,11 +196,21 @@ function dashboardFailures(statsError: unknown, demoError: unknown): FailureDeta
 
 const QUICK_ACTIONS = [
   { label: 'New Workspace', icon: UsersIcon, color: 'text-primary-400', path: '/workspaces?new=1', hideForGuest: true },
-  { label: 'New Agent', icon: BotIcon, color: 'text-emerald-400', path: '/agents?new=1' },
-  { label: 'New Workflow', icon: WorkflowIcon, color: 'text-primary-400', path: '/workflows?new=1' },
-  { label: 'New Prompt', icon: FileTextIcon, color: 'text-amber-400', path: '/prompts?new=1' },
-  { label: 'Add Provider', icon: GlobeIcon, color: 'text-sky-400', path: '/providers?new=1' },
-  { label: 'New Tool', icon: WrenchIcon, color: 'text-rose-400', path: '/tools?new=1' },
+  { label: 'New Agent', icon: BotIcon, color: 'text-emerald-400', path: '/agents?new=1', hideForGuest: true },
+  { label: 'New Workflow', icon: WorkflowIcon, color: 'text-primary-400', path: '/workflows?new=1', hideForGuest: true },
+  { label: 'New Prompt', icon: FileTextIcon, color: 'text-amber-400', path: '/prompts?new=1', hideForGuest: true },
+  { label: 'Add Provider', icon: GlobeIcon, color: 'text-sky-400', path: '/providers?new=1', hideForGuest: true },
+  { label: 'New Tool', icon: WrenchIcon, color: 'text-rose-400', path: '/tools?new=1', hideForGuest: true },
+]
+// Guests cannot create, so their quick actions explore the demo instead
+// of opening create flows that silently did nothing or bounced to login.
+const GUEST_QUICK_ACTIONS = [
+  { label: 'Try Gallery', icon: BotIcon, color: 'text-emerald-400', path: '/gallery' },
+  { label: 'View Workflows', icon: WorkflowIcon, color: 'text-primary-400', path: '/workflows' },
+  { label: 'Read Knowledge', icon: LayersIcon, color: 'text-amber-400', path: '/knowledge' },
+  { label: 'Browse Prompts', icon: MessageSquareIcon, color: 'text-sky-400', path: '/prompts' },
+  { label: 'Open Playground', icon: PlayIcon, color: 'text-rose-400', path: '/playground' },
+  { label: 'Sign In', icon: LogInIcon, color: 'text-primary-400', path: '/login?next=/dashboard&reason=Creating+needs+an+account' },
 ]
 
 // One stable skeleton while stats load - the dashboard never flashes a
@@ -240,7 +250,7 @@ function DashboardStaticSections({ isGuest }: { isGuest: boolean }) {
           <span className="h-px flex-1 bg-white/[0.06]" />
         </div>
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-          {QUICK_ACTIONS.filter((action) => !(isGuest && action.hideForGuest)).map((action) => (
+          {(isGuest ? GUEST_QUICK_ACTIONS : QUICK_ACTIONS).map((action) => (
             <Link
               key={action.label}
               to={action.path}
@@ -854,11 +864,15 @@ export default function Dashboard() {
     },
     {
       label: 'Configured Providers', icon: GlobeIcon, color: 'text-emerald-400',
-      value: stats.configuredProviders, sub: `${stats.modelCount} models available`, path: '/providers',
+      value: stats.configuredProviders,
+      sub: stats.configuredProviders > 0
+        ? `${stats.modelCount} model${stats.modelCount === 1 ? '' : 's'} available`
+        : 'No usable provider key on this deployment',
+      path: isGuest ? '/login?next=/providers&reason=Provider+keys+need+an+account' : '/providers',
     },
     {
       label: 'Total Spend', icon: DollarSignIcon, color: 'text-rose-400',
-      value: usageCost > 0 ? `$${usageCost.toFixed(6)}` : '$0', sub: `${DASHBOARD_WINDOW_DAYS}-day total · ${usageScope}`, path: '/budget',
+      value: usageCost > 0 ? `$${usageCost.toFixed(6)}` : '$0', sub: `${DASHBOARD_WINDOW_DAYS}-day total · ${usageScope}`, path: isGuest ? '/login?next=/budget&reason=Budget+settings+need+an+account' : '/budget',
     },
   ]
 

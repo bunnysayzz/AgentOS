@@ -39,6 +39,17 @@ async def _run_concurrent(*coros: Coroutine):
     )
 
 
+def _provider_ready(config: dict) -> bool:
+    """Active and carrying a usable key. A named provider with no key
+    is not configured in any sense a user can act on."""
+    if not config.get("is_active") or not config.get("encrypted_api_key"):
+        return False
+    try:
+        return bool(provider_service.get_api_key_for_provider(config))
+    except Exception:
+        return False
+
+
 async def get_dashboard_stats(
     db: AnyDB,
     user: dict | None,
@@ -125,7 +136,10 @@ async def _compute_dashboard_stats(
             mcp_service.get_available_models(db),
             _workspace_stats(db, ws_id, days),
         )
-        demo_providers = sum(1 for c in provider_configs if c.get("is_active"))
+        # A provider row can be active with no key (the public demo seeds
+        # one that way). Counting it said a provider was ready while chat
+        # answered no key, so only active rows with a usable key count.
+        demo_providers = sum(1 for c in provider_configs if _provider_ready(c))
         return {
             "workspaces": [{"id": ws_id, "name": demo.get("name"), "role": "guest"}],
             "workspace_count": 1,
@@ -212,7 +226,7 @@ async def _compute_dashboard_stats(
 
     model_count = len(models)
     key_count = len(keys)
-    configured_providers = sum(1 for c in provider_configs if c.get("is_active"))
+    configured_providers = sum(1 for c in provider_configs if _provider_ready(c))
 
     # The public demo workspace is not a membership, so workspace_count
     # (and the workspaces list above) only counts the user's own. The

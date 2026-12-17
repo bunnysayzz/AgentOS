@@ -5,12 +5,13 @@ import api from '@/services/api'
 import { toast } from '@/stores/toastStore'
 import { apiErrorMessage } from '@/types/api'
 import {
-  AlertTriangleIcon, CheckIcon, DatabaseIcon, PlusIcon,
+  AlertTriangleIcon, CheckIcon, CpuIcon, PlusIcon, ServerIcon,
   RefreshCwIcon, Trash2Icon,
 } from '@/components/Icons'
 import { cn } from '@/utils/cn'
 import { confirm } from '@/stores/confirmStore'
 import { keys } from '@/api/keys'
+import { useIsGuest } from '@/utils/guest'
 
 /** One-click add from the curated marketplace: the card prefills this
  * form. Env lines arrive as KEY={{secrets.KEY}} so the value stays in
@@ -82,6 +83,7 @@ export default function CustomMcpServers({ wsId, hasWorkspaces, prefill, onPrefi
   prefill?: MarketplacePrefill | null
   onPrefillUsed?: () => void
 }) {
+  const isGuest = useIsGuest()
   const qc = useQueryClient()
   const [form, setForm] = useState(EMPTY_FORM)
   const [verify, setVerify] = useState<VerifyResult | null>(null)
@@ -255,16 +257,23 @@ export default function CustomMcpServers({ wsId, hasWorkspaces, prefill, onPrefi
             Add any MCP server by URL. Enabled servers expose their tools to every agent in this workspace.
           </p>
         </div>
-        <button
-          onClick={() => setShowForm(!showForm)}
-          className="btn-primary flex items-center justify-center gap-2 text-sm w-full sm:w-auto flex-shrink-0"
-        >
-          <PlusIcon size={15} />
-          {showForm ? 'Close form' : 'Add MCP server'}
-        </button>
+        {isGuest ? (
+          <Link to="/login?next=/mcp&reason=Adding+MCP+servers+needs+an+account" className="btn-primary flex items-center justify-center gap-2 text-sm w-full sm:w-auto flex-shrink-0">
+            <PlusIcon size={15} />
+            Sign in to add
+          </Link>
+        ) : (
+          <button
+            onClick={() => setShowForm(!showForm)}
+            className="btn-primary flex items-center justify-center gap-2 text-sm w-full sm:w-auto flex-shrink-0"
+          >
+            <PlusIcon size={15} />
+            {showForm ? 'Close form' : 'Add MCP server'}
+          </button>
+        )}
       </div>
 
-      {showForm && (
+      {showForm && !isGuest && (
         <div className="glass-panel p-5 space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="min-w-0">
@@ -373,7 +382,7 @@ export default function CustomMcpServers({ wsId, hasWorkspaces, prefill, onPrefi
       {isLoading ? (
         <p className="text-sm text-surface-500">Loading your servers…</p>
       ) : list.length === 0 ? (
-        <p className="text-sm text-surface-500">No custom MCP servers yet. Add one above, or copy a config from the marketplace below.</p>
+        <p className="text-sm text-surface-500">{isGuest ? 'No MCP servers in this demo yet. Sign in to add your own, or copy a config from the marketplace below.' : 'No custom MCP servers yet. Add one above, or copy a config from the marketplace below.'}</p>
       ) : (
         <div className="grid gap-3">
           {list.map((server) => (
@@ -381,7 +390,7 @@ export default function CustomMcpServers({ wsId, hasWorkspaces, prefill, onPrefi
               <div className="flex flex-col sm:flex-row sm:items-start gap-3">
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                   <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500/20 to-primary-500/15 border border-primary-500/15 flex items-center justify-center flex-shrink-0">
-                    <DatabaseIcon size={18} className="text-primary-400" />
+                    {server.transport === 'stdio' ? <CpuIcon size={18} className="text-primary-400" /> : <ServerIcon size={18} className="text-primary-400" />}
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
@@ -400,7 +409,9 @@ export default function CustomMcpServers({ wsId, hasWorkspaces, prefill, onPrefi
                     </p>
                   </div>
                 </div>
-                {server.workspace_id === wsId ? (
+                {isGuest ? (
+                  <p className="text-xs text-surface-500 flex-shrink-0">Read-only demo</p>
+                ) : server.workspace_id === wsId ? (
                   <div className="flex flex-wrap gap-2 flex-shrink-0">
                     <button onClick={() => testMutation.mutate(server.id)} disabled={testMutation.isPending} className="btn-secondary text-xs">Test</button>
                     <button onClick={() => toggleMutation.mutate({ id: server.id, enable: !server.enabled })} disabled={toggleMutation.isPending} className="btn-secondary text-xs">

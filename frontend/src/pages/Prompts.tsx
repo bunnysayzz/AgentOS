@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeftIcon, ChevronRightIcon, CodeIcon, EyeIcon, FileTextIcon, HistoryIcon, PlusIcon, RotateCcwIcon } from '@/components/Icons'
+import { ArrowLeftIcon, ChevronRightIcon, CodeIcon, EyeIcon, FileTextIcon, HistoryIcon, MessageSquareIcon, PlusIcon, RotateCcwIcon, SearchIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { fetchPrompts, isGraphQLUnauthenticatedError } from '@/services/graphql'
 import { raceTransports } from '@/utils/raceTransports'
@@ -47,9 +47,15 @@ function PromptsContent({ wsId }: { wsId: string }) {
   const isGuest = useIsGuest()
   const { canWrite } = useWorkspaceRole(wsId)
   const [searchParams, setSearchParams] = useSearchParams()
+  const navigate = useNavigate()
+  const [search, setSearch] = useState('')
   // ?new=1 (dashboard CTA) opens the create form directly.
   useEffect(() => {
     if (searchParams.get('new') === '1') {
+      if (isGuest) {
+        navigate('/login?next=/prompts&reason=Creating+prompts+needs+an+account', { replace: true })
+        return
+      }
       setShowCreate(true)
       const next = new URLSearchParams(searchParams)
       next.delete('new')
@@ -98,6 +104,10 @@ function PromptsContent({ wsId }: { wsId: string }) {
   })
 
   const list: Prompt[] = Array.isArray(prompts) ? prompts : []
+  const filteredList = list.filter((p) => {
+    const term = search.trim().toLowerCase()
+    return !term || `${p.name} ${p.slug} ${p.description || ''}`.toLowerCase().includes(term)
+  })
   const vers: Version[] = Array.isArray(versions) ? versions : []
 
   const detailPrompt = detailId ? list.find((x) => x.id === detailId) : undefined
@@ -189,7 +199,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
           <div className="glass-panel p-5">
             <pre className="text-sm text-surface-300 whitespace-pre-wrap font-mono">{versionContent.content || '(empty)'}</pre>
           </div>
-          {viewVersion !== p.current_version && (
+          {!isGuest && canWrite && viewVersion !== p.current_version && (
             <button onClick={() => rollback(viewVersion)} className="btn-secondary flex items-center gap-2 text-sm"><RotateCcwIcon size={14} />Restore this version</button>
           )}
         </div>
@@ -207,15 +217,17 @@ function PromptsContent({ wsId }: { wsId: string }) {
           <div className="flex items-center justify-between mb-3">
             <h3 className="font-medium flex items-center gap-2"><FileTextIcon size={16} /> Current Version (v{p.current_version})</h3>
           </div>
-          {currentVersionError ? (
+          {currentVersion?.content || vers.find((v) => v.version === p.current_version)?.content ? (
+            <pre className="text-sm text-surface-200 whitespace-pre-wrap font-mono">{currentVersion?.content || vers.find((v) => v.version === p.current_version)?.content}</pre>
+          ) : currentVersionError && vers.length === 0 ? (
             <p className="text-sm text-red-400">Could not load the prompt content. Try going back and opening it again.</p>
-          ) : currentVersion ? (
-            <pre className="text-sm text-surface-200 whitespace-pre-wrap font-mono">{currentVersion.content || '(empty)'}</pre>
+          ) : currentVersion || vers.length > 0 ? (
+            <p className="text-sm text-surface-400">This prompt version has no content yet.</p>
           ) : (
             <p className="text-sm text-surface-400">Loading content...</p>
           )}
         </div>
-        <DraftReview
+        {!isGuest && canWrite && <DraftReview
           title="Draft next version"
           draftPath={`/prompts/${p.id}/draft`}
           fields={[
@@ -226,7 +238,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
             qc.invalidateQueries({ queryKey: keys.prompts(wsId) })
             qc.invalidateQueries({ queryKey: keys.promptVersions(p.id) })
           }}
-        />
+        />}
         <div className="glass-panel p-5">
           <div className="flex items-center justify-between mb-3">
             <h3 className="font-medium flex items-center gap-2"><HistoryIcon size={16} />Version History</h3>
@@ -244,7 +256,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
                   <span className="text-sm">{v.commit_message || `Version ${v.version}`}</span>
                 </div>
                 <div className="flex items-center gap-1">
-                  {v.version !== p.current_version && (
+                  {!isGuest && canWrite && v.version !== p.current_version && (
                     <button
                       onClick={(e) => { e.stopPropagation(); rollback(v.version) }}
                       className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-amber-400 hover:bg-amber-500/10 transition-all"
@@ -258,7 +270,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
               </div>
             ))}
           </div>
-          <button onClick={() => { setNewVersionContent(''); setShowNewVersion(true) }} className="btn-secondary mt-3 w-full text-sm">+ New Version</button>
+          {!isGuest && canWrite && <button onClick={() => { setNewVersionContent(''); setShowNewVersion(true) }} className="btn-secondary mt-3 w-full text-sm">+ New Version</button>}
           {showNewVersion && (
             <CreateModal
               title="New Version"
@@ -292,8 +304,13 @@ function PromptsContent({ wsId }: { wsId: string }) {
           )}
         </div>
 
+        {isGuest && (
+          <p className="text-sm text-surface-400 rounded-xl border border-surface-700/30 bg-surface-800/40 px-4 py-3">
+            Read-only demo prompt. <Link to="/login?next=/prompts&reason=Editing+prompts+needs+an+account" className="text-primary-400 hover:underline">Sign in</Link> to edit, version, or render your own prompts.
+          </p>
+        )}
         {/* Render Prompt */}
-        <div className="glass-panel p-5">
+        {!isGuest && <div className="glass-panel p-5">
           <h3 className="font-medium mb-3 flex items-center gap-2"><CodeIcon size={16} /> Render Prompt</h3>
           <div className="space-y-3">
             <div>
@@ -322,7 +339,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
               </div>
             )}
           </div>
-        </div>
+        </div>}
       </div>
     )
   }
@@ -336,22 +353,26 @@ function PromptsContent({ wsId }: { wsId: string }) {
         actions={isGuest ? (<Link to="/login?next=/prompts&reason=Creating+prompts+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating prompts needs an account"><PlusIcon size={16} />New Prompt</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Prompt</button>) : undefined}
       />
       {isError && list.length > 0 && <StaleBadge onRetry={refetch} />}
+      <div className="relative max-w-sm">
+        <SearchIcon size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-surface-500" />
+        <input type="text" placeholder="Search prompts..." value={search} onChange={(e) => setSearch(e.target.value)} className="input-field pl-9 py-2 text-sm" aria-label="Search prompts" />
+      </div>
       {isLoading ? (
         <div className="grid gap-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>
       ) : isError && list.length === 0 ? (
         <ListErrorCard title="Could not load prompts" error={error} onRetry={refetch} />
-      ) : list.length === 0 ? (
+      ) : filteredList.length === 0 ? (
         <EmptyState
-          icon={<FileTextIcon size={24} />}
-          title="No prompts yet"
-          description="Create your first prompt template"
+          icon={<MessageSquareIcon size={24} />}
+          title={list.length === 0 ? 'No prompts yet' : 'No matching prompts'}
+          description={list.length === 0 ? 'Create your first prompt template' : 'Nothing matches that search. Try a different word.'}
           action={isGuest ? (<Link to="/login?next=/prompts&reason=Creating+prompts+needs+an+account" className="btn-primary">Create Prompt</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary">Create Prompt</button>) : undefined}
         />
       ) : (
-        <div className="grid gap-3">{list.map((p) => (
+        <div className="grid gap-3">{filteredList.map((p) => (
           <div key={p.id} onClick={() => setDetailId(p.id)} className="card flex items-center justify-between group cursor-pointer">
             <div className="flex items-center gap-4">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500/20 to-amber-600/20 border border-amber-500/10 flex items-center justify-center"><FileTextIcon size={18} className="text-amber-400" /></div>
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500/20 to-amber-600/20 border border-amber-500/10 flex items-center justify-center"><MessageSquareIcon size={18} className="text-amber-400" /></div>
               <div className="min-w-0"><p className="font-medium truncate group-hover:text-amber-400 transition-colors">{p.name}</p><p className="text-xs text-surface-500">/{p.slug} · v{p.current_version}</p></div>
             </div>
             <ChevronRightIcon size={16} className="text-surface-500 opacity-0 group-hover:opacity-100 transition-opacity" />

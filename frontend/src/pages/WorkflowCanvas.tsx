@@ -38,6 +38,8 @@ import { boundRefName, useRefOptions } from '@/components/canvas/refOptions'
 import { NODE_WIDTH, rowPitchForNodeType, sameDag, type DagDefinition } from '@/types/canvas'
 import type { WF } from './WorkflowDetail'
 import { keys } from '@/api/keys'
+import { useIsGuest } from '@/utils/guest'
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 
 const nodeTypes = { canvas: NodeCard, trigger: TriggerNode }
 const edgeTypes = { canvas: CanvasEdge }
@@ -199,6 +201,12 @@ export default function WorkflowCanvas({ wsId, workflow }: { wsId: string; workf
 }
 
 function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF }) {
+  const isGuest = useIsGuest()
+  const { role } = useWorkspaceRole(wsId)
+  // Role is null while loading, so only a known viewer (or a guest) is
+  // read-only. Treating loading as read-only flashed the palette off
+  // for owners on every canvas open.
+  const readOnly = isGuest || role === 'viewer'
   const qc = useQueryClient()
   const reactFlow = useReactFlow()
   const wrapperRef = useRef<HTMLDivElement>(null)
@@ -467,12 +475,13 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   })
 
   const save = useCallback(() => {
+    if (readOnly) return
     // The ref is the real single-flight guard (synchronous); isPending
     // is React state and only flips after a re-render.
     if (saveInFlightRef.current || saveMutation.isPending || validationErrors.length > 0) return
     saveInFlightRef.current = true
     saveMutation.mutate(toDag())
-  }, [toDag, saveMutation, validationErrors])
+  }, [toDag, saveMutation, validationErrors, readOnly])
   useEffect(() => {
     saveRef.current = save
   }, [save])
@@ -483,7 +492,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   // a hard error shows the dismissible notice below instead of the
   // canvas silently sitting unsaved.
   useEffect(() => {
-    if (!dirty || validationErrors.length > 0) return
+    if (readOnly || !dirty || validationErrors.length > 0) return
     const t = setTimeout(() => saveRef.current(), 2000)
     return () => clearTimeout(t)
     // saveRetryTick re-arms the timer when a save settles with dirty
@@ -560,6 +569,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   // autosave above is the only save path. Never fires inside a text field.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (readOnly) return
       const target = e.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
         return
@@ -651,8 +661,16 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
       // made a pile at pane centre. A full pitch apart, each new node
       // lands clear below the last one.
       const el = wrapperRef.current
-      const centre = el
-        ? reactFlow.screenToFlowPosition({ x: el.clientWidth / 2, y: el.clientHeight / 2 })
+      // screenToFlowPosition takes client coordinates. Passing the pane
+      // width alone ignored the sidebar and palette offsets, so the new
+      // node landed left, under the palette. Use the pane centre in
+      // client space, shifted right when the palette overlays it.
+      const rect = el?.getBoundingClientRect()
+      const centre = rect
+        ? reactFlow.screenToFlowPosition({
+            x: rect.left + rect.width / 2,
+            y: rect.top + rect.height / 2,
+          })
         : { x: 80, y: 80 }
       const step = state.nodes.length % 5
       addNode(type, { x: centre.x, y: centre.y + step * rowPitchForNodeType(type) })
@@ -896,8 +914,10 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           {workflow.trigger_type || 'manual'} trigger
         </span>
         <TriggerDetails wsId={wsId} workflow={workflow} />
-        <span className={cn('text-xs', dirty ? 'text-amber-400' : 'text-surface-500')}>
-          {dirty ? '● Unsaved changes' : 'Saved'}
+        <span className={cn('text-xs', dirty && !readOnly ? 'text-amber-400' : 'text-surface-500')}>
+          {readOnly
+            ? isGuest ? 'Read-only demo. Sign in to edit this workflow.' : 'Read-only. Your role cannot edit this workflow.'
+            : dirty ? '● Unsaved changes' : 'Saved'}
         </span>
         {/* V-P2-12: the first error is the thing the user needs to read,
             so it wraps to two lines instead of truncating behind a
@@ -1132,7 +1152,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         <Palette
           nodeTypes={registry || []}
           onPick={pickFromPalette}
-          disabled={runMode}
+          disabled={runMode || readOnly}
           overlayOpen={paletteOpen}
           onCloseOverlay={() => setPaletteOpen(false)}
         />
@@ -1151,6 +1171,8 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             onNodesChange={applyNodeChanges}
             onEdgesChange={applyEdgeChanges}
             onConnect={onConnect}
+            nodesDraggable={!readOnly}
+            nodesConnectable={!readOnly}
             onNodeClick={(_, node) => {
               selectNode(node.id)
               // On a narrow screen the inspector is an overlay: tapping

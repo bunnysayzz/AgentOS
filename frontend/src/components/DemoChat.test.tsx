@@ -58,13 +58,14 @@ describe('DemoChat', () => {
     const input = screen.getByPlaceholderText('Message Support Hero…')
     await user.type(input, 'hello{enter}')
 
-    expect(await screen.findByText(/no demo provider key is set/i)).toBeInTheDocument()
+    expect(await screen.findByText(/no usable provider key is set/i)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login')
   })
 
-  it('shows the caps up front (5/min, 20/hour on the shared demo)', () => {
+  it('shows the shared limit up front without hardcoding deployment caps', () => {
     renderChat()
-    expect(screen.getByText(/5 messages\/min, 20\/hour on the shared demo/i)).toBeInTheDocument()
+    expect(screen.getByText(/shared rate limit applies/i)).toBeInTheDocument()
+    expect(screen.queryByText(/5 messages\/min/i)).not.toBeInTheDocument()
   })
 
   it('shows a friendly message when the cap is hit (429), not the raw error', async () => {
@@ -77,8 +78,7 @@ describe('DemoChat', () => {
     const input = screen.getByPlaceholderText('Message Support Hero…')
     await user.type(input, 'hello{enter}')
 
-    expect(await screen.findByText(/Demo limit reached: 5 messages a minute, 20 an hour on the shared demo/i)).toBeInTheDocument()
-    expect(screen.queryByText(/Demo chat limit reached/)).not.toBeInTheDocument()
+    expect(await screen.findByText(/Demo chat limit reached: 5 messages a minute/i)).toBeInTheDocument()
   })
 
   it('shows remaining messages after a reply', async () => {

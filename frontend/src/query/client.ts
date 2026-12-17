@@ -46,9 +46,9 @@ export function shouldRetryQuery(failureCount: number, error: unknown): boolean 
   if (typeof status === 'number' && status >= 400 && status < 500) return false
   return true
 }
-export const PERSISTED_CACHE_KEY = 'agentos-query-cache-v1'
-export const PERSISTED_CACHE_VERSION = 1
-export const PERSISTED_CACHE_MAX_AGE_MS = 24 * 60 * 60_000
+export const PERSISTED_CACHE_KEY = 'agentos-query-cache-v2'
+export const PERSISTED_CACHE_VERSION = 2
+export const PERSISTED_CACHE_MAX_AGE_MS = 60 * 60_000
 export const PERSISTED_CACHE_MAX_BYTES = 512 * 1024
 
 // First key segment of queries that must never be written to
@@ -209,7 +209,7 @@ export function createQueryClient(): QueryClient {
         // error state, a timeout or 4xx does not replay behind a
         // skeleton either.
         retry: shouldRetryQuery,
-        refetchOnWindowFocus: false,
+        refetchOnWindowFocus: true,
         refetchOnReconnect: true,
       },
     },

@@ -189,8 +189,43 @@ export function AgentNewRoute() {
   return <Navigate to={`${base}?new=1`} replace />
 }
 
+const ROUTE_TITLES: [RegExp, string][] = [
+  [/^\/(dashboard)?$/, 'Dashboard'],
+  [/^\/gallery/, 'Gallery'],
+  [/^\/agents/, 'Agents'],
+  [/^\/teams/, 'Agent Teams'],
+  [/^\/orchestrators/, 'Orchestrators'],
+  [/^\/workflows/, 'Workflows'],
+  [/^\/prompts/, 'Prompts'],
+  [/^\/tools/, 'Tools'],
+  [/^\/mcp/, 'MCP'],
+  [/^\/connectors/, 'Connectors'],
+  [/^\/memory/, 'Memory'],
+  [/^\/knowledge/, 'Knowledge'],
+  [/^\/artifacts/, 'Artifacts'],
+  [/^\/graphs/, 'Execution Graphs'],
+  [/^\/telemetry/, 'Telemetry'],
+  [/^\/playground/, 'Playground'],
+  [/^\/invites/, 'Invites'],
+  [/^\/members/, 'Members'],
+  [/^\/workspaces/, 'Workspaces'],
+  [/^\/help/, 'Help'],
+  [/^\/settings/, 'Settings'],
+  [/^\/providers/, 'Providers'],
+  [/^\/budget/, 'Budget'],
+  [/^\/login/, 'Sign in'],
+  [/^\/register/, 'Create account'],
+  [/^\/terms/, 'Terms'],
+  [/^\/privacy/, 'Privacy'],
+]
+
 function App() {
   const location = useLocation()
+  useEffect(() => {
+    const scoped = location.pathname.replace(/^\/workspaces\/[^/]+/, '')
+    const title = ROUTE_TITLES.find(([re]) => re.test(scoped || '/'))?.[1]
+    document.title = title ? `${title} · AgentOS Studio` : 'AgentOS Studio'
+  }, [location.pathname])
   // Warm every sidebar functionality on idle after first paint, one
   // chunk at a time: a sidebar click then finds the chunk cached
   // instead of fetching it from a cold dyno behind a skeleton.
@@ -312,11 +347,13 @@ function App() {
                   Page not found
                 </h1>
                 <p className="text-surface-500 text-base max-w-md mx-auto">
-                  The page you're looking for doesn't exist or was moved. Check the sidebar for a live section.
+                  That page does not exist or was moved. Go to the dashboard, browse the gallery, or check Help.
                 </p>
               </div>
               <div className="flex items-center gap-3">
                 <a href="/" className="btn-primary">Go to dashboard</a>
+                <a href="/gallery" className="btn-secondary">Browse gallery</a>
+                <a href="/help" className="btn-secondary">Help</a>
                 <button onClick={() => window.history.back()} className="btn-secondary">Go back</button>
               </div>
             </div>

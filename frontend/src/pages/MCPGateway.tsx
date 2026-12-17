@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
-  ArrowRightIcon, CopyIcon, DatabaseIcon, GlobeIcon, PlusIcon, ServerIcon,
+  ArrowRightIcon, CompassIcon, CopyIcon, CpuIcon, DatabaseIcon, GlobeIcon, MessageSquareIcon, PlusIcon, ServerIcon, WrenchIcon, ZapIcon,
 } from '@/components/Icons'
+import { useIsGuest } from '@/utils/guest'
 import api from '@/services/api'
 import CustomMcpServers, { type MarketplacePrefill } from '@/components/mcp/CustomMcpServers'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
@@ -53,7 +54,17 @@ const CATEGORY_COLORS: Record<string, string> = {
   automation: 'text-rose-400 bg-rose-500/10 border-rose-500/15',
 }
 
+function marketplaceIcon(category: string) {
+  if (category === 'storage' || category === 'data') return DatabaseIcon
+  if (category === 'browser') return CompassIcon
+  if (category === 'automation') return ZapIcon
+  if (category === 'dev') return WrenchIcon
+  if (category === 'communication') return MessageSquareIcon
+  return ServerIcon
+}
+
 export default function MCPGateway() {
+  const isGuest = useIsGuest()
   // Tab lives in the URL, like Settings. Plain /mcp opens Your servers.
   const [searchParams, setSearchParams] = useSearchParams()
   const requested = searchParams.get('tab')
@@ -118,7 +129,7 @@ export default function MCPGateway() {
       <PageHeader
         title="MCP"
         subtitle="Connect external MCP servers so their tools are available to agents in this workspace"
-        icon={<ServerIcon size={19} className="text-primary-400" />}
+        icon={<CpuIcon size={19} className="text-primary-400" />}
       />
 
       {/* Tabs - shared animated pill treatment */}
@@ -126,8 +137,15 @@ export default function MCPGateway() {
 
       <p className="text-xs text-surface-500 -mt-2">
         Connecting an external client to AgentOS instead? That lives in{' '}
-        <Link to="/settings?tab=api-keys" className="text-primary-400 hover:text-primary-300">Settings &gt; API Keys</Link>.
+        <Link to={isGuest ? '/login?next=/settings%3Ftab%3Dapi-keys&reason=API+keys+need+an+account' : '/settings?tab=api-keys'} className="text-primary-400 hover:text-primary-300">Settings &gt; API Keys</Link>.
       </p>
+      {isGuest && (
+        <p className="text-sm text-surface-400 rounded-xl border border-surface-700/30 bg-surface-800/40 px-4 py-3">
+          Read-only demo. The example server below is disabled and not connected.{' '}
+          <Link to="/login?next=/mcp&reason=Adding+MCP+servers+needs+an+account" className="text-primary-400 hover:underline">Sign in</Link>{' '}
+          to add your own MCP servers.
+        </p>
+      )}
 
       {/* ── YOUR SERVERS ── */}
       {tab === 'servers' && (
@@ -147,7 +165,7 @@ export default function MCPGateway() {
           </div>
           <p className="text-xs text-surface-500 -mt-2">
             The best-maintained open-source MCP servers, verified against their upstream repos.
-            Add prefills the form above and runs Verify Connection; the custom form stays for any other server.
+            {isGuest ? 'Sign in to add one. Copy config works as a guest.' : 'Add prefills the form above and runs Verify Connection; the custom form stays for any other server.'}
           </p>
           {marketplaceQuery.isLoading ? (
             <TabSkeleton cards={3} />
@@ -169,7 +187,7 @@ export default function MCPGateway() {
                   <div className="flex items-start justify-between mb-3">
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500/20 to-primary-500/15 border border-primary-500/15 flex items-center justify-center flex-shrink-0">
-                        <DatabaseIcon size={18} className="text-primary-400" />
+                        {(() => { const Icon = marketplaceIcon(server.category); return <Icon size={18} className="text-primary-400" /> })()}
                       </div>
                       <div className="min-w-0">
                         <p className="font-medium text-sm text-surface-100 truncate">{server.name}</p>
@@ -221,13 +239,20 @@ export default function MCPGateway() {
                     </div>
                   )}
                   <div className="flex gap-2 mt-3">
-                    <button
-                      onClick={() => addServer(server)}
-                      className="btn-primary flex items-center justify-center gap-2 text-xs py-2"
-                    >
-                      <PlusIcon size={13} />
-                      Add
-                    </button>
+                    {isGuest ? (
+                      <Link to="/login?next=/mcp&reason=Adding+MCP+servers+needs+an+account" className="btn-primary flex items-center justify-center gap-2 text-xs py-2">
+                        <PlusIcon size={13} />
+                        Sign in to add
+                      </Link>
+                    ) : (
+                      <button
+                        onClick={() => addServer(server)}
+                        className="btn-primary flex items-center justify-center gap-2 text-xs py-2"
+                      >
+                        <PlusIcon size={13} />
+                        Add
+                      </button>
+                    )}
                     <button
                       onClick={() => copyServerConfig(server)}
                       className="btn-secondary text-xs"
