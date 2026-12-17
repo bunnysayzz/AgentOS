@@ -37,7 +37,7 @@ export default function McpCalls() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         <StatCard icon={PhoneIcon} label="Total Calls" value={callList.length} sub="all time" color="from-primary-500 to-primary-600" />
         <StatCard icon={ActivityIcon} label="Total Tokens" value={totalTokens.toLocaleString()} sub="in + out" color="from-amber-500 to-amber-600" />
-        <StatCard icon={DollarSignIcon} label="Total Cost" value={fmtUsd(totalCost)} sub={`avg ${callList.length ? (totalCost / callList.length).toFixed(6) : '0.000000'}/call`} color="from-emerald-500 to-emerald-600" />
+        <StatCard icon={DollarSignIcon} label="Total Cost" value={fmtUsd(totalCost)} sub={callList.length ? `avg $${(totalCost / callList.length).toFixed(6)} per call` : 'no calls yet'} color="from-emerald-500 to-emerald-600" />
         <StatCard icon={ClockIcon} label="Latest Call" value={latestCall ? latestCall.created_at?.slice(0, 10) : '-'} sub={latestCall?.model_name || 'no activity yet'} color="from-sky-500 to-sky-600" />
       </div>
 
@@ -49,7 +49,7 @@ export default function McpCalls() {
           title="No calls yet"
           description="Start a chat or run an agent to see LLM calls tracked here."
           action={
-            <Link to="/playground" className="btn-primary flex items-center gap-2 mx-auto">
+            <Link to="/playground" className="btn-primary inline-flex w-fit items-center gap-2">
               <MessageSquareIcon size={15} />
               Open Playground
             </Link>

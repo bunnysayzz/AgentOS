@@ -1,13 +1,13 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/utils/cn'
-import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, FileTextIcon, GitBranchIcon, GlobeIcon, InfoIcon, KeyIcon, LinkIcon, LogInIcon, LogoIcon, LogOutIcon, PlayIcon, PlusIcon, ServerIcon, SettingsIcon, TrashIcon, TrendingUpIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
+import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, FileTextIcon, GitBranchIcon, GlobeIcon, InfoIcon, KeyIcon, LinkIcon, LogInIcon, LogoIcon, LogOutIcon, PlayIcon, PlusIcon, SearchIcon, ServerIcon, SettingsIcon, TrashIcon, TrendingUpIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
 import type { IconProps } from '@/components/Icons'
 import { useAuthStore } from '@/stores/authStore'
 import { useUIStore } from '@/stores/uiStore'
 import { isLocalMode } from '@/utils/localMode'
 import { firebaseAuth, firebaseSignOut } from '@/services/firebase'
-import { CommandPaletteTrigger } from '@/components/CommandPalette'
+import { CommandPaletteTrigger, useCommandPalette } from '@/components/CommandPalette'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import api, { serverLogout } from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
@@ -289,6 +289,7 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
 
 export default function Sidebar() {
   const { sidebarCollapsed: collapsed, toggleSidebar, mobileSidebarOpen, setMobileSidebarOpen } = useUIStore()
+  const openPalette = useCommandPalette((s) => s.open)
   const clearAuth = useAuthStore((s) => s.clearAuth)
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
   const user = useAuthStore((s) => s.user)
@@ -516,7 +517,11 @@ export default function Sidebar() {
             collapsed, and without the fixed height the whole nav
             below it jumped up ~38px on every collapse. */}
         <div className={cn('pt-3 flex-shrink-0 h-[50px]', collapsed ? 'px-2' : 'px-3')}>
-          {!collapsed && <CommandPaletteTrigger />}
+          {collapsed ? (
+            <button onClick={openPalette} aria-label="Search" title="Search (Ctrl+K)" className="w-full h-[38px] flex items-center justify-center rounded-xl text-surface-400 hover:text-surface-200 hover:bg-surface-800/60 border border-surface-700/20 bg-surface-900/40 transition-colors">
+              <SearchIcon size={16} />
+            </button>
+          ) : <CommandPaletteTrigger />}
         </div>
 
         {/* Workspace switcher */}
@@ -525,7 +530,7 @@ export default function Sidebar() {
         </div>
 
         {/* Navigation */}
-        <nav ref={navRef} className="flex-1 overflow-y-auto py-3 px-2 space-y-4">
+        <nav ref={navRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain py-3 px-2 pb-6 space-y-4 [scrollbar-gutter:stable]">
           {shownSections.map((section) => (
             <div key={section.label}>
               {/* Label stays in the DOM when collapsed, just
@@ -624,13 +629,6 @@ export default function Sidebar() {
               >
                 <LogInIcon size={16} />
                 {!collapsed && <span>Sign in</span>}
-              </Link>
-              <Link
-                to="/register"
-                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-[13px] font-medium bg-surface-800/60 hover:bg-surface-800 border border-surface-700/40 text-surface-200 transition-all duration-200"
-              >
-                <UserPlusIcon size={16} />
-                {!collapsed && <span>Create account</span>}
               </Link>
             </div>
           )}

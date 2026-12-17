@@ -121,7 +121,6 @@ function TelemetryContent({ wsId }: { wsId: string }) {
       <PageHeader
         title="Telemetry & Observability"
         subtitle="Events, audit logs & platform stats"
-        workspacePicker
       />
 
       <TabBar

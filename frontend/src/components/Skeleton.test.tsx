@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import {
   RouteSkeleton,
 } from './Skeleton'
@@ -37,5 +37,10 @@ describe('RouteSkeleton', () => {
   it('keeps the generic four-card skeleton for pages shaped like it', () => {
     const { container } = render(<RouteSkeleton pathname="/dashboard" />)
     expect(container.querySelectorAll('.card').length).toBe(4)
+  })
+
+  it('names Knowledge, Connectors and Keys routes correctly', () => {
+    render(<RouteSkeleton pathname="/knowledge" />)
+    expect(screen.getByText('Loading Knowledge…')).toBeInTheDocument()
   })
 })

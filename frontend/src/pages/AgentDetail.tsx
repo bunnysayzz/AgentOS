@@ -80,9 +80,11 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   const { id: agentId, workspaceId: paramWsId } = useParams<{ id?: string; workspaceId?: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const tabParam = searchParams.get('tab')
-  const agentDetailTab: AgentTab = VALID_TABS.includes(tabParam as AgentTab)
+  const requestedTab: AgentTab = VALID_TABS.includes(tabParam as AgentTab)
     ? (tabParam as AgentTab)
     : 'chat'
+  const agentDetailTab: AgentTab = isGuest && requestedTab === 'publish' ? 'chat' : requestedTab
+  const visibleTabs = isGuest ? AGENT_DETAIL_TABS.filter((t) => t.id !== 'publish') : AGENT_DETAIL_TABS
   const setAgentDetailTab = (tab: AgentTab) => {
     setSearchParams(tab === 'chat' ? {} : { tab }, { replace: true })
   }
@@ -486,7 +488,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
 
       {/* Tab switcher */}
       <TabBar
-        tabs={AGENT_DETAIL_TABS}
+        tabs={visibleTabs}
         active={agentDetailTab}
         onChange={setAgentDetailTab}
       />
@@ -779,7 +781,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
           onPublished={() => qc.invalidateQueries({ queryKey: keys.agents(wsId) })}
         />
       )}
-      {agentDetailTab === 'publish' && (
+      {agentDetailTab === 'publish' && !isGuest && (
         <div className="glass-panel p-5">
           <h3 className="font-medium mb-1 flex items-center gap-2">
             <GlobeIcon size={16} className="text-primary-400" />

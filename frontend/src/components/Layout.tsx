@@ -1,6 +1,5 @@
 import { Suspense, useEffect } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
-import { motion } from 'framer-motion'
 import { useQuery } from '@tanstack/react-query'
 import Sidebar from './Sidebar'
 import ToastContainer from './Toast'
@@ -111,7 +110,7 @@ export default function Layout() {
       dashboard: 'Dashboard', workspaces: 'Workspaces', agents: 'Agents',
       gallery: 'Gallery', workflows: 'Workflows', tools: 'Tools',
       prompts: 'Prompts', secrets: 'Secrets', artifacts: 'Artifacts',
-      memory: 'Memory', telemetry: 'Telemetry', graphs: 'Execution Graphs',
+      memory: 'Memory', knowledge: 'Knowledge', telemetry: 'Telemetry', graphs: 'Execution Graphs', keys: 'Keys & Secrets',
       mcp: 'MCP', connectors: 'Connectors', providers: 'Providers', 'api-keys': 'API Keys',
       playground: 'Playground', budget: 'Budget', 'webhook-debugger': 'Webhook Debugger',
       evaluations: 'Evaluations', 'ab-testing': 'A/B Testing', iac: 'Infrastructure',
@@ -175,11 +174,9 @@ export default function Layout() {
           {/* No fade-in from opacity 0: a navigation that starts
               invisible reads as stuck and delays the click feedback.
               Content (or its skeleton) paints in the first frame. */}
-          <motion.div key={location.pathname} initial={false}>
-            <Suspense key={location.pathname} fallback={<RouteSkeleton pathname={location.pathname} />}>
-              <Outlet />
-            </Suspense>
-          </motion.div>
+          <Suspense key={location.pathname} fallback={<RouteSkeleton pathname={location.pathname} />}>
+            <Outlet />
+          </Suspense>
         </div>
       </main>
 

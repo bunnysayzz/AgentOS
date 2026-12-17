@@ -300,6 +300,7 @@ describe('Sidebar brand link', () => {
       expect(memory).toHaveClass('h-9')
       expect(screen.getByRole('link', { name: 'Orchestrators' })).toHaveClass('h-9')
       expect(screen.getByRole('button', { name: 'More' })).toHaveClass('h-9')
+      expect(screen.getByRole('button', { name: 'Search' })).toBeInTheDocument()
     } finally {
       useUIStore.setState({ sidebarCollapsed: false })
     }

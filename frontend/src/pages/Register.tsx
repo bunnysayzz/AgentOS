@@ -270,7 +270,7 @@ export default function Register() {
   }
 
   return (
-    <AuthLayout eyebrow={instanceEyebrow(setupStatus)} title={'Create Account'} subtitle={`Join ${instanceName(setupStatus)}`}>
+    <AuthLayout eyebrow={instanceEyebrow(setupStatus)} title={registrationClosed && !inviteRedirect ? 'Registration closed' : 'Create account'} subtitle={registrationClosed && !inviteRedirect ? 'Accounts are invite-only on this instance' : `Join ${instanceName(setupStatus)}`}>
           {registrationClosed && inviteRedirect && (
             <div className="px-4 py-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-sm">
               You have a workspace invite. Register with the email address the invite was sent to, then accept it.
@@ -289,7 +289,7 @@ export default function Register() {
           )}
 
           {/* Google signup - hidden on Firebase-less installs. */}
-          {firebaseOn && (
+          {firebaseOn && !(registrationClosed && !inviteRedirect) && (
           <button
             type="button"
             onClick={handleGoogleLogin}
@@ -301,7 +301,7 @@ export default function Register() {
           </button>
           )}
 
-          {firebaseOn && (
+          {firebaseOn && !(registrationClosed && !inviteRedirect) && (
           <div className="flex items-center my-4">
             <div className="flex-grow border-t border-surface-800"></div>
             <span className="px-3 text-xs text-surface-500 uppercase tracking-wider">or register with email</span>
@@ -309,7 +309,7 @@ export default function Register() {
           </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          {!(registrationClosed && !inviteRedirect) && (<form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label className="block text-sm font-medium text-surface-300 mb-1.5">Full name</label>
               <div className="relative">
@@ -354,7 +354,7 @@ export default function Register() {
               )}
               {loading ? 'Creating account...' : 'Create account'}
             </button>
-          </form>
+          </form>)}
 
           <p className="text-center text-sm text-surface-400">
             Already have an account?{' '}
@@ -366,12 +366,12 @@ export default function Register() {
             </Link>
           </p>
 
-          <p className="text-center text-xs text-surface-600 pt-3 border-t border-surface-800/60">
+          {!(registrationClosed && !inviteRedirect) && (<p className="text-center text-xs text-surface-600 pt-3 border-t border-surface-800/60">
             By creating an account, you agree to our{' '}
             <Link to="/terms" className="text-surface-500 hover:text-surface-300 transition-colors">Terms</Link>
             {' '}and{' '}
             <Link to="/privacy" className="text-surface-500 hover:text-surface-300 transition-colors">Privacy Policy</Link>
-          </p>
+          </p>)}
     </AuthLayout>
   )
 }

@@ -2,6 +2,21 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.32 - 2026-12-17
+
+- Guest visual QA fixes: tab bars are compact and content-sized
+  instead of full-width pills (Telemetry Calls and the single MCP
+  tab included), the collapsed sidebar keeps a search button, and
+  the nav scrolls clear of the footer so Memory is not clipped.
+  Page swaps no longer linger on the old page and document titles
+  cover Knowledge, Connectors and Keys & Secrets. Closed
+  registration now says so in the heading and hides the form
+  instead of inviting a signup that cannot succeed. Guests no
+  longer see the Publish tab or Unpublish action on an agent.
+  Execution Graphs drops the duplicate workspace picker, its load
+  button no longer looks enabled when empty, skeletons respect
+  reduced motion, and singular counts read correctly.
+
 ## v0.4.31 - 2026-12-17
 
 - Preset refresh republishes the gallery snapshot. The gallery
