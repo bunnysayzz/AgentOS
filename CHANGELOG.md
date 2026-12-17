@@ -2,6 +2,16 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.28 - 2026-12-17
+
+- Preset prompts are proper templates now. Demo agents, gallery
+  templates, public and demo saved prompts, and demo workflow nodes
+  each carry role, goal, workflow, hard rules, output format, a
+  worked example and edge cases instead of one or two lines. Seeding
+  refreshes already seeded public prompts and the public demo
+  workspace on startup, so live gallery content updates on deploy;
+  user workspaces are untouched.
+
 ## v0.4.27 - 2026-12-17
 
 - Buttons use one size scale everywhere: 36px default, 28px

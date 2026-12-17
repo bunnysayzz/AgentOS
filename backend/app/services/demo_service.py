@@ -43,12 +43,13 @@ from app.core.enums import AgentStatus
 from app.schemas.agent import AgentCreate
 from app.schemas.artifact import ArtifactCreate
 from app.schemas.memory import MemoryEntryCreate
-from app.schemas.prompt import PromptCreate
+from app.schemas.prompt import PromptCreate, PromptVersionCreate
 from app.schemas.tool import ToolCreate
 from app.schemas.workflow import WorkflowCreate
 from app.schemas.workspace import WorkspaceCreate
 from app.services import (
     ab_testing,
+    preset_prompts,
     agent_service,
     artifact_service,
     budget_service,
@@ -574,12 +575,7 @@ PUBLIC_PROMPTS: list[PromptCreate] = [
         prompt_type="template",
         is_public=True,
         tags=["support", "email"],
-        initial_content=(
-            "Hi {{customer_name}},\n\n"
-            "Thanks for reaching out. Regarding your request about "
-            "{{topic}}: {{resolution}}.\n\n"
-            "Is there anything else I can help with?\n\nBest regards"
-        ),
+        initial_content=preset_prompts.PUBLIC_PROMPT_CONTENT["support-reply-public"],
     ),
     PromptCreate(
         name="Meeting Notes to Actions",
@@ -588,11 +584,7 @@ PUBLIC_PROMPTS: list[PromptCreate] = [
         prompt_type="template",
         is_public=True,
         tags=["productivity"],
-        initial_content=(
-            "Turn these meeting notes into a table of action items with "
-            "an owner and a due date for each. Drop anything that is not "
-            "an action:\n\n{{notes}}"
-        ),
+        initial_content=preset_prompts.PUBLIC_PROMPT_CONTENT["meeting-notes-to-actions"],
     ),
     PromptCreate(
         name="Explain Like I Am Five",
@@ -601,10 +593,7 @@ PUBLIC_PROMPTS: list[PromptCreate] = [
         prompt_type="template",
         is_public=True,
         tags=["learning"],
-        initial_content=(
-            "Explain {{topic}} as if I am five years old. Use a simple "
-            "analogy, keep it under 150 words, and end with one example."
-        ),
+        initial_content=preset_prompts.PUBLIC_PROMPT_CONTENT["explain-like-i-am-five"],
     ),
     PromptCreate(
         name="Cold Outreach Email",
@@ -613,12 +602,7 @@ PUBLIC_PROMPTS: list[PromptCreate] = [
         prompt_type="template",
         is_public=True,
         tags=["sales", "email"],
-        initial_content=(
-            "Write a cold outreach email under 120 words to {{recipient}} "
-            "at {{company}}. Lead with one specific observation about "
-            "{{observation}}, tie it to {{value}}, and end with one "
-            "low-friction ask. No flattery, no buzzwords."
-        ),
+        initial_content=preset_prompts.PUBLIC_PROMPT_CONTENT["cold-outreach-email"],
     ),
     PromptCreate(
         name="Bug Report Writer",
@@ -627,11 +611,7 @@ PUBLIC_PROMPTS: list[PromptCreate] = [
         prompt_type="template",
         is_public=True,
         tags=["engineering", "support"],
-        initial_content=(
-            "Turn this bug report into: Summary, Steps to reproduce, "
-            "Expected vs actual, Environment, and Severity guess. Ask for "
-            "any missing detail instead of inventing it:\n\n{{report}}"
-        ),
+        initial_content=preset_prompts.PUBLIC_PROMPT_CONTENT["bug-report-writer"],
     ),
     PromptCreate(
         name="Explain SQL Query",
@@ -640,11 +620,7 @@ PUBLIC_PROMPTS: list[PromptCreate] = [
         prompt_type="template",
         is_public=True,
         tags=["engineering", "sql"],
-        initial_content=(
-            "Explain what this SQL query does, step by step, in plain "
-            "language. Name the tables it reads, the filters it applies, "
-            "and what each selected column means:\n\n{{query}}"
-        ),
+        initial_content=preset_prompts.PUBLIC_PROMPT_CONTENT["explain-sql-query"],
     ),
 ]
 
@@ -751,7 +727,80 @@ async def seed_public_content(db: AnyDB) -> dict:
             continue
         await prompt_service.create_prompt(db, prompt, workspace_id=None)
         created["prompts_created"].append(prompt.slug)
+    refreshed = await _refresh_preset_content(db)
+    if refreshed:
+        created["presets_refreshed"] = refreshed
     return created
+
+
+async def _refresh_prompt_content(db: AnyDB, row: dict, content: str) -> bool:
+    """Add a new version when a preset prompt's stored text is stale."""
+    current = await prompt_service.get_current_version(db, row)
+    if current is not None and current.get("content") == content:
+        return False
+    await prompt_service.create_version(
+        db,
+        row,
+        PromptVersionCreate(
+            content=content,
+            commit_message="Refresh preset prompt template",
+        ),
+    )
+    return True
+
+
+async def _refresh_preset_content(db: AnyDB) -> list[str]:
+    """Bring already seeded preset content up to the current templates.
+
+    Seeding alone never updates a live store: public prompts were
+    skipped by slug and the public demo workspace is returned as is,
+    so improved preset prompts would only reach fresh installs. This
+    refresh runs with the public content seed on startup. It touches
+    only server owned rows: public prompts (no workspace) and the
+    public demo workspace (``is_demo``). A signed in user's own demo
+    copy and every user created agent or prompt are left alone.
+    """
+    refreshed: list[str] = []
+    for row in db.query(PROMPTS):
+        if row.get("deleted_at") or row.get("workspace_id"):
+            continue
+        content = preset_prompts.PUBLIC_PROMPT_CONTENT.get(row.get("slug") or "")
+        if content and await _refresh_prompt_content(db, row, content):
+            refreshed.append(f"prompt:{row['slug']}")
+    demo = await get_demo_workspace(db)
+    if demo is None:
+        return refreshed
+    ws_id = str(demo["id"])
+    for row in db.query(AGENTS, "workspace_id", ws_id):
+        content = preset_prompts.DEMO_AGENT_PROMPTS.get(row.get("name") or "")
+        if content and row.get("system_prompt") != content and not row.get("deleted_at"):
+            row["system_prompt"] = content
+            row["updated_at"] = now_iso()
+            db.set(AGENTS, row["id"], dict(row))
+            refreshed.append(f"agent:{row['name']}")
+    for row in db.query(PROMPTS, "workspace_id", ws_id):
+        content = preset_prompts.DEMO_PROMPT_CONTENT.get(row.get("slug") or "")
+        if content and not row.get("deleted_at"):
+            if await _refresh_prompt_content(db, row, content):
+                refreshed.append(f"demo-prompt:{row['slug']}")
+    for row in db.query(WORKFLOWS, "workspace_id", ws_id):
+        nodes = preset_prompts.WORKFLOW_NODE_PROMPTS.get(row.get("name") or "")
+        dag = row.get("dag_definition") or {}
+        if not nodes or row.get("deleted_at") or not isinstance(dag, dict):
+            continue
+        changed = False
+        for node in dag.get("nodes") or []:
+            prompt = nodes.get(node.get("id") or "")
+            config = node.get("config")
+            if prompt and isinstance(config, dict) and config.get("prompt") != prompt:
+                config["prompt"] = prompt
+                changed = True
+        if changed:
+            row["dag_definition"] = dag
+            row["updated_at"] = now_iso()
+            db.set(WORKFLOWS, row["id"], dict(row))
+            refreshed.append(f"workflow:{row['name']}")
+    return refreshed
 
 
 async def _find_demo_copies(db: AnyDB, user: dict) -> list[dict]:
@@ -937,18 +986,11 @@ async def seed_demo_workspace(
         AgentCreate(
             name="Support Hero",
             description="Answers customer questions from the knowledge base and order lookup.",
-            system_prompt=(
-                "You are Support Hero, a friendly customer-support assistant.\n\n"
-                "Rules:\n"
-                "- Answer from the knowledge base first; if you don't know, say so.\n"
-                "- Use the order-status tool to answer order questions.\n"
-                "- Keep replies short, warm and action-oriented.\n"
-                "- Never invent order details."
-            ),
+            system_prompt=preset_prompts.DEMO_AGENT_PROMPTS["Support Hero"],
             model_provider="agentrouter",
             model_name="deepseek/deepseek-v4-flash",
             temperature=0.4,
-            max_tokens=1024,
+            max_tokens=2048,
             tool_ids=tool_ids[:2],
         ),
     )
@@ -959,14 +1001,11 @@ async def seed_demo_workspace(
         AgentCreate(
             name="Brief Writer",
             description="Turns raw notes into crisp executive briefs.",
-            system_prompt=(
-                "You are Brief Writer. Convert the user's notes into a tight "
-                "executive brief: headline, key points, recommendation."
-            ),
+            system_prompt=preset_prompts.DEMO_AGENT_PROMPTS["Brief Writer"],
             model_provider="agentrouter",
             model_name="deepseek/deepseek-v4-flash",
-            temperature=0.7,
-            max_tokens=1024,
+            temperature=0.5,
+            max_tokens=2048,
             tool_ids=[],
         ),
     )
@@ -977,12 +1016,7 @@ async def seed_demo_workspace(
         AgentCreate(
             name="Research Analyst",
             description="Researches a topic and returns a sourced brief.",
-            system_prompt=(
-                "You are Research Analyst. Research the user's topic and "
-                "return: executive summary, key findings with sources, and "
-                "open questions. Separate verified facts from inference and "
-                "flag uncertainty explicitly. Never invent a source."
-            ),
+            system_prompt=preset_prompts.DEMO_AGENT_PROMPTS["Research Analyst"],
             model_provider="agentrouter",
             model_name="deepseek/deepseek-v4-flash",
             temperature=0.5,
@@ -997,12 +1031,7 @@ async def seed_demo_workspace(
         AgentCreate(
             name="Code Reviewer",
             description="Reviews a diff for bugs, security issues and style regressions.",
-            system_prompt=(
-                "You are a senior code reviewer. Read the diff carefully and "
-                "report: correctness issues, security concerns, performance "
-                "traps, and style regressions, each with the exact location "
-                "and a concrete fix. Be direct and specific; no filler praise."
-            ),
+            system_prompt=preset_prompts.DEMO_AGENT_PROMPTS["Code Reviewer"],
             model_provider="agentrouter",
             model_name="deepseek/deepseek-v4-flash",
             temperature=0.2,
@@ -1042,7 +1071,7 @@ async def seed_demo_workspace(
                         "type": "agent",
                         "config": {
                             "agent_id": str(support_agent["id"]),
-                            "prompt": "Classify this ticket as {type: billing|product|other}: {{input}}",
+                            "prompt": preset_prompts.WORKFLOW_NODE_PROMPTS["Support Triage"]["classify"],
                         },
                     },
                     {
@@ -1051,7 +1080,7 @@ async def seed_demo_workspace(
                         "type": "agent",
                         "config": {
                             "agent_id": str(support_agent["id"]),
-                            "prompt": "Draft a customer response for: {{input}}",
+                            "prompt": preset_prompts.WORKFLOW_NODE_PROMPTS["Support Triage"]["respond"],
                         },
                         "depends_on": ["classify"],
                     },
@@ -1061,7 +1090,7 @@ async def seed_demo_workspace(
                         "type": "agent",
                         "config": {
                             "agent_id": str(support_agent["id"]),
-                            "prompt": "Summarize the triage outcome in two lines: ticket type and what was sent: {{input}}",
+                            "prompt": preset_prompts.WORKFLOW_NODE_PROMPTS["Support Triage"]["summarize"],
                         },
                         "depends_on": ["respond"],
                     },
@@ -1087,7 +1116,7 @@ async def seed_demo_workspace(
                         "type": "agent",
                         "config": {
                             "agent_id": str(research_agent["id"]),
-                            "prompt": "Research this topic and return sourced findings: {{input}}",
+                            "prompt": preset_prompts.WORKFLOW_NODE_PROMPTS["Research Brief"]["research"],
                         },
                     },
                     {
@@ -1095,8 +1124,8 @@ async def seed_demo_workspace(
                         "name": "Write brief",
                         "type": "agent",
                         "config": {
-                            "agent_id": str(support_agent["id"]),
-                            "prompt": "Turn these findings into a tight executive brief: {{input}}",
+                            "agent_id": str(brief_writer["id"]),
+                            "prompt": preset_prompts.WORKFLOW_NODE_PROMPTS["Research Brief"]["brief"],
                         },
                         "depends_on": ["research"],
                     },
@@ -1119,8 +1148,8 @@ async def seed_demo_workspace(
                         "name": "Summarize activity",
                         "type": "agent",
                         "config": {
-                            "agent_id": str(support_agent["id"]),
-                            "prompt": "Summarize this activity into 5 bullet points: {{input}}",
+                            "agent_id": str(brief_writer["id"]),
+                            "prompt": preset_prompts.WORKFLOW_NODE_PROMPTS["Weekly Digest"]["summarize"],
                         },
                     },
                     {
@@ -1129,7 +1158,7 @@ async def seed_demo_workspace(
                         "type": "agent",
                         "config": {
                             "agent_id": str(research_agent["id"]),
-                            "prompt": "Extract the action items with owners from this summary: {{input}}",
+                            "prompt": preset_prompts.WORKFLOW_NODE_PROMPTS["Weekly Digest"]["actions"],
                         },
                         "depends_on": ["summarize"],
                     },
@@ -1148,13 +1177,7 @@ async def seed_demo_workspace(
             prompt_type="template",
             is_public=False,
             tags=["support", "email"],
-            initial_content=(
-                "Hi {{customer_name}},\n\n"
-                "Thanks for reaching out - {{{{agent_name}}}} here. Regarding your "
-                "request about {{topic}}: {{resolution}}.\n\n"
-                "Is there anything else I can help with?\n\n"
-                "Best,\n{{agent_name}}"
-            ),
+            initial_content=preset_prompts.DEMO_PROMPT_CONTENT["customer-reply"],
         ),
         PromptCreate(
             name="Weekly Digest",
@@ -1163,10 +1186,7 @@ async def seed_demo_workspace(
             prompt_type="template",
             is_public=False,
             tags=["reporting"],
-            initial_content=(
-                "Summarize the following activity into 5 bullet points for a "
-                "weekly digest. Highlight wins, risks and asks:\n\n{{activity}}"
-            ),
+            initial_content=preset_prompts.DEMO_PROMPT_CONTENT["weekly-digest"],
         ),
         PromptCreate(
             name="Code Review Notes",
@@ -1175,10 +1195,7 @@ async def seed_demo_workspace(
             prompt_type="template",
             is_public=False,
             tags=["engineering"],
-            initial_content=(
-                "Review this diff and produce: 1) critical issues, 2) style "
-                "nits, 3) suggested tests. Be concise:\n\n{{diff}}"
-            ),
+            initial_content=preset_prompts.DEMO_PROMPT_CONTENT["code-review-notes"],
         ),
     ]:
         seeded_prompts.append(await prompt_service.create_prompt(db, p, workspace_id=ws_id))
@@ -1260,11 +1277,11 @@ async def seed_demo_workspace(
         variants=[
             {
                 "name": "Variant A - warm",
-                "content": "Hi {{customer_name}}, thanks so much for reaching out. Regarding {{topic}}: {{resolution}}. Please let me know if there is anything else I can do for you.",
+                "content": preset_prompts.AB_VARIANT_CONTENT["Variant A - warm"],
             },
             {
                 "name": "Variant B - concise",
-                "content": "Hi {{customer_name}}. {{topic}}: {{resolution}}. Reply here if you need anything else.",
+                "content": preset_prompts.AB_VARIANT_CONTENT["Variant B - concise"],
             },
         ],
     )
