@@ -508,7 +508,19 @@ def create_local_user(
     validate_local_password(db, password)
 
     is_first_user = db.count(USERS) == 0
-    if not is_first_user and not operator_claimed:
+    # First-account bootstrap is only for a fresh install that still
+    # needs its operator. It must never fire on a public demo or after
+    # setup already completed (headless AGENTOS_ADMIN_EMAIL bootstrap):
+    # on an ephemeral database every restart empties the user table, so
+    # an unconditional first-user rule would hand superuser to the
+    # first visitor after each restart despite closed registration.
+    bootstrap_allowed = bool(
+        is_first_user
+        and not operator_claimed
+        and not settings.is_demo_mode
+        and not deployment.is_setup_completed(db)
+    )
+    if not bootstrap_allowed and not operator_claimed:
         if (
             not deployment.is_registration_open(db)
             and not has_pending_invite(db, email)
@@ -519,8 +531,8 @@ def create_local_user(
 
     # Admin only where ownership is proved: first-account bootstrap or
     # the operator's setup-token claim. Never by email match alone.
-    is_superuser = bool(is_first_user or operator_claimed)
-    is_verified = bool(is_first_user or operator_claimed)
+    is_superuser = bool(bootstrap_allowed or operator_claimed)
+    is_verified = bool(bootstrap_allowed or operator_claimed)
     username = _unique_username(db, email.split("@")[0] or "user")
     user = AttrDict(
         {
@@ -539,7 +551,7 @@ def create_local_user(
         }
     )
     db.add(USERS, user)
-    if is_first_user:
+    if bootstrap_allowed:
         # Bootstrap complete: a Firebase-less install now has its admin,
         # so first-run setup is done even if the wizard never ran.
         try:

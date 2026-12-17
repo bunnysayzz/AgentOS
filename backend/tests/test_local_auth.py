@@ -134,3 +134,30 @@ async def test_ready_reports_backend(local_auth_client):
     body = resp.json()
     assert body["status"] == "ready"
     assert body["storage_backend"] == settings.effective_storage_backend
+
+
+async def test_demo_mode_first_signup_blocked_when_registration_closed(
+    local_auth_client, firestore_client, monkeypatch
+):
+    """Public demo on an empty (ephemeral) DB: no first-user superuser."""
+    monkeypatch.setattr(settings, "AGENTOS_MODE", "demo")
+    FirestoreDB(client=firestore_client).set(
+        deployment_module.DEPLOYMENT_SETTINGS,
+        deployment_module.DEPLOYMENT_DOC_ID,
+        {"registration_open": False},
+    )
+    resp = await _signup(local_auth_client, "visitor@example.com")
+    assert resp.status_code == 401, resp.text
+
+
+async def test_setup_completed_first_signup_blocked_when_registration_closed(
+    local_auth_client, firestore_client
+):
+    """Headless setup done but no users yet (ephemeral DB): still closed."""
+    FirestoreDB(client=firestore_client).set(
+        deployment_module.DEPLOYMENT_SETTINGS,
+        deployment_module.DEPLOYMENT_DOC_ID,
+        {"registration_open": False, "setup_completed": True},
+    )
+    resp = await _signup(local_auth_client, "visitor@example.com")
+    assert resp.status_code == 401, resp.text
