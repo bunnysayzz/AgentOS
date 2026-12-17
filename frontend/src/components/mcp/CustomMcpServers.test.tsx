@@ -4,6 +4,8 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import CustomMcpServers from './CustomMcpServers'
 
+import { useAuthStore } from '@/stores/authStore'
+
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }))
@@ -42,6 +44,7 @@ const SERVER = {
 
 describe('CustomMcpServers', () => {
   beforeEach(() => {
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never })
     vi.clearAllMocks()
   })
 
