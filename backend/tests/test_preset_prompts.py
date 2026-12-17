@@ -133,3 +133,39 @@ async def test_refresh_updates_stale_public_and_demo_presets(db_session):
 
     again = await demo_service.seed_public_content(db)
     assert not again.get("presets_refreshed")
+
+
+@pytest.mark.asyncio
+async def test_refresh_reaches_published_gallery_agents(db_session):
+    """Live gallery agents were published from a seeded demo copy and
+    kept the old one liners; refresh must reach them, but a long
+    user edited prompt with a preset name stays untouched."""
+    from app.core.collections import AGENTS
+    from app.core.db import stamp
+
+    db = db_session
+    stale = stamp({
+        "workspace_id": "some-user-workspace",
+        "name": "Brief Writer",
+        "system_prompt": "You are Brief Writer. Convert notes.",
+        "published": True,
+        "status": "active",
+    })
+    db.add(AGENTS, stale)
+    edited = stamp({
+        "workspace_id": "some-user-workspace",
+        "name": "Support Hero",
+        "system_prompt": "My own long prompt. " * 60,
+        "published": True,
+        "status": "active",
+    })
+    db.add(AGENTS, edited)
+
+    result = await demo_service.seed_public_content(db)
+    assert "agent:Brief Writer" in (result.get("presets_refreshed") or [])
+    assert db.get(AGENTS, str(stale["id"]))["system_prompt"] == (
+        preset_prompts.DEMO_AGENT_PROMPTS["Brief Writer"]
+    )
+    assert db.get(AGENTS, str(edited["id"]))["system_prompt"].startswith(
+        "My own long prompt."
+    )
