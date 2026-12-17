@@ -2,6 +2,16 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.33 - 2026-12-17
+
+- Guest gallery no longer comes up empty on first hit. The demo
+  workspace seeds lazily and its published agents are the guest
+  gallery, so a guest landing straight on /gallery (or racing the
+  app shell after a restart wiped the ephemeral demo database) got
+  an empty list. REST and GraphQL gallery lists now ensure the demo
+  seed before listing, for guests only. Signed-in users still never
+  see demo agents.
+
 ## v0.4.32 - 2026-12-17
 
 - Guest visual QA fixes: tab bars are compact and content-sized
