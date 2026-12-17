@@ -214,32 +214,22 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   // hardcoded dark mode, so dots, edges, controls, and minimap match
   // the light theme instead of floating dark on white.
   const theme = useUIStore((s) => s.theme)
-  // V-P1-9: whether the inspector is floating as an overlay (narrow
-  // screens). The minimap shifts left when it is, so the overlay does
-  // not cover it. Below lg the overlay only shows while its toggle is
-  // open; from lg to 1400px it always shows.
+  // Whether the inspector floats as an overlay (narrow screens).
+  // The minimap shifts left while it is open, so the overlay does
+  // not cover it. The overlay only shows while open below 1400px.
   const [narrowCanvas, setNarrowCanvas] = useState(false)
-  const [belowLg, setBelowLg] = useState(false)
   useEffect(() => {
     // jsdom (unit tests) has no matchMedia: narrow stays false there
     // and the minimap keeps its default spot.
     if (typeof window.matchMedia !== 'function') return
     const mq = window.matchMedia(NARROW_CANVAS_QUERY)
-    const mqLg = window.matchMedia('(max-width: 1023px)')
-    const onChange = () => {
-      setNarrowCanvas(mq.matches)
-      setBelowLg(mqLg.matches)
-    }
+    const onChange = () => setNarrowCanvas(mq.matches)
     onChange()
     if (mq.addEventListener) mq.addEventListener('change', onChange)
     else mq.addListener(onChange)
-    if (mqLg.addEventListener) mqLg.addEventListener('change', onChange)
-    else mqLg.addListener(onChange)
     return () => {
       if (mq.removeEventListener) mq.removeEventListener('change', onChange)
       else mq.removeListener(onChange)
-      if (mqLg.removeEventListener) mqLg.removeEventListener('change', onChange)
-      else mqLg.removeListener(onChange)
     }
   }, [])
   // V-P1-6: fit the viewport to the graph after a template apply,
@@ -736,13 +726,14 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   // below and the empty-state hint: one shared check, not two.
   const isEmptyCanvas = nodes.every((n) => n.id === 'trigger')
 
-  // V-P2-7 / V-P1-9: the minimap sits bottom-right, directly under
-  // the test drawer (320px) and under the inspector when it floats as
-  // an overlay below 1400px (288px). Shift it left of whichever panel
-  // is open, so opening Run/Test never hides it. Below lg the
-  // inspector overlay only shows while its toggle is open.
-  const inspectorOverlayOpen = narrowCanvas && (!belowLg || inspectorOpen)
-  const minimapClearance = testDrawerOpen ? 336 : inspectorOverlayOpen ? 304 : 0
+  // The minimap sits bottom-right, directly under the test drawer
+  // (320px) and under the inspector when it floats as an overlay
+  // below 1400px (320px). Shift it left of whichever panel is open,
+  // so opening Run/Test never hides it. The inspector overlay only
+  // shows while open at every narrow width now; treating it as
+  // always open panned selected nodes left under the palette.
+  const inspectorOverlayOpen = narrowCanvas && inspectorOpen
+  const minimapClearance = testDrawerOpen ? 336 : inspectorOverlayOpen ? 336 : 0
   const minimapStyle = minimapClearance > 0 ? { right: minimapClearance } : undefined
 
   // When the inspector floats as an overlay (narrow canvas), a node
@@ -757,7 +748,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     if (!node || !el) return
     const vp = reactFlow.getViewport()
     const nodeRight = (node.position.x + NODE_WIDTH) * vp.zoom + vp.x
-    const visibleRight = el.clientWidth - 288
+    const visibleRight = el.clientWidth - 320
     const overflow = nodeRight - visibleRight
     if (overflow <= 0) return
     reactFlow.setViewport({ x: vp.x - overflow - 8, y: vp.y, zoom: vp.zoom })
