@@ -267,7 +267,11 @@ async def demo_chat(
             )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Demo chat failed. Please try again.",
+            detail=(
+                "Demo chat is unavailable: the configured provider did not "
+                "answer. Sign in and add your own provider key, or paste "
+                "your own key in the chat box to use it for this session only."
+            ),
         )
     usage = result.get("usage") or {}
     return ChatCompletionResponse(

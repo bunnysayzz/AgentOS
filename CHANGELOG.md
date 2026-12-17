@@ -2,6 +2,13 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.36 - 2026-12-17
+
+- Demo chat unavailable state is honest about which failure it is. A
+  configured provider that does not answer now says so, instead of a
+  generic failure or a wrong no-key message, and the chat box offers
+  a session key either way.
+
 ## v0.4.35 - 2026-12-17
 
 - Guest pass fixes. A provider with no usable key no longer counts as
