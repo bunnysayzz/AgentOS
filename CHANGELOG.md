@@ -2,6 +2,14 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.27 - 2026-12-17
+
+- Buttons use one size scale everywhere: 36px default, 28px
+  small, fixed height and no label wrapping. Modal footers wrap
+  right-aligned instead of stretching actions into tall pills,
+  and the gallery detail modal uses short labels (Chat, Sign in
+  to clone, Cancel) in the shared button styles.
+
 ## v0.4.26 - 2026-12-17
 
 - Security: first local signup no longer becomes superuser on a

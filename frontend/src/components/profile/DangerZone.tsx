@@ -172,7 +172,7 @@ export function ReauthStep({
         type="button"
         onClick={() => void verify()}
         disabled={busy || ((method === 'password' || firebaseNeedsPassword) && !password) || ((method === 'totp' || method === 'email_code') && code.trim().length < 6)}
-        className="w-full px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-sm font-semibold disabled:opacity-50"
+        className="btn-danger w-full"
       >
         {busy ? 'Checking…' : 'Confirm it is me'}
       </button>
@@ -347,7 +347,7 @@ export default function DangerZone({ accountId, email }: DangerZoneProps) {
             type="button"
             onClick={() => void cancelDeletion()}
             disabled={busy}
-            className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold disabled:opacity-50"
+            className="btn-danger text-xs"
           >
             {busy ? 'Cancelling…' : 'Cancel deletion, keep my account'}
           </button>
@@ -442,12 +442,12 @@ export default function DangerZone({ accountId, email }: DangerZoneProps) {
                 <li>Export your data first if you want a copy. There is no undo after the grace period.</li>
               </ul>
               <div className="flex gap-2">
-                <button type="button" className="btn-secondary text-xs px-4 py-2 flex-1" onClick={() => setFlow('export')}>
+                <button type="button" className="btn-secondary text-xs" onClick={() => setFlow('export')}>
                   Export my data first
                 </button>
                 <button
                   type="button"
-                  className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold flex-1"
+                  className="btn-danger text-xs"
                   onClick={() => setDeleteStep(2)}
                 >
                   I understand, continue
@@ -488,7 +488,7 @@ export default function DangerZone({ accountId, email }: DangerZoneProps) {
                 type="button"
                 onClick={() => void doScheduleDelete()}
                 disabled={busy || confirmText.trim() !== 'DELETE' || confirmEmail.trim().toLowerCase() !== accountEmail.toLowerCase()}
-                className="w-full px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-sm font-semibold disabled:opacity-50"
+                className="btn-danger w-full"
               >
                 {busy ? 'Scheduling…' : 'Schedule deletion in 7 days'}
               </button>

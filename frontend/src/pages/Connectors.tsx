@@ -774,7 +774,7 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
               <button type="button" onClick={closeConnect} className="btn-secondary" disabled={connecting}>
                 Cancel
               </button>
-              <button type="submit" className="btn-primary flex-1" disabled={connecting}>
+              <button type="submit" className="btn-primary" disabled={connecting}>
                 {connecting ? 'Connecting...' : 'Connect'}
               </button>
             </div>
@@ -900,7 +900,7 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
               <button type="button" onClick={closeTry} className="btn-secondary" disabled={running}>
                 Close
               </button>
-              <button type="submit" className="btn-primary flex-1 flex items-center justify-center gap-2" disabled={running || !tryAction}>
+              <button type="submit" className="btn-primary flex items-center justify-center gap-2" disabled={running || !tryAction}>
                 <PlayIcon size={13} />
                 {running ? 'Running...' : 'Run action'}
               </button>

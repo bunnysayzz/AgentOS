@@ -315,8 +315,8 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
       wide
       footer={
         <>
-          <button onClick={onClose} className="btn-secondary flex-1">Cancel</button>
-          <button onClick={submit} disabled={submitting || !name.trim()} className="btn-primary flex-1">
+          <button onClick={onClose} className="btn-secondary">Cancel</button>
+          <button onClick={submit} disabled={submitting || !name.trim()} className="btn-primary">
             {submitting ? 'Saving…' : isEdit ? 'Save changes' : 'Create tool'}
           </button>
         </>

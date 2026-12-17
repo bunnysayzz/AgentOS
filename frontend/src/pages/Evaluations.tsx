@@ -8,7 +8,6 @@ import RequireWorkspace from '@/components/RequireWorkspace'
 import PageHeader from '@/components/PageHeader'
 import CreateModal from '@/components/CreateModal'
 import { toast } from '@/stores/toastStore'
-import { cn } from '@/utils/cn'
 import { apiErrorMessage } from '@/types/api'
 import SuiteList from '@/components/evaluations/SuiteList'
 import SuiteDetail from '@/components/evaluations/SuiteDetail'
@@ -152,7 +151,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
         actions={
           <button
             onClick={() => setShowCreateSuite(!showCreateSuite)}
-            className={cn('flex items-center gap-2 px-4 py-2 rounded-xl font-medium transition-all', showCreateSuite ? 'bg-surface-800 text-surface-300 border border-surface-700/50' : 'btn-primary')}
+            className={showCreateSuite ? 'btn-secondary' : 'btn-primary'}
           >
             {showCreateSuite ? <XIcon size={16} /> : <PlusIcon size={16} />}
             {showCreateSuite ? 'Cancel' : 'New Suite'}
@@ -168,7 +167,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
             <button
               onClick={() => { createSuite({ name: suiteName, description: suiteDesc || undefined }).catch(() => {}) }}
               disabled={!suiteName.trim() || creatingSuite}
-              className="btn-primary flex items-center gap-2 flex-1 justify-center"
+              className="btn-primary flex items-center gap-2 justify-center"
             >
               {creatingSuite ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <PlusIcon size={16} />}
               Create Suite

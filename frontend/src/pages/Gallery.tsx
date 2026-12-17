@@ -326,35 +326,35 @@ export default function Gallery() {
                 <button
                   onClick={() => clone(detail.id)}
                   disabled={cloning}
-                  className="btn-primary flex-1 flex items-center justify-center gap-2"
+                  className="btn-primary flex items-center justify-center gap-2"
                 >
                   {cloning ? (
                     <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                   ) : (
                     <RocketIcon size={15} />
                   )}
-                  Clone into my workspace
+                  Clone
                 </button>
               ) : (
                 <>
                   <button
                     onClick={() => setChatAgent({ id: detail.id, name: detail.name, description: detail.description ?? null, model_provider: detail.model_provider, model_name: detail.model_name })}
-                    className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-white transition-all"
-                    style={{ background: 'linear-gradient(120deg, #059669, #34d399)' }}
+                    className="btn-primary text-white"
+                    style={{ background: '#059669', color: '#ffffff' }}
                   >
                     <BotIcon size={15} />
-                    Chat with this agent
+                    Chat
                   </button>
                   <button
                     onClick={() => handleUse(detail)}
-                    className="btn-primary flex-1 flex items-center justify-center gap-2"
+                    className="btn-primary flex items-center justify-center gap-2"
                   >
                     <LogInIcon size={15} />
-                    Sign in to clone this agent
+                    Sign in to clone
                   </button>
                 </>
               )}
-              <button onClick={() => setDetail(null)} className="flex-1 px-4 py-2.5 rounded-xl text-sm font-medium bg-surface-700/30 border border-surface-600/20 text-surface-300 hover:bg-surface-700/50 transition-all">
+              <button onClick={() => setDetail(null)} className="btn-secondary">
                 Cancel
               </button>
             </>

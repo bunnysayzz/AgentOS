@@ -524,8 +524,8 @@ function OrchestratorsContent({ wsId }: { wsId: string }) {
           onClose={() => setShowCreate(false)}
           footer={
             <>
-              <button onClick={() => setShowCreate(false)} className="btn-secondary flex-1">Cancel</button>
-              <button onClick={() => create()} disabled={!canCreate || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
+              <button onClick={() => setShowCreate(false)} className="btn-secondary">Cancel</button>
+              <button onClick={() => create()} disabled={!canCreate || creating} className="btn-primary flex items-center justify-center gap-2">
                 {creating ? 'Creating...' : <><PlusIcon size={16} />Create orchestrator</>}
               </button>
             </>

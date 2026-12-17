@@ -60,7 +60,7 @@ export default function McpServerSection({ createdKey = null }: { createdKey?: s
             </code>
             <button
               onClick={copyUrl}
-              className="flex-shrink-0 flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-xs bg-surface-700/30 border border-surface-600/20 text-surface-300 hover:bg-surface-700/50 hover:text-surface-100 active:scale-[0.98] transition-all"
+              className="btn-secondary text-xs"
             >
               {copied ? <CheckCircleIcon size={14} className="text-emerald-400" /> : <CopyIcon size={14} />}
               {copied ? 'Copied' : 'Copy'}

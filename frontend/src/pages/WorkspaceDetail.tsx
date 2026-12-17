@@ -353,7 +353,7 @@ export default function WorkspaceDetail() {
           <button
             onClick={handleDelete}
             disabled={deleting}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-sm font-medium bg-red-500/10 border border-red-500/30 text-red-400 hover:bg-red-500/20 hover:border-red-500/50 disabled:opacity-50 transition-all flex-shrink-0"
+            className="btn-secondary text-red-400 border-red-500/30 hover:bg-red-500/10"
           >
             {deleting ? (
               <div className="w-4 h-4 border-2 border-red-400/30 border-t-red-400 rounded-full animate-spin" />

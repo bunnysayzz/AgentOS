@@ -85,6 +85,14 @@ describe('Gallery', () => {
     expect(screen.getByText('System prompt')).toBeInTheDocument()
     expect(screen.getByText(/Summarize the changes in this diff/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /sign in to clone/i })).toBeInTheDocument()
+    // Footer actions use the shared button scale, never flex-1
+    // pills that wrap long labels into tall blobs.
+    for (const name of [/^chat$/i, /sign in to clone/i, /^cancel$/i]) {
+      const btn = screen.getByRole('button', { name })
+      expect(btn.className).toMatch(/btn-(primary|secondary)/)
+      expect(btn.className).not.toContain('flex-1')
+      expect(btn.className).not.toContain('py-2.5')
+    }
   })
 
   it('card button opens the detail modal instead of cloning, guests sign in from there', async () => {
@@ -120,7 +128,7 @@ describe('Gallery', () => {
     expect(screen.getByText('System prompt')).toBeInTheDocument()
     expect(api.post).not.toHaveBeenCalled()
 
-    await user.click(screen.getByRole('button', { name: /clone into my workspace/i }))
+    await user.click(screen.getByRole('button', { name: /^clone$/i }))
 
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/gallery/agent-1/clone', { workspace_id: 'ws-selected' }))
     // Clone lands on the new agent's real detail route

@@ -157,7 +157,7 @@ function TrashContent({ wsId }: { wsId: string }) {
                           'Delete forever',
                         )
                       }
-                      className="px-4 py-2 rounded-full font-medium text-sm bg-red-600 hover:bg-red-500 text-white transition-all duration-200"
+                      className="btn-danger"
                       aria-label={`Permanently delete ${item.name}`}
                     >
                       Delete forever

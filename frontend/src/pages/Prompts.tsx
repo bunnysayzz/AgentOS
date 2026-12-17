@@ -266,11 +266,11 @@ function PromptsContent({ wsId }: { wsId: string }) {
               onClose={() => setShowNewVersion(false)}
               footer={
                 <>
-                  <button onClick={() => setShowNewVersion(false)} className="btn-secondary flex-1">Cancel</button>
+                  <button onClick={() => setShowNewVersion(false)} className="btn-secondary">Cancel</button>
                   <button
                     onClick={() => { createVersion(newVersionContent); setShowNewVersion(false) }}
                     disabled={!newVersionContent.trim()}
-                    className="btn-primary flex-1"
+                    className="btn-primary"
                   >
                     Create version
                   </button>
@@ -364,8 +364,8 @@ function PromptsContent({ wsId }: { wsId: string }) {
           onClose={() => setShowCreate(false)}
           footer={
             <>
-              <button onClick={() => setShowCreate(false)} className="btn-secondary flex-1">Cancel</button>
-              <button onClick={() => create({ ...form, slug: slugifyPrompt(form.name) })} disabled={!form.name.trim() || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
+              <button onClick={() => setShowCreate(false)} className="btn-secondary">Cancel</button>
+              <button onClick={() => create({ ...form, slug: slugifyPrompt(form.name) })} disabled={!form.name.trim() || creating} className="btn-primary flex items-center justify-center gap-2">
                 {creating ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><PlusIcon size={16} />Create</>}
               </button>
             </>

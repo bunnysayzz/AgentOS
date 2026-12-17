@@ -349,7 +349,7 @@ export default function CustomMcpServers({ wsId, hasWorkspaces, prefill, onPrefi
             <button
               onClick={() => saveMutation.mutate(buildBody())}
               disabled={!canVerify || saveMutation.isPending}
-              className="btn-primary flex items-center justify-center gap-2 text-sm w-full sm:w-auto sm:flex-1"
+              className="btn-primary flex items-center justify-center gap-2 text-sm w-full sm:w-auto"
             >
               {saveMutation.isPending ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <PlusIcon size={15} />}
               {saveMutation.isPending ? 'Saving…' : 'Save server'}

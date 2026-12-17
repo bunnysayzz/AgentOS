@@ -282,8 +282,8 @@ function TelemetryContent({ wsId }: { wsId: string }) {
               onClose={() => setShowCreateEvent(false)}
               footer={
                 <>
-                  <button onClick={() => setShowCreateEvent(false)} className="btn-secondary flex-1">Cancel</button>
-                  <button onClick={() => createEvent()} disabled={!eventForm.event_name.trim() || creatingEvent} className="btn-primary flex-1 flex items-center justify-center gap-2">
+                  <button onClick={() => setShowCreateEvent(false)} className="btn-secondary">Cancel</button>
+                  <button onClick={() => createEvent()} disabled={!eventForm.event_name.trim() || creatingEvent} className="btn-primary flex items-center justify-center gap-2">
                     {creatingEvent ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><SendIcon size={14} />Log</>}
                   </button>
                 </>

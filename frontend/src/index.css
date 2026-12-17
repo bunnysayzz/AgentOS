@@ -348,10 +348,31 @@
     font-family: 'Instrument Serif', Georgia, serif;
   }
 
-  /* ─── Buttons - pills, flat, one accent ────────────────── */
-  .btn-primary {
-    @apply px-4 py-2 rounded-full font-medium text-sm transition-all duration-200
+  /* ─── Buttons - one size scale everywhere ─────────────────
+     Default 36px tall, text-xs variant 28px. Fixed height plus
+     nowrap: a long label can never wrap into a tall pill, and
+     buttons in a row always line up. Width is auto unless a
+     caller explicitly asks for w-full; modal footers wrap. */
+  .btn-primary,
+  .btn-secondary,
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-1.5 px-4 rounded-full
+           font-medium text-sm whitespace-nowrap shrink-0 max-w-full
+           transition-all duration-200
            disabled:opacity-50 disabled:cursor-not-allowed;
+    height: 2.25rem;
+    line-height: 1;
+  }
+
+  .btn-primary.text-xs,
+  .btn-secondary.text-xs,
+  .btn-danger.text-xs {
+    height: 1.75rem;
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+  }
+
+  .btn-primary {
     color: #111111;
     background: #f5c84c;
   }
@@ -374,10 +395,16 @@
   }
 
   .btn-secondary {
-    @apply px-4 py-2 rounded-full bg-surface-800 hover:bg-surface-700
-           text-surface-200 font-medium text-sm transition-all duration-200
-           border border-surface-700/50
-           disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply bg-surface-800 hover:bg-surface-700
+           text-surface-200 border border-surface-700/50;
+  }
+
+  .btn-danger {
+    @apply bg-red-600 hover:bg-red-500 text-white;
+  }
+
+  .btn-danger:active {
+    transform: scale(0.97);
   }
 
   .btn-secondary:hover {
