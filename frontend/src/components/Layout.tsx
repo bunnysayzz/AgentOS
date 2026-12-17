@@ -151,14 +151,25 @@ export default function Layout() {
       </button>
 
       <main className={cn(
-        'min-h-screen transition-[margin] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]',
+        'min-h-screen min-w-0 transition-[margin] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]',
         'md:ml-[var(--sidebar-width)]',
         'pt-14 md:pt-0',
       )}>
         {/* Content caps at 1280px and stays centered. Form-style pages
               (Settings, Invites, Privacy, Terms) use max-w-3xl (768px)
               instead, on purpose: long forms stay readable at one width. */}
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8">
+        <div
+          className={cn(
+            'mx-auto px-4 sm:px-6 py-4 sm:py-6',
+            // The workflow canvas is a workspace, not a reading page:
+            // the 1280px cap plus wide padding starved it at narrow
+            // desktop widths and pushed the sidebar edge off screen.
+            // Canvas pages get the full column with tighter padding.
+            isCanvasTab
+              ? 'max-w-[1600px] lg:px-6 lg:py-5'
+              : 'max-w-[1280px] lg:px-8 lg:py-8',
+          )}
+        >
           {/* Page transitions - enter fade only, no exit animation.
               The old AnimatePresence mode="popLayout" popped the leaving
               page out of flow with a frozen position snapshot: any layout

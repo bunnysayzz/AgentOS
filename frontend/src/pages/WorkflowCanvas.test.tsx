@@ -122,6 +122,27 @@ describe('canvas visual fixes (V)', () => {
     expect(banner.closest('.react-flow')).toBeNull()
   })
 
+  it('palette labels stay readable, minimap is small, save trigger is 36px', async () => {
+    await renderCanvas(workflowWithDag({ nodes: [], edges: [] }))
+    const container = document.body
+    // No icon rail: the label is rendered and never hidden by a
+    // narrow-width class, and the button is a full 44px row.
+    const paletteButton = screen.getByTestId('palette-node-agent')
+    expect(paletteButton).toHaveTextContent('Agent')
+    expect(paletteButton.className).toContain('min-h-11')
+    expect(paletteButton.innerHTML).not.toContain('1400px')
+    expect(paletteButton.innerHTML).not.toContain('truncate')
+    // Minimap carries the clean small styling hook.
+    const minimap = container.querySelector('.react-flow__minimap')
+    expect(minimap?.className).toContain('canvas-minimap')
+    // Save trigger is a normal 36px button, not a full width pill.
+    const save = screen.getByTestId('trigger-save')
+    expect(save.className).toContain('h-9')
+    expect(save.className).not.toContain('w-full')
+    // Inspector panel is solid, not translucent pale.
+    expect(container.innerHTML).not.toContain('bg-surface-900/50')
+  })
+
   // V-P2-8 has no unit test on purpose: the minimap renders no nodes
   // in jsdom (the pane measures 0x0), so there is nothing to assert a
   // fill on. The nodeColor prop itself is typechecked and the color

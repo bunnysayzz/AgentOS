@@ -10,7 +10,7 @@ import { useCanvasStore } from '@/stores/canvas'
 import { cn } from '@/utils/cn'
 
 function GroupIcon({ group, nodeType }: { group: string | null; nodeType: string }) {
-  const size = 16
+  const size = 18
   if (nodeType === 'condition' || nodeType === 'switch' || nodeType === 'merge' || nodeType === 'loop') {
     return <GitBranchIcon size={size} />
   }
@@ -99,14 +99,14 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
     <div className="flex flex-col items-center">
     <div
       className={cn(
-        'group relative w-[220px] rounded-xl border border-surface-600 bg-surface-900 shadow-lg',
+        'group relative w-[240px] rounded-xl border border-surface-600 bg-surface-900 shadow-lg',
         'border-l-4',
         border,
         selected && 'ring-2 ring-primary-400',
         hasError && 'border-red-500/60',
         // V-P2-1: unconfigured nodes fade, disabled nodes get a dashed
         // border plus muted, stale (warning) nodes a yellow left edge.
-        isUnconfigured && 'opacity-60',
+        isUnconfigured && 'opacity-80',
         d.disabled && 'border-dashed opacity-70',
         isStale && 'border-l-amber-400',
         runRing,
@@ -156,7 +156,7 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
       </div>
       <div className="px-3 pb-2.5 pt-0.5">
         {showDetail && (
-          <p className="text-[11px] text-surface-500 truncate" title={detail}>
+          <p className="text-xs text-surface-400 truncate" title={detail}>
             {detail}
           </p>
         )}
@@ -323,7 +323,7 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
       <div
         className={cn(
           'flex flex-col items-center',
-          isUnconfigured && 'opacity-60',
+          isUnconfigured && 'opacity-80',
           d.disabled && 'opacity-70',
         )}
         data-testid={`subslots-${id}`}
@@ -447,7 +447,7 @@ export function TriggerNode({ data }: NodeProps) {
   const d = data as unknown as CanvasNodeData
   return (
     <div
-      className="relative w-[220px] rounded-xl border border-amber-500/50 bg-amber-500/10 shadow-lg px-3 py-2.5"
+      className="relative w-[240px] rounded-xl border border-amber-500/50 bg-amber-500/10 shadow-lg px-3 py-2.5"
       data-testid="canvas-node-trigger"
     >
       <div className="flex items-center gap-2">

@@ -825,7 +825,7 @@ export function TriggerSettings({ wsId, workflow }: { wsId: string; workflow: Wo
         type="button"
         onClick={save}
         disabled={saveTrigger.isPending}
-        className="btn-primary text-xs py-1.5 px-3 w-full"
+        className="btn-primary h-9 px-4 rounded-lg text-sm disabled:opacity-60"
         data-testid="trigger-save"
       >
         {saveTrigger.isPending ? 'Saving…' : 'Save trigger'}
@@ -975,7 +975,7 @@ export default function NodeInspector({
         <button
           type="button"
           onClick={onCloseOverlay}
-          className="lg:hidden text-surface-400 hover:text-white text-xs shrink-0 px-1.5"
+          className="min-[1401px]:hidden text-surface-400 hover:text-white text-xs shrink-0 px-1.5"
           aria-label="Close inspector"
         >
           ✕
@@ -998,15 +998,18 @@ export default function NodeInspector({
   // sibling: side by side with the palette it leaves the pane zero
   // width at 375/768px and under one node at 1024px.
   const panelClass = cn(
-    // V-P2-13: surface-600 keeps the panel edge visible in light mode,
-    // where surface-800 is nearly white.
-    'w-72 shrink-0 border-l border-surface-600 bg-surface-900/50 p-4 space-y-4 overflow-y-auto',
-    'max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl max-lg:bg-surface-900',
-    // V-P1-9: from lg to 1400px the panel floats as an overlay instead
-    // of squeezing the canvas. Below lg the responsive overlay above
-    // owns it, so the rail only applies from lg up.
+    // Solid background, never translucent: the old bg-surface-900/50
+    // over the canvas dots read as a pale washed out panel, and its
+    // text looked disabled even when it was not.
+    'w-80 max-w-[85vw] shrink-0 border-l border-surface-600 bg-surface-900 p-4 space-y-4 overflow-y-auto',
+    'max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl',
+    // From lg to 1400px the panel floats as an overlay instead of
+    // squeezing the canvas, and only while open: it used to sit over
+    // the right of the canvas permanently at narrow desktop widths,
+    // covering nodes. Tapping a node or the Inspector toggle opens
+    // it; above 1400px it is a normal side panel again.
     'lg:max-[1400px]:absolute lg:max-[1400px]:inset-y-0 lg:max-[1400px]:right-0 lg:max-[1400px]:z-30 lg:max-[1400px]:shadow-2xl',
-    !overlayOpen && 'max-lg:hidden',
+    !overlayOpen && 'max-[1400px]:hidden',
   )
 
   if (tab === 'help') {

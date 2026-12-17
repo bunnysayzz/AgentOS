@@ -2,13 +2,20 @@
 
 Creates a fully-populated workspace for a user so the product is never an
 empty shell on first sign-in: four agents (three published to the public
-gallery), three workflows, versioned prompt templates, reusable tools,
-conversation memory, an evaluation suite, an A/B test, a budget and an
-IaC export artifact. It also seeds the global public tools and public
-prompts guests see without signing in, so /tools/public and
-/prompts/public return real content instead of empty lists.
+gallery), six workflows, two agent teams, two orchestrators, versioned
+prompt templates, reusable tools, knowledge documents, conversation
+memory, example artifacts, an evaluation suite, an A/B test, a budget,
+a disabled example MCP server and an IaC export artifact. It also seeds
+the global public tools and public prompts guests see without signing
+in, so /tools/public and /prompts/public return real content instead of
+empty lists. Connectors stay disconnected on purpose: the catalog is
+guest readable and a seeded connection would fake credentials that do
+not exist.
 Idempotent: if the user already has a ``demo-workspace`` workspace, returns it
-instead of duplicating (same slug + same owner).
+instead of duplicating (same slug + same owner). Workspaces seeded
+before a preset existed are backfilled by name on startup and on
+ensure, so a live demo that persists across deploys still gains new
+preset content instead of waiting for a reset.
 """
 
 import logging
@@ -20,14 +27,21 @@ from app.core.collections import (
     AB_RESULTS,
     AB_TESTS,
     AB_VARIANTS,
+    AGENT_TEAMS,
     AGENTS,
     ARTIFACTS,
+    CONNECTOR_APPROVALS,
+    CONNECTOR_CONNECTIONS,
+    CUSTOM_MCP_SERVERS,
     EVAL_RESULTS,
     EVAL_RUNS,
     EVAL_SUITES,
+    KNOWLEDGE_CHUNKS,
+    KNOWLEDGE_DOCUMENTS,
     MEMBERS,
     MEMORY,
     ORDERS,
+    ORCHESTRATORS,
     PROMPT_VERSIONS,
     PROMPTS,
     RUN_STEPS,
@@ -38,7 +52,7 @@ from app.core.collections import (
     WORKFLOWS,
     WORKSPACES,
 )
-from app.core.db import AnyDB, now_iso
+from app.core.db import AnyDB, now_iso, stamp
 from app.core.enums import AgentStatus
 from app.schemas.agent import AgentCreate
 from app.schemas.artifact import ArtifactCreate
@@ -51,11 +65,14 @@ from app.services import (
     ab_testing,
     preset_prompts,
     agent_service,
+    agent_team_service,
     artifact_service,
     budget_service,
     eval_service,
     iac_service,
+    knowledge_service,
     memory_service,
+    orchestrator_service,
     prompt_service,
     tool_service,
     workflow_service,
@@ -136,8 +153,9 @@ async def seed_public_demo_workspace(
     Idempotent: an existing demo workspace is returned, never duplicated.
     The workspace is flagged ``is_demo`` so guest reads can find it even
     when its slug was suffixed. Content is the same real seed as a
-    signed-in user's demo workspace (4 agents, 3 published, 3 workflows,
-    prompts, tools, memory, eval suite, A/B draft, budget, IaC artifact).
+    signed-in user's demo workspace (4 agents, 3 published, 6 workflows,
+    2 teams, 2 orchestrators, prompts, tools, knowledge, memory,
+    artifacts, eval suite, A/B draft, budget, IaC artifact).
 
     ``force_new`` always seeds a fresh workspace: the reset path uses it
     so the replacement is complete before the old one is deleted.
@@ -148,6 +166,7 @@ async def seed_public_demo_workspace(
             if not existing.get("is_demo"):
                 existing["is_demo"] = True
                 db.set(WORKSPACES, existing["id"], dict(existing))
+            await _backfill_demo_presets(db, existing)
             return existing
     ws = await seed_demo_workspace(db, DEMO_OWNER, force_new=force_new)
     # Re-read the row before flagging it: the seed writes the budget (and
@@ -165,9 +184,16 @@ async def seed_public_demo_workspace(
 
 
 async def ensure_demo_workspace(db: AnyDB) -> dict:
-    """Return the demo workspace, seeding it on first use (locked)."""
+    """Return the demo workspace, seeding it on first use (locked).
+
+    An existing workspace seeded before the current presets existed is
+    backfilled here too, not only on a fresh seed: the live demo
+    persists across deploys, so new preset content has to reach it
+    without waiting for the hourly reset. The version flag keeps this
+    a no-op once the backfill has run.
+    """
     existing = await get_demo_workspace(db)
-    if existing is not None:
+    if existing is not None and existing.get("demo_presets_version"):
         return existing
     async with _get_demo_seed_lock():
         return await seed_public_demo_workspace(db)
@@ -222,6 +248,26 @@ async def demo_workspace_summary(db: AnyDB) -> dict | None:
             "tools": await tool_service.count_workspace_tools(db, ws_id),
             "memory_entries": len(db.query(MEMORY, "workspace_id", ws_id)),
             "artifacts": len(db.query(ARTIFACTS, "workspace_id", ws_id)),
+            "agent_teams": len([
+                r for r in db.query(AGENT_TEAMS, "workspace_id", ws_id)
+                if not r.get("deleted_at")
+            ]),
+            "orchestrators": len([
+                r for r in db.query(ORCHESTRATORS, "workspace_id", ws_id)
+                if not r.get("deleted_at")
+            ]),
+            "knowledge_documents": len([
+                r for r in db.query(KNOWLEDGE_DOCUMENTS, "workspace_id", ws_id)
+                if not r.get("deleted_at")
+            ]),
+            "mcp_servers": len(db.query(CUSTOM_MCP_SERVERS, "workspace_id", ws_id)),
+            # Always 0 in the demo by design: the connector catalog is
+            # guest readable, but no connection is seeded, so nothing
+            # fakes credentials a guest could run.
+            "connector_connections": len([
+                r for r in db.query(CONNECTOR_CONNECTIONS, "workspace_id", ws_id)
+                if not r.get("deleted_at")
+            ]),
         },
         "published_agents": published,
     }
@@ -251,6 +297,13 @@ async def _delete_demo_workspace(db: AnyDB, ws_id: str) -> None:
     are left alone."""
     for coll in (
         AGENTS,
+        AGENT_TEAMS,
+        ORCHESTRATORS,
+        CUSTOM_MCP_SERVERS,
+        CONNECTOR_CONNECTIONS,
+        CONNECTOR_APPROVALS,
+        KNOWLEDGE_DOCUMENTS,
+        KNOWLEDGE_CHUNKS,
         RUNS,
         RUN_STEPS,
         WORKFLOWS,
@@ -828,6 +881,23 @@ async def _refresh_preset_content(db: AnyDB) -> list[str]:
                 row["updated_at"] = now_iso()
                 db.set(WORKFLOWS, row["id"], dict(row))
                 refreshed.append(f"workflow:{row['name']}")
+    # Preset completeness backfill: a demo workspace seeded before the
+    # teams, orchestrators, extra workflows, knowledge docs, memory,
+    # artifacts and the example MCP server existed gains them here, on
+    # startup, by name. Without this they would only reach fresh
+    # installs and the next hourly reset. Best effort per workspace: a
+    # signed-in copy whose owner deleted a preset agent must not break
+    # the startup seed for everyone else.
+    for ws_id in demo_ids:
+        ws_row = db.get(WORKSPACES, ws_id)
+        if ws_row is None:
+            continue
+        try:
+            created = await _backfill_demo_presets(db, ws_row, force=True)
+        except Exception:
+            logger.exception("Demo preset backfill failed for %s", ws_id)
+            continue
+        refreshed.extend(f"preset:{name}" for name in created)
     return refreshed
 
 
@@ -902,6 +972,7 @@ async def seed_demo_workspace(
         # the suffixed slug never matched the lookup. Rename the extras
         # (never delete them) and return the oldest copy.
         await _rename_duplicate_demo_copies(db, user, str(existing["id"]))
+        await _backfill_demo_presets(db, existing)
         return existing
 
     # ─── 1. Workspace ────────────────────────────────────────────────
@@ -1258,6 +1329,12 @@ async def seed_demo_workspace(
     ]:
         await memory_service.create_entry(db, entry, workspace_id=ws_id, agent_id=str(support_agent["id"]))
 
+    # ─── 6b. Teams, orchestrators, extra workflows, knowledge ───────
+    # One idempotent backfill creates them, shared with the startup
+    # refresh so fresh and already seeded demo workspaces converge on
+    # exactly the same preset set.
+    await _backfill_demo_presets(db, ws, force=True)
+
     # ─── 7. Evaluation, A/B test, budget, IaC artifact ───────────────
     # A real eval suite with concrete cases for the support agent. No run
     # is recorded here: a run score without running the agent would be fake.
@@ -1350,3 +1427,378 @@ async def seed_demo_workspace(
 
     logger.info("Seeded demo workspace %s for user %s", ws_id, user.get("id"))
     return ws
+
+
+# ─── Preset completeness backfill ────────────────────────────────────
+# Everything a guest should find already built in the demo: agent
+# teams, orchestrators, three more multi node workflows, knowledge
+# documents, extra memory and artifacts, and one disabled example MCP
+# server. Created by name only when missing, so fresh seeds, the
+# startup refresh and ensure all converge without duplicates. Agent
+# nodes only in every workflow: a guest run never needs a webhook URL,
+# a connector credential or any other external write. Connectors are
+# deliberately not seeded as a connection; the catalog is already
+# guest readable and a fake connected row would invent credentials.
+
+DEMO_PRESETS_VERSION = 1
+
+# (workflow name, description, [(node id, node name, agent name, depends_on)])
+DEMO_EXTRA_WORKFLOWS: list[tuple[str, str, list[tuple[str, str, str, list[str]]]]] = [
+    (
+        "Code Review Pipeline",
+        "Reviews a diff, writes the test plan that proves it, then drafts the merge summary.",
+        [
+            ("review", "Review change", "Code Reviewer", []),
+            ("test_plan", "Write test plan", "Code Reviewer", ["review"]),
+            ("summary", "Merge summary", "Brief Writer", ["test_plan"]),
+        ],
+    ),
+    (
+        "Content Pipeline",
+        "Researches a topic, drafts the piece from the findings, then polishes it for publication.",
+        [
+            ("research", "Research topic", "Research Analyst", []),
+            ("draft", "Draft piece", "Brief Writer", ["research"]),
+            ("polish", "Polish draft", "Brief Writer", ["draft"]),
+        ],
+    ),
+    (
+        "Incident Escalation",
+        "Triages an incident, assesses impact, drafts the customer update, then the postmortem skeleton.",
+        [
+            ("triage", "Triage incident", "Support Hero", []),
+            ("impact", "Assess impact", "Research Analyst", ["triage"]),
+            ("customer_update", "Customer update", "Support Hero", ["impact"]),
+            ("postmortem", "Postmortem skeleton", "Brief Writer", ["customer_update"]),
+        ],
+    ),
+]
+
+# (team name, description, supervisor agent, [(member agent, role, description)])
+DEMO_TEAMS: list[tuple[str, str, str, list[tuple[str, str, str]]]] = [
+    (
+        "Support Squad",
+        "Support Hero leads, Research Analyst digs up the facts, Brief Writer tightens the reply. "
+        "Give it a hard ticket and watch the handoffs in the trace.",
+        "Support Hero",
+        [
+            (
+                "Research Analyst",
+                "knowledge researcher",
+                "Searches the knowledge base and memory for the policy, order facts and prior context behind a ticket. Never invents a source.",
+            ),
+            (
+                "Brief Writer",
+                "reply editor",
+                "Turns the findings into a short customer reply that leads with the answer and ends with one clear next step.",
+            ),
+        ],
+    ),
+    (
+        "Delivery Squad",
+        "Brief Writer leads a delivery review: Research Analyst checks the evidence, Code Reviewer checks the change. "
+        "Good for a launch note, a status update or a risky diff.",
+        "Brief Writer",
+        [
+            (
+                "Research Analyst",
+                "evidence checker",
+                "Verifies every claim, number and date against sources and flags anything thin or contested before it ships.",
+            ),
+            (
+                "Code Reviewer",
+                "technical reviewer",
+                "Reviews diffs for correctness, security and missing tests, with exact locations and the smallest concrete fix.",
+            ),
+        ],
+    ),
+]
+
+# (name, description, strategy, supervisor agent or None, [(member, role, description)])
+DEMO_ORCHESTRATORS: list[tuple[str, str, str, str | None, list[tuple[str, str, str]]]] = [
+    (
+        "Research to Brief Orchestrator",
+        "Sequential: Research Analyst gathers sourced findings, Brief Writer turns them into an executive brief, "
+        "Code Reviewer fact checks the brief against the findings.",
+        "sequential",
+        None,
+        [
+            (
+                "Research Analyst",
+                "researcher",
+                "Breaks the question down, gathers evidence from primary sources first, and labels facts, inference and speculation.",
+            ),
+            (
+                "Brief Writer",
+                "brief writer",
+                "Writes the headline, key points, risks and recommendation, keeping every source tag from the findings.",
+            ),
+            (
+                "Code Reviewer",
+                "fact checker",
+                "Checks the brief line by line against the findings: every number traced, uncertainty preserved, no new claims.",
+            ),
+        ],
+    ),
+    (
+        "Incident Response Orchestrator",
+        "Parallel: Support Hero, Research Analyst and Code Reviewer assess the same incident at once, "
+        "Brief Writer synthesises one update from all three.",
+        "parallel",
+        "Brief Writer",
+        [
+            (
+                "Support Hero",
+                "customer impact",
+                "Works out who is affected, what customers should do now, and drafts the customer facing update.",
+            ),
+            (
+                "Research Analyst",
+                "impact researcher",
+                "Assesses blast radius from the evidence: affected flows, data and money risk, signals to watch.",
+            ),
+            (
+                "Code Reviewer",
+                "technical check",
+                "Looks at the suspected change or component for the defect, the rollback option and its trade off.",
+            ),
+        ],
+    ),
+]
+
+DEMO_EXTRA_MEMORY: list[tuple[str, str, str]] = [
+    (
+        "fact",
+        "Escalate to a human when money is wrong, when the customer asks for account deletion or legal, or when two replies have not unstuck them.",
+        "escalation",
+    ),
+    (
+        "fact",
+        "Sev1 means users are blocked from a core flow or data or money is wrong. First customer update goes out within 30 minutes.",
+        "incident",
+    ),
+    (
+        "conversation",
+        "Customer asked about ORD-5678: it is still processing, no tracking number yet, so do not invent a delivery date.",
+        "orders",
+    ),
+]
+
+DEMO_MCP_EXAMPLE_NAME = "Example MCP Server (disabled, not connected)"
+
+
+def _live_rows(db: AnyDB, coll: str, ws_id: str) -> list[dict]:
+    return [
+        r for r in db.query(coll, "workspace_id", ws_id)
+        if not r.get("deleted_at")
+    ]
+
+
+async def _backfill_demo_presets(
+    db: AnyDB, ws: dict, force: bool = False
+) -> list[str]:
+    """Create any missing demo presets in one demo workspace.
+
+    Idempotent by name (memory by content): running it twice creates
+    nothing the second time. Returns the names created. The version
+    flag on the workspace row lets ensure skip the checks entirely
+    once a backfill has completed; ``force`` (startup refresh, fresh
+    seed) rechecks by name anyway so a preset deleted since the last
+    deploy comes back. Items whose preset agent was deleted from a
+    signed-in copy are skipped, never recreated behind the owner.
+    """
+    if not force and ws.get("demo_presets_version"):
+        return []
+    ws_id = str(ws["id"])
+    created: list[str] = []
+    agents = {
+        str(a.get("name")): a
+        for a in _live_rows(db, AGENTS, ws_id)
+        if a.get("name")
+    }
+
+    def agent_id(name: str) -> str | None:
+        row = agents.get(name)
+        return str(row["id"]) if row else None
+
+    # Extra workflows, agent nodes only.
+    workflow_names = {r.get("name") for r in _live_rows(db, WORKFLOWS, ws_id)}
+    for name, description, nodes in DEMO_EXTRA_WORKFLOWS:
+        if name in workflow_names:
+            continue
+        if any(agent_id(agent) is None for _id, _n, agent, _d in nodes):
+            continue
+        await workflow_service.create_workflow(
+            db,
+            ws_id,
+            WorkflowCreate(
+                name=name,
+                description=description,
+                trigger_type="manual",
+                dag_definition={
+                    "nodes": [
+                        {
+                            "id": node_id,
+                            "name": node_name,
+                            "type": "agent",
+                            "config": {
+                                "agent_id": agent_id(agent),
+                                "prompt": preset_prompts.WORKFLOW_NODE_PROMPTS[name][node_id],
+                            },
+                            **({"depends_on": depends} if depends else {}),
+                        }
+                        for node_id, node_name, agent, depends in nodes
+                    ]
+                },
+            ),
+        )
+        created.append(f"workflow:{name}")
+
+    # Agent teams: supervisor plus members, all preset agents.
+    team_names = {r.get("name") for r in _live_rows(db, AGENT_TEAMS, ws_id)}
+    for name, description, supervisor, members in DEMO_TEAMS:
+        if name in team_names or agent_id(supervisor) is None:
+            continue
+        if any(agent_id(member) is None for member, _r, _d in members):
+            continue
+        await agent_team_service.create_team(
+            db,
+            ws_id,
+            name=name,
+            supervisor_agent_id=agent_id(supervisor),
+            members=[
+                {"agent_id": agent_id(member), "role": role, "description": desc}
+                for member, role, desc in members
+            ],
+            description=description,
+            max_handoffs=6,
+            max_retries_per_member=1,
+        )
+        created.append(f"team:{name}")
+
+    # Orchestrators: one sequential, one parallel with synthesis.
+    orch_names = {r.get("name") for r in _live_rows(db, ORCHESTRATORS, ws_id)}
+    for name, description, strategy, supervisor, members in DEMO_ORCHESTRATORS:
+        if name in orch_names:
+            continue
+        if supervisor and agent_id(supervisor) is None:
+            continue
+        if any(agent_id(member) is None for member, _r, _d in members):
+            continue
+        await orchestrator_service.create_orchestrator(
+            db,
+            ws_id,
+            name=name,
+            members=[
+                {"agent_id": agent_id(member), "role": role, "description": desc}
+                for member, role, desc in members
+            ],
+            supervisor_agent_id=agent_id(supervisor) if supervisor else None,
+            description=description,
+            strategy=strategy,
+            max_handoffs=6,
+            max_retries_per_member=1,
+        )
+        created.append(f"orchestrator:{name}")
+
+    # Knowledge documents, ingested through the real chunker so cited
+    # search returns real chunks with offsets.
+    doc_names = {r.get("name") for r in _live_rows(db, KNOWLEDGE_DOCUMENTS, ws_id)}
+    for doc_name, content in preset_prompts.DEMO_KNOWLEDGE_DOCS:
+        if doc_name in doc_names:
+            continue
+        knowledge_service.ingest(db, ws_id, doc_name, content, user_id=None)
+        created.append(f"knowledge:{doc_name}")
+
+    # Extra memory, deduped by content.
+    memory_contents = {
+        r.get("content") for r in db.query(MEMORY, "workspace_id", ws_id)
+    }
+    session_id = f"demo-session-{ws_id[:8]}"
+    for memory_type, content, topic in DEMO_EXTRA_MEMORY:
+        if content in memory_contents:
+            continue
+        await memory_service.create_entry(
+            db,
+            MemoryEntryCreate(
+                session_id=session_id,
+                role="user" if memory_type == "conversation" else "assistant",
+                content=content,
+                memory_type=memory_type,
+                metadata={"source": "seed", "topic": topic},
+            ),
+            workspace_id=ws_id,
+            agent_id=agent_id("Support Hero"),
+        )
+        created.append(f"memory:{topic}")
+
+    # Example artifacts next to the IaC export.
+    artifact_names = {r.get("name") for r in _live_rows(db, ARTIFACTS, ws_id)}
+    for art_name, content_type, content in preset_prompts.DEMO_ARTIFACTS:
+        if art_name in artifact_names:
+            continue
+        await artifact_service.create_artifact(
+            db,
+            ws_id,
+            ArtifactCreate(
+                name=art_name,
+                content_type=content_type,
+                metadata={"kind": "demo-example"},
+            ),
+            data=content.encode("utf-8"),
+        )
+        created.append(f"artifact:{art_name}")
+
+    # One example MCP server, disabled and never connected: no secret,
+    # no tool list, an example.com URL that resolves nowhere useful.
+    # Guests can see what an MCP server row looks like; nothing can
+    # call it, and the name says so. Stored directly instead of via
+    # create_custom_mcp_server, which would probe the URL at seed time.
+    mcp_rows = db.query(CUSTOM_MCP_SERVERS, "workspace_id", ws_id)
+    example = next(
+        (r for r in mcp_rows if r.get("name") == DEMO_MCP_EXAMPLE_NAME), None
+    )
+    if example is None:
+        db.add(
+            CUSTOM_MCP_SERVERS,
+            stamp({
+                "workspace_id": ws_id,
+                "name": DEMO_MCP_EXAMPLE_NAME,
+                "url": "https://example.com/mcp",
+                "transport": "streamable-http",
+                "auth_type": "none",
+                "encrypted_auth_token": None,
+                "encrypted_headers": None,
+                "encrypted_env": None,
+                "command": None,
+                "args": [],
+                "timeout_seconds": 15,
+                "enabled": False,
+                "tool_count": None,
+                "tools": None,
+                "last_tested_at": None,
+                "last_error": "Example only: disabled and not connected. Add your own MCP server URL to connect one.",
+            }),
+        )
+        created.append("mcp:example")
+    elif ws.get("is_demo") and (
+        example.get("enabled") or example.get("encrypted_auth_token")
+    ):
+        # The public demo example must stay inert even if something
+        # flipped it on: guests share this workspace.
+        example["enabled"] = False
+        example["encrypted_auth_token"] = None
+        example["updated_at"] = now_iso()
+        db.set(CUSTOM_MCP_SERVERS, example["id"], dict(example))
+        created.append("mcp:example-disabled")
+
+    # Stamp the version on the stored row, re-read first so a budget
+    # or flag written since this dict was built is never wiped.
+    fresh = db.get(WORKSPACES, ws_id)
+    if fresh is not None and fresh.get("demo_presets_version") != DEMO_PRESETS_VERSION:
+        fresh["demo_presets_version"] = DEMO_PRESETS_VERSION
+        db.set(WORKSPACES, ws_id, dict(fresh))
+    ws["demo_presets_version"] = DEMO_PRESETS_VERSION
+    if created:
+        logger.info("Backfilled demo presets in %s: %s", ws_id, ", ".join(created))
+    return created

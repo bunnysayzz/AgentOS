@@ -1,9 +1,14 @@
 """Workspace knowledge routes: parse preview, ingest, cited search.
 
-Reading documents and searching is Member+ (knowledge can hold
-private material, so no guest/demo read path). Ingest and delete
-are Member+ too, same as creating other workspace content; the
-delete propagates to chunks immediately.
+Reading documents and searching is Member+ on a real workspace
+(knowledge can hold private material). The one exception is the
+public demo workspace: its documents are seeded preset content, so
+guests may read and search them there, exactly like agents and
+workflows. allow_demo_read only ever grants a guest on the is_demo
+workspace; a guest on any other workspace still gets 403 and a
+signed-in caller still gets 404 on the demo. Parse preview, ingest
+and delete stay Member+ everywhere; the delete propagates to chunks
+immediately.
 """
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
@@ -29,12 +34,10 @@ def _raise(exc: knowledge_service.KnowledgeError) -> HTTPException:
 @router.get("/documents")
 @router.get("/documents/")
 async def list_documents(
-    workspace: WorkspaceRow = Depends(
-        workspace_access(minimum_role=MembershipRole.MEMBER)
-    ),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     db: AnyDB = Depends(get_db),
 ):
-    """Documents in this workspace, newest first (Member+)."""
+    """Documents in this workspace, newest first (Member+, guest on demo)."""
     return {"documents": knowledge_service.list_documents(db, str(workspace.id))}
 
 
@@ -83,12 +86,10 @@ async def ingest_document(
 @router.get("/documents/{document_id}/chunks")
 async def document_chunks(
     document_id: str,
-    workspace: WorkspaceRow = Depends(
-        workspace_access(minimum_role=MembershipRole.MEMBER)
-    ),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     db: AnyDB = Depends(get_db),
 ):
-    """The stored chunks of one document, in order (Member+)."""
+    """The stored chunks of one document, in order (Member+, guest on demo)."""
     doc = knowledge_service.get_document(db, str(workspace.id), document_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -118,12 +119,10 @@ async def delete_document(
 async def search_knowledge(
     q: str = Query(..., min_length=1),
     limit: int = Query(5, ge=1, le=20),
-    workspace: WorkspaceRow = Depends(
-        workspace_access(minimum_role=MembershipRole.MEMBER)
-    ),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     db: AnyDB = Depends(get_db),
 ):
-    """Keyword search returning numbered citations (Member+).
+    """Keyword search returning numbered citations (Member+, guest on demo).
 
     No match returns an empty citation list and sufficient=false,
     never a fabricated source.
