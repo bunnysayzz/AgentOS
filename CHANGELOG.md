@@ -2,6 +2,15 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.26 - 2026-12-17
+
+- Security: first local signup no longer becomes superuser on a
+  public demo or after setup already completed. On an ephemeral
+  database every restart empties the user table, so the old
+  first-user rule would have handed admin to the first visitor
+  after each restart despite closed registration. Fresh installs
+  still bootstrap their first admin as before.
+
 ## v0.4.25 - 2026-12-16
 
 - Portable export and import, hardened. Exports strip secret-shaped
