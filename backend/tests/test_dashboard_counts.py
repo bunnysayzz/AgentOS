@@ -365,3 +365,26 @@ async def test_stats_concurrent_calls_agree(db_session, test_user, test_workspac
     )
     for other in tele[1:]:
         assert other == tele[0]
+
+
+async def test_provider_without_key_does_not_count_as_configured(db_session):
+    """An active provider row with no usable key is not ready.
+
+    The public demo seeds exactly that shape, and the dashboard used to
+    count it while demo chat answered no key.
+    """
+    from app.services import provider_service
+
+    await demo_service.seed_public_demo_workspace(db_session)
+    db_session.set(
+        provider_service.PROVIDER_CONFIGS,
+        "agentrouter",
+        {"provider": "agentrouter", "is_active": True, "encrypted_api_key": ""},
+    )
+    provider_service.invalidate_provider_cache()
+    clear_read_cache()
+    stats = await dashboard_service.get_dashboard_stats(
+        db_session, {"id": "guest", "is_guest": True}
+    )
+    assert stats["configured_providers"] == 0
+    assert stats["key_count"] == 0

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeftIcon, GitBranchIcon } from '@/components/Icons'
+import { ArrowLeftIcon, RouteIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import RequireWorkspace from '@/components/RequireWorkspace'
@@ -76,13 +76,13 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
     setSearchParams({ execution: id.trim() }, { replace: true })
   }
 
-  const { data: recent = [], isLoading: recentLoading } = useQuery({
+  const { data: recent = [], isLoading: recentLoading, isError: recentError, refetch: refetchRecent } = useQuery({
     queryKey: keys.recentExecutions(wsId),
     queryFn: () => api.get<RecentExecution[]>(`/workspaces/${wsId}/executions`).then((r) => r.data),
     enabled: !!wsId,
   })
 
-  const { data: graph, isLoading } = useQuery({
+  const { data: graph, isLoading, isError: graphError } = useQuery({
     queryKey: keys.executionGraph(wsId, loadedExec),
     queryFn: () => api.get<ExecutionGraph>(`/workspaces/${wsId}/executions/${loadedExec}/graph`).then((r) => r.data),
     enabled: !!wsId && !!loadedExec,
@@ -102,7 +102,7 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Execution Graphs" subtitle="Node-level execution tracing" />
+      <PageHeader title="Execution Graphs" subtitle="Node-level execution tracing for workflow, agent, team and orchestrator runs" />
 
       {/* Back to the workflow this execution came from: the execution
           row carries its workflow_id. Shown once an execution is
@@ -119,10 +119,16 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
 
       {/* Recent executions picker - the list the page was missing. */}
       <div className="glass-panel p-5">
-        <p className="microlabel mb-3">Recent executions</p>
+        <p className="microlabel mb-3">Recent executions{recent.length > 0 ? ` (${recent.length})` : ''}</p>
         {recentLoading && <p className="text-sm text-surface-500">Loading recent runs…</p>}
-        {!recentLoading && recent.length === 0 && (
-          <p className="text-sm text-surface-500">No executions or runs yet in this workspace. Run an agent, team, orchestrator, or workflow, then pick it here.</p>
+        {recentError && (
+          <p className="text-sm text-surface-500">
+            Could not load recent runs.{' '}
+            <button onClick={() => refetchRecent()} className="text-primary-400 hover:underline">Retry</button>
+          </p>
+        )}
+        {!recentLoading && !recentError && recent.length === 0 && (
+          <p className="text-sm text-surface-500">No executions or runs yet in this workspace. Run an agent, team, orchestrator, or workflow, then pick it here. This list and Telemetry read the same runs.</p>
         )}
         {!recentLoading && recent.length > 0 && (
           <ul className="divide-y divide-surface-700/30">
@@ -202,9 +208,9 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
 
       {loadedExec && !graph && !isLoading && (
         <EmptyState
-          icon={<GitBranchIcon size={24} />}
-          title="No graph data"
-          description="This execution may not have any traced nodes yet, or the ID doesn't match an execution in this workspace."
+          icon={<RouteIcon size={24} />}
+          title={graphError ? 'Could not load that graph' : 'No graph data'}
+          description={graphError ? 'That ID may not match an execution in this workspace, or the server did not answer. Check the ID and try again.' : 'This execution may not have any traced nodes yet, or the ID does not match an execution in this workspace.'}
         />
       )}
     </div>

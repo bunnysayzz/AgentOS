@@ -1,8 +1,9 @@
 import { memo } from 'react'
 import { Handle, Position, useStore, type NodeProps } from '@xyflow/react'
 import {
-  BotIcon, CopyIcon, DatabaseIcon, GitBranchIcon, SendIcon, ShieldIcon,
-  TrashIcon, WorkflowIcon, ZapIcon,
+  BotIcon, ClockIcon, CodeIcon, CopyIcon, DatabaseIcon, GitBranchIcon, GlobeIcon,
+  LayersIcon, LinkIcon, MessageSquareIcon, RefreshCwIcon, RouteIcon, SendIcon,
+  ShieldCheckIcon, ShieldIcon, TrashIcon, UsersIcon, WorkflowIcon, ZapIcon,
 } from '@/components/Icons'
 import { GROUP_BORDER, TRIGGER_NODE_ID, type CanvasNodeData } from '@/types/canvas'
 import { normalizeSwitchCases } from '@/utils/switchCases'
@@ -11,9 +12,22 @@ import { cn } from '@/utils/cn'
 
 function GroupIcon({ group, nodeType }: { group: string | null; nodeType: string }) {
   const size = 18
-  if (nodeType === 'condition' || nodeType === 'switch' || nodeType === 'merge' || nodeType === 'loop') {
-    return <GitBranchIcon size={size} />
+  const byType: Record<string, React.ReactNode> = {
+    condition: <GitBranchIcon size={size} />,
+    switch: <RouteIcon size={size} />,
+    merge: <LayersIcon size={size} />,
+    loop: <RefreshCwIcon size={size} />,
+    agent: <BotIcon size={size} />,
+    team: <UsersIcon size={size} />,
+    http: <GlobeIcon size={size} />,
+    webhook: <LinkIcon size={size} />,
+    code: <CodeIcon size={size} />,
+    delay: <ClockIcon size={size} />,
+    approval: <ShieldCheckIcon size={size} />,
+    message: <MessageSquareIcon size={size} />,
+    trigger: <ZapIcon size={size} />,
   }
+  if (byType[nodeType]) return <>{byType[nodeType]}</>
   switch (group) {
     case 'Agents':
       return <BotIcon size={size} />

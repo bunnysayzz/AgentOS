@@ -6,6 +6,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import MCPGateway from './MCPGateway'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 
+import { useAuthStore } from '@/stores/authStore'
+
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
 }))
@@ -71,6 +73,7 @@ function renderMcp(initialEntries: string[]) {
 
 describe('MCPGateway - AgentOS server moved to Settings', () => {
   beforeEach(() => {
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never })
     useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
     queryClient.clear()
     vi.clearAllMocks()
@@ -93,6 +96,7 @@ describe('MCPGateway - AgentOS server moved to Settings', () => {
 
 describe('MCPGateway - Your servers tab', () => {
   beforeEach(() => {
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never })
     useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
     queryClient.clear()
     vi.clearAllMocks()

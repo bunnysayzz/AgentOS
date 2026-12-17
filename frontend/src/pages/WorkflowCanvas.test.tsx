@@ -5,6 +5,7 @@ import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import WorkflowCanvas, { afterLayoutSettles } from './WorkflowCanvas'
 import ConfirmDialog from '@/components/ConfirmDialog'
 import { useCanvasStore } from '@/stores/canvas'
+import { useAuthStore } from '@/stores/authStore'
 import { useToastStore } from '@/stores/toastStore'
 import api, { getWorkflowNodeTypes } from '@/services/api'
 import type { NodeTypeEntry } from '@/types/canvas'
@@ -88,6 +89,12 @@ function workflowWithDag(dag: WF['dag_definition'], triggerType = 'manual'): WF 
 }
 
 beforeEach(() => {
+  // Canvas editing tests run as a signed-in owner. Guests get the
+  // read-only demo canvas, covered by the guest label test below.
+  useAuthStore.setState({
+    isAuthenticated: true,
+    user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never,
+  })
   useCanvasStore.getState().reset()
   useToastStore.getState().clearToasts()
   apiPatch.mockClear()

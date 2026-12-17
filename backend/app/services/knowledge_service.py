@@ -160,8 +160,8 @@ def chunk_text(content: str) -> tuple[list[dict], list[str]]:
     tiny = sum(1 for c in chunks if len(c["text"].strip()) < 40)
     if tiny and len(chunks) > 1:
         warnings.append(
-            f"{tiny} chunk(s) are very short (under 40 chars); they "
-            "rarely help retrieval."
+            f"{tiny} chunk{'' if tiny == 1 else 's'} {'is' if tiny == 1 else 'are'} very short (under 40 chars); "
+            f"{'it' if tiny == 1 else 'they'} rarely help{'s' if tiny == 1 else ''} retrieval."
         )
     return chunks, warnings
 

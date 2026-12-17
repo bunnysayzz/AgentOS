@@ -120,14 +120,15 @@ describe('Dashboard - guest mode', () => {
     expect(screen.queryByText('MCP', { exact: true })).not.toBeInTheDocument()
   }, 15_000)
 
-  it('hides the New Workspace quick action for guests', async () => {
-    // Guests see demo only: no workspace creation anywhere.
+  it('guest quick actions explore the demo instead of creating', async () => {
     renderDashboard()
     const heading = await screen.findByRole('heading', { level: 1 }, { timeout: 10_000 })
     expect(heading.textContent).toMatch(/Try the demo workspace/i)
 
     expect(screen.queryByText('New Workspace')).not.toBeInTheDocument()
-    expect(screen.getByText('New Agent')).toBeInTheDocument()
+    expect(screen.queryByText('New Agent')).not.toBeInTheDocument()
+    expect(screen.getByText('Read Knowledge')).toBeInTheDocument()
+    expect(screen.getByText('Try Gallery')).toBeInTheDocument()
   }, 15_000)
 })
 

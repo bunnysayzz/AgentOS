@@ -54,9 +54,13 @@ export default function DemoChat({
       const detail = apiErrorDetail(err) || 'Demo chat failed. Try again.'
       if (status === 503) setKeyMissing(true)
       if (status === 429) {
-        // Friendly cap message, not the raw server error.
+        // Friendly cap message, not the raw server error. The cap is a
+        // deployment setting, so no numbers are hardcoded here: the
+        // server message carries the real limit for this deployment.
+        setError(detail || 'Demo limit reached on the shared demo. Wait a bit and try again.')
+      } else if (status === 503) {
         setError(
-          'Demo limit reached: 5 messages a minute, 20 an hour on the shared demo. Wait a bit and try again.',
+          'Demo chat is unavailable: a provider is named for this demo, but no usable provider key is set on this deployment.',
         )
       } else {
         setError(detail)
@@ -87,7 +91,7 @@ export default function DemoChat({
             <div className="min-w-0">
               <h2 className="font-semibold truncate">{agent.name}</h2>
               <p className="text-xs text-surface-500 truncate">
-                Demo chat · {agent.model_provider}/{agent.model_name} · 5/min, 20/hr, no tools
+                Demo chat · {agent.model_provider}/{agent.model_name} · shared demo limit, no tools
               </p>
             </div>
           </div>
@@ -166,7 +170,7 @@ export default function DemoChat({
             <p className="text-[11px] text-surface-500 mt-1.5">
               {ownKey.trim()
                 ? 'Using your key for this chat. It lives only in this browser tab and is never saved on the server. Clear it to go back to the demo key.'
-                : 'No demo key is configured on this deployment, so paste your own provider key to chat. It lives only in this browser tab and is never saved on the server.'}
+                : 'No usable demo provider key is set on this deployment, so paste your own provider key to chat. It lives only in this browser tab and is never saved on the server.'}
             </p>
           </div>
         ) : (
@@ -175,7 +179,7 @@ export default function DemoChat({
           </button>
         )}
         <p className="text-xs text-surface-500 mt-2 text-center">
-          Guest demo · 5 messages/min, 20/hour on the shared demo. Nothing you type is saved.
+          Guest demo · shared rate limit applies. Nothing you type is saved.
           {remaining?.minute != null && ` ${remaining.minute} left this minute.`}
         </p>
       </div>

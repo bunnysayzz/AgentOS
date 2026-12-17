@@ -23,7 +23,7 @@ describe('query cache defaults', () => {
     expect(queries?.staleTime).toBe(QUERY_STALE_TIME_MS)
     expect(queries?.gcTime).toBe(QUERY_GC_TIME_MS)
     expect(queries?.retry).toBe(shouldRetryQuery)
-    expect(queries?.refetchOnWindowFocus).toBe(false)
+    expect(queries?.refetchOnWindowFocus).toBe(true)
     expect(queries?.refetchOnReconnect).toBe(true)
     client.clear()
   })

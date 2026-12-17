@@ -1,12 +1,15 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FileTextIcon, SearchIcon, Trash2Icon } from '@/components/Icons'
+import { BrainIcon, FileTextIcon, LayersIcon, SearchIcon, Trash2Icon } from '@/components/Icons'
 import api from '@/services/api'
 import { apiErrorMessage } from '@/types/api'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
+import { useIsGuest } from '@/utils/guest'
 import { confirm } from '@/stores/confirmStore'
 import { toast } from '@/stores/toastStore'
 import { keys } from '@/api/keys'
@@ -57,6 +60,9 @@ export default function Knowledge() {
 }
 
 function KnowledgeContent({ wsId }: { wsId: string }) {
+  const isGuest = useIsGuest()
+  const { canWrite } = useWorkspaceRole(wsId)
+  const [docSearch, setDocSearch] = useState('')
   const qc = useQueryClient()
   const [name, setName] = useState('')
   const [content, setContent] = useState('')
@@ -71,6 +77,7 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
       api.get<{ documents: Doc[] }>(`/workspaces/${wsId}/knowledge/documents`).then((r) => r.data),
   })
   const documents: Doc[] = data?.documents || []
+  const filteredDocuments = documents.filter((d) => d.name.toLowerCase().includes(docSearch.trim().toLowerCase()))
 
   const { data: chunkData } = useQuery({
     queryKey: keys.knowledgeChunks(wsId, openDoc),
@@ -141,9 +148,17 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
         title="Knowledge"
         subtitle="Documents agents can cite, chunk by chunk"
         workspacePicker
+        actions={<Link to="/memory" className="btn-secondary inline-flex items-center gap-2 text-sm"><BrainIcon size={14} />Memory</Link>}
       />
+      {isGuest && (
+        <p className="text-sm text-surface-400 rounded-xl border border-surface-700/30 bg-surface-800/40 px-4 py-3">
+          Read-only demo knowledge. Search works here.{' '}
+          <Link to="/login?next=/knowledge&reason=Adding+knowledge+needs+an+account" className="text-primary-400 hover:underline">Sign in</Link>{' '}
+          to add your own documents.
+        </p>
+      )}
 
-      <div className="glass-panel p-5 space-y-3">
+      {!isGuest && canWrite && <div className="glass-panel p-5 space-y-3">
         <h3 className="font-medium flex items-center gap-2">
           <FileTextIcon size={16} /> Add a document
         </h3>
@@ -221,7 +236,7 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
             </div>
           </div>
         )}
-      </div>
+      </div>}
 
       <div className="glass-panel p-5 space-y-3">
         <h3 className="font-medium flex items-center gap-2">
@@ -269,22 +284,25 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
       </div>
 
       <div className="glass-panel p-5 space-y-3">
-        <h3 className="font-medium">Documents</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-medium flex items-center gap-2"><LayersIcon size={16} />Documents</h3>
+          <input type="text" placeholder="Search documents..." value={docSearch} onChange={(e) => setDocSearch(e.target.value)} className="input-field max-w-xs py-1.5 text-sm" aria-label="Search documents" />
+        </div>
         {isLoading ? (
           <p className="text-sm text-surface-500">Loading…</p>
-        ) : documents.length === 0 ? (
+        ) : filteredDocuments.length === 0 ? (
           <EmptyState
-            icon={<FileTextIcon size={24} />}
-            title="No documents yet"
-            description="Add one above, preview its chunks, then turn on Use workspace knowledge in an agent's Edit form."
+            icon={<LayersIcon size={24} />}
+            title={documents.length === 0 ? 'No documents yet' : 'No matching documents'}
+            description={documents.length === 0 ? (isGuest ? 'No demo documents are seeded yet. Sign in to add your own.' : "Add one above, preview its chunks, then turn on Use workspace knowledge in an agent's Edit form.") : 'Nothing matches that search.'}
           />
         ) : (
           <div className="space-y-2">
-            {documents.map((doc) => (
+            {filteredDocuments.map((doc) => (
               <div key={doc.id} className="rounded-xl bg-surface-800/50 p-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium text-sm">{doc.name}</span>
-                  <span className="chip text-[11px]">{doc.chunk_count} chunks</span>
+                  <span className="chip text-[11px]">{doc.chunk_count} chunk{doc.chunk_count === 1 ? '' : 's'}</span>
                   <span className="text-[11px] text-surface-500">{doc.char_count} chars</span>
                   <span className="flex-1" />
                   <button
@@ -294,7 +312,7 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
                   >
                     {openDoc === doc.id ? 'Hide chunks' : 'Show chunks'}
                   </button>
-                  <button
+                  {!isGuest && canWrite && <button
                     type="button"
                     className="btn-secondary text-xs py-1 px-2 text-red-400"
                     onClick={() =>
@@ -307,7 +325,7 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
                     }
                   >
                     <Trash2Icon size={12} /> Delete
-                  </button>
+                  </button>}
                 </div>
                 {(doc.warnings || []).map((w) => (
                   <p key={w} className="text-xs text-amber-400 mt-1">{w}</p>

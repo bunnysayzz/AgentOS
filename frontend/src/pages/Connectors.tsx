@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  CheckCircleIcon, CheckIcon, LinkIcon, PlayIcon, PlusIcon, SearchIcon, Trash2Icon, XCircleIcon,
+  CheckCircleIcon, CheckIcon, CodeIcon, DatabaseIcon, GlobeIcon, LinkIcon, MailIcon, MessageSquareIcon, PlayIcon, PlusIcon, SearchIcon, ServerIcon, Trash2Icon, XCircleIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
 import { keys } from '@/api/keys'
@@ -230,6 +230,17 @@ export default function Connectors() {
   )
 }
 
+function connectorIcon(connector: Connector) {
+  const key = `${connector.id} ${connector.category || ''}`.toLowerCase()
+  if (key.includes('github') || key.includes('code') || key.includes('developer')) return CodeIcon
+  if (key.includes('slack') || key.includes('discord') || key.includes('telegram') || key.includes('chat')) return MessageSquareIcon
+  if (key.includes('gmail') || key.includes('mail') || key.includes('email')) return MailIcon
+  if (key.includes('postgres') || key.includes('database') || key.includes('data')) return DatabaseIcon
+  if (key.includes('http') || key.includes('web')) return GlobeIcon
+  if (key.includes('notion') || key.includes('docs')) return ServerIcon
+  return LinkIcon
+}
+
 function ConnectorsContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const isGuest = useIsGuest()
@@ -255,6 +266,11 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: keys.connectors(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/connectors`).then((r) => r.data),
+    // A stale demo workspace id can 404 the first fetch before the shell
+    // heals the selection. Always refetch on mount so that error does
+    // not stick as a permanent load failure.
+    refetchOnMount: 'always',
+    staleTime: 0,
   })
   const connectors: Connector[] = useMemo(() => {
     const list = Array.isArray(data) ? data : data?.connectors
@@ -487,6 +503,13 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
         are marked.
       </p>
 
+      {isGuest && (
+        <p className="text-sm text-surface-400 rounded-xl border border-surface-700/30 bg-surface-800/40 px-4 py-3">
+          Read-only demo catalog. Nothing is connected here, and no credentials are seeded.{' '}
+          <Link to="/login?next=/connectors&reason=Connecting+apps+needs+an+account" className="text-primary-400 hover:underline">Sign in</Link>{' '}
+          to connect your own apps.
+        </p>
+      )}
       {!isGuest && <ApprovalsPanel wsId={wsId} />}
 
       <div className="flex flex-wrap items-center gap-3">
@@ -552,7 +575,7 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
                 <div className="flex items-start justify-between gap-3 mb-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500/20 to-primary-500/15 border border-primary-500/15 flex items-center justify-center flex-shrink-0">
-                      <LinkIcon size={18} className="text-primary-400" />
+                      {(() => { const Icon = connectorIcon(connector); return <Icon size={18} className="text-primary-400" /> })()}
                     </div>
                     <div className="min-w-0">
                       <p className="font-medium text-sm text-surface-100 truncate">{connector.name}</p>

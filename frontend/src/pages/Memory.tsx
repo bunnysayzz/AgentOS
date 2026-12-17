@@ -212,6 +212,7 @@ function MemoryContent({ wsId }: { wsId: string }) {
         title="Memory"
         subtitle="Conversation & session memory"
         workspacePicker
+        actions={<Link to="/knowledge" className="btn-secondary inline-flex items-center gap-2 text-sm"><LayersIcon size={14} />Knowledge</Link>}
       />
 
       {/* SearchIcon */}

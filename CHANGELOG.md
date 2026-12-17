@@ -2,6 +2,26 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.35 - 2026-12-17
+
+- Guest pass fixes. A provider with no usable key no longer counts as
+  configured on the dashboard, and demo chat says plainly that the named
+  provider is unavailable instead of implying a key is ready. Knowledge
+  is back in the guest sidebar with search and read-only demo state,
+  connectors and MCP show friendly read-only gates instead of raw auth
+  errors, prompt detail no longer offers guest write actions, dashboard
+  quick actions explore the demo instead of silently opening create
+  flows, and the canvas is read-only for guests with nodes landing in
+  the visible pane instead of under the palette.
+- Icons are distinct across the sidebar, canvas palette and cards,
+  connector cards and MCP. Tab pills and page headers stop overflowing
+  on narrow screens, page titles follow the route, invites and help
+  give guests a sign-in path, artifacts filter and search work by type
+  prefix with plain labels, execution lists merge both sources without
+  dropping runs, telemetry labels its window and guest limits, cached
+  data expires sooner and refetches on focus, and small grammar and
+  404 copy fixes land with it.
+
 ## v0.4.34 - 2026-12-17
 
 - Demo workspace is complete now. Guests and signed-in demo copies get
