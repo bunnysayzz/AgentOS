@@ -2,6 +2,13 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.30 - 2026-12-17
+
+- Preset refresh now reaches the live gallery: published preset
+  agents still carrying a short old prompt, and seeded demo copies,
+  get the detailed templates on startup. Long user edited prompts
+  are never overwritten.
+
 ## v0.4.29 - 2026-12-17
 
 - Security: guests no longer read other demo visitors' run content.

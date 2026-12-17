@@ -753,12 +753,18 @@ async def _refresh_preset_content(db: AnyDB) -> list[str]:
     """Bring already seeded preset content up to the current templates.
 
     Seeding alone never updates a live store: public prompts were
-    skipped by slug and the public demo workspace is returned as is,
-    so improved preset prompts would only reach fresh installs. This
-    refresh runs with the public content seed on startup. It touches
-    only server owned rows: public prompts (no workspace) and the
-    public demo workspace (``is_demo``). A signed in user's own demo
-    copy and every user created agent or prompt are left alone.
+    skipped by slug and the demo workspace is returned as is, so
+    improved preset prompts would only reach fresh installs. This
+    refresh runs with the public content seed on startup.
+
+    Scope, narrowest first: public prompts (no workspace); every demo
+    workspace, public (``is_demo``) or a signed in user's seeded copy
+    (``demo_seed``), whose agents, prompts and workflows are preset
+    content by construction; and published gallery agents carrying a
+    preset name with a short prompt, because live gallery agents were
+    published from a seeded demo copy and kept the old one liners.
+    A long prompt is treated as user edited and never overwritten,
+    and ordinary user workspaces are not touched.
     """
     refreshed: list[str] = []
     for row in db.query(PROMPTS):
@@ -767,39 +773,46 @@ async def _refresh_preset_content(db: AnyDB) -> list[str]:
         content = preset_prompts.PUBLIC_PROMPT_CONTENT.get(row.get("slug") or "")
         if content and await _refresh_prompt_content(db, row, content):
             refreshed.append(f"prompt:{row['slug']}")
-    demo = await get_demo_workspace(db)
-    if demo is None:
-        return refreshed
-    ws_id = str(demo["id"])
-    for row in db.query(AGENTS, "workspace_id", ws_id):
+    demo_ids = {
+        str(row["id"])
+        for row in db.query(WORKSPACES)
+        if (row.get("is_demo") or row.get("demo_seed")) and not row.get("deleted_at")
+    }
+    for row in db.query(AGENTS):
         content = preset_prompts.DEMO_AGENT_PROMPTS.get(row.get("name") or "")
-        if content and row.get("system_prompt") != content and not row.get("deleted_at"):
+        if not content or row.get("deleted_at"):
+            continue
+        current = row.get("system_prompt") or ""
+        in_demo = str(row.get("workspace_id") or "") in demo_ids
+        stale_gallery = bool(row.get("published")) and len(current) < 600
+        if current != content and (in_demo or stale_gallery):
             row["system_prompt"] = content
             row["updated_at"] = now_iso()
             db.set(AGENTS, row["id"], dict(row))
             refreshed.append(f"agent:{row['name']}")
-    for row in db.query(PROMPTS, "workspace_id", ws_id):
-        content = preset_prompts.DEMO_PROMPT_CONTENT.get(row.get("slug") or "")
-        if content and not row.get("deleted_at"):
-            if await _refresh_prompt_content(db, row, content):
-                refreshed.append(f"demo-prompt:{row['slug']}")
-    for row in db.query(WORKFLOWS, "workspace_id", ws_id):
-        nodes = preset_prompts.WORKFLOW_NODE_PROMPTS.get(row.get("name") or "")
-        dag = row.get("dag_definition") or {}
-        if not nodes or row.get("deleted_at") or not isinstance(dag, dict):
-            continue
-        changed = False
-        for node in dag.get("nodes") or []:
-            prompt = nodes.get(node.get("id") or "")
-            config = node.get("config")
-            if prompt and isinstance(config, dict) and config.get("prompt") != prompt:
-                config["prompt"] = prompt
-                changed = True
-        if changed:
-            row["dag_definition"] = dag
-            row["updated_at"] = now_iso()
-            db.set(WORKFLOWS, row["id"], dict(row))
-            refreshed.append(f"workflow:{row['name']}")
+    for ws_id in demo_ids:
+        for row in db.query(PROMPTS, "workspace_id", ws_id):
+            content = preset_prompts.DEMO_PROMPT_CONTENT.get(row.get("slug") or "")
+            if content and not row.get("deleted_at"):
+                if await _refresh_prompt_content(db, row, content):
+                    refreshed.append(f"demo-prompt:{row['slug']}")
+        for row in db.query(WORKFLOWS, "workspace_id", ws_id):
+            nodes = preset_prompts.WORKFLOW_NODE_PROMPTS.get(row.get("name") or "")
+            dag = row.get("dag_definition") or {}
+            if not nodes or row.get("deleted_at") or not isinstance(dag, dict):
+                continue
+            changed = False
+            for node in dag.get("nodes") or []:
+                prompt = nodes.get(node.get("id") or "")
+                config = node.get("config")
+                if prompt and isinstance(config, dict) and config.get("prompt") != prompt:
+                    config["prompt"] = prompt
+                    changed = True
+            if changed:
+                row["dag_definition"] = dag
+                row["updated_at"] = now_iso()
+                db.set(WORKFLOWS, row["id"], dict(row))
+                refreshed.append(f"workflow:{row['name']}")
     return refreshed
 
 
