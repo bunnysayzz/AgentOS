@@ -68,6 +68,16 @@ async def list_gallery(
             detail="The gallery is private on this deployment. Sign in to browse it.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if is_guest_user(current_user) and deployment.is_demo_enabled(db):
+        # The demo workspace seeds lazily, and its published agents are
+        # the guest gallery. A guest landing straight on /gallery (or
+        # racing the app shell's demo-workspace fetch after a restart
+        # wiped the ephemeral demo DB) used to get an empty list even
+        # though the seed publishes three agents. Ensure the seed
+        # before listing, same as GET /demo/workspace does.
+        from app.services import demo_service
+
+        await demo_service.ensure_demo_workspace(db)
     agents, total = await agent_service.list_published_agents(
         db, page=page, page_size=page_size,
         # Signed-in callers never see the demo workspace, on any page.
