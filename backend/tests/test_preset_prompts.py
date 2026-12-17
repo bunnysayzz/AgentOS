@@ -169,3 +169,37 @@ async def test_refresh_reaches_published_gallery_agents(db_session):
     assert db.get(AGENTS, str(edited["id"]))["system_prompt"].startswith(
         "My own long prompt."
     )
+
+
+@pytest.mark.asyncio
+async def test_refresh_republishes_gallery_snapshot(db_session):
+    """The gallery serves a frozen snapshot: refreshing only the live
+    row left the old one liner on show. Refresh must republish."""
+    from app.core.collections import AGENTS
+    from app.core.db import stamp
+    from app.services import agent_service
+
+    db = db_session
+    agent = stamp({
+        "workspace_id": "some-user-workspace",
+        "name": "Brief Writer",
+        "description": "Turns raw notes into crisp executive briefs.",
+        "system_prompt": "You are Brief Writer. Convert notes.",
+        "model_provider": "agentrouter",
+        "model_name": "deepseek/deepseek-v4-flash",
+        "temperature": 0.5,
+        "max_tokens": 2048,
+        "tool_ids": [],
+        "status": "active",
+        "published": False,
+    })
+    db.add(AGENTS, agent)
+    await agent_service.set_published(db, agent, True)
+    assert len(agent_service.get_latest_snapshot(db, agent["id"])["system_prompt"]) < 600
+
+    await demo_service.seed_public_content(db)
+
+    snap = agent_service.get_latest_snapshot(db, agent["id"])
+    assert snap["system_prompt"] == preset_prompts.DEMO_AGENT_PROMPTS["Brief Writer"]
+    view = await agent_service.get_published_agent_by_id(db, str(agent["id"]))
+    assert view["system_prompt"] == preset_prompts.DEMO_AGENT_PROMPTS["Brief Writer"]

@@ -2,6 +2,13 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.31 - 2026-12-17
+
+- Preset refresh republishes the gallery snapshot. The gallery
+  serves a frozen snapshot, not the live agent row, so refreshed
+  preset agents now write a new snapshot version and the detailed
+  prompt actually shows in the gallery.
+
 ## v0.4.30 - 2026-12-17
 
 - Preset refresh now reaches the live gallery: published preset
