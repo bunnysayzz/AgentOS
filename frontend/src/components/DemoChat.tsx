@@ -59,8 +59,13 @@ export default function DemoChat({
         // server message carries the real limit for this deployment.
         setError(detail || 'Demo limit reached on the shared demo. Wait a bit and try again.')
       } else if (status === 503) {
+        // Two different 503s: no key configured, or a configured
+        // provider that did not answer. The server detail says which,
+        // so show it instead of guessing no key every time.
         setError(
-          'Demo chat is unavailable: a provider is named for this demo, but no usable provider key is set on this deployment.',
+          detail && detail !== 'Demo chat failed. Please try again.'
+            ? detail
+            : 'Demo chat is unavailable: the configured provider did not answer.',
         )
       } else {
         setError(detail)
@@ -170,7 +175,7 @@ export default function DemoChat({
             <p className="text-[11px] text-surface-500 mt-1.5">
               {ownKey.trim()
                 ? 'Using your key for this chat. It lives only in this browser tab and is never saved on the server. Clear it to go back to the demo key.'
-                : 'No usable demo provider key is set on this deployment, so paste your own provider key to chat. It lives only in this browser tab and is never saved on the server.'}
+                : 'The demo provider is unavailable right now, so paste your own provider key to chat. It lives only in this browser tab and is never saved on the server.'}
             </p>
           </div>
         ) : (

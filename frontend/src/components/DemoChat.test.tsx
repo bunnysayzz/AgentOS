@@ -50,7 +50,7 @@ describe('DemoChat', () => {
 
   it('shows the honest state when no demo key is configured (503)', async () => {
     const err: any = new Error('Demo chat is not configured')
-    err.response = { status: 503, data: { detail: 'Demo chat is not configured: no demo provider key is set.' } }
+    err.response = { status: 503, data: { detail: 'Demo chat is unavailable: a provider is named for this demo, but it is not configured with a usable provider key on this deployment.' } }
     ;(demoChat as any).mockRejectedValue(err)
     const user = userEvent.setup()
     renderChat()
@@ -58,7 +58,7 @@ describe('DemoChat', () => {
     const input = screen.getByPlaceholderText('Message Support Hero…')
     await user.type(input, 'hello{enter}')
 
-    expect(await screen.findByText(/no usable provider key is set/i)).toBeInTheDocument()
+    expect(await screen.findByText(/not configured with a usable provider key/i)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login')
   })
 
