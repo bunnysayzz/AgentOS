@@ -82,7 +82,7 @@ export default function TabBar<T extends string>({ tabs, active, onChange, class
       aria-label={ariaLabel}
       onKeyDown={onKeyDown}
       className={cn(
-        'no-scrollbar flex w-full gap-1 overflow-x-auto p-1 rounded-2xl bg-surface-800/40 border border-surface-700/20',
+        'no-scrollbar flex w-fit max-w-full gap-1 overflow-x-auto p-1 rounded-xl bg-surface-800/40 border border-surface-700/20',
         className,
       )}
     >
@@ -100,14 +100,14 @@ export default function TabBar<T extends string>({ tabs, active, onChange, class
             tabIndex={isActive ? 0 : -1}
             onClick={() => onChange(t.id)}
             className={cn(
-              'relative flex-1 basis-0 min-w-max px-4 py-2 rounded-xl text-sm font-medium transition-colors duration-150 whitespace-nowrap',
+              'relative flex-none min-w-max h-8 px-3 rounded-lg text-[13px] font-medium transition-colors duration-150 whitespace-nowrap',
               isActive ? 'text-white' : 'text-surface-400 hover:text-surface-200',
             )}
           >
             {isActive && (
               <motion.span
                 layoutId={pillId}
-                className="absolute inset-0 rounded-xl bg-gradient-to-b from-primary-500/90 to-primary-600/80 shadow-lg shadow-primary-500/25"
+                className="absolute inset-0 rounded-lg bg-gradient-to-b from-primary-500/90 to-primary-600/80 shadow-sm shadow-primary-500/25"
                 transition={{ type: 'spring', stiffness: 400, damping: 32 }}
               />
             )}

@@ -102,7 +102,7 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Execution Graphs" subtitle="Node-level execution tracing" workspacePicker />
+      <PageHeader title="Execution Graphs" subtitle="Node-level execution tracing" />
 
       {/* Back to the workflow this execution came from: the execution
           row carries its workflow_id. Shown once an execution is
@@ -152,7 +152,7 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
 
       <div className="flex gap-2">
         <input type="text" placeholder="Or paste an execution or run ID…" value={executionId} onChange={(e) => setExecutionId(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') loadExec(executionId) }} className="input-field flex-1" />
-        <button onClick={() => loadExec(executionId)} disabled={!executionId.trim()} className="btn-primary">Load Graph</button>
+        <button onClick={() => loadExec(executionId)} disabled={!executionId.trim()} className={executionId.trim() ? "btn-primary" : "btn-secondary opacity-60 cursor-not-allowed"}>Load graph</button>
       </div>
 
       {isLoading && <div className="glass-panel p-12 text-center"><div className="w-8 h-8 border-2 border-primary-500/30 border-t-primary-500 rounded-full animate-spin mx-auto" /></div>}
@@ -166,13 +166,13 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
             <span className={cn('chip', trace.totals.totals_agree ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20' : 'text-amber-400 bg-amber-500/10 border-amber-500/20')}>
               {trace.totals.totals_agree ? 'Totals agree' : 'Totals differ, see below'}
             </span>
-            <span className="text-surface-300">{trace.totals.tokens} tokens · ${trace.totals.cost_usd.toFixed(6)}</span>
+            <span className="text-surface-300">{trace.totals.tokens} {trace.totals.tokens === 1 ? 'token' : 'tokens'} · ${trace.totals.cost_usd.toFixed(6)}</span>
             <span className="text-surface-500">ledger ${trace.totals.ledger_cost_usd.toFixed(6)} · graph ${trace.totals.graph_cost_usd.toFixed(6)} · runs ${trace.totals.run_cost_usd.toFixed(6)}</span>
           </div>
           <div className="mt-3 grid sm:grid-cols-3 gap-2 text-sm">
             <div className="rounded-lg border border-surface-700/30 p-3">
               <p className="text-surface-500 text-xs">LLM calls</p>
-              <p className="text-surface-100">{trace.llm_calls.length} calls</p>
+              <p className="text-surface-100">{trace.llm_calls.length} {trace.llm_calls.length === 1 ? 'call' : 'calls'}</p>
               {trace.llm_calls.map((c) => (
                 <p key={c.id} className="text-xs text-surface-400 truncate">
                   {c.model_name} · {c.total_tokens} tokens · ${c.cost_usd.toFixed(6)}
@@ -182,7 +182,7 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
             </div>
             <div className="rounded-lg border border-surface-700/30 p-3">
               <p className="text-surface-500 text-xs">Runs and tool steps</p>
-              <p className="text-surface-100">{trace.runs.length} runs · {trace.steps.filter((s) => s.kind === 'tool').length} tool steps</p>
+              <p className="text-surface-100">{trace.runs.length} {trace.runs.length === 1 ? 'run' : 'runs'} · {trace.steps.filter((s) => s.kind === 'tool').length} tool {trace.steps.filter((s) => s.kind === 'tool').length === 1 ? 'step' : 'steps'}</p>
               {trace.steps.filter((s) => s.kind === 'tool').map((s, i) => (
                 <p key={i} className="text-xs text-surface-400 truncate">
                   {s.tool_name || s.name} {s.tool_version != null ? `(v${s.tool_version})` : ''} · {s.status}
@@ -191,7 +191,7 @@ function ExecutionGraphsContent({ wsId }: { wsId: string }) {
             </div>
             <div className="rounded-lg border border-surface-700/30 p-3">
               <p className="text-surface-500 text-xs">Telemetry events</p>
-              <p className="text-surface-100">{trace.telemetry_events.length} events</p>
+              <p className="text-surface-100">{trace.telemetry_events.length} {trace.telemetry_events.length === 1 ? 'event' : 'events'}</p>
               {trace.telemetry_events.map((e) => (
                 <p key={e.id} className="text-xs text-surface-400 truncate">{e.event_name}</p>
               ))}

@@ -122,7 +122,7 @@ export default function MCPGateway() {
       />
 
       {/* Tabs - shared animated pill treatment */}
-      <TabBar tabs={TABS} active={tab} onChange={(t) => setSearchParams({ tab: t })} ariaLabel="MCP sections" />
+      {TABS.length > 1 && <TabBar tabs={TABS} active={tab} onChange={(t) => setSearchParams({ tab: t })} ariaLabel="MCP sections" />}
 
       <p className="text-xs text-surface-500 -mt-2">
         Connecting an external client to AgentOS instead? That lives in{' '}

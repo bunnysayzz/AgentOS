@@ -9,7 +9,7 @@ export function Skeleton({ className }: SkeletonProps) {
   return (
     <div
       className={cn(
-        'animate-pulse rounded-lg bg-surface-800/50',
+        'animate-pulse motion-reduce:animate-none rounded-lg bg-surface-800/50',
         className,
       )}
     />
@@ -69,7 +69,7 @@ export function SkeletonPage() {
       {/* Page header */}
       <div className="flex items-center justify-between">
         <div className="space-y-2">
-          <Skeleton className="h-7 w-48" />
+          <Skeleton className="h-8 w-48" />
           <Skeleton className="h-4 w-72" />
         </div>
         <Skeleton className="h-9 w-32 rounded-xl" />
@@ -202,7 +202,7 @@ const SKELETON_TITLES: Record<string, string> = {
   dashboard: 'Dashboard', workspaces: 'Workspaces', agents: 'Agents',
   gallery: 'Gallery', workflows: 'Workflows', tools: 'Tools',
   prompts: 'Prompts', secrets: 'Secrets', artifacts: 'Artifacts',
-  memory: 'Memory', telemetry: 'Telemetry', graphs: 'Execution Graphs',
+  memory: 'Memory', knowledge: 'Knowledge', telemetry: 'Telemetry', graphs: 'Execution Graphs', keys: 'Keys & Secrets', connectors: 'Connectors',
   mcp: 'MCP', providers: 'Providers', 'api-keys': 'API Keys',
   playground: 'Playground', budget: 'Budget', 'webhook-debugger': 'Webhook Debugger',
   evaluations: 'Evaluations', 'ab-testing': 'A/B Testing', iac: 'Infrastructure',
