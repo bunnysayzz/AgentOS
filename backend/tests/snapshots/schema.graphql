@@ -1800,7 +1800,7 @@ type ProviderTestResult {
 type Query {
   ping: String!
   viewer: User!
-  workspaces(first: Int = null, after: String = null, last: Int = null, before: String = null): WorkspaceCountedConnection!
+  workspaces(first: Int = null, after: String = null, last: Int = null, before: String = null): WorkspaceCountedConnection
   workspace(id: ID!): Workspace!
   agents(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): AgentCountedConnection!
   agent(workspaceId: ID!, id: ID!): Agent!

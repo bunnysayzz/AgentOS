@@ -1611,6 +1611,19 @@ async def _backfill_demo_presets(
         return []
     ws_id = str(ws["id"])
     created: list[str] = []
+    # Seed drift: older live demo workspaces carry a legacy Vector
+    # Knowledge Base Search tool the current seed never creates, so
+    # live counted 13 tools against the demo app's 12. Retire that
+    # one legacy row in demo workspaces only.
+    for row in _live_rows(db, TOOLS, ws_id):
+        slug = str(row.get("slug") or "")
+        if row.get("name") == "Vector Knowledge Base Search" or slug.startswith(
+            "vector-knowledge-base-search"
+        ):
+            row["deleted_at"] = now_iso()
+            row["updated_at"] = now_iso()
+            db.set(TOOLS, str(row["id"]), dict(row))
+            created.append("tool:legacy-vector-retired")
     agents = {
         str(a.get("name")): a
         for a in _live_rows(db, AGENTS, ws_id)

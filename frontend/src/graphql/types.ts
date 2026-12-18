@@ -2652,7 +2652,7 @@ export type Query = {
   workspace: Workspace;
   workspaceProviderOverrides: WorkspaceProviderOverrideCountedConnection;
   workspaceStats: WorkspaceStats;
-  workspaces: WorkspaceCountedConnection;
+  workspaces?: Maybe<WorkspaceCountedConnection>;
 };
 
 

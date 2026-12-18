@@ -482,8 +482,10 @@ async def _probe_provider(provider, api_key: str, base_url: str | None) -> tuple
                 return False, str(e)
             url = base_url.rstrip("/") + "/models"
             headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-            async with httpx.AsyncClient(timeout=10) as client:
-                r = await client.get(url, headers=headers)
+            from app.services.ssrf_guard import pin_if_custom
+            target = await asyncio.to_thread(pin_if_custom, url, None)
+            async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
+                r = await client.get(target.url, headers={**headers, **target.headers}, extensions=target.extensions or None)
                 if r.status_code == 200:
                     return True, None
                 try:
@@ -495,10 +497,13 @@ async def _probe_provider(provider, api_key: str, base_url: str | None) -> tuple
         if provider == LLMProvider.ANTHROPIC:
             headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
             url = (base_url or "https://api.anthropic.com").rstrip("/") + "/v1/messages"
-            async with httpx.AsyncClient(timeout=10) as client:
+            from app.services.ssrf_guard import pin_if_custom
+            target = await asyncio.to_thread(pin_if_custom, url, "https://api.anthropic.com")
+            async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
                 r = await client.post(
-                    url,
-                    headers=headers,
+                    target.url,
+                    headers={**headers, **target.headers},
+                    extensions=target.extensions or None,
                     json={
                         "model": "claude-3-5-haiku-20241022",
                         "max_tokens": 1,
@@ -515,8 +520,10 @@ async def _probe_provider(provider, api_key: str, base_url: str | None) -> tuple
 
         elif provider == LLMProvider.GOOGLE:
             url = (base_url or f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}")
-            async with httpx.AsyncClient(timeout=10) as client:
-                r = await client.get(url)
+            from app.services.ssrf_guard import pin_if_custom
+            target = await asyncio.to_thread(pin_if_custom, url, "https://generativelanguage.googleapis.com")
+            async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
+                r = await client.get(target.url, headers=target.headers, extensions=target.extensions or None)
                 if r.status_code == 200:
                     return True, None
                 try:
@@ -536,8 +543,12 @@ async def _probe_provider(provider, api_key: str, base_url: str | None) -> tuple
         else:
             url = (base_url or "https://api.openai.com/v1").rstrip("/") + "/models"
             headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-            async with httpx.AsyncClient(timeout=10) as client:
-                r = await client.get(url, headers=headers)
+            from app.services.ssrf_guard import pin_if_custom
+            target = await asyncio.to_thread(
+                pin_if_custom, url, get_provider_metadata(provider).get("base_url")
+            )
+            async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
+                r = await client.get(target.url, headers={**headers, **target.headers}, extensions=target.extensions or None)
                 if r.status_code == 200:
                     return True, None
                 try:
@@ -638,11 +649,17 @@ async def fetch_provider_models(
     except SSRFBlockedError as e:
         raise ValueError(f"Could not reach the provider: {e}")
     url = base_url.rstrip("/") + "/models"
+    from app.services.provider_metadata import get_provider_metadata as _meta
+    from app.services.ssrf_guard import pin_if_custom
+    target = await asyncio.to_thread(
+        pin_if_custom, url, _meta(provider).get("base_url")
+    )
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
             r = await client.get(
-                url,
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                target.url,
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", **target.headers},
+                extensions=target.extensions or None,
             )
     except Exception as e:
         raise ValueError(f"Could not reach the provider: {e}")

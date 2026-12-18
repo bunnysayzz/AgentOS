@@ -248,3 +248,20 @@ def pinned_target(url: str, allow_private: bool | None = None) -> PinnedTarget:
         headers={"Host": host_header},
         extensions=extensions,
     )
+
+
+def pin_if_custom(url: str, default_url: str | None) -> PinnedTarget:
+    """Pin a send-time URL unless it is the provider's built-in endpoint.
+
+    Built-in provider hosts are operator-trusted constants. Any other
+    base_url was typed by an admin, so resolve once, validate every
+    answer and connect to the checked IP with Host/SNI preserved.
+    Redirects stay unfollowed by callers (httpx default), so a 3xx
+    cannot bounce the request to a private hop.
+    """
+    def norm(value: str | None) -> str:
+        return (value or "").strip().rstrip("/").lower()
+
+    if default_url and norm(url).startswith(norm(default_url)):
+        return PinnedTarget(url=url)
+    return pinned_target(url)

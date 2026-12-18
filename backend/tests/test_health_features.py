@@ -12,7 +12,7 @@ from app.core.db import AttrDict, FirestoreDB, new_id, now_iso
 from app.services import health_features, provider_service
 
 
-def _store_provider(db_session, provider, encrypted_api_key):
+def _store_provider(db_session, provider, encrypted_api_key, **extra):
     db_session.set(
         PROVIDER_CONFIGS,
         provider,
@@ -25,6 +25,7 @@ def _store_provider(db_session, provider, encrypted_api_key):
                 "default_model": "stub-model",
                 "is_active": True,
                 "created_at": now_iso(),
+                **extra,
             }
         ),
     )
@@ -118,10 +119,11 @@ async def test_features_reports_good_provider_key(client, db_session):
     resp = await client.get("/health/features")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["providers"]["status"] == "ok"
+    # Decrypting is not proof the provider answers: unverified.
+    assert body["providers"]["status"] == "unverified"
     entry = body["providers"]["configured"][0]
     assert entry["provider"] == "openai"
-    assert entry["status"] == "ok"
+    assert entry["status"] == "unverified"
     # The key itself never appears anywhere in the response.
     assert "sk-test-key" not in resp.text
 
@@ -143,7 +145,8 @@ async def test_features_all_healthy_when_key_demo_and_scheduler_ok(
     from app.main import app
 
     _store_provider(
-        db_session, "openai", provider_service._encrypt_key("sk-test-key")
+        db_session, "openai", provider_service._encrypt_key("sk-test-key"),
+        last_tested_at=now_iso(), last_error=None,
     )
     _store_demo_workspace(db_session)
     old_task = getattr(app.state, "scheduler_task", None)

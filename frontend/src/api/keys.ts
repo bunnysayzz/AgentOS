@@ -48,6 +48,10 @@ export const keys = {
   agentRuns: (wsId: QueryKeyId, agentId: QueryKeyId) => ['agent-runs', wsId, agentId] as const,
   agentExecutions: (agentId: QueryKeyId) => ['agent-executions', agentId] as const,
   agentTemplates: ['agent-templates'] as const,
+  costForecast: (wsId: QueryKeyId, agentId: QueryKeyId) => ['cost-forecast', wsId, agentId] as const,
+  toolDiet: (wsId: QueryKeyId, agentId: QueryKeyId) => ['tool-diet', wsId, agentId] as const,
+  lessons: (wsId: QueryKeyId, agentId: QueryKeyId) => ['lessons', wsId, agentId] as const,
+  shadow: (wsId: QueryKeyId, agentId: QueryKeyId) => ['shadow', wsId, agentId] as const,
 
   // ─── Workflows ───────────────────────────────────────────────────
   workflows: (wsId: QueryKeyId) => ['workflows', wsId] as const,

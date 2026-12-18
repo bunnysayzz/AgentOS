@@ -47,6 +47,7 @@ WORKSPACE_PROVIDER_CONFIGS = "workspace_provider_configs"
 MODEL_REGISTRY = "model_registry"
 MCP_MARKETPLACE_COLLECTION = "mcp_marketplace"
 GALLERY_SNAPSHOTS = "gallery_snapshots"
+CORRECTION_LESSONS = "correction_lessons"
 ORDERS = "orders"
 
 # ─── Runs, costs, telemetry ────────────────────────────────────────
@@ -119,6 +120,7 @@ ALL_COLLECTIONS = frozenset(
         MODEL_REGISTRY,
         MCP_MARKETPLACE_COLLECTION,
         GALLERY_SNAPSHOTS,
+        CORRECTION_LESSONS,
         ORDERS,
         RUNS,
         RUN_STEPS,

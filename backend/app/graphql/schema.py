@@ -534,8 +534,13 @@ class Query:
         after: str | None = None,
         last: int | None = None,
         before: str | None = None,
-    ) -> WorkspaceConnection:
-        """Own workspaces only. REST twin: GET /api/v1/workspaces."""
+    ) -> WorkspaceConnection | None:
+        """Own workspaces only. REST twin: GET /api/v1/workspaces.
+
+        Nullable on purpose: a guest mixing this forbidden field with
+        an allowed one (dashboardStats) must get partial data, not a
+        null payload for the whole query.
+        """
         return await resolve_workspaces(
             info, first=first, after=after, last=last, before=before
         )

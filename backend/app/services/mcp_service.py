@@ -943,13 +943,18 @@ async def _call_openai_compatible(
 
     url = _pick_stream_url(base_url)
     provider = provider or _provider_from_url(base_url)
-
+    from app.services.ssrf_guard import pin_if_custom
+    import asyncio as _asyncio
+    target = await _asyncio.to_thread(
+        pin_if_custom, url, get_provider_metadata(provider).get("base_url")
+    )
     try:
-        async with httpx.AsyncClient(timeout=60) as client:
+        async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
             r = await client.post(
-                url,
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                target.url,
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", **target.headers},
                 json=body,
+                extensions=target.extensions or None,
             )
     except httpx.HTTPError as exc:
         _raise_connect_error(provider, exc)
@@ -988,16 +993,23 @@ async def _call_anthropic(
     if tools:
         body["tools"] = tools
 
+    from app.services.ssrf_guard import pin_if_custom
+    import asyncio as _asyncio
+    target = await _asyncio.to_thread(
+        pin_if_custom, _anthropic_url(base_url), "https://api.anthropic.com"
+    )
     try:
-        async with httpx.AsyncClient(timeout=60) as client:
+        async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
             r = await client.post(
-                _anthropic_url(base_url),
+                target.url,
                 headers={
                     "x-api-key": api_key,
                     "anthropic-version": "2023-06-01",
                     "Content-Type": "application/json",
+                    **target.headers,
                 },
                 json=body,
+                extensions=target.extensions or None,
             )
     except httpx.HTTPError as exc:
         _raise_connect_error("anthropic", exc)
@@ -1078,9 +1090,18 @@ async def _call_google(
         body["tools"] = [{"functionDeclarations": tools}]
 
     url = _google_url(base_url, model)
+    from app.services.ssrf_guard import pin_if_custom
+    import asyncio as _asyncio
+    target = await _asyncio.to_thread(
+        pin_if_custom, url, "https://generativelanguage.googleapis.com"
+    )
     try:
-        async with httpx.AsyncClient(timeout=60) as client:
-            r = await client.post(url, json=body, headers={"x-goog-api-key": api_key})
+        async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
+            r = await client.post(
+                target.url, json=body,
+                headers={"x-goog-api-key": api_key, **target.headers},
+                extensions=target.extensions or None,
+            )
     except httpx.HTTPError as exc:
         _raise_connect_error("google", exc)
     _check_provider_response(r, "google", model)
@@ -1610,6 +1631,20 @@ async def _resolve_provider_chain(
 
         if model_name == deployment.resolve_default_model(db):
             default_provider = _default_provider(db)
+            if (
+                default_provider is not None
+                and default_provider.value not in configured_slugs
+                and primary_provider.value not in configured_slugs
+                and configured_slugs
+            ):
+                # Named default is not configured (live had openai
+                # named with no OpenAI key): route the default model
+                # to the first configured provider instead of failing
+                # against an unconfigured one.
+                try:
+                    default_provider = LLMProvider(configured_slugs[0])
+                except ValueError:
+                    default_provider = None
             if (
                 default_provider is not None
                 and default_provider != primary_provider
@@ -2250,12 +2285,20 @@ async def _stream_openai_compatible(
     if max_tokens:
         body["max_tokens"] = max_tokens
 
-    async with httpx.AsyncClient(timeout=120) as client:
+    from app.services.ssrf_guard import pin_if_custom
+    import asyncio as _asyncio
+    target = await _asyncio.to_thread(
+        pin_if_custom,
+        _pick_stream_url(base_url),
+        get_provider_metadata(provider).get("base_url") if provider else None,
+    )
+    async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
         async with client.stream(
             "POST",
-            _pick_stream_url(base_url),
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            target.url,
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", **target.headers},
             json=body,
+            extensions=target.extensions or None,
         ) as resp:
             if resp.status_code != 200:
                 raw = (await resp.aread()).decode(errors="replace")

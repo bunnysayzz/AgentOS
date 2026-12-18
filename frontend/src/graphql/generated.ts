@@ -124,7 +124,7 @@ export type WorkflowsQuery = { workflows: { edges: Array<{ node: { id: string, n
 export type WorkspacesQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type WorkspacesQuery = { workspaces: { edges: Array<{ node: { id: string, name: string, slug: string, description: string | null, role: string | null, createdAt: string } }> } };
+export type WorkspacesQuery = { workspaces: { edges: Array<{ node: { id: string, name: string, slug: string, description: string | null, role: string | null, createdAt: string } }> } | null };
 
 export type ViewerQueryVariables = Exact<{ [key: string]: never; }>;
 
