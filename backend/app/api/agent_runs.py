@@ -103,6 +103,10 @@ class ContinueRun(BaseModel):
     decision: str | None = Field(None, pattern="^(approve|reject|edit)$")
     edited_args: dict | None = None
     note: str | None = Field(None, max_length=1000)
+    # Which park this decision is for. Optional for old clients; when
+    # sent, a mismatch with the run's current pending approval
+    # executes nothing, so a stale click cannot approve a later park.
+    approval_id: str | None = Field(None, max_length=128)
 
 
 async def _get_agent_or_404(db: AnyDB, workspace: dict, agent_id: UUID) -> dict:
@@ -606,6 +610,7 @@ async def continue_run_endpoint(
         decision = {
             "decision": body.decision,
             "edited_args": body.edited_args,
+            "approval_id": body.approval_id,
             "note": body.note,
             "decided_by": decider_id,
             "decided_at": now_iso(),

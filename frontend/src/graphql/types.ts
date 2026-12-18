@@ -556,6 +556,7 @@ export type ConsolidateMemoryPayload = {
 };
 
 export type ContinueRunInput = {
+  approvalId?: InputMaybe<Scalars['String']['input']>;
   decision?: InputMaybe<Scalars['String']['input']>;
   editedArgs?: InputMaybe<Scalars['JSON']['input']>;
   note?: InputMaybe<Scalars['String']['input']>;

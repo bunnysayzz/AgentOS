@@ -43,6 +43,7 @@ from app.schemas.telemetry import TelemetryEventCreate
 from app.services import (
     agent_runtime,
     agent_service,
+    approval_service,
     builtin_tools,
     circuit_breaker,
     custom_mcp_service,
@@ -3027,6 +3028,58 @@ async def _run_workflow_tool(
                 execution["snapshot"] = snap
                 db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
                 raise ValueError(f"Tool call rejected by approver: {note}")
+            # Stale-state re-check, same rule as the agent loop: if
+            # the tool or node policy moved while parked (a read-only
+            # tool becoming a write tool is the sharp case), do not
+            # execute on the old approval. Park again for a fresh one.
+            current_fp = approval_service.state_fingerprint(
+                tool, _workflow_tool_agent_context(node),
+                pending_tool.get("args") or {},
+            )
+            reasons = approval_service.drift_reasons(
+                pending_tool.get("state_fingerprint"), current_fp
+            )
+            if reasons:
+                stale_reason = (
+                    "stale approval blocked: " + "; ".join(reasons)
+                    + ". Fresh approval required against current state."
+                )
+                pending = {
+                    "approval_id": approval_service.new_approval_id(),
+                    "previous_approval_id": pending_tool.get("approval_id"),
+                    "tool": tool_name,
+                    "tool_call_id": f"workflow:{execution['id']}:{node.get('id')}",
+                    "args": pending_tool.get("args") or {},
+                    "reason": stale_reason,
+                    "stale_reasons": reasons,
+                }
+                await execution_graph_service.update_node_status(
+                    db, gnode, NodeStatus.AWAITING_INPUT,
+                    output_data={"pending_approval": pending},
+                    duration_ms=int((time.monotonic() - started) * 1000),
+                )
+                snap = dict(snapshot)
+                snap.pop("pending_tool_decision", None)
+                execution["snapshot"] = _snapshot_with_waits(
+                    snap,
+                    context=context or {},
+                    completed_nodes=sorted(snapshot.get("completed_nodes") or []),
+                    pending_node=node.get("id"),
+                    approval_node_id=gnode["id"],
+                    pending_tool={
+                        "node_id": node.get("id"),
+                        "tool_id": str(tool.get("id") or ""),
+                        "tool": tool_name,
+                        "args": pending_tool.get("args") or {},
+                        "reason": stale_reason,
+                        "approval_id": pending["approval_id"],
+                        "state_fingerprint": current_fp,
+                    },
+                    call_depth=snapshot.get("call_depth", 0),
+                )
+                await workflow_service.request_approval(db, execution)
+                db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
+                return {"_parked": True, "pending_approval": pending}
             # Approved: run the exact arguments that were parked, not
             # a fresh render, so the approver sees what actually runs.
             node_input = pending_tool.get("args") or node_input
@@ -3038,11 +3091,16 @@ async def _run_workflow_tool(
                 tool, _workflow_tool_agent_context(node)
             )
             if needs:
+                fingerprint = approval_service.state_fingerprint(
+                    tool, _workflow_tool_agent_context(node), node_input
+                )
                 pending = {
+                    "approval_id": approval_service.new_approval_id(),
                     "tool": tool_name,
                     "tool_call_id": f"workflow:{execution['id']}:{node.get('id')}",
                     "args": node_input,
                     "reason": reason,
+                    "state_fingerprint": fingerprint,
                 }
                 await execution_graph_service.update_node_status(
                     db, gnode, NodeStatus.AWAITING_INPUT,
@@ -3062,6 +3120,8 @@ async def _run_workflow_tool(
                         "tool": tool_name,
                         "args": node_input,
                         "reason": reason,
+                        "approval_id": pending["approval_id"],
+                        "state_fingerprint": fingerprint,
                     },
                     call_depth=snapshot.get("call_depth", 0),
                 )

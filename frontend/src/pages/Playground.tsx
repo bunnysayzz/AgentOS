@@ -215,7 +215,15 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
       if (!sel.selectedId) throw new Error('No target selected')
       const { data } = await api.post(
         buildRunContinuePath(sel.kind, wsId, sel.selectedId, runId),
-        decision === 'edit' ? { decision, edited_args: editedArgs } : { decision },
+        {
+          decision,
+          ...(decision === 'edit' ? { edited_args: editedArgs } : {}),
+          // Bind the decision to the exact park on screen, so a
+          // stale click cannot approve a later approval gate.
+          ...(trace?.pending_approval?.approval_id
+            ? { approval_id: trace.pending_approval.approval_id }
+            : {}),
+        },
       )
       return data as { status?: string; output?: string | null; error?: string | null; usage?: RunEvent['usage'] }
     },

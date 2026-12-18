@@ -529,6 +529,7 @@ async def continue_team_run(
         decision = {
             "decision": body.decision,
             "edited_args": body.edited_args,
+            "approval_id": body.approval_id,
             "note": body.note,
             "decided_by": decider_id,
             "decided_at": now_iso(),
