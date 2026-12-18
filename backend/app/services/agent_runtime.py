@@ -53,6 +53,7 @@ from app.schemas.mcp import ChatCompletionRequest, ChatMessage
 from app.schemas.telemetry import TelemetryEventCreate
 from app.services import (
     ab_testing,
+    approval_service,
     guardrails,
     mcp_service,
     run_store,
@@ -1344,9 +1345,14 @@ async def run_agent_stream(
                             )
                         if needs:
                             run["pending_approval"] = {
+                                "approval_id": approval_service.new_approval_id(),
                                 "tool": fn_name,
+                                "tool_id": str(tool.get("id") or ""),
                                 "tool_call_id": tc_id,
                                 "args": args,
+                                "state_fingerprint": approval_service.state_fingerprint(
+                                    tool, agent, args
+                                ),
                                 "remaining_calls": tool_calls[idx + 1:],
                                 "requested_at": now_iso(),
                                 "expires_at": _approval_expiry_iso(),
@@ -1417,6 +1423,68 @@ async def run_agent_stream(
                         except Exception:
                             pass
                     else:
+                        # Stale-state re-check: the approval was granted
+                        # against the tool, policy and args fingerprinted
+                        # at park time. If any of that moved while the
+                        # run waited, the write must not go out on the
+                        # old approval. Park again with a fresh approval
+                        # against current state, fail loud in the trace.
+                        stored_pending = run.get("pending_approval") or {}
+                        if stored_pending.get("tool_call_id") == tc_id:
+                            current_fp = approval_service.state_fingerprint(
+                                tool, agent, args
+                            )
+                            reasons = approval_service.drift_reasons(
+                                stored_pending.get("state_fingerprint"),
+                                current_fp,
+                                check_args=decision.get("decision") != "edit",
+                            )
+                            if reasons:
+                                stale_reason = (
+                                    "stale approval blocked: " + "; ".join(reasons)
+                                    + ". Fresh approval required against current state."
+                                )
+                                run["pending_approval"] = {
+                                    "approval_id": approval_service.new_approval_id(),
+                                    "previous_approval_id": stored_pending.get("approval_id"),
+                                    "tool": fn_name,
+                                    "tool_id": str(tool.get("id") or ""),
+                                    "tool_call_id": tc_id,
+                                    "args": args,
+                                    "state_fingerprint": current_fp,
+                                    "remaining_calls": tool_calls[idx + 1:],
+                                    "requested_at": now_iso(),
+                                    "expires_at": _approval_expiry_iso(),
+                                    "reason": stale_reason,
+                                    "stale_reasons": reasons,
+                                    "args_redacted": guardrails.redact_args(args),
+                                    "untrusted_content": run.get("untrusted_content"),
+                                }
+                                run["approval_decision"] = None
+                                run_store.checkpoint_run(
+                                    db, run, [m.model_dump() for m in messages]
+                                )
+                                await run_store.add_step(db, run, {
+                                    "kind": "approval",
+                                    "name": f"approval: {fn_name}",
+                                    "status": "stale_blocked",
+                                    "tool_name": fn_name,
+                                    "tool_args": args,
+                                    "input": stale_reason,
+                                    "error_message": stale_reason,
+                                })
+                                run_store.finish_run(db, run, "awaiting_approval")
+                                await _record_run_telemetry(
+                                    db, run, agent, "awaiting_approval", None
+                                )
+                                events.append({
+                                    "type": "run_paused",
+                                    "run_id": str(run["id"]),
+                                    "status": "awaiting_approval",
+                                    "pending_approval": run["pending_approval"],
+                                    "usage": _run_usage(run),
+                                })
+                                return "paused", events
                         call_args = args
                         execute = True
                         if decision.get("decision") == "edit":
@@ -2170,12 +2238,73 @@ async def continue_run(
                 },
                 "events": [],
             }
+        # Route the decision to the park that is actually current.
+        # A decision naming an approval id must match this run's
+        # pending approval; a mismatch is a stale click or a decision
+        # meant for another run, and it executes nothing.
+        pending_now = run.get("pending_approval") or {}
+        wanted = decision.get("approval_id")
+        if wanted and pending_now.get("approval_id") and str(wanted) != str(pending_now["approval_id"]):
+            return {
+                "run_id": str(run["id"]),
+                "session_id": run.get("session_id"),
+                "status": run.get("status"),
+                "output": run.get("output"),
+                "error": (
+                    "That decision was for a different approval than the "
+                    "one this run is parked on. Nothing was executed; "
+                    "review the current pending approval and decide again."
+                ),
+                "tool_calls": [],
+                "usage": {
+                    "prompt_tokens": run.get("prompt_tokens") or 0,
+                    "completion_tokens": run.get("completion_tokens") or 0,
+                    "total_tokens": run.get("total_tokens") or 0,
+                    "cost_usd": run.get("cost_usd") or 0.0,
+                },
+                "events": [],
+                "pending_approval": pending_now,
+            }
+        claim_key = pending_now.get("approval_id") or (
+            f"{run['id']}:{pending_now.get('tool_call_id')}:"
+            f"{pending_now.get('requested_at')}"
+        )
+        recovery = bool(
+            run.get("approval_decision")
+            and run.get("approval_decision") == decision
+        )
+        if not approval_service.claim_decision(
+            db, str(claim_key), str(run["id"]), str(decision.get("decision")),
+            recovery=recovery,
+        ):
+            return {
+                "run_id": str(run["id"]),
+                "session_id": run.get("session_id"),
+                "status": run.get("status"),
+                "output": run.get("output"),
+                "error": (
+                    "This approval was already decided. The parked call "
+                    "runs at most once; this duplicate decision executed "
+                    "nothing."
+                ),
+                "tool_calls": [],
+                "usage": {
+                    "prompt_tokens": run.get("prompt_tokens") or 0,
+                    "completion_tokens": run.get("completion_tokens") or 0,
+                    "total_tokens": run.get("total_tokens") or 0,
+                    "cost_usd": run.get("cost_usd") or 0.0,
+                },
+                "events": [],
+                "pending_approval": pending_now,
+            }
         decision = dict(decision)
+        decision.setdefault("approval_id", pending_now.get("approval_id"))
         decision.setdefault("decided_by", user_id)
         decision.setdefault("decided_at", now_iso())
         run["approval_decision"] = decision
         pending = run.get("pending_approval") or {}
         run["last_approval"] = {
+            "approval_id": pending.get("approval_id"),
             "tool": pending.get("tool"),
             "decision": decision.get("decision"),
             "decided_by": decision.get("decided_by"),

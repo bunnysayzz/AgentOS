@@ -550,6 +550,7 @@ input ContinueRunInput {
   decision: String
   editedArgs: JSON
   note: String
+  approvalId: String
 }
 
 type ContinueRunPayload {

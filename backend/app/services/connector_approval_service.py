@@ -35,6 +35,27 @@ def _params_hash(params: dict) -> str:
     ).hexdigest()
 
 
+def _connection_fingerprint(connection: dict | None, action_name: str,
+                            action_write: bool) -> str:
+    """Bind an approval to the connection it was requested against.
+
+    Credential rotation, disconnect, or the action turning from a
+    write into a read (or back) all change this. Health-check fields
+    do not: a test ping is not drift.
+    """
+    connection = connection or {}
+    blob = connection.get("encrypted_credentials") or ""
+    return hashlib.sha256(json.dumps({
+        "connection_id": str(connection.get("id") or ""),
+        "connector_id": connection.get("connector_id"),
+        "status": connection.get("status"),
+        "deleted": bool(connection.get("deleted_at")),
+        "credentials_hash": hashlib.sha256(str(blob).encode()).hexdigest(),
+        "action_name": action_name,
+        "action_write": bool(action_write),
+    }, sort_keys=True, default=str).encode()).hexdigest()
+
+
 def _public(row: dict) -> dict:
     return {
         "id": str(row.get("id")),
@@ -44,6 +65,7 @@ def _public(row: dict) -> dict:
         "action_name": row.get("action_name"),
         "params": row.get("params") or {},
         "params_hash": row.get("params_hash"),
+        "state_fingerprint": row.get("state_fingerprint"),
         "status": row.get("status"),
         "requested_by": row.get("requested_by"),
         "decided_by": row.get("decided_by"),
@@ -94,6 +116,9 @@ def request_write(
             "action_name": action_name,
             "params": clean,
             "params_hash": _params_hash(clean),
+            "state_fingerprint": _connection_fingerprint(
+                connection, action_name, True
+            ),
             "status": "pending",
             "requested_by": str(user_id) if user_id else None,
             "decided_by": None,
@@ -184,6 +209,47 @@ async def decide(
             "The stored params no longer match the approved hash; "
             "refusing to run. Request it again.",
             status_code=409,
+        )
+    if approve and row.get("state_fingerprint"):
+        connection = connector_service.get_connection(
+            db, workspace_id, str(row.get("connection_id"))
+        )
+        try:
+            still_write = connector_service.action_is_write(
+                db, workspace_id, str(row.get("connection_id")),
+                str(row.get("action_name")),
+            )
+        except Exception:
+            still_write = False
+        current = _connection_fingerprint(
+            connection, str(row.get("action_name")), still_write
+        )
+        if current != row.get("state_fingerprint"):
+            row["status"] = "stale"
+            row["decided_by"] = str(user_id) if user_id else None
+            row["decided_at"] = now_iso()
+            db.set(CONNECTOR_APPROVALS, str(row["id"]), row)
+            audit_service.record_security_event(
+                db, "approval.connector_write_stale_blocked",
+                user_id=str(user_id) if user_id else None,
+                workspace_id=str(workspace_id),
+                resource_type="connector_action",
+                resource_id=f"{row.get('connection_id')}:{row.get('action_name')}",
+                details={"approval_id": str(row["id"])},
+            )
+            raise ConnectorApprovalError(
+                "The connection changed while this approval was parked "
+                "(credentials rotated, disconnected, or the action is "
+                "no longer the same write). Nothing ran. Request it "
+                "again against current state.",
+                status_code=409,
+            )
+    if not approval_service.claim_decision(
+        db, f"connector:{row['id']}", str(row["id"]),
+        "approve" if approve else "reject",
+    ):
+        raise ConnectorApprovalError(
+            "This request was already decided.", status_code=409
         )
     row["decided_by"] = str(user_id) if user_id else None
     row["decided_at"] = now_iso()

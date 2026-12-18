@@ -476,7 +476,20 @@ them go through the same runtime.
   back to the model as a tool result. A bare continue on an
   approval-parked run is a 400: nothing silently approves a write.
   Calling a destructive tool directly through the MCP server is
-  refused with the same message.
+  refused with the same message. Each park carries an `approval_id`
+  and a fingerprint of the tool definition, approval policy and
+  exact args. Send the `approval_id` with the decision to bind it
+  to that park; a mismatch executes nothing. On resume the
+  fingerprint is re-checked, and if the tool or policy changed
+  while the run waited, including a read-only tool becoming a
+  write tool, the call does not run on the old approval: the run
+  parks again for a fresh decision and the trace says why. One
+  approval can be claimed by exactly one decision, so two runs
+  parked at once and duplicate clicks cannot cross or
+  double-execute. State inside an external system is not visible
+  to the fingerprint; a tool that needs that check should carry
+  the expected record version in its args, which the fingerprint
+  then binds.
 - **SSRF guard.** Every outbound tool URL is checked with the same
   guard provider and MCP URLs use. Private, loopback, and link-local
   targets are blocked in hosted mode.

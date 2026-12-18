@@ -2,6 +2,21 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.38 - 2026-12-18
+
+- Approval integrity: every parked approval carries its own id and a
+  fingerprint of the tool definition, approval policy and exact
+  args it was granted against. On resume the fingerprint is
+  re-checked; if the tool or policy changed while the run waited,
+  including a read-only tool becoming a write tool, the write does
+  not run on the old approval. The run parks again for a fresh
+  decision and the trace records why. Decisions can name the
+  approval id they are for, a mismatch executes nothing, and one
+  approval can be claimed by exactly one decision, so concurrent
+  runs and duplicate clicks cannot cross or double-execute.
+  Connector write approvals bind the connection the same way:
+  credential rotation or disconnect while parked blocks the run.
+
 ## v0.4.37 - 2026-12-18
 
 - Batch 6: tool diet loads hot tools plus a discover_tools search

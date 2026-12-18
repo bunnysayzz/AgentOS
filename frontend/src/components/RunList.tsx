@@ -67,7 +67,7 @@ export interface PublicRun {
   outcome_by?: string | null
   partial?: boolean
   landing?: { reason?: string | null; degraded_model?: string | null; next_action?: string | null } | null
-  pending_approval?: { tool?: string; args?: Record<string, unknown>; reason?: string } | null
+  pending_approval?: { approval_id?: string; tool?: string; args?: Record<string, unknown>; reason?: string; stale_reasons?: string[] } | null
   tool_verification?: { checked?: boolean; tools_called?: string[]; problems?: string[] } | null
   created_at?: string
 }
