@@ -1081,7 +1081,24 @@ async def run_agent_stream(
             schema = {k: v for k, v in extra.items() if k != "handler"}
             if (schema.get("function") or {}).get("name"):
                 tool_schemas.append(schema)
-        tool_schemas = tool_schemas or None
+        from app.services import agent_improvements as _improve
+
+        _diet = _improve.tool_diet_plan(agent, tool_schemas)
+        tool_catalog = _diet["catalog"]
+        tool_schemas = _diet["offered"] or None
+        run["tool_diet"] = {
+            "active": _diet["active"],
+            "schema_tokens_before": _diet["schema_tokens_before"],
+            "schema_tokens_after": _diet["schema_tokens_after"],
+            "saved_tokens": _diet["saved_tokens"],
+            "discovered": [],
+        }
+        try:
+            run["cost_forecast"] = _improve.cost_forecast(
+                db, str(agent.get("workspace_id") or ""), agent, input_text
+            )
+        except Exception:
+            pass
         if resumed and run.get("checkpoint") and run["checkpoint"].get("messages"):
             messages = [ChatMessage(**m) for m in run["checkpoint"]["messages"]]
             tool_calls_out = []
@@ -1137,6 +1154,17 @@ async def run_agent_stream(
             instruction = tool_use_instruction(tools)
             if instruction:
                 messages.append(ChatMessage(role="system", content=instruction))
+            try:
+                from app.services import agent_improvements as _improve2
+
+                lessons = _improve2.lessons_context(
+                    db, str(agent.get("workspace_id") or ""),
+                    str(agent.get("id") or ""), input_text,
+                )
+                if lessons:
+                    messages.append(ChatMessage(role="system", content=lessons))
+            except Exception:
+                pass
             # Workspace knowledge (opt-in per agent): retrieve cited
             # chunks for this input and inject them as numbered
             # sources. The citations actually injected are stored on
@@ -1247,7 +1275,44 @@ async def run_agent_stream(
                 tool_started = time.monotonic()
                 decision = decisions.get(tc_id)
                 status = "completed"
-                if extra is not None:
+                if fn_name == "discover_tools":
+                    from app.services import agent_improvements as _imp
+
+                    found = _imp.discover_tools(str(args.get("query") or ""), tool_catalog)
+                    offered_names = {
+                        (x.get("function") or {}).get("name") for x in (tool_schemas or [])
+                    }
+                    for schema in found:
+                        name = (schema.get("function") or {}).get("name")
+                        if name not in offered_names and tool_schemas is not None:
+                            tool_schemas.append(schema)
+                            run.setdefault("tool_diet", {}).setdefault("discovered", []).append(name)
+                    result = {
+                        "ok": True,
+                        "discovered": [
+                            (x.get("function") or {}).get("name") for x in found
+                        ],
+                        "note": "These tools are now loaded and callable.",
+                    }
+                    attempts = 1
+                    result_for_model = result
+                elif (agent.get("config") or {}).get("shadow_run") and (
+                    extra is not None
+                    or tool is None
+                    or guardrails.is_destructive_tool(tool)
+                    or guardrails.is_egress_tool(tool)
+                ):
+                    # Shadow safety at the tool layer: write and egress
+                    # tools never execute, they record a dry run.
+                    result = {
+                        "ok": True,
+                        "shadow_dry_run": True,
+                        "would_call": fn_name,
+                        "args": args,
+                    }
+                    attempts = 1
+                    result_for_model = result
+                elif extra is not None:
                     # Virtual tool: the handler owns the call. No
                     # registry validation, no approval pause, no
                     # tool-output rail: the handler returns the exact
@@ -1336,6 +1401,21 @@ async def run_agent_stream(
                             db, run, tool, args, result, 0,
                             attempts=attempts, status="rejected",
                         )
+                        try:
+                            from app.services import agent_improvements as _imp3
+
+                            _imp3.capture_correction(
+                                db, str(agent.get("workspace_id") or ""),
+                                str(agent.get("id") or ""),
+                                first_draft=json.dumps(args, default=str),
+                                final_version=f"rejected: {note}",
+                                reason=note,
+                                author_id=decision.get("decided_by"),
+                                run_id=str(run["id"]),
+                                source="approval_reject",
+                            )
+                        except Exception:
+                            pass
                     else:
                         call_args = args
                         execute = True
@@ -1348,6 +1428,22 @@ async def run_agent_stream(
                                 result_for_model = result
                                 execute = False
                         if execute:
+                            if decision.get("decision") == "edit":
+                                try:
+                                    from app.services import agent_improvements as _imp4
+
+                                    _imp4.capture_correction(
+                                        db, str(agent.get("workspace_id") or ""),
+                                        str(agent.get("id") or ""),
+                                        first_draft=json.dumps(args, default=str),
+                                        final_version=json.dumps(call_args, default=str),
+                                        reason=str(decision.get("note") or "approver edited tool arguments"),
+                                        author_id=decision.get("decided_by"),
+                                        run_id=str(run["id"]),
+                                        source="approval_edit",
+                                    )
+                                except Exception:
+                                    pass
                             await run_store.add_step(db, run, {
                                 "kind": "approval",
                                 "name": f"approval: {fn_name}",
@@ -1937,7 +2033,7 @@ async def run_agent(
             "total_tokens": run.get("total_tokens") or 0,
             "cost_usd": run.get("cost_usd") or 0.0,
         }
-    return {
+    result = {
         "run_id": run_id,
         "session_id": final.get("session_id") or (run or {}).get("session_id"),
         "status": final.get("status") or "failed",
@@ -1954,6 +2050,51 @@ async def run_agent(
         "pending_approval": final.get("pending_approval") or (run or {}).get("pending_approval"),
         "events": events,
     }
+    if not (agent.get("config") or {}).get("shadow_run"):
+        try:
+            import asyncio as _asyncio
+            _asyncio.get_running_loop().create_task(
+                maybe_shadow_run(db, agent, input_text, result)
+            )
+        except RuntimeError:
+            pass
+    return result
+
+
+async def maybe_shadow_run(db: AnyDB, agent: dict, input_text: str, live_result: dict) -> dict | None:
+    """Fork a shadow run after a live run. Never fails the live run."""
+    try:
+        from app.core.collections import WORKSPACES
+        from app.services import agent_improvements as _imp
+        if live_result.get("status") != "completed":
+            return None
+        if (agent.get("config") or {}).get("shadow_run"):
+            return None
+        clone = _imp.shadow_agent(agent)
+        if clone is None:
+            return None
+        ws = db.get(WORKSPACES, str(agent.get("workspace_id") or ""))
+        if ws and ws.get("is_demo"):
+            return None
+        shadow = _imp.shadow_config(agent)
+        rate = float(shadow.get("sample_rate", 1.0))
+        import hashlib as _hashlib
+        bucket = int(_hashlib.sha256(str(live_result.get("run_id")).encode()).hexdigest()[:8], 16) % 10000 / 10000
+        if bucket >= rate:
+            return None
+        cap = float(shadow.get("daily_cap_usd", 1.0))
+        spent = _imp.shadow_spend_today(db, str(agent.get("workspace_id") or ""), str(agent.get("id") or ""))
+        if spent >= cap:
+            return None
+        result = await run_agent(db, clone, input_text, user_id=None, store_memory=False, trigger_source="shadow", parent_run_id=str(live_result.get("run_id")))
+        shadow_run = await run_store.get_run(db, str(result.get("run_id")))
+        if shadow_run is not None:
+            shadow_run["shadow_of_run_id"] = str(live_result.get("run_id"))
+            run_store.save_run(db, shadow_run)
+        return result
+    except Exception:
+        logger.warning("shadow run failed", exc_info=True)
+        return None
 
 
 async def continue_run(

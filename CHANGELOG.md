@@ -2,6 +2,23 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.37 - 2026-12-18
+
+- Batch 6: tool diet loads hot tools plus a discover_tools search
+  when an agent has many large schemas, pre-run cost forecast shows
+  p50 and p90 from completed live runs, correction learning turns
+  approval edits and rejections into reviewable lessons that only
+  enter prompts after approval, and shadow mode compares a new
+  version on real inputs with write tools dry-run and a daily cap.
+- Provider base URLs are pinned at send time: a custom endpoint is
+  resolved once, every answer checked, and the connection goes to
+  the checked IP with Host and TLS SNI preserved.
+- Health is honest: a decrypting key whose provider did not answer
+  reads degraded, an untested key reads unverified, and a named
+  default provider with no key is visible and routes to the first
+  configured provider. Legacy demo tool drift is retired, and a
+  forbidden GraphQL field no longer nulls the whole payload.
+
 ## v0.4.36 - 2026-12-17
 
 - Demo chat unavailable state is honest about which failure it is. A

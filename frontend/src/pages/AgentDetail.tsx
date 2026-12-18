@@ -19,6 +19,7 @@ import { type DemoAgent } from '@/services/demo'
 import ChatInterface from '@/components/ChatInterface'
 import TabBar, { type TabItem } from '@/components/TabBar'
 import RunSchedules from '@/components/RunSchedules'
+import AgentImprovements from '@/components/AgentImprovements'
 import RunList, { type PublicRun } from '@/components/RunList'
 import { postRunOutcome } from '@/api/runOutcome'
 import DraftReview from '@/components/DraftReview'
@@ -659,6 +660,10 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
 
         <div className="glass-panel p-5">
           <RunSchedules wsId={wsId} targetType="agent" targetId={agentId || ''} targetName={agent?.name} />
+        </div>
+
+        <div className="glass-panel p-5">
+          <AgentImprovements wsId={wsId} agentId={agentId || ''} />
         </div>
         </div>
       )}

@@ -698,7 +698,7 @@ class TestProviderService:
                 return {"data": [{"id": "gpt-4o"}]}
 
         class FakeClient:
-            def __init__(self, timeout=10):
+            def __init__(self, timeout=10, **kwargs):
                 pass
 
             async def __aenter__(self):
