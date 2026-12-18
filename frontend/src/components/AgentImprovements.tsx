@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
+import { keys } from '@/api/keys'
 import { toast } from '@/stores/toastStore'
 
 interface Forecast {
@@ -31,36 +32,36 @@ export default function AgentImprovements({ wsId, agentId }: { wsId: string; age
   const qc = useQueryClient()
   const base = `/workspaces/${wsId}/agents/${agentId}`
   const forecast = useQuery({
-    queryKey: ['cost-forecast', wsId, agentId],
+    queryKey: keys.costForecast(wsId, agentId),
     queryFn: () => api.post(`${base}/cost-forecast`, {}).then((r) => r.data as Forecast),
     enabled: Boolean(wsId && agentId),
   })
   const diet = useQuery({
-    queryKey: ['tool-diet', wsId, agentId],
+    queryKey: keys.toolDiet(wsId, agentId),
     queryFn: () => api.get(`${base}/tool-diet`).then((r) => r.data),
     enabled: Boolean(wsId && agentId),
   })
   const lessons = useQuery({
-    queryKey: ['lessons', wsId, agentId],
+    queryKey: keys.lessons(wsId, agentId),
     queryFn: () => api.get(`${base}/lessons`).then((r) => (r.data.lessons || []) as Lesson[]),
     enabled: Boolean(wsId && agentId),
   })
   const shadow = useQuery({
-    queryKey: ['shadow', wsId, agentId],
+    queryKey: keys.shadow(wsId, agentId),
     queryFn: () => api.get(`${base}/shadow`).then((r) => r.data),
     enabled: Boolean(wsId && agentId),
   })
   const decide = useMutation({
     mutationFn: ({ id, decision }: { id: string; decision: string }) =>
       api.post(`${base}/lessons/${id}/decision`, { decision }).then((r) => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['lessons', wsId, agentId] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.lessons(wsId, agentId) }),
     onError: () => toast.error('Lesson update failed'),
   })
   const promote = useMutation({
     mutationFn: () => api.post(`${base}/shadow/promote`, {}).then((r) => r.data),
     onSuccess: () => {
       toast.success('Shadow version promoted')
-      qc.invalidateQueries({ queryKey: ['shadow', wsId, agentId] })
+      qc.invalidateQueries({ queryKey: keys.shadow(wsId, agentId) })
     },
     onError: () => toast.error('Promote failed'),
   })
