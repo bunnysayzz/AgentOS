@@ -58,6 +58,10 @@ BUDGET_RESERVATIONS = "budget_reservations"
 EVENTS = "telemetry_events"
 AUDIT = "audit_logs"
 ADMIN_AUDIT = "admin_audit"
+LOG_EVENTS = "log_events"
+LOG_SINKS = "log_sinks"
+LOG_OUTBOX = "log_outbox"
+LOG_DEAD_LETTERS = "log_dead_letters"
 
 # ─── Teams, orchestrators, workflows ───────────────────────────────
 AGENT_TEAMS = "agent_teams"
@@ -129,6 +133,10 @@ ALL_COLLECTIONS = frozenset(
         EVENTS,
         AUDIT,
         ADMIN_AUDIT,
+        LOG_EVENTS,
+        LOG_SINKS,
+        LOG_OUTBOX,
+        LOG_DEAD_LETTERS,
         AGENT_TEAMS,
         ORCHESTRATORS,
         WORKFLOWS,

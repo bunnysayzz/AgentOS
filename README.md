@@ -78,6 +78,7 @@ on the exact click, and the same capture pipeline lives in
 | GraphQL | The external invocation API at `/graphql`: outside clients and AIs run agents, orchestrators, teams and MCP tools with an API key, same auth and workspace checks as REST. Details: [docs/GRAPHQL.md](docs/GRAPHQL.md) |
 | Execution traces | Node-level tracing for agent, team, and workflow runs, with tokens and cost on every run |
 | Telemetry | Event logging, audit trails, cost and duration dashboards |
+| Logs | Canonical log events with redaction, local tail and search, owner-configured sinks for OTLP, Loki, ClickHouse, OpenSearch, GCP, Azure, AWS, S3 and webhooks. Audit is never sampled. Details: [docs/LOGS.md](docs/LOGS.md) |
 | Evaluations | Test-case suites, LLM-judged runs, pass rates, regression detection |
 | A/B testing | Split-test prompt variants, compare scores, latency, and feedback |
 | Infrastructure as code | Export and import agents, workflows, prompts, and tools as YAML manifests |

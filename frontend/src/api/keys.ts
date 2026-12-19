@@ -101,6 +101,8 @@ export const keys = {
     ['execution-graph', wsId, execId] as const,
   recentExecutions: (wsId: QueryKeyId) => ['recent-executions', wsId] as const,
   auditLogs: (wsId: QueryKeyId) => ['audit-logs', wsId] as const,
+  logStats: ['logs', 'stats'] as const,
+  logSinks: ['logs', 'sinks'] as const,
 
   // ─── Dashboard / profile / account ───────────────────────────────
   dashboardStats: (wsId?: QueryKeyId) =>

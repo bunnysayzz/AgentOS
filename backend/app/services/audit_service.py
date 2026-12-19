@@ -64,6 +64,29 @@ def record_security_event(
             "user_agent": (user_agent or "")[:300] or None,
         })
         db.add(AUDIT, row)
+        # Copy into the log pipeline. The audit row above is the truth
+        # and is never sampled or dropped; the copy is best-effort.
+        try:
+            from app.services import log_service
+
+            log_service.emit(
+                db,
+                f"audit.{action}",
+                severity="info",
+                component="audit",
+                message=f"Audit: {action}",
+                workspace_id=row.get("workspace_id"),
+                user_id=row.get("user_id"),
+                plane="audit",
+                attributes={
+                    "action": str(action),
+                    "resource_type": resource_type,
+                    "resource_id": row.get("resource_id"),
+                    "details": row.get("details"),
+                },
+            )
+        except Exception:  # noqa: BLE001
+            pass
         return row
     except Exception as exc:  # noqa: BLE001 - audit must never fail the action
         logger.warning("audit log write failed for %s: %s", action, exc)

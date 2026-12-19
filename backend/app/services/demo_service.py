@@ -38,6 +38,7 @@ from app.core.collections import (
     EVAL_SUITES,
     KNOWLEDGE_CHUNKS,
     KNOWLEDGE_DOCUMENTS,
+    LOG_EVENTS,
     MEMBERS,
     MEMORY,
     ORDERS,
@@ -183,6 +184,28 @@ async def seed_public_demo_workspace(
     return ws
 
 
+def _seed_demo_log_events(db: AnyDB, workspace_id: str) -> None:
+    """Guest Logs page seed: metadata-only events, no external sinks.
+    External sinks are off on the demo by default, nothing is seeded
+    into log_sinks."""
+    try:
+        if db.query(LOG_EVENTS, "workspace_id", workspace_id):
+            return
+        from app.services import log_service
+
+        for event_type, component, message in (
+            ("app.started", "app", "Demo workspace ready"),
+            ("agent.run.completed", "runs", "Demo run completed"),
+            ("budget.checked", "budget", "Demo budget check passed"),
+        ):
+            log_service.emit(
+                db, event_type, component=component, message=message,
+                workspace_id=workspace_id, guest=True,
+            )
+    except Exception:  # noqa: BLE001 - seed must never break ensure
+        pass
+
+
 async def ensure_demo_workspace(db: AnyDB) -> dict:
     """Return the demo workspace, seeding it on first use (locked).
 
@@ -194,6 +217,7 @@ async def ensure_demo_workspace(db: AnyDB) -> dict:
     """
     existing = await get_demo_workspace(db)
     if existing is not None and existing.get("demo_presets_version"):
+        _seed_demo_log_events(db, str(existing["id"]))
         return existing
     async with _get_demo_seed_lock():
         return await seed_public_demo_workspace(db)
