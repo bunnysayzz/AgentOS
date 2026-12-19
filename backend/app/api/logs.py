@@ -41,6 +41,15 @@ def _scope(db, user):
     """(allowed workspace ids, include system events)."""
     if is_guest_user(user):
         demo = [r["id"] for r in db.query(WORKSPACES, "is_demo", True) if not r.get("deleted_at")]
+        # Guest Logs page is never an empty shell: seed metadata demo
+        # events on first read. External sinks stay off on the demo.
+        try:
+            from app.services import demo_service
+
+            for workspace_id in demo:
+                demo_service._seed_demo_log_events(db, str(workspace_id))
+        except Exception:  # noqa: BLE001
+            pass
         return set(demo), False
     if user.get("is_superuser"):
         return {r["id"] for r in db.query(WORKSPACES) if not r.get("deleted_at")}, True
