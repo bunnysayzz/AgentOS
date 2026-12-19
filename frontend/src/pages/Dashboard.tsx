@@ -24,7 +24,7 @@ import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { isLocalMode } from '@/utils/localMode'
 import { useIsGuest } from '@/utils/guest'
 import { raceTransports } from '@/utils/raceTransports'
-import { fetchDemoWorkspace, type DemoAgent } from '@/services/demo'
+import { fetchDemoWorkspace, fetchSetupStatus, type DemoAgent } from '@/services/demo'
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 import { pickDefaultWorkspace } from '@/utils/defaultWorkspace'
 import DemoChat from '@/components/DemoChat'
@@ -367,6 +367,18 @@ export default function Dashboard() {
   // for the error card: for a guest the stats failure is usually the
   // demo workspace being down, so the card shows that root cause.
   const { data: demoWorkspace, error: demoError } = useDemoWorkspace()
+
+  // Registration state from the shared setup-status cache: when public
+  // registration is closed (invite-only), "Sign up / Create an account"
+  // CTAs would send guests to a closed door. Show sign-in instead.
+  // Only an explicit false counts; unknown keeps the old CTAs.
+  const { data: setupStatus } = useQuery({
+    queryKey: keys.setupStatus,
+    queryFn: fetchSetupStatus,
+    staleTime: 10 * 60_000,
+    retry: false,
+  })
+  const registrationClosed = setupStatus?.registration_open === false
 
   const openDemoWorkspace = async () => {
     if (isGuest) {
@@ -987,10 +999,12 @@ export default function Dashboard() {
                   <LogInIcon size={16} />
                   Sign in to save your work
                 </Link>
-                <Link to="/register" className="btn-secondary inline-flex items-center gap-2">
-                  <RocketIcon size={16} />
-                  Create an account
-                </Link>
+                {!registrationClosed && (
+                  <Link to="/register" className="btn-secondary inline-flex items-center gap-2">
+                    <RocketIcon size={16} />
+                    Create an account
+                  </Link>
+                )}
               </motion.div>
             </div>
             <motion.div className="hidden lg:block glass-panel p-5 w-72 flex-shrink-0" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.4, duration: 0.5 }}>
@@ -1055,10 +1069,12 @@ export default function Dashboard() {
                     <LogInIcon size={16} />
                     Sign in to save your work
                   </Link>
-                  <Link to="/register" className="btn-secondary inline-flex items-center gap-2">
-                    <RocketIcon size={16} />
-                    Create an account
-                  </Link>
+                  {!registrationClosed && (
+                    <Link to="/register" className="btn-secondary inline-flex items-center gap-2">
+                      <RocketIcon size={16} />
+                      Create an account
+                    </Link>
+                  )}
                 </>
               )}
             </div>
@@ -1074,7 +1090,9 @@ export default function Dashboard() {
               <p className="microlabel mb-1.5">demo workspace · {todayLong}</p>
               <h1 className="text-2xl font-bold tracking-tight text-surface-100">Try the demo workspace</h1>
               <p className="text-surface-400 text-sm mt-0.5">
-                Real agents, workflows and prompts - read-only, resets hourly. Sign up to save your own work.
+                {registrationClosed
+                  ? 'Real agents, workflows and prompts - read-only, resets hourly. Accounts are invite-only on this instance.'
+                  : 'Real agents, workflows and prompts - read-only, resets hourly. Sign up to save your own work.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1090,10 +1108,17 @@ export default function Dashboard() {
                 )}
                 {seeding ? 'Loading…' : 'Open demo workspace'}
               </button>
-              <Link to="/register" className="btn-secondary inline-flex items-center gap-2">
-                <LogInIcon size={16} />
-                Sign up to save your work
-              </Link>
+              {registrationClosed ? (
+                <Link to="/login" className="btn-secondary inline-flex items-center gap-2">
+                  <LogInIcon size={16} />
+                  Sign in to save your work
+                </Link>
+              ) : (
+                <Link to="/register" className="btn-secondary inline-flex items-center gap-2">
+                  <LogInIcon size={16} />
+                  Sign up to save your work
+                </Link>
+              )}
             </div>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">

@@ -120,6 +120,20 @@ describe('Dashboard - guest mode', () => {
     expect(screen.queryByText('MCP', { exact: true })).not.toBeInTheDocument()
   }, 15_000)
 
+  it('guest CTA is sign-in, not sign-up, when registration is closed', async () => {
+    ;(api.get as any).mockImplementation((url: string) =>
+      url.includes('/admin/setup/status')
+        ? Promise.resolve({ data: { registration_open: false } })
+        : Promise.resolve({ data: [] }),
+    )
+    renderDashboard()
+    const heading = await screen.findByRole('heading', { level: 1 }, { timeout: 10_000 })
+    expect(heading.textContent).toMatch(/Try the demo workspace/i)
+    expect(await screen.findByRole('link', { name: /sign in to save your work/i })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /sign up to save your work/i })).not.toBeInTheDocument()
+    expect(screen.getByText(/Accounts are invite-only/i)).toBeInTheDocument()
+  }, 15_000)
+
   it('guest quick actions explore the demo instead of creating', async () => {
     renderDashboard()
     const heading = await screen.findByRole('heading', { level: 1 }, { timeout: 10_000 })

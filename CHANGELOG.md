@@ -2,6 +2,14 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.40 - 2026-12-19
+
+- Daily QA fixes: the public demo workspace now seeds in a bounded
+  boot warmup when demo mode is on, so /health/features no longer
+  reports demo "missing" after a restart until the first guest hit.
+  Guest dashboard CTAs respect closed registration: invite-only
+  instances show sign-in instead of sign-up / create-account links.
+
 ## v0.4.39 - 2026-12-19
 
 - Logs management: canonical schema v1 events with secret redaction
