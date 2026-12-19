@@ -267,3 +267,30 @@ async def test_health_and_api_root_report_settings_version(client):
     root = await client.get("/api/v1/")
     assert root.status_code == 200, root.text
     assert root.json()["version"] == settings.VERSION
+
+
+def test_demo_seed_warmup_respects_demo_enabled(monkeypatch):
+    """Boot warmup seeds the demo only when demo mode is on, so
+    /health/features stops reporting demo "missing" after a restart
+    on an ephemeral demo deploy (it seeded lazily on first guest hit).
+    """
+    from app import main as main_module
+    from app.core import deployment
+    from app.services import demo_service
+
+    calls = []
+
+    async def _fake_ensure(db):
+        calls.append(db)
+        return {"id": "demo-ws-1"}
+
+    monkeypatch.setattr(demo_service, "ensure_demo_workspace", _fake_ensure)
+    monkeypatch.setattr(main_module, "make_db", lambda: "db")
+
+    monkeypatch.setattr(deployment, "is_demo_enabled", lambda db=None: False)
+    main_module._seed_demo_workspace_sync()
+    assert calls == []
+
+    monkeypatch.setattr(deployment, "is_demo_enabled", lambda db=None: True)
+    main_module._seed_demo_workspace_sync()
+    assert calls == ["db"]

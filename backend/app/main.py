@@ -93,6 +93,7 @@ async def lifespan(app: FastAPI):
         _spawn_bounded_warmup("schema version gate", _schema_gate_sync),
         _spawn_bounded_warmup("model registry seed", _seed_models_sync),
         _spawn_bounded_warmup("public content seed", _seed_public_content_sync),
+        _spawn_bounded_warmup("demo workspace seed", _seed_demo_workspace_sync),
         _spawn_bounded_warmup("execution reaper", _reap_sync),
         _spawn_bounded_warmup("agentrouter provider seed", _seed_agentrouter_sync),
         _spawn_bounded_warmup("deployment bootstrap", _deployment_bootstrap_sync),
@@ -338,6 +339,31 @@ def _seed_public_content_sync() -> None:
         _asyncio.run(demo_service.seed_public_content(make_db()))
     except Exception as e:
         print(f"⚠️  Public content seed skipped: {e}")
+
+
+def _seed_demo_workspace_sync() -> None:
+    """Seed the public demo workspace at boot when demo mode is on.
+
+    The demo used to seed lazily on the first guest hit, so on an
+    ephemeral demo deploy /health/features reported demo "missing"
+    after every restart until a guest arrived, even though the demo
+    itself worked. Seeding in a bounded warmup keeps health honest
+    from boot and makes the first guest hit a plain read. Idempotent:
+    an existing demo workspace is returned, never duplicated. Skipped
+    when the operator turned demo mode off.
+    """
+    import asyncio as _asyncio
+
+    try:
+        from app.core import deployment
+        from app.services import demo_service
+
+        db = make_db()
+        if not deployment.is_demo_enabled(db):
+            return
+        _asyncio.run(demo_service.ensure_demo_workspace(db))
+    except Exception as e:
+        print(f"⚠️  Demo workspace seed skipped: {e}")
 
 
 def _seed_agentrouter_sync() -> None:
