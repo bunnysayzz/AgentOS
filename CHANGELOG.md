@@ -2,6 +2,20 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.39 - 2026-12-19
+
+- Logs management: canonical schema v1 events with secret redaction
+  and capture levels (guest forced metadata), local capped store,
+  Logs page with polling tail, filters, counters and export. Owner
+  sink wizard in Settings with real HTTP adapters for stdout, file,
+  webhook, OTLP, S3, Loki, ClickHouse, OpenSearch, GCP Cloud Logging
+  and BigQuery, Azure Log Analytics and ADX, AWS CloudWatch and S3
+  Athena archive. Bounded queues, DB outbox, retry, circuit breaker,
+  dead letters with replay, sampling that never touches audit, error,
+  approval or budget events, daily byte caps and GB per day estimate,
+  env headless config winning over Settings. Audit stays in the DB
+  and is never sampled, a copy rides the pipeline.
+
 ## v0.4.38 - 2026-12-18
 
 - Approval integrity: every parked approval carries its own id and a

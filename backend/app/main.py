@@ -97,6 +97,7 @@ async def lifespan(app: FastAPI):
         _spawn_bounded_warmup("agentrouter provider seed", _seed_agentrouter_sync),
         _spawn_bounded_warmup("deployment bootstrap", _deployment_bootstrap_sync),
         _spawn_bounded_warmup("clone dedupe", _dedupe_cloned_agents_sync),
+        _spawn_bounded_warmup("logs startup", _logs_startup_sync),
     ]
     if not settings.is_local_mode:
         # Firebase cert warmup fetches Google signing certs - meaningless
@@ -497,6 +498,26 @@ def _warm_certs_sync() -> None:
     from app.core.firebase import _fetch_firebase_certs
 
     _fetch_firebase_certs()
+
+
+def _logs_startup_sync() -> None:
+    """Register the log delivery worker, recover the outbox, prune
+    retention and emit the startup event. Best-effort like every
+    warmup: logging must never block boot."""
+    try:
+        from app.services import log_service
+
+        log_service.register_db_factory(make_db)
+        db = make_db()
+        log_service.recover_outbox(db)
+        log_service.prune(db)
+        log_service.emit(
+            db, "app.started", component="app",
+            message=f"AgentOS {settings.VERSION} started",
+            attributes={"mode": settings.AGENTOS_MODE},
+        )
+    except Exception as e:  # noqa: BLE001
+        print(f"Logs startup skipped: {e}")
 
 
 def _reap_sync() -> None:

@@ -89,6 +89,7 @@ const Knowledge = lazyWithRetry(pageImporters.knowledge)
 const MCPGateway = lazyWithRetry(pageImporters.mcp)
 const Connectors = lazyWithRetry(pageImporters.connectors)
 const Telemetry = lazyWithRetry(pageImporters.telemetry)
+const Logs = lazyWithRetry(pageImporters.logs)
 const ExecutionGraphs = lazyWithRetry(pageImporters.graphs)
 const Providers = lazyWithRetry(pageImporters.providers)
 const KeysSecrets = lazyWithRetry(pageImporters.keysSecrets)
@@ -205,6 +206,7 @@ const ROUTE_TITLES: [RegExp, string][] = [
   [/^\/artifacts/, 'Artifacts'],
   [/^\/graphs/, 'Execution Graphs'],
   [/^\/telemetry/, 'Telemetry'],
+  [/^\/logs/, 'Logs'],
   [/^\/playground/, 'Playground'],
   [/^\/invites/, 'Invites'],
   [/^\/members/, 'Members'],
@@ -296,6 +298,7 @@ function App() {
             <Route path="/workspaces/:workspaceId/memory" element={<Memory />} />
             <Route path="/workspaces/:workspaceId/knowledge" element={<Knowledge />} />
             <Route path="/workspaces/:workspaceId/telemetry" element={<Telemetry />} />
+            <Route path="/workspaces/:workspaceId/logs" element={<Logs />} />
             <Route path="/workspaces/:workspaceId/graphs" element={<ExecutionGraphs />} />
             <Route path="/agents" element={<Agents />} />
             <Route path="/agents/new" element={<AgentNewRoute />} />
@@ -318,6 +321,7 @@ function App() {
             <Route path="/mcp" element={<MCPGateway />} />
             <Route path="/connectors" element={<Connectors />} />
             <Route path="/telemetry" element={<Telemetry />} />
+            <Route path="/logs" element={<Logs />} />
             <Route path="/graphs" element={<ExecutionGraphs />} />
             <Route path="/trash" element={<Trash />} />
             <Route path="/help" element={<Help />} />

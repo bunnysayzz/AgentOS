@@ -26,6 +26,8 @@ from app.core.collections import (
     CONNECTOR_APPROVALS,
     ALL_COLLECTIONS,
     IDEMPOTENCY_KEYS,
+    LOG_DEAD_LETTERS,
+    LOG_OUTBOX,
     RUN_QUEUE,
     SCHEDULER_CLAIMS,
     SESSIONS,
@@ -46,12 +48,18 @@ EXCLUDED_COLLECTIONS = frozenset({
     SSO_STATES,
     SCHEDULER_CLAIMS,
     IDEMPOTENCY_KEYS,
+    LOG_DEAD_LETTERS,
+    LOG_OUTBOX,
     RUN_QUEUE,
     ACCOUNT_SECURITY,
     SYSTEM_STATE,
     # A pending connector write restored from an old backup would
     # run long after the moment it was approved for.
     CONNECTOR_APPROVALS,
+    # Pending log delivery resurrecting from an old backup would
+    # re-send stale events to sinks.
+    LOG_OUTBOX,
+    LOG_DEAD_LETTERS,
 })
 
 BACKUP_COLLECTIONS = tuple(sorted(ALL_COLLECTIONS - EXCLUDED_COLLECTIONS))

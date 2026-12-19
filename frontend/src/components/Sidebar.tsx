@@ -1,7 +1,7 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/utils/cn'
-import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, CompassIcon, LayersIcon, LockIcon, MessageSquareIcon, RouteIcon, ShieldCheckIcon, UserCogIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, GitBranchIcon, GlobeIcon, InfoIcon, KeyIcon, LinkIcon, LogInIcon, LogoIcon, LogOutIcon, PlayIcon, PlusIcon, SearchIcon, ServerIcon, SettingsIcon, TrashIcon, TrendingUpIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
+import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, CompassIcon, LayersIcon, LockIcon, MessageSquareIcon, RouteIcon, ShieldCheckIcon, UserCogIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, GitBranchIcon, GlobeIcon, InfoIcon, KeyIcon, LinkIcon, LogInIcon, LogoIcon, LogOutIcon, PlayIcon, PlusIcon, SearchIcon, ServerIcon, ScrollTextIcon, SettingsIcon, TrashIcon, TrendingUpIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
 import type { IconProps } from '@/components/Icons'
 import { useAuthStore } from '@/stores/authStore'
 import { useUIStore } from '@/stores/uiStore'
@@ -74,6 +74,7 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
       { label: 'Trash', path: '/trash', icon: TrashIcon, signedInOnly: true },
       { label: 'Graphs', path: '/graphs', icon: RouteIcon, advanced: true },
       { label: 'Telemetry', path: '/telemetry', icon: ActivityIcon },
+      { label: 'Logs', path: '/logs', icon: ScrollTextIcon },
     ],
   },
   {

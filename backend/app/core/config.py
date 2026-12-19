@@ -18,7 +18,7 @@ class Settings(BaseSettings):
 
     # Project
     PROJECT_NAME: str = "AgentOS Studio"
-    VERSION: str = "0.4.38"
+    VERSION: str = "0.4.39"
     API_V1_PREFIX: str = "/api/v1"
     DEBUG: bool = False
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
@@ -145,6 +145,15 @@ class Settings(BaseSettings):
     AGENTOS_DEMO_BUDGET_DAILY_USD: float | None = None
     AGENTOS_GUEST_CHAT_PER_MINUTE: int | None = None
     AGENTOS_GUEST_CHAT_PER_HOUR: int | None = None
+
+    # Logs management (docs/LOGS.md). Env sinks win over Settings sinks.
+    AGENTOS_LOG_SINKS: str = ""
+    AGENTOS_LOG_LEVEL: str = "debug"
+    AGENTOS_LOG_CAPTURE: str = "redacted"
+    AGENTOS_LOG_RETENTION_DAYS: int = 30
+    AGENTOS_LOG_QUEUE_SIZE: int = 1000
+    AGENTOS_LOG_SPOOL_PATH: str = "data/log-spool"
+    AGENTOS_LOG_LOCAL_MAX_EVENTS: int = 50000
 
     # Outbound email (SMTP) for the send-email builtin and the Deliver
     # node email channel. Off unless SMTP_HOST is set; nothing sends

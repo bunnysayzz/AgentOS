@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { keys } from '@/api/keys'
 import api from '@/services/api'
+import { fetchLogStats } from '@/api/logs'
 import {
   fetchAgents,
   fetchEvalSuites,
@@ -108,6 +109,9 @@ export function prefetchPageData(
       if (wsId) {
         prefetch(keys.telemetryStats(wsId), () => fetchTelemetryStats({ workspaceId: wsId }))
       }
+      break
+    case '/logs':
+      prefetch(keys.logStats, () => fetchLogStats())
       break
     case '/providers':
       prefetch(keys.providerConfigs, () => api.get('/mcp/providers').then((r) => r.data))

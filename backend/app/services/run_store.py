@@ -239,6 +239,19 @@ async def create_run(
         "untrusted_content": None,
     })
     db.add(RUNS, run)
+    try:
+        from app.services import log_service
+
+        log_service.emit(
+            db, "agent.run.started", component="runs",
+            message=f"Run started for {agent.get('name') or 'agent'}",
+            workspace_id=run.get("workspace_id"), user_id=user_id,
+            agent_id=run.get("agent_id"), run_id=run["id"],
+            team_id=team_id, orchestrator_id=orchestrator_id,
+            attributes={"trigger_source": run.get("trigger_source"), "mode": mode},
+        )
+    except Exception:  # noqa: BLE001 - logging never blocks a run
+        pass
     return run
 
 
@@ -627,6 +640,24 @@ def finish_run(
     # that parks is visible in the trace backend at once, and a run
     # that later resumes and finishes exports a second span carrying
     # its final status, told apart by the status attribute.
+    try:
+        from app.services import log_service
+
+        log_service.emit(
+            db,
+            "agent.run.failed" if status == "failed" else "agent.run.completed",
+            component="runs",
+            severity="error" if status == "failed" else "info",
+            message=f"Run {status}" + (f": {error_message}" if error_message else ""),
+            workspace_id=run.get("workspace_id"), user_id=run.get("user_id"),
+            agent_id=run.get("agent_id"), run_id=run.get("id"),
+            team_id=run.get("team_id"), orchestrator_id=run.get("orchestrator_id"),
+            duration_ms=run.get("duration_ms"),
+            attributes={"status": status, "cost_usd": run.get("cost_usd"),
+                        "total_tokens": run.get("total_tokens")},
+        )
+    except Exception:  # noqa: BLE001 - logging never blocks a run
+        pass
     if status in ("completed", "failed", "cancelled", "paused", "awaiting_approval"):
         try:
             from app.services import otel_export

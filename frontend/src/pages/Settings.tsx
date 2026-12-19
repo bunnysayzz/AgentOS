@@ -2,13 +2,14 @@ import { useSearchParams } from 'react-router-dom'
 import { useAuthStore } from '@/stores/authStore'
 import PageHeader from '@/components/PageHeader'
 import TabBar, { type TabItem } from '@/components/TabBar'
-import { UserIcon, ShieldIcon, KeyIcon, InfoIcon } from '@/components/Icons'
+import { UserIcon, ShieldIcon, KeyIcon, InfoIcon, ScrollTextIcon } from '@/components/Icons'
 import ProfileTab from '@/components/settings/ProfileTab'
 import SecurityTab from '@/components/settings/SecurityTab'
 import ApiKeysTab from '@/components/settings/ApiKeysTab'
 import AboutTab from '@/components/settings/AboutTab'
+import LogsTab from '@/components/settings/LogsTab'
 
-export type SettingsTab = 'profile' | 'security' | 'api-keys' | 'about'
+export type SettingsTab = 'profile' | 'security' | 'api-keys' | 'logs' | 'about'
 
 /** One Settings surface for the whole app. Sections are data, not
  * hand-rolled markup: to add a section, add one entry to SECTIONS
@@ -28,6 +29,7 @@ const SECTIONS: SettingsSection[] = [
   { key: 'profile', label: 'Profile', icon: UserIcon, component: ProfileTab },
   { key: 'security', label: 'Security', icon: ShieldIcon, component: SecurityTab },
   { key: 'api-keys', label: 'API Keys', icon: KeyIcon, component: ApiKeysTab },
+  { key: 'logs', label: 'Logs', icon: ScrollTextIcon, component: LogsTab, visible: (user) => !!user?.isSuperuser },
   { key: 'about', label: 'About', icon: InfoIcon, component: AboutTab },
   // Admin is not a tab here any more: deployment config lives on its
   // own /admin page, linked from the sidebar for superusers only.

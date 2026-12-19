@@ -45,6 +45,7 @@ from app.api.connectors import router as connectors_router
 from app.api.trash import router as trash_router
 from app.api.knowledge import router as knowledge_router
 from app.api.agent_improvements import router as agent_improvements_router
+from app.api.logs import router as logs_router
 
 router = APIRouter()
 
@@ -91,6 +92,7 @@ router.include_router(connectors_router)
 router.include_router(trash_router)
 router.include_router(knowledge_router)
 router.include_router(agent_improvements_router)
+router.include_router(logs_router)
 
 
 @router.get("/")
