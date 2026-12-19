@@ -53,6 +53,13 @@ function renderDashboard() {
 // Default guest responses: everything empty (single aggregate query)
 function mockEmptyBackend() {
   ;(api.get as any).mockImplementation(() => Promise.resolve({ data: [] }))
+  // clearAllMocks keeps implementations, so a list mock set by an
+  // earlier test would leak into the next one and tick checklist
+  // steps that should be undone. Reset the list fetchers to bare.
+  ;(fetchAgents as any).mockResolvedValue(undefined)
+  ;(fetchWorkflows as any).mockResolvedValue(undefined)
+  ;(fetchPrompts as any).mockResolvedValue(undefined)
+  ;(fetchTools as any).mockResolvedValue(undefined)
 }
 
 // Empty dashboard stats, GraphQL-shaped, for the guest and new-user cases.
