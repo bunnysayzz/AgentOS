@@ -519,7 +519,7 @@ describe('Dashboard - authenticated', () => {
     renderDashboard()
 
     expect(await screen.findByText('Getting Started')).toBeInTheDocument()
-    expect(screen.getByText('0/3 complete')).toBeInTheDocument()
+    expect(await screen.findByText('0/3 complete')).toBeInTheDocument()
     // Every step is one click to the page that does it.
     expect(screen.getByText('Add an AI provider').closest('a')).toHaveAttribute('href', '/providers?new=1')
     expect(screen.getByText('Create your first agent').closest('a')).toHaveAttribute('href', '/agents?new=1')
