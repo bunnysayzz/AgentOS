@@ -2,6 +2,22 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.41 - 2026-12-20
+
+- Broad-test bug round: demo chat modal locks body scroll and
+  contains overscroll (ChatInterface too, mobile dvh and touch),
+  so scrolling chat no longer scrolls the page behind it. GraphQL
+  apiKeys is nullable, so a guest mixing it with dashboardStats
+  gets partial data instead of a null payload. A successful demo
+  chat stamps provider health, so it no longer reads degraded or
+  unverified right after answering. Logs export needs sign-in
+  (guest gets 401, export buttons hidden for guests). Run log
+  events carry provider, model and trace_id, and the demo chat
+  response carries run_id. README demo line now says chat runs
+  server-side on AgentRouter, with website and demo links.
+  Dashboard cache hits report stale with cached_at, and a
+  finished run invalidates the cache so counts sync after a run.
+
 ## v0.4.40 - 2026-12-19
 
 - Daily QA fixes: the public demo workspace now seeds in a bounded

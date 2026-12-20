@@ -68,9 +68,10 @@ class WorkspaceStatsResponse(BaseModel):
     secret_count: int = 0
     member_count: int = 0
     # Read-cache provenance (see app.services.read_cache): True when
-    # this payload is the last good one served because a fresh fetch
-    # failed (e.g. Firestore quota), with the ISO timestamp of the
-    # fetch that produced it. Fresh payloads carry stale=False.
+    # this payload was served from cache (inside the TTL, or as the
+    # last good one after a fresh fetch failed), with the ISO
+    # timestamp of the fetch that produced it. Only a payload this
+    # request just computed carries stale=False.
     stale: bool = False
     cached_at: str | None = None
 

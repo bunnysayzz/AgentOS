@@ -752,6 +752,7 @@ export type DemoChatPayload = {
   provider: Scalars['String']['output'];
   remainingHour?: Maybe<Scalars['Int']['output']>;
   remainingMinute?: Maybe<Scalars['Int']['output']>;
+  runId?: Maybe<Scalars['String']['output']>;
   usage: DemoChatUsage;
 };
 
@@ -2565,7 +2566,7 @@ export type Query = {
   agentRun: Run;
   agentRuns: RunCountedConnection;
   agents: AgentCountedConnection;
-  apiKeys: ApiKeyCountedConnection;
+  apiKeys?: Maybe<ApiKeyCountedConnection>;
   artifact: Artifact;
   artifacts: ArtifactCountedConnection;
   auditLogs: AuditLogCountedConnection;

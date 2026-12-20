@@ -747,6 +747,7 @@ type DemoChatPayload {
   created: DateTime!
   remainingMinute: Int
   remainingHour: Int
+  runId: String
 }
 
 type DemoChatUsage {
@@ -1875,7 +1876,7 @@ type Query {
   abTestVariants(workspaceId: ID!, testId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): AbTestVariantCountedConnection!
   secrets(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): SecretCountedConnection!
   secret(workspaceId: ID!, id: ID!): Secret!
-  apiKeys(first: Int = null, after: String = null, last: Int = null, before: String = null): ApiKeyCountedConnection!
+  apiKeys(first: Int = null, after: String = null, last: Int = null, before: String = null): ApiKeyCountedConnection
   invites(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): InviteCountedConnection!
   myInvites(first: Int = null, after: String = null, last: Int = null, before: String = null): InviteCountedConnection!
   memberRole(workspaceId: ID!, userId: ID!): MemberRole!

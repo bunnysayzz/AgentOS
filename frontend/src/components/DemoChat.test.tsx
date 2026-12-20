@@ -29,6 +29,8 @@ function renderChat() {
 describe('DemoChat', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    document.body.style.overflow = ''
+    document.body.style.overscrollBehavior = ''
   })
 
   it('sends a message and renders the capped demo reply', async () => {
@@ -94,5 +96,21 @@ describe('DemoChat', () => {
     await user.type(input, 'hello{enter}')
 
     expect(await screen.findByText(/4 left this minute/i)).toBeInTheDocument()
+  })
+
+  it('locks body scroll and contains overscroll while open', () => {
+    document.body.style.overflow = 'auto'
+    const { unmount } = renderChat()
+    expect(document.body.style.overflow).toBe('hidden')
+    expect(document.body.style.overscrollBehavior).toBe('none')
+    const panel = screen.getByTestId('demo-chat-panel')
+    expect(panel.className).toContain('overscroll-contain')
+    expect(panel.className).toContain('100dvh')
+    const messages = screen.getByTestId('demo-chat-messages')
+    expect(messages.className).toContain('overscroll-contain')
+    expect(messages.className).toContain('touch-pan-y')
+    unmount()
+    expect(document.body.style.overflow).toBe('auto')
+    expect(document.body.style.overscrollBehavior).toBe('')
   })
 })
