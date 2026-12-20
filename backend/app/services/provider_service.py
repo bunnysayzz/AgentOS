@@ -564,6 +564,43 @@ async def _probe_provider(provider, api_key: str, base_url: str | None) -> tuple
         return False, error_msg
 
 
+def mark_provider_success(db: AnyDB, provider) -> bool:
+    """Record that a real call just succeeded on this provider.
+
+    Health used to learn only from the manual Test button, so a demo
+    provider answering chat all day still read degraded (stale
+    last_error) or unverified (never tested) on /health/features.
+    A completed call is stronger proof than a probe: stamp
+    last_tested_at and clear last_error. Throttled: when the row is
+    already clean and was stamped in the last hour, skip the write
+    so a busy demo does not pay a store write per message.
+    Returns True when the row was updated.
+    """
+    if not provider:
+        return False
+    doc_id = _doc_id(provider)
+    config = db.get(PROVIDER_CONFIGS, doc_id)
+    if config is None:
+        return False
+    now = datetime.now(timezone.utc)
+    if not config.get("last_error") and config.get("last_tested_at"):
+        try:
+            tested = datetime.fromisoformat(
+                str(config["last_tested_at"]).replace("Z", "+00:00")
+            )
+            if tested.tzinfo is None:
+                tested = tested.replace(tzinfo=timezone.utc)
+            if (now - tested).total_seconds() < 3600:
+                return False
+        except ValueError:
+            pass
+    config["last_tested_at"] = now.isoformat()
+    config["last_error"] = None
+    db.set(PROVIDER_CONFIGS, doc_id, config)
+    invalidate_provider_cache()
+    return True
+
+
 async def test_connection(db: AnyDB, provider) -> tuple[bool, str]:
     """Test the connection to a provider by making a minimal API call.
 

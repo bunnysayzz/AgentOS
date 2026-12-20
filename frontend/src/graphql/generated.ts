@@ -134,7 +134,7 @@ export type ViewerQuery = { viewer: { id: string, email: string, username: strin
 export type ApiKeysQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type ApiKeysQuery = { apiKeys: { edges: Array<{ node: { id: string, name: string, keyPrefix: string, isActive: boolean, scopes: Array<string>, lastUsedAt: string | null, expiresAt: string | null, createdAt: string } }> } };
+export type ApiKeysQuery = { apiKeys: { edges: Array<{ node: { id: string, name: string, keyPrefix: string, isActive: boolean, scopes: Array<string>, lastUsedAt: string | null, expiresAt: string | null, createdAt: string } }> } | null };
 
 export type StorageSettingsQueryVariables = Exact<{ [key: string]: never; }>;
 

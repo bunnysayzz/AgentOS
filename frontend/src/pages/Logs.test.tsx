@@ -37,5 +37,8 @@ describe('Logs page', () => {
     expect(screen.getByText('Polling tail (2s)')).toBeTruthy()
     expect(screen.getByText('Events 24h')).toBeTruthy()
     expect(screen.getByText('Pause tail')).toBeTruthy()
+    // Guests tail redacted demo logs but export needs sign-in (401).
+    expect(screen.queryByText('JSONL')).toBeNull()
+    expect(screen.queryByText('CSV')).toBeNull()
   })
 })

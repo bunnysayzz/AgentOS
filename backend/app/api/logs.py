@@ -169,6 +169,16 @@ async def export_logs(
     db: AnyDB = Depends(get_db),
     current_user: UserRow = Depends(get_current_user_or_guest),
 ):
+    # Export is a download of the whole filtered log, not a page view.
+    # Guests may tail the redacted demo metadata on the Logs page, but
+    # bulk export needs a signed-in account, same gate the sink routes
+    # give an unauthenticated caller: 401.
+    if is_guest_user(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sign in to export logs.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     allowed, system = _scope(db, current_user)
     result = log_service.query_events(
         db, allowed_workspaces=allowed, include_system=system,

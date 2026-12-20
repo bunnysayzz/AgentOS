@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { demoChat, type DemoAgent, type DemoChatMessage } from '@/services/demo'
 import { XIcon, SendIcon, BotIcon } from '@/components/Icons'
@@ -30,6 +30,21 @@ export default function DemoChat({
   const [ownKey, setOwnKey] = useState(() => sessionStorage.getItem(BYOK_STORAGE_KEY) || '')
   const [showKeyInput, setShowKeyInput] = useState(false)
   const [remaining, setRemaining] = useState<{ minute?: number; hour?: number } | null>(null)
+
+  // Modal scroll lock: scrolling the chat must never scroll the page
+  // behind it (wheel chaining on desktop, touch chaining on mobile).
+  // Lock the body while open and restore the exact prior value on
+  // close, so a page that was already locked stays locked.
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow
+    const previousOverscroll = document.body.style.overscrollBehavior
+    document.body.style.overflow = 'hidden'
+    document.body.style.overscrollBehavior = 'none'
+    return () => {
+      document.body.style.overflow = previousOverflow
+      document.body.style.overscrollBehavior = previousOverscroll
+    }
+  }, [])
 
   const send = async () => {
     const text = input.trim()
@@ -83,9 +98,16 @@ export default function DemoChat({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overscroll-contain touch-none"
+      onClick={onClose}
+    >
       <div
-        className="w-full max-w-lg solid-panel p-6 flex flex-col max-h-[80vh]"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Demo chat with ${agent.name}`}
+        data-testid="demo-chat-panel"
+        className="w-full max-w-lg solid-panel p-6 flex flex-col max-h-[calc(100dvh-2rem)] overscroll-contain touch-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3 mb-1">
@@ -105,7 +127,10 @@ export default function DemoChat({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto space-y-3 py-4 min-h-[200px]">
+        <div
+          data-testid="demo-chat-messages"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y space-y-3 py-4"
+        >
           {messages.length === 0 && !error && (
             <p className="text-sm text-surface-500 text-center py-8">
               Ask {agent.name} something. This is a read-only demo - the agent

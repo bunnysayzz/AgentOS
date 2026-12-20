@@ -6,6 +6,7 @@ import EmptyState from '@/components/EmptyState'
 import { exportLogs, fetchLogStats, fetchLogTail, type LogEvent } from '@/api/logs'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
+import { useIsGuest } from '@/utils/guest'
 
 const LEVELS = ['', 'debug', 'info', 'warning', 'error', 'critical']
 const COMPONENTS = ['', 'app', 'runs', 'audit', 'logs', 'providers', 'tools', 'approvals', 'budget']
@@ -22,6 +23,7 @@ function severityClass(severity: string) {
 }
 
 export default function Logs() {
+  const isGuest = useIsGuest()
   const [severity, setSeverity] = useState('')
   const [component, setComponent] = useState('')
   const [search, setSearch] = useState('')
@@ -120,14 +122,18 @@ export default function Logs() {
           </button>
           <span className="text-xs text-surface-500">Polling tail (2s)</span>
           <div className="flex-1" />
-          <button type="button" className="btn-secondary text-xs"
-            onClick={() => void exportLogs(filtersRef.current, 'jsonl')}>
-            <DownloadIcon size={14} /> JSONL
-          </button>
-          <button type="button" className="btn-secondary text-xs"
-            onClick={() => void exportLogs(filtersRef.current, 'csv')}>
-            <DownloadIcon size={14} /> CSV
-          </button>
+          {!isGuest && (
+            <>
+              <button type="button" className="btn-secondary text-xs"
+                onClick={() => void exportLogs(filtersRef.current, 'jsonl')}>
+                <DownloadIcon size={14} /> JSONL
+              </button>
+              <button type="button" className="btn-secondary text-xs"
+                onClick={() => void exportLogs(filtersRef.current, 'csv')}>
+                <DownloadIcon size={14} /> CSV
+              </button>
+            </>
+          )}
         </div>
         <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
           <select aria-label="Level" className="select-field" value={severity}

@@ -274,7 +274,21 @@ async def demo_chat(
             ),
         )
     usage = result.get("usage") or {}
+    if not byok_key:
+        # A completed demo chat proves the stored provider key works.
+        # Record it so provider health stops reading degraded or
+        # unverified right after a successful reply. A guest BYOK key
+        # proves nothing about the stored config, so it never stamps.
+        try:
+            from app.services import provider_service
+
+            provider_service.mark_provider_success(
+                db, result.get("provider") or provider
+            )
+        except Exception:  # noqa: BLE001 - health stamp never fails chat
+            pass
     return ChatCompletionResponse(
+        run_id=str(result.get("run_id")) if result.get("run_id") else None,
         id=f"chatcmpl-{result.get('run_id')}",
         model=result.get("model") or str(agent.get("model_name") or "gpt-4o-mini"),
         provider=LLMProvider(result.get("provider") or agent.get("model_provider") or "openai"),

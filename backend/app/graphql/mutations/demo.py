@@ -61,6 +61,7 @@ class DemoChatPayload:
     created: datetime
     remaining_minute: int | None
     remaining_hour: int | None
+    run_id: str | None = None
 
 
 @strawberry.type
@@ -122,6 +123,7 @@ async def resolve_demo_chat(
         if remaining_minute is not None
         else None,
         remaining_hour=int(remaining_hour) if remaining_hour is not None else None,
+        run_id=result.run_id,
     )
 
 

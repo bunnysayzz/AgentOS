@@ -14,7 +14,7 @@ and your data stays where you put it.
 
 No per-seat pricing. No inference markup. No data leaving your infrastructure.
 
-**[Try the live demo](https://agentosstudio.eu.cc)** - guest access, no signup. Explore the seeded demo workspace, agents, canvas, connectors and budget pages. Data resets on restart, so do not put secrets or personal data in it. Demo chat runs with your own provider key pasted for the session, never stored.
+**[Try the live demo](https://agentosstudio.eu.cc)** - guest access, no signup. Explore the seeded demo workspace, agents, canvas, connectors and budget pages. Data resets on restart, so do not put secrets or personal data in it. Demo chat runs server-side on the demo deployment's AgentRouter provider, capped per visitor, so guests do not need a key of their own. Website: [agentos-studio.pages.dev](https://agentos-studio.pages.dev). Live demo: [agentosstudio.eu.cc](https://agentosstudio.eu.cc).
 
 <img src="docs/assets/demo.gif" width="960" alt="AgentOS Studio demo: dashboard, opening an agent, click-to-map on the canvas, then a Playground run with live trace, tokens and cost">
 

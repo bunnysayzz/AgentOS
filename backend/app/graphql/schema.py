@@ -1688,8 +1688,14 @@ class Query:
         after: str | None = None,
         last: int | None = None,
         before: str | None = None,
-    ) -> ApiKeyConnection:
-        """The caller's API keys, metadata only. REST twin: GET /api-keys."""
+    ) -> ApiKeyConnection | None:
+        """The caller's API keys, metadata only. REST twin: GET /api-keys.
+
+        Nullable on purpose, same as workspaces: a guest mixing this
+        forbidden field with an allowed one (dashboardStats) must get
+        partial data with apiKeys null and an UNAUTHENTICATED error,
+        not a null payload for the whole query.
+        """
         return await resolve_api_keys(
             info, first=first, after=after, last=last, before=before
         )

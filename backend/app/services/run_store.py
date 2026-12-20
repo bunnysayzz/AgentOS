@@ -176,6 +176,8 @@ async def create_run(
         "agent_id": str(agent["id"]),
         "agent_version": agent.get("version") or 1,
         "agent_name": agent.get("name"),
+        "_provider": agent.get("model_provider") or None,
+        "_model": agent.get("model_name") or None,
         # The version of the system prompt that ran: the prompt
         # version for a bound agent, the agent's own version for an
         # unbound one (its system prompt is the agent's own text).
@@ -247,6 +249,9 @@ async def create_run(
             message=f"Run started for {agent.get('name') or 'agent'}",
             workspace_id=run.get("workspace_id"), user_id=user_id,
             agent_id=run.get("agent_id"), run_id=run["id"],
+            trace_id=str(run["id"]),
+            provider=agent.get("model_provider") or None,
+            model=agent.get("model_name") or None,
             team_id=team_id, orchestrator_id=orchestrator_id,
             attributes={"trigger_source": run.get("trigger_source"), "mode": mode},
         )
@@ -643,6 +648,15 @@ def finish_run(
     try:
         from app.services import log_service
 
+        if not run.get("_provider") or not run.get("_model"):
+            # Gateway and resumed runs can finish without the transient
+            # fields set. The ledger row for this trace names the
+            # provider and model that actually answered.
+            for row in db.query(LLM_CALLS, "trace_id", str(run.get("id"))):
+                if row.get("provider"):
+                    run["_provider"] = row.get("provider")
+                if row.get("model"):
+                    run["_model"] = row.get("model")
         log_service.emit(
             db,
             "agent.run.failed" if status == "failed" else "agent.run.completed",
@@ -651,12 +665,24 @@ def finish_run(
             message=f"Run {status}" + (f": {error_message}" if error_message else ""),
             workspace_id=run.get("workspace_id"), user_id=run.get("user_id"),
             agent_id=run.get("agent_id"), run_id=run.get("id"),
+            trace_id=str(run.get("id")) if run.get("id") else None,
+            provider=run.get("_provider") or None,
+            model=run.get("_model") or None,
             team_id=run.get("team_id"), orchestrator_id=run.get("orchestrator_id"),
             duration_ms=run.get("duration_ms"),
             attributes={"status": status, "cost_usd": run.get("cost_usd"),
                         "total_tokens": run.get("total_tokens")},
         )
     except Exception:  # noqa: BLE001 - logging never blocks a run
+        pass
+    # Dashboard sync: a finished or parked run changes call, token,
+    # cost and run counts. Drop the read cache so the next dashboard
+    # load recomputes instead of serving pre-run counts.
+    try:
+        from app.services import read_cache
+
+        read_cache.clear_read_cache()
+    except Exception:  # noqa: BLE001 - cache clear never blocks a run
         pass
     if status in ("completed", "failed", "cancelled", "paused", "awaiting_approval"):
         try:

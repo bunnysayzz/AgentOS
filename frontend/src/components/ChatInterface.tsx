@@ -198,7 +198,7 @@ function CodeBlock({ children }: { children?: React.ReactNode }) {
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre ref={ref} className="overflow-x-auto p-3.5 text-[12.5px] leading-relaxed font-mono text-surface-100">
+      <pre ref={ref} className="overflow-x-auto overscroll-contain touch-pan-x p-3.5 text-[12.5px] leading-relaxed font-mono text-surface-100">
         {children}
       </pre>
     </div>
@@ -857,7 +857,7 @@ export default function ChatInterface({
 
   return (
     <div className={cn(
-      'flex flex-col rounded-2xl overflow-hidden',
+      'flex flex-col rounded-2xl overflow-hidden overscroll-contain max-h-[100dvh]',
       'bg-gradient-to-b from-surface-900/90 to-surface-900/70',
       'border border-surface-700/30',
       'shadow-[0_8px_40px_-12px_rgba(0,0,0,0.6),0_0_0_1px_rgba(255,255,255,0.03)]'
@@ -943,7 +943,7 @@ export default function ChatInterface({
         ref={listRef}
         onScroll={handleListScroll}
         data-testid="chat-messages"
-        className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-4 sm:px-5 py-4 space-y-4"
       >
         {messages.map((msg) => (
           <div key={msg.id} className={cn('flex gap-3', msg.role === 'user' ? 'justify-end' : 'justify-start')}>
@@ -1076,7 +1076,7 @@ export default function ChatInterface({
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={chatReady ? placeholder : 'Configure a provider first...'}
-            className="flex-1 min-w-0 bg-surface-800/50 border border-surface-700/30 rounded-xl text-sm px-4 py-3 resize-none min-h-[44px] max-h-[120px] text-surface-100 placeholder:text-surface-500 focus:outline-none focus:border-primary-500/50 focus:ring-1 focus:ring-primary-500/20 transition-all hover:border-surface-600/50"
+            className="flex-1 min-w-0 bg-surface-800/50 border border-surface-700/30 rounded-xl text-sm px-4 py-3 resize-none min-h-[44px] max-h-[120px] overscroll-contain touch-pan-y text-surface-100 placeholder:text-surface-500 focus:outline-none focus:border-primary-500/50 focus:ring-1 focus:ring-primary-500/20 transition-all hover:border-surface-600/50"
             rows={1}
             disabled={!chatReady || isGuest}
           />
