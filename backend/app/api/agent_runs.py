@@ -1,8 +1,10 @@
-"""External agent run API.
+"""Internal agent run routes.
 
-The endpoint an outside caller (curl, another service, a webhook, a cron
-job) uses to run an agent and trace what happened, without a browser.
-Copied from Agno ``agno/os/router.py`` and the Agent Protocol shape:
+The frontend's own same-origin transport for running an agent and
+tracing what happened. REST is internal only: outside callers run
+agents over GraphQL (runAgent) or MCP (run_agent) with an API key,
+or fire a webhook trigger. Shape copied from Agno
+``agno/os/router.py`` and the Agent Protocol:
 
 - POST .../runs starts a run: sync (block, one JSON), stream (SSE) or
   background (202 + run_id, poll or webhook for machines).
@@ -12,8 +14,8 @@ Copied from Agno ``agno/os/router.py`` and the Agent Protocol shape:
 - POST .../runs/{run_id}/cancel and .../continue control a run.
 - GET .../runs lists runs with session/status/date filters.
 
-Auth is the same as the rest of the API: a user JWT (Bearer) or a
-workspace API key (X-API-Key). Every call is scoped to the workspace
+Auth is the signed-in session (Bearer), same-origin, like every
+internal REST route. API keys are refused here. Every call is scoped to the workspace
 and the agent. This router and the old execute/start routes are driven
 by the same runner and the same run store, never a second code path.
 """

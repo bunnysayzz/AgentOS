@@ -94,9 +94,11 @@ URL filled in, so copy it from there instead of from this doc.
 
 ## The gateway: `/api/v1/mcp/*`
 
-REST routes in `backend/app/api/mcp.py` (tag "MCP Gateway"). These are
-not the MCP protocol: they are the app's own HTTP API for chat and
-model management, used by the frontend.
+Internal REST routes in `backend/app/api/mcp.py` (tag "MCP Gateway").
+These are not the MCP protocol and not an external API: they are the
+frontend's own same-origin transport for chat and model management.
+API keys and cross-origin requests to them are refused 403; external
+clients use the MCP server above or GraphQL.
 
 - `GET /api/v1/mcp/marketplace` — curated MCP servers for one-click discovery
 - `POST /api/v1/mcp/chat/completions` — chat completion (signed in, workspace scoped)
@@ -106,12 +108,13 @@ model management, used by the frontend.
 - `GET /api/v1/mcp/costs` — cost dashboard
 - `GET /api/v1/mcp/calls` — recent LLM calls
 
-Gateway routes use the normal Firebase session auth, not the MCP
-Bearer token.
+Gateway routes use the normal signed-in session, same-origin, never
+an API key.
 
 ## Which one do I need?
 
 - Connecting an external AI client (Claude Desktop, Cursor,
   Inspector) to use your agents and tools: the **server** at `/mcp`.
-- Building on the app's chat, models, or cost data over HTTP: the
-  **gateway** under `/api/v1/mcp/*`.
+- Building on the app from your own code: **GraphQL** at `/graphql`
+  with an API key. The gateway under `/api/v1/mcp/*` is internal
+  frontend transport only.

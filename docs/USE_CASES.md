@@ -10,9 +10,15 @@ Conventions used below:
 
 - `BASE` is your deployment's URL, for example `http://localhost:8000`
   for local dev
-- `TOKEN` is a Firebase ID token (sign in first) or an `agos_*` API key sent
-  as `X-API-Key`. Guest (unauthenticated) requests only work on the public
-  endpoints listed in UC5.
+- The `/api/v1` routes below are the app's internal same-origin
+  transport, shown so the scenarios are concrete. They take a
+  signed-in session token (`TOKEN`, sign in first) from the app's
+  own origin only: API keys and cross-origin requests are refused
+  403. From your own code, invoke the same things over GraphQL
+  (`/graphql`) or MCP (`/mcp`) with an `agos_*` API key instead.
+  Guest (unauthenticated) requests only work on the public
+  endpoints listed in UC5. The webhook trigger in UC6 is the one
+  external ingress under `/api/v1`, and it is a webhook, not API.
 - `WS` is a workspace id. Get it from `GET /api/v1/workspaces/` or from the
   demo seed response (`POST /api/v1/demo/seed` returns the workspace id).
 - All workspace-scoped routes live under `/api/v1/workspaces/{WS}/...`.

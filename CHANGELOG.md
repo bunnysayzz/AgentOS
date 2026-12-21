@@ -2,7 +2,7 @@
 
 All notable changes to AgentOS Studio are documented here.
 
-## Unreleased
+## v0.4.42 - 2026-12-21
 
 - Synced status (#373): the guest dashboard now shows the same usage
   cards and recent runs as signed-in users, read from the same
@@ -15,6 +15,14 @@ All notable changes to AgentOS Studio are documented here.
   Evaluations is a normal sidebar entry for signed-in users, list
   icons vary by item type and category, and sign-in buttons are a
   normal 36px height.
+- REST is internal only. `/api/v1/*` answers same-origin frontend
+  traffic (signed-in session or guest demo) and refuses API keys
+  and cross-origin browser requests with 403, preflight included.
+  External invocation is GraphQL (X-API-Key) and MCP (Bearer)
+  with an API key.
+  Webhook triggers, the public workflow form, SSO redirects, and
+  health/readiness keep working. README, docs, and the API key
+  guide no longer present REST as an external API.
 
 ## v0.4.41 - 2026-12-20
 

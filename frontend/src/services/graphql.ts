@@ -87,9 +87,8 @@ import { getApiBaseUrl } from '@/utils/runtimeEnv'
  */
 
 // The endpoint lives at the backend root, not under /api/v1: strip the
-// REST prefix off the API base URL, so a split-origin deploy
-// (VITE_API_URL=http://host:8000/api/v1) and the same-origin default
-// (/api/v1) both resolve to <root>/graphql.
+// REST prefix off the API base URL, so the same-origin default
+// (/api/v1) resolves to <root>/graphql.
 //
 // graphql-request 7 builds `new URL(url)` for every request, and a
 // relative URL throws "Failed to construct 'URL': Invalid URL" before

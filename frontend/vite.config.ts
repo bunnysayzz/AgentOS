@@ -12,16 +12,19 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    // No changeOrigin: REST is internal same-origin only and the
+    // backend compares the browser Origin host with the Host header.
+    // Preserving Host (127.0.0.1:5173) keeps proxied dev traffic
+    // same-origin; rewriting it to :8000 would read as cross-origin
+    // and get refused 403.
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:8000',
-        changeOrigin: true,
       },
       // GraphQL lives at the backend root, not under /api/v1, so the
       // dev server proxies it separately (same target as /api).
       '/graphql': {
         target: 'http://127.0.0.1:8000',
-        changeOrigin: true,
       },
     },
   },

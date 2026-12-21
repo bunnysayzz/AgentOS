@@ -150,11 +150,12 @@ error even when every env var is correct. Local dev needs
 ## Vercel / Netlify
 
 Honest note: these host static frontends only, not this app. The frontend
-alone is browse-only with no API, no auth, and no data. Deploying the
-frontend to Vercel or Netlify and pointing `VITE_API_URL` at a backend
-hosted elsewhere (Render, Railway, Fly.io, or your own server) works, but
-there is no config in this repo for that split setup because the
-single-container deploy above is simpler and keeps everything on one URL.
+alone is browse-only with no API, no auth, and no data. A split-origin
+frontend (static host here, backend elsewhere) does not work: REST is
+internal same-origin only and refuses cross-origin requests, so the
+frontend must be served by the backend itself, as in the
+single-container deploy above. External clients use GraphQL or MCP
+with an API key, not REST.
 
 ## Checklist before you share the URL
 

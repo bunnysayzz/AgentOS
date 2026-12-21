@@ -3,11 +3,13 @@
 Short answer: GraphQL is the external invocation surface. Outside
 clients, curl, another service, an AI like Claude, invoke AgentOS
 over GraphQL with an API key: run agents, orchestrators and teams,
-call MCP tools, read runs, traces, tokens and cost. The internal
-frontend-backend REST API stays as it is; the app itself keeps
-using it. Both surfaces run the same auth verifier and the same
-workspace checks, so a key that cannot do something over REST
-cannot do it over GraphQL either.
+call MCP tools, read runs, traces, tokens and cost. REST
+(`/api/v1/*`) is internal only: the frontend's own same-origin
+transport, signed-in session or guest demo. An API key sent to REST
+is refused 403, and so is any cross-origin browser request to it.
+Keys work here and on MCP, nowhere else. GraphQL runs the same
+session verifier and workspace checks the app enforces internally,
+plus the API-key verifier REST refuses.
 
 ## Endpoint
 
@@ -40,11 +42,15 @@ build instead of failing at runtime.
 
 ## Auth
 
-The same verifier and the same workspace checks as REST. Send one of:
+The same session verifier and workspace checks as the app itself,
+plus API keys, which REST refuses. Send one of:
 
 - `Authorization: Bearer <jwt>` (a signed-in user session), or
-- `X-API-Key: <key>` (an API key from Settings > API Keys), or
-- `Authorization: Bearer <key>` (an API key also works as a Bearer token).
+- `X-API-Key: <key>` (an API key from Settings > API Keys).
+
+API keys do not work as a Bearer token here, and never work on
+REST. On MCP the same key is sent as a Bearer token, per that
+protocol's convention.
 
 No token means the guest user: guests can resolve the public roots
 (`demoWorkspace`, `galleryAgents`, `publicPrompts`, `setupStatus`,
@@ -52,13 +58,13 @@ No token means the guest user: guests can resolve the public roots
 exchange, refresh, the 2FA challenge and challenge-token setup,
 `completeSetup` while setup is incomplete, and capped `demoChat`).
 Those entry points work even when guest mode is off, same as the
-public REST routes did. Any other root field errors `FORBIDDEN` or
+public same-origin routes do. Any other root field errors `FORBIDDEN` or
 `UNAUTHENTICATED` for a guest. Auth mutations also charge the old
 REST auth rate-limit bucket (20/min/IP by default) on top of the
 GraphQL bucket, so moving sign-in here does not raise the
 brute-force ceiling. Every other query and mutation
 takes a `workspaceId` and checks membership first, with the same role
-rules as its REST twin (viewer 0, member 1, admin 2, owner 3;
+rules as its internal twin (viewer 0, member 1, admin 2, owner 3;
 superusers bypass). Secret values and API key secrets never appear in
 the schema: `createApiKey` returns the secret once, in the mutation
 payload, and never again.
@@ -324,10 +330,12 @@ never `admin` unless it manages the workspace.
 
 ## What stays on REST
 
-The internal frontend-backend API. The app itself talks REST to
-its own backend; that link is not an external surface and is not
-being migrated. A few protocol and ingress endpoints also stay
-where they are, because the other side cannot speak GraphQL:
+The internal frontend-backend transport. The app itself talks REST
+to its own backend, same-origin, session or guest only; that link
+is not an external surface, API keys and cross-origin requests to
+it are refused 403, and it is not being migrated. A few protocol
+and ingress endpoints also stay where they are, because the other
+side cannot speak GraphQL:
 
 - The MCP protocol server at `/mcp`, for MCP clients.
 - Inbound webhooks and public workflow forms, external systems
@@ -341,4 +349,4 @@ where they are, because the other side cannot speak GraphQL:
 
 Everything an outside client invokes, agents, orchestrators,
 teams, workflows, tools, MCP tools, runs and traces, is on
-GraphQL with the same auth and scopes as REST.
+GraphQL (or MCP) with an API key. There is no external REST API.

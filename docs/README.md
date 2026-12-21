@@ -40,7 +40,10 @@ documented in [MCP.md](MCP.md).
 ## Infrastructure as Code (YAML)
 
 Agents, workflows, prompts, and tools can be exported and imported as YAML
-manifests per workspace:
+manifests per workspace. These routes are internal same-origin
+frontend transport (session auth only, no API keys, no cross-origin);
+the same export/import is available to external clients over
+GraphQL with an API key:
 
 - `GET /api/v1/workspaces/{workspace_id}/iac/export`: YAML manifest
 - `GET /api/v1/workspaces/{workspace_id}/iac/export/json`: same, as JSON
@@ -51,9 +54,14 @@ See [ARCHITECTURE](../ARCHITECTURE.md) for the data model behind the manifests.
 
 ## API reference
 
-Run the backend and open the interactive docs (Swagger UI) at
-`http://localhost:8000/docs` (or `/admin`, which redirects there). The full
-route map is in [ARCHITECTURE](../ARCHITECTURE.md#-api-route-map).
+REST (`/api/v1/*`) is internal only: same-origin frontend session
+or guest demo, API keys and cross-origin requests refused 403. The
+external surfaces are GraphQL (`/graphql`, [GRAPHQL.md](GRAPHQL.md))
+and MCP (`/mcp`, [MCP.md](MCP.md)), both with an API key. For local
+development only, run the backend with `DEBUG=true` and open the
+interactive docs (Swagger UI) at `http://localhost:8000/docs` (or
+`/admin`, which redirects there). The full route map is in
+[ARCHITECTURE](../ARCHITECTURE.md#-api-route-map).
 
 ## Workflows and the canvas
 

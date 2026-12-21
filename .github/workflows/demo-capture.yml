@@ -63,7 +63,8 @@ jobs:
       - name: Create frontend env
         run: |
           cat > frontend/.env <<'EOF'
-          VITE_API_URL=http://127.0.0.1:8000/api/v1
+          # No VITE_API_URL: REST is internal same-origin only; the
+          # SPA default /api/v1 goes through the Vite proxy.
           VITE_LOCAL_MODE=1
           VITE_FIREBASE_API_KEY=dummy-api-key-for-demo-capture
           VITE_FIREBASE_AUTH_DOMAIN=dummy.firebaseapp.com

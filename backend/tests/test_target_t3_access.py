@@ -2,10 +2,11 @@
 
 - A workspace is refused identically from every REST router, from
   GraphQL, and from MCP tools.
-- API key scopes cap the key, never the user: a key without ``write``
-  gets 403 on a write, a key without ``read`` gets 403 on a read, and
-  a superuser-owned key is still capped by its scopes. JWT callers
-  are never scope-checked.
+- API key scopes cap the key, never the user, on the external
+  GraphQL surface (keys never authenticate on internal REST): a key
+  without ``write`` is FORBIDDEN on a write, a key without ``read``
+  is FORBIDDEN on a read, and a superuser-owned key is still capped
+  by its scopes. JWT callers are never scope-checked.
 - The MCP middleware tries the shared token first, then falls back to
   ``agos_`` verification, whether or not the shared secret is set.
 - Guest rules are unchanged: guests read the demo workspace and
@@ -30,6 +31,24 @@ async def _make_key(client, auth_headers, scopes):
     data = resp.json()
     assert data["scopes"] == ",".join(scopes), data
     return data["full_key"], data
+
+
+async def _gql(client, query, headers):
+    resp = await client.post("/graphql", json={"query": query}, headers=headers)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _agents_query(ws_id):
+    return f'{{ agents(workspaceId: "{ws_id}") {{ totalCount }} }}'
+
+
+def _create_agent_mutation(ws_id, name):
+    return (
+        "mutation { createAgent(workspaceId: \"%s\", input: "
+        '{name: "%s", modelProvider: "openai", modelName: "gpt-4o-mini"}) '
+        "{ id } }" % (ws_id, name)
+    )
 
 
 async def _make_superuser(db_session, test_user):
@@ -125,21 +144,20 @@ class TestApiKeyScopes:
         full_key, _ = await _make_key(client, auth_headers, ["read"])
         headers = {"X-API-Key": full_key}
 
-        read = await client.get(f"/api/v1/workspaces/{ws_id}/agents", headers=headers)
-        assert read.status_code == 200, read.text
+        read = await _gql(client, _agents_query(ws_id), headers)
+        assert "errors" not in read, read
 
-        write = await client.post(
-            f"/api/v1/workspaces/{ws_id}/agents", json={"name": "Nope"}, headers=headers
-        )
-        assert write.status_code == 403, write.text
+        write = await _gql(client, _create_agent_mutation(ws_id, "Nope"), headers)
+        assert write.get("errors"), write
 
         # A read-only key cannot mint itself a better key either.
-        mint = await client.post(
-            "/api/v1/api-keys/",
-            json={"name": "escalate", "scopes": ["read", "write", "admin"]},
-            headers=headers,
+        mint = await _gql(
+            client,
+            'mutation { createApiKey(input: {name: "escalate", '
+            'scopes: ["read", "write", "admin"]}) { apiKey { id } } }',
+            headers,
         )
-        assert mint.status_code == 403, mint.text
+        assert mint.get("errors"), mint
 
     async def test_scope_less_key_cannot_read(
         self, client, auth_headers, test_workspace
@@ -148,12 +166,10 @@ class TestApiKeyScopes:
         full_key, _ = await _make_key(client, auth_headers, [])
         headers = {"X-API-Key": full_key}
 
-        read = await client.get(f"/api/v1/workspaces/{ws_id}/agents", headers=headers)
-        assert read.status_code == 403, read.text
-        write = await client.post(
-            f"/api/v1/workspaces/{ws_id}/agents", json={"name": "Nope"}, headers=headers
-        )
-        assert write.status_code == 403, write.text
+        read = await _gql(client, _agents_query(ws_id), headers)
+        assert read.get("errors"), read
+        write = await _gql(client, _create_agent_mutation(ws_id, "Nope"), headers)
+        assert write.get("errors"), write
 
     async def test_write_key_implies_read_and_can_write(
         self, client, auth_headers, test_workspace
@@ -162,12 +178,11 @@ class TestApiKeyScopes:
         full_key, _ = await _make_key(client, auth_headers, ["write"])
         headers = {"X-API-Key": full_key}
 
-        read = await client.get(f"/api/v1/workspaces/{ws_id}/agents", headers=headers)
-        assert read.status_code == 200, read.text
-        write = await client.post(
-            f"/api/v1/workspaces/{ws_id}/agents", json={"name": "Writer"}, headers=headers
-        )
-        assert write.status_code == 201, write.text
+        read = await _gql(client, _agents_query(ws_id), headers)
+        assert "errors" not in read, read
+        write = await _gql(client, _create_agent_mutation(ws_id, "Writer"), headers)
+        assert "errors" not in write, write
+        assert write["data"]["createAgent"]["id"]
 
     async def test_superuser_owned_key_still_capped(
         self, client, auth_headers, test_workspace, test_user, db_session
@@ -177,12 +192,10 @@ class TestApiKeyScopes:
         full_key, _ = await _make_key(client, auth_headers, ["read"])
         headers = {"X-API-Key": full_key}
 
-        read = await client.get(f"/api/v1/workspaces/{ws_id}/agents", headers=headers)
-        assert read.status_code == 200, read.text
-        write = await client.post(
-            f"/api/v1/workspaces/{ws_id}/agents", json={"name": "Nope"}, headers=headers
-        )
-        assert write.status_code == 403, write.text
+        read = await _gql(client, _agents_query(ws_id), headers)
+        assert "errors" not in read, read
+        write = await _gql(client, _create_agent_mutation(ws_id, "Nope"), headers)
+        assert write.get("errors"), write
 
     async def test_jwt_caller_is_never_scope_checked(
         self, client, auth_headers, test_workspace
