@@ -80,11 +80,41 @@ async def _make_workspace(client: AsyncClient, headers: dict, name: str) -> dict
 async def _add_member(
     client: AsyncClient, owner_headers: dict, ws_id: str, user_id: str, role: str = "member"
 ) -> dict:
+    body = {"user_id": user_id, "role": role}
+    if role == "admin":
+        body["reauth_token"] = await _admin_grant_token(client, owner_headers)
     resp = await client.post(
         f"/api/v1/workspaces/{ws_id}/members",
-        json={"user_id": user_id, "role": role},
+        json=body,
         headers=owner_headers,
     )
+
+async def _admin_grant_token(client, headers):
+    """Mint an admin_grant reauth token for the signed-in owner via
+    the real reauth endpoint with a fresh Firebase sign-in."""
+    import time
+
+    from app.core import firebase as firebase_core
+    from tests.conftest import fake_firebase_uid
+
+    me = (await client.get("/api/v1/auth/me", headers=headers)).json()
+    original = firebase_core.verify_firebase_token
+    firebase_core.verify_firebase_token = lambda token: {
+        "uid": fake_firebase_uid(me["email"]), "email": me["email"],
+        "email_verified": True, "auth_time": time.time() - 10,
+    }
+    try:
+        resp = await client.post(
+            "/api/v1/users/me/reauth/verify",
+            json={"purpose": "admin_grant", "method": "firebase",
+                  "firebase_id_token": "fresh"},
+            headers=headers,
+        )
+    finally:
+        firebase_core.verify_firebase_token = original
+    assert resp.status_code == 200, resp.text
+    return resp.json()["reauth_token"]
+
     assert resp.status_code == 201, resp.text
     return resp.json()
 
@@ -533,13 +563,12 @@ class TestPromptMutations:
 
 
 class TestPromptEditAuth:
-    """B-P0-1b: GraphQL prompt mutations need admin (workspace) or superuser (global).
+    """Prompt roles: member creates/edits, admin deletes, viewer neither.
 
-    PR #219 fixed the REST path, but these mutations still ran on
-    ``require_workspace(..., "write")``, a member minimum, so a plain
-    member could edit a workspace prompt through the GraphQL path
-    the UI actually uses. The gate is admin now, matching the REST
-    one; global prompts stay superuser-only.
+    Sync round 2 aligned backend with the UI and the role model:
+    members create and edit prompts and versions, delete stays
+    admin-only, global prompts stay superuser-only. REST and GraphQL
+    carry the same gates.
     """
 
     async def _update_body(self, client, headers, ws_id, prompt_id):
@@ -564,7 +593,7 @@ class TestPromptEditAuth:
         assert resp.status_code == 201, resp.text
         return resp.json()
 
-    async def test_member_update_prompt_is_forbidden(
+    async def test_member_update_prompt_is_allowed(
         self, client, auth_headers, second_user, test_workspace
     ):
         if is_local_mode():
@@ -581,14 +610,7 @@ class TestPromptEditAuth:
             test_workspace["id"],
             prompt["id"],
         )
-        assert _code(body) == "FORBIDDEN"
-        one = await _gql(
-            client,
-            f"""{{ prompt(workspaceId: "{test_workspace["id"]}",
-              id: "{prompt['id']}") {{ description }} }}""",
-            auth_headers,
-        )
-        assert one["data"]["prompt"]["description"] is None
+        assert body["data"]["updatePrompt"]["description"] == "hacked"
 
     async def test_viewer_update_prompt_is_forbidden(
         self, client, auth_headers, second_user, test_workspace
@@ -609,7 +631,7 @@ class TestPromptEditAuth:
         )
         assert _code(body) == "FORBIDDEN"
 
-    async def test_member_create_prompt_is_forbidden(
+    async def test_member_create_prompt_is_allowed(
         self, client, auth_headers, second_user, test_workspace
     ):
         if is_local_mode():
@@ -626,9 +648,9 @@ class TestPromptEditAuth:
             }}""",
             second_user["auth_headers"],
         )
-        assert _code(body) == "FORBIDDEN"
+        assert body["data"]["createPrompt"]["id"]
 
-    async def test_member_delete_version_rollback_are_forbidden(
+    async def test_member_delete_forbidden_version_rollback_allowed(
         self, client, auth_headers, second_user, test_workspace
     ):
         if is_local_mode():
@@ -661,7 +683,7 @@ class TestPromptEditAuth:
             }}""",
             member,
         )
-        assert _code(version) == "FORBIDDEN"
+        assert version["data"]["createPromptVersion"]["version"] == 2
         rollback = await _gql(
             client,
             f"""mutation {{
@@ -670,7 +692,7 @@ class TestPromptEditAuth:
             }}""",
             member,
         )
-        assert _code(rollback) == "FORBIDDEN"
+        assert rollback["data"]["rollbackPromptVersion"]["version"] == 3
 
     async def test_admin_update_prompt_is_allowed(
         self, client, auth_headers, second_user, test_workspace
@@ -1558,11 +1580,13 @@ class TestInviteMutations:
         await _add_member(
             client, auth_headers, test_workspace["id"], second_user["id"]
         )
+        token = await _admin_grant_token(client, auth_headers)
         data = await _mut(
             client,
             f"""mutation {{
               updateMemberRole(workspaceId: "{test_workspace["id"]}",
-                userId: "{second_user['id']}", role: "admin") {{
+                userId: "{second_user['id']}", role: "admin",
+                reauthToken: "{token}") {{
                 userId role permissions {{ manageMembers }}
               }}
             }}""",
@@ -3561,7 +3585,10 @@ class TestGalleryMutations:
         clone = data["cloneGalleryAgent"]
         assert clone["name"] == agent["name"]
         assert clone["id"] != agent["id"]
-        assert clone["workspaceId"] == test_workspace["id"]
+        # The clone lands in Personal, the signed-in default workspace.
+        listing = await client.get("/api/v1/workspaces/", headers=auth_headers)
+        personal = next(w for w in listing.json() if w["name"] == "Personal")
+        assert clone["workspaceId"] == personal["id"]
         # Cloning twice into the same workspace returns the same clone.
         again = await _mut(
             client,
@@ -4293,12 +4320,14 @@ class TestUserMutations:
         assert _code(body) == "FORBIDDEN"
 
     async def test_delete_current_user(self, client, auth_headers, test_user):
-        data = await _mut(
+        # One-call deletion is disabled: it needs reauth, typed
+        # confirmation and a grace period via REST. GraphQL must not
+        # be a bypass around that gate.
+        body = await _gql(
             client,
             """mutation {
               deleteCurrentUser { success userId }
             }""",
             auth_headers,
         )
-        assert data["deleteCurrentUser"]["success"] is True
-        assert data["deleteCurrentUser"]["userId"] == test_user["id"]
+        assert _code(body) == "FORBIDDEN"

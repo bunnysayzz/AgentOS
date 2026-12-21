@@ -19,8 +19,12 @@ import { type DemoAgent } from '@/services/demo'
 import ChatInterface from '@/components/ChatInterface'
 import TabBar, { type TabItem } from '@/components/TabBar'
 import RunSchedules from '@/components/RunSchedules'
+import AgentImprovements from '@/components/AgentImprovements'
 import RunList, { type PublicRun } from '@/components/RunList'
+import { postRunOutcome } from '@/api/runOutcome'
+import DraftReview from '@/components/DraftReview'
 import { toast } from '@/stores/toastStore'
+import { deletedWithUndo } from '@/utils/trash'
 import { confirm } from '@/stores/confirmStore'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
@@ -30,7 +34,7 @@ interface Agent {
   prompt_id?: string | null; prompt_version?: number | null;
   status: string; model_name: string; model_provider?: string;
   tool_ids?: string[]; config?: AgentConfig; created_at: string;
-  published?: boolean; published_at?: string | null
+  published?: boolean; published_at?: string | null; clone_warnings?: string[]
 }
 
 interface Tool {
@@ -73,13 +77,15 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   const { canAdmin } = useWorkspaceRole(wsId)
   const [chatAgent, setChatAgent] = useState<DemoAgent | null>(null)
   const [showEdit, setShowEdit] = useState(false)
-  const [editForm, setEditForm] = useState({ name: '', description: '', model_name: '', system_prompt: '', memory_mode: 'off', prompt_version: '' })
+  const [editForm, setEditForm] = useState({ name: '', description: '', model_name: '', system_prompt: '', memory_mode: 'off', prompt_version: '', knowledge_enabled: false, envelope_enabled: false, envelope_downgrade_at_pct: '', envelope_fallback_model: '', envelope_fallback_provider: '', envelope_partial_at_cap: false })
   const { id: agentId, workspaceId: paramWsId } = useParams<{ id?: string; workspaceId?: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const tabParam = searchParams.get('tab')
-  const agentDetailTab: AgentTab = VALID_TABS.includes(tabParam as AgentTab)
+  const requestedTab: AgentTab = VALID_TABS.includes(tabParam as AgentTab)
     ? (tabParam as AgentTab)
     : 'chat'
+  const agentDetailTab: AgentTab = isGuest && requestedTab === 'publish' ? 'chat' : requestedTab
+  const visibleTabs = isGuest ? AGENT_DETAIL_TABS.filter((t) => t.id !== 'publish') : AGENT_DETAIL_TABS
   const setAgentDetailTab = (tab: AgentTab) => {
     setSearchParams(tab === 'chat' ? {} : { tab }, { replace: true })
   }
@@ -152,6 +158,8 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
       (publish ? api.post : api.delete)(`/workspaces/${wsId}/agents/${id}/publish`).then((r) => r.data),
     onSuccess: (_data, { publish }) => {
       qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+      qc.invalidateQueries({ queryKey: keys.gallery })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
       toast.success('Gallery updated', publish
         ? 'The agent was published to the community gallery.'
         : 'The agent was removed from the community gallery.')
@@ -164,7 +172,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
 
   const { mutate: execute } = useMutation({
     mutationFn: (id: string) => api.post(`/workspaces/${wsId}/agents/${id}/execute`).then((r) => r.data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.agentExecutions(agentId) }); setExecuteError(null) },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: keys.agentExecutions(agentId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); setExecuteError(null) },
     onError: (err: unknown) => setExecuteError(apiErrorMessage(err, 'Failed to execute agent')),
   })
 
@@ -188,7 +196,25 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
         model_name: d.model_name,
         // '' = follow the prompt's latest version; a number pins it.
         prompt_version: d.prompt_version ? Number(d.prompt_version) : null,
-        config: { ...agent?.config, memory_mode: d.memory_mode, memory_enabled: d.memory_mode !== 'off' },
+        config: {
+          ...agent?.config,
+          memory_mode: d.memory_mode,
+          memory_enabled: d.memory_mode !== 'off',
+          knowledge_enabled: d.knowledge_enabled,
+          // Only write the envelope once it is on, or to turn an
+          // existing one off. Untouched agents keep their config as is.
+          ...(d.envelope_enabled || agent?.config?.budget_envelope
+            ? {
+                budget_envelope: {
+                  enabled: d.envelope_enabled,
+                  downgrade_at_pct: d.envelope_downgrade_at_pct ? Number(d.envelope_downgrade_at_pct) : null,
+                  fallback_model: d.envelope_fallback_model.trim() || null,
+                  fallback_provider: d.envelope_fallback_provider.trim() || null,
+                  partial_at_cap: d.envelope_partial_at_cap,
+                },
+              }
+            : {}),
+        },
       }).then((r) => r.data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: keys.agents(wsId) })
@@ -281,14 +307,17 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
     },
     onSuccess: (data) => {
       const affected = (data?.affected_workflows ?? []) as { name: string }[]
-      if (affected.length > 0) {
-        toast.warning(
-          'Agent deleted',
-          `Its nodes in ${affected.map((w) => `"${w.name}"`).join(', ')} are now orphaned - rebind or delete them on the canvas.`,
-        )
-      } else {
-        toast.success('Agent deleted', 'The agent was deleted.')
-      }
+      deletedWithUndo({
+        workspaceId: wsId, type: 'agent', id: String(agentId),
+        title: 'Agent moved to trash',
+        message: affected.length > 0
+          ? `Its nodes in ${affected.map((w) => `"${w.name}"`).join(', ')} are now orphaned - rebind or delete them on the canvas. Restore it from Trash any time.`
+          : 'Restore it from Trash any time.',
+        onRestored: () => {
+          qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+          qc.invalidateQueries({ queryKey: keys.trash(wsId) })
+        },
+      })
       navigate(backPath)
     },
     onSettled: () => {
@@ -398,6 +427,12 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
                   system_prompt: agent.system_prompt ?? '',
                   memory_mode: agent.config?.memory_mode || 'off',
                   prompt_version: agent.prompt_version ? String(agent.prompt_version) : '',
+                  knowledge_enabled: agent.config?.knowledge_enabled === true,
+                  envelope_enabled: agent.config?.budget_envelope?.enabled === true,
+                  envelope_downgrade_at_pct: agent.config?.budget_envelope?.downgrade_at_pct != null ? String(agent.config.budget_envelope.downgrade_at_pct) : '',
+                  envelope_fallback_model: agent.config?.budget_envelope?.fallback_model ?? '',
+                  envelope_fallback_provider: agent.config?.budget_envelope?.fallback_provider ?? '',
+                  envelope_partial_at_cap: agent.config?.budget_envelope?.partial_at_cap === true,
                 })
                 setShowEdit(true)
               }}
@@ -410,7 +445,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
             <button
               type="button"
               disabled={deleting}
-              onClick={() => confirm.danger('Delete agent?', `Delete "${agent.name}"? This cannot be undone. Its memory stays in the workspace under Memory.`, async () => deleteAgent(), 'Delete Agent')}
+              onClick={() => confirm.danger('Delete agent?', `Delete "${agent.name}"? It moves to Trash and can be restored there. Its memory stays in the workspace under Memory.`, async () => deleteAgent(), 'Delete Agent')}
               className="btn-secondary flex items-center gap-2 text-sm py-1.5 px-3 text-red-400 hover:text-red-300"
             >
               <Trash2Icon size={14} /> Delete
@@ -418,6 +453,16 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
           )}
         </div>
       </div>
+
+      {(agent.clone_warnings?.length ?? 0) > 0 && (
+        <div className="glass-panel p-5 border border-amber-500/30" role="alert">
+          <h3 className="font-medium mb-1">Clone setup checklist</h3>
+          <p className="text-sm text-surface-500 mb-2">This agent was cloned. Fix these before activating it:</p>
+          <ul className="list-disc pl-5 text-sm space-y-1">
+            {agent.clone_warnings!.map((w) => <li key={w}>{w}</li>)}
+          </ul>
+        </div>
+      )}
 
       {/* ── Orchestrator membership ── */}
       {memberships.length > 0 && (
@@ -444,7 +489,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
 
       {/* Tab switcher */}
       <TabBar
-        tabs={AGENT_DETAIL_TABS}
+        tabs={visibleTabs}
         active={agentDetailTab}
         onChange={setAgentDetailTab}
       />
@@ -582,11 +627,43 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
                 .then((r) => r.data as PublicRun)
                 .catch(() => null)
             }
+            onReplay={async (runId) => {
+              try {
+                const r = await api.post(`/workspaces/${wsId}/agents/${agentId}/runs/${runId}/replay`, { mode: 'background' })
+                toast.success('Replay started', `New run ${String(r.data.run_id || '').slice(0, 8)} is running in the background. Tool side effects run again for real.`)
+              } catch (err) { toast.error('Replay failed', apiErrorDetail(err)) }
+            }}
+            onFork={async (runId, fromStep) => {
+              try {
+                const r = await api.post(`/workspaces/${wsId}/agents/${agentId}/runs/${runId}/fork`, { from_step: fromStep, mode: 'background' })
+                toast.success('Fork started', `New run ${String(r.data.run_id || '').slice(0, 8)} continues from step ${fromStep}. The original run is untouched.`)
+              } catch (err) { toast.error('Fork failed', apiErrorDetail(err)) }
+            }}
+            onOutcome={async (runId, outcome) => {
+              try {
+                const updated = await postRunOutcome(wsId, runId, outcome)
+                toast.success(outcome ? `Run marked ${outcome}` : 'Outcome cleared')
+                return updated
+              } catch (err) {
+                toast.error('Could not mark outcome', apiErrorDetail(err))
+                throw err
+              }
+            }}
+            onMakeTest={async (runId) => {
+              try {
+                const r = await api.post(`/workspaces/${wsId}/agents/${agentId}/runs/${runId}/make-test-case`, {})
+                toast.success('Test case saved', `Added to ${r.data.suite_name || 'Regression from runs'} with its tool trajectory.`)
+              } catch (err) { toast.error('Make test failed', apiErrorDetail(err)) }
+            }}
           />
         </div>
 
         <div className="glass-panel p-5">
           <RunSchedules wsId={wsId} targetType="agent" targetId={agentId || ''} targetName={agent?.name} />
+        </div>
+
+        <div className="glass-panel p-5">
+          <AgentImprovements wsId={wsId} agentId={agentId || ''} />
         </div>
         </div>
       )}
@@ -696,7 +773,20 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
       )}
 
       {/* ── Publish Tab ── */}
-      {agentDetailTab === 'publish' && (
+      {agentDetailTab === 'publish' && !isGuest && (
+        <DraftReview
+          title="Draft and publish changes"
+          draftPath={`/workspaces/${wsId}/agents/${agent.id}/draft`}
+          fields={[
+            { key: 'name', label: 'Name' },
+            { key: 'description', label: 'Description', type: 'textarea' },
+            { key: 'model_name', label: 'Model' },
+            { key: 'system_prompt', label: 'System prompt', type: 'textarea' },
+          ]}
+          onPublished={() => qc.invalidateQueries({ queryKey: keys.agents(wsId) })}
+        />
+      )}
+      {agentDetailTab === 'publish' && !isGuest && (
         <div className="glass-panel p-5">
           <h3 className="font-medium mb-1 flex items-center gap-2">
             <GlobeIcon size={16} className="text-primary-400" />
@@ -742,8 +832,8 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
           onClose={() => setShowEdit(false)}
           footer={
             <>
-              <button onClick={() => setShowEdit(false)} className="btn-secondary flex-1">Cancel</button>
-              <button onClick={() => updateAgent(editForm)} disabled={!editForm.name.trim() || updating} className="btn-primary flex-1 flex items-center justify-center gap-2">
+              <button onClick={() => setShowEdit(false)} className="btn-secondary">Cancel</button>
+              <button onClick={() => updateAgent(editForm)} disabled={!editForm.name.trim() || updating} className="btn-primary flex items-center justify-center gap-2">
                 {updating ? 'Saving...' : 'Save changes'}
               </button>
             </>
@@ -789,6 +879,95 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
             <p className="text-[11px] text-surface-500 mt-1">
               {MEMORY_OPTIONS.find((m) => m.value === editForm.memory_mode)?.desc}
             </p>
+          </div>
+          <label className="flex items-start gap-2 text-sm text-surface-300">
+            <input
+              type="checkbox"
+              checked={editForm.knowledge_enabled}
+              onChange={(e) => setEditForm({ ...editForm, knowledge_enabled: e.target.checked })}
+              className="accent-primary-500 mt-0.5"
+              data-testid="edit-knowledge-enabled"
+            />
+            <span>
+              Use workspace knowledge
+              <span className="block text-[11px] text-surface-500">
+                Runs search Knowledge documents and cite sources as [1], [2].
+                Add documents on the Knowledge page first.
+              </span>
+            </span>
+          </label>
+          <div className="space-y-3 rounded-xl border border-surface-700/40 p-3" data-testid="budget-envelope-fields">
+            <label className="flex items-start gap-2 text-sm text-surface-300">
+              <input
+                type="checkbox"
+                checked={editForm.envelope_enabled}
+                onChange={(e) => setEditForm({ ...editForm, envelope_enabled: e.target.checked })}
+                className="accent-primary-500 mt-0.5"
+                data-testid="edit-envelope-enabled"
+              />
+              <span>
+                Budget envelope
+                <span className="block text-[11px] text-surface-500">
+                  As this agent nears its budget cap, switch to a cheaper fallback model instead of failing mid-run.
+                </span>
+              </span>
+            </label>
+            {editForm.envelope_enabled && (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label htmlFor="edit-envelope-downgrade" className="block text-xs font-medium text-surface-300 mb-1">Downgrade at (% of cap)</label>
+                    <input
+                      id="edit-envelope-downgrade"
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={editForm.envelope_downgrade_at_pct}
+                      onChange={(e) => setEditForm({ ...editForm, envelope_downgrade_at_pct: e.target.value })}
+                      placeholder="80"
+                      className="input-field text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="edit-envelope-fallback-provider" className="block text-xs font-medium text-surface-300 mb-1">Fallback provider</label>
+                    <input
+                      id="edit-envelope-fallback-provider"
+                      type="text"
+                      value={editForm.envelope_fallback_provider}
+                      onChange={(e) => setEditForm({ ...editForm, envelope_fallback_provider: e.target.value })}
+                      placeholder="e.g. mistral"
+                      className="input-field text-sm"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="edit-envelope-fallback-model" className="block text-xs font-medium text-surface-300 mb-1">Fallback model</label>
+                  <input
+                    id="edit-envelope-fallback-model"
+                    type="text"
+                    value={editForm.envelope_fallback_model}
+                    onChange={(e) => setEditForm({ ...editForm, envelope_fallback_model: e.target.value })}
+                    placeholder="Cheaper model to finish the run on"
+                    className="input-field font-mono text-sm"
+                  />
+                </div>
+                <label className="flex items-start gap-2 text-sm text-surface-300">
+                  <input
+                    type="checkbox"
+                    checked={editForm.envelope_partial_at_cap}
+                    onChange={(e) => setEditForm({ ...editForm, envelope_partial_at_cap: e.target.checked })}
+                    className="accent-primary-500 mt-0.5"
+                    data-testid="edit-envelope-partial"
+                  />
+                  <span>
+                    Return a partial result at the cap
+                    <span className="block text-[11px] text-surface-500">
+                      Land with what is done so far, marked partial, instead of failing the run.
+                    </span>
+                  </span>
+                </label>
+              </>
+            )}
           </div>
         </CreateModal>
       )}

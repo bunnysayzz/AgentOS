@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.core.enums import ToolAuthType, ToolType
 
@@ -43,6 +43,11 @@ class ToolUpdate(BaseModel):
 
 
 class ToolResponse(ToolBase):
+    # Write-only: decrypted auth_config never leaves the server.
+    # Clients see only whether one is set, so an edit form can say
+    # "leave blank to keep the saved auth" instead of prefilling it.
+    auth_config: dict | None = Field(default=None, exclude=True)
+    has_auth_config: bool = False
     id: UUID
     workspace_id: UUID | None
     source: str | None
@@ -55,6 +60,20 @@ class ToolResponse(ToolBase):
     updated_at: datetime | None
 
     model_config = {"from_attributes": True}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_has_auth_config(cls, data):
+        if isinstance(data, dict):
+            data = dict(data)
+            if "has_auth_config" not in data:
+                data["has_auth_config"] = bool(
+                    data.get("auth_config") or data.get("encrypted_auth_config")
+                )
+            data.pop("auth_config", None)
+            data.pop("encrypted_auth_config", None)
+            return data
+        return data
 
 
 class MCPToolSummary(BaseModel):

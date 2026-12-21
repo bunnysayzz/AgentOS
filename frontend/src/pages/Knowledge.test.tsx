@@ -1,0 +1,119 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import Knowledge from './Knowledge'
+import { useAuthStore } from '@/stores/authStore'
+import { useWorkspaceStore } from '@/stores/workspaceStore'
+
+vi.mock('@/services/api', () => ({
+  default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
+}))
+
+import api from '@/services/api'
+
+function renderKnowledge() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  return render(
+    <MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <Knowledge />
+      </QueryClientProvider>
+    </MemoryRouter>,
+  )
+}
+
+describe('Knowledge', () => {
+  beforeEach(() => {
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
+    useAuthStore.setState({
+      isAuthenticated: true,
+      user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never,
+    })
+    vi.clearAllMocks()
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.endsWith('/knowledge/search')) {
+        return Promise.resolve({
+          data: {
+            query: 'refund',
+            sufficient: true,
+            citations: [
+              {
+                n: 1,
+                document_id: 'd1',
+                document_name: 'policy.md',
+                chunk_index: 0,
+                heading: 'Refund policy',
+                excerpt: 'Refunds are issued within 14 days.',
+                score: 1.5,
+              },
+            ],
+          },
+        })
+      }
+      return Promise.resolve({ data: { documents: [] } })
+    })
+    ;(api.post as any).mockImplementation((url: string) => {
+      if (url.endsWith('/parse-preview')) {
+        return Promise.resolve({
+          data: {
+            name: 'policy.md',
+            char_count: 60,
+            chunk_count: 1,
+            chunks_truncated: false,
+            warnings: [],
+            chunks: [
+              {
+                index: 0,
+                text: '# Refund policy\n\nRefunds are issued within 14 days.',
+                char_start: 0,
+                char_end: 60,
+                heading: 'Refund policy',
+              },
+            ],
+          },
+        })
+      }
+      return Promise.resolve({ data: { id: 'd1' } })
+    })
+  })
+
+  it('previews chunks before ingest is enabled, then adds', async () => {
+    const user = userEvent.setup()
+    renderKnowledge()
+    expect(await screen.findByText('No documents yet')).toBeInTheDocument()
+    await user.type(screen.getByTestId('knowledge-name'), 'policy.md')
+    await user.type(
+      screen.getByTestId('knowledge-content'),
+      '# Refund policy\n\nRefunds are issued within 14 days.',
+    )
+    expect(screen.getByTestId('knowledge-ingest')).toBeDisabled()
+    await user.click(screen.getByTestId('knowledge-preview'))
+    expect(await screen.findByText(/1 chunk from 60 chars/)).toBeInTheDocument()
+    expect(screen.getByText(/Chunk 0 · Refund policy/)).toBeInTheDocument()
+    expect(screen.getByTestId('knowledge-ingest')).toBeEnabled()
+    await user.click(screen.getByTestId('knowledge-ingest'))
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith(
+        '/workspaces/ws1/knowledge/documents',
+        expect.objectContaining({ name: 'policy.md' }),
+      ),
+    )
+  })
+
+  it('test search shows numbered citations', async () => {
+    const user = userEvent.setup()
+    renderKnowledge()
+    await user.type(screen.getByTestId('knowledge-search-input'), 'refund')
+    await user.click(screen.getByTestId('knowledge-search'))
+    expect(
+      await screen.findByText(/\[1\] policy\.md \/ Refund policy · chunk 0/),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('Refunds are issued within 14 days.'),
+    ).toBeInTheDocument()
+  })
+})

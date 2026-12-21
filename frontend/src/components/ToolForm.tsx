@@ -31,7 +31,7 @@ export interface ToolRow {
   schema_definition?: Record<string, unknown> | null
   parameters?: Record<string, unknown> | null
   auth_type?: string
-  auth_config?: Record<string, unknown> | null
+  has_auth_config?: boolean
   is_active?: boolean
 }
 
@@ -144,16 +144,10 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
     String((initial?.parameters as Record<string, unknown> | undefined)?.body_template || ''),
   )
   const [authType, setAuthType] = useState(initial?.auth_type || 'none')
-  const [authValue, setAuthValue] = useState(
-    String(
-      ((initial?.auth_config as Record<string, unknown> | undefined)?.api_key ||
-        (initial?.auth_config as Record<string, unknown> | undefined)?.token ||
-        '') as string,
-    ),
-  )
-  const [authHeader, setAuthHeader] = useState(
-    String(((initial?.auth_config as Record<string, unknown> | undefined)?.header || 'X-Api-Key') as string),
-  )
+  // Saved auth is never sent back to the browser: blank means keep
+  // the stored config on edit, type a new ref to replace it.
+  const [authValue, setAuthValue] = useState('')
+  const [authHeader, setAuthHeader] = useState('X-Api-Key')
   const [timeout, setTimeout] = useState(
     String((initial?.parameters as Record<string, unknown> | undefined)?.timeout_seconds || '30'),
   )
@@ -264,7 +258,7 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
           : authType === 'bearer'
             ? { token: authValue.trim() }
             : { header: authHeader.trim() || 'X-Api-Key', api_key: authValue.trim() }
-      if (authType !== 'none' && !authValue.trim()) {
+      if (authType !== 'none' && !authValue.trim() && !(isEdit && initial?.has_auth_config)) {
         return setError('Auth is on: paste a {{secrets.NAME}} ref as the token, or switch auth off.')
       }
       onSubmit({
@@ -321,8 +315,8 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
       wide
       footer={
         <>
-          <button onClick={onClose} className="btn-secondary flex-1">Cancel</button>
-          <button onClick={submit} disabled={submitting || !name.trim()} className="btn-primary flex-1">
+          <button onClick={onClose} className="btn-secondary">Cancel</button>
+          <button onClick={submit} disabled={submitting || !name.trim()} className="btn-primary">
             {submitting ? 'Saving…' : isEdit ? 'Save changes' : 'Create tool'}
           </button>
         </>

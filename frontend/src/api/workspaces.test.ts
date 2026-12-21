@@ -57,7 +57,7 @@ describe('fetchWorkspaces', () => {
     vi.clearAllMocks()
   })
 
-  it('maps REST rows to list items, with is_personal false (the backend carries no such field)', async () => {
+  it('maps REST rows to list items, carrying the backend is_personal flag', async () => {
     ;(api.get as any).mockResolvedValue({ data: OWN })
     const list = await fetchWorkspaces()
     expect(api.get).toHaveBeenCalledWith('/workspaces/', { timeout: 10_000 })
@@ -67,6 +67,14 @@ describe('fetchWorkspaces', () => {
       is_personal: false, role: 'owner', created_at: '2026-01-01T00:00:00Z',
       is_demo: false, member_count: 1,
     })
+  })
+
+  it('maps is_personal true from the backend row', async () => {
+    ;(api.get as any).mockResolvedValue({
+      data: [{ id: 'ws-p', name: 'Personal', slug: 'personal', is_personal: true }],
+    })
+    const list = await fetchWorkspaces()
+    expect(list[0].is_personal).toBe(true)
   })
 })
 

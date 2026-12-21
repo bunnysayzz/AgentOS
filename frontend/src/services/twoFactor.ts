@@ -57,8 +57,8 @@ export async function disableTwoFactor(code: string): Promise<void> {
   await api.post('/auth/2fa/disable', { code })
 }
 
-export async function regenerateBackupCodes(): Promise<string[]> {
-  const { data } = await api.post<{ backup_codes: string[] }>('/auth/2fa/backup-codes/regenerate', {})
+export async function regenerateBackupCodes(code: string): Promise<string[]> {
+  const { data } = await api.post<{ backup_codes: string[] }>('/auth/2fa/backup-codes/regenerate', { code })
   return data.backup_codes
 }
 

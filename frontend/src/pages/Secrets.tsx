@@ -233,8 +233,8 @@ function SecretsContent({ wsId }: { wsId: string }) {
           onClose={() => setShowCreate(false)}
           footer={
             <>
-              <button onClick={() => setShowCreate(false)} className="btn-secondary flex-1">Cancel</button>
-              <button onClick={() => create({ ...form, slug: slugifySecret(form.name) })} disabled={!form.name.trim() || !form.value.trim() || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
+              <button onClick={() => setShowCreate(false)} className="btn-secondary">Cancel</button>
+              <button onClick={() => create({ ...form, slug: slugifySecret(form.name) })} disabled={!form.name.trim() || !form.value.trim() || creating} className="btn-primary flex items-center justify-center gap-2">
                 {creating ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><PlusIcon size={16} />Add</>}
               </button>
             </>

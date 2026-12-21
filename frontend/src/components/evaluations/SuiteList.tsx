@@ -21,7 +21,7 @@ export default function SuiteList({ suites, selectedSuiteId, onSelect, onRefresh
           Suites ({suites.length})
         </h3>
         <button
-          onClick={onRefresh}
+          onClick={onRefresh} aria-label="Refresh suites"
           className="p-1.5 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-all"
         >
           <RefreshCwIcon size={14} />
@@ -32,7 +32,7 @@ export default function SuiteList({ suites, selectedSuiteId, onSelect, onRefresh
         <EmptyState
           icon={<ListOrderedIcon size={24} />}
           title="No evaluation suites yet"
-          description="Create a suite to start scoring agent outputs"
+          description="A suite is a set of test cases with expected outputs. Create one, add cases, then run it against an agent to score quality before you ship changes."
           action={
             <button onClick={onNewSuite} className="btn-primary inline-flex items-center gap-2">
               <PlusIcon size={16} />New Suite

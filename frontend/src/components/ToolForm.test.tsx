@@ -184,7 +184,7 @@ describe('ToolForm', () => {
         },
         parameters: { url_template: '/echo/{word}', method: 'GET', headers: {}, timeout_seconds: 30 },
         auth_type: 'none',
-        auth_config: null,
+        has_auth_config: false,
         is_active: true,
       },
     })

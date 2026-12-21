@@ -136,6 +136,23 @@ def map_http_error(exc: Exception) -> GraphQLError:
     raise exc
 
 
+def require_session_only() -> None:
+    """Deny API-key callers for account-security operations.
+
+    Mirrors REST session-only paths: 2FA changes, profile update,
+    invite accept/decline, workspace creation and provider probes
+    need a signed-in session, never a key, whatever its scopes.
+    """
+    from fastapi import HTTPException
+
+    from app.api.deps import require_session_only as _check
+
+    try:
+        _check()
+    except HTTPException as exc:
+        raise map_http_error(exc)
+
+
 def require_api_key_scope(*scopes: str) -> None:
     """Enforce API key scopes, exactly as the REST dependency does.
 

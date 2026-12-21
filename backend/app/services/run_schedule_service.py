@@ -25,7 +25,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.core.collections import RUN_SCHEDULES, WORKSPACES
+from app.core.collections import MEMBERS, RUN_SCHEDULES, SCHEDULER_CLAIMS, USERS, WORKSPACES
 from app.core.db import AnyDB, now_iso, stamp
 from app.core.scheduler import cron_matches, parse_cron_field, validate_cron
 from app.services import (
@@ -33,6 +33,7 @@ from app.services import (
     agent_service,
     agent_team_service,
     orchestrator_service,
+    run_queue,
     run_store,
     supervisor_service,
 )
@@ -44,6 +45,49 @@ TARGET_TYPES = ("agent", "team", "orchestrator")
 SCHEDULE_TYPES = ("once", "cron")
 
 MAX_INPUT_CHARS = 20000
+# A schedule is unattended spend: cap how many a workspace can arm
+# and how often one may fire.
+MAX_ENABLED_SCHEDULES_PER_WORKSPACE = 50
+MIN_CRON_INTERVAL_MINUTES = 5
+
+
+def _check_min_interval(cron: str, tz_name: str) -> None:
+    """Reject cron expressions that fire more often than the floor."""
+    now = datetime.now(timezone.utc)
+    first = _next_cron_run(cron, tz_name, now)
+    if first is None:
+        return
+    first_dt = datetime.fromisoformat(first.replace("Z", "+00:00"))
+    second = _next_cron_run(cron, tz_name, first_dt)
+    if second is None:
+        return
+    second_dt = datetime.fromisoformat(second.replace("Z", "+00:00"))
+    if (second_dt - first_dt) < timedelta(minutes=MIN_CRON_INTERVAL_MINUTES):
+        raise ScheduleValidationError(
+            f"a recurring schedule may fire at most every "
+            f"{MIN_CRON_INTERVAL_MINUTES} minutes"
+        )
+
+
+def _creator_still_authorized(db: AnyDB, schedule: dict) -> bool:
+    """Creator must still be a member (member+) or superuser.
+
+    A removed member's schedules must stop spending the
+    workspace's budget. Schedules with no creator (legacy rows)
+    keep firing; there is nobody to revoke.
+    """
+    creator = str(schedule.get("created_by") or "")
+    if not creator:
+        return True
+    user = db.get(USERS, creator)
+    if user is not None and user.get("is_superuser"):
+        return True
+    if user is None or user.get("deleted_at") or not user.get("is_active", True):
+        return False
+    for row in db.query(MEMBERS, "workspace_id", str(schedule.get("workspace_id") or "")):
+        if str(row.get("user_id") or "") == creator:
+            return str(row.get("role") or "") in ("member", "admin", "owner")
+    return False
 # Worst case scan for the next cron hit: a year of minutes.
 _NEXT_RUN_SCAN_LIMIT = 366 * 24 * 60
 
@@ -187,6 +231,15 @@ async def create_schedule(
         raise ScheduleValidationError("a schedule needs the input the run should start with")
     if len(input_text) > MAX_INPUT_CHARS:
         raise ScheduleValidationError(f"input is too long (max {MAX_INPUT_CHARS} chars)")
+    enabled = [
+        r for r in db.query(RUN_SCHEDULES, "workspace_id", str(workspace_id))
+        if r.get("enabled") and not r.get("deleted_at")
+    ]
+    if len(enabled) >= MAX_ENABLED_SCHEDULES_PER_WORKSPACE:
+        raise ScheduleValidationError(
+            f"this workspace already has {MAX_ENABLED_SCHEDULES_PER_WORKSPACE} "
+            "enabled schedules. Disable one first."
+        )
     target = await _load_target(db, str(workspace_id), target_type, target_id)
     tz_name = _timezone_or_error(timezone_name)
     now = datetime.now(timezone.utc)
@@ -223,6 +276,7 @@ async def create_schedule(
             row["cron"] = validate_cron(cron)
         except ValueError as exc:
             raise ScheduleValidationError(str(exc))
+        _check_min_interval(row["cron"], tz_name)
         row["next_run_at"] = _compute_next_run(row, now)
         if row["next_run_at"] is None:
             raise ScheduleValidationError("cron expression never matches in the next year")
@@ -289,6 +343,8 @@ async def update_schedule(db: AnyDB, schedule: dict, patch: dict) -> dict:
             except ValueError as exc:
                 raise ScheduleValidationError(str(exc))
         schedule["run_at"] = None
+    if schedule.get("schedule_type") == "cron" and schedule.get("cron"):
+        _check_min_interval(schedule["cron"], schedule.get("timezone") or "UTC")
     if "enabled" in patch:
         schedule["enabled"] = bool(patch["enabled"])
     schedule["next_run_at"] = _compute_next_run(schedule, now)
@@ -300,6 +356,9 @@ async def update_schedule(db: AnyDB, schedule: dict, patch: dict) -> dict:
 
 async def delete_schedule(db: AnyDB, schedule: dict) -> None:
     schedule["deleted_at"] = now_iso()
+    # Disabled too, so the per-minute due-list query (enabled only)
+    # stops reading this row at all.
+    schedule["enabled"] = False
     db.set(RUN_SCHEDULES, schedule["id"], schedule)
 
 
@@ -340,10 +399,17 @@ async def _start_run(db: AnyDB, schedule: dict, trigger_source: str) -> dict:
         run = await run_store.create_run(
             db, agent, input_text, user_id=user_id, trigger_source=trigger_source,
         )
-        _schedule(db, lambda: agent_runtime.run_agent(
-            db, agent, input_text,
-            user_id=user_id, existing_run=run, trigger_source=trigger_source,
-        ))
+        _schedule(
+            db,
+            lambda: agent_runtime.run_agent(
+                db, agent, input_text,
+                user_id=user_id, existing_run=run, trigger_source=trigger_source,
+            ),
+            job=run_queue.descriptor(
+                "agent_run", run["id"], workspace_id,
+                {"input": input_text, "user_id": user_id, "trigger_source": trigger_source},
+            ),
+        )
         return run
     if target_type == "orchestrator":
         # Same start as the orchestrator runs endpoint in background
@@ -363,7 +429,7 @@ async def _start_run(db: AnyDB, schedule: dict, trigger_source: str) -> dict:
         body = OrchestratorRunCreate(
             input=input_text, mode="background", trigger_source=trigger_source,
         )
-        _schedule(db, lambda: _run_orchestrator_background(db, orchestrator, run, body, user_id))
+        _schedule(db, lambda: _run_orchestrator_background(db, orchestrator, run, body, user_id), job=run_queue.descriptor("orchestrator_run", run["id"], workspace_id, run_queue.run_payload(body, user_id)))
         return run
     team = await _load_target(db, workspace_id, target_type, str(schedule["target_id"]))
     supervisor = await agent_service.get_agent_by_id(db, str(team["supervisor_agent_id"]))
@@ -373,10 +439,17 @@ async def _start_run(db: AnyDB, schedule: dict, trigger_source: str) -> dict:
         db, supervisor, input_text,
         user_id=user_id, team_id=str(team["id"]), trigger_source=trigger_source,
     )
-    _schedule(db, lambda: supervisor_service.run_team(
-        db, team, input_text,
-        user_id=user_id, existing_run=run, trigger_source=trigger_source,
-    ))
+    _schedule(
+        db,
+        lambda: supervisor_service.run_team(
+            db, team, input_text,
+            user_id=user_id, existing_run=run, trigger_source=trigger_source,
+        ),
+        job=run_queue.descriptor(
+            "team_run", run["id"], workspace_id,
+            {"input": input_text, "user_id": user_id, "trigger_source": trigger_source},
+        ),
+    )
     return run
 
 
@@ -408,13 +481,22 @@ async def fire_due_schedules(db: AnyDB, now: datetime | None = None) -> int:
     """
     now = now or datetime.now(timezone.utc)
     fired = 0
-    for schedule in db.query(RUN_SCHEDULES):
-        if schedule.get("deleted_at") or not schedule.get("enabled", True):
+    # Targeted due-list: only enabled schedules are read each minute,
+    # never every schedule ever created (disabled, fired one-timers,
+    # deleted). Due-ness itself is still checked per row below,
+    # because next_run_at alone cannot express the missed-fire and
+    # once-schedule rules. Workspace checks are cached per tick.
+    workspace_deleted_cache: dict[str, bool] = {}
+    for schedule in db.query(RUN_SCHEDULES, "enabled", True):
+        if schedule.get("deleted_at"):
             continue
         # A deleted workspace must never fire again: the user cannot see
         # or disable the schedule afterwards (workspace access 404s),
         # so the tick retires it here instead of letting it spend.
-        if _workspace_is_deleted(db, schedule.get("workspace_id") or ""):
+        ws_key = str(schedule.get("workspace_id") or "")
+        if ws_key not in workspace_deleted_cache:
+            workspace_deleted_cache[ws_key] = _workspace_is_deleted(db, ws_key)
+        if workspace_deleted_cache[ws_key]:
             schedule["enabled"] = False
             schedule["deleted_at"] = now_iso()
             schedule["last_error"] = "workspace is deleted"
@@ -425,6 +507,34 @@ async def fire_due_schedules(db: AnyDB, now: datetime | None = None) -> int:
                 schedule.get("id"), schedule.get("workspace_id"),
             )
             continue
+        # Missed-fire dead-man: next_run_at long past and no run since
+        # means a tick was skipped. Alert once, do not catch-up spend.
+        try:
+            nxt = schedule.get("next_run_at")
+            if nxt and schedule.get("schedule_type") == "cron":
+                nxt_dt = datetime.fromisoformat(str(nxt).replace("Z", "+00:00"))
+                if nxt_dt.tzinfo is None:
+                    nxt_dt = nxt_dt.replace(tzinfo=timezone.utc)
+                last = schedule.get("last_run_at") or ""
+                if nxt_dt < now - timedelta(minutes=2) and str(last) < str(nxt):
+                    alert_id = f"schedule-missed:{schedule['id']}:{nxt}"
+                    if db.set_if_absent(SCHEDULER_CLAIMS, alert_id, {"id": alert_id}):
+                        schedule["last_error"] = f"missed scheduled run at {nxt}"
+                        schedule["next_run_at"] = _compute_next_run(schedule, now)
+                        schedule["updated_at"] = now_iso()
+                        db.set(RUN_SCHEDULES, schedule["id"], schedule)
+                        try:
+                            from app.services import outbound_webhooks
+                            await outbound_webhooks.dispatch_event(
+                                db, str(schedule.get("workspace_id") or ""),
+                                "schedule.missed",
+                                {"schedule_id": str(schedule["id"]), "missed_at": str(nxt)},
+                            )
+                        except Exception:
+                            pass
+                        continue
+        except Exception:
+            pass
         try:
             due = False
             if schedule.get("schedule_type") == "once":
@@ -453,6 +563,24 @@ async def fire_due_schedules(db: AnyDB, now: datetime | None = None) -> int:
             logger.warning("schedule %s skipped: %s", schedule.get("id"), exc)
             continue
 
+        if not _creator_still_authorized(db, schedule):
+            schedule["enabled"] = False
+            schedule["last_error"] = "schedule creator is no longer a workspace member"
+            schedule["updated_at"] = now_iso()
+            db.set(RUN_SCHEDULES, schedule["id"], schedule)
+            logger.warning(
+                "schedule %s disabled: creator no longer authorized",
+                schedule.get("id"),
+            )
+            continue
+        claim_id = f"schedule:{schedule['id']}:{now.strftime('%Y-%m-%dT%H:%M')}"
+        try:
+            claimed = db.set_if_absent(SCHEDULER_CLAIMS, claim_id, {"id": claim_id})
+        except Exception as exc:  # noqa: BLE001 - fail closed
+            logger.warning("schedule claim for %s failed: %s", schedule.get("id"), exc)
+            continue
+        if not claimed:
+            continue
         # Mark fired first: one-time schedules disable themselves, cron
         # schedules get their next run recomputed from now.
         schedule["last_run_at"] = now.isoformat()

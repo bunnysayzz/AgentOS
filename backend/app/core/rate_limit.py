@@ -12,8 +12,21 @@ Limits (configurable via env):
 - ``RATE_LIMIT_CHAT_PER_MIN`` - /mcp/chat/* (default 60/min/IP)
 - ``RATE_LIMIT_GRAPHQL_PER_MIN`` - /graphql (default 300/min/IP)
 - ``RATE_LIMIT_DEFAULT_PER_MIN`` - everything else (default 300/min/IP)
+- ``TRUSTED_PROXY_HOPS`` - trusted proxies that append to
+  X-Forwarded-For (default 1, the Heroku router)
+
+Client IP: X-Forwarded-For is a list each proxy appends to, so entries
+on the left can be supplied by the client itself and rotating them must
+never mint a fresh rate-limit bucket. Only the entry written by the
+last trusted proxy counts: with one trusted hop (Heroku) that is the
+rightmost entry, the address the router actually saw. Behind a CDN
+plus Heroku set ``TRUSTED_PROXY_HOPS=2`` so the client address the CDN
+appended is used. Directly exposed with no proxy, set it to 0 and the
+header is ignored entirely. Every limiter (middleware, auth, demo
+caps, public forms) resolves the client through :func:`client_ip`.
 """
 
+import ipaddress
 import time
 from collections import defaultdict, deque
 from typing import Callable
@@ -77,11 +90,60 @@ class _WindowStore:
 _store = _WindowStore()
 
 
-def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+def _valid_ip(value: str) -> str | None:
+    """Return the canonical IP for one XFF entry, or None if not an IP.
+
+    Accepts the shapes real proxies write: bare IPv4/IPv6, bracketed
+    IPv6, and IPv4 with a port. Anything else is not an address a
+    trusted proxy saw, so it never becomes a bucket key.
+    """
+    candidate = (value or "").strip().strip('"')
+    if not candidate:
+        return None
+    if candidate.startswith("[") and "]" in candidate:
+        candidate = candidate[1:candidate.index("]")]
+    else:
+        try:
+            return str(ipaddress.ip_address(candidate))
+        except ValueError:
+            pass
+        # IPv4:port, as some proxies append it.
+        host, sep, port = candidate.rpartition(":")
+        if sep and port.isdigit():
+            candidate = host
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        return None
+
+
+def client_ip(request: Request) -> str:
+    """The client address a trusted proxy saw, never a client claim.
+
+    With ``TRUSTED_PROXY_HOPS`` trusted proxies appending to
+    X-Forwarded-For, the real client sits that many entries from the
+    right; everything left of it may be client-supplied. A missing,
+    short, or malformed header falls back to the socket peer, so a
+    spoofed header can only ever share the peer's bucket, never mint
+    a new one.
+    """
+    peer = request.client.host if request.client else None
+    try:
+        hops = int(getattr(settings, "TRUSTED_PROXY_HOPS", 1))
+    except (TypeError, ValueError):
+        hops = 1
+    if hops > 0:
+        forwarded = request.headers.get("x-forwarded-for") or ""
+        parts = [p for p in (s.strip() for s in forwarded.split(",")) if p]
+        if len(parts) >= hops:
+            ip = _valid_ip(parts[-hops])
+            if ip:
+                return ip
+    return _valid_ip(peer or "") or peer or "unknown"
+
+
+# Backwards-compatible private name.
+_client_ip = client_ip
 
 
 def _scope(path: str) -> str:
@@ -113,7 +175,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: Callable):
         if self.enabled and request.url.path.startswith(("/api/v1", "/graphql")):
-            ip = _client_ip(request)
+            ip = client_ip(request)
             scope = _scope(request.url.path)
             limit = _limit_for(scope)
             if not _store.check_and_bump(f"{scope}:{ip}", limit):
@@ -130,6 +192,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 def reset_rate_limits() -> None:
     """Clear all windows (used in tests)."""
     _store._windows.clear()  # noqa: SLF001
+    _store._last_access.clear()  # noqa: SLF001
 
 
 def check_scoped_limit(key: str, limit: int) -> bool:

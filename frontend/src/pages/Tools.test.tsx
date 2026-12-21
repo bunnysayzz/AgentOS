@@ -18,7 +18,7 @@ vi.mock('@/services/graphql', () => ({
 }))
 
 import api from '@/services/api'
-import { fetchMcpTools, fetchTools } from '@/services/graphql'
+import { fetchMcpTools, fetchPublicTools, fetchTools } from '@/services/graphql'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
@@ -49,6 +49,7 @@ describe('Tools - MCP section', () => {
     vi.clearAllMocks()
     ;(fetchTools as any).mockResolvedValue(registeredTools)
     ;(fetchMcpTools as any).mockResolvedValue(mcpTools)
+    ;(fetchPublicTools as any).mockResolvedValue([])
     ;(api.get as any).mockImplementation((url: string) => {
       if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
       return Promise.resolve({ data: [] })

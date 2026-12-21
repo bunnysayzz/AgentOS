@@ -1,5 +1,29 @@
 import { useState } from 'react'
 
+export interface TypedHandoff {
+  from_agent?: string
+  to_agent?: string
+  role?: string
+  task?: string
+  context?: string | null
+  constraints?: string[]
+  expected_output?: string | null
+  artifacts?: string[]
+  original_request?: string
+}
+
+export type RunOutcome = 'accepted' | 'rejected'
+
+export interface ContextBreakdown {
+  system?: number
+  tools?: number
+  history?: number
+  tool_results?: number
+  retrieval?: number
+  total_estimated?: number
+  prompt_tokens_reported?: number | null
+}
+
 export interface PublicRunStep {
   seq?: number
   kind: string
@@ -11,6 +35,9 @@ export interface PublicRunStep {
   prompt_tokens?: number
   completion_tokens?: number
   cost_usd?: number
+  handoff?: TypedHandoff | null
+  trust?: string | null
+  context_breakdown?: ContextBreakdown | null
 }
 
 export interface PublicRun {
@@ -28,8 +55,20 @@ export interface PublicRun {
   output?: string | null
   error_message?: string | null
   usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number; cost_usd: number }
-  child_runs?: { run_id: string; agent_name?: string; status: string; usage?: { total_tokens: number; cost_usd: number } }[]
+  child_runs?: { run_id: string; agent_name?: string; status: string; usage?: { total_tokens: number; cost_usd: number }; handoff?: TypedHandoff | null }[]
   steps?: PublicRunStep[]
+  handoff?: TypedHandoff | null
+  replay_of?: string | null
+  forked_from?: { run_id: string; from_step: number; instruction?: string | null } | null
+  forkable_steps?: number[]
+  untrusted_content?: { tainted?: boolean; sources?: string[] } | null
+  outcome?: RunOutcome | null
+  outcome_at?: string | null
+  outcome_by?: string | null
+  partial?: boolean
+  landing?: { reason?: string | null; degraded_model?: string | null; next_action?: string | null } | null
+  pending_approval?: { approval_id?: string; tool?: string; args?: Record<string, unknown>; reason?: string; stale_reasons?: string[] } | null
+  tool_verification?: { checked?: boolean; tools_called?: string[]; problems?: string[] } | null
   created_at?: string
 }
 
@@ -38,6 +77,8 @@ const TRIGGER_LABELS: Record<string, string> = {
   api: 'API',
   schedule: 'Schedule',
   webhook: 'Webhook',
+  replay: 'Replay',
+  fork: 'Fork',
 }
 
 export function TriggerSourceBadge({ source }: { source?: string | null }) {
@@ -52,17 +93,143 @@ function formatWhen(iso: string | null | undefined): string {
   return d.toLocaleString()
 }
 
+const CONTEXT_SEGMENTS: { key: keyof ContextBreakdown; label: string; color: string }[] = [
+  { key: 'system', label: 'System', color: 'bg-sky-500' },
+  { key: 'tools', label: 'Tools', color: 'bg-violet-500' },
+  { key: 'history', label: 'History', color: 'bg-emerald-500' },
+  { key: 'tool_results', label: 'Tool results', color: 'bg-amber-500' },
+  { key: 'retrieval', label: 'Retrieval', color: 'bg-rose-500' },
+]
+
+/** Stacked context budget bar for one model step. Segment sizes are
+    token estimates, labelled as such; the provider-reported prompt
+    total sits next to them when the step carries it. */
+export function ContextBudgetMeter({ breakdown }: { breakdown: ContextBreakdown }) {
+  const segments = CONTEXT_SEGMENTS
+    .map((seg) => ({ ...seg, value: Math.max(0, Number(breakdown[seg.key] ?? 0)) }))
+    .filter((seg) => seg.value > 0)
+  const sum = segments.reduce((total, seg) => total + seg.value, 0)
+  const total = Math.max(sum, Number(breakdown.total_estimated ?? 0))
+  if (total <= 0) return null
+  return (
+    <span className="block w-full max-w-md space-y-1" data-testid="context-budget-meter">
+      <span className="flex h-2.5 w-full overflow-hidden rounded-full bg-surface-800" role="img"
+        aria-label={`Context estimate ${total.toLocaleString()} tokens`}>
+        {segments.map((seg) => (
+          <span key={seg.key} className={seg.color} style={{ width: `${(seg.value / total) * 100}%` }} />
+        ))}
+      </span>
+      <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[var(--hatch-widget-muted)]">
+        {segments.map((seg) => (
+          <span key={seg.key} className="inline-flex items-center gap-1">
+            <span className={`inline-block h-2 w-2 rounded-sm ${seg.color}`} />
+            {seg.label} {seg.value.toLocaleString()}
+          </span>
+        ))}
+      </span>
+      <span className="block text-[11px] text-[var(--hatch-widget-muted)]">
+        Estimated {total.toLocaleString()} context tokens
+        {breakdown.prompt_tokens_reported != null && (
+          <> · provider reported {Number(breakdown.prompt_tokens_reported).toLocaleString()} prompt tokens</>
+        )}
+      </span>
+    </span>
+  )
+}
+
+/** Accept / Reject toggle for a completed run. Clicking the active
+    mark again clears it. Without a handler the mark is read-only. */
+export function RunOutcomeButtons({
+  outcome,
+  onOutcome,
+  pending,
+}: {
+  outcome?: RunOutcome | null
+  onOutcome?: (outcome: RunOutcome | null) => void
+  pending?: boolean
+}) {
+  if (!onOutcome) {
+    return outcome ? <span className="chip text-[10px] capitalize">{outcome}</span> : null
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5" data-testid="run-outcome">
+      <button
+        type="button"
+        aria-pressed={outcome === 'accepted'}
+        disabled={pending}
+        onClick={() => onOutcome(outcome === 'accepted' ? null : 'accepted')}
+        className={outcome === 'accepted'
+          ? 'text-xs px-2 py-1 rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 disabled:opacity-40'
+          : 'btn-secondary text-xs px-2 py-1 disabled:opacity-40'}
+      >
+        Accept
+      </button>
+      <button
+        type="button"
+        aria-pressed={outcome === 'rejected'}
+        disabled={pending}
+        onClick={() => onOutcome(outcome === 'rejected' ? null : 'rejected')}
+        className={outcome === 'rejected'
+          ? 'text-xs px-2 py-1 rounded-lg bg-red-500/15 text-red-400 border border-red-500/30 disabled:opacity-40'
+          : 'btn-secondary text-xs px-2 py-1 disabled:opacity-40'}
+      >
+        Reject
+      </button>
+      {outcome && <span className="text-[11px] text-[var(--hatch-widget-muted)]">Marked {outcome}. Click again to clear.</span>}
+    </span>
+  )
+}
+
 /** A run list with trigger source, tokens and cost, and an expandable trace. */
+export function HandoffView({ handoff }: { handoff: TypedHandoff }) {
+  return (
+    <div className="rounded-lg border border-[var(--hatch-widget-border)] p-2 text-xs space-y-1" data-testid="typed-handoff">
+      <p><strong>What {handoff.to_agent || 'the next agent'} saw</strong>{handoff.role ? ` (${handoff.role})` : ''}</p>
+      {handoff.task && <p>Task: {handoff.task}</p>}
+      {handoff.context && <p className="whitespace-pre-wrap">Context: {handoff.context}</p>}
+      {(handoff.constraints || []).length > 0 && <p>Constraints: {(handoff.constraints || []).join('; ')}</p>}
+      {handoff.expected_output && <p>Expected output: {handoff.expected_output}</p>}
+      {(handoff.artifacts || []).length > 0 && <p>Artifacts: {(handoff.artifacts || []).join(', ')}</p>}
+    </div>
+  )
+}
+
 export default function RunList({
   runs,
   onExpand,
+  onReplay,
+  onMakeTest,
+  onFork,
+  onOutcome,
 }: {
   runs: PublicRun[]
   /** Fetch the full trace (steps + child runs) for a run id. */
   onExpand?: (runId: string) => Promise<PublicRun | null>
+  onReplay?: (runId: string) => void
+  onMakeTest?: (runId: string) => void
+  /** Fork a new run from one trace step, original untouched. */
+  onFork?: (runId: string, fromStep: number) => void
+  /** Mark a completed run accepted/rejected, or clear with null.
+      Resolves with the updated run when the API returns one. */
+  onOutcome?: (runId: string, outcome: RunOutcome | null) => Promise<PublicRun | void>
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [traces, setTraces] = useState<Record<string, PublicRun>>({})
+  const [outcomeOverrides, setOutcomeOverrides] = useState<Record<string, RunOutcome | null>>({})
+  const [outcomePending, setOutcomePending] = useState<string | null>(null)
+
+  const markOutcome = async (runId: string, outcome: RunOutcome | null) => {
+    if (!onOutcome) return
+    setOutcomePending(runId)
+    try {
+      const updated = await onOutcome(runId, outcome)
+      setOutcomeOverrides((o) => ({ ...o, [runId]: updated?.outcome ?? outcome }))
+    } catch {
+      // The page handler toasts the failure; the mark stays as it was.
+    } finally {
+      setOutcomePending(null)
+    }
+  }
 
   const toggle = async (run: PublicRun) => {
     if (expandedId === run.run_id) {
@@ -102,6 +269,16 @@ export default function RunList({
               <span className="flex items-center gap-2 flex-wrap">
                 <strong className="capitalize">{run.status}</strong>
                 <TriggerSourceBadge source={run.trigger_source} />
+                {full.partial && <span className="chip text-[10px] text-amber-400 bg-amber-500/10">Partial</span>}
+                {(outcomeOverrides[run.run_id] ?? full.outcome) && (
+                  <span className="chip text-[10px] capitalize">{outcomeOverrides[run.run_id] ?? full.outcome}</span>
+                )}
+                {full.replay_of && <span className="chip text-[10px]">Replay of {full.replay_of.slice(0, 8)}</span>}
+                {full.forked_from && <span className="chip text-[10px]">Fork of {full.forked_from.run_id.slice(0, 8)} step {full.forked_from.from_step}</span>}
+                {full.untrusted_content?.tainted && <span className="chip text-[10px]" title="This run consumed untrusted tool output; destructive or egress tools need approval">Untrusted content seen</span>}
+                {full.tool_verification?.checked && (
+                  <span className="chip text-[10px]">{(full.tool_verification.problems || []).length ? 'Tool claims unverified' : 'Tool claims verified'}</span>
+                )}
                 {full.prompt_id && (
                   <span className="chip text-[10px]" title="Prompt version that ran">
                     Prompt v{full.prompt_version ?? 'latest'}
@@ -132,6 +309,33 @@ export default function RunList({
                 {full.output && (
                   <p className="text-xs whitespace-pre-wrap break-words">{full.output}</p>
                 )}
+                {full.partial && (
+                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-2 text-xs space-y-1" data-testid="run-landing">
+                    <p className="font-medium text-amber-300">Partial result</p>
+                    {full.landing?.reason && <p>{full.landing.reason}</p>}
+                    {full.landing?.degraded_model && <p>Finished on {full.landing.degraded_model}.</p>}
+                    {full.landing?.next_action && <p>Next: {full.landing.next_action}</p>}
+                  </div>
+                )}
+                {run.status === 'completed' && (onOutcome || full.outcome) && (
+                  <div>
+                    <RunOutcomeButtons
+                      outcome={outcomeOverrides[run.run_id] ?? full.outcome ?? null}
+                      pending={outcomePending === run.run_id}
+                      onOutcome={onOutcome ? (outcome) => void markOutcome(run.run_id, outcome) : undefined}
+                    />
+                  </div>
+                )}
+                {(onReplay || onMakeTest) && run.status !== 'running' && run.status !== 'pending' && (
+                  <div className="flex gap-2 flex-wrap">
+                    {onReplay && <button type="button" className="btn-secondary text-xs px-2 py-1" onClick={() => onReplay(run.run_id)}>Replay run</button>}
+                    {onMakeTest && <button type="button" className="btn-secondary text-xs px-2 py-1" onClick={() => onMakeTest(run.run_id)}>Make test from run</button>}
+                  </div>
+                )}
+                {full.handoff && <HandoffView handoff={full.handoff} />}
+                {full.tool_verification?.checked && (full.tool_verification.problems || []).length > 0 && (
+                  <p className="text-xs text-amber-500">{(full.tool_verification.problems || []).join(' ')}</p>
+                )}
                 {(full.child_runs || []).length > 0 && (
                   <div>
                     <p className="microlabel">Sub-runs</p>
@@ -155,7 +359,18 @@ export default function RunList({
                           {step.name ? ` ${step.name}` : ''}
                           {step.tool_name ? ` (${step.tool_name})` : ''}
                           {' - '}{step.status}
+                          {step.trust ? ' · untrusted output' : ''}
                           {step.error_message ? ` - ${step.error_message}` : ''}
+                          {onFork && step.seq != null && (full.forkable_steps ?? []).includes(step.seq) && run.status !== 'running' && run.status !== 'pending' && (
+                            <button type="button" className="btn-secondary text-[11px] px-2 py-0.5 ml-2" onClick={() => onFork(run.run_id, step.seq!)}>
+                              Fork from here
+                            </button>
+                          )}
+                          {step.kind === 'guardrail' && <span className="chip text-[10px] ml-2">Guardrail</span>}
+                          {step.context_breakdown && (
+                            <span className="block mt-1"><ContextBudgetMeter breakdown={step.context_breakdown} /></span>
+                          )}
+                          {step.handoff && <span className="block mt-1"><HandoffView handoff={step.handoff} /></span>}
                         </li>
                       ))}
                     </ol>

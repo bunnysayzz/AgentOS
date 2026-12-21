@@ -24,8 +24,11 @@ async def test_dashboard_stats_reflects_user_data(
     assert resp.status_code == 200
     data = resp.json()
 
-    assert data["workspace_count"] == 1
-    assert data["first_ws"] == test_workspace["id"]
+    # Personal is ensured alongside the created workspace and is the
+    # signed-in default, so the count is 2 and first_ws is Personal.
+    assert data["workspace_count"] == 2
+    personal = next(w for w in data["workspaces"] if w["name"] == "Personal")
+    assert data["first_ws"] == personal["id"]
     assert data["configured_providers"] == 1
     assert data["workspace"] is not None
     assert data["workspace"]["agent_count"] == 0
@@ -47,7 +50,7 @@ async def test_dashboard_stats_reports_demo_workspace_separately(
     resp = await client.get("/api/v1/dashboard/stats", headers=auth_headers)
     assert resp.status_code == 200, resp.text
     data = resp.json()
-    assert data["workspace_count"] == 1
+    assert data["workspace_count"] == 2
     assert data["demo_workspace"] is None
     assert all(w["id"] != demo_id for w in data["workspaces"])
 
@@ -84,9 +87,10 @@ async def test_dashboard_stats_unknown_workspace_id_falls_back_to_first(
     )
     assert resp.status_code == 200
     data = resp.json()
-    assert data["first_ws"] == test_workspace["id"]
+    # A stale selection heals to Personal, the signed-in default.
+    personal = next(w for w in data["workspaces"] if w["name"] == "Personal")
+    assert data["first_ws"] == personal["id"]
     assert data["workspace"] is not None
-    assert data["workspace"]["tool_count"] == 1
 
 
 async def test_dashboard_tool_count_includes_public_tools(
@@ -113,7 +117,10 @@ async def test_dashboard_tool_count_includes_public_tools(
     )
     assert tools.status_code == 200
     assert len(tools.json()) == 2
-    resp = await client.get("/api/v1/dashboard/stats", headers=auth_headers)
+    resp = await client.get(
+        f"/api/v1/dashboard/stats?workspace_id={test_workspace['id']}",
+        headers=auth_headers,
+    )
     assert resp.status_code == 200
     assert resp.json()["workspace"]["tool_count"] == 2
 

@@ -12,12 +12,14 @@ This is the runtime that turns execution *records* into real work:
   executing agent/tool nodes, recording a graph node per node, pausing at
   approval gates, and completing/failing the overall execution.
 
-Executions are kicked off in-process via ``asyncio.create_task`` (single
-service, no broker required). Every function is idempotent-guarded and
-never raises out of the background task.
+Executions are kicked off via ``schedule``: persisted as durable
+queue jobs first (see ``app.services.run_queue``), then run in-process
+under a lease and a concurrency cap, no broker required. Every
+function is idempotent-guarded and never raises out of the task.
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import random
@@ -27,7 +29,8 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from app.core.db import AnyDB
+from app.core.collections import IDEMPOTENCY_KEYS
+from app.core.db import AnyDB, now_iso, stamp
 from app.core.enums import (
     EventSeverity,
     ExecutionStatus,
@@ -40,6 +43,7 @@ from app.schemas.telemetry import TelemetryEventCreate
 from app.services import (
     agent_runtime,
     agent_service,
+    approval_service,
     builtin_tools,
     circuit_breaker,
     custom_mcp_service,
@@ -51,7 +55,7 @@ from app.services import (
     tool_service,
     workflow_service,
 )
-from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed
+from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed, pinned_target
 
 # Tool resolution lives in agent_runtime and tool_registry now (single
 # copy). These names stay available here so existing imports keep working.
@@ -121,8 +125,16 @@ async def _record_telemetry(
 # ─── Scheduling ───────────────────────────────────────
 
 
-def schedule(db: AnyDB, coro_factory) -> asyncio.Task:
-    """Create an in-process background task, swallowing startup issues.
+def schedule(db: AnyDB, coro_factory, job: dict | None = None) -> asyncio.Task:
+    """Create a background task for a run, durably when ``job`` is given.
+
+    With a job descriptor (see ``app.services.run_queue``) the work is
+    persisted as a queue job before the task starts, claimed under a
+    lease with a heartbeat, and bounded by the concurrency cap: a
+    deploy mid-run requeues it from its checkpoint/snapshot instead
+    of losing it. Without one the task still runs under the cap, but
+    only the run row itself is durable (legacy orphan recovery picks
+    it up). Either way startup issues are swallowed.
 
     The task keeps using the request's handle after the response is
     sent, so the handle is borrowed here (see ``app.core.database``):
@@ -131,12 +143,24 @@ def schedule(db: AnyDB, coro_factory) -> asyncio.Task:
     under the task and every scheduled run would stall in RUNNING.
     """
     from app.core.database import borrow_db, release_db
+    from app.services import run_queue
 
     borrow_db(db)
+    queued_job = None
+    if job is not None:
+        try:
+            queued_job = run_queue.enqueue(db, job)
+        except Exception as exc:  # noqa: BLE001 - queue down must not block the run
+            logger.warning("run queue enqueue failed, running in-process: %s", exc)
+            queued_job = None
 
     async def _runner():
         try:
-            await coro_factory()
+            if queued_job is not None:
+                await run_queue.execute_job(db, queued_job, coro_factory)
+            else:
+                async with run_queue.slot():
+                    await coro_factory()
         except Exception:
             # Never let a background task take the process down.
             import traceback
@@ -414,6 +438,25 @@ def _retry_config(tool: dict) -> tuple[int, float, float]:
     return max_retries, backoff, max_backoff
 
 
+def _is_write_tool(tool: dict) -> bool:
+    params = tool.get("parameters") or {}
+    if params.get("connector_write"):
+        return True
+    return str(params.get("method") or "").upper() in ("POST", "PUT", "PATCH", "DELETE")
+
+
+def idempotency_key_for(tool: dict, params, run_id=None, execution_id=None) -> str:
+    raw = json.dumps(
+        {
+            "run": str(run_id or execution_id or ""),
+            "tool": str(tool.get("id") or tool.get("slug") or ""),
+            "params": params or {},
+        },
+        sort_keys=True, default=str,
+    )
+    return hashlib.sha256(raw.encode()).hexdigest()[:32]
+
+
 async def run_tool(
     db: AnyDB,
     tool: dict,
@@ -423,6 +466,7 @@ async def run_tool(
     run_id: str | None = None,
     workspace_id: str | None = None,
     max_retries: int | None = None,
+    idempotency_key: str | None = None,
 ) -> tuple[dict, int]:
     """Execute one tool call with per-tool retry and a circuit breaker.
 
@@ -448,6 +492,34 @@ async def run_tool(
     a transient failure once.
     """
     tool_id = str(tool.get("id") or tool.get("slug") or "unknown")
+    is_write = _is_write_tool(tool)
+    # Writes never auto-retry, whatever the stored retry config says:
+    # a timeout after commit would double-send.
+    if is_write:
+        max_retries = 0
+    idem_key = None
+    if is_write and (run_id or execution_id or idempotency_key):
+        idem_key = idempotency_key or idempotency_key_for(
+            tool, params, run_id=run_id, execution_id=execution_id
+        )
+        claimed = db.set_if_absent(IDEMPOTENCY_KEYS, idem_key, stamp({
+            "id": idem_key, "tool_id": tool_id, "run_id": run_id,
+            "execution_id": execution_id, "status": "started",
+            "workspace_id": workspace_id or tool.get("workspace_id"),
+        }))
+        if not claimed:
+            prior = db.get(IDEMPOTENCY_KEYS, idem_key) or {}
+            if prior.get("status") == "completed" and isinstance(prior.get("result"), dict):
+                return {**prior["result"], "idempotency_key": idem_key, "deduped": True}, 0
+            return {
+                "ok": False,
+                "error": (
+                    "This write may already have been sent (same "
+                    "idempotency key, outcome unknown). Not resending. "
+                    "Check the target system before retrying."
+                ),
+                "idempotency_key": idem_key, "deduped": True,
+            }, 0
     blocked = circuit_breaker.check_breaker(tool_id)
     if blocked:
         return {"ok": False, "error": blocked}, 0
@@ -472,6 +544,17 @@ async def run_tool(
         circuit_breaker.record_success(tool_id)
     else:
         circuit_breaker.record_failure(tool_id)
+    if idem_key:
+        result = {**result, "idempotency_key": idem_key, "deduped": False}
+        row = db.get(IDEMPOTENCY_KEYS, idem_key) or {"id": idem_key}
+        row.update({
+            "status": "completed" if result.get("ok") else "failed",
+            "result": result if result.get("ok") else None,
+            "completed_at": now_iso(),
+        })
+        # Failed writes keep the claim: outcome may be ambiguous
+        # (timeout after commit), so a same-key retry must not resend.
+        db.set(IDEMPOTENCY_KEYS, idem_key, row)
     return result, attempts
 
 
@@ -631,8 +714,18 @@ async def _run_tool_once(
             url = str(httpx.URL(url).copy_merge_params(query_params))
             query_params = None
 
+        # Pin to the checked IP so DNS cannot rebind between the
+        # guard above and the connection. Host/SNI keep the name.
+        try:
+            target = pinned_target(url)
+        except SSRFBlockedError as exc:
+            raise ValueError(f"Blocked by the SSRF guard: {exc}")
+        send_headers = {**(headers or {}), **target.headers}
         async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.request(method, url, json=body or None, headers=headers, params=query_params)
+            response = await client.request(
+                method, target.url, json=body or None, headers=send_headers,
+                params=query_params, extensions=target.extensions or None,
+            )
 
         output: dict = {
             "status_code": response.status_code,
@@ -1200,6 +1293,12 @@ async def _execute_workflow_node(
             message = f"Agent '{nname}' not found in workspace"
             await _fail_unresolved(NodeType.AGENT_CALL, message)
             raise ValueError(message)
+        from app.services import agent_service as _agent_service
+
+        status_error = _agent_service.agent_status_error(agent)
+        if status_error:
+            await _fail_unresolved(NodeType.AGENT_CALL, status_error)
+            raise ValueError(status_error)
         return await _run_workflow_agent(
             db, workflow, execution, node, agent, node_input, graph_nodes,
             context=context, parent_node_id=parent_node_id, edges=edges,
@@ -1212,6 +1311,8 @@ async def _execute_workflow_node(
             from app.services import agent_team_service
 
             team = await agent_team_service.get_team_by_id(db, str(team_id))
+            if team is not None and str(team.get("workspace_id") or "") != str(ws_id):
+                team = None
         if team is None:
             from app.services import agent_team_service
 
@@ -1311,7 +1412,7 @@ async def _execute_workflow_node(
     if ntype == "prompt":
         return await _run_workflow_prompt(
             db, execution, node, context, graph_nodes,
-            parent_node_id=parent_node_id,
+            parent_node_id=parent_node_id, workspace_id=str(ws_id),
         )
 
     # Unknown/pass-through node types: mark skipped and pass input through.
@@ -2075,8 +2176,13 @@ async def _run_workflow_deliver(
                 headers["X-AgentOS-Signature"] = outbound_webhooks.sign_payload(
                     secret, int(_time.time()), body
                 )
+            pinned = pinned_target(target)
             async with httpx.AsyncClient(timeout=10) as client:
-                resp = await client.post(target, content=body, headers=headers)
+                resp = await client.post(
+                    pinned.url, content=body,
+                    headers={**headers, **pinned.headers},
+                    extensions=pinned.extensions or None,
+                )
             if resp.status_code >= 400:
                 raise ValueError(f"Webhook delivery answered {resp.status_code}")
             output = {"channel": "webhook", "target": target, "delivered": True, "status_code": resp.status_code}
@@ -2208,6 +2314,7 @@ async def _run_workflow_prompt(
     context: dict,
     graph_nodes: dict,
     parent_node_id: str | None = None,
+    workspace_id: str | None = None,
 ) -> dict:
     """Render a prompt node: a stored prompt version, or an inline template.
 
@@ -2247,7 +2354,10 @@ async def _run_workflow_prompt(
                 }
             else:
                 prompt = await prompt_service.get_prompt_by_id(db, str(prompt_id))
-                if prompt is None:
+                if prompt is None or not (
+                    str(prompt.get("workspace_id") or "") == str(workspace_id or "")
+                    or prompt.get("is_public")
+                ):
                     raise ValueError(f"Prompt '{prompt_id}' not found")
                 version = config.get("version")
                 variables = {
@@ -2530,6 +2640,12 @@ def _effective_agent_for_node(
     gated = config.get("tools_requiring_approval")
     if gated is not None:
         cfg["tools_requiring_approval"] = [str(t) for t in gated]
+    if tool_ids is not None:
+        # An explicit override list is the whole tool set for this
+        # node: bound mcp: ids in it still resolve, but the workspace
+        # MCP sweep must not add the rest back. An empty list means
+        # no tools at all, MCP included.
+        cfg["mcp_tools_enabled"] = False
     effective["config"] = cfg
     return effective, {"mode": mode}
 
@@ -2813,6 +2929,7 @@ async def _run_workflow_team(
             # so its telemetry event links to the workflow trace and
             # the trace's per-run event fetch finds its members too.
             execution_id=str(execution["id"]),
+            parent_run_id=str(execution["id"]),
         )
         if result.get("status") != "completed":
             # A parked team run reports paused / awaiting_approval
@@ -2911,6 +3028,58 @@ async def _run_workflow_tool(
                 execution["snapshot"] = snap
                 db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
                 raise ValueError(f"Tool call rejected by approver: {note}")
+            # Stale-state re-check, same rule as the agent loop: if
+            # the tool or node policy moved while parked (a read-only
+            # tool becoming a write tool is the sharp case), do not
+            # execute on the old approval. Park again for a fresh one.
+            current_fp = approval_service.state_fingerprint(
+                tool, _workflow_tool_agent_context(node),
+                pending_tool.get("args") or {},
+            )
+            reasons = approval_service.drift_reasons(
+                pending_tool.get("state_fingerprint"), current_fp
+            )
+            if reasons:
+                stale_reason = (
+                    "stale approval blocked: " + "; ".join(reasons)
+                    + ". Fresh approval required against current state."
+                )
+                pending = {
+                    "approval_id": approval_service.new_approval_id(),
+                    "previous_approval_id": pending_tool.get("approval_id"),
+                    "tool": tool_name,
+                    "tool_call_id": f"workflow:{execution['id']}:{node.get('id')}",
+                    "args": pending_tool.get("args") or {},
+                    "reason": stale_reason,
+                    "stale_reasons": reasons,
+                }
+                await execution_graph_service.update_node_status(
+                    db, gnode, NodeStatus.AWAITING_INPUT,
+                    output_data={"pending_approval": pending},
+                    duration_ms=int((time.monotonic() - started) * 1000),
+                )
+                snap = dict(snapshot)
+                snap.pop("pending_tool_decision", None)
+                execution["snapshot"] = _snapshot_with_waits(
+                    snap,
+                    context=context or {},
+                    completed_nodes=sorted(snapshot.get("completed_nodes") or []),
+                    pending_node=node.get("id"),
+                    approval_node_id=gnode["id"],
+                    pending_tool={
+                        "node_id": node.get("id"),
+                        "tool_id": str(tool.get("id") or ""),
+                        "tool": tool_name,
+                        "args": pending_tool.get("args") or {},
+                        "reason": stale_reason,
+                        "approval_id": pending["approval_id"],
+                        "state_fingerprint": current_fp,
+                    },
+                    call_depth=snapshot.get("call_depth", 0),
+                )
+                await workflow_service.request_approval(db, execution)
+                db.set(workflow_service.WORKFLOW_EXECUTIONS, execution["id"], execution)
+                return {"_parked": True, "pending_approval": pending}
             # Approved: run the exact arguments that were parked, not
             # a fresh render, so the approver sees what actually runs.
             node_input = pending_tool.get("args") or node_input
@@ -2922,11 +3091,16 @@ async def _run_workflow_tool(
                 tool, _workflow_tool_agent_context(node)
             )
             if needs:
+                fingerprint = approval_service.state_fingerprint(
+                    tool, _workflow_tool_agent_context(node), node_input
+                )
                 pending = {
+                    "approval_id": approval_service.new_approval_id(),
                     "tool": tool_name,
                     "tool_call_id": f"workflow:{execution['id']}:{node.get('id')}",
                     "args": node_input,
                     "reason": reason,
+                    "state_fingerprint": fingerprint,
                 }
                 await execution_graph_service.update_node_status(
                     db, gnode, NodeStatus.AWAITING_INPUT,
@@ -2946,6 +3120,8 @@ async def _run_workflow_tool(
                         "tool": tool_name,
                         "args": node_input,
                         "reason": reason,
+                        "approval_id": pending["approval_id"],
+                        "state_fingerprint": fingerprint,
                     },
                     call_depth=snapshot.get("call_depth", 0),
                 )
@@ -3274,6 +3450,13 @@ async def _workflow_finish_totals(db: AnyDB, execution: dict) -> dict:
             if gnode.get("node_type") == NodeType.AGENT_CALL.value and (
                 gnode.get("output_data") or {}
             ).get("run_id"):
+                continue
+            # Team nodes link their parent run by parent_run_id now,
+            # so the child sum already covers parent plus members.
+            # Skip the graph row then, same as orchestrator nodes;
+            # older unlinked team runs fall back to the graph row.
+            team_run_id = (gnode.get("output_data") or {}).get("team_run_id")
+            if team_run_id and str(team_run_id) in counted_run_ids:
                 continue
             # An orchestrator node's graph row is the same spend in
             # a second place too: the parent run is a counted child

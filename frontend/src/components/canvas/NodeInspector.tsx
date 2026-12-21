@@ -10,6 +10,7 @@ import { normalizeSwitchCases } from '@/utils/switchCases'
 import type { NodeTypeEntry } from '@/types/canvas'
 import { boundRefName, REF_PICKERS, useRefOptions, type RefOption } from '@/components/canvas/refOptions'
 import CanvasHelp from '@/components/canvas/CanvasHelp'
+import FieldMapper, { buildMapSources, type MapSource } from '@/components/canvas/FieldMapper'
 import { CRON_PRESETS } from '@/components/cronPresets'
 import { getProviderLabel, type ProviderConfig } from '@/components/providers/types'
 import { cn } from '@/utils/cn'
@@ -28,12 +29,14 @@ function SchemaField({
   value,
   onChange,
   options,
+  mapSources,
 }: {
   fieldKey: string
   prop: Record<string, unknown>
   value: unknown
   onChange: (value: unknown) => void
   options: RefOption[]
+  mapSources?: MapSource[]
 }) {
   const label = fieldKey.replace(/_/g, ' ')
   const description = typeof prop.description === 'string' ? prop.description : ''
@@ -136,19 +139,30 @@ function SchemaField({
     )
   }
 
+  const textValue = typeof value === 'string' ? value : ''
   return (
-    <label className="block">
-      <span className="text-xs font-medium text-surface-300 capitalize">{label}</span>
-      <input
-        type="text"
-        value={typeof value === 'string' ? value : ''}
-        onChange={(e) => onChange(e.target.value || undefined)}
-        placeholder={description || label}
-        className="input-field w-full mt-1 text-sm"
-        data-testid={`inspector-field-${fieldKey}`}
-      />
-      {description && <span className="text-[11px] text-surface-500">{description}</span>}
-    </label>
+    <div className="block">
+      <label className="block">
+        <span className="text-xs font-medium text-surface-300 capitalize">{label}</span>
+        <input
+          type="text"
+          value={textValue}
+          onChange={(e) => onChange(e.target.value || undefined)}
+          placeholder={description || label}
+          className="input-field w-full mt-1 text-sm"
+          data-testid={`inspector-field-${fieldKey}`}
+        />
+        {description && <span className="text-[11px] text-surface-500">{description}</span>}
+      </label>
+      {mapSources && (
+        <FieldMapper
+          value={textValue}
+          sources={mapSources}
+          onInsert={(next) => onChange(next || undefined)}
+          fieldKey={fieldKey}
+        />
+      )}
+    </div>
   )
 }
 
@@ -406,26 +420,22 @@ const AGENT_ADVANCED_FIELDS = new Set([
     Advanced. The input offers one-click fills from the trigger or
     the previous node's output instead of a bare template box. */
 function AgentNodeFields({
-  node,
   config,
   setField,
   props,
   options,
   providers,
   focusSlot,
-  workflow,
+  mapSources,
 }: {
-  node: import('@/types/canvas').CanvasNode
   config: Record<string, unknown>
   setField: (key: string, value: unknown) => void
   props: Record<string, Record<string, unknown>>
   options: Record<string, RefOption[]>
   providers: ProviderConfig[]
   focusSlot: 'model' | 'memory' | 'tools' | null
-  workflow: WorkflowSummary
+  mapSources: MapSource[]
 }) {
-  const nodes = useCanvasStore((s) => s.nodes)
-  const edges = useCanvasStore((s) => s.edges)
   // Open Advanced on first sight when something is already set there,
   // so an existing config is never hidden behind a closed section.
   const [advancedOpen, setAdvancedOpen] = useState(() => {
@@ -433,18 +443,6 @@ function AgentNodeFields({
     return [...AGENT_ADVANCED_FIELDS].some((k) => config[k] !== undefined)
   })
 
-  const inputValue = typeof config.input === 'string' ? config.input : ''
-  const triggerType = (workflow.trigger_type || 'manual').toLowerCase()
-  const formFields = workflow.trigger_config?.fields || []
-  const prefillOptions: { label: string; value: string }[] =
-    triggerType === 'form' && formFields.length > 0
-      ? formFields.map((f) => ({ label: `Trigger: ${f.name}`, value: `{{trigger.form.${f.name}}}` }))
-      : [{ label: 'Trigger input', value: '{{trigger.input}}' }]
-  for (const e of edges) {
-    if (e.target !== node.id || e.source === 'trigger') continue
-    const src = nodes.find((n) => n.id === e.source)
-    if (src) prefillOptions.push({ label: `${src.data.name || src.id} output`, value: `{{${src.id}.response}}` })
-  }
 
   return (
     <>
@@ -458,30 +456,14 @@ function AgentNodeFields({
         />
       )}
       {props.input && (
-        <div>
-          <SchemaField
-            fieldKey="input"
-            prop={props.input}
-            value={config.input}
-            onChange={(v) => setField('input', v)}
-            options={[]}
-          />
-          {inputValue === '' && (
-            <div className="flex flex-wrap gap-1.5 mt-1.5">
-              <span className="text-[11px] text-surface-500 self-center">Fill from:</span>
-              {prefillOptions.map((o) => (
-                <button
-                  key={o.value}
-                  type="button"
-                  onClick={() => setField('input', o.value)}
-                  className="chip hover:bg-surface-700 text-[11px]"
-                >
-                  {o.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <SchemaField
+          fieldKey="input"
+          prop={props.input}
+          value={config.input}
+          onChange={(v) => setField('input', v)}
+          options={[]}
+          mapSources={mapSources}
+        />
       )}
       <div className="rounded-lg border border-surface-700/50">
         <button
@@ -843,7 +825,7 @@ export function TriggerSettings({ wsId, workflow }: { wsId: string; workflow: Wo
         type="button"
         onClick={save}
         disabled={saveTrigger.isPending}
-        className="btn-primary text-xs py-1.5 px-3 w-full"
+        className="btn-primary h-9 px-4 rounded-lg text-sm disabled:opacity-60"
         data-testid="trigger-save"
       >
         {saveTrigger.isPending ? 'Saving…' : 'Save trigger'}
@@ -957,6 +939,7 @@ export default function NodeInspector({
   const selectedNodeId = useCanvasStore((s) => s.selectedNodeId)
   const selectedSubSlot = useCanvasStore((s) => s.selectedSubSlot)
   const nodes = useCanvasStore((s) => s.nodes)
+  const edges = useCanvasStore((s) => s.edges)
   const updateNode = useCanvasStore((s) => s.updateNode)
   const options = useRefOptions(wsId)
   const [tab, setTab] = useState<'inspector' | 'help'>('inspector')
@@ -992,7 +975,7 @@ export default function NodeInspector({
         <button
           type="button"
           onClick={onCloseOverlay}
-          className="lg:hidden text-surface-400 hover:text-white text-xs shrink-0 px-1.5"
+          className="min-[1401px]:hidden text-surface-400 hover:text-white text-xs shrink-0 px-1.5"
           aria-label="Close inspector"
         >
           ✕
@@ -1015,15 +998,18 @@ export default function NodeInspector({
   // sibling: side by side with the palette it leaves the pane zero
   // width at 375/768px and under one node at 1024px.
   const panelClass = cn(
-    // V-P2-13: surface-600 keeps the panel edge visible in light mode,
-    // where surface-800 is nearly white.
-    'w-72 shrink-0 border-l border-surface-600 bg-surface-900/50 p-4 space-y-4 overflow-y-auto',
-    'max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl max-lg:bg-surface-900',
-    // V-P1-9: from lg to 1400px the panel floats as an overlay instead
-    // of squeezing the canvas. Below lg the responsive overlay above
-    // owns it, so the rail only applies from lg up.
+    // Solid background, never translucent: the old bg-surface-900/50
+    // over the canvas dots read as a pale washed out panel, and its
+    // text looked disabled even when it was not.
+    'w-80 max-w-[85vw] shrink-0 border-l border-surface-600 bg-surface-900 p-4 space-y-4 overflow-y-auto',
+    'max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl',
+    // From lg to 1400px the panel floats as an overlay instead of
+    // squeezing the canvas, and only while open: it used to sit over
+    // the right of the canvas permanently at narrow desktop widths,
+    // covering nodes. Tapping a node or the Inspector toggle opens
+    // it; above 1400px it is a normal side panel again.
     'lg:max-[1400px]:absolute lg:max-[1400px]:inset-y-0 lg:max-[1400px]:right-0 lg:max-[1400px]:z-30 lg:max-[1400px]:shadow-2xl',
-    !overlayOpen && 'max-lg:hidden',
+    !overlayOpen && 'max-[1400px]:hidden',
   )
 
   if (tab === 'help') {
@@ -1070,6 +1056,20 @@ export default function NodeInspector({
     )
   }
 
+  const outputs: Record<string, unknown> = { ...(pinnedOutputs || {}) }
+  for (const runNode of runExecution?.nodes ?? []) {
+    if (runNode.output_data != null && !(runNode.node_id in outputs)) {
+      outputs[runNode.node_id] = runNode.output_data
+    }
+  }
+  const mapSources = buildMapSources({
+    nodes,
+    edges,
+    currentNodeId: node.id,
+    triggerType: workflow.trigger_type,
+    formFields: workflow.trigger_config?.fields || [],
+    outputs,
+  })
   const entry = nodeTypes.find((t) => t.type === node.data.nodeType)
   const props = entry?.config_schema.properties || {}
   const errors = node.data.errors || []
@@ -1138,14 +1138,13 @@ export default function NodeInspector({
       )}
       {node.data.nodeType === 'agent' ? (
         <AgentNodeFields
-          node={node}
           config={config}
           setField={setField}
           props={props as Record<string, Record<string, unknown>>}
           options={options}
           providers={providers}
           focusSlot={selectedSubSlot}
-          workflow={workflow}
+          mapSources={mapSources}
         />
       ) : (
         Object.entries(props).map(([key, prop]) => (
@@ -1156,6 +1155,7 @@ export default function NodeInspector({
             value={config[key]}
             onChange={(v) => setField(key, v)}
             options={options[REF_PICKERS[key]] || []}
+            mapSources={mapSources}
           />
         ))
       )}

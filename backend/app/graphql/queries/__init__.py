@@ -24,6 +24,10 @@ from app.graphql.queries.budgets import (
     resolve_cost_breakdown,
     resolve_cost_summary,
 )
+from app.graphql.queries.connectors import (
+    resolve_connector_approval,
+    resolve_connectors,
+)
 from app.graphql.queries.dashboard import (
     resolve_dashboard_stats,
     resolve_workspace_stats,
@@ -145,6 +149,8 @@ __all__ = [
     "resolve_audit_logs",
     "resolve_budget",
     "resolve_cost_breakdown",
+    "resolve_connector_approval",
+    "resolve_connectors",
     "resolve_cost_summary",
     "resolve_dashboard_stats",
     "resolve_demo_workspace",

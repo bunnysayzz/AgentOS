@@ -297,11 +297,14 @@ asyncio.run(main())`,
         text={snippets.prompt}
       />
 
-      {/* Tools the agent gets - live from the MCP server */}
-      <div>
-        <h4 className="text-xs font-medium text-surface-300 mb-2">
+      {/* Tools the agent gets - live from the MCP server. Collapsed
+          by default so the connect steps stay short; the list is
+          reference material, not something to scroll past. */}
+      <details>
+        <summary className="cursor-pointer text-xs font-medium text-surface-300">
           What your agent can do{toolList.length > 0 ? ` (${toolList.length} tools)` : ''}
-        </h4>
+        </summary>
+        <div className="mt-2">
         {toolsLoading ? (
           <p className="text-xs text-surface-500">Loading the live tool list…</p>
         ) : toolsError ? (
@@ -321,7 +324,8 @@ asyncio.run(main())`,
             ))}
           </ul>
         )}
-      </div>
+        </div>
+      </details>
 
       {/* Configured MCP servers - live, so the guide matches the instance */}
       {servers !== undefined && (

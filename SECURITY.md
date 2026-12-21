@@ -10,13 +10,13 @@ maintained unless a version is explicitly marked as supported here.
 
 ## Reporting a vulnerability
 
-Please do **not** open a public issue for security problems. Report them
-privately through one of:
+Please do **not** open a public issue for security problems. Issues in
+this repository are public, so there is no private-issue option. Report
+privately through GitHub private vulnerability reporting, which is
+enabled for this repository:
 
-- GitHub private vulnerability reporting (Security tab → "Report a
-  vulnerability") - preferred, if enabled for this repository
-- A private issue in this repository with the `security` label, if private
-  reporting is unavailable
+- https://github.com/bunnysayzz/AgentOS/security/advisories/new
+  (or the Security tab, then "Report a vulnerability")
 
 Include, when possible:
 

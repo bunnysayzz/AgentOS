@@ -145,6 +145,15 @@ export function describeFailure(source: string, error: unknown): FailureDetail {
     return { source, status: 429, message: QUOTA_MESSAGE }
   }
   const status = apiErrorStatus(error)
+  // Raw auth details read like an API manual ("Not authenticated.
+  // Provide a Bearer token..."). On screen that is a dead end, so say
+  // what the person can do instead.
+  if (status === 401) {
+    return { source, status, message: 'Sign in to see this. Guests can browse the demo, but this part needs an account.' }
+  }
+  if (status === 403) {
+    return { source, status, message: 'This is read-only for guests. Sign in with an account that has access to change it.' }
+  }
   const detail = apiErrorDetail(error)
   let message = detail && isSafeDisplayMessage(detail) ? detail : undefined
   if (!message) {

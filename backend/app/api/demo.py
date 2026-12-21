@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from app.api.deps import get_current_active_user, require_superuser
 from app.core.database import get_db
 from app.core.enums import LLMProvider
+from app.core.rate_limit import client_ip
 from app.core.rows import UserRow
 from app.schemas.mcp import ChatCompletionResponse, ChatMessage
 from app.services import agent_service, demo_service, mcp_service
@@ -42,11 +43,8 @@ _chat_hits_lock = threading.Lock()
 
 
 def _guest_ip(request: Request) -> str:
-    """Best-effort client IP (first X-Forwarded-For entry on Heroku)."""
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip() or "unknown"
-    return (request.client.host if request.client else None) or "unknown"
+    """Client IP from the trusted proxy hop, never a spoofed XFF entry."""
+    return client_ip(request)
 
 
 def _check_guest_chat_cap(ip: str, per_minute: int, per_hour: int) -> tuple[int, int]:
@@ -197,9 +195,11 @@ async def demo_chat(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
-                "Demo chat is not configured: no demo provider key is set on "
-                "this deployment. Sign in and add your own provider key, or "
-                "paste your own key in the chat box to use it for this session only."
+                "Demo chat is unavailable: a provider is named for this demo, "
+                "but it is not configured with a usable provider key on this "
+                "deployment. Sign in "
+                "and add your own provider key, or paste your own key in the "
+                "chat box to use it for this session only."
             ),
         )
 
@@ -267,10 +267,28 @@ async def demo_chat(
             )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=result.get("error") or "Demo chat failed.",
+            detail=(
+                "Demo chat is unavailable: the configured provider did not "
+                "answer. Sign in and add your own provider key, or paste "
+                "your own key in the chat box to use it for this session only."
+            ),
         )
     usage = result.get("usage") or {}
+    if not byok_key:
+        # A completed demo chat proves the stored provider key works.
+        # Record it so provider health stops reading degraded or
+        # unverified right after a successful reply. A guest BYOK key
+        # proves nothing about the stored config, so it never stamps.
+        try:
+            from app.services import provider_service
+
+            provider_service.mark_provider_success(
+                db, result.get("provider") or provider
+            )
+        except Exception:  # noqa: BLE001 - health stamp never fails chat
+            pass
     return ChatCompletionResponse(
+        run_id=str(result.get("run_id")) if result.get("run_id") else None,
         id=f"chatcmpl-{result.get('run_id')}",
         model=result.get("model") or str(agent.get("model_name") or "gpt-4o-mini"),
         provider=LLMProvider(result.get("provider") or agent.get("model_provider") or "openai"),

@@ -1,13 +1,13 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/utils/cn'
-import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, FileTextIcon, GitBranchIcon, GlobeIcon, KeyIcon, LinkIcon, LogInIcon, LogoIcon, LogOutIcon, PlayIcon, PlusIcon, ServerIcon, SettingsIcon, TrendingUpIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
+import { ActivityIcon, ArchiveIcon, BarChart3Icon, BotIcon, BrainIcon, CompassIcon, LayersIcon, LockIcon, MessageSquareIcon, RouteIcon, ShieldCheckIcon, UserCogIcon, ChevronLeftIcon, ChevronRightIcon, CpuIcon, DashboardIcon, GitBranchIcon, GlobeIcon, InfoIcon, KeyIcon, LinkIcon, LogInIcon, LogoIcon, LogOutIcon, PlayIcon, PlusIcon, SearchIcon, ServerIcon, ScrollTextIcon, SettingsIcon, TrashIcon, TrendingUpIcon, UserPlusIcon, UsersIcon, WorkflowIcon, WrenchIcon, XIcon, CheckIcon, ChevronDownIcon, WalletIcon, WebhookIcon } from '@/components/Icons'
 import type { IconProps } from '@/components/Icons'
 import { useAuthStore } from '@/stores/authStore'
 import { useUIStore } from '@/stores/uiStore'
 import { isLocalMode } from '@/utils/localMode'
 import { firebaseAuth, firebaseSignOut } from '@/services/firebase'
-import { CommandPaletteTrigger } from '@/components/CommandPalette'
+import { CommandPaletteTrigger, useCommandPalette } from '@/components/CommandPalette'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import api, { serverLogout } from '@/services/api'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
@@ -45,17 +45,21 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     items: [
       { label: 'Dashboard', path: '/dashboard', icon: DashboardIcon },
       { label: 'Invites', path: '/invites', icon: UserPlusIcon },
-      { label: 'Gallery', path: '/gallery', icon: GlobeIcon },
+      // People and roles for the selected workspace, right under
+      // Invites: member management used to be buried at the bottom
+      // of the workspace page where nobody found Remove.
+      { label: 'Members', path: '/members', icon: UserCogIcon, signedInOnly: true },
+      { label: 'Gallery', path: '/gallery', icon: CompassIcon },
     ],
   },
   {
     label: 'Build',
     items: [
       { label: 'Agents', path: '/agents', icon: BotIcon },
-      { label: 'Teams', path: '/teams', icon: UsersIcon },
+      { label: 'Agent Teams', path: '/teams', icon: UsersIcon },
       { label: 'Orchestrators', path: '/orchestrators', icon: GitBranchIcon },
       { label: 'Workflows', path: '/workflows', icon: WorkflowIcon },
-      { label: 'Prompts', path: '/prompts', icon: FileTextIcon },
+      { label: 'Prompts', path: '/prompts', icon: MessageSquareIcon },
       { label: 'Tools', path: '/tools', icon: WrenchIcon },
       { label: 'MCP', path: '/mcp', icon: CpuIcon },
       { label: 'Connectors', path: '/connectors', icon: LinkIcon },
@@ -65,9 +69,12 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     label: 'Data',
     items: [
       { label: 'Memory', path: '/memory', icon: BrainIcon },
+      { label: 'Knowledge', path: '/knowledge', icon: LayersIcon },
       { label: 'Artifacts', path: '/artifacts', icon: ArchiveIcon },
-      { label: 'Graphs', path: '/graphs', icon: GitBranchIcon, advanced: true },
+      { label: 'Trash', path: '/trash', icon: TrashIcon, signedInOnly: true },
+      { label: 'Graphs', path: '/graphs', icon: RouteIcon, advanced: true },
       { label: 'Telemetry', path: '/telemetry', icon: ActivityIcon },
+      { label: 'Logs', path: '/logs', icon: ScrollTextIcon },
     ],
   },
   {
@@ -92,7 +99,7 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     items: [
       { label: 'Keys & Secrets', path: '/keys', icon: KeyIcon, signedInOnly: true },
       { label: 'Providers', path: '/providers', icon: GlobeIcon, signedInOnly: true },
-      { label: 'Secrets', path: '/secrets', icon: KeyIcon, signedInOnly: true },
+      { label: 'Secrets', path: '/secrets', icon: LockIcon, signedInOnly: true },
     ],
   },
   {
@@ -100,7 +107,7 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     // page, and only superusers ever see the entry.
     label: 'Admin',
     items: [
-      { label: 'Admin', path: '/admin', icon: ServerIcon, signedInOnly: true, superuserOnly: true },
+      { label: 'Admin', path: '/admin', icon: ShieldCheckIcon, signedInOnly: true, superuserOnly: true },
     ],
   },
 ]
@@ -283,6 +290,7 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
 
 export default function Sidebar() {
   const { sidebarCollapsed: collapsed, toggleSidebar, mobileSidebarOpen, setMobileSidebarOpen } = useUIStore()
+  const openPalette = useCommandPalette((s) => s.open)
   const clearAuth = useAuthStore((s) => s.clearAuth)
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
   const user = useAuthStore((s) => s.user)
@@ -351,14 +359,25 @@ export default function Sidebar() {
     return under(`/${scoped[1] || ''}`)
   }
 
+  // Nav intent warms both halves of the next page: its chunk now,
+  // its main list data via a dynamically imported prefetcher (keeps
+  // the GraphQL fetchers out of the eager bundle). The click then
+  // lands on content instead of a skeleton. Best effort only.
+  const warmNavItem = (path: string) => {
+    void preloadPage(path)
+    void import('@/utils/prefetchPageData')
+      .then((m) => m.prefetchPageData(queryClient, path, selectedWorkspaceId, isGuest))
+      .catch(() => {})
+  }
+
   const renderNavItem = (item: { label: string; path: string; icon: React.FC<IconProps> }) => {
     const active = isNavItemActive(item.path, location.pathname)
     return (
       <NavLink
         key={item.path}
         to={item.path}
-        onMouseEnter={() => preloadPage(item.path)}
-        onFocus={() => preloadPage(item.path)}
+        onMouseEnter={() => warmNavItem(item.path)}
+        onFocus={() => warmNavItem(item.path)}
         aria-current={active ? 'page' : undefined}
         aria-label={item.label}
         title={item.label}
@@ -499,7 +518,11 @@ export default function Sidebar() {
             collapsed, and without the fixed height the whole nav
             below it jumped up ~38px on every collapse. */}
         <div className={cn('pt-3 flex-shrink-0 h-[50px]', collapsed ? 'px-2' : 'px-3')}>
-          {!collapsed && <CommandPaletteTrigger />}
+          {collapsed ? (
+            <button onClick={openPalette} aria-label="Search" title="Search (Ctrl+K)" className="w-full h-[38px] flex items-center justify-center rounded-xl text-surface-400 hover:text-surface-200 hover:bg-surface-800/60 border border-surface-700/20 bg-surface-900/40 transition-colors">
+              <SearchIcon size={16} />
+            </button>
+          ) : <CommandPaletteTrigger />}
         </div>
 
         {/* Workspace switcher */}
@@ -508,7 +531,7 @@ export default function Sidebar() {
         </div>
 
         {/* Navigation */}
-        <nav ref={navRef} className="flex-1 overflow-y-auto py-3 px-2 space-y-4">
+        <nav ref={navRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain py-3 px-2 pb-6 space-y-4 [scrollbar-gutter:stable]">
           {shownSections.map((section) => (
             <div key={section.label}>
               {/* Label stays in the DOM when collapsed, just
@@ -562,6 +585,8 @@ export default function Sidebar() {
             <>
               <button
                 onClick={() => navigate('/settings')}
+                aria-label="Settings"
+                title="Settings"
                 className={cn(
                   'w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200 mb-1',
                   'text-surface-400 hover:text-surface-200 hover:bg-surface-800/50',
@@ -576,6 +601,8 @@ export default function Sidebar() {
               {!isLocalMode() && (
                 <button
                   onClick={handleSignOut}
+                  aria-label="Sign out"
+                  title="Sign out"
                   className={cn(
                     'w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200',
                     'text-surface-400 hover:text-red-400 hover:bg-red-500/10',
@@ -604,16 +631,22 @@ export default function Sidebar() {
                 <LogInIcon size={16} />
                 {!collapsed && <span>Sign in</span>}
               </Link>
-              <Link
-                to="/register"
-                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-[13px] font-medium bg-surface-800/60 hover:bg-surface-800 border border-surface-700/40 text-surface-200 transition-all duration-200"
-              >
-                <UserPlusIcon size={16} />
-                {!collapsed && <span>Create account</span>}
-              </Link>
             </div>
           )}
 
+          <button
+            onClick={() => navigate('/help', { state: { from: location.pathname } })}
+            aria-label="Help and bug report"
+            title="Help and bug report"
+            className={cn(
+              'w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200 mb-1',
+              'text-surface-400 hover:text-surface-200 hover:bg-surface-800/50',
+              collapsed && 'justify-center px-2',
+            )}
+          >
+            <InfoIcon size={18} />
+            {!collapsed && <span>Help</span>}
+          </button>
           <button
             onClick={toggleSidebar}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}

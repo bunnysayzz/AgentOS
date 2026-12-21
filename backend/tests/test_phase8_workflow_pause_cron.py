@@ -337,9 +337,13 @@ class TestWorkflowCronTimezone:
         assert await scheduler_tick(db_session, now=now) == 0
         rows = db_session.query(workflow_service.WORKFLOW_EXECUTIONS, "workflow_id", wf["id"])
         assert len(rows) == 1
-        claims = db_session.query("scheduler_claims")
+        # The firing claim, specifically: the durable queue keeps its
+        # own claim/marker rows in the same collection now.
+        claims = [
+            c for c in db_session.query("scheduler_claims")
+            if c["id"] == f"{wf['id']}:2026-12-06T10:15"
+        ]
         assert len(claims) == 1
-        assert claims[0]["id"] == f"{wf['id']}:2026-12-06T10:15"
 
     async def test_preexisting_claim_blocks_a_second_firing(self, db_session, ws):
         from app.core.scheduler import scheduler_tick

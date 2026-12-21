@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ActivityIcon, AlertTriangleIcon, BarChart3Icon, ClockIcon, DollarSignIcon, ListOrderedIcon, PhoneIcon, PlusIcon, SendIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { fetchAuditLogs, fetchTelemetryEvents, fetchTelemetryStats } from '@/services/graphql'
@@ -14,6 +14,7 @@ import TabBar, { type TabItem } from '@/components/TabBar'
 import McpCalls from '@/components/mcp/McpCalls'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
+import { useIsGuest } from '@/utils/guest'
 
 // ─── Shared table primitives ─────────────────────────────────────────
 function Th({ children, className }: { children?: React.ReactNode; className?: string }) {
@@ -67,6 +68,7 @@ export default function Telemetry() {
 }
 
 function TelemetryContent({ wsId }: { wsId: string }) {
+  const isGuest = useIsGuest()
   const qc = useQueryClient()
   // Tab lives in the URL so old /mcp?tab=calls links land here
   // instead of a blank page. An old ?tab=costs link lands on a
@@ -88,7 +90,7 @@ function TelemetryContent({ wsId }: { wsId: string }) {
       event_name: eventForm.event_name,
       event_type: eventForm.event_type,
       severity: eventForm.severity,
-      body: eventForm.body ? { message: eventForm.body } : undefined,
+      body: eventForm.body || undefined,
     }).then((r) => r.data),
     onSuccess: () => { qc.invalidateQueries({ queryKey: keys.telemetryEvents(wsId) }); qc.invalidateQueries({ queryKey: keys.telemetryStats(wsId) }); setShowCreateEvent(false); setEventForm({ event_name: '', event_type: 'custom', severity: 'info', body: '' }) },
   })
@@ -103,6 +105,7 @@ function TelemetryContent({ wsId }: { wsId: string }) {
     queryKey: keys.telemetryEvents(wsId, sevFilter, runFilter),
     queryFn: () => fetchTelemetryEvents({ workspaceId: wsId, severity: sevFilter || null, executionId: runFilter || null }),
     enabled: !!wsId,
+    placeholderData: keepPreviousData,
   })
 
   const { data: auditLogs } = useQuery({
@@ -119,8 +122,7 @@ function TelemetryContent({ wsId }: { wsId: string }) {
     <div className="space-y-6">
       <PageHeader
         title="Telemetry & Observability"
-        subtitle="Events, audit logs & platform stats"
-        workspacePicker
+        subtitle="Events, audit logs and platform stats, last 7 days. Dashboard usage uses 30 days."
       />
 
       <TabBar
@@ -155,7 +157,7 @@ function TelemetryContent({ wsId }: { wsId: string }) {
           <p className="text-sm text-surface-400 mb-4">
             Costs used to live on this tab. The Budget page is the one home for spend now: limits, alerts, and the breakdown by model.
           </p>
-          <Link to="/budget" className="btn-primary inline-flex items-center gap-2">
+            <Link to={isGuest ? '/login?next=/budget&reason=Budget+settings+need+an+account' : '/budget'} className="btn-primary inline-flex items-center gap-2">
             <DollarSignIcon size={15} />
             Open Budget
           </Link>
@@ -179,7 +181,7 @@ function TelemetryContent({ wsId }: { wsId: string }) {
                 <div className="card"><AlertTriangleIcon size={18} className="text-red-400 mb-2" /><p className="text-2xl font-bold">{stats.errors}</p><p className="text-xs text-surface-500">Errors (7d)</p></div>
                 {/* Spend lives on the Budget page now: this card links
                     there instead of showing a second cost total. */}
-                <Link to="/budget" className="card hover:border-emerald-500/40 transition-colors">
+                <Link to={isGuest ? '/login?next=/budget&reason=Budget+settings+need+an+account' : '/budget'} className="card hover:border-emerald-500/40 transition-colors">
                   <DollarSignIcon size={18} className="text-emerald-400 mb-2" />
                   <p className="text-2xl font-bold">Budget</p>
                   <p className="text-xs text-surface-500">Spend, limits &amp; alerts</p>
@@ -223,19 +225,23 @@ function TelemetryContent({ wsId }: { wsId: string }) {
               </button>
             ))}
           </div>
-          <button onClick={() => setShowCreateEvent(true)} className="btn-primary flex items-center gap-1.5 text-xs py-1.5 px-3"><PlusIcon size={12} />Log Event</button>
+          {isGuest ? <Link to="/login?next=/telemetry&reason=Logging+events+needs+an+account" className="btn-primary flex items-center gap-1.5 text-xs py-1.5 px-3"><PlusIcon size={12} />Sign in to log</Link> : <button onClick={() => setShowCreateEvent(true)} className="btn-primary flex items-center gap-1.5 text-xs py-1.5 px-3"><PlusIcon size={12} />Log Event</button>}
         </div>
 
         {eventList.length === 0 ? (
           <EmptyState
             icon={<ActivityIcon size={24} />}
             title="No events yet"
-            description="Events appear here as your agents, workflows and tools run. Log a custom event to get started."
-            action={
+            description={isGuest ? 'No demo events yet. Events appear here as agents, workflows and tools run.' : 'Events appear here as your agents, workflows and tools run. Log a custom event to get started.'}
+            action={isGuest ? (
+              <Link to="/login?next=/telemetry&reason=Logging+events+needs+an+account" className="btn-primary flex items-center gap-1.5">
+                <PlusIcon size={14} />Sign in to log an event
+              </Link>
+            ) : (
               <button onClick={() => setShowCreateEvent(true)} className="btn-primary flex items-center gap-1.5">
                 <PlusIcon size={14} />Log your first event
               </button>
-            }
+            )}
           />
         ) : (
           <div className="glass-panel overflow-hidden">
@@ -281,8 +287,8 @@ function TelemetryContent({ wsId }: { wsId: string }) {
               onClose={() => setShowCreateEvent(false)}
               footer={
                 <>
-                  <button onClick={() => setShowCreateEvent(false)} className="btn-secondary flex-1">Cancel</button>
-                  <button onClick={() => createEvent()} disabled={!eventForm.event_name.trim() || creatingEvent} className="btn-primary flex-1 flex items-center justify-center gap-2">
+                  <button onClick={() => setShowCreateEvent(false)} className="btn-secondary">Cancel</button>
+                  <button onClick={() => createEvent()} disabled={!eventForm.event_name.trim() || creatingEvent} className="btn-primary flex items-center justify-center gap-2">
                     {creatingEvent ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><SendIcon size={14} />Log</>}
                   </button>
                 </>
@@ -306,10 +312,10 @@ function TelemetryContent({ wsId }: { wsId: string }) {
           <EmptyState
             icon={<ListOrderedIcon size={24} />}
             title="No audit logs yet"
-            description="Every create, update and delete in your workspace is recorded here for a full audit trail."
+            description="Every create, update and delete in this workspace is recorded here for a full audit trail."
             action={
               <button onClick={() => setSearchParams(runFilter ? { tab: 'events', run: runFilter } : { tab: 'events' })} className="btn-primary flex items-center gap-1.5">
-                <PlusIcon size={14} />Log your first event
+                <ActivityIcon size={14} />View events
               </button>
             }
           />

@@ -542,7 +542,7 @@ export interface ListTool {
   schema_definition?: Record<string, unknown> | null
   parameters?: Record<string, unknown> | null
   auth_type?: string
-  auth_config?: Record<string, unknown> | null
+  has_auth_config?: boolean
   is_active?: boolean
   created_at: string
 }
@@ -561,7 +561,7 @@ export const TOOLS_QUERY = gql`
           schemaDefinition
           parameters
           authType
-          authConfig
+          hasAuthConfig
           isActive
           createdAt
         }
@@ -583,7 +583,7 @@ function mapTool(
     schema_definition: (n.schemaDefinition as Record<string, unknown> | null) ?? null,
     parameters: (n.parameters as Record<string, unknown> | null) ?? null,
     auth_type: n.authType,
-    auth_config: (n.authConfig as Record<string, unknown> | null) ?? null,
+    has_auth_config: Boolean((n as { hasAuthConfig?: boolean }).hasAuthConfig),
     is_active: n.isActive,
     created_at: n.createdAt,
   }
@@ -611,7 +611,7 @@ export const PUBLIC_TOOLS_QUERY = gql`
           schemaDefinition
           parameters
           authType
-          authConfig
+          hasAuthConfig
           isActive
           createdAt
         }
@@ -727,6 +727,7 @@ export interface ListMemoryEntry {
   content: string
   memory_type: string
   importance_score?: number
+  pinned?: boolean
   created_at: string
 }
 
@@ -741,6 +742,7 @@ function mapMemoryEntry(
     content: n.content,
     memory_type: n.memoryType,
     importance_score: n.importanceScore ?? undefined,
+    pinned: n.pinned,
     created_at: n.createdAt,
   }
 }
@@ -804,6 +806,7 @@ export const MEMORY_SESSION_QUERY = gql`
             content
             memoryType
             importanceScore
+            pinned
             createdAt
           }
         }
@@ -836,6 +839,7 @@ export const MEMORY_SEARCH_QUERY = gql`
           content
           memoryType
           importanceScore
+          pinned
           createdAt
         }
       }
@@ -1353,6 +1357,7 @@ export interface BudgetCheckRow {
   blocked: boolean
   per_agent?: Array<{ agent_id: string; name: string; limit: number; spent: number; blocked: boolean }>
   per_user?: Array<{ user_id: string; name: string; limit: number; spent: number; blocked: boolean }>
+  active_reservations?: { count: number; amount_usd: number }
 }
 
 export interface CostDataRow {
@@ -1406,6 +1411,10 @@ export const BUDGET_QUERY = gql`
         limit
         spent
         blocked
+      }
+      activeReservations {
+        count
+        amountUsd
       }
     }
   }
@@ -1461,6 +1470,10 @@ export async function fetchBudget(
       spent: p.spent,
       blocked: p.blocked,
     })),
+    active_reservations: {
+      count: b.activeReservations?.count ?? 0,
+      amount_usd: b.activeReservations?.amountUsd ?? 0,
+    },
   }
 }
 
@@ -1489,8 +1502,13 @@ export async function fetchCostSummary(
 export interface CostBreakdownRow {
   total_cost_usd: number
   total_calls: number
+  completed_runs: number
+  cost_per_completed_run_usd: number | null
   by_agent: Array<{ agent_id: string; name: string; calls: number; tokens: number; cost_usd: number }>
   by_user: Array<{ user_id: string; name: string; calls: number; tokens: number; cost_usd: number }>
+  by_tool: Array<{ label: string; name: string; calls: number; tokens: number; cost_usd: number }>
+  by_outcome: Array<{ label: string; name: string; calls: number; tokens: number; cost_usd: number }>
+  by_trigger: Array<{ label: string; name: string; calls: number; tokens: number; cost_usd: number }>
 }
 
 export const COST_BREAKDOWN_QUERY = gql`
@@ -1507,6 +1525,29 @@ export const COST_BREAKDOWN_QUERY = gql`
       }
       byUser {
         userId
+        name
+        calls
+        tokens
+        costUsd
+      }
+      completedRuns
+      costPerCompletedRunUsd
+      byTool {
+        label
+        name
+        calls
+        tokens
+        costUsd
+      }
+      byOutcome {
+        label
+        name
+        calls
+        tokens
+        costUsd
+      }
+      byTrigger {
+        label
         name
         calls
         tokens
@@ -1542,6 +1583,11 @@ export async function fetchCostBreakdown(
       tokens: r.tokens,
       cost_usd: r.costUsd,
     })),
+    completed_runs: b.completedRuns ?? 0,
+    cost_per_completed_run_usd: b.costPerCompletedRunUsd ?? null,
+    by_tool: (b.byTool ?? []).map((r) => ({ label: r.label, name: r.name, calls: r.calls, tokens: r.tokens, cost_usd: r.costUsd })),
+    by_outcome: (b.byOutcome ?? []).map((r) => ({ label: r.label, name: r.name, calls: r.calls, tokens: r.tokens, cost_usd: r.costUsd })),
+    by_trigger: (b.byTrigger ?? []).map((r) => ({ label: r.label, name: r.name, calls: r.calls, tokens: r.tokens, cost_usd: r.costUsd })),
   }
 }
 

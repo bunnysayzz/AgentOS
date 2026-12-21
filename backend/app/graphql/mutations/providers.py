@@ -20,6 +20,7 @@ from app.graphql.mutations.common import (
     _forbidden,
     _not_found,
     build_input,
+    require_session_only,
     require_signed_in,
     set_fields,
 )
@@ -116,9 +117,12 @@ async def resolve_fetch_provider_models(
     """
     ctx = info.context
     require_signed_in(ctx)
+    require_session_only()
     body = None
     if input is not None:
         body = build_input(FetchModelsRequest, set_fields(input))
+    if not (body and body.api_key and body.base_url):
+        _require_provider_write(ctx)
     try:
         models = await provider_service.fetch_provider_models(
             ctx.db,
@@ -137,6 +141,8 @@ async def resolve_test_provider(
     """Test the connection to a configured provider. REST twin: POST .../test."""
     ctx = info.context
     require_signed_in(ctx)
+    require_session_only()
+    _require_provider_write(ctx)
     success, message = await provider_service.test_connection(ctx.db, provider)
     return ProviderTestResult.from_row(provider, success, message)
 

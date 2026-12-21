@@ -57,7 +57,7 @@ class WorkflowExecutionNode:
     cost_usd: float | None
 
     @staticmethod
-    def from_row(row: dict) -> "WorkflowExecutionNode":
+    def from_row(row: dict, redact_content: bool = False) -> "WorkflowExecutionNode":
         # Pre-C6 rows carry no node_id: their node_name was the DAG
         # node name or id, so it is the closest key for those rows.
         return WorkflowExecutionNode(
@@ -66,9 +66,9 @@ class WorkflowExecutionNode:
             node_type=str(row.get("node_type") or ""),
             node_name=row.get("node_name"),
             status=str(row.get("status") or "pending"),
-            input_data=row.get("input_data"),
-            output_data=row.get("output_data"),
-            error_message=row.get("error_message"),
+            input_data=None if redact_content else row.get("input_data"),
+            output_data=None if redact_content else row.get("output_data"),
+            error_message=None if redact_content else row.get("error_message"),
             started_at=parse_datetime(row.get("started_at")),
             completed_at=parse_datetime(row.get("completed_at")),
             duration_ms=row.get("duration_ms"),
@@ -115,10 +115,13 @@ class WorkflowExecution:
         rows = await info.context.loaders.nodes_by_execution_id.load(
             str(self.id)
         )
-        return [WorkflowExecutionNode.from_row(row) for row in rows]
+        return [
+            WorkflowExecutionNode.from_row(row, redact_content=info.context.is_guest)
+            for row in rows
+        ]
 
     @staticmethod
-    def from_row(row: dict) -> "WorkflowExecution":
+    def from_row(row: dict, redact_content: bool = False) -> "WorkflowExecution":
         try:
             status = WorkflowExecutionStatusModel(str(row.get("status") or "pending"))
         except ValueError:
@@ -128,10 +131,10 @@ class WorkflowExecution:
             workflow_id=strawberry.ID(str(row.get("workflow_id") or "")),
             status=status,
             triggered_by=row.get("triggered_by"),
-            trigger_event=row.get("trigger_event"),
-            input_data=row.get("input_data"),
-            output_data=row.get("output_data"),
-            error_message=row.get("error_message"),
+            trigger_event=None if redact_content else row.get("trigger_event"),
+            input_data=None if redact_content else row.get("input_data"),
+            output_data=None if redact_content else row.get("output_data"),
+            error_message=None if redact_content else row.get("error_message"),
             started_at=parse_datetime(row.get("started_at")),
             completed_at=parse_datetime(row.get("completed_at")),
             duration_ms=row.get("duration_ms"),
@@ -224,7 +227,7 @@ class Workflow:
         )
         return build_connection(
             WorkflowExecutionConnection,
-            [WorkflowExecution.from_row(row) for row in rows],
+            [WorkflowExecution.from_row(row, redact_content=ctx.is_guest) for row in rows],
             total,
             info,
             before=before,

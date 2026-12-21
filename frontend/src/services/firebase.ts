@@ -16,6 +16,7 @@ import {
 import { getStorage, ref, uploadBytes, getDownloadURL } from 'firebase/storage'
 import {
   reauthenticateWithCredential,
+  reauthenticateWithPopup,
   EmailAuthProvider,
   updatePassword,
   setPersistence,
@@ -812,6 +813,28 @@ export async function changeFirebasePassword(currentPassword: string, newPasswor
   const credential = EmailAuthProvider.credential(auth.currentUser.email, currentPassword)
   await reauthenticateWithCredential(auth.currentUser, credential)
   await updatePassword(auth.currentUser, newPassword)
+}
+
+/**
+ * Reauthenticate the signed-in Firebase user right now and return a
+ * fresh ID token. The backend checks the token's auth_time, so a
+ * long-lived session alone can never pass a sensitive-action gate.
+ * Password accounts re-enter their password; Google accounts get the
+ * Google popup again.
+ */
+export async function reauthenticateForSensitiveAction(password?: string): Promise<string> {
+  if (isLocalMode()) return ''
+  const user = auth?.currentUser
+  if (!user?.email) throw notConfiguredError('Confirmation')
+  const providers = (user.providerData ?? []).map((p) => p.providerId)
+  if (providers.includes('password')) {
+    if (!password) throw new Error('Enter your password to confirm it is you.')
+    const credential = EmailAuthProvider.credential(user.email, password)
+    await reauthenticateWithCredential(user, credential)
+  } else {
+    await reauthenticateWithPopup(user, new GoogleAuthProvider())
+  }
+  return user.getIdToken(true)
 }
 
 export {

@@ -17,8 +17,8 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from app.core.database import get_db
 from app.core.db import AnyDB
 from app.core.enums import WorkflowStatus
-from app.core.rate_limit import check_scoped_limit
-from app.services import workflow_service
+from app.core.rate_limit import check_scoped_limit, client_ip
+from app.services import run_queue, workflow_service
 
 router = APIRouter(prefix="/workflows", tags=["Workflow Forms"])
 
@@ -26,10 +26,7 @@ FORM_SUBMITS_PER_MINUTE = 10
 
 
 def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    return client_ip(request)
 
 
 def _public_fields(workflow: dict) -> list[dict]:
@@ -159,7 +156,7 @@ async def submit_workflow_form(
         )
         execution = await workflow_service.start_execution(db, execution)
         from app.services.execution_engine import run_workflow_execution, schedule
-        schedule(db, lambda: run_workflow_execution(db, str(execution["id"])))
+        schedule(db, lambda: run_workflow_execution(db, str(execution["id"])), job=run_queue.descriptor("workflow_execution", execution["id"], workflow.get("workspace_id")))
         return {
             "status": "accepted",
             "execution_id": execution["id"],

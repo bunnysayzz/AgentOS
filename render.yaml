@@ -1,12 +1,9 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # AgentOS Studio - Render Blueprint (render.yaml)
 # ─────────────────────────────────────────────────────────────────────────────
-# Single-service deployment: one URL hosts everything.
-#
-#   https://agentos.onrender.com          → main React app (frontend)
-#   https://agentos.onrender.com/admin    → backend admin console (Swagger UI)
-#   https://agentos.onrender.com/api/v1/* → backend API
-#   https://agentos.onrender.com/health   → health check
+# Single-service deployment: one URL hosts everything (your Render
+# service URL: / is the app, /admin the API docs, /api/v1/* the API,
+# /health the health check).
 #
 # To deploy (either way works):
 #
@@ -21,9 +18,10 @@
 #   Then fill in the env vars marked `sync: false` (secrets) - the blueprint
 #   prompts for them during first deploy.
 #
-# Firebase is the ONLY data store: users, workspaces, agents and everything
-# else live in Cloud Firestore. The backend verifies Firebase ID tokens and
-# reads/writes Firestore directly - no SQL database is required.
+# Storage is pluggable: shared mode defaults to Cloud Firestore, and
+# Postgres/MySQL/Mongo/SQLite backends need no Firebase project
+# (docs/STORAGE_BACKENDS.md). On Render the filesystem is ephemeral,
+# so use Firestore or an external SQL/Mongo database here, not SQLite.
 # ─────────────────────────────────────────────────────────────────────────────
 
 services:
@@ -36,7 +34,7 @@ services:
     buildCommand: |
       npm --prefix ../frontend ci
       npm --prefix ../frontend run build
-      pip install -r requirements.txt
+      pip install -r requirements.lock
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT ${ROOT_PATH:+--root-path $ROOT_PATH}
     healthCheckPath: /health
     envVars:
@@ -72,7 +70,7 @@ services:
       - key: ENCRYPTION_KEY
         sync: false
       - key: FIREBASE_PROJECT_ID
-        value: agentos-7f01e
+        sync: false
       - key: FIREBASE_SERVICE_ACCOUNT_JSON
         sync: false
       - key: FIREBASE_USER_EMAIL

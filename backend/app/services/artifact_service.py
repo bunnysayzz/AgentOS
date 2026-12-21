@@ -57,9 +57,15 @@ def _compute_checksum(data: bytes) -> str:
 
 
 def _build_storage_path(workspace_id: str, name: str, version: int) -> str:
-    """Build a deterministic storage path for an artifact."""
-    sanitized = "".join(c if c.isalnum() or c in "._-" else "_" for c in name)
-    return f"workspaces/{workspace_id}/artifacts/{sanitized}/v{version}"
+    """Build an unguessable storage path for an artifact version.
+
+    UUID key, never name-derived: two artifacts with the same name
+    must not overwrite each other, and the key must not be
+    guessable from the display name.
+    """
+    import uuid
+
+    return f"workspaces/{workspace_id}/artifacts/{uuid.uuid4()}/v{version}"
 
 
 # ─── CRUD ────────────────────────────────────────────
@@ -89,18 +95,15 @@ async def create_artifact(
         )
     checksum = _compute_checksum(data) if data else None
     storage_backend = None
+    storage_path = _build_storage_path(str(workspace_id), artifact_in.name, 1)
     if data:
         storage_backend, storage = object_storage.get_object_storage(db)
-        storage.upload_file(
-            _build_storage_path(str(workspace_id), artifact_in.name, 1),
-            data,
-            artifact_in.content_type,
-        )
+        storage.upload_file(storage_path, data, artifact_in.content_type)
     artifact = stamp({
         "workspace_id": str(workspace_id),
         "name": artifact_in.name,
         "content_type": artifact_in.content_type,
-        "storage_path": _build_storage_path(str(workspace_id), artifact_in.name, 1),
+        "storage_path": storage_path,
         "size_bytes": len(data) if data else 0,
         "checksum": checksum,
         "artifact_metadata": artifact_in.metadata,
