@@ -244,11 +244,13 @@ async def test_workspace_stats_match_list_pages(
 async def test_default_workspace_is_stable_oldest(
     client, auth_headers, test_workspace, db_session
 ):
-    """No workspace_id means the oldest own workspace, every load.
+    """No workspace_id means Personal, every load.
 
     Regression: the fallback used the first row of a list sorted by
     updated_at DESC, so whichever workspace was touched last became
-    the dashboard default and the numbers changed between loads.
+    the dashboard default and the numbers changed between loads. The
+    default is now Personal by rule, ensured on first access even
+    when older workspaces exist.
     """
     older = test_workspace
     newer = await _make_workspace(client, auth_headers, "Newer Workspace")
@@ -261,7 +263,9 @@ async def test_default_workspace_is_stable_oldest(
         data = (
             await client.get("/api/v1/dashboard/stats", headers=auth_headers)
         ).json()
-        assert data["first_ws"] == older["id"]
+        personal = next(w for w in data["workspaces"] if w["name"] == "Personal")
+        assert data["first_ws"] == personal["id"]
+        assert data["first_ws"] != older["id"]
         assert data["workspace"] is not None
 
 
@@ -288,8 +292,11 @@ async def test_gallery_clone_dedupes(client, auth_headers, test_workspace, db_se
     assert second.status_code == 200, second.text
     assert second.json()["id"] == first.json()["id"]
 
+    # The clone lands in Personal, the signed-in default workspace.
+    listing = await client.get("/api/v1/workspaces/", headers=auth_headers)
+    personal = next(w for w in listing.json() if w["name"] == "Personal")
     agents = await client.get(
-        f"/api/v1/workspaces/{test_workspace['id']}/agents", headers=auth_headers
+        f"/api/v1/workspaces/{personal['id']}/agents", headers=auth_headers
     )
     clones = [a for a in agents.json() if a.get("name") == "Research Analyst"]
     assert len(clones) == 1
@@ -316,7 +323,7 @@ async def test_demo_reset_never_leaves_partial_counts(db_session):
         k: v for k, v in before_counts.items() if k not in ("stale", "cached_at")
     }
     assert after_counts["agent_count"] == 4
-    assert after_counts["workflow_count"] == 3
+    assert after_counts["workflow_count"] == 6
     demos = [
         r for r in db_session.query("workspaces", "is_demo", True)
         if not r.get("deleted_at")
@@ -339,7 +346,9 @@ async def test_stats_concurrent_calls_agree(db_session, test_user, test_workspac
 
     results = await asyncio.gather(
         *[
-            dashboard_service.get_dashboard_stats(db_session, user=test_user, days=7)
+            dashboard_service.get_dashboard_stats(
+                db_session, user=test_user, workspace_id=ws_id, days=7
+            )
             for _ in range(8)
         ]
     )
@@ -356,3 +365,26 @@ async def test_stats_concurrent_calls_agree(db_session, test_user, test_workspac
     )
     for other in tele[1:]:
         assert other == tele[0]
+
+
+async def test_provider_without_key_does_not_count_as_configured(db_session):
+    """An active provider row with no usable key is not ready.
+
+    The public demo seeds exactly that shape, and the dashboard used to
+    count it while demo chat answered no key.
+    """
+    from app.services import provider_service
+
+    await demo_service.seed_public_demo_workspace(db_session)
+    db_session.set(
+        provider_service.PROVIDER_CONFIGS,
+        "agentrouter",
+        {"provider": "agentrouter", "is_active": True, "encrypted_api_key": ""},
+    )
+    provider_service.invalidate_provider_cache()
+    clear_read_cache()
+    stats = await dashboard_service.get_dashboard_stats(
+        db_session, {"id": "guest", "is_guest": True}
+    )
+    assert stats["configured_providers"] == 0
+    assert stats["key_count"] == 0

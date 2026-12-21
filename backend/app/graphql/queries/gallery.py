@@ -47,6 +47,14 @@ async def resolve_gallery_agents(
     """Published agents, newest first. REST twin: GET /gallery."""
     ctx = info.context
     _check_gallery_public(ctx)
+    if ctx.is_guest and deployment.is_demo_enabled(ctx.db):
+        # Same lazy-seed race as REST GET /gallery: the guest gallery
+        # is the demo seed's published agents, so ensure the demo
+        # workspace exists before listing or a first-hit guest gets
+        # an empty gallery.
+        from app.services import demo_service
+
+        await demo_service.ensure_demo_workspace(ctx.db)
     rows, total = await fetch_all(
         lambda page, page_size: agent_service.list_published_agents(
             ctx.db, page=page, page_size=page_size,
@@ -73,7 +81,9 @@ async def resolve_gallery_agent(
     """One published agent. REST twin: GET /gallery/{id}."""
     ctx = info.context
     _check_gallery_public(ctx)
-    row = await agent_service.get_published_agent_by_id(ctx.db, str(agent_id))
+    row = await agent_service.get_published_agent_by_id(
+        ctx.db, str(agent_id), include_demo=ctx.is_guest
+    )
     if row is None:
         raise _not_found()
     return GalleryAgent.from_row(row)

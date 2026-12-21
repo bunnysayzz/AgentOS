@@ -37,7 +37,8 @@ async def resolve_invites(
 ) -> InviteConnection:
     """Pending invitations for a workspace. REST twin: GET .../team/invites."""
     ctx = info.context
-    workspace = await require_workspace(ctx, str(workspace_id), "strict")
+    # Invite rows carry emails and roles: admin-only, not any member.
+    workspace = await require_workspace(ctx, str(workspace_id), "admin")
     rows = team_service.list_invites(ctx.db, str(workspace["id"]))
     return build_connection(
         InviteConnection,

@@ -76,7 +76,7 @@ test.describe('BYOK screens are responsive', () => {
       await page.screenshot({ path: `test-results/responsive-providers-${vp.name}.png`, fullPage: true })
     })
 
-    test(`MCP gateway servers tab at ${vp.name} (${vp.width}px)`, async ({ page }) => {
+    test(`MCP gateway servers at ${vp.name} (${vp.width}px)`, async ({ page }) => {
       await page.setViewportSize({ width: vp.width, height: vp.height })
       await page.addInitScript(
         ({ id, name }) => {
@@ -88,7 +88,6 @@ test.describe('BYOK screens are responsive', () => {
         { id: wsId, name: wsName },
       )
       await page.goto('/mcp')
-      await page.getByRole('tab', { name: 'Servers' }).click()
       await expect(page.getByText('Your MCP servers')).toBeVisible()
       await assertNoHorizontalOverflow(page, `mcp servers ${vp.name}`)
       // Open the add-server form: the widest new UI on this page.

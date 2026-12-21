@@ -94,9 +94,13 @@
     --surface-50: 0 0% 7%;
     --surface-100: 0 0% 7%;
     --surface-200: 220 13% 27%;
-    --surface-300: 220 9% 46%;
-    --surface-400: 220 9% 46%;
-    --surface-500: 220 9% 46%;
+    /* Muted text steps, dark enough for WCAG AA (4.5:1) on white
+       and on the #F5F5F7 surface-800: 300 is 7.0:1 on white, 500
+       is 5.1:1 on white and 4.5:1 on surface-700. The old single
+       46% step was 4.4:1 on surface-800, under AA for small text. */
+    --surface-300: 220 9% 36%;
+    --surface-400: 220 9% 39%;
+    --surface-500: 220 9% 42%;
     --surface-600: 220 13% 64%;
     --surface-700: 220 13% 91%;
     --surface-800: 240 5% 96%;
@@ -109,8 +113,11 @@
     --primary-50: 48 96% 92%;
     --primary-100: 45 93% 92%;
     --primary-200: 45 92% 84%;
-    --primary-300: 38 92% 50%;
-    --primary-400: 32 95% 44%;
+    /* Accent text steps: AA on white (300 about 5.0:1, 400 about
+       5.5:1). The old 50%/44% steps were near 3:1, fine for fills,
+       not for the 200+ places primary-300/400 render as text. */
+    --primary-300: 36 92% 34%;
+    --primary-400: 32 95% 32%;
     --primary-500: 45 89% 63%;
     --primary-600: 39 90% 58%;
     --primary-700: 32 95% 36%;
@@ -145,8 +152,13 @@
     --surface-100: 212 18% 91%;
     --surface-200: 213 14% 84%;
     --surface-300: 214 11% 67%;
-    --surface-400: 215 10% 48%;
-    --surface-500: 216 10% 34%;
+    /* Muted text steps, light enough for WCAG AA (4.5:1) on the
+       page and card surfaces: 500 is 5.5:1 on surface-950, 5.2:1
+       on surface-900, 4.8:1 on surface-800. The old 34% step was
+       2.6:1 and carried 528 text uses, mostly text-xs. 400 stays
+       one step brighter than 500 and clears AA even on surface-700. */
+    --surface-400: 215 10% 60%;
+    --surface-500: 216 10% 54%;
     --surface-600: 217 10% 25%;
     --surface-700: 218 11% 18%;
     --surface-800: 219 12% 11%;
@@ -336,10 +348,31 @@
     font-family: 'Instrument Serif', Georgia, serif;
   }
 
-  /* ─── Buttons - pills, flat, one accent ────────────────── */
-  .btn-primary {
-    @apply px-4 py-2 rounded-full font-medium text-sm transition-all duration-200
+  /* ─── Buttons - one size scale everywhere ─────────────────
+     Default 36px tall, text-xs variant 28px. Fixed height plus
+     nowrap: a long label can never wrap into a tall pill, and
+     buttons in a row always line up. Width is auto unless a
+     caller explicitly asks for w-full; modal footers wrap. */
+  .btn-primary,
+  .btn-secondary,
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-1.5 px-4 rounded-full
+           font-medium text-sm whitespace-nowrap shrink-0 max-w-full
+           transition-all duration-200
            disabled:opacity-50 disabled:cursor-not-allowed;
+    height: 2.25rem;
+    line-height: 1;
+  }
+
+  .btn-primary.text-xs,
+  .btn-secondary.text-xs,
+  .btn-danger.text-xs {
+    height: 1.75rem;
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+  }
+
+  .btn-primary {
     color: #111111;
     background: #f5c84c;
   }
@@ -362,10 +395,16 @@
   }
 
   .btn-secondary {
-    @apply px-4 py-2 rounded-full bg-surface-800 hover:bg-surface-700
-           text-surface-200 font-medium text-sm transition-all duration-200
-           border border-surface-700/50
-           disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply bg-surface-800 hover:bg-surface-700
+           text-surface-200 border border-surface-700/50;
+  }
+
+  .btn-danger {
+    @apply bg-red-600 hover:bg-red-500 text-white;
+  }
+
+  .btn-danger:active {
+    transform: scale(0.97);
   }
 
   .btn-secondary:hover {
@@ -417,7 +456,7 @@
   /* Ghost icon button - the app-wide treatment for toolbar actions
      (copy, delete, collapse, theme toggle…). */
   .icon-btn {
-    @apply inline-flex items-center justify-center w-8 h-8 rounded-lg text-surface-500
+    @apply inline-flex items-center justify-center w-9 h-9 min-w-9 min-h-9 rounded-lg text-surface-500
            hover:text-surface-200 hover:bg-surface-800/80
            transition-all duration-150 active:scale-90
            disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100;
@@ -652,4 +691,105 @@ body,
   color: rgb(226 232 240 / 0.92);
   background: transparent !important;
   font-weight: 400;
+}
+
+/* LogoLoader: SVG recreation of the AgentOS logo for full-page loading
+   only (route chunks, session restore). Head float + eye blink, platform
+   tiles light in sequence. Logo only, no bar. No spin, no zoom, no fake
+   percent, no minimum display time: it unmounts when loading finishes. */
+.logo-loader {
+  display: flex; flex-direction: column; align-items: center; gap: 14px;
+  color: #0f172a;
+}
+:root.dark .logo-loader { color: #e2e8f0; }
+.logo-loader__svg { width: 100%; height: auto; display: block; overflow: visible; }
+/* Dark mode: lift the black platform off the dark background. */
+:root.dark .logo-loader__svg { filter: drop-shadow(0 0 18px rgb(148 163 184 / .20)); }
+:root.dark .logo-loader__platform-top { stroke: #8b98ab; stroke-opacity: .85; }
+:root.dark .logo-loader__platform-rim { stroke: #c3cedd; stroke-opacity: .9; }
+.logo-loader__head { animation: logo-head-float 2.8s ease-in-out infinite; }
+@keyframes logo-head-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-7px); }
+}
+.logo-loader__eye {
+  transform-box: fill-box; transform-origin: center;
+  animation: logo-eye-blink 4.6s infinite;
+}
+@keyframes logo-eye-blink {
+  0%, 44%, 52%, 92%, 100% { transform: scaleY(1); }
+  48%, 96% { transform: scaleY(.08); }
+}
+.logo-loader__shadow {
+  transform-box: fill-box; transform-origin: center;
+  animation: logo-shadow-breathe 2.8s ease-in-out infinite;
+}
+@keyframes logo-shadow-breathe {
+  0%, 100% { opacity: .14; }
+  50% { opacity: .08; }
+}
+/* Tiles light one after another on a plain CSS cycle. The sequence is
+   decoration only, it is not tied to any progress value. */
+.logo-loader__tile { animation: logo-tile-lift 2.5s ease-in-out infinite; animation-delay: var(--tile-delay, 0s); }
+@keyframes logo-tile-lift {
+  0%, 28%, 100% { transform: translateY(0); filter: none; }
+  8%, 20% { transform: translateY(-3.5px); filter: drop-shadow(0 4px 8px rgb(15 23 42 / .22)); }
+}
+.logo-loader__tile-cap { animation: logo-tile-cap 2.5s ease-in-out infinite; animation-delay: var(--tile-delay, 0s); }
+@keyframes logo-tile-cap {
+  0%, 28%, 100% { fill: #161c26; stroke: #64748b; }
+  8%, 20% { fill: #ffffff; stroke: #cbd5e1; }
+}
+.logo-loader__glyph-fill { animation: logo-tile-glyph-fill 2.5s ease-in-out infinite; animation-delay: var(--tile-delay, 0s); }
+@keyframes logo-tile-glyph-fill {
+  0%, 28%, 100% { fill: #ffffff; }
+  8%, 20% { fill: #0f131a; }
+}
+.logo-loader__glyph-stroke { animation: logo-tile-glyph-stroke 2.5s ease-in-out infinite; animation-delay: var(--tile-delay, 0s); }
+@keyframes logo-tile-glyph-stroke {
+  0%, 28%, 100% { stroke: #ffffff; }
+  8%, 20% { stroke: #0f131a; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .logo-loader__head, .logo-loader__eye, .logo-loader__shadow,
+  .logo-loader__tile, .logo-loader__tile-cap,
+  .logo-loader__glyph-fill, .logo-loader__glyph-stroke { animation: none !important; }
+}
+
+/* Light theme status text: the 300/400 steps of the status hues are
+   picked for dark surfaces and sit near 2:1 on white. In light mode
+   the same classes render the darker 700 steps, which clear AA on
+   white and on surface-800. Dark mode is untouched. */
+:root.light .text-red-200, :root.light .text-red-300, :root.light .text-red-400 { color: #b91c1c; }
+:root.light .text-rose-400 { color: #be123c; }
+:root.light .text-emerald-300, :root.light .text-emerald-400, :root.light .text-emerald-500 { color: #047857; }
+:root.light .text-amber-100, :root.light .text-amber-200, :root.light .text-amber-300,
+:root.light .text-amber-400, :root.light .text-amber-500 { color: #b45309; }
+:root.light .text-sky-400, :root.light .text-blue-400 { color: #0369a1; }
+:root.light .text-violet-300, :root.light .text-violet-400 { color: #6d28d9; }
+:root.light .hover\:text-red-400:hover { color: #b91c1c; }
+:root.light .hover\:text-emerald-400:hover { color: #047857; }
+:root.light .hover\:text-amber-400:hover { color: #b45309; }
+
+
+/* Workflow canvas minimap and zoom controls: one clean card look
+   instead of the React Flow defaults (hard square blocks, no border
+   radius, washed mask). */
+.react-flow__minimap.canvas-minimap {
+  border: 1px solid hsl(var(--surface-600) / 0.7);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  margin: 12px;
+}
+.react-flow__controls {
+  border: 1px solid hsl(var(--surface-600) / 0.7);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  margin: 12px;
+}
+.react-flow__controls-button {
+  width: 30px;
+  height: 30px;
 }

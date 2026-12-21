@@ -309,13 +309,13 @@ class TestReservationRunsOnce:
         agent = await _make_agent(db_session, ws_id, test_user, schema=True)
 
         calls = {"n": 0}
-        original = guardrails.check_reservation
+        original = guardrails.reserve_budget
 
         def counting(*args, **kwargs):
             calls["n"] += 1
             return original(*args, **kwargs)
 
-        monkeypatch.setattr(guardrails, "check_reservation", counting)
+        monkeypatch.setattr(guardrails, "reserve_budget", counting)
         result = await agent_runtime.run_agent(db_session, agent, "hi", user_id=test_user["id"])
         assert result["status"] == "completed", result
         assert calls["n"] == 2, calls
@@ -327,13 +327,13 @@ class TestReservationRunsOnce:
         ws_id = test_workspace["id"]
         await _setup_openai(db_session, monkeypatch, script=[("answer", 100, 50)])
         calls = {"n": 0}
-        original = guardrails.check_reservation
+        original = guardrails.reserve_budget
 
         def counting(*args, **kwargs):
             calls["n"] += 1
             return original(*args, **kwargs)
 
-        monkeypatch.setattr(guardrails, "check_reservation", counting)
+        monkeypatch.setattr(guardrails, "reserve_budget", counting)
         result = await mcp_service.route_chat_completion_raw(
             db_session,
             ChatCompletionRequest(

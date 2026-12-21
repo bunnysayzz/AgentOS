@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { demoChat, type DemoAgent, type DemoChatMessage } from '@/services/demo'
 import { XIcon, SendIcon, BotIcon } from '@/components/Icons'
@@ -31,6 +31,21 @@ export default function DemoChat({
   const [showKeyInput, setShowKeyInput] = useState(false)
   const [remaining, setRemaining] = useState<{ minute?: number; hour?: number } | null>(null)
 
+  // Modal scroll lock: scrolling the chat must never scroll the page
+  // behind it (wheel chaining on desktop, touch chaining on mobile).
+  // Lock the body while open and restore the exact prior value on
+  // close, so a page that was already locked stays locked.
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow
+    const previousOverscroll = document.body.style.overscrollBehavior
+    document.body.style.overflow = 'hidden'
+    document.body.style.overscrollBehavior = 'none'
+    return () => {
+      document.body.style.overflow = previousOverflow
+      document.body.style.overscrollBehavior = previousOverscroll
+    }
+  }, [])
+
   const send = async () => {
     const text = input.trim()
     if (!text || sending) return
@@ -54,9 +69,18 @@ export default function DemoChat({
       const detail = apiErrorDetail(err) || 'Demo chat failed. Try again.'
       if (status === 503) setKeyMissing(true)
       if (status === 429) {
-        // Friendly cap message, not the raw server error.
+        // Friendly cap message, not the raw server error. The cap is a
+        // deployment setting, so no numbers are hardcoded here: the
+        // server message carries the real limit for this deployment.
+        setError(detail || 'Demo limit reached on the shared demo. Wait a bit and try again.')
+      } else if (status === 503) {
+        // Two different 503s: no key configured, or a configured
+        // provider that did not answer. The server detail says which,
+        // so show it instead of guessing no key every time.
         setError(
-          'Demo limit reached: 5 messages a minute, 20 an hour on the shared demo. Wait a bit and try again.',
+          detail && detail !== 'Demo chat failed. Please try again.'
+            ? detail
+            : 'Demo chat is unavailable: the configured provider did not answer.',
         )
       } else {
         setError(detail)
@@ -74,9 +98,16 @@ export default function DemoChat({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overscroll-contain touch-none"
+      onClick={onClose}
+    >
       <div
-        className="w-full max-w-lg solid-panel p-6 flex flex-col max-h-[80vh]"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Demo chat with ${agent.name}`}
+        data-testid="demo-chat-panel"
+        className="w-full max-w-lg solid-panel p-6 flex flex-col max-h-[calc(100dvh-2rem)] overscroll-contain touch-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3 mb-1">
@@ -87,7 +118,7 @@ export default function DemoChat({
             <div className="min-w-0">
               <h2 className="font-semibold truncate">{agent.name}</h2>
               <p className="text-xs text-surface-500 truncate">
-                Demo chat · {agent.model_provider}/{agent.model_name} · 5/min, 20/hr, no tools
+                Demo chat · {agent.model_provider}/{agent.model_name} · shared demo limit, no tools
               </p>
             </div>
           </div>
@@ -96,7 +127,10 @@ export default function DemoChat({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto space-y-3 py-4 min-h-[200px]">
+        <div
+          data-testid="demo-chat-messages"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y space-y-3 py-4"
+        >
           {messages.length === 0 && !error && (
             <p className="text-sm text-surface-500 text-center py-8">
               Ask {agent.name} something. This is a read-only demo - the agent
@@ -166,7 +200,7 @@ export default function DemoChat({
             <p className="text-[11px] text-surface-500 mt-1.5">
               {ownKey.trim()
                 ? 'Using your key for this chat. It lives only in this browser tab and is never saved on the server. Clear it to go back to the demo key.'
-                : 'No demo key is configured on this deployment, so paste your own provider key to chat. It lives only in this browser tab and is never saved on the server.'}
+                : 'The demo provider is unavailable right now, so paste your own provider key to chat. It lives only in this browser tab and is never saved on the server.'}
             </p>
           </div>
         ) : (
@@ -175,7 +209,7 @@ export default function DemoChat({
           </button>
         )}
         <p className="text-xs text-surface-500 mt-2 text-center">
-          Guest demo · 5 messages/min, 20/hour on the shared demo. Nothing you type is saved.
+          Guest demo · shared rate limit applies. Nothing you type is saved.
           {remaining?.minute != null && ` ${remaining.minute} left this minute.`}
         </p>
       </div>

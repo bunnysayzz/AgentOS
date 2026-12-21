@@ -41,6 +41,20 @@ public API.
 - `DELETE .../connectors/connections/{id}` removes the action tools
   and wipes the stored credential blob.
 
+GraphQL: the external API at `/graphql` lists connectors with
+`connectors(workspaceId)` (catalog, connection status, actions with
+read/write flags, never credentials) and runs actions with
+`invokeConnectorAction(workspaceId, connectionId, actionName, params)`.
+Read actions run at once (Member+, write-scoped API key). Write
+actions park as a pending approval binding the exact params and
+return `approval_required` with an approval id; a workspace member
+approves or rejects on the Connectors page (four-eyes: the
+requester cannot decide when another approver exists), requests
+expire after 24 hours, and `connectorApproval(workspaceId, approvalId)`
+polls the outcome. The REST twins are
+`GET .../connectors/approvals` and
+`POST .../connectors/approvals/{id}/approve|reject`.
+
 Roles: catalog is workspace-member readable, connect/disconnect is
 Admin+ (same as secrets and tool creation), test and run-action is
 Member+. Guests cannot use connectors.

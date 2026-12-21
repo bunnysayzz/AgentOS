@@ -93,6 +93,20 @@ _CSP = (
 )
 
 
+def _is_https(request: Request) -> bool:
+    """True for direct HTTPS or a proxy-terminated HTTPS request.
+
+    Heroku/Render terminate TLS and forward plain HTTP with
+    X-Forwarded-Proto: https; without honoring it HSTS never
+    shipped in production. Only the first hop value counts and
+    only the exact scheme name.
+    """
+    if request.url.scheme == "https":
+        return True
+    forwarded = request.headers.get("x-forwarded-proto", "")
+    return forwarded.split(",")[0].strip().lower() == "https"
+
+
 def _security_headers(request: Request) -> dict[str, str]:
     # The Firebase auth-helper proxy (/__/auth, /__/firebase) serves Google's
     # sign-in helper code on OUR origin. Those responses must NOT inherit the
@@ -101,7 +115,7 @@ def _security_headers(request: Request) -> dict[str, str]:
     # Google sign-in). Serve them exactly as upstream does (only HSTS added).
     if request.url.path.startswith("/__/"):
         headers: dict[str, str] = {}
-        if not settings.DEBUG and request.url.scheme == "https":
+        if not settings.DEBUG and _is_https(request):
             headers["Strict-Transport-Security"] = (
                 "max-age=31536000; includeSubDomains; preload"
             )
@@ -118,7 +132,7 @@ def _security_headers(request: Request) -> dict[str, str]:
         ),
     }
     # HSTS only makes sense over real HTTPS and must not lock out local dev.
-    if not settings.DEBUG and request.url.scheme == "https":
+    if not settings.DEBUG and _is_https(request):
         headers["Strict-Transport-Security"] = (
             "max-age=31536000; includeSubDomains; preload"
         )

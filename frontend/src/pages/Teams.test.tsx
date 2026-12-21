@@ -149,4 +149,31 @@ describe('Teams', () => {
       }),
     )
   })
+
+  it('guides to create an agent first when the workspace has none', async () => {
+    ;(fetchTeams as any).mockResolvedValue([])
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'owner' } })
+      if (url === '/workspaces/ws1/agents/') return Promise.resolve({ data: [] })
+      return Promise.resolve({ data: [] })
+    })
+    renderTeams()
+    const links = await screen.findAllByRole('link', { name: /create an agent first/i })
+    expect(links.length).toBeGreaterThanOrEqual(2)
+    for (const link of links) expect(link).toHaveAttribute('href', '/agents')
+    expect(screen.queryByText('New team')).not.toBeInTheDocument()
+    expect(screen.getByText(/Create an agent first, then come back/)).toBeInTheDocument()
+  })
+
+  it('hides create and run from viewers', async () => {
+    ;(fetchTeams as any).mockResolvedValue([])
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'viewer' } })
+      if (url === '/workspaces/ws1/agents/') return Promise.resolve({ data: agentList })
+      return Promise.resolve({ data: [] })
+    })
+    renderTeams()
+    expect(await screen.findByText(/Viewers can look/)).toBeInTheDocument()
+    expect(screen.queryByText('New team')).not.toBeInTheDocument()
+  })
 })

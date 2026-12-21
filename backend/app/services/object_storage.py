@@ -554,11 +554,11 @@ def storage_key_for_artifact(artifact: dict) -> str:
         return stored.split("://", 1)[1]
     if stored:
         return stored
-    name = artifact.get("name") or "artifact"
-    sanitized = "".join(c if c.isalnum() or c in "._-" else "_" for c in name)
+    # Fallback for rows with no stored path: key off the artifact
+    # id (a UUID), never the display name.
     return (
         f"workspaces/{artifact.get('workspace_id')}/artifacts/"
-        f"{sanitized}/v{artifact.get('version') or 1}"
+        f"{artifact.get('id')}/v{artifact.get('version') or 1}"
     )
 
 

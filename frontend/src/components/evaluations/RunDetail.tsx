@@ -98,6 +98,53 @@ export default function RunDetail({
         </div>
       )}
 
+      {/* Consistency across repeated trials. pass^k is the share of
+          cases that passed every trial; pass^1 is the single-trial
+          rate. The n label states the real sample size so a small
+          suite cannot read as a big measurement. */}
+      {run.summary && (run.summary.repeat_k != null || run.summary.pass_hat_k != null || (run.summary.per_case?.length ?? 0) > 0) && (
+        <div className="space-y-3" data-testid="eval-consistency">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <div className="p-3 rounded-xl bg-surface-800/50 border border-surface-700/30">
+              <p className="text-[11px] text-surface-500">pass^{run.summary.repeat_k ?? 1} (passed every trial)</p>
+              <p className="text-lg font-bold text-surface-100">
+                {run.summary.pass_hat_k != null ? `${Math.round(run.summary.pass_hat_k * 100)}%` : '-'}
+              </p>
+            </div>
+            <div className="p-3 rounded-xl bg-surface-800/50 border border-surface-700/30">
+              <p className="text-[11px] text-surface-500">pass^1 (single trial)</p>
+              <p className="text-lg font-bold text-surface-100">
+                {run.summary.pass_at_1 != null ? `${Math.round(run.summary.pass_at_1 * 100)}%` : '-'}
+              </p>
+            </div>
+            <div className="p-3 rounded-xl bg-surface-800/50 border border-surface-700/30 col-span-2 sm:col-span-1">
+              <p className="text-[11px] text-surface-500">Sample size</p>
+              <p className="text-sm font-medium text-surface-100 mt-1">
+                n = {(run.summary.per_case?.length ?? run.summary.total)} cases x k={run.summary.repeat_k ?? 1} trials
+                {(run.summary.per_case?.length ?? 0) > 0 && (
+                  <> ({run.summary.per_case!.reduce((sum, c) => sum + c.trials, 0)} trials total)</>
+                )}
+              </p>
+            </div>
+          </div>
+          {(run.summary.per_case?.length ?? 0) > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-surface-400 uppercase tracking-wide">Per-case consistency</p>
+              {run.summary.per_case!.map((c) => (
+                <div key={c.test_case_id} className="flex items-center justify-between gap-3 flex-wrap py-2 px-3 rounded-xl bg-surface-800/50 border border-surface-700/30">
+                  <span className="text-xs font-mono text-surface-400">{c.test_case_id.slice(0, 8)}</span>
+                  <span className="text-xs text-surface-300">
+                    {c.passed_trials}/{c.trials} trials passed
+                    {c.pass_hat_k != null && <> · pass^k {Math.round(c.pass_hat_k * 100)}%</>}
+                    {' · avg score '}{c.avg_score}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Regression banner */}
       {regression && (
         <div className={cn(
@@ -201,6 +248,9 @@ export default function RunDetail({
                       <XCircleIcon size={14} className="text-red-400" />
                     )}
                     <span className="text-xs font-mono text-surface-400">{res.test_case_id.slice(0, 8)}</span>
+                    {res.trial_index != null && (
+                      <span className="chip text-[10px]">trial #{res.trial_index}</span>
+                    )}
                   </div>
                   <span className={cn('chip text-[10px]', res.score >= 0.7 ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400')}>
                     {Math.round(res.score * 100)}%

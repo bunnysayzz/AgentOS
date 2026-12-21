@@ -9,15 +9,20 @@ import { ProviderAvatar } from '@/components/ProviderIcon'
 import { cn } from '@/utils/cn'
 import { fmtUsd, providerColor, providerLabel } from '@/components/mcp/mcpUi'
 import { keys } from '@/api/keys'
+import { useIsGuest } from '@/utils/guest'
 
 interface Call { id: string; model_name: string; provider: string; prompt_tokens: number; completion_tokens: number; cost_usd: number; created_at: string; status: string }
 
 /** Every LLM call the gateway tracked, newest first. Lives on the
  * Telemetry page now (calls are events); moved out of the MCP page. */
 export default function McpCalls() {
+  const isGuest = useIsGuest()
   const callsQuery = useQuery({
     queryKey: keys.mcpCalls,
     queryFn: () => api.get('/mcp/calls').then((r) => r.data),
+    // The calls ledger is account data. Guests used to fire this and
+    // get a raw 401 behind an empty state that said no calls yet.
+    enabled: !isGuest,
   })
 
   const callList: Call[] = Array.isArray(callsQuery.data) ? callsQuery.data : []
@@ -37,19 +42,41 @@ export default function McpCalls() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         <StatCard icon={PhoneIcon} label="Total Calls" value={callList.length} sub="all time" color="from-primary-500 to-primary-600" />
         <StatCard icon={ActivityIcon} label="Total Tokens" value={totalTokens.toLocaleString()} sub="in + out" color="from-amber-500 to-amber-600" />
-        <StatCard icon={DollarSignIcon} label="Total Cost" value={fmtUsd(totalCost)} sub={`avg ${callList.length ? (totalCost / callList.length).toFixed(6) : '0.000000'}/call`} color="from-emerald-500 to-emerald-600" />
+        <StatCard icon={DollarSignIcon} label="Total Cost" value={fmtUsd(totalCost)} sub={callList.length ? `avg $${(totalCost / callList.length).toFixed(6)} per call` : 'no calls yet'} color="from-emerald-500 to-emerald-600" />
         <StatCard icon={ClockIcon} label="Latest Call" value={latestCall ? latestCall.created_at?.slice(0, 10) : '-'} sub={latestCall?.model_name || 'no activity yet'} color="from-sky-500 to-sky-600" />
       </div>
 
-      {callsQuery.isLoading ? (
+      {isGuest ? (
+        <EmptyState
+          icon={<PhoneIcon size={26} />}
+          title="Calls need an account"
+          description="The LLM call ledger is account data, so guests do not see it in the demo. Sign in to see calls, tokens and cost together."
+          action={
+            <Link to="/login?next=/telemetry%3Ftab%3Dcalls&reason=Call+history+needs+an+account" className="btn-primary inline-flex w-fit items-center gap-2">
+              Sign in to see calls
+            </Link>
+          }
+        />
+      ) : callsQuery.isLoading ? (
         <TabSkeleton />
+      ) : callsQuery.isError ? (
+        <EmptyState
+          icon={<PhoneIcon size={26} />}
+          title="Could not load calls"
+          description="The call ledger did not answer. Try again in a moment."
+          action={
+            <button onClick={() => callsQuery.refetch()} className="btn-primary inline-flex w-fit items-center gap-2">
+              Retry
+            </button>
+          }
+        />
       ) : callList.length === 0 ? (
         <EmptyState
           icon={<PhoneIcon size={26} />}
           title="No calls yet"
           description="Start a chat or run an agent to see LLM calls tracked here."
           action={
-            <Link to="/playground" className="btn-primary flex items-center gap-2 mx-auto">
+            <Link to="/playground" className="btn-primary inline-flex w-fit items-center gap-2">
               <MessageSquareIcon size={15} />
               Open Playground
             </Link>

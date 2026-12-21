@@ -29,7 +29,9 @@ async def resolve_clone_gallery_agent(
     """Clone a gallery agent into my workspace. REST twin: POST .../gallery/{id}/clone."""
     ctx = info.context
     require_signed_in(ctx)
-    source = await agent_service.get_published_agent_by_id(ctx.db, str(id))
+    source = await agent_service.get_published_agent_by_id(
+        ctx.db, str(id), include_demo=False
+    )
     if source is None:
         raise _not_found("Gallery agent not found")
     if workspace_id is not None:

@@ -90,12 +90,15 @@ async def lifespan(app: FastAPI):
     credential only degrades data endpoints, never startup.
     """
     warmup_tasks = [
+        _spawn_bounded_warmup("schema version gate", _schema_gate_sync),
         _spawn_bounded_warmup("model registry seed", _seed_models_sync),
         _spawn_bounded_warmup("public content seed", _seed_public_content_sync),
+        _spawn_bounded_warmup("demo workspace seed", _seed_demo_workspace_sync),
         _spawn_bounded_warmup("execution reaper", _reap_sync),
         _spawn_bounded_warmup("agentrouter provider seed", _seed_agentrouter_sync),
         _spawn_bounded_warmup("deployment bootstrap", _deployment_bootstrap_sync),
         _spawn_bounded_warmup("clone dedupe", _dedupe_cloned_agents_sync),
+        _spawn_bounded_warmup("logs startup", _logs_startup_sync),
     ]
     if not settings.is_local_mode:
         # Firebase cert warmup fetches Google signing certs - meaningless
@@ -124,6 +127,21 @@ async def lifespan(app: FastAPI):
     # the attribute being absent means the lifespan never ran.
     app.state.scheduler_task = scheduler_task
     app.state.scheduler_error = scheduler_error
+
+    # Durable queue recovery on the main loop: jobs queued or leased
+    # by the previous process dispatch now, not at the next scheduler
+    # tick. Best-effort and bounded by the queue's own claim/lease
+    # rules; the scheduler tick keeps recovering after this.
+    if settings.RUN_QUEUE_ENABLED:
+        async def _recover_queue():
+            try:
+                from app.services import run_queue
+
+                await run_queue.recover_once(make_db())
+            except Exception as e:
+                print(f"⚠️  Run queue recovery skipped: {e}")
+
+        asyncio.create_task(_recover_queue())
 
     # Hourly demo reset: the public demo workspace is re-seeded to seed
     # state every hour, so the guest banner's "data resets hourly" is
@@ -212,6 +230,30 @@ def _spawn_bounded_warmup(label: str, fn) -> asyncio.Task:
     return asyncio.create_task(runner())
 
 
+def _schema_gate_sync() -> None:
+    """Boot schema check: migrate older data, stamp, refuse newer.
+
+    Bounded warmup like the rest, so a slow store never blocks the
+    port bind. Refusal is enforced on the request path (schema gate
+    middleware + /ready), not by killing the process: /health stays
+    up so the operator can see the instance and read the log line.
+    A store error here just logs; the middleware check fails open
+    while the store is unreachable and retries on its cache expiry.
+    """
+    from app.core import schema_gate
+
+    verdict = schema_gate.migrate_and_stamp(
+        make_db(),
+        settings.VERSION,
+        allow_newer=settings.AGENTOS_ALLOW_NEWER_SCHEMA,
+    )
+    reset_schema_gate_cache()
+    print(
+        f"\U0001f9ed Schema gate: {verdict['status']} "
+        f"(stored {verdict['stored']}, supported {verdict['supported']})"
+    )
+
+
 def _deployment_bootstrap_sync() -> None:
     """First-boot deployment chores (best-effort, bounded like other warmups).
 
@@ -297,6 +339,31 @@ def _seed_public_content_sync() -> None:
         _asyncio.run(demo_service.seed_public_content(make_db()))
     except Exception as e:
         print(f"⚠️  Public content seed skipped: {e}")
+
+
+def _seed_demo_workspace_sync() -> None:
+    """Seed the public demo workspace at boot when demo mode is on.
+
+    The demo used to seed lazily on the first guest hit, so on an
+    ephemeral demo deploy /health/features reported demo "missing"
+    after every restart until a guest arrived, even though the demo
+    itself worked. Seeding in a bounded warmup keeps health honest
+    from boot and makes the first guest hit a plain read. Idempotent:
+    an existing demo workspace is returned, never duplicated. Skipped
+    when the operator turned demo mode off.
+    """
+    import asyncio as _asyncio
+
+    try:
+        from app.core import deployment
+        from app.services import demo_service
+
+        db = make_db()
+        if not deployment.is_demo_enabled(db):
+            return
+        _asyncio.run(demo_service.ensure_demo_workspace(db))
+    except Exception as e:
+        print(f"⚠️  Demo workspace seed skipped: {e}")
 
 
 def _seed_agentrouter_sync() -> None:
@@ -459,6 +526,26 @@ def _warm_certs_sync() -> None:
     _fetch_firebase_certs()
 
 
+def _logs_startup_sync() -> None:
+    """Register the log delivery worker, recover the outbox, prune
+    retention and emit the startup event. Best-effort like every
+    warmup: logging must never block boot."""
+    try:
+        from app.services import log_service
+
+        log_service.register_db_factory(make_db)
+        db = make_db()
+        log_service.recover_outbox(db)
+        log_service.prune(db)
+        log_service.emit(
+            db, "app.started", component="app",
+            message=f"AgentOS {settings.VERSION} started",
+            attributes={"mode": settings.AGENTOS_MODE},
+        )
+    except Exception as e:  # noqa: BLE001
+        print(f"Logs startup skipped: {e}")
+
+
 def _reap_sync() -> None:
     """Reap executions orphaned by a previous process restart."""
     import asyncio as _asyncio
@@ -483,43 +570,76 @@ def _dedupe_cloned_agents_sync() -> None:
 
 
 async def _reap_orphaned_executions(db: AnyDB | None = None) -> None:
-    """Fail executions still in-flight from before a restart.
+    """Recover executions still in-flight from before a restart.
 
-    Pass a ``db`` handle for tests; defaults to the live Firestore wrapper.
+    Resumable rows are requeued on the durable run queue (agent runs
+    resume from their checkpoint, workflow executions from their
+    snapshot) instead of being failed outright: a deploy is not a
+    user error. Only rows that cannot be rebuilt (no agent, no
+    input, workflow and snapshot both gone, child/gateway rows) are
+    failed, with the same telemetry and webhook the old reaper sent.
+    Approval-parked and paused runs are left alone, and a run waiting
+    on an approval decision is parked, never auto-approved.
+
+    Pass a ``db`` handle for tests; defaults to the live wrapper.
+    Targeted status queries only: in-flight rows, never full scans.
     """
     from datetime import datetime, timedelta, timezone
 
     from app.core.enums import ExecutionStatus, WorkflowExecutionStatus
-    from app.services import agent_service, workflow_service
+    from app.services import agent_service, run_queue, workflow_service
 
     db = db or make_db()
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
     reaped = 0
+    requeued = 0
 
-    # Agent runs that have been idle since before the cutoff. Use
-    # started_at (falling back to created_at for never-started PENDING rows)
-    # so a long-queued run that only just began is not reaped. T7: the
-    # run row is the execution row, so reaping it reaps the execution.
-    # Approval-parked and paused runs are left alone, as before.
-    # A reaped run gets a telemetry event and a webhook, so the flip
-    # shows up somewhere besides the row itself.
     from app.services import agent_runtime, outbound_webhooks, run_store
+    from app.services.execution_engine import schedule
 
-    for row in db.query(run_store.RUNS):
-        if row.get("status") not in (
-            ExecutionStatus.RUNNING.value,
-            ExecutionStatus.PENDING.value,
-        ):
-            continue
-        if (row.get("started_at") or row.get("created_at") or "") < cutoff:
+    def _idle(row: dict) -> bool:
+        # started_at (falling back to created_at for never-started
+        # PENDING rows), so a long-queued run that only just began
+        # is not touched.
+        return (row.get("started_at") or row.get("created_at") or "") < cutoff
+
+    for status in (ExecutionStatus.PENDING.value, ExecutionStatus.RUNNING.value):
+        for row in db.query(run_store.RUNS, "status", status):
+            if not _idle(row):
+                continue
+            if row.get("pending_approval") and not row.get("approval_decision"):
+                row["status"] = ExecutionStatus.AWAITING_APPROVAL.value
+                run_store.save_run(db, row)
+                continue
+            desc = run_queue.orphan_descriptor_for_run(row)
+            agent = None
+            if desc is not None:
+                agent = await agent_service.get_agent_by_id(db, str(row["agent_id"]))
+                if agent is None or agent.get("deleted_at"):
+                    desc = None
+            if desc is not None:
+                if run_queue.active_job(db, desc["kind"], desc["target_id"]) is None:
+                    job = run_queue.enqueue(db, desc)
+                    if job is not None:
+                        schedule(
+                            db,
+                            lambda job=job: run_queue.dispatch(db, job),
+                            job=desc,
+                        )
+                        requeued += 1
+                continue
+            if row.get("parent_run_id"):
+                # Child runs are driven by their parent; the parent
+                # recovery re-delegates or fails honestly. Failing the
+                # child here would race that.
+                continue
             error = "Execution interrupted by service restart"
             run_store.finish_run(
                 db, row, ExecutionStatus.FAILED.value,
                 error_message=error,
             )
             try:
-                agent = None
-                if row.get("agent_id"):
+                if agent is None and row.get("agent_id"):
                     agent = await agent_service.get_agent_by_id(db, str(row["agent_id"]))
                 if agent is not None:
                     await agent_runtime._record_run_telemetry(db, row, agent, "failed", error)
@@ -541,16 +661,34 @@ async def _reap_orphaned_executions(db: AnyDB | None = None) -> None:
                 pass
             reaped += 1
 
-    # Same for workflow executions (respect approvals - leave those parked).
-    # A reaped execution is failed through the service (totals included)
-    # with a telemetry event and a webhook, not a bare status write.
-    for row in db.query(workflow_service.WORKFLOW_EXECUTIONS):
-        if row.get("status") not in (
-            WorkflowExecutionStatus.RUNNING.value,
-            WorkflowExecutionStatus.PENDING.value,
-        ):
-            continue
-        if (row.get("started_at") or row.get("created_at") or "") < cutoff:
+    for status in (
+        WorkflowExecutionStatus.PENDING.value,
+        WorkflowExecutionStatus.RUNNING.value,
+    ):
+        for row in db.query(workflow_service.WORKFLOW_EXECUTIONS, "status", status):
+            if not _idle(row):
+                continue
+            workflow = await workflow_service.get_workflow_by_id(
+                db, str(row.get("workflow_id") or "")
+            )
+            has_snapshot = bool((row.get("run_definition") or {}).get("dag_definition"))
+            if workflow is not None or has_snapshot:
+                desc = run_queue.descriptor(
+                    "workflow_execution", str(row["id"]),
+                    (row.get("run_definition") or {}).get("workspace_id")
+                    or (workflow or {}).get("workspace_id"),
+                    {"from_node": row.get("from_node")},
+                )
+                if run_queue.active_job(db, desc["kind"], desc["target_id"]) is None:
+                    job = run_queue.enqueue(db, desc)
+                    if job is not None:
+                        schedule(
+                            db,
+                            lambda job=job: run_queue.dispatch(db, job),
+                            job=desc,
+                        )
+                        requeued += 1
+                continue
             error = "Execution interrupted by service restart"
             await workflow_service.fail_execution(db, row, error)
             try:
@@ -567,15 +705,21 @@ async def _reap_orphaned_executions(db: AnyDB | None = None) -> None:
             )
             reaped += 1
 
+    if requeued:
+        print(f"♻️  Requeued {requeued} orphaned execution(s) on the durable run queue")
     if reaped:
         print(f"♻️  Reaped {reaped} orphaned execution(s) from the previous run")
-
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
     description="Production-grade IDE for agentic AI systems",
     lifespan=lifespan,
+    # Interactive docs and the OpenAPI schema are a full API map:
+    # DEBUG installs only, never a public production surface.
+    docs_url="/docs" if settings.DEBUG else None,
+    redoc_url="/redoc" if settings.DEBUG else None,
+    openapi_url="/openapi.json" if settings.DEBUG else None,
 )
 
 
@@ -713,6 +857,66 @@ async def _graphql_pre_setup_allowed(request: Request) -> bool:
     )
 
 
+from app.services.auth_service import EmailChangeNotAllowedError as _EmailChangeError
+
+
+@app.exception_handler(_EmailChangeError)
+async def _email_change_handler(request: Request, exc: _EmailChangeError):
+    return JSONResponse(status_code=400, content={"detail": exc.message})
+
+
+def _is_session_only_path(method: str, path: str) -> bool:
+    """REST operations an API key must never perform, any scope.
+
+    Account security (2FA setup/disable/backup codes), profile
+    update, invite accept/decline, workspace creation and provider
+    probes (stored-key spend) need a signed-in session. Central
+    path check so routes in files other work owns stay covered.
+    """
+    import re as _re
+
+    prefix = settings.API_V1_PREFIX
+    if not path.startswith(prefix + "/"):
+        return False
+    rest = path[len(prefix):].rstrip("/") or "/"
+    if method == "POST" and rest in (
+        "/auth/2fa/setup",
+        "/auth/2fa/verify-setup",
+        "/auth/2fa/disable",
+        "/auth/2fa/backup-codes/regenerate",
+        "/workspaces",
+        "/invites/accept",
+    ):
+        return True
+    if method == "PATCH" and _re.fullmatch(r"/users/[^/]+", rest):
+        return True
+    if method == "POST" and _re.fullmatch(
+        r"/(invites/[^/]+/(accept|decline)|invites/by-id/[^/]+/decline"
+        r"|workspaces/[^/]+/team/invites/accept)",
+        rest,
+    ):
+        return True
+    if method == "POST" and _re.fullmatch(
+        r"/(mcp/providers/[^/]+/(fetch-models|test)"
+        r"|workspaces/[^/]+/providers/[^/]+/(fetch-models|test))",
+        rest,
+    ):
+        return True
+    return False
+
+
+@app.middleware("http")
+async def session_only_api_key_gate(request: Request, call_next):
+    if request.headers.get("x-api-key") and _is_session_only_path(
+        request.method, request.url.path
+    ):
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "API keys cannot do this. Sign in instead."},
+        )
+    return await call_next(request)
+
+
 @app.middleware("http")
 async def setup_gate(request: Request, call_next):
     path = request.url.path
@@ -745,6 +949,76 @@ async def setup_gate(request: Request, call_next):
     return response
 
 
+# ─── Schema version gate ──────────────────────────────────────
+# Data stamped with a newer schema_version than this code supports
+# (a rollback across a schema bump, or a restore from a newer
+# backup) must not be served by old code: it would misread and then
+# overwrite newer documents. The API answers 503 until the operator
+# upgrades the code or restores a matching backup. /health is not
+# gated, so the instance stays visible; /ready reports the verdict.
+# The check is cached 60s and fails OPEN on a DB error, like the
+# setup gate: an unreachable store degrades data endpoints anyway,
+# it must not also brick the process. Only a proven too-new, invalid
+# or not-yet-migrated stamp blocks. See app/core/schema_gate.py and
+# docs/UPDATING.md.
+_schema_gate_cache: dict = {"ts": None, "verdict": None}
+
+
+def reset_schema_gate_cache() -> None:
+    """Drop the cached gate verdict (boot stamp, tests)."""
+    _schema_gate_cache.update({"ts": None, "verdict": None})
+
+
+def _schema_verdict() -> dict | None:
+    """Cached gate verdict, or None when the store cannot be read.
+
+    A failed read is cached too: a dead store must not turn every
+    request into a fresh connection attempt.
+    """
+    now = _time.monotonic()
+    if _schema_gate_cache["ts"] is not None and now - _schema_gate_cache["ts"] < 60:
+        return _schema_gate_cache["verdict"]
+    verdict = None
+    try:
+        from app.core import schema_gate
+
+        db, gen = _open_db()
+        try:
+            verdict = schema_gate.check_schema(
+                db, allow_newer=settings.AGENTOS_ALLOW_NEWER_SCHEMA
+            )
+        finally:
+            gen.close()
+    except Exception as e:
+        print(f"⚠️  Schema gate check skipped (DB unreachable): {e}")
+        verdict = None
+    _schema_gate_cache.update({"ts": now, "verdict": verdict})
+    return verdict
+
+
+@app.middleware("http")
+async def schema_gate_middleware(request: Request, call_next):
+    path = request.url.path
+    if path.startswith((settings.API_V1_PREFIX + "/", "/graphql")):
+        verdict = _schema_verdict()
+        if verdict and verdict["status"] in ("too_new", "invalid", "needs_migration"):
+            detail = verdict.get("detail") or (
+                f"Stored data is at schema_version {verdict['stored']} and "
+                f"this code supports {verdict['supported']}; migration has "
+                "not completed yet. Check the boot log, or see docs/UPDATING.md."
+            )
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "detail": detail,
+                    "schema_too_new": verdict["status"] == "too_new",
+                    "schema_version_stored": verdict["stored"],
+                    "schema_version_supported": verdict["supported"],
+                },
+            )
+    return await call_next(request)
+
+
 # ─── Real MCP protocol server ────────────────────────────────
 # External MCP clients (Claude Desktop, Cursor, MCP Inspector…) connect at
 # /mcp via the Streamable HTTP transport. Auth: Bearer API key, or the
@@ -755,9 +1029,9 @@ def _request_origin(scope, headers) -> str:
     """Public origin of this deployment, derived from the request, never hardcoded.
 
     Behind a proxy (Heroku, Render) the app sees plain http, so the scheme
-    comes from X-Forwarded-Proto when the proxy sets it, the same way
-    demo.py reads X-Forwarded-For. Only used to render a URL in the
-    landing page, never for auth.
+    comes from X-Forwarded-Proto when the proxy sets it. Only used to
+    render a URL in the landing page, never for auth or rate limits
+    (those resolve the client from the trusted proxy hop).
     """
     host = headers.get("host", "")
     if not host:
@@ -766,8 +1040,17 @@ def _request_origin(scope, headers) -> str:
         headers.get("x-forwarded-proto", scope.get("scheme", "http") or "http")
         .split(",")[0]
         .strip()
+        .lower()
         or "http"
     )
+    if scheme not in ("http", "https"):
+        scheme = "http"
+    # Host is attacker-controlled: only a plain hostname[:port]
+    # may be reflected into the page, never markup or quotes.
+    import re as _re
+
+    if not _re.fullmatch(r"[A-Za-z0-9.\-]+(:[0-9]{1,5})?", host):
+        return ""
     return f"{scheme}://{host}"
 
 
@@ -1046,10 +1329,13 @@ async def health_check():
     Orchestrators use this for liveness (restart if it fails) and
     ``/ready`` for readiness (do not send traffic until it passes).
     """
+    from app.core.schema_gate import CURRENT_SCHEMA_VERSION
+
     return {
         "status": "healthy",
         "version": settings.VERSION,
         "service": settings.PROJECT_NAME,
+        "schema_version_supported": CURRENT_SCHEMA_VERSION,
     }
 
 
@@ -1095,13 +1381,24 @@ async def readiness_check():
     from fastapi.responses import JSONResponse
 
     ok, detail = _db_ready()
+    # Schema gate verdict rides along: too-new / invalid / pending
+    # migration data is not ready to serve, even when the store
+    # answers. Unstamped (boot stamp pending) and an unreadable
+    # verdict do not flap readiness.
+    verdict = _schema_verdict() if ok else None
+    schema_blocked = bool(
+        verdict and verdict["status"] in ("too_new", "invalid", "needs_migration")
+    )
     body = {
-        "status": "ready" if ok else "not_ready",
+        "status": "ready" if ok and not schema_blocked else "not_ready",
         "version": settings.VERSION,
         "storage_backend": settings.effective_storage_backend,
         "detail": detail,
+        "schema": verdict,
     }
-    return JSONResponse(status_code=200 if ok else 503, content=body)
+    return JSONResponse(
+        status_code=200 if ok and not schema_blocked else 503, content=body
+    )
 
 
 @app.api_route("/health/db", methods=["GET", "HEAD"])
@@ -1182,7 +1479,11 @@ def _public_origin(request: Request) -> str:
     """
     if settings.public_url:
         return settings.public_url
-    return str(request.base_url).rstrip("/")
+    # Escape the reflected origin: Host headers are untrusted and
+    # this value lands in XML and plain-text responses.
+    from xml.sax.saxutils import escape as _xml_escape
+
+    return _xml_escape(str(request.base_url).rstrip("/"), {'"': "&quot;"})
 
 
 # Paths the SPA serves, for the generated sitemap (same six pages the
@@ -1254,7 +1555,12 @@ if frontend_dist is not None:
 
 @app.api_route("/admin", methods=["GET", "HEAD"], include_in_schema=False)
 async def admin_console():
-    """Backend admin console - the interactive API docs (Swagger UI)."""
+    """Backend admin console - the interactive API docs (Swagger UI).
+
+    DEBUG only, same gate as /docs itself.
+    """
+    if not settings.DEBUG:
+        raise HTTPException(status_code=404, detail="Not found")
     return RedirectResponse("/docs")
 
 

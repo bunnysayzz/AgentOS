@@ -303,6 +303,7 @@ class InviteCreateInput:
 
     email: str
     role: str | None = UNSET
+    reauth_token: str | None = UNSET
 
 
 # ─── Providers (PR 8) ───────────────────────────────────
@@ -551,6 +552,7 @@ class ContinueRunInput:
     decision: str | None = UNSET
     edited_args: JSON | None = UNSET
     note: str | None = UNSET
+    approval_id: str | None = UNSET
 
 
 @strawberry.input

@@ -1,12 +1,26 @@
 # AgentOS Studio - single-service self-host (production compose)
 # Uses the root Dockerfile: one container serves the React frontend and the
-# FastAPI backend on one URL. Data lives in Cloud Firestore, so there is no
-# database container. This is different from docker-compose.yml, which is
-# the two-service local dev setup (backend + frontend on separate ports).
+# FastAPI backend on one URL. This is different from docker-compose.yml,
+# which is the two-service local dev setup (backend + frontend on
+# separate ports).
+#
+# Storage is your choice (docs/STORAGE_BACKENDS.md): Firestore, SQLite,
+# Postgres, MySQL or Mongo. Firebase is only needed for the Firestore
+# backend and Google Sign-In; local mode and the SQL/Mongo backends run
+# with no Firebase project at all. The named volume below holds the
+# SQLite file and local-disk artifacts, so that data survives
+# `docker compose down` and image upgrades. It is only removed by
+# `docker compose down -v`, which deletes your data: back up first.
 #
 #   cp backend/.env.example backend/.env   # fill in the secrets
 #   docker compose -f docker-compose.prod.yml up --build -d
 #   # -> http://localhost:8000  (health: /health)
+#
+# Released images are published to GHCR on each release tag. To run
+# one instead of building, replace the build block with:
+#   image: ghcr.io/bunnysayzz/agentos:<version>
+# Pin the digest from the release artifact for exact rollbacks
+# (docs/DEPLOYMENT.md).
 services:
   agentos:
     build:
@@ -18,4 +32,16 @@ services:
       - backend/.env
     environment:
       - PORT=${PORT:-8000}
+      # Keep the SQLite file and local artifacts inside the named
+      # volume even if the image layout changes. These win over
+      # backend/.env; edit them here if you need other paths, and
+      # keep them under /srv/backend/data so they stay in the volume.
+      - SQLITE_PATH=/srv/backend/data/agentos.db
+      - ARTIFACT_STORAGE_PATH=/srv/backend/data/artifacts
+      - WORKSPACE_STORAGE_PATH=/srv/backend/data/workspaces
+    volumes:
+      - agentos_data:/srv/backend/data
     restart: unless-stopped
+
+volumes:
+  agentos_data:

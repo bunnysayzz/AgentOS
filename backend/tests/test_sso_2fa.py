@@ -219,9 +219,19 @@ async def test_sso_callback_creates_user(client, sso_env, fake_idp, firestore_cl
     )
     assert resp.status_code == 302, resp.text
     location = resp.headers["location"]
-    assert location.startswith("http://test/login?sso_token=")
+    assert location.startswith("http://test/login?sso_code=")
+    assert "sso_token" not in location
     query = parse_qs(urlparse(location).query)
-    token = query["sso_token"][0]
+    exchange = await client.post(
+        "/api/v1/auth/sso/exchange", json={"code": query["sso_code"][0]}
+    )
+    assert exchange.status_code == 200, exchange.text
+    token = exchange.json()["access_token"]
+    # The code is single-use.
+    replay = await client.post(
+        "/api/v1/auth/sso/exchange", json={"code": query["sso_code"][0]}
+    )
+    assert replay.status_code == 401
     # The token opens the API and the user is the SSO account.
     me = await client.get(
         "/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}
@@ -244,7 +254,10 @@ async def test_sso_callback_second_login_links_same_user(client, sso_env, fake_i
         f"/api/v1/auth/sso/callback?code=c1&state={state}", follow_redirects=False
     )
     assert first.status_code == 302
-    first_id = parse_qs(urlparse(first.headers["location"]).query)["sso_token"][0]
+    first_code = parse_qs(urlparse(first.headers["location"]).query)["sso_code"][0]
+    first_id = (
+        await client.post("/api/v1/auth/sso/exchange", json={"code": first_code})
+    ).json()["access_token"]
 
     state2, nonce2 = await _start_sso_login(client)
     fake_idp["set_token"](_id_token(fake_idp["private_pem"], nonce2))
@@ -252,7 +265,10 @@ async def test_sso_callback_second_login_links_same_user(client, sso_env, fake_i
         f"/api/v1/auth/sso/callback?code=c2&state={state2}", follow_redirects=False
     )
     assert second.status_code == 302
-    second_token = parse_qs(urlparse(second.headers["location"]).query)["sso_token"][0]
+    second_code = parse_qs(urlparse(second.headers["location"]).query)["sso_code"][0]
+    second_token = (
+        await client.post("/api/v1/auth/sso/exchange", json={"code": second_code})
+    ).json()["access_token"]
     me = await client.get(
         "/api/v1/auth/me", headers={"Authorization": f"Bearer {second_token}"}
     )

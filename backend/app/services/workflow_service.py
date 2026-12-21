@@ -237,6 +237,20 @@ async def _validate_agent_subslots(
             ntype = (node.get("type") or "").lower()
             config = node.get("config") or {}
             if ntype in ("agent", "agent_call"):
+                # The agent binding itself is workspace-scoped: an id
+                # from another workspace used to save and run here.
+                agent_id = config.get("agent_id")
+                # The all-zero id is the canvas placeholder for an
+                # unbound node: it saves as a draft and fails loudly
+                # at run time, it is not a cross-workspace reference.
+                if agent_id and str(agent_id) != "00000000-0000-0000-0000-000000000000":
+                    agent = await agent_service.get_agent_by_id(db, str(agent_id))
+                    if agent is None or str(agent.get("workspace_id") or "") != str(workspace_id):
+                        errors.append(
+                            f"Node '{nid}' ({node.get('name') or nid}): agent "
+                            f"'{agent_id}' does not exist in this workspace "
+                            "(deleted or from another workspace)"
+                        )
                 for tid in config.get("tool_ids") or []:
                     tool = await tool_registry.resolve_tool(
                         db, str(workspace_id), str(tid), mcp_tools=mcp_tools
@@ -248,6 +262,29 @@ async def _validate_agent_subslots(
                             "this workspace (deleted, disabled, or from "
                             "another workspace)"
                         )
+            elif ntype == "team":
+                team_id = node.get("team_id") or config.get("team_id")
+                if team_id and str(team_id) != "00000000-0000-0000-0000-000000000000":
+                    from app.services import agent_team_service
+
+                    team = await agent_team_service.get_team_by_id(db, str(team_id))
+                    if team is None or str(team.get("workspace_id") or "") != str(workspace_id):
+                        errors.append(
+                            f"Node '{nid}' ({node.get('name') or nid}): team "
+                            f"'{team_id}' does not exist in this workspace "
+                            "(deleted or from another workspace)"
+                        )
+            elif ntype == "prompt" and config.get("prompt_id") and str(config["prompt_id"]) != "00000000-0000-0000-0000-000000000000":
+                prompt = await prompt_service.get_prompt_by_id(db, str(config["prompt_id"]))
+                if prompt is None or not (
+                    str(prompt.get("workspace_id") or "") == str(workspace_id)
+                    or prompt.get("is_public")
+                ):
+                    errors.append(
+                        f"Node '{nid}' ({node.get('name') or nid}): prompt "
+                        f"'{config['prompt_id']}' does not exist in this "
+                        "workspace (deleted or from another workspace)"
+                    )
             elif ntype in ("loop", "iteration"):
                 await check(config.get("nodes") or [])
 
@@ -1109,12 +1146,72 @@ async def _node_is_write_tool(db: AnyDB, node: dict) -> bool:
     return str(tool.get("slug") or "").strip().lower() not in READ_ONLY_BUILTIN_TOOL_SLUGS
 
 
-async def _write_nodes(db: AnyDB, nodes: list[dict]) -> list[dict]:
+async def _agent_has_write_tool(db: AnyDB, agent: dict) -> bool:
+    """True when any tool bound to the agent writes outside AgentOS."""
+    from app.services import tool_service
+
+    for tool_id in agent.get("tool_ids") or []:
+        tid = str(tool_id)
+        if tid.startswith("mcp:"):
+            # MCP tools can write; preflight cannot prove read-only.
+            return True
+        tool = await tool_service.get_tool_by_id(db, tid)
+        if tool is None:
+            continue
+        params = tool.get("parameters") or {}
+        if params.get("connector_action"):
+            # Connector tools carry their write flag on the row.
+            if params.get("connector_write"):
+                return True
+            continue
+        if str(tool.get("slug") or "").strip().lower() not in READ_ONLY_BUILTIN_TOOL_SLUGS:
+            return True
+    return False
+
+
+async def _team_like_agents(db: AnyDB, workspace_id: str, node: dict) -> list[dict]:
+    """Supervisor plus member agents of a team/orchestrator node."""
+    from app.core.collections import AGENT_TEAMS, ORCHESTRATORS
+
+    config = node.get("config") or {}
+    ntype = (node.get("type") or "").lower()
+    if ntype == "team":
+        row_id = str(node.get("team_id") or config.get("team_id") or "")
+        coll = AGENT_TEAMS
+    else:
+        row_id = str(node.get("orchestrator_id") or config.get("orchestrator_id") or "")
+        coll = ORCHESTRATORS
+    if not row_id:
+        return []
+    row = db.get(coll, row_id)
+    if (
+        row is None
+        or row.get("deleted_at")
+        or str(row.get("workspace_id") or "") != str(workspace_id)
+    ):
+        return []
+    agent_ids = [row.get("supervisor_agent_id")]
+    agent_ids += [m.get("agent_id") for m in row.get("members") or []]
+    agents = []
+    for agent_id in agent_ids:
+        if not agent_id:
+            continue
+        agent = await agent_service.get_agent_by_id(db, str(agent_id))
+        if agent is not None and str(agent.get("workspace_id") or "") == str(workspace_id):
+            agents.append(agent)
+    return agents
+
+
+async def _write_nodes(
+    db: AnyDB, nodes: list[dict], workspace_id: str = ""
+) -> list[dict]:
     """Nodes whose run writes outside AgentOS, in DAG order.
 
-    Deliver nodes (slack/webhook/email) and tool nodes that are not
-    read-only. A loop counts as a write when any node in its body
-    writes: one confirmation covers all iterations (plan section 7.3).
+    Deliver nodes, tool nodes that are not read-only, agent nodes
+    whose bound tools write, and team/orchestrator nodes with any
+    member holding a write tool. A loop or iteration counts as a
+    write when any node in its body writes: one confirmation covers
+    all iterations (plan section 7.3).
     """
     found: list[dict] = []
     for node in nodes or []:
@@ -1124,14 +1221,104 @@ async def _write_nodes(db: AnyDB, nodes: list[dict]) -> list[dict]:
             channel = str(config.get("channel") or "").lower()
             if channel in ("slack", "webhook", "email"):
                 found.append(node)
-        elif ntype == "tool":
+        elif ntype in ("tool", "tool_call"):
             if await _node_is_write_tool(db, node):
                 found.append(node)
-        elif ntype == "loop":
+        elif ntype in ("agent", "agent_call"):
+            agent_id = str(config.get("agent_id") or "").strip()
+            agent = (
+                await agent_service.get_agent_by_id(db, agent_id)
+                if agent_id else None
+            )
+            if agent is not None and (
+                not workspace_id
+                or str(agent.get("workspace_id") or "") == str(workspace_id)
+            ):
+                effective = dict(agent)
+                if "tool_ids" in config:
+                    effective["tool_ids"] = config.get("tool_ids") or []
+                if await _agent_has_write_tool(db, effective):
+                    found.append(node)
+        elif ntype in ("team", "orchestrator"):
+            for agent in await _team_like_agents(db, workspace_id, node):
+                if await _agent_has_write_tool(db, agent):
+                    found.append(node)
+                    break
+        elif ntype in ("loop", "iteration"):
             body = config.get("nodes") or []
-            if isinstance(body, list) and await _write_nodes(db, body):
+            if isinstance(body, list) and await _write_nodes(
+                db, body, workspace_id
+            ):
                 found.append(node)
     return found
+
+
+def _loop_iterations(node: dict) -> int:
+    config = node.get("config") or {}
+    for key in ("iterations", "max_iterations", "count", "repeat"):
+        value = config.get(key)
+        if isinstance(value, (int, float)) and value > 0:
+            return max(1, min(int(value), 100))
+    items = config.get("items")
+    if isinstance(items, list) and items:
+        return max(1, min(len(items), 100))
+    return 1
+
+
+async def _estimate_nodes_cost(
+    db: AnyDB, workspace_id: str, nodes: list[dict]
+) -> float:
+    """Cost estimate across agent, team, orchestrator and loop nodes."""
+    from app.services.guardrails import estimate_call_cost_usd
+
+    def agent_cost(agent: dict | None, config: dict) -> float:
+        model = "gpt-4o"
+        max_tokens = config.get("max_tokens")
+        prompt_text = ""
+        if agent is not None:
+            model = str(agent.get("model_name") or model)
+            if max_tokens is None:
+                max_tokens = (agent.get("config") or {}).get("max_tokens")
+            prompt_text = str(agent.get("system_prompt") or "")
+        override = config.get("model_override") or {}
+        if isinstance(override, dict) and override.get("model"):
+            model = str(override["model"])
+        if config.get("prompt"):
+            prompt_text = str(config.get("prompt"))
+        elif config.get("instructions"):
+            prompt_text = str(config.get("instructions"))
+        messages = [{"content": prompt_text}] if prompt_text else []
+        try:
+            return estimate_call_cost_usd(model, messages, max_tokens)
+        except Exception:
+            return 0.0
+
+    total = 0.0
+    for node in nodes or []:
+        ntype = (node.get("type") or "").lower()
+        config = node.get("config") or {}
+        if ntype in ("agent", "agent_call"):
+            agent = None
+            agent_id = str(config.get("agent_id") or "").strip()
+            if agent_id:
+                candidate = await agent_service.get_agent_by_id(db, agent_id)
+                # A cross-workspace agent never runs here, so it
+                # must not move the estimate either.
+                if candidate is not None and str(
+                    candidate.get("workspace_id") or ""
+                ) == str(workspace_id):
+                    agent = candidate
+            total += agent_cost(agent, config)
+        elif ntype in ("team", "orchestrator"):
+            for agent in await _team_like_agents(db, workspace_id, node):
+                total += agent_cost(agent, {})
+        elif ntype in ("loop", "iteration"):
+            body = config.get("nodes") or []
+            if isinstance(body, list):
+                total += _loop_iterations(node) * await _estimate_nodes_cost(
+                    db, workspace_id, body
+                )
+    return total
 
 
 async def compute_test_preflight(
@@ -1139,15 +1326,16 @@ async def compute_test_preflight(
 ) -> dict:
     """Pre-flight numbers for a test run (canvas C7, plan 7.1).
 
-    Returns the write-node list (tool nodes that are not read-only
-    plus deliver nodes), the cost estimate for the agent nodes in
-    scope, and the workspace budget with remaining daily/monthly
+    Returns the write-node list (deliver nodes, write tool nodes,
+    agent/team/orchestrator nodes holding write tools, loops over
+    any of those), the cost estimate for every model-calling node
+    in scope with loop iterations multiplied in, and the workspace
+    budget with remaining daily/monthly
     amounts. ``blocked`` is True when the estimate would exceed the
     remaining budget under a hard limit, or the limit is already hit.
     ``from_node`` scopes the estimate to a single-node re-run.
     """
     from app.services import budget_service
-    from app.services.guardrails import estimate_call_cost_usd
 
     dag = workflow.get("dag_definition") or {}
     nodes = dag.get("nodes") or []
@@ -1155,38 +1343,8 @@ async def compute_test_preflight(
     scope = set(_downstream_node_ids(nodes, edges, str(from_node))) if from_node else None
     in_scope = [n for n in nodes if scope is None or n.get("id") in scope]
 
-    write_nodes = await _write_nodes(db, in_scope)
-    estimate = 0.0
-    for node in in_scope:
-        if (node.get("type") or "").lower() not in ("agent", "agent_call"):
-            continue
-        config = node.get("config") or {}
-        model = "gpt-4o"
-        max_tokens = config.get("max_tokens")
-        prompt_text = ""
-        agent_id = str(config.get("agent_id") or "").strip()
-        if agent_id:
-            agent = await agent_service.get_agent_by_id(db, agent_id)
-            if agent is not None:
-                model = str(agent.get("model_name") or model)
-                if max_tokens is None:
-                    max_tokens = (agent.get("config") or {}).get("max_tokens")
-                prompt_text = str(agent.get("system_prompt") or "")
-        override = config.get("model_override") or {}
-        if isinstance(override, dict):
-            if override.get("model"):
-                model = str(override["model"])
-        if config.get("prompt"):
-            prompt_text = str(config.get("prompt"))
-        elif config.get("instructions"):
-            prompt_text = str(config.get("instructions"))
-        messages = [{"content": prompt_text}] if prompt_text else []
-        try:
-            estimate += estimate_call_cost_usd(model, messages, max_tokens)
-        except Exception:
-            # An unpriced model must not block the drawer: the ledger
-            # still bills the real cost after the run.
-            estimate += 0.0
+    write_nodes = await _write_nodes(db, in_scope, str(workspace_id))
+    estimate = await _estimate_nodes_cost(db, str(workspace_id), in_scope)
 
     budget = budget_service.check_budget(db, workspace_id)
     budget_row = budget.get("budget") or {}
@@ -1320,6 +1478,10 @@ async def _build_run_definition(db: AnyDB, workflow: dict) -> dict:
             agent = None
             if config.get("agent_id"):
                 agent = await agent_service.get_agent_by_id(db, str(config["agent_id"]))
+                if agent is not None and str(agent.get("workspace_id") or "") != workspace_id:
+                    # Cross-workspace binding (saved before the save
+                    # check, or moved): never snapshot or run it here.
+                    agent = None
             if agent is None and node.get("name"):
                 agent = await _resolve_agent_by_name(db, workspace_id, str(node["name"]))
             if agent is not None:
@@ -1327,6 +1489,7 @@ async def _build_run_definition(db: AnyDB, workflow: dict) -> dict:
                     key: agent.get(key)
                     for key in (
                         "id", "workspace_id", "name", "system_prompt",
+                        "prompt_id", "prompt_version",
                         "model_provider", "model_name", "temperature",
                         "max_tokens", "config", "tool_ids", "version",
                         "status",
@@ -1334,6 +1497,11 @@ async def _build_run_definition(db: AnyDB, workflow: dict) -> dict:
                 }
         elif ntype == "prompt" and config.get("prompt_id"):
             prompt = await prompt_service.get_prompt_by_id(db, str(config["prompt_id"]))
+            if prompt is not None and not (
+                str(prompt.get("workspace_id") or "") == workspace_id
+                or prompt.get("is_public")
+            ):
+                prompt = None
             if prompt is not None:
                 version = await prompt_service.get_current_version(db, prompt)
                 definition["prompts"][node_id] = {
@@ -1490,6 +1658,8 @@ async def rerun_execution_node(
     # so the engine can only be pulled in once the call is running.
     from app.services.execution_engine import run_workflow_execution, schedule
 
+    from app.services import run_queue
+
     schedule(
         db,
         lambda: run_workflow_execution(
@@ -1497,6 +1667,10 @@ async def rerun_execution_node(
             str(new_execution["id"]),
             from_node=str(node_id),
             input_override=input_override,
+        ),
+        job=run_queue.descriptor(
+            "workflow_execution", new_execution["id"], workflow.get("workspace_id"),
+            {"from_node": str(node_id), "input_override": input_override},
         ),
     )
     return new_execution
@@ -1555,6 +1729,11 @@ async def emit_execution_event(
     except Exception:  # noqa: BLE001 - a missing workflow skips the fan-out, not the flip
         workflow = None
     workspace_id = workflow.get("workspace_id") if workflow else None
+    if not workspace_id:
+        # Workflow row gone (deleted mid-run): the frozen run
+        # definition still knows the workspace, so telemetry and
+        # webhooks land in the right place instead of nowhere.
+        workspace_id = (execution.get("run_definition") or {}).get("workspace_id")
     try:
         await telemetry_service.create_event(
             db,
@@ -1661,7 +1840,8 @@ async def request_approval(db: AnyDB, execution: dict) -> dict:
 
 
 async def approve_execution(
-    db: AnyDB, execution: dict, decision: dict | None = None
+    db: AnyDB, execution: dict, decision: dict | None = None,
+    decided_by: str | None = None,
 ) -> dict:
     if execution.get("status") != WorkflowExecutionStatus.AWAITING_APPROVAL.value:
         raise WorkflowError(f"Cannot approve execution in '{execution.get('status')}' status")
@@ -1685,6 +1865,8 @@ async def approve_execution(
             parked_run["approval_decision"] = {
                 "decision": choice,
                 "note": (decision or {}).get("note") or "",
+                "decided_by": decided_by or (decision or {}).get("decided_by"),
+                "decided_at": now_iso(),
             }
             run_store.save_run(db, parked_run)
     # T10 G6: a parked tool node carries the decision on the snapshot
@@ -1698,6 +1880,8 @@ async def approve_execution(
         snapshot["pending_tool_decision"] = {
             "decision": choice,
             "note": (decision or {}).get("note") or "",
+            "decided_by": decided_by or (decision or {}).get("decided_by"),
+            "decided_at": now_iso(),
         }
         execution["snapshot"] = snapshot
     execution["status"] = WorkflowExecutionStatus.RUNNING.value

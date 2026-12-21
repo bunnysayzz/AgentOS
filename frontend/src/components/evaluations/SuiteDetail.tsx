@@ -11,7 +11,7 @@ interface SuiteDetailProps {
   onSelectRun: (id: string | null) => void
   onAddTestCase: (d: { input: string; expected_output?: string; criteria?: string }) => Promise<unknown>
   addingTc: boolean
-  onCreateRun: (d: { suite_id: string; agent_id?: string; model_name?: string }) => Promise<unknown>
+  onCreateRun: (d: { suite_id: string; agent_id?: string; model_name?: string; repeat_k?: number }) => Promise<unknown>
   creatingRun: boolean
 }
 
@@ -27,13 +27,20 @@ export default function SuiteDetail({
   // New run form
   const [runAgentId, setRunAgentId] = useState('')
   const [runModel, setRunModel] = useState('')
+  const [repeatK, setRepeatK] = useState(1)
 
   return (
     <div className="glass-panel p-5">
       {!suite ? (
-        <div className="py-12 text-center">
+        <div className="py-12 text-center" data-testid="eval-empty-guidance">
           <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-surface-800 border border-surface-700/50 flex items-center justify-center"><EyeIcon size={28} className="text-surface-500" /></div>
-          <p className="text-surface-500 text-sm">Select a suite to manage test cases and runs</p>
+          <p className="text-surface-300 text-sm font-medium">No suite selected</p>
+          <ol className="mt-3 space-y-1.5 text-sm text-surface-400 list-decimal list-inside text-left max-w-md mx-auto">
+            <li>Create a suite on the left, named for what it measures.</li>
+            <li>Add test cases: an input, and the expected output or criteria.</li>
+            <li>Run the suite against an agent before and after a prompt or model change, and compare pass rate.</li>
+            <li>Shortcut: open a finished run on an agent page and use Make test from run to turn a real failure into a case.</li>
+          </ol>
         </div>
       ) : (
         <div className="space-y-5">
@@ -47,6 +54,12 @@ export default function SuiteDetail({
             <div className="flex items-center justify-between mb-2">
               <p className="text-xs font-medium text-surface-400 uppercase tracking-wide">Test cases ({suite.test_cases?.length || 0})</p>
             </div>
+            {(suite.test_cases || []).length === 0 && (
+              <p className="text-xs text-surface-500 py-2" data-testid="eval-no-cases-guidance">
+                No test cases yet. Add the first one below: paste a real input your agent gets,
+                plus what a good answer looks like. Five honest cases beat fifty invented ones.
+              </p>
+            )}
             <div className="space-y-2 max-h-[200px] overflow-y-auto">
               {(suite.test_cases || []).map((tc) => (
                 <div key={tc.id} className="p-3 rounded-xl bg-surface-800/50 border border-surface-700/30">
@@ -109,7 +122,7 @@ export default function SuiteDetail({
               <p className="text-xs font-medium text-surface-400 uppercase tracking-wide">Runs ({runs.length})</p>
               <button
                 onClick={() => {
-                  onCreateRun({ suite_id: suite.id, agent_id: runAgentId || undefined, model_name: runModel || undefined }).then(
+                  onCreateRun({ suite_id: suite.id, agent_id: runAgentId || undefined, model_name: runModel || undefined, repeat_k: repeatK }).then(
                     () => { setRunAgentId(''); setRunModel('') },
                     () => {},
                   )
@@ -123,7 +136,7 @@ export default function SuiteDetail({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
-              <select value={runAgentId} onChange={(e) => setRunAgentId(e.target.value)} className="input-field text-sm">
+              <select value={runAgentId} onChange={(e) => setRunAgentId(e.target.value)} className="select-field text-sm" aria-label="Agent for new run">
                 <option value="">Agent: none</option>
                 {agents.map((a) => (
                   <option key={a.id} value={a.id}>{a.name}</option>
@@ -135,11 +148,30 @@ export default function SuiteDetail({
                 placeholder="Model (optional, e.g. gpt-4o)"
                 className="input-field text-sm"
               />
+              <label className="block">
+                <span className="text-xs text-surface-400">Repeat each case (k)</span>
+                <select
+                  value={repeatK}
+                  onChange={(e) => setRepeatK(Number(e.target.value))}
+                  className="select-field text-sm mt-1"
+                  data-testid="eval-repeat-k"
+                >
+                  {[1, 3, 5, 8].map((k) => (
+                    <option key={k} value={k}>{k === 1 ? '1 trial (single pass)' : `${k} trials per case`}</option>
+                  ))}
+                </select>
+              </label>
+              <p className="text-[11px] text-surface-500 self-end pb-1">
+                Repeating shows consistency (pass^k), not just one lucky pass. Cost grows with k.
+              </p>
             </div>
 
             <div className="space-y-2 max-h-[200px] overflow-y-auto">
               {runs.length === 0 ? (
-                <p className="text-xs text-surface-600 py-4 text-center">No runs yet - click “New Run”</p>
+                <p className="text-xs text-surface-500 py-4 text-center" data-testid="eval-no-runs-guidance">
+                  No runs yet. Pick an agent above and click New Run; results score each case
+                  so a prompt change cannot silently make answers worse.
+                </p>
               ) : (
                 runs.map((run) => (
                   <div
@@ -159,6 +191,9 @@ export default function SuiteDetail({
                     <div className="flex items-center gap-3 mt-1.5 text-[11px] text-surface-500">
                       {run.summary && <span>Pass rate: <span className="text-surface-300">{run.summary.pass_rate}%</span></span>}
                       {run.summary && <span>Avg score: <span className="text-surface-300">{run.summary.avg_score}</span></span>}
+                      {(run.summary?.repeat_k ?? run.repeat_k ?? 1) > 1 && (
+                        <span>k={run.summary?.repeat_k ?? run.repeat_k}{run.summary?.pass_hat_k != null ? ` · pass^k ${Math.round(run.summary.pass_hat_k * 100)}%` : ''}</span>
+                      )}
                       <span>{run.results?.length || 0} results</span>
                     </div>
                   </div>

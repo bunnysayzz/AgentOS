@@ -65,6 +65,28 @@ MAX_QUERY_COMPLEXITY = 5000
 # for that many rows at runtime.
 DEFAULT_CONNECTION_SIZE = 100
 
+# Structural caps. Aliases let one document repeat a root field
+# (and its resolver, and its spend) under many names; root fields
+# and total fields bound the fan-out complexity alone misses when
+# each field is cheap. Mutation roots are capped tighter because
+# each one writes. Real frontend documents use a handful of root
+# fields and no aliasing.
+MAX_ALIASES = 20
+MAX_ROOT_FIELDS = 25
+MAX_MUTATION_ROOT_FIELDS = 5
+MAX_TOTAL_FIELDS = 500
+
+# Root fields that start model/tool spend. Each costs this much
+# complexity, so aliasing runAgent ten times blows the budget
+# instead of starting ten runs for the price of one document.
+EXPENSIVE_FIELD_WEIGHT = 1000
+EXPENSIVE_FIELDS = frozenset({
+    "runAgent", "runOrchestrator", "runTeam", "invokeMcpTool",
+    "executeTool", "executeWorkflow", "executeEvaluationRun",
+    "demoChat", "continueRun", "startAgentExecution",
+    "startWorkflowExecution", "runScheduleNow", "runSingleNode",
+})
+
 
 def _int_arg(node: FieldNode, name: str) -> int | None:
     for arg in node.arguments or ():
@@ -84,26 +106,44 @@ def _is_connection(node: FieldNode) -> bool:
 
 
 def _estimate(
-    node: Node, fragments: dict[str, FragmentDefinitionNode], seen: frozenset[str]
+    node: Node,
+    fragments: dict[str, FragmentDefinitionNode],
+    seen: frozenset[str],
+    cache: dict | None = None,
 ) -> int:
-    """Estimated cost of one AST node. Fields cost 1; a connection field
-    multiplies its subtree by the page size it asks for."""
+    """Estimated cost of one AST node. Fields cost 1 (expensive
+    spend fields cost EXPENSIVE_FIELD_WEIGHT); a connection field
+    multiplies its subtree by the page size it asks for.
+
+    Fragment costs are memoised per (fragment, seen-set): a DAG of
+    fragments each spreading the next twice otherwise makes the
+    estimator itself exponential, which is a DoS in the guard.
+    The cached cost is still charged per spread.
+    """
+    if cache is None:
+        cache = {}
     if isinstance(
         node, (OperationDefinitionNode, InlineFragmentNode, FragmentDefinitionNode)
     ):
-        return sum(_estimate(s, fragments, seen) for s in node.selection_set.selections)
+        return sum(
+            _estimate(s, fragments, seen, cache) for s in node.selection_set.selections
+        )
     if isinstance(node, FragmentSpreadNode):
         if node.name.value in seen:
             return 0
         fragment = fragments.get(node.name.value)
         if fragment is None:
             return 0
-        return _estimate(fragment, fragments, seen | {node.name.value})
+        key = (node.name.value, seen)
+        if key not in cache:
+            cache[key] = _estimate(fragment, fragments, seen | {node.name.value}, cache)
+        return cache[key]
     if isinstance(node, FieldNode):
+        weight = EXPENSIVE_FIELD_WEIGHT if node.name.value in EXPENSIVE_FIELDS else 1
         if not node.selection_set:
-            return 1
+            return weight
         children = sum(
-            _estimate(s, fragments, seen) for s in node.selection_set.selections
+            _estimate(s, fragments, seen, cache) for s in node.selection_set.selections
         )
         if _is_connection(node):
             page = _int_arg(node, "first")
@@ -111,9 +151,63 @@ def _estimate(
                 page = _int_arg(node, "last")
             if page is None:
                 page = DEFAULT_CONNECTION_SIZE
-            return 1 + min(page, DEFAULT_CONNECTION_SIZE) * children
-        return 1 + children
+            return weight + min(page, DEFAULT_CONNECTION_SIZE) * children
+        return weight + children
     return 0
+
+
+def _structure_counts(
+    operation: OperationDefinitionNode,
+    fragments: dict[str, FragmentDefinitionNode],
+) -> tuple[int, int, int]:
+    """(aliases, root fields, total fields) with fragments expanded.
+
+    Fragment field counts are memoised the same way as cost, so
+    counting cannot be made exponential either. Counts are charged
+    per spread.
+    """
+    cache: dict = {}
+
+    def count(node, seen) -> tuple[int, int]:
+        if isinstance(node, (InlineFragmentNode, FragmentDefinitionNode)):
+            aliases = fields = 0
+            for s in node.selection_set.selections:
+                a, f = count(s, seen)
+                aliases += a
+                fields += f
+            return aliases, fields
+        if isinstance(node, FragmentSpreadNode):
+            if node.name.value in seen:
+                return 0, 0
+            fragment = fragments.get(node.name.value)
+            if fragment is None:
+                return 0, 0
+            key = (node.name.value, seen)
+            if key not in cache:
+                cache[key] = count(fragment, seen | {node.name.value})
+            return cache[key]
+        if isinstance(node, FieldNode):
+            aliases = 1 if node.alias else 0
+            fields = 1
+            if node.selection_set:
+                for s in node.selection_set.selections:
+                    a, f = count(s, seen)
+                    aliases += a
+                    fields += f
+            return aliases, fields
+        return 0, 0
+
+    aliases = total = 0
+    root_fields = 0
+    for selection in operation.selection_set.selections:
+        a, f = count(selection, frozenset())
+        aliases += a
+        total += f
+        if isinstance(selection, FieldNode):
+            root_fields += 1
+        elif isinstance(selection, (InlineFragmentNode, FragmentSpreadNode)):
+            root_fields += f  # upper bound for fragment roots
+    return aliases, root_fields, total
 
 
 def estimate_operation_complexity(document: DocumentNode) -> dict[str, int]:
@@ -168,6 +262,30 @@ def _create_complexity_validator(max_complexity: int) -> type[ValidationRule]:
                             f"of {max_complexity} (estimated {cost})",
                             [definition],
                         )
+                    )
+                aliases, root_fields, total_fields = _structure_counts(
+                    definition, fragments
+                )
+                is_mutation = getattr(definition.operation, "value", "") == "mutation"
+                problems = []
+                if aliases > MAX_ALIASES:
+                    problems.append(f"too many aliases ({aliases} > {MAX_ALIASES})")
+                if root_fields > MAX_ROOT_FIELDS:
+                    problems.append(
+                        f"too many root fields ({root_fields} > {MAX_ROOT_FIELDS})"
+                    )
+                if is_mutation and root_fields > MAX_MUTATION_ROOT_FIELDS:
+                    problems.append(
+                        f"too many mutation fields "
+                        f"({root_fields} > {MAX_MUTATION_ROOT_FIELDS})"
+                    )
+                if total_fields > MAX_TOTAL_FIELDS:
+                    problems.append(
+                        f"too many fields ({total_fields} > {MAX_TOTAL_FIELDS})"
+                    )
+                for problem in problems:
+                    validation_context.report_error(
+                        GraphQLError(f"'{name}' rejected: {problem}", [definition])
                     )
             super().__init__(validation_context)
 

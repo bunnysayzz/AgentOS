@@ -28,11 +28,11 @@ import json
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 
 from app.core.database import get_db
 from app.core.db import AnyDB
-from app.services import inbound_webhooks, webhook_debugger, workflow_service
+from app.services import inbound_webhooks, run_queue, webhook_debugger, workflow_service
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +94,7 @@ async def _start_agent_run(db: AnyDB, agent: dict, payload: Any) -> dict:
     run = await run_store.create_run(
         db, agent, body.input, mode="background", trigger_source="webhook",
     )
-    schedule(db, lambda: _run_background(db, agent, run, body, None))
+    schedule(db, lambda: _run_background(db, agent, run, body, None), job=run_queue.descriptor("agent_run", run["id"], agent.get("workspace_id"), run_queue.run_payload(body)))
     return {"status": "accepted", "run_id": str(run["id"]), "target_type": "agent",
             "target_id": str(agent["id"])}
 
@@ -111,7 +111,7 @@ async def _start_team_run(db: AnyDB, team: dict, payload: Any) -> dict:
         db, supervisor, body.input,
         team_id=str(team["id"]), trigger_source="webhook",
     )
-    schedule(db, lambda: _run_team_background(db, team, run, body, None))
+    schedule(db, lambda: _run_team_background(db, team, run, body, None), job=run_queue.descriptor("team_run", run["id"], team.get("workspace_id"), run_queue.run_payload(body)))
     return {"status": "accepted", "run_id": str(run["id"]), "target_type": "team",
             "target_id": str(team["id"])}
 
@@ -132,7 +132,7 @@ async def _start_orchestrator_run(db: AnyDB, orchestrator: dict, payload: Any) -
         db, run_agent, body.input,
         orchestrator_id=str(orchestrator["id"]), trigger_source="webhook",
     )
-    schedule(db, lambda: _run_orchestrator_background(db, orchestrator, run, body, None))
+    schedule(db, lambda: _run_orchestrator_background(db, orchestrator, run, body, None), job=run_queue.descriptor("orchestrator_run", run["id"], orchestrator.get("workspace_id"), run_queue.run_payload(body)))
     return {"status": "accepted", "run_id": str(run["id"]), "target_type": "orchestrator",
             "target_id": str(orchestrator["id"])}
 
@@ -165,6 +165,7 @@ async def _start_run_target(db: AnyDB, target_type: str, target_id: str, payload
 
 @router.post("/{token}", status_code=status.HTTP_202_ACCEPTED)
 async def trigger_webhook(
+    request: Request,
     token: str,
     payload: Any = Body(default=None),
     test: bool = Query(False, description="Test path: test execution, works for drafts"),
@@ -197,7 +198,29 @@ async def trigger_webhook(
     workspace_id = str(
         (token_row or {}).get("workspace_id") or workflow.get("workspace_id") or ""
     )
-    dedupe = inbound_webhooks.dedupe_key(token, payload)
+    delivery_id = (
+        request.headers.get("x-github-delivery")
+        or request.headers.get("idempotency-key")
+        or request.headers.get("x-delivery-id")
+    )
+    dedupe = inbound_webhooks.dedupe_key(token, payload, test=test, delivery_id=delivery_id)
+    # Claim before start: concurrent identical deliveries race here,
+    # only the claim winner runs the target.
+    import time as _time
+    from app.core.collections import IDEMPOTENCY_KEYS
+    from app.core.db import stamp as _stamp
+    claim_id = f"webhook:{dedupe}:{int(_time.time() // 300)}"
+    if not db.set_if_absent(IDEMPOTENCY_KEYS, claim_id, _stamp({"id": claim_id, "status": "started"})):
+        prior = inbound_webhooks.find_recent_delivery(db, dedupe)
+        if prior is not None:
+            try:
+                response = json.loads(prior.get("response_body") or "{}")
+            except json.JSONDecodeError:
+                response = {}
+            response = dict(response)
+            response["deduped"] = True
+            return response
+        return {"deduped": True, "status": "in_progress"}
 
     # Replay inside the window: answer from the first delivery record.
     prior = inbound_webhooks.find_recent_delivery(db, dedupe)
@@ -235,7 +258,7 @@ async def trigger_webhook(
             execution = await workflow_service.start_execution(db, execution)
 
             from app.services.execution_engine import run_workflow_execution, schedule
-            schedule(db, lambda: run_workflow_execution(db, str(execution["id"])))
+            schedule(db, lambda: run_workflow_execution(db, str(execution["id"])), job=run_queue.descriptor("workflow_execution", execution["id"], workflow.get("workspace_id")))
 
             response = {
                 "status": "accepted",

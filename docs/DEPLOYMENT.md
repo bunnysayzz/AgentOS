@@ -16,8 +16,8 @@ platforms set the same vars in the dashboard (or `flyctl secrets set`). Only the
 |---|---|---|
 | `SECRET_KEY` | Yes | JWT signing secret. Generate one: `python -c "import secrets; print(secrets.token_urlsafe(32))"` |
 | `ENCRYPTION_KEY` | Yes | Key for stored secrets, 32+ bytes |
-| `FIREBASE_PROJECT_ID` | Yes | Firebase project id. Firestore is the data store |
-| `FIREBASE_SERVICE_ACCOUNT_JSON` | Yes | Full service-account JSON (Firebase Console > Project settings > Service accounts > Generate new private key). Preferred over the individual fields below |
+| `FIREBASE_PROJECT_ID` | Only for Firestore | Firebase project id. Required when the storage backend is Firestore (the shared-mode default); local mode and the SQLite/Postgres/MySQL/Mongo backends need no Firebase project |
+| `FIREBASE_SERVICE_ACCOUNT_JSON` | Only for Firestore | Full service-account JSON (Firebase Console > Project settings > Service accounts > Generate new private key). Preferred over the individual fields below |
 | `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY` | No | Service-account fields, use only if you do not set the JSON above |
 | `FIREBASE_REFRESH_TOKEN` / `FIREBASE_CLIENT_ID` | No | Firebase CLI OAuth fallback, local dev only |
 | `FIRST_SUPERUSER_EMAIL` | No | Email promoted to superuser on first sign-in |
@@ -27,13 +27,22 @@ platforms set the same vars in the dashboard (or `flyctl secrets set`). Only the
 | `AGENTROUTER_BASE_URL` | No | Your AgentRouter proxy URL. No default: when empty the AgentRouter provider is not seeded, so nothing depends on a proxy you do not control |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, ... | No | LLM provider keys. Set any to auto-register that provider. Full list in `backend/.env.example` |
 
-## Firestore vs SQLite
+## Choosing storage
 
-Production deploys use Cloud Firestore. SQLite / local mode is for local
-dev only: hosted-platform filesystems are ephemeral, so a SQLite file
-written on a hosted instance is wiped on restart or redeploy and never
-shared between instances. Do not set `STORAGE_BACKEND=sqlite`
-(or `LOCAL_MODE=1`) on a hosted deploy or your data will vanish.
+Firebase is one option, not a requirement. Shared mode defaults to
+Cloud Firestore, and Google Sign-In needs the Firebase web config,
+but local mode (SQLite), Postgres, MySQL and Mongo all run with zero
+Firebase config, and email/password auth works without it too. See
+[STORAGE_BACKENDS.md](STORAGE_BACKENDS.md) for the full matrix.
+
+The one real constraint is the filesystem: hosted-platform disks are
+ephemeral, so a SQLite file on Heroku/Render/Railway/Fly is wiped on
+restart and never shared between instances. On those hosts use
+Firestore or an external Postgres/MySQL/Mongo. On your own server
+with Docker, SQLite is fine: `docker-compose.prod.yml` keeps it (and
+local-disk artifacts) in the `agentos_data` named volume, which
+survives restarts and image upgrades. Only `docker compose down -v`
+deletes it.
 
 ## Render
 
@@ -75,14 +84,36 @@ small free allowance for new accounts; past that it is pay-as-you-go.
 
 ## Docker / self-host
 
+Released images are published to GHCR on each release tag by the
+Release image workflow, with the image digest and a checksum file
+as a workflow artifact:
+
 ```bash
-# Build and run the single-service image
+docker pull ghcr.io/bunnysayzz/agentos:<version>
+# Exact bytes, for deploys and rollbacks: pin the digest instead.
+docker pull ghcr.io/bunnysayzz/agentos@sha256:<digest-from-the-artifact>
+```
+
+First publish note for the repo owner: a new GHCR package starts
+private. Make it public once under the package settings (Package
+settings > Change visibility) so self-hosters can pull without a
+token. No extra secret is needed to publish; the workflow uses its
+own `GITHUB_TOKEN` with `packages: write`.
+
+Or build the single-service image yourself:
+
+```bash
 docker build -t agentos .
-docker run -p 8000:8000 --env-file backend/.env agentos
+docker run -p 8000:8000 --env-file backend/.env \
+  -v agentos_data:/srv/backend/data agentos
 # -> http://localhost:8000  (health: /health)
 ```
 
-Or with compose (same single-service image):
+The volume mount matters when storage is SQLite or artifacts live
+on local disk; without it that data dies with the container. With
+Firestore or an external database it is harmless to keep.
+
+Or with compose (same single-service image, volume included):
 
 ```bash
 cp backend/.env.example backend/.env   # fill in the secrets
@@ -92,6 +123,9 @@ docker compose -f docker-compose.prod.yml up --build -d
 `docker-compose.yml` is the separate two-service local dev setup (backend
 on :8000, frontend on :3000). Use `docker-compose.prod.yml` for real
 self-hosting. Set `PORT=9000` to run on a different host port.
+Backend dependencies in the image come from the pinned
+`backend/requirements.lock`, so rebuilding a commit installs the
+same package versions every time.
 
 ## Subpath hosting
 
@@ -125,7 +159,7 @@ single-container deploy above is simpler and keeps everything on one URL.
 ## Checklist before you share the URL
 
 1. `SECRET_KEY` and `ENCRYPTION_KEY` are random and not the example values.
-2. `FIREBASE_SERVICE_ACCOUNT_JSON` is set, not the local OAuth fallback.
+2. If you use Firestore: `FIREBASE_SERVICE_ACCOUNT_JSON` is set, not the local OAuth fallback. If you use another backend, its connection string is set and a backup exists.
 3. `FIRST_SUPERUSER_EMAIL` is your email, so you own the first workspace.
 4. `/health` returns OK.
 5. Your domain is in Firebase Authorized domains (see above), or Google Sign-In will fail.

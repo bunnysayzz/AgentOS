@@ -71,7 +71,7 @@ async def resolve_create_evaluation_suite(
     """Create an evaluation suite. REST twin: POST .../evaluations/suites."""
     ctx = info.context
     require_signed_in(ctx)
-    workspace = await require_workspace(ctx, str(workspace_id), "strict")
+    workspace = await require_workspace(ctx, str(workspace_id), "write")
     body = build_input(EvalSuiteCreate, set_fields(input))
     row = eval_service.create_eval_suite(
         ctx.db,
@@ -92,7 +92,7 @@ async def resolve_add_evaluation_test_case(
     """Add a test case to a suite. REST twin: POST .../suites/{id}/test-cases."""
     ctx = info.context
     require_signed_in(ctx)
-    workspace = await require_workspace(ctx, str(workspace_id), "strict")
+    workspace = await require_workspace(ctx, str(workspace_id), "write")
     await _suite_in_workspace(ctx, workspace, suite_id)
     body = build_input(TestCaseCreate, set_fields(input))
     try:
@@ -117,7 +117,7 @@ async def resolve_create_evaluation_run(
     """Create an evaluation run. REST twin: POST .../evaluations/runs."""
     ctx = info.context
     require_signed_in(ctx)
-    workspace = await require_workspace(ctx, str(workspace_id), "strict")
+    workspace = await require_workspace(ctx, str(workspace_id), "write")
     body = build_input(EvalRunCreate, set_fields(input))
     await _suite_in_workspace(ctx, workspace, body.suite_id)
     row = eval_service.create_eval_run(
@@ -139,7 +139,7 @@ async def resolve_add_evaluation_result(
     """Record an eval result for a run. REST twin: POST .../runs/{id}/results."""
     ctx = info.context
     require_signed_in(ctx)
-    workspace = await require_workspace(ctx, str(workspace_id), "strict")
+    workspace = await require_workspace(ctx, str(workspace_id), "write")
     await _run_in_workspace(ctx, workspace, run_id)
     body = build_input(EvalResultCreate, set_fields(input))
     try:
@@ -164,7 +164,7 @@ async def resolve_complete_evaluation_run(
     """Mark an eval run completed and compute its summary. REST twin: POST .../runs/{id}/complete."""
     ctx = info.context
     require_signed_in(ctx)
-    workspace = await require_workspace(ctx, str(workspace_id), "strict")
+    workspace = await require_workspace(ctx, str(workspace_id), "write")
     await _run_in_workspace(ctx, workspace, run_id)
     try:
         row = eval_service.complete_eval_run(ctx.db, str(run_id))
@@ -185,7 +185,7 @@ async def resolve_execute_evaluation_run(
     """
     ctx = info.context
     require_signed_in(ctx)
-    workspace = await require_workspace(ctx, str(workspace_id), "strict")
+    workspace = await require_workspace(ctx, str(workspace_id), "write")
     await _run_in_workspace(ctx, workspace, run_id)
     try:
         row = await eval_service.execute_eval_run(ctx.db, str(run_id))

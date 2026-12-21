@@ -172,7 +172,7 @@ export default function VerifyEmail() {
                   type="button"
                   onClick={handleResend}
                   disabled={sending}
-                  className="btn-primary w-full flex items-center justify-center gap-2 py-2.5"
+                  className="btn-primary w-full"
                 >
                   <RefreshCwIcon size={15} className={sending ? 'animate-spin' : ''} />
                   {sending ? 'Sending…' : 'Resend verification email'}

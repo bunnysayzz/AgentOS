@@ -1,11 +1,27 @@
-"""Tests for account lifecycle: GDPR data export + right-to-be-forgotten."""
+"""Tests for account lifecycle: GDPR data export + right-to-be-forgotten.
 
+Export and deletion go through the account-security gate now (fresh
+reauth, typed confirmation, 7-day grace, single-use export token);
+test_account_security.py pins the gate itself, these pin the data
+behaviour behind it.
+"""
+
+import time
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from httpx import AsyncClient
 
-from app.core.collections import AGENTS, API_KEYS, MEMBERS, USERS, WORKSPACES
+from app.core import firebase as firebase_core
+from app.core.collections import (
+    ACCOUNT_SECURITY,
+    AGENTS,
+    API_KEYS,
+    MEMBERS,
+    USERS,
+    WORKSPACES,
+)
 from app.core.database import get_db
 from app.core.db import FirestoreDB
 from app.services import workspace_service
@@ -26,7 +42,7 @@ def app_dependency_overrides():
 
 
 async def test_export_includes_workspace_and_child_data(
-    client: AsyncClient, auth_headers: dict, test_workspace: dict
+    client: AsyncClient, auth_headers: dict, test_workspace: dict, monkeypatch
 ):
     """Export should include the profile, owned workspace, and its children."""
     # Add an agent + secret so the snapshot has real children.
@@ -41,12 +57,12 @@ async def test_export_includes_workspace_and_child_data(
         headers=auth_headers,
     )
 
-    resp = await client.get("/api/v1/users/me/export", headers=auth_headers)
+    resp = await _export(client, auth_headers, monkeypatch)
     assert resp.status_code == 200
     assert "attachment" in resp.headers.get("content-disposition", "")
     data = resp.json()
 
-    assert data["schema_version"] == "1.0"
+    assert data["schema_version"] == "1.1"
     assert data["user"]["email"] == "test@example.com"
     assert len(data["workspaces"]) == 1
 
@@ -56,15 +72,16 @@ async def test_export_includes_workspace_and_child_data(
     assert len(agents) == 1
     assert agents[0]["name"] == "Export Agent"
 
-    # Secrets export must include the DECRYPTED value (the user's own data).
+    # Secret values are never exported, decrypted or not.
     secrets = ws["collections"].get("secrets", [])
     assert len(secrets) == 1
-    assert secrets[0]["value"] == "sk-super-secret"
-    assert "encrypted_value" not in secrets[0]
+    assert secrets[0]["value"] == "[redacted]"
+    assert "sk-super-secret" not in resp.text
 
 
 async def test_export_does_not_include_other_users_workspaces(
-    client: AsyncClient, auth_headers: dict, second_user: dict, test_workspace: dict
+    client: AsyncClient, auth_headers: dict, second_user: dict, test_workspace: dict,
+    monkeypatch,
 ):
     """A member-only workspace is exported only as a membership reference."""
     # Add the second user to the workspace as a member.
@@ -75,7 +92,9 @@ async def test_export_does_not_include_other_users_workspaces(
         user_id=uuid.UUID(second_user["id"]), role="member"
     ))
 
-    resp = await client.get("/api/v1/users/me/export", headers=second_user["auth_headers"])
+    resp = await _export(
+        client, second_user["auth_headers"], monkeypatch, email=second_user["email"]
+    )
     assert resp.status_code == 200
     data = resp.json()
     assert len(data["workspaces"]) == 1
@@ -87,7 +106,7 @@ async def test_export_does_not_include_other_users_workspaces(
 
 
 async def test_delete_account_removes_owned_workspace_and_contents(
-    client: AsyncClient, auth_headers: dict, test_workspace: dict
+    client: AsyncClient, auth_headers: dict, test_workspace: dict, monkeypatch
 ):
     """Deleting the account purges owned workspaces, children, and API keys."""
     # Create an agent + an API key first.
@@ -101,8 +120,7 @@ async def test_delete_account_removes_owned_workspace_and_contents(
     )
     assert key_resp.status_code == 201
 
-    resp = await client.delete("/api/v1/users/me", headers=auth_headers)
-    assert resp.status_code == 204
+    await _delete_now(client, auth_headers, monkeypatch)
 
     db = _get_db()
     # Workspace gone entirely (hard delete).
@@ -120,7 +138,8 @@ async def test_delete_account_removes_owned_workspace_and_contents(
 
 
 async def test_delete_account_keeps_shared_workspace_intact(
-    client: AsyncClient, auth_headers: dict, second_user: dict, test_workspace: dict
+    client: AsyncClient, auth_headers: dict, second_user: dict, test_workspace: dict,
+    monkeypatch,
 ):
     """Deleting a member-only account leaves the workspace and other members."""
     db = _get_db()
@@ -130,9 +149,10 @@ async def test_delete_account_keeps_shared_workspace_intact(
         user_id=uuid.UUID(second_user["id"]), role="member"
     ))
 
-    # Second user deletes their account.
-    resp = await client.delete("/api/v1/users/me", headers=second_user["auth_headers"])
-    assert resp.status_code == 204
+    # Second user deletes their account (grace elapsed).
+    await _delete_now(
+        client, second_user["auth_headers"], monkeypatch, email=second_user["email"]
+    )
 
     # Workspace survives; only the second user's membership row is gone.
     assert db.get(WORKSPACES, test_workspace["id"]) is not None
@@ -143,9 +163,73 @@ async def test_delete_account_keeps_shared_workspace_intact(
 
 
 async def test_delete_account_requires_auth(client: AsyncClient):
-    """Unauthenticated deletion must be rejected."""
-    resp = await client.delete("/api/v1/users/me")
+    """Unauthenticated deletion must be rejected, and the old one-call
+    endpoint stays disabled even with auth."""
+    resp = await client.post(
+        "/api/v1/users/me/delete/schedule",
+        json={"reauth_token": "x", "confirm_text": "DELETE", "confirm_email": "a@b.c"},
+    )
     assert resp.status_code == 401
+
+
+async def _reauth(client, headers, monkeypatch, purpose, email="test@example.com"):
+    from tests.conftest import fake_firebase_uid
+
+    monkeypatch.setattr(
+        firebase_core,
+        "verify_firebase_token",
+        lambda token: {
+            "uid": fake_firebase_uid(email),
+            "email": email,
+            "email_verified": True,
+            "auth_time": time.time() - 5,
+        },
+    )
+    resp = await client.post(
+        "/api/v1/users/me/reauth/verify",
+        json={"purpose": purpose, "method": "firebase", "firebase_id_token": "fresh"},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["reauth_token"]
+
+
+async def _export(client, headers, monkeypatch, email="test@example.com"):
+    token = await _reauth(client, headers, monkeypatch, "export", email)
+    resp = await client.post(
+        "/api/v1/users/me/export/request",
+        json={"reauth_token": token},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    return await client.get(
+        f"/api/v1/users/me/export/download?token={resp.json()['download_token']}",
+        headers=headers,
+    )
+
+
+async def _delete_now(client, headers, monkeypatch, email="test@example.com"):
+    """Schedule deletion, move it past the grace period, trigger it."""
+    token = await _reauth(client, headers, monkeypatch, "delete", email)
+    resp = await client.post(
+        "/api/v1/users/me/delete/schedule",
+        json={
+            "reauth_token": token,
+            "confirm_text": "DELETE",
+            "confirm_email": email,
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    db = _get_db()
+    doc = db.query(ACCOUNT_SECURITY)[0]
+    doc["deletion"]["execute_after"] = (
+        datetime.now(timezone.utc) - timedelta(minutes=1)
+    ).isoformat()
+    db.set(ACCOUNT_SECURITY, doc["id"], doc)
+    resp = await client.get("/api/v1/users/me", headers=headers)
+    assert resp.status_code == 401
+    return resp
 
 
 # ─── Helpers ─────────────────────────────────────────
