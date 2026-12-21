@@ -82,10 +82,19 @@ export function useRefOptions(wsId: string | undefined): RefOptions {
   })
 
   return useMemo(() => {
-    const list = (rows: unknown): RefOption[] =>
-      Array.isArray(rows)
-        ? rows.filter((r): r is { id: string; name: string } => !!r && typeof r.id === 'string' && typeof r.name === 'string')
+    const list = (rows: unknown): RefOption[] => {
+      const arr = Array.isArray(rows)
+        ? rows
+        : rows && typeof rows === 'object'
+          ? ((rows as Record<string, unknown>).teams ??
+            (rows as Record<string, unknown>).orchestrators ??
+            (rows as Record<string, unknown>).items ??
+            [])
+          : []
+      return Array.isArray(arr)
+        ? arr.filter((r): r is { id: string; name: string } => !!r && typeof r.id === 'string' && typeof r.name === 'string')
         : []
+    }
     const toolOptions: RefOption[] = list(tools.data)
     for (const server of Array.isArray(mcpServers.data) ? mcpServers.data : []) {
       if (server.enabled === false) continue

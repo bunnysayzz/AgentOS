@@ -3,13 +3,16 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel, Field
 
 from app.api.deps import (
+    current_api_key,
     get_current_active_user,
     get_current_user_or_guest,
     is_guest_user,
 )
 from app.core.config import settings
+from app.core.rate_limit import check_scoped_limit
 from app.core.database import get_db
 from app.core.db import AnyDB
 from app.core.enums import MembershipRole
@@ -231,7 +234,7 @@ def workspace_access(
 @router.get("/", response_model=list[WorkspaceResponse])
 async def list_workspaces(
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
     current_user: UserRow = Depends(get_current_active_user),
 ):
@@ -333,8 +336,120 @@ async def delete_workspace(
     db: AnyDB = Depends(get_db),
 ):
     """Delete a workspace (Owner only)."""
-    await workspace_service.delete_workspace(db, workspace)
+    try:
+        await workspace_service.delete_workspace(db, workspace)
+    except workspace_service.WorkspaceError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     return None
+
+
+class WorkspaceTransfer(BaseModel):
+    """Step 1 of ownership transfer. The old one-field body no longer
+    transfers anything: reauth plus typed workspace name and new
+    owner email are required, then the new owner must accept and a
+    24 hour cooling period must run."""
+
+    model_config = {"extra": "forbid"}
+
+    user_id: UUID
+    reauth_token: str = Field(..., max_length=4096)
+    confirm_workspace_name: str = Field(..., max_length=256)
+    confirm_email: str = Field(..., max_length=320)
+    revoke_old_owner_keys: bool = False
+
+
+def _block_api_key_transfer() -> None:
+    if current_api_key.get() is not None:
+        raise HTTPException(
+            status_code=403,
+            detail="API keys cannot transfer ownership. Sign in instead.",
+        )
+
+
+@router.post("/{workspace_id}/transfer")
+async def transfer_workspace(
+    body: WorkspaceTransfer,
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.OWNER)),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
+):
+    """Start an ownership transfer (owner only, never instant)."""
+    _block_api_key_transfer()
+    if not check_scoped_limit(f"transfer:{current_user['id']}", 5):
+        raise HTTPException(status_code=429, detail="Too many attempts. Wait a minute.")
+    try:
+        transfer = await workspace_service.initiate_transfer(
+            db, workspace, str(body.user_id), actor_id=current_user["id"],
+            reauth_token=body.reauth_token,
+            confirm_workspace_name=body.confirm_workspace_name,
+            confirm_email=body.confirm_email,
+            revoke_old_owner_keys=body.revoke_old_owner_keys,
+        )
+    except workspace_service.WorkspaceError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    return {"transfer": transfer}
+
+
+@router.get("/{workspace_id}/transfer")
+async def get_transfer(
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
+):
+    """Pending transfer, visible only to current and new owner."""
+    return {"transfer": workspace_service.transfer_status(db, workspace, current_user["id"])}
+
+
+@router.get("/{workspace_id}/transfer/review")
+async def transfer_review(
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.OWNER)),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
+):
+    """Own sessions and API keys, shown before confirming a transfer."""
+    return workspace_service.transfer_review(db, workspace, current_user["id"])
+
+
+@router.post("/{workspace_id}/transfer/accept")
+async def accept_transfer(
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
+):
+    """New owner accepts; 24 hour cooling starts, owner unchanged."""
+    _block_api_key_transfer()
+    try:
+        transfer = await workspace_service.accept_transfer(db, workspace, current_user["id"])
+    except workspace_service.WorkspaceError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    return {"transfer": transfer}
+
+
+@router.post("/{workspace_id}/transfer/decline")
+async def decline_transfer(
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
+):
+    _block_api_key_transfer()
+    try:
+        return await workspace_service.decline_transfer(db, workspace, current_user["id"])
+    except workspace_service.WorkspaceError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.post("/{workspace_id}/transfer/cancel")
+async def cancel_transfer(
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
+):
+    """Current owner cancels any time before completion."""
+    _block_api_key_transfer()
+    try:
+        return await workspace_service.cancel_transfer(db, workspace, current_user["id"])
+    except workspace_service.WorkspaceError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
 
 
 # ─── Membership Management ────────────────────────────────
@@ -360,10 +475,20 @@ async def add_member(
     member_in: WorkspaceMemberAdd,
     workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
-    """Add a member to a workspace (Admin+)."""
+    """Add a member to a workspace (Admin+; admin grant owner-only
+    with reauth, never via API key)."""
+    if member_in.role == MembershipRole.ADMIN and current_api_key.get() is not None:
+        raise HTTPException(
+            status_code=403,
+            detail="API keys cannot grant admin. Sign in instead.",
+        )
     try:
-        membership = await workspace_service.add_member(db, workspace, member_in)
+        membership = await workspace_service.add_member(
+            db, workspace, member_in, actor_id=current_user["id"],
+            reauth_token=member_in.reauth_token,
+        )
         # Get user details for response
         user = get_user_by_id(db, member_in.user_id)
         return WorkspaceMemberResponse(
@@ -384,11 +509,19 @@ async def update_member_role(
     member_in: WorkspaceMemberUpdate,
     workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
-    """Update a member's role (Admin+). Cannot change the owner's role."""
+    """Update a member's role (Admin+). Cannot change the owner's
+    role, your own role, or (as an admin) another admin's role."""
+    if member_in.role == MembershipRole.ADMIN and current_api_key.get() is not None:
+        raise HTTPException(
+            status_code=403,
+            detail="API keys cannot grant admin. Sign in instead.",
+        )
     try:
         membership = await workspace_service.update_member_role(
-            db, workspace, user_id, member_in.role
+            db, workspace, user_id, member_in.role, actor_id=current_user["id"],
+            reauth_token=member_in.reauth_token,
         )
         user = get_user_by_id(db, user_id)
         return WorkspaceMemberResponse(
@@ -410,10 +543,32 @@ async def remove_member(
     user_id: UUID,
     workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
-    """Remove a member from a workspace (Admin+). Cannot remove the owner."""
+    """Remove a member from a workspace (Admin+). Cannot remove the
+    owner, yourself (use leave), or, as an admin, another admin.
+    Access ends immediately: membership is re-checked per request."""
     try:
-        await workspace_service.remove_member(db, workspace, user_id)
+        await workspace_service.remove_member(
+            db, workspace, user_id, actor_id=current_user["id"]
+        )
+        return None
+    except workspace_service.MembershipNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
+    except workspace_service.WorkspaceError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+@router.post("/{workspace_id}/leave", status_code=status.HTTP_204_NO_CONTENT)
+async def leave_workspace(
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
+):
+    """Leave a workspace you belong to. The owner cannot leave:
+    transfer ownership first (Personal can never be left)."""
+    try:
+        await workspace_service.leave_workspace(db, workspace, current_user["id"])
         return None
     except workspace_service.MembershipNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")

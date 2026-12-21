@@ -84,6 +84,8 @@ describe('WorkspaceDetail - members', () => {
     expect(await screen.findByText('Owner', { selector: 'span.chip' })).toBeInTheDocument()
 
     // Owner's role selector is disabled and shows Owner; member's is editable.
+    // Wait for the member rows: the invite role select renders first.
+    await screen.findByText('ada')
     const selects = screen.getAllByRole('combobox')
     const ownerSelect = selects.find((s) => (s as HTMLSelectElement).value === 'owner') as HTMLSelectElement
     expect(ownerSelect).toBeDisabled()
@@ -455,12 +457,12 @@ describe('WorkspaceDetail - team invites', () => {
     expect(screen.queryByLabelText('Invite email')).not.toBeInTheDocument()
   })
 
-  it('cancels a pending invite', async () => {
+  it('revokes a pending invite', async () => {
     ;(api.post as any).mockResolvedValue({ data: { status: 'cancelled' } })
     const user = userEvent.setup()
     renderDetail()
 
-    await user.click(await screen.findByRole('button', { name: /cancel/i }))
+    await user.click(await screen.findByRole('button', { name: /revoke/i }))
 
     await waitFor(() => {
       expect(api.post).toHaveBeenCalledWith('/workspaces/ws-1/team/invites/inv-1/cancel')
@@ -581,6 +583,111 @@ describe('WorkspaceDetail - stale id redirects instead of a dead end', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('location')).toHaveTextContent(/^\/workspaces$/)
+    })
+  })
+})
+
+describe('WorkspaceDetail - member access controls', () => {
+  beforeEach(() => {
+    queryClient.clear()
+    vi.clearAllMocks()
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true,
+      user: { id: 'u-owner', email: 'o@b.com', username: 'owner', fullName: 'Owner' },
+    })
+  })
+
+  function mockMembers(role: string, members: any[], invites: any[] = []) {
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws-1') {
+        return Promise.resolve({ data: { id: 'ws-1', name: 'My Workspace', description: null, role } })
+      }
+      if (url === '/workspaces/ws-1/members') return Promise.resolve({ data: members })
+      if (url === '/workspaces/ws-1/team/invites') return Promise.resolve({ data: invites })
+      if (url === '/workspaces/ws-1/team/activity') {
+        return Promise.resolve({ data: [{ id: 'a-1', action: 'member_removed', details: 'Removed old@example.com (was member)', created_at: '2026-12-15T00:00:00Z' }] })
+      }
+      return Promise.resolve({ data: [] })
+    })
+  }
+
+  const ownerAndMember = [
+    { user_id: 'u-owner', role: 'owner', username: 'owner', email: 'o@b.com', created_at: '2026-01-01T00:00:00Z' },
+    { user_id: 'u-2', role: 'member', username: 'ada', email: 'ada@example.com', created_at: '2026-01-02T00:00:00Z', last_active_at: '2026-12-10T00:00:00Z' },
+  ]
+
+  it('owner sees a visible Remove, Make owner, last active and the access log', async () => {
+    mockMembers('owner', ownerAndMember)
+    renderDetail()
+    expect(await screen.findByRole('button', { name: /remove/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /make owner/i })).toBeInTheDocument()
+    expect(screen.getByText(/last active 2026-12-10/)).toBeInTheDocument()
+    expect(await screen.findByText(/Removed old@example.com/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /leave workspace/i })).not.toBeInTheDocument()
+  })
+
+  it('removing asks first, naming the member, then calls delete', async () => {
+    mockMembers('owner', ownerAndMember)
+    ;(api.delete as any).mockResolvedValue({ data: null })
+    const user = userEvent.setup()
+    renderDetail()
+    await user.click(await screen.findByRole('button', { name: /remove/i }))
+    const { options } = useConfirmStore.getState()
+    expect(options?.title).toMatch(/Remove member/i)
+    expect(options?.message).toMatch(/ada@example.com/)
+    await act(async () => { await options?.onConfirm() })
+    await waitFor(() => {
+      expect(api.delete).toHaveBeenCalledWith('/workspaces/ws-1/members/u-2')
+    })
+  })
+
+  it('admin cannot remove another admin, member sees Leave and no controls', async () => {
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true,
+      user: { id: 'u-2', email: 'ada@example.com', username: 'ada', fullName: 'Ada' },
+    })
+    mockMembers('admin', [
+      { user_id: 'u-owner', role: 'owner', username: 'owner', email: 'o@b.com' },
+      { user_id: 'u-2', role: 'admin', username: 'ada', email: 'ada@example.com' },
+      { user_id: 'u-3', role: 'admin', username: 'bob', email: 'bob@example.com' },
+      { user_id: 'u-4', role: 'viewer', username: 'vic', email: 'vic@example.com' },
+    ])
+    renderDetail()
+    // Only the viewer row gets a Remove button.
+    expect(await screen.findAllByRole('button', { name: /remove/i })).toHaveLength(1)
+    expect(screen.getByRole('button', { name: /leave workspace/i })).toBeInTheDocument()
+  })
+
+  it('plain member gets no role selects or remove buttons, but can leave', async () => {
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true,
+      user: { id: 'u-2', email: 'ada@example.com', username: 'ada', fullName: 'Ada' },
+    })
+    mockMembers('member', ownerAndMember)
+    renderDetail()
+    expect(await screen.findByRole('button', { name: /leave workspace/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /remove/i })).not.toBeInTheDocument()
+    // Only the owner's locked select remains.
+    const selects = await screen.findAllByRole('combobox')
+    expect(selects).toHaveLength(1)
+    expect(selects[0]).toBeDisabled()
+  })
+
+  it('pending invite can be resent and revoked', async () => {
+    mockMembers('owner', ownerAndMember, [
+      { id: 'inv-1', email: 'pending@example.com', role: 'member', status: 'pending', created_at: '2026-12-05T00:00:00Z' },
+    ])
+    ;(api.post as any).mockResolvedValue({ data: { id: 'inv-1', invite_token: 'tok-fresh' } })
+    const user = userEvent.setup()
+    renderDetail()
+    await user.click(await screen.findByRole('button', { name: /resend/i }))
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/workspaces/ws-1/team/invites/inv-1/resend')
+    })
+    expect(await screen.findByText(/\/invite\/tok-fresh/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /revoke/i }))
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith('/workspaces/ws-1/team/invites/inv-1/cancel')
     })
   })
 })

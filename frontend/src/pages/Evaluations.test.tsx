@@ -48,6 +48,8 @@ describe('Evaluations', () => {
     renderPage()
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Evaluations')
     expect(await screen.findByText('No evaluation suites yet')).toBeInTheDocument()
+    expect(await screen.findByTestId('eval-empty-guidance')).toBeInTheDocument()
+    expect(screen.getByText(/Make test from run/)).toBeInTheDocument()
   })
 
   it('auto-runs a selected run via the execute endpoint', async () => {
@@ -140,5 +142,64 @@ describe('Evaluations', () => {
     expect(await screen.findByText('Spend')).toBeInTheDocument()
     expect(await screen.findByText('$0.0000')).toBeInTheDocument()
     expect(await screen.findByText('0 tokens')).toBeInTheDocument()
+  })
+
+  it('sends repeat_k when starting a run', async () => {
+    const suite = {
+      id: 'suite-1', name: 'Quality', description: null,
+      test_cases: [{ id: 'tc-1', input: 'hi', expected_output: 'hello', criteria: null, tags: [], created_at: '2026-01-01' }],
+      created_at: '2026-01-01', updated_at: '2026-01-01',
+    }
+    const run: any = {
+      id: 'run-1', suite_id: 'suite-1', agent_id: null, model_name: null,
+      status: 'pending', results: [], summary: null, repeat_k: 5,
+      created_at: '2026-01-01', completed_at: null,
+    }
+    ;(fetchEvalSuites as any).mockResolvedValue([suite])
+    ;(fetchEvalRuns as any).mockResolvedValue([])
+    ;(api.post as any).mockResolvedValue({ data: run })
+    renderPage()
+    fireEvent.click(await screen.findByText('Quality'))
+    fireEvent.change(await screen.findByTestId('eval-repeat-k'), { target: { value: '5' } })
+    fireEvent.click(screen.getByRole('button', { name: /new run/i }))
+    await screen.findByText(/Repeat each case/)
+    expect(api.post).toHaveBeenCalledWith(
+      '/workspaces/ws-1/evaluations/runs',
+      expect.objectContaining({ suite_id: 'suite-1', repeat_k: 5 }),
+    )
+  })
+
+  it('shows pass^k, pass^1, per-case consistency and honest n', async () => {
+    const suite = {
+      id: 'suite-1', name: 'Quality', description: null,
+      test_cases: [{ id: 'tc-1', input: 'hi', expected_output: 'hello', criteria: null, tags: [], created_at: '2026-01-01' }],
+      created_at: '2026-01-01', updated_at: '2026-01-01',
+    }
+    const run: any = {
+      id: 'run-1', suite_id: 'suite-1', agent_id: null, model_name: 'gpt-4o',
+      status: 'completed',
+      results: [
+        { id: 'r1', test_case_id: 'tc-1', input: 'hi', actual_output: 'hello', score: 0.9, passed: true, trial_index: 0, created_at: '2026-01-01' },
+        { id: 'r2', test_case_id: 'tc-1', input: 'hi', actual_output: 'nope', score: 0.2, passed: false, trial_index: 1, created_at: '2026-01-01' },
+      ],
+      summary: {
+        total: 2, passed: 1, failed: 1, pass_rate: 50, avg_score: 0.55, min_score: 0.2, max_score: 0.9,
+        repeat_k: 3, pass_hat_k: 0, pass_at_1: 0.5,
+        per_case: [{ test_case_id: 'tc-1', trials: 3, passed_trials: 2, pass_hat_k: 0, avg_score: 0.55 }],
+      },
+      created_at: '2026-01-01', completed_at: '2026-01-01',
+    }
+    ;(fetchEvalSuites as any).mockResolvedValue([suite])
+    ;(fetchEvalRuns as any).mockResolvedValue([run])
+    renderPage()
+    fireEvent.click(await screen.findByText('Quality'))
+    fireEvent.click(await screen.findByText('run-1'))
+    const block = await screen.findByTestId('eval-consistency')
+    expect(block).toHaveTextContent('pass^3 (passed every trial)')
+    expect(block).toHaveTextContent('pass^1 (single trial)')
+    expect(block).toHaveTextContent('50%')
+    expect(block).toHaveTextContent('n = 1 cases x k=3 trials (3 trials total)')
+    expect(block).toHaveTextContent('2/3 trials passed')
+    expect(await screen.findByText('trial #1')).toBeInTheDocument()
   })
 })

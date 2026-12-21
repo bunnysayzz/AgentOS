@@ -30,7 +30,7 @@ from app.graphql.mutations.inputs import (
 )
 from app.graphql.types.workflow import Workflow, WorkflowExecution
 from app.schemas.workflow import WorkflowCreate, WorkflowUpdate
-from app.services import workflow_service
+from app.services import run_queue, workflow_service
 from app.services.workflow_service import InvalidDAGError, WorkflowError
 
 
@@ -83,7 +83,9 @@ def _schedule_workflow_run(ctx: GraphQLContext, execution: dict) -> None:
     from app.services.execution_engine import run_workflow_execution, schedule
 
     schedule(
-        ctx.db, lambda: run_workflow_execution(ctx.db, str(execution["id"]))
+        ctx.db,
+        lambda: run_workflow_execution(ctx.db, str(execution["id"])),
+        job=run_queue.descriptor("workflow_execution", execution["id"]),
     )
 
 
@@ -301,10 +303,37 @@ async def resolve_approve_workflow_execution(
     require_signed_in(ctx)
     workspace = await require_workspace(ctx, str(workspace_id), "admin")
     execution, _workflow = await _execution_in_workspace(ctx, workspace, id)
+    from app.services import approval_service, audit_service
+
+    decider_id = str(ctx.user.get("id") or "")
+    allowed, solo_fallback, reason = approval_service.check_decider(
+        ctx.db, str(workspace_id), execution.get("triggered_by"), decider_id
+    )
+    if not allowed:
+        audit_service.record_security_event(
+            ctx.db, "approval.self_approve_blocked",
+            user_id=decider_id, workspace_id=str(workspace_id),
+            resource_type="workflow_execution",
+            resource_id=str(execution.get("id") or ""),
+            details={"decision": decision or "approve", "surface": "graphql"},
+        )
+        raise _bad_input(reason)
+    audit_service.record_security_event(
+        ctx.db, f"approval.{decision or 'approve'}",
+        user_id=decider_id, workspace_id=str(workspace_id),
+        resource_type="workflow_execution",
+        resource_id=str(execution.get("id") or ""),
+        details={
+            "requester_id": str(execution.get("triggered_by") or "") or None,
+            "solo_fallback": solo_fallback,
+            "surface": "graphql",
+        },
+    )
     try:
         execution = await workflow_service.approve_execution(
             ctx.db, execution,
             decision={"decision": decision, "note": note} if decision else None,
+            decided_by=str(ctx.user.get("id") or "") or None,
         )
     except (WorkflowError, InvalidDAGError) as exc:
         raise map_service_error(exc)

@@ -85,9 +85,11 @@ async def resolve_clear_session_memory(
     """Delete all memory for a session. REST twin: DELETE .../memory/session/{session_id}."""
     ctx = info.context
     require_signed_in(ctx)
-    await require_workspace(ctx, str(workspace_id), "write")
+    workspace = await require_workspace(ctx, str(workspace_id), "write")
     try:
-        deleted = await memory_service.clear_session(ctx.db, str(session_id))
+        deleted = await memory_service.clear_session(
+            ctx.db, str(session_id), workspace_id=str(workspace["id"])
+        )
     except memory_service.MemoryError as exc:
         raise map_service_error(exc)
     return ClearSessionMemoryPayload(
@@ -113,6 +115,7 @@ async def resolve_consolidate_memory(
                 str(session_id),
                 agent_id=agent_id,
                 max_entries=max_entries,
+                workspace_id=str(workspace["id"]),
             )
         else:
             result = await memory_service.consolidate_workspace_memory(

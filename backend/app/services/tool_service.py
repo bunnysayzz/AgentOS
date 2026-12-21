@@ -19,7 +19,7 @@ import uuid
 
 from pydantic import ValidationError
 
-from app.core.collections import TOOL_EXECUTIONS, TOOLS
+from app.core.collections import AGENTS, TOOL_EXECUTIONS, TOOLS
 from app.core.db import AnyDB, now_iso, stamp
 from app.schemas.tool import ToolCreate, ToolResponse, ToolUpdate
 from app.services import secret_service
@@ -211,10 +211,55 @@ def _duration_ms(started_iso: str | None) -> int | None:
 # ─── Tool CRUD ──────────────────────────────────────
 
 
+RESERVED_PARAMETER_KEYS = {
+    "connector_id", "connector_connection_id", "connector_action",
+    "connector_write",
+}
+
+
+def _reject_reserved(tool_in, server_managed: bool) -> None:
+    """User-created tools cannot forge server classification.
+
+    Connector binding keys and builtin identity are set by the
+    server (connector connect, demo seed). A user tool claiming
+    them could reclassify a write action as a read, or pose as a
+    builtin, and slip the approval gate.
+    """
+    if server_managed:
+        return
+    params = getattr(tool_in, "parameters", None) or {}
+    forged = sorted(RESERVED_PARAMETER_KEYS & set(params.keys()))
+    if forged:
+        raise ToolError(
+            f"Parameter(s) {', '.join(forged)} are set by the server "
+            "when a connector is connected and cannot be set on a tool."
+        )
+    _raw_type = getattr(tool_in, "tool_type", "") or ""
+    tool_type = str(getattr(_raw_type, "value", _raw_type))
+    if tool_type == "connector":
+        raise ToolError("Connector tools are created by the server.")
+    if tool_type == "builtin" or str(getattr(tool_in, "source", "") or "") == "builtin":
+        # A workspace admin may register a known builtin (the
+        # calculator and friends); write builtins still hit the
+        # approval gate by slug. Unknown builtin identity is
+        # forged classification and refused.
+        from app.services.builtin_tools import _BUILTIN_SLUGS
+
+        slug = str(getattr(tool_in, "slug", "") or "")
+        if not any(slug == b or slug.startswith(b + "-") for b in _BUILTIN_SLUGS):
+            raise ToolError("Builtin and connector tools are created by the server.")
+
+
 async def create_tool(
-    db: AnyDB, tool_in: ToolCreate, workspace_id: str | None = None
+    db: AnyDB, tool_in: ToolCreate, workspace_id: str | None = None,
+    server_managed: bool = True,
 ) -> dict:
     """Create a new tool.
+
+    Direct service calls are server code (seed, connector sync).
+    User entry points (REST workspace tools, GraphQL) pass
+    server_managed=False, which refuses forged builtin/connector
+    classification and reserved parameter keys.
 
     The argument schema is validated here, at registration, not at call
     time: a bad schema is refused with a clear error instead of failing
@@ -222,6 +267,7 @@ async def create_tool(
     """
     from app.services.agent_runtime import validate_tool_schema
 
+    _reject_reserved(tool_in, server_managed)
     schema_problems = validate_tool_schema({"schema_definition": tool_in.schema_definition})
     if schema_problems:
         raise ToolError("Invalid tool schema: " + "; ".join(schema_problems))
@@ -357,9 +403,42 @@ async def list_public_tools(
     return [_with_decrypted_auth_config(r) for r in page_rows], total
 
 
-async def update_tool(db: AnyDB, tool: dict, tool_in: ToolUpdate) -> dict:
-    """Update a tool."""
+async def update_tool(
+    db: AnyDB, tool: dict, tool_in: ToolUpdate, server_managed: bool = True
+) -> dict:
+    """Update a tool. User entry points pass server_managed=False:
+    reserved classification keys keep their stored values and a
+    tool cannot be reclassified as builtin/connector by editing."""
     update_data = tool_in.model_dump(exclude_unset=True)
+    if not server_managed:
+        new_type = update_data.get("tool_type")
+        new_type = getattr(new_type, "value", new_type)
+        if new_type == "connector" and new_type != tool.get("tool_type"):
+            raise ToolError("Connector tools are created by the server.")
+        if (new_type == "builtin" or update_data.get("source") == "builtin") and tool.get("tool_type") != "builtin":
+            from app.services.builtin_tools import _BUILTIN_SLUGS
+
+            slug = str(update_data.get("slug") or tool.get("slug") or "")
+            if not any(slug == b or slug.startswith(b + "-") for b in _BUILTIN_SLUGS):
+                raise ToolError("Builtin and connector tools are created by the server.")
+        if isinstance(update_data.get("parameters"), dict):
+            params = dict(update_data["parameters"])
+            existing = tool.get("parameters") or {}
+            for key in RESERVED_PARAMETER_KEYS:
+                params.pop(key, None)
+                if key in existing:
+                    params[key] = existing[key]
+            update_data["parameters"] = params
+    # Blank auth on edit keeps the saved config (it is never sent
+    # to the browser to prefill). Clearing is explicit: auth_type
+    # none drops it.
+    if update_data.get("auth_config") is None and "auth_config" in update_data:
+        new_type = update_data.get("auth_type")
+        new_type = getattr(new_type, "value", new_type)
+        if new_type == "none":
+            pass  # explicit clear
+        elif tool.get("auth_config"):
+            update_data.pop("auth_config")
 
     if "schema_definition" in update_data:
         from app.services.agent_runtime import validate_tool_schema
@@ -391,11 +470,30 @@ async def update_tool(db: AnyDB, tool: dict, tool_in: ToolUpdate) -> dict:
 
 
 async def delete_tool(db: AnyDB, tool: dict) -> None:
-    """Soft-delete a tool."""
+    """Soft-delete a tool and prune it from every agent binding.
+
+    A deleted tool left in agent tool_ids failed the next run with a
+    stale-id error and stayed invisible in the UI. Pruning here covers
+    REST, GraphQL and connector disconnect in one place. Public tools
+    can be bound from any workspace, so the prune scans all agents;
+    a workspace tool only scans its own workspace.
+    """
     tool["deleted_at"] = now_iso()
     tool["is_active"] = False
     stored = _prepare_row_for_storage(dict(tool))
     db.set(TOOLS, tool["id"], stored)
+    if tool.get("is_public"):
+        agents = db.query(AGENTS)
+    elif tool.get("workspace_id"):
+        agents = db.query(AGENTS, "workspace_id", str(tool["workspace_id"]))
+    else:
+        agents = []
+    for agent in agents:
+        tool_ids = agent.get("tool_ids") or []
+        if str(tool["id"]) in [str(t) for t in tool_ids]:
+            agent["tool_ids"] = [t for t in tool_ids if str(t) != str(tool["id"])]
+            agent["updated_at"] = now_iso()
+            db.set(AGENTS, agent["id"], agent)
 
 
 # ─── Legacy row repair ──────────────────────────────────────────────

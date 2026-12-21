@@ -78,7 +78,7 @@ class TestSchedulerTick:
         db_session.set(workflow_service.WORKFLOWS, wf["id"], wf)
 
         # Don't actually schedule background runs in the test.
-        monkeypatch.setattr(sched, "_schedule", lambda db, fn: None)
+        monkeypatch.setattr(sched, "_schedule", lambda db, fn, **kw: None)
 
         assert await sched.scheduler_tick(db_session) == 1
         assert await sched.scheduler_tick(db_session) == 0  # same minute → no dup
@@ -98,7 +98,7 @@ class TestSchedulerTick:
         ws = await workspace_service.create_workspace(
             db_session, WorkspaceCreate(name="Sched WS 2"), owner=test_user
         )
-        monkeypatch.setattr(sched, "_schedule", lambda db, fn: None)
+        monkeypatch.setattr(sched, "_schedule", lambda db, fn, **kw: None)
 
         # Draft (not active) scheduled workflow → skipped.
         wf = await workflow_service.create_workflow(

@@ -83,6 +83,8 @@ class AgentResponse(AgentBase):
     # Warnings about the agent's setup, e.g. its provider has no API
     # key configured yet. Populated on create/update, empty elsewhere.
     warnings: list[str] = []
+    # Gallery clone warnings (tools/prompt/secrets not copied).
+    clone_warnings: list[str] = []
 
     model_config = {"from_attributes": True}
 

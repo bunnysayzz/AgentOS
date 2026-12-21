@@ -143,6 +143,21 @@ class PeriodCosts:
 
 
 @strawberry.type
+class ActiveReservations:
+    """Money held by running calls, reserved but not spent yet."""
+
+    count: int
+    amount_usd: float
+
+    @staticmethod
+    def from_row(row: dict) -> "ActiveReservations":
+        return ActiveReservations(
+            count=int(row.get("count") or 0),
+            amount_usd=float(row.get("amount_usd") or 0.0),
+        )
+
+
+@strawberry.type
 class Budget:
     """Budget settings plus current usage, alerts and blocks."""
 
@@ -153,6 +168,7 @@ class Budget:
     blocked: bool
     per_agent: list[PerAgentLimit]
     per_user: list[PerUserLimit]
+    active_reservations: ActiveReservations
 
     @staticmethod
     def from_row(row: dict) -> "Budget":
@@ -168,6 +184,9 @@ class Budget:
             per_user=[
                 PerUserLimit.from_row(u) for u in (row.get("per_user") or [])
             ],
+            active_reservations=ActiveReservations.from_row(
+                row.get("active_reservations") or {}
+            ),
         )
 
 
@@ -180,6 +199,8 @@ class AgentCostEntry:
     calls: int
     tokens: int
     cost_usd: float
+    accepted_runs: int
+    cost_per_accepted_outcome_usd: float | None
 
     @staticmethod
     def from_row(row: dict) -> "AgentCostEntry":
@@ -189,6 +210,8 @@ class AgentCostEntry:
             calls=int(row.get("calls") or 0),
             tokens=int(row.get("tokens") or 0),
             cost_usd=float(row.get("cost_usd") or 0.0),
+            accepted_runs=int(row.get("accepted_runs") or 0),
+            cost_per_accepted_outcome_usd=row.get("cost_per_accepted_outcome_usd"),
         )
 
 
@@ -214,16 +237,50 @@ class UserCostEntry:
 
 
 @strawberry.type
+class LabelledCostEntry:
+    """Cost for one label: a tool, an outcome, or a trigger source.
+
+    Calls is a float because a model call that invoked two tools
+    splits its cost, and its call count, evenly across both.
+    """
+
+    label: str
+    name: str
+    calls: float
+    tokens: int
+    cost_usd: float
+
+    @staticmethod
+    def from_row(row: dict, label_key: str) -> "LabelledCostEntry":
+        return LabelledCostEntry(
+            label=str(row.get(label_key) or row.get("name") or ""),
+            name=str(row.get("name") or ""),
+            calls=float(row.get("calls") or 0.0),
+            tokens=int(row.get("tokens") or 0),
+            cost_usd=float(row.get("cost_usd") or 0.0),
+        )
+
+
+@strawberry.type
 class CostBreakdown:
-    """Cost split by agent and by user for one period."""
+    """Cost split by agent, user, tool, outcome and trigger."""
 
     period: str
     period_label: str
     start_date: str
     total_cost_usd: float
     total_calls: int
+    completed_runs: int
+    cost_per_completed_run_usd: float | None
+    accepted_runs: int
+    rejected_runs: int
+    unmarked_completed_runs: int
+    cost_per_accepted_outcome_usd: float | None
     by_agent: list[AgentCostEntry]
     by_user: list[UserCostEntry]
+    by_tool: list[LabelledCostEntry]
+    by_outcome: list[LabelledCostEntry]
+    by_trigger: list[LabelledCostEntry]
 
     @staticmethod
     def from_row(row: dict) -> "CostBreakdown":
@@ -238,6 +295,24 @@ class CostBreakdown:
             ],
             by_user=[
                 UserCostEntry.from_row(u) for u in (row.get("by_user") or [])
+            ],
+            completed_runs=int(row.get("completed_runs") or 0),
+            cost_per_completed_run_usd=row.get("cost_per_completed_run_usd"),
+            accepted_runs=int(row.get("accepted_runs") or 0),
+            rejected_runs=int(row.get("rejected_runs") or 0),
+            unmarked_completed_runs=int(row.get("unmarked_completed_runs") or 0),
+            cost_per_accepted_outcome_usd=row.get("cost_per_accepted_outcome_usd"),
+            by_tool=[
+                LabelledCostEntry.from_row(t, "tool")
+                for t in (row.get("by_tool") or [])
+            ],
+            by_outcome=[
+                LabelledCostEntry.from_row(o, "outcome")
+                for o in (row.get("by_outcome") or [])
+            ],
+            by_trigger=[
+                LabelledCostEntry.from_row(t, "trigger")
+                for t in (row.get("by_trigger") or [])
             ],
         )
 
@@ -283,6 +358,7 @@ class EvaluationRun:
     suite_id: strawberry.ID
     agent_id: str | None
     model_name: str | None
+    repeat_k: int
     status: str
     results: JSON | None
     summary: JSON | None
@@ -297,6 +373,7 @@ class EvaluationRun:
             suite_id=strawberry.ID(str(row.get("suite_id") or "")),
             agent_id=row.get("agent_id"),
             model_name=row.get("model_name"),
+            repeat_k=int(row.get("repeat_k") or 1),
             status=str(row.get("status") or "pending"),
             results=row.get("results"),
             summary=row.get("summary"),

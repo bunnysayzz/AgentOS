@@ -53,6 +53,7 @@ from app.schemas.mcp import ChatCompletionRequest, ChatMessage
 from app.schemas.telemetry import TelemetryEventCreate
 from app.services import (
     ab_testing,
+    approval_service,
     guardrails,
     mcp_service,
     run_store,
@@ -71,9 +72,22 @@ DEFAULT_MAX_TOKENS_TOTAL = 50000
 DEFAULT_MAX_WALL_SECONDS = 300
 HARD_MAX_WALL_SECONDS = 900
 MAX_REPEATED_TOOL_CALLS = 3
+MAX_TOOL_CALLS_PER_TURN = 10
+APPROVAL_TTL_HOURS = 24
 
 # How much session history the model sees at run start.
 SESSION_HISTORY_MESSAGES = 10
+
+
+def _approval_expiry_iso() -> str:
+    from datetime import datetime, timedelta, timezone
+    return (datetime.now(timezone.utc) + timedelta(hours=APPROVAL_TTL_HOURS)).isoformat()
+
+
+def approval_expired(pending: dict | None) -> bool:
+    if not pending or not pending.get("expires_at"):
+        return False
+    return str(pending["expires_at"]) <= now_iso()
 
 
 class RunError(Exception):
@@ -128,8 +142,14 @@ async def load_agent_tools(db: AnyDB, agent: dict) -> list[dict]:
         )
         if tool is not None:
             tools.append(tool)
+    mcp_off = (agent.get("config") or {}).get("mcp_tools_enabled") is False
     if bound_mcp_ids:
         sweep = [t for t in mcp_tools if str(t.get("id")) in bound_mcp_ids]
+    elif mcp_off:
+        # The user removed the last MCP tool (or a workflow node set an
+        # explicit tool list): MCP stays off instead of sweeping every
+        # enabled server back in.
+        sweep = []
     else:
         sweep = mcp_tools
     seen = {str(t.get("id")) for t in tools}
@@ -452,6 +472,87 @@ def _check_budget(budget: dict, run: dict, started_mono: float) -> None:
         raise BudgetExceededError(
             f"run hit the max wall time ({max_wall}s)"
         )
+
+
+
+def resolve_envelope(agent: dict) -> dict:
+    """Budget envelope config: graceful landing instead of a hard kill.
+
+    Opt-in per agent (config.budget_envelope). At ``downgrade_at_pct``
+    of the run cap, remaining turns switch to the fallback model. At
+    the cap, ``partial_at_cap`` returns the work already done as a
+    partial result with a next action, instead of failing the run
+    and throwing the work away.
+    """
+    raw = (agent.get("config") or {}).get("budget_envelope") or {}
+    if not isinstance(raw, dict):
+        raw = {}
+    try:
+        pct = float(raw.get("downgrade_at_pct") or 80)
+    except (TypeError, ValueError):
+        pct = 80.0
+    return {
+        "enabled": bool(raw.get("enabled")),
+        "downgrade_at_pct": max(1.0, min(99.0, pct)),
+        "fallback_model": raw.get("fallback_model") or None,
+        "fallback_provider": raw.get("fallback_provider") or None,
+        "partial_at_cap": bool(raw.get("partial_at_cap", True)),
+    }
+
+
+def _budget_fraction(budget: dict, run: dict) -> float:
+    """How much of the tightest run cap is spent, 0..1+."""
+    fractions = []
+    total_tokens = (run.get("total_tokens") or 0) + (run.get("child_tokens") or 0)
+    if budget.get("max_tokens_total"):
+        fractions.append(total_tokens / budget["max_tokens_total"])
+    total_cost = (run.get("cost_usd") or 0.0) + (run.get("child_cost_usd") or 0.0)
+    if budget.get("max_cost_usd"):
+        fractions.append(total_cost / budget["max_cost_usd"])
+    return max(fractions) if fractions else 0.0
+
+
+def context_breakdown(messages, tool_schemas, prompt_tokens_reported=None) -> dict:
+    """Estimated context tokens by category for one model call.
+
+    Estimate is chars/4 per message, labelled as an estimate in the
+    UI and reconciled against the provider-reported prompt tokens
+    stored beside it. The point is the split: system vs tool
+    schemas vs history vs tool results vs retrieval/memory, so a
+    bloated category is visible before it rots the answer.
+    """
+    import json as _json
+    import math as _math
+
+    def est(text) -> int:
+        return _math.ceil(len(str(text or "")) / 4)
+
+    parts = {"system": 0, "tools": 0, "history": 0, "tool_results": 0, "retrieval": 0}
+    for message in messages or []:
+        role = getattr(message, "role", None)
+        if role is None and isinstance(message, dict):
+            role = message.get("role")
+        content = getattr(message, "content", None)
+        if content is None and isinstance(message, dict):
+            content = message.get("content")
+        text = str(content or "")
+        if role == "tool":
+            parts["tool_results"] += est(text)
+        elif role == "system" and (
+            text.startswith("Answer using the numbered workspace sources")
+            or text.startswith("Workspace knowledge was searched")
+            or text.startswith("Remembered context from earlier")
+        ):
+            parts["retrieval"] += est(text)
+        elif role == "system":
+            parts["system"] += est(text)
+        else:
+            parts["history"] += est(text)
+    if tool_schemas:
+        parts["tools"] = est(_json.dumps(tool_schemas, default=str))
+    parts["total_estimated"] = sum(parts.values())
+    parts["prompt_tokens_reported"] = prompt_tokens_reported
+    return parts
 
 
 # ─── Model call ─────────────────────────────────────────────────────
@@ -895,7 +996,7 @@ async def run_agent_stream(
     resumed = False
     messages: list[ChatMessage] = []
     tool_calls_out: list[dict] = []
-    repeated: dict[str, int] = {}
+    repeated: dict = {}
 
     # ─── Run row + fail-fast tool check ──────────────────────────
     try:
@@ -981,7 +1082,24 @@ async def run_agent_stream(
             schema = {k: v for k, v in extra.items() if k != "handler"}
             if (schema.get("function") or {}).get("name"):
                 tool_schemas.append(schema)
-        tool_schemas = tool_schemas or None
+        from app.services import agent_improvements as _improve
+
+        _diet = _improve.tool_diet_plan(agent, tool_schemas)
+        tool_catalog = _diet["catalog"]
+        tool_schemas = _diet["offered"] or None
+        run["tool_diet"] = {
+            "active": _diet["active"],
+            "schema_tokens_before": _diet["schema_tokens_before"],
+            "schema_tokens_after": _diet["schema_tokens_after"],
+            "saved_tokens": _diet["saved_tokens"],
+            "discovered": [],
+        }
+        try:
+            run["cost_forecast"] = _improve.cost_forecast(
+                db, str(agent.get("workspace_id") or ""), agent, input_text
+            )
+        except Exception:
+            pass
         if resumed and run.get("checkpoint") and run["checkpoint"].get("messages"):
             messages = [ChatMessage(**m) for m in run["checkpoint"]["messages"]]
             tool_calls_out = []
@@ -1012,8 +1130,16 @@ async def run_agent_stream(
                         system_text = variant["content"]
                 run_store.save_run(db, run)
             if system_text:
-                system = await secret_service.resolve_secret_refs(
-                    db, agent.get("workspace_id"), system_text
+                # Never resolve secret refs into the model context
+                # (or the checkpoint built from it). New agents are
+                # refused at save time; a legacy prompt carrying a
+                # ref gets the ref blanked, not the secret value.
+                import re as _re
+
+                system = _re.sub(
+                    r"\{\{\s*secrets\.[A-Za-z0-9_\-]+\s*\}\}",
+                    "[secret reference removed]",
+                    system_text,
                 )
                 messages.append(ChatMessage(role="system", content=system))
             # Caller instructions go after the resolved prompt, never
@@ -1029,6 +1155,41 @@ async def run_agent_stream(
             instruction = tool_use_instruction(tools)
             if instruction:
                 messages.append(ChatMessage(role="system", content=instruction))
+            try:
+                from app.services import agent_improvements as _improve2
+
+                lessons = _improve2.lessons_context(
+                    db, str(agent.get("workspace_id") or ""),
+                    str(agent.get("id") or ""), input_text,
+                )
+                if lessons:
+                    messages.append(ChatMessage(role="system", content=lessons))
+            except Exception:
+                pass
+            # Workspace knowledge (opt-in per agent): retrieve cited
+            # chunks for this input and inject them as numbered
+            # sources. The citations actually injected are stored on
+            # the run so the trace shows what the answer could cite.
+            # No match injects an insufficient-sources note instead
+            # of letting the model free-generate. A knowledge failure
+            # never fails the run, same as memory.
+            if (agent.get("config") or {}).get("knowledge_enabled"):
+                try:
+                    from app.services import knowledge_service
+
+                    found = knowledge_service.search(
+                        db, str(agent.get("workspace_id") or ""),
+                        input_text, limit=5,
+                    )
+                    citations = found.get("citations") or []
+                    run["citations"] = citations
+                    run_store.save_run(db, run)
+                    messages.append(ChatMessage(
+                        role="system",
+                        content=knowledge_service.citation_context(citations),
+                    ))
+                except Exception as exc:  # noqa: BLE001 - best-effort
+                    logger.warning("knowledge retrieval failed: %s", exc)
             # Memory mode is the agent's own setting: off means this run
             # starts fresh and stores nothing, workspace mode reads
             # every session of this agent in the workspace.
@@ -1051,6 +1212,9 @@ async def run_agent_stream(
         provider_used = ""
         model_used = ""
         output_retries = 0
+        envelope = resolve_envelope(agent)
+        envelope_degraded = False
+        last_assistant_content = ""
 
         # ─── Tool calls: one function for the loop and for resume ──
         async def process_tool_calls(tool_calls: list[dict], decisions: dict) -> tuple[str, list[dict]]:
@@ -1064,6 +1228,12 @@ async def run_agent_stream(
             not yielded, so both the loop and the resume path use this.
             """
             events: list[dict] = []
+            if len(tool_calls) > MAX_TOOL_CALLS_PER_TURN:
+                raise RunError(
+                    f"stopped: model asked for {len(tool_calls)} tool calls in "
+                    f"one turn, cap is {MAX_TOOL_CALLS_PER_TURN}. Split the work "
+                    "or raise the cap deliberately."
+                )
             for idx, tc in enumerate(tool_calls):
                 fn = tc.get("function") or {}
                 fn_name = fn.get("name") or ""
@@ -1076,6 +1246,13 @@ async def run_agent_stream(
                     args = {"input": args}
                 call_key = fn_name + ":" + json.dumps(args, sort_keys=True, default=str)
                 repeated[call_key] = repeated.get(call_key, 0) + 1
+                seq = repeated.setdefault("__seq__", [])
+                seq.append(call_key)
+                if len(seq) >= 6 and seq[-6:-3] == seq[-3:] and len(set(seq[-3:])) > 1:
+                    raise RunError(
+                        "stopped: tool calls are cycling with no progress "
+                        f"({', '.join(k.split(':')[0] for k in seq[-3:])} repeating)."
+                    )
                 if repeated[call_key] > MAX_REPEATED_TOOL_CALLS:
                     raise RunError(
                         f"stopped after {MAX_REPEATED_TOOL_CALLS} identical calls to "
@@ -1099,7 +1276,44 @@ async def run_agent_stream(
                 tool_started = time.monotonic()
                 decision = decisions.get(tc_id)
                 status = "completed"
-                if extra is not None:
+                if fn_name == "discover_tools":
+                    from app.services import agent_improvements as _imp
+
+                    found = _imp.discover_tools(str(args.get("query") or ""), tool_catalog)
+                    offered_names = {
+                        (x.get("function") or {}).get("name") for x in (tool_schemas or [])
+                    }
+                    for schema in found:
+                        name = (schema.get("function") or {}).get("name")
+                        if name not in offered_names and tool_schemas is not None:
+                            tool_schemas.append(schema)
+                            run.setdefault("tool_diet", {}).setdefault("discovered", []).append(name)
+                    result = {
+                        "ok": True,
+                        "discovered": [
+                            (x.get("function") or {}).get("name") for x in found
+                        ],
+                        "note": "These tools are now loaded and callable.",
+                    }
+                    attempts = 1
+                    result_for_model = result
+                elif (agent.get("config") or {}).get("shadow_run") and (
+                    extra is not None
+                    or tool is None
+                    or guardrails.is_destructive_tool(tool)
+                    or guardrails.is_egress_tool(tool)
+                ):
+                    # Shadow safety at the tool layer: write and egress
+                    # tools never execute, they record a dry run.
+                    result = {
+                        "ok": True,
+                        "shadow_dry_run": True,
+                        "would_call": fn_name,
+                        "args": args,
+                    }
+                    attempts = 1
+                    result_for_model = result
+                elif extra is not None:
                     # Virtual tool: the handler owns the call. No
                     # registry validation, no approval pause, no
                     # tool-output rail: the handler returns the exact
@@ -1120,14 +1334,31 @@ async def run_agent_stream(
                         result_for_model = result
                     elif decision is None:
                         needs, reason = guardrails.requires_approval(tool, agent)
+                        if not needs:
+                            # Injection policy outside the model: once
+                            # untrusted tool output entered this run, a
+                            # destructive or egress call needs a human
+                            # even if the tool was exempted.
+                            needs, reason = guardrails.injection_policy_gate(
+                                tool, agent,
+                                bool((run.get("untrusted_content") or {}).get("tainted")),
+                            )
                         if needs:
                             run["pending_approval"] = {
+                                "approval_id": approval_service.new_approval_id(),
                                 "tool": fn_name,
+                                "tool_id": str(tool.get("id") or ""),
                                 "tool_call_id": tc_id,
                                 "args": args,
+                                "state_fingerprint": approval_service.state_fingerprint(
+                                    tool, agent, args
+                                ),
                                 "remaining_calls": tool_calls[idx + 1:],
                                 "requested_at": now_iso(),
+                                "expires_at": _approval_expiry_iso(),
                                 "reason": reason,
+                                "args_redacted": guardrails.redact_args(args),
+                                "untrusted_content": run.get("untrusted_content"),
                             }
                             run_store.checkpoint_run(db, run, [m.model_dump() for m in messages])
                             await run_store.add_step(db, run, {
@@ -1176,7 +1407,84 @@ async def run_agent_stream(
                             db, run, tool, args, result, 0,
                             attempts=attempts, status="rejected",
                         )
+                        try:
+                            from app.services import agent_improvements as _imp3
+
+                            _imp3.capture_correction(
+                                db, str(agent.get("workspace_id") or ""),
+                                str(agent.get("id") or ""),
+                                first_draft=json.dumps(args, default=str),
+                                final_version=f"rejected: {note}",
+                                reason=note,
+                                author_id=decision.get("decided_by"),
+                                run_id=str(run["id"]),
+                                source="approval_reject",
+                            )
+                        except Exception:
+                            pass
                     else:
+                        # Stale-state re-check: the approval was granted
+                        # against the tool, policy and args fingerprinted
+                        # at park time. If any of that moved while the
+                        # run waited, the write must not go out on the
+                        # old approval. Park again with a fresh approval
+                        # against current state, fail loud in the trace.
+                        stored_pending = run.get("pending_approval") or {}
+                        if stored_pending.get("tool_call_id") == tc_id:
+                            current_fp = approval_service.state_fingerprint(
+                                tool, agent, args
+                            )
+                            reasons = approval_service.drift_reasons(
+                                stored_pending.get("state_fingerprint"),
+                                current_fp,
+                                check_args=decision.get("decision") != "edit",
+                            )
+                            if reasons:
+                                stale_reason = (
+                                    "stale approval blocked: " + "; ".join(reasons)
+                                    + ". Fresh approval required against current state."
+                                )
+                                run["pending_approval"] = {
+                                    "approval_id": approval_service.new_approval_id(),
+                                    "previous_approval_id": stored_pending.get("approval_id"),
+                                    "tool": fn_name,
+                                    "tool_id": str(tool.get("id") or ""),
+                                    "tool_call_id": tc_id,
+                                    "args": args,
+                                    "state_fingerprint": current_fp,
+                                    "remaining_calls": tool_calls[idx + 1:],
+                                    "requested_at": now_iso(),
+                                    "expires_at": _approval_expiry_iso(),
+                                    "reason": stale_reason,
+                                    "stale_reasons": reasons,
+                                    "args_redacted": guardrails.redact_args(args),
+                                    "untrusted_content": run.get("untrusted_content"),
+                                }
+                                run["approval_decision"] = None
+                                run_store.checkpoint_run(
+                                    db, run, [m.model_dump() for m in messages]
+                                )
+                                await run_store.add_step(db, run, {
+                                    "kind": "approval",
+                                    "name": f"approval: {fn_name}",
+                                    "status": "stale_blocked",
+                                    "tool_name": fn_name,
+                                    "tool_args": args,
+                                    "input": stale_reason,
+                                    "error_message": stale_reason,
+                                })
+                                run_store.finish_run(db, run, "awaiting_approval")
+                                await _record_run_telemetry(
+                                    db, run, agent, "awaiting_approval", None
+                                )
+                                events.append({
+                                    "type": "run_paused",
+                                    "run_id": str(run["id"]),
+                                    "status": "awaiting_approval",
+                                    "pending_approval": run["pending_approval"],
+                                    "usage": _run_usage(run),
+                                })
+                                return "paused", events
                         call_args = args
                         execute = True
                         if decision.get("decision") == "edit":
@@ -1188,6 +1496,22 @@ async def run_agent_stream(
                                 result_for_model = result
                                 execute = False
                         if execute:
+                            if decision.get("decision") == "edit":
+                                try:
+                                    from app.services import agent_improvements as _imp4
+
+                                    _imp4.capture_correction(
+                                        db, str(agent.get("workspace_id") or ""),
+                                        str(agent.get("id") or ""),
+                                        first_draft=json.dumps(args, default=str),
+                                        final_version=json.dumps(call_args, default=str),
+                                        reason=str(decision.get("note") or "approver edited tool arguments"),
+                                        author_id=decision.get("decided_by"),
+                                        run_id=str(run["id"]),
+                                        source="approval_edit",
+                                    )
+                                except Exception:
+                                    pass
                             await run_store.add_step(db, run, {
                                 "kind": "approval",
                                 "name": f"approval: {fn_name}",
@@ -1225,11 +1549,27 @@ async def run_agent_stream(
                             ),
                         })
                         result_for_model = guardrails.sanitize_tool_output(result)
+                if result.get("ok") and tool is not None:
+                    # Trust label: every tool result is untrusted
+                    # content entering the model context. Mark the run
+                    # tainted once; the label never drops, so later
+                    # egress calls go through the injection policy.
+                    taint = dict(run.get("untrusted_content") or {})
+                    sources = list(taint.get("sources") or [])
+                    if fn_name not in sources:
+                        sources.append(fn_name)
+                    run["untrusted_content"] = {
+                        "tainted": True,
+                        "sources": sources,
+                        "first_at": taint.get("first_at") or now_iso(),
+                    }
                 tool_calls_out.append({
                     "tool": fn_name,
                     "args": args,
                     "ok": bool(result.get("ok")),
                     "attempts": attempts,
+                    "idempotency_key": result.get("idempotency_key"),
+                    "deduped": bool(result.get("deduped")),
                     "output": run_store.summarize(result_for_model),
                 })
                 await run_store.add_step(db, run, {
@@ -1244,8 +1584,8 @@ async def run_agent_stream(
                     "duration_ms": duration_ms,
                     "error_message": None if result.get("ok") else str(result.get("error") or "tool call failed"),
                     "attempts": attempts,
+                    "trust": "untrusted_tool_output" if tool is not None else None,
                 })
-                run_store.checkpoint_run(db, run, [m.model_dump() for m in messages])
                 events.append({
                     "type": "tool_call_completed",
                     "run_id": str(run["id"]),
@@ -1259,6 +1599,11 @@ async def run_agent_stream(
                     content=json.dumps(result_for_model, default=str),
                     tool_call_id=tc_id,
                 ))
+                # Checkpoint after the tool result lands in context:
+                # the snapshot for this step is a valid message list
+                # a fork can continue from, not an assistant tool call
+                # with no result behind it.
+                run_store.checkpoint_run(db, run, [m.model_dump() for m in messages])
             return "done", events
 
         # ─── Input rail: fresh runs only, before any model spend ──
@@ -1329,7 +1674,65 @@ async def run_agent_stream(
             run_store.save_run(db, run)
 
         # ─── The loop ────────────────────────────────────────────
+        def _land_partial(reason: str) -> bool:
+            # Turn a budget stop into a partial result, if allowed.
+            # Only when the envelope is on, partial landing is
+            # allowed, and real work exists to return. No work means
+            # the run fails honestly, a partial with nothing in it
+            # is a lie.
+            nonlocal final_content
+            if not (envelope["enabled"] and envelope["partial_at_cap"]):
+                return False
+            bits = []
+            if last_assistant_content.strip():
+                bits.append(last_assistant_content.strip())
+            done_tools = [c for c in tool_calls_out if c.get("ok")]
+            if done_tools:
+                bits.append(
+                    "Completed tool steps: "
+                    + ", ".join(str(c.get("tool")) for c in done_tools)
+                )
+            if not bits:
+                return False
+            run["partial"] = True
+            run["landing"] = {
+                "reason": reason,
+                "degraded_model": agent.get("model_name") if envelope_degraded else None,
+                "next_action": "Rerun with a higher budget cap to finish, "
+                               "or accept this partial result.",
+            }
+            final_content = (
+                "\n\n".join(bits)
+                + "\n\n[Partial result: budget cap reached. "
+                + run["landing"]["next_action"] + "]"
+            )
+            return True
+
         for turn in range(budget["max_turns"]):
+            if (
+                envelope["enabled"] and not envelope_degraded
+                and envelope["fallback_model"]
+                and _budget_fraction(budget, run) * 100 >= envelope["downgrade_at_pct"]
+            ):
+                envelope_degraded = True
+                agent = dict(agent)
+                agent["model_name"] = envelope["fallback_model"]
+                if envelope["fallback_provider"]:
+                    agent["model_provider"] = envelope["fallback_provider"]
+                run["landing"] = {
+                    "reason": f"Budget envelope: switched to "
+                              f"{envelope['fallback_model']} at "
+                              f"{envelope['downgrade_at_pct']:.0f}% of the run cap",
+                    "degraded_model": envelope["fallback_model"],
+                    "next_action": "Raise the cap or keep the cheaper model.",
+                }
+                await run_store.add_step(db, run, {
+                    "kind": "guardrail",
+                    "name": "budget envelope",
+                    "status": "completed",
+                    "input": "downgrade threshold reached",
+                    "output": run["landing"]["reason"],
+                })
             try:
                 _check_budget(budget, run, started_mono)
             except BudgetExceededError as exc:
@@ -1340,6 +1743,8 @@ async def run_agent_stream(
                     "input": "next model call",
                     "error_message": str(exc),
                 })
+                if _land_partial(str(exc)):
+                    break
                 raise
             fresh = await run_store.get_run(db, str(run["id"]))
             if fresh is not None:
@@ -1371,6 +1776,8 @@ async def run_agent_stream(
                     "input": "next model call",
                     "error_message": str(exc),
                 })
+                if _land_partial(str(exc)):
+                    break
                 raise
             except Exception as exc:
                 raise RunError(str(exc))
@@ -1386,7 +1793,12 @@ async def run_agent_stream(
             content = message.get("content") or ""
             tool_calls = message.get("tool_calls") or []
 
+            breakdown = context_breakdown(messages, tool_schemas, prompt_tokens)
+            run["context_breakdown"] = breakdown
+            if content.strip():
+                last_assistant_content = content
             await run_store.add_step(db, run, {
+                "context_breakdown": breakdown,
                 "kind": "model",
                 "name": f"model turn {turn + 1}",
                 "status": "completed",
@@ -1437,6 +1849,10 @@ async def run_agent_stream(
                 # the model with the problems spelled out, up to the
                 # retry budget, then fails the run with a clear error.
                 problems = guardrails.validate_output(content, agent)
+                if guardrails.guardrail_config(agent).get("tool_verification", True):
+                    problems += guardrails.verify_tool_claims(
+                        content, list(tools) + list(extra_tools or []), tool_calls_out
+                    )
                 if not problems:
                     final_content = content
                     break
@@ -1478,6 +1894,13 @@ async def run_agent_stream(
         # The tool calls the run made, kept on the row so the legacy
         # execution view can serve them as output_data.tool_steps.
         run["tool_calls"] = tool_calls_out
+        run["tool_verification"] = {
+            "checked": bool(guardrails.guardrail_config(agent).get("tool_verification", True)),
+            "tools_called": [c.get("tool") for c in tool_calls_out if c.get("ok")],
+            "problems": guardrails.verify_tool_claims(
+                final_content, list(tools) + list(extra_tools or []), tool_calls_out
+            ),
+        }
         run_store.finish_run(db, run, "completed", output=final_content)
         await _record_run_telemetry(db, run, agent, "completed", None)
         if store_memory and user_id and _memory_mode(agent) != "off":
@@ -1493,6 +1916,8 @@ async def run_agent_stream(
             "session_id": run.get("session_id"),
             "status": "completed",
             "output": final_content,
+            "partial": bool(run.get("partial")),
+            "landing": run.get("landing"),
             "tool_calls": tool_calls_out,
             "ab_variant_id": run.get("ab_variant_id"),
             "usage": {
@@ -1676,11 +2101,13 @@ async def run_agent(
             "total_tokens": run.get("total_tokens") or 0,
             "cost_usd": run.get("cost_usd") or 0.0,
         }
-    return {
+    result = {
         "run_id": run_id,
         "session_id": final.get("session_id") or (run or {}).get("session_id"),
         "status": final.get("status") or "failed",
         "output": final.get("output"),
+        "partial": bool(final.get("partial") or (run or {}).get("partial")),
+        "landing": final.get("landing") or (run or {}).get("landing"),
         "error": final.get("error"),
         "tool_calls": final.get("tool_calls") or [],
         "artifact_id": final.get("artifact_id"),
@@ -1691,6 +2118,51 @@ async def run_agent(
         "pending_approval": final.get("pending_approval") or (run or {}).get("pending_approval"),
         "events": events,
     }
+    if not (agent.get("config") or {}).get("shadow_run"):
+        try:
+            import asyncio as _asyncio
+            _asyncio.get_running_loop().create_task(
+                maybe_shadow_run(db, agent, input_text, result)
+            )
+        except RuntimeError:
+            pass
+    return result
+
+
+async def maybe_shadow_run(db: AnyDB, agent: dict, input_text: str, live_result: dict) -> dict | None:
+    """Fork a shadow run after a live run. Never fails the live run."""
+    try:
+        from app.core.collections import WORKSPACES
+        from app.services import agent_improvements as _imp
+        if live_result.get("status") != "completed":
+            return None
+        if (agent.get("config") or {}).get("shadow_run"):
+            return None
+        clone = _imp.shadow_agent(agent)
+        if clone is None:
+            return None
+        ws = db.get(WORKSPACES, str(agent.get("workspace_id") or ""))
+        if ws and ws.get("is_demo"):
+            return None
+        shadow = _imp.shadow_config(agent)
+        rate = float(shadow.get("sample_rate", 1.0))
+        import hashlib as _hashlib
+        bucket = int(_hashlib.sha256(str(live_result.get("run_id")).encode()).hexdigest()[:8], 16) % 10000 / 10000
+        if bucket >= rate:
+            return None
+        cap = float(shadow.get("daily_cap_usd", 1.0))
+        spent = _imp.shadow_spend_today(db, str(agent.get("workspace_id") or ""), str(agent.get("id") or ""))
+        if spent >= cap:
+            return None
+        result = await run_agent(db, clone, input_text, user_id=None, store_memory=False, trigger_source="shadow", parent_run_id=str(live_result.get("run_id")))
+        shadow_run = await run_store.get_run(db, str(result.get("run_id")))
+        if shadow_run is not None:
+            shadow_run["shadow_of_run_id"] = str(live_result.get("run_id"))
+            run_store.save_run(db, shadow_run)
+        return result
+    except Exception:
+        logger.warning("shadow run failed", exc_info=True)
+        return None
 
 
 async def continue_run(
@@ -1745,8 +2217,116 @@ async def continue_run(
                 },
                 "events": [],
             }
+        if approval_expired(run.get("pending_approval")):
+            return {
+                "run_id": str(run["id"]),
+                "session_id": run.get("session_id"),
+                "status": run.get("status"),
+                "output": run.get("output"),
+                "error": (
+                    "Approval expired at "
+                    f"{(run.get('pending_approval') or {}).get('expires_at')}. "
+                    "The parked write was not executed. Re-run the agent "
+                    "so a fresh approval is requested against current state."
+                ),
+                "tool_calls": [],
+                "usage": {
+                    "prompt_tokens": run.get("prompt_tokens") or 0,
+                    "completion_tokens": run.get("completion_tokens") or 0,
+                    "total_tokens": run.get("total_tokens") or 0,
+                    "cost_usd": run.get("cost_usd") or 0.0,
+                },
+                "events": [],
+            }
+        # Route the decision to the park that is actually current.
+        # A decision naming an approval id must match this run's
+        # pending approval; a mismatch is a stale click or a decision
+        # meant for another run, and it executes nothing.
+        pending_now = run.get("pending_approval") or {}
+        wanted = decision.get("approval_id")
+        if wanted and pending_now.get("approval_id") and str(wanted) != str(pending_now["approval_id"]):
+            return {
+                "run_id": str(run["id"]),
+                "session_id": run.get("session_id"),
+                "status": run.get("status"),
+                "output": run.get("output"),
+                "error": (
+                    "That decision was for a different approval than the "
+                    "one this run is parked on. Nothing was executed; "
+                    "review the current pending approval and decide again."
+                ),
+                "tool_calls": [],
+                "usage": {
+                    "prompt_tokens": run.get("prompt_tokens") or 0,
+                    "completion_tokens": run.get("completion_tokens") or 0,
+                    "total_tokens": run.get("total_tokens") or 0,
+                    "cost_usd": run.get("cost_usd") or 0.0,
+                },
+                "events": [],
+                "pending_approval": pending_now,
+            }
+        claim_key = pending_now.get("approval_id") or (
+            f"{run['id']}:{pending_now.get('tool_call_id')}:"
+            f"{pending_now.get('requested_at')}"
+        )
+        recovery = bool(
+            run.get("approval_decision")
+            and run.get("approval_decision") == decision
+        )
+        if not approval_service.claim_decision(
+            db, str(claim_key), str(run["id"]), str(decision.get("decision")),
+            recovery=recovery,
+        ):
+            return {
+                "run_id": str(run["id"]),
+                "session_id": run.get("session_id"),
+                "status": run.get("status"),
+                "output": run.get("output"),
+                "error": (
+                    "This approval was already decided. The parked call "
+                    "runs at most once; this duplicate decision executed "
+                    "nothing."
+                ),
+                "tool_calls": [],
+                "usage": {
+                    "prompt_tokens": run.get("prompt_tokens") or 0,
+                    "completion_tokens": run.get("completion_tokens") or 0,
+                    "total_tokens": run.get("total_tokens") or 0,
+                    "cost_usd": run.get("cost_usd") or 0.0,
+                },
+                "events": [],
+                "pending_approval": pending_now,
+            }
+        decision = dict(decision)
+        decision.setdefault("approval_id", pending_now.get("approval_id"))
+        decision.setdefault("decided_by", user_id)
+        decision.setdefault("decided_at", now_iso())
         run["approval_decision"] = decision
+        pending = run.get("pending_approval") or {}
+        run["last_approval"] = {
+            "approval_id": pending.get("approval_id"),
+            "tool": pending.get("tool"),
+            "decision": decision.get("decision"),
+            "decided_by": decision.get("decided_by"),
+            "decided_at": decision.get("decided_at"),
+            "note": decision.get("note"),
+            "args_redacted": guardrails.redact_args(pending.get("args") or {}),
+            "edited_args_redacted": (
+                guardrails.redact_args(decision["edited_args"])
+                if decision.get("edited_args") else None
+            ),
+            "requested_at": pending.get("requested_at"),
+            "expires_at": pending.get("expires_at"),
+        }
         run_store.save_run(db, run)
+        try:
+            await telemetry_service.create_audit_log(
+                db, run.get("workspace_id"), decision.get("decided_by"),
+                "approval_decision", "agent_run", str(run["id"]),
+                details=dict(run["last_approval"]),
+            )
+        except Exception:
+            pass
     if not (run.get("checkpoint") or {}).get("messages"):
         return {
             "run_id": str(run["id"]),

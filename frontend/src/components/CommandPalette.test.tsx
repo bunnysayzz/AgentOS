@@ -52,14 +52,14 @@ describe('CommandPalette navigation entries', () => {
     renderPalette()
 
     expect(await screen.findByText('Orchestrators')).toBeInTheDocument()
-    expect(screen.getByText('Teams')).toBeInTheDocument()
+    expect(screen.getByText('Agent Teams')).toBeInTheDocument()
   })
 
   it('navigates to /teams from the Teams entry', async () => {
     const user = userEvent.setup()
     renderPalette()
 
-    await user.click(await screen.findByText('Teams'))
+    await user.click(await screen.findByText('Agent Teams'))
     await waitFor(() => {
       expect(screen.getByTestId('location')).toHaveTextContent('/teams')
     })

@@ -22,8 +22,15 @@ async def create_entry(
     entry_in: MemoryEntryCreate,
     workspace_id: str | None = None,
     agent_id: str | None = None,
+    proposed: bool = False,
 ) -> dict:
-    """Store a new memory entry."""
+    """Store a new memory entry.
+
+    proposed=True is the memory inbox: an agent/MCP-written fact lands
+    pending and search will not return it until a human approves it.
+    Conversation turns and user-written entries are approved at once,
+    or chat continuity would wait on inbox triage.
+    """
     entry = stamp({
         "workspace_id": str(workspace_id) if workspace_id else None,
         "agent_id": str(agent_id) if agent_id else None,
@@ -33,6 +40,8 @@ async def create_entry(
         "memory_type": entry_in.memory_type,
         "entry_metadata": entry_in.metadata,
         "importance_score": None,
+        "pinned": bool(entry_in.pinned),
+        "review_status": "pending" if proposed else "approved",
         "access_count": 0,
     })
     db.add(MEMORY, entry)
@@ -83,7 +92,8 @@ async def list_agent_memory(
         return [], 0
     rows = [
         r for r in db.query(MEMORY, "agent_id", str(agent_id))
-        if (memory_type is None or r.get("memory_type") == memory_type)
+        if not r.get("deleted_at")
+        and (memory_type is None or r.get("memory_type") == memory_type)
     ]
     rows.sort(key=lambda r: normalize_iso(r.get("created_at")), reverse=True)
     total = len(rows)
@@ -101,7 +111,8 @@ async def list_workspace_memory(
     """List memory entries for a workspace."""
     rows = [
         r for r in db.query(MEMORY, "workspace_id", str(workspace_id))
-        if (agent_id is None or str(r.get("agent_id") or "") == str(agent_id))
+        if not r.get("deleted_at")
+        and (agent_id is None or str(r.get("agent_id") or "") == str(agent_id))
         and (memory_type is None or r.get("memory_type") == memory_type)
     ]
     rows.sort(key=lambda r: normalize_iso(r.get("created_at")), reverse=True)
@@ -173,6 +184,8 @@ async def clear_session(db: AnyDB, session_id: str, workspace_id: str | None = N
     entries = [r for r in db.query(MEMORY, "session_id", session_id)]
     if workspace_id:
         entries = [r for r in entries if str(r.get("workspace_id") or "") == str(workspace_id)]
+    # Pinned = keep forever: a session clear never deletes them.
+    entries = [r for r in entries if not r.get("pinned")]
     for entry in entries:
         db.delete(MEMORY, entry["id"])
     return len(entries)
@@ -210,12 +223,14 @@ async def search_memory(
         rows = [r for r in rows if str(r.get("agent_id") or "") == str(agent_id)]
     if memory_type:
         rows = [r for r in rows if r.get("memory_type") == memory_type]
+    rows = [r for r in rows if (r.get("review_status") or "approved") == "approved"]
 
     # importance desc (None treated as lowest), then created desc.
     # Unrated rows sort last: the tuple leads with "has a score", so
     # with reverse=True a scored row always beats an unscored one.
     rows.sort(
         key=lambda r: (
+            bool(r.get("pinned")),
             r.get("importance_score") is not None,
             r.get("importance_score") or 0,
             normalize_iso(r.get("created_at")),
@@ -338,6 +353,9 @@ async def _consolidate(
     """
     if len(rows) <= max_entries:
         return {"deleted": 0, "summarized": False, "summary_entry_id": None}
+    rows = [r for r in rows if not r.get("pinned")]
+    if len(rows) <= max_entries:
+        return {"deleted": 0, "summarized": False, "summary_entry_id": None}
     rows.sort(key=lambda r: normalize_iso(r.get("created_at")))
     to_delete = rows[: len(rows) - max_entries]
     summary = await _summarise_entries(db, to_delete, workspace_id)
@@ -397,7 +415,7 @@ async def consolidate_workspace_memory(
     past ``max_entries``. Higher-importance entries are kept."""
     rows = [
         r for r in db.query(MEMORY, "workspace_id", str(workspace_id))
-        if not r.get("deleted_at")
+        if not r.get("deleted_at") and not r.get("pinned")
     ]
     # Delete the oldest, least-important overflow first: sort ascending by
     # (importance with None treated as lowest, then created_at), and drop the
@@ -433,6 +451,22 @@ async def consolidate_workspace_memory(
         "summarized": summary is not None,
         "summary_entry_id": summary_entry_id,
     }
+
+
+async def update_entry(db: AnyDB, entry: dict, changes: dict) -> dict:
+    """Edit a memory entry in place (content, pinned, importance).
+
+    Only named fields change; edited_at is stamped so the UI can show
+    the entry was corrected by a human, not written by the agent.
+    """
+    from app.core.db import now_iso
+
+    for field in ("content", "pinned", "importance_score", "review_status"):
+        if changes.get(field) is not None:
+            entry[field] = changes[field]
+    entry["edited_at"] = now_iso()
+    db.set(MEMORY, entry["id"], entry)
+    return entry
 
 
 async def update_importance(

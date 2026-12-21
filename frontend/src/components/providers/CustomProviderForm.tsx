@@ -191,7 +191,7 @@ export default function CustomProviderForm({ embedded = false }: { embedded?: bo
         <button
           onClick={handleSave}
           disabled={saveMutation.isPending}
-          className="btn-primary flex items-center justify-center gap-2 text-sm w-full sm:w-auto sm:flex-1"
+          className="btn-primary flex items-center justify-center gap-2 text-sm w-full sm:w-auto"
         >
           {saveMutation.isPending ? (
             <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />

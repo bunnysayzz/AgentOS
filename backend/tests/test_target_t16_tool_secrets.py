@@ -190,7 +190,7 @@ class TestAuthConfigEncryptedAtRest:
         again = await tool_service.get_tool_by_id(db_session, legacy["id"])
         assert again["auth_config"] == {"token": FAKE_TOKEN}
 
-    async def test_api_read_returns_decrypted_auth_config(
+    async def test_api_read_never_returns_auth_config(
         self, client, auth_headers, test_workspace
     ):
         created = (
@@ -207,12 +207,16 @@ class TestAuthConfigEncryptedAtRest:
                 headers=auth_headers,
             )
         ).json()
-        assert created["auth_config"] == {"token": FAKE_TOKEN}
+        assert "auth_config" not in created
+        assert created["has_auth_config"] is True
+        assert FAKE_TOKEN not in str(created)
         fetched = await client.get(
             f"/api/v1/tools/{created['id']}", headers=auth_headers
         )
         assert fetched.status_code == 200
-        assert fetched.json()["auth_config"] == {"token": FAKE_TOKEN}
+        assert "auth_config" not in fetched.json()
+        assert fetched.json()["has_auth_config"] is True
+        assert FAKE_TOKEN not in fetched.text
 
 
 # ─── G29: secret refs validated at bind time ────────────────────────

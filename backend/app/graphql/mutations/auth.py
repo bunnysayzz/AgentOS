@@ -38,7 +38,7 @@ from strawberry.types import Info
 
 from app.api import auth as auth_api
 from app.core.config import settings
-from app.core.rate_limit import check_scoped_limit
+from app.core.rate_limit import check_scoped_limit, client_ip
 from app.graphql.context import GraphQLContext
 from graphql import GraphQLError
 
@@ -131,10 +131,7 @@ def _request(info: Info[GraphQLContext, None]):
 
 
 def _client_ip(request) -> str:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip() or "unknown"
-    return (request.client.host if request.client else None) or "unknown"
+    return client_ip(request)
 
 
 def _charge_auth_rate_limit(info: Info[GraphQLContext, None]) -> None:
@@ -247,7 +244,7 @@ async def resolve_firebase_signin(
     _charge_auth_rate_limit(info)
     body = build_input(auth_api.FirebaseAuthRequest, {"id_token": id_token})
     try:
-        user = await auth_api.firebase_login(body, info.context.db)
+        user = await auth_api.firebase_login(body, _request(info), info.context.db)
     except HTTPException as exc:
         challenge = _challenge_payload(exc)
         if challenge is not None:
@@ -390,7 +387,7 @@ async def resolve_two_factor_regenerate_backup_codes(
     require_signed_in(ctx)
     require_api_key_scope("admin")
     try:
-        result = await auth_api.twofa_regenerate_backup_codes(ctx.user, ctx.db)
+        result = await auth_api.twofa_regenerate_backup_codes(None, ctx.user, ctx.db)
     except HTTPException as exc:
         raise map_http_error(exc)
     return BackupCodesPayload(

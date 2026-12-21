@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { RunEvent } from '@/components/ChatInterface'
-import type { PublicRun, PublicRunStep } from '@/components/RunList'
+import { ContextBudgetMeter, HandoffView, RunOutcomeButtons, type PublicRun, type PublicRunStep, type RunOutcome } from '@/components/RunList'
 import { cn } from '@/utils/cn'
 import { CopyIcon, CheckIcon } from '@/components/Icons'
 
@@ -67,6 +67,7 @@ export default function RunInspector({
   targetLabel,
   onDecision,
   decisionPending,
+  onOutcome,
 }: {
   runId: string | null
   status: string | null
@@ -81,10 +82,43 @@ export default function RunInspector({
   /** Decide on a paused run (approve/reject). The Playground wires
       this to the runs continue endpoint; absent, a paused run only
       shows its waiting text, as before. */
-  onDecision?: (decision: 'approve' | 'reject') => void
+  onDecision?: (decision: 'approve' | 'reject' | 'edit', editedArgs?: Record<string, unknown>) => void
   decisionPending?: boolean
+  /** Mark the completed run accepted/rejected, or clear with null. */
+  onOutcome?: (outcome: RunOutcome | null) => Promise<PublicRun | void>
 }) {
   const [copied, setCopied] = useState(false)
+  const [outcomeOverride, setOutcomeOverride] = useState<{ runId: string; outcome: RunOutcome | null } | null>(null)
+  const [outcomePending, setOutcomePending] = useState(false)
+  const pendingApproval = trace?.pending_approval ?? null
+  const [editedArgsText, setEditedArgsText] = useState('')
+  const [editedArgsError, setEditedArgsError] = useState('')
+  // Seed the editor with the exact args the model asked for. Keyed on
+  // the pending tool call so a second approval gate re-seeds instead
+  // of showing the first gate's edits.
+  const pendingKey = pendingApproval ? `${pendingApproval.tool}:${JSON.stringify(pendingApproval.args ?? {})}` : ''
+  useEffect(() => {
+    if (pendingApproval) {
+      setEditedArgsText(JSON.stringify(pendingApproval.args ?? {}, null, 2))
+      setEditedArgsError('')
+    }
+  }, [pendingKey])
+
+  const submitEdit = () => {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(editedArgsText)
+    } catch {
+      setEditedArgsError('Arguments must be valid JSON.')
+      return
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      setEditedArgsError('Arguments must be a JSON object.')
+      return
+    }
+    setEditedArgsError('')
+    onDecision?.('edit', parsed as Record<string, unknown>)
+  }
 
   // Live tool calls, built from the stream: a started call shows as
   // running until its completed event lands. Team streams never emit a
@@ -176,6 +210,7 @@ export default function RunInspector({
     <div className="glass-panel p-4 sm:p-5 space-y-4" data-testid="run-inspector">
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-medium text-surface-100">Run inspector</h3>
+        {trace?.partial && <span className="chip text-amber-400 bg-amber-500/10">Partial</span>}
         {status && (
           <span className={cn(
             'chip capitalize',
@@ -219,29 +254,91 @@ export default function RunInspector({
         <p className="text-sm text-surface-300" data-testid="run-current-step">{currentStep}</p>
       )}
 
+      {trace?.partial && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-sm space-y-1" data-testid="run-landing">
+          <p className="font-medium text-amber-300">Partial result</p>
+          {trace.landing?.reason && <p className="text-surface-300">{trace.landing.reason}</p>}
+          {trace.landing?.degraded_model && <p className="text-surface-400">Finished on {trace.landing.degraded_model}.</p>}
+          {trace.landing?.next_action && <p className="text-surface-400">Next: {trace.landing.next_action}</p>}
+        </div>
+      )}
+
+      {status === 'completed' && runId && (onOutcome || trace?.outcome) && (
+        <RunOutcomeButtons
+          outcome={outcomeOverride?.runId === runId ? outcomeOverride.outcome : trace?.outcome ?? null}
+          pending={outcomePending}
+          onOutcome={onOutcome ? (outcome) => {
+            setOutcomePending(true)
+            onOutcome(outcome)
+              .then((updated) => setOutcomeOverride({ runId, outcome: updated?.outcome ?? outcome }))
+              .catch(() => {})
+              .finally(() => setOutcomePending(false))
+          } : undefined}
+        />
+      )}
+
       {/* Paused run: approve or reject here, where you are watching
           it, instead of only on the canvas banner or the workflow
           executions list. */}
       {isPaused && onDecision && (
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onDecision('approve')}
-            disabled={decisionPending}
-            className="btn-primary text-xs py-1.5 px-3 disabled:opacity-40"
-            data-testid="run-inspector-approve"
-          >
-            Approve
-          </button>
-          <button
-            type="button"
-            onClick={() => onDecision('reject')}
-            disabled={decisionPending}
-            className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
-            data-testid="run-inspector-reject"
-          >
-            Reject
-          </button>
+        <div className="space-y-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3" data-testid="approval-card">
+          {pendingApproval?.tool ? (
+            <>
+              <p className="text-sm text-surface-200">
+                Approval needed: <strong className="font-mono">{pendingApproval.tool}</strong>
+              </p>
+              {pendingApproval.reason && (
+                <p className="text-xs text-surface-400">{pendingApproval.reason}</p>
+              )}
+              <label className="block text-xs text-surface-400" htmlFor="approval-edited-args">
+                Tool arguments (edit before approving if the model got them wrong)
+              </label>
+              <textarea
+                id="approval-edited-args"
+                data-testid="approval-edited-args"
+                className="input-field w-full font-mono text-xs min-h-[96px]"
+                value={editedArgsText}
+                onChange={(e) => setEditedArgsText(e.target.value)}
+                spellCheck={false}
+              />
+              {editedArgsError && (
+                <p className="text-xs text-red-400" role="alert">{editedArgsError}</p>
+              )}
+            </>
+          ) : (
+            <p className="text-sm text-surface-300">This run is paused and waiting for a decision.</p>
+          )}
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => onDecision('approve')}
+              disabled={decisionPending}
+              className="btn-primary text-xs py-1.5 px-3 disabled:opacity-40"
+              data-testid="run-inspector-approve"
+            >
+              Approve
+            </button>
+            {pendingApproval?.tool && (
+              <button
+                type="button"
+                onClick={submitEdit}
+                disabled={decisionPending}
+                className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
+                data-testid="run-inspector-edit-approve"
+              >
+                Edit args and approve
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onDecision('reject')}
+              disabled={decisionPending}
+              className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
+              data-testid="run-inspector-reject"
+            >
+              Reject
+            </button>
+          </div>
         </div>
       )}
 
@@ -326,7 +423,12 @@ export default function RunInspector({
                 {formatDuration(step.duration_ms) && (
                   <span className="text-surface-500">{formatDuration(step.duration_ms)}</span>
                 )}
+                {step.kind === 'guardrail' && <span className="chip text-[10px]">Guardrail</span>}
                 {step.error_message ? <span className="text-red-400">{step.error_message}</span> : null}
+                {step.context_breakdown && (
+                  <span className="block w-full"><ContextBudgetMeter breakdown={step.context_breakdown} /></span>
+                )}
+                {step.handoff && <span className="block w-full"><HandoffView handoff={step.handoff} /></span>}
               </li>
             ))}
           </ol>
@@ -349,6 +451,15 @@ export default function RunInspector({
         </div>
       )}
 
+      {trace?.handoff && <HandoffView handoff={trace.handoff} />}
+      {trace?.replay_of && <p className="text-xs text-surface-500">Replay of run {trace.replay_of.slice(0, 8)}</p>}
+      {trace?.tool_verification?.checked && (
+        <p className="text-xs text-surface-400">
+          {(trace.tool_verification.problems || []).length
+            ? `Tool claims unverified: ${(trace.tool_verification.problems || []).join(' ')}`
+            : `Tool claims verified${(trace.tool_verification.tools_called || []).length ? ` (${(trace.tool_verification.tools_called || []).join(', ')})` : ''}`}
+        </p>
+      )}
       {trace && traceSteps.length === 0 && !(trace.child_runs || []).length && (
         <p className="text-xs text-surface-500">No trace steps stored for this run.</p>
       )}

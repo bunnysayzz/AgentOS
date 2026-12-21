@@ -50,6 +50,8 @@ describe('TwoFactorSection', () => {
     expect(await screen.findByText('On')).toBeVisible()
     expect(screen.getByText(/7 backup codes left/)).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'New backup codes' }))
+    await user.type(screen.getByLabelText(/current code/i), '123456')
+    await user.click(screen.getByRole('button', { name: 'Make new codes' }))
     await waitFor(() => expect(screen.getByText('newcode1111')).toBeInTheDocument())
     expect(screen.getByText('newcode2222')).toBeInTheDocument()
   })

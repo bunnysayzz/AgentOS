@@ -381,4 +381,14 @@ describe('ChatInterface', () => {
     expect(screen.queryByText('Hello back!')).not.toBeInTheDocument()
     vi.unstubAllGlobals()
   })
+
+  it('contains chat scroll so the page behind does not scroll', async () => {
+    ;(api.get as any).mockResolvedValue({
+      data: [{ provider: 'openai', default_model: 'gpt-4o-mini', is_configured: true }],
+    })
+    renderChat()
+    const messages = await screen.findByTestId('chat-messages')
+    expect(messages.className).toContain('overscroll-contain')
+    expect(messages.className).toContain('touch-pan-y')
+  })
 })

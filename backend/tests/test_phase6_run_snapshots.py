@@ -354,10 +354,14 @@ class TestScheduledRuns:
             str(plain_agent["id"]),
             "say hi",
             "cron",
-            cron="* * * * *",
+            cron="*/5 * * * *",
             timezone_name="UTC",
         )
-        fired = await run_schedule_service.fire_due_schedules(db_session)
+        from datetime import datetime, timedelta, timezone as _tz
+
+        due = datetime.now(_tz.utc).replace(second=0, microsecond=0)
+        due += timedelta(minutes=5 - due.minute % 5)
+        fired = await run_schedule_service.fire_due_schedules(db_session, due)
         assert fired == 1
         await asyncio.sleep(0.5)
         schedule = await run_schedule_service.get_schedule_by_id(db_session, schedule["id"])

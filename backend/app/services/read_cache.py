@@ -30,9 +30,13 @@ module wraps the data-fetch functions behind a small in-process cache:
 Honest limit, same as the circuit breaker: state lives in this
 process only. On a multi-worker deploy each worker caches on its own.
 The live app runs one Heroku Eco dyno (one process) today, so that is
-the real behavior. The TTL is deliberately short (60s): counts go
-stale for at most a minute after a write, and there is no invalidation
-hook to keep in sync.
+the real behavior. The TTL is deliberately short (60s). A payload
+served from cache reports ``stale: True`` with its ``cached_at``:
+only a payload computed by this request reports ``stale: False``,
+so old counts never claim to be fresh. A finished run invalidates
+the cache (see ``run_store.finish_run``), so the dashboard syncs
+with the run instead of showing pre-run counts for the rest of
+the TTL.
 """
 
 import asyncio
@@ -241,7 +245,11 @@ async def cached_read(
     """
     fresh = _fresh_entry(key)
     if fresh is not None:
-        return _stamped_copy(fresh, stale=False)
+        # Inside the TTL, but still a copy of an older compute: counts
+        # may already be behind a write this process did not see.
+        # Say so. stale=False is only for a payload this request
+        # just computed.
+        return _stamped_copy(fresh, stale=True)
 
     loop = asyncio.get_running_loop()
     task = _inflight.get(key)

@@ -26,14 +26,16 @@ from app.graphql.mutations.common import (
 from app.graphql.mutations.inputs import AgentExecutionCreateInput
 from app.graphql.types.agent import AgentExecution
 from app.schemas.agent import AgentExecutionCreate
-from app.services import agent_service, run_store
+from app.services import agent_service, run_queue, run_store
 from app.services.execution_engine import run_agent_execution, schedule
 
 
 def _schedule_run(ctx: GraphQLContext, execution: dict) -> None:
     """Run the agent in the background, exactly as REST does."""
     schedule(
-        ctx.db, lambda: run_agent_execution(ctx.db, str(execution["id"]))
+        ctx.db,
+        lambda: run_agent_execution(ctx.db, str(execution["id"])),
+        job=run_queue.descriptor("agent_execution", execution["id"]),
     )
 
 

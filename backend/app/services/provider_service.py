@@ -238,6 +238,7 @@ async def upsert_provider_config(db: AnyDB, config_in: ProviderConfigCreate) -> 
             existing["config"] = config_in.config
         existing["is_active"] = True
         existing["last_error"] = None
+        existing["last_tested_at"] = None
     else:
         existing = AttrDict({
             "id": new_id(),
@@ -401,6 +402,7 @@ async def upsert_workspace_provider_config(
             existing["config"] = config_in.config
         existing["is_active"] = True
         existing["last_error"] = None
+        existing["last_tested_at"] = None
         existing["updated_at"] = now_iso()
     else:
         existing = AttrDict({
@@ -480,8 +482,10 @@ async def _probe_provider(provider, api_key: str, base_url: str | None) -> tuple
                 return False, str(e)
             url = base_url.rstrip("/") + "/models"
             headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-            async with httpx.AsyncClient(timeout=10) as client:
-                r = await client.get(url, headers=headers)
+            from app.services.ssrf_guard import pin_if_custom
+            target = await asyncio.to_thread(pin_if_custom, url, None)
+            async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
+                r = await client.get(target.url, headers={**headers, **target.headers}, extensions=target.extensions or None)
                 if r.status_code == 200:
                     return True, None
                 try:
@@ -493,10 +497,13 @@ async def _probe_provider(provider, api_key: str, base_url: str | None) -> tuple
         if provider == LLMProvider.ANTHROPIC:
             headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
             url = (base_url or "https://api.anthropic.com").rstrip("/") + "/v1/messages"
-            async with httpx.AsyncClient(timeout=10) as client:
+            from app.services.ssrf_guard import pin_if_custom
+            target = await asyncio.to_thread(pin_if_custom, url, "https://api.anthropic.com")
+            async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
                 r = await client.post(
-                    url,
-                    headers=headers,
+                    target.url,
+                    headers={**headers, **target.headers},
+                    extensions=target.extensions or None,
                     json={
                         "model": "claude-3-5-haiku-20241022",
                         "max_tokens": 1,
@@ -513,8 +520,10 @@ async def _probe_provider(provider, api_key: str, base_url: str | None) -> tuple
 
         elif provider == LLMProvider.GOOGLE:
             url = (base_url or f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}")
-            async with httpx.AsyncClient(timeout=10) as client:
-                r = await client.get(url)
+            from app.services.ssrf_guard import pin_if_custom
+            target = await asyncio.to_thread(pin_if_custom, url, "https://generativelanguage.googleapis.com")
+            async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
+                r = await client.get(target.url, headers=target.headers, extensions=target.extensions or None)
                 if r.status_code == 200:
                     return True, None
                 try:
@@ -534,8 +543,12 @@ async def _probe_provider(provider, api_key: str, base_url: str | None) -> tuple
         else:
             url = (base_url or "https://api.openai.com/v1").rstrip("/") + "/models"
             headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-            async with httpx.AsyncClient(timeout=10) as client:
-                r = await client.get(url, headers=headers)
+            from app.services.ssrf_guard import pin_if_custom
+            target = await asyncio.to_thread(
+                pin_if_custom, url, get_provider_metadata(provider).get("base_url")
+            )
+            async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
+                r = await client.get(target.url, headers={**headers, **target.headers}, extensions=target.extensions or None)
                 if r.status_code == 200:
                     return True, None
                 try:
@@ -549,6 +562,43 @@ async def _probe_provider(provider, api_key: str, base_url: str | None) -> tuple
         if api_key and len(api_key) > 6:
             error_msg = error_msg.replace(api_key, api_key[:4] + '****' + api_key[-4:])
         return False, error_msg
+
+
+def mark_provider_success(db: AnyDB, provider) -> bool:
+    """Record that a real call just succeeded on this provider.
+
+    Health used to learn only from the manual Test button, so a demo
+    provider answering chat all day still read degraded (stale
+    last_error) or unverified (never tested) on /health/features.
+    A completed call is stronger proof than a probe: stamp
+    last_tested_at and clear last_error. Throttled: when the row is
+    already clean and was stamped in the last hour, skip the write
+    so a busy demo does not pay a store write per message.
+    Returns True when the row was updated.
+    """
+    if not provider:
+        return False
+    doc_id = _doc_id(provider)
+    config = db.get(PROVIDER_CONFIGS, doc_id)
+    if config is None:
+        return False
+    now = datetime.now(timezone.utc)
+    if not config.get("last_error") and config.get("last_tested_at"):
+        try:
+            tested = datetime.fromisoformat(
+                str(config["last_tested_at"]).replace("Z", "+00:00")
+            )
+            if tested.tzinfo is None:
+                tested = tested.replace(tzinfo=timezone.utc)
+            if (now - tested).total_seconds() < 3600:
+                return False
+        except ValueError:
+            pass
+    config["last_tested_at"] = now.isoformat()
+    config["last_error"] = None
+    db.set(PROVIDER_CONFIGS, doc_id, config)
+    invalidate_provider_cache()
+    return True
 
 
 async def test_connection(db: AnyDB, provider) -> tuple[bool, str]:
@@ -599,6 +649,17 @@ async def fetch_provider_models(
 
     from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed
 
+    api_key = (api_key or "").strip() or None
+    base_url = (base_url or "").strip() or None
+    if base_url is not None and api_key is None:
+        # A caller-supplied URL must never receive the stored key:
+        # that pair is exactly how a stored credential gets sent to
+        # an attacker-chosen host. Supply a key with the URL, or
+        # omit both and use the stored config as saved.
+        raise ValueError(
+            "Supply an API key with a custom base URL, or omit both "
+            "to use the stored provider config."
+        )
     if api_key is None or base_url is None:
         config = None
         if workspace_id:
@@ -625,11 +686,17 @@ async def fetch_provider_models(
     except SSRFBlockedError as e:
         raise ValueError(f"Could not reach the provider: {e}")
     url = base_url.rstrip("/") + "/models"
+    from app.services.provider_metadata import get_provider_metadata as _meta
+    from app.services.ssrf_guard import pin_if_custom
+    target = await asyncio.to_thread(
+        pin_if_custom, url, _meta(provider).get("base_url")
+    )
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
             r = await client.get(
-                url,
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                target.url,
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", **target.headers},
+                extensions=target.extensions or None,
             )
     except Exception as e:
         raise ValueError(f"Could not reach the provider: {e}")

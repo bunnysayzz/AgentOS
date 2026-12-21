@@ -7,10 +7,18 @@ from app.api.deps import get_current_active_user
 from app.api.workspaces import require_workspace_access
 from app.core.database import get_db
 from app.core.db import AnyDB
+from app.core.enums import MembershipRole
 from app.core.rows import UserRow
 from app.services import ab_testing
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/ab-tests", tags=["ab-testing"])
+
+
+def _test_or_404(db, workspace, test_id):
+    test = ab_testing.get_ab_test(db, test_id)
+    if not test or str(test.get("workspace_id") or "") != str(workspace["id"]):
+        raise HTTPException(status_code=404, detail="Test not found")
+    return test
 
 
 # ─── Schemas ─────────────────────────────────────────
@@ -60,7 +68,7 @@ async def create_test(
     current_user: UserRow = Depends(get_current_active_user),
 ):
     """Create a new A/B test."""
-    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write", minimum_role=MembershipRole.MEMBER)
     return ab_testing.create_ab_test(
         db, workspace["id"],
         name=test_in.name,
@@ -94,7 +102,8 @@ async def start_test(
     current_user: UserRow = Depends(get_current_active_user),
 ):
     """Start an A/B test."""
-    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write", minimum_role=MembershipRole.MEMBER)
+    _test_or_404(db, workspace, test_id)
     return ab_testing.start_ab_test(db, test_id)
 
 
@@ -106,7 +115,8 @@ async def stop_test(
     current_user: UserRow = Depends(get_current_active_user),
 ):
     """Stop an A/B test."""
-    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write", minimum_role=MembershipRole.MEMBER)
+    _test_or_404(db, workspace, test_id)
     return ab_testing.stop_ab_test(db, test_id)
 
 
@@ -119,6 +129,7 @@ async def get_results(
 ):
     """Get aggregated results for an A/B test."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
+    _test_or_404(db, workspace, test_id)
     return ab_testing.get_test_results(db, test_id)
 
 
@@ -131,7 +142,11 @@ async def record_result(
     current_user: UserRow = Depends(get_current_active_user),
 ):
     """Record a result for an A/B test variant."""
-    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write", minimum_role=MembershipRole.MEMBER)
+    _test_or_404(db, workspace, test_id)
+    variant = ab_testing.get_variant(db, result_in.variant_id)
+    if variant is None or str(variant.get("test_id") or "") != str(test_id):
+        raise HTTPException(status_code=404, detail="Variant not found")
     return ab_testing.record_ab_result(
         db, test_id,
         variant_id=result_in.variant_id,
@@ -155,6 +170,7 @@ async def list_variants(
 ):
     """List all variants for an A/B test."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
+    _test_or_404(db, workspace, test_id)
     return ab_testing.list_variants(db, test_id)
 
 
@@ -168,7 +184,11 @@ async def update_variant(
     current_user: UserRow = Depends(get_current_active_user),
 ):
     """Update a variant."""
-    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write", minimum_role=MembershipRole.MEMBER)
+    _test_or_404(db, workspace, test_id)
+    variant = ab_testing.get_variant(db, variant_id)
+    if variant is None or str(variant.get("test_id") or "") != str(test_id):
+        raise HTTPException(status_code=404, detail="Variant not found")
     return ab_testing.update_variant(
         db, variant_id,
         update_in.model_dump(exclude_unset=True),
