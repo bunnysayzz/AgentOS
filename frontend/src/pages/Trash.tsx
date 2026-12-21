@@ -56,7 +56,7 @@ function TrashContent({ wsId }: { wsId: string }) {
     qc.invalidateQueries({ queryKey: keys.dashboardStats() })
   }
 
-  const { mutate: restore } = useMutation({
+  const { mutate: restore, isPending: restoring } = useMutation({
     mutationFn: (item: TrashItem) =>
       api.post(`/workspaces/${wsId}/trash/${item.type}/${item.id}/restore`),
     onSuccess: (_data, item) => {
@@ -71,7 +71,7 @@ function TrashContent({ wsId }: { wsId: string }) {
     onError: (err: unknown) => toast.error('Could not restore', apiErrorMessage(err)),
   })
 
-  const { mutate: purge } = useMutation({
+  const { mutate: purge, isPending: purging } = useMutation({
     mutationFn: (item: TrashItem) =>
       api.delete(`/workspaces/${wsId}/trash/${item.type}/${item.id}`),
     onSuccess: (_data, item) => {
@@ -129,7 +129,7 @@ function TrashContent({ wsId }: { wsId: string }) {
                   key={`${item.type}-${item.id}`}
                   className="card flex flex-wrap items-center justify-between gap-3"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <p className="font-medium text-surface-100 truncate">{item.name}</p>
                     <p className="text-sm text-surface-500">
                       {TYPE_LABEL[item.type]}
@@ -138,11 +138,12 @@ function TrashContent({ wsId }: { wsId: string }) {
                         : ''}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
+                      disabled={restoring || purging}
                       onClick={() => restore(item)}
-                      className="btn-secondary inline-flex items-center gap-2"
+                      className="btn-secondary inline-flex items-center gap-2 disabled:opacity-50"
                       aria-label={`Restore ${item.name}`}
                     >
                       <RefreshCwIcon size={14} /> Restore
@@ -157,7 +158,8 @@ function TrashContent({ wsId }: { wsId: string }) {
                           'Delete forever',
                         )
                       }
-                      className="btn-danger"
+                      disabled={restoring || purging}
+                      className="btn-danger disabled:opacity-50"
                       aria-label={`Permanently delete ${item.name}`}
                     >
                       Delete forever

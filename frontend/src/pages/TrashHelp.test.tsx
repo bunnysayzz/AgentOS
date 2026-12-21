@@ -89,6 +89,17 @@ describe('Trash page', () => {
     )
   })
 
+  it('disables restore and delete while a restore is in flight (#378)', async () => {
+    const user = userEvent.setup()
+    ;(api.post as any).mockReturnValue(new Promise(() => {}))
+    wrap(<Trash />)
+    const restore = await screen.findByLabelText('Restore Old Agent')
+    expect(restore.parentElement?.className).toContain('flex-wrap')
+    await user.click(restore)
+    await waitFor(() => expect(restore).toBeDisabled())
+    expect(screen.getByLabelText('Permanently delete Old Agent')).toBeDisabled()
+  })
+
   it('undo toast restores through the trash endpoint', async () => {
     const user = userEvent.setup()
     const onRestored = vi.fn()

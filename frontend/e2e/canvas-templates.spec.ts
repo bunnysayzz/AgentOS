@@ -118,10 +118,12 @@ test.describe('canvas templates', () => {
       await expect(page.getByTestId(`canvas-node-${id}`)).toBeVisible()
     }
 
-    // Autosave only now (no Save button): wait for the canvas to go
-    // dirty first (so the Saved wait below cannot pass early on the
-    // pre-template state), then for the autosave to land.
-    await expect(page.getByText('Unsaved changes')).toBeVisible({ timeout: 10_000 })
+    // The template lands in the draft: wait for the draft save, then
+    // review the diff and publish, since Run / Test runs live.
+    await expect(page.getByText('Draft saved, not published', { exact: true })).toBeVisible({ timeout: 10_000 })
+    await page.getByTestId('canvas-review-publish').click()
+    await expect(page.getByTestId('canvas-draft-diff')).toContainText('Node added')
+    await page.getByTestId('canvas-draft-publish').click()
     await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 10_000 })
     await page.getByTestId('canvas-run-test').click()
     await expect(page.getByTestId('test-drawer')).toBeVisible()

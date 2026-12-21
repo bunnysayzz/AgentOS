@@ -8,7 +8,7 @@ import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 
 vi.mock('@/services/api', () => ({
-  default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }))
 
 import api from '@/services/api'
@@ -35,6 +35,18 @@ describe('Knowledge', () => {
     })
     vi.clearAllMocks()
     ;(api.get as any).mockImplementation((url: string) => {
+      if (url.endsWith('/knowledge/embeddings/status')) {
+        return Promise.resolve({
+          data: {
+            configured: false,
+            provider: null,
+            model: null,
+            available_providers: ['openai'],
+            embedded_chunks: 0,
+            total_chunks: 0,
+          },
+        })
+      }
       if (url.endsWith('/knowledge/search')) {
         return Promise.resolve({
           data: {
@@ -48,7 +60,9 @@ describe('Knowledge', () => {
                 chunk_index: 0,
                 heading: 'Refund policy',
                 excerpt: 'Refunds are issued within 14 days.',
-                score: 1.5,
+                score: 0.95,
+                match: 'semantic',
+                similarity: 0.91,
               },
             ],
           },
@@ -104,6 +118,23 @@ describe('Knowledge', () => {
     )
   })
 
+  it('long document names wrap instead of overflowing at phone width (#378)', async () => {
+    const longName = 'a-very-long-unbroken-document-name-that-keeps-going.md'
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.endsWith('/knowledge/documents')) {
+        return Promise.resolve({
+          data: { documents: [{ id: 'd1', name: longName, char_count: 10, chunk_count: 1 }] },
+        })
+      }
+      return Promise.resolve({ data: {} })
+    })
+    renderKnowledge()
+    const name = await screen.findByText(longName)
+    expect(name.className).toContain('break-words')
+    expect(name.className).toContain('min-w-0')
+    expect(screen.getByTestId('knowledge-search-input').className).toContain('min-w-0')
+  })
+
   it('test search shows numbered citations', async () => {
     const user = userEvent.setup()
     renderKnowledge()
@@ -115,5 +146,41 @@ describe('Knowledge', () => {
     expect(
       screen.getByText('Refunds are issued within 14 days.'),
     ).toBeInTheDocument()
+    expect(screen.getByTestId('knowledge-citation-match')).toHaveTextContent(
+      'semantic · 91% similar',
+    )
+  })
+
+  it('semantic panel saves provider and model', async () => {
+    const user = userEvent.setup()
+    ;(api.put as any).mockResolvedValue({
+      data: {
+        configured: true,
+        provider: 'openai',
+        model: 'text-embedding-3-small',
+        available_providers: ['openai'],
+        embedded_chunks: 0,
+        total_chunks: 0,
+      },
+    })
+    renderKnowledge()
+    expect(
+      await screen.findByText(/Off: keyword search only/),
+    ).toBeInTheDocument()
+    await user.selectOptions(
+      screen.getByTestId('knowledge-embedding-provider'),
+      'openai',
+    )
+    await user.type(
+      screen.getByTestId('knowledge-embedding-model'),
+      'text-embedding-3-small',
+    )
+    await user.click(screen.getByTestId('knowledge-embedding-save'))
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith(
+        '/workspaces/ws1/knowledge/embeddings/config',
+        { provider: 'openai', model: 'text-embedding-3-small' },
+      ),
+    )
   })
 })

@@ -1,5 +1,11 @@
 """Workspace knowledge routes: parse preview, ingest, cited search.
 
+Search is keyword-only until a workspace admin opts in to
+embeddings (PUT /embeddings/config, reusing an existing provider
+key); then ingest embeds chunks and search merges semantic
+similarity with the keyword score. Citations stay numbered real
+chunks either way.
+
 Reading documents and searching is Member+ on a real workspace
 (knowledge can hold private material). The one exception is the
 public demo workspace: its documents are seeded preset content, so
@@ -11,6 +17,8 @@ and delete stay Member+ everywhere; the delete propagates to chunks
 immediately.
 """
 
+import asyncio
+
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 
 from app.api.deps import get_current_active_user
@@ -19,7 +27,7 @@ from app.core.database import get_db
 from app.core.db import AnyDB
 from app.core.enums import MembershipRole
 from app.core.rows import UserRow, WorkspaceRow
-from app.services import knowledge_service
+from app.services import embedding_service, knowledge_service
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/knowledge",
@@ -72,7 +80,8 @@ async def ingest_document(
 ):
     """Ingest a text document as cited chunks (Member+)."""
     try:
-        return knowledge_service.ingest(
+        return await asyncio.to_thread(
+            knowledge_service.ingest,
             db,
             str(workspace.id),
             str(body.get("name") or ""),
@@ -122,12 +131,68 @@ async def search_knowledge(
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     db: AnyDB = Depends(get_db),
 ):
-    """Keyword search returning numbered citations (Member+, guest on demo).
+    """Search returning numbered citations (Member+, guest on demo).
 
-    No match returns an empty citation list and sufficient=false,
-    never a fabricated source.
+    Keyword scoring, merged with semantic similarity when the
+    workspace opted in to embeddings. No match returns an empty
+    citation list and sufficient=false, never a fabricated source.
     """
     try:
-        return knowledge_service.search(db, str(workspace.id), q, limit=limit)
+        return await asyncio.to_thread(
+            knowledge_service.search, db, str(workspace.id), q, limit=limit
+        )
+    except knowledge_service.KnowledgeError as exc:
+        raise _raise(exc) from None
+
+
+@router.get("/embeddings/status")
+async def embedding_status(
+    workspace: WorkspaceRow = Depends(
+        workspace_access(minimum_role=MembershipRole.MEMBER)
+    ),
+    db: AnyDB = Depends(get_db),
+):
+    """Embedding opt-in state and chunk coverage (Member+)."""
+    return embedding_service.embedding_status(db, str(workspace.id))
+
+
+@router.put("/embeddings/config")
+async def set_embedding_config(
+    body: dict = Body(...),
+    workspace: WorkspaceRow = Depends(
+        workspace_access(minimum_role=MembershipRole.ADMIN)
+    ),
+    db: AnyDB = Depends(get_db),
+):
+    """Opt in to semantic search, or clear it with an empty body (Admin+).
+
+    The provider must already have a stored API key; embeddings
+    reuse that key and base URL. Choosing a provider/model spends
+    that provider's quota on ingest and search, so it is Admin+,
+    same as provider keys themselves.
+    """
+    try:
+        return embedding_service.set_embedding_config(
+            db,
+            str(workspace.id),
+            body.get("provider"),
+            body.get("model"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.post("/embeddings/reindex")
+async def reindex_embeddings(
+    workspace: WorkspaceRow = Depends(
+        workspace_access(minimum_role=MembershipRole.MEMBER)
+    ),
+    db: AnyDB = Depends(get_db),
+):
+    """Embed chunks missing a vector for the current model (Member+)."""
+    try:
+        return await asyncio.to_thread(
+            knowledge_service.reindex, db, str(workspace.id)
+        )
     except knowledge_service.KnowledgeError as exc:
         raise _raise(exc) from None

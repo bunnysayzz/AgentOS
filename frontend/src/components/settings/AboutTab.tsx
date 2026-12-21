@@ -78,10 +78,10 @@ docker compose up -d`}</pre>
 function StatusPanel({ data }: { data: UpdateCheck }) {
   if (data.status === 'disabled') {
     return (
-      <p className="text-sm text-surface-300">
+      <p className="text-sm text-surface-300 break-words">
         Update checks are turned off for this instance
-        (<code className="text-surface-100">AGENTOS_UPDATE_CHECK_ENABLED=false</code>{' '}
-        or <code className="text-surface-100">AGENTOS_OFFLINE_MODE=true</code>).
+        (<code className="text-surface-100 break-all">AGENTOS_UPDATE_CHECK_ENABLED=false</code>{' '}
+        or <code className="text-surface-100 break-all">AGENTOS_OFFLINE_MODE=true</code>).
         No outbound request is made. Check the releases page manually
         when you want to upgrade.
       </p>
@@ -116,14 +116,14 @@ function StatusPanel({ data }: { data: UpdateCheck }) {
           )}
         </p>
         {data.changelog_excerpt && (
-          <p className="text-sm text-surface-400">{data.changelog_excerpt}</p>
+          <p className="text-sm text-surface-400 break-words">{data.changelog_excerpt}</p>
         )}
         <p className="text-sm">
           <a
             href={data.release_url}
             target="_blank"
             rel="noreferrer"
-            className="text-primary-400 hover:underline"
+            className="text-primary-400 hover:underline break-words"
           >
             Read the full release notes and changelog
           </a>
@@ -161,7 +161,7 @@ export default function AboutTab() {
       <UpdateBanner />
 
       <div className="glass-panel p-6 space-y-5">
-        <div className="flex items-center gap-3 pb-4 border-b border-surface-700/30">
+        <div className="flex flex-wrap items-center gap-3 pb-4 border-b border-surface-700/30">
           <div className="w-10 h-10 rounded-xl bg-primary-500/10 border border-primary-500/20 flex items-center justify-center">
             <InfoIcon size={20} className="text-primary-400" />
           </div>
@@ -176,7 +176,7 @@ export default function AboutTab() {
               type="button"
               onClick={checkAgain}
               disabled={isFetching}
-              className="btn-secondary inline-flex items-center gap-2 text-sm disabled:opacity-50"
+              className="btn-secondary inline-flex items-center gap-2 text-sm disabled:opacity-50 ml-auto"
             >
               <RefreshCwIcon size={14} />
               Check again
@@ -213,7 +213,7 @@ export default function AboutTab() {
               </div>
             </dl>
             <StatusPanel data={data} />
-            <p className="text-xs text-surface-500">
+            <p className="text-xs text-surface-500 break-words">
               The check asks GitHub for the latest public release and
               sends no user data or telemetry. Results are cached for
               6 hours{data.cached ? ' (this one is cached)' : ''}. Last

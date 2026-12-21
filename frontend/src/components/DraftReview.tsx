@@ -26,6 +26,29 @@ interface DraftChange {
   before: unknown
   after: unknown
   line_diff?: string[]
+  dag_diff?: {
+    nodes_added: { id: string; name: string; type?: string }[]
+    nodes_removed: { id: string; name: string; type?: string }[]
+    nodes_changed: { id: string; name: string; type?: string; position_only?: boolean }[]
+    edges_added: string[]
+    edges_removed: string[]
+    settings_changed: boolean
+  }
+}
+
+function dagDiffLines(change: DraftChange): string[] {
+  const d = change.dag_diff
+  if (!d) return []
+  const lines: string[] = []
+  for (const n of d.nodes_added) lines.push(`+ Node added: ${n.name} (${n.type || 'node'})`)
+  for (const n of d.nodes_removed) lines.push(`- Node removed: ${n.name} (${n.type || 'node'})`)
+  for (const n of d.nodes_changed) {
+    lines.push(n.position_only ? `~ Node moved: ${n.name}` : `~ Node changed: ${n.name} (${n.type || 'node'})`)
+  }
+  for (const e of d.edges_added) lines.push(`+ Edge added: ${e}`)
+  for (const e of d.edges_removed) lines.push(`- Edge removed: ${e}`)
+  if (d.settings_changed) lines.push('~ DAG settings changed (pins / state keys)')
+  return lines.length ? lines : ['Canvas layout changed']
 }
 
 export interface EvalGate {
@@ -307,9 +330,17 @@ export default function DraftReview({
           {data.changes.map((change) => (
             <div key={change.field} className="rounded-xl bg-surface-800/50 p-3">
               <p className="text-xs font-medium text-surface-300 capitalize">
-                {change.field.replace(/_/g, ' ')}
+                {change.field === 'dag_definition'
+                  ? 'Canvas (nodes and edges)'
+                  : change.field.replace(/_/g, ' ')}
               </p>
-              {change.line_diff ? (
+              {change.dag_diff ? (
+                <ul className="mt-2 space-y-0.5 text-xs font-mono text-surface-300">
+                  {dagDiffLines(change).map((line) => (
+                    <li key={line} className="break-words">{line}</li>
+                  ))}
+                </ul>
+              ) : change.line_diff ? (
                 <pre className="text-xs font-mono whitespace-pre-wrap mt-2 text-surface-300">
                   {change.line_diff.join('\n')}
                 </pre>

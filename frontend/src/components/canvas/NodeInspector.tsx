@@ -534,7 +534,17 @@ const FORM_FIELD_TYPES = ['text', 'number', 'email', 'textarea', 'select', 'chec
  * Exported for the workflow Overview tab, which shows the same
  * settings where the trigger badge already is.
  */
-export function TriggerSettings({ wsId, workflow }: { wsId: string; workflow: WorkflowSummary }) {
+export function TriggerSettings({
+  wsId,
+  workflow,
+  onSaveTrigger,
+}: {
+  wsId: string
+  workflow: WorkflowSummary
+  /** Canvas passes this so trigger edits save to the draft, not live.
+      The Overview tab omits it and keeps the direct live save. */
+  onSaveTrigger?: (patch: Record<string, unknown>) => Promise<void>
+}) {
   const qc = useQueryClient()
   const [copied, setCopied] = useState<string | null>(null)
   const [webhookPath, setWebhookPath] = useState<string | null>(null)
@@ -591,10 +601,16 @@ export function TriggerSettings({ wsId, workflow }: { wsId: string; workflow: Wo
 
   const saveTrigger = useMutation({
     mutationFn: (patch: Record<string, unknown>) =>
-      api.patch(`/workspaces/${wsId}/workflows/${workflow.id}`, patch).then((r) => r.data),
+      onSaveTrigger
+        ? onSaveTrigger(patch)
+        : api.patch(`/workspaces/${wsId}/workflows/${workflow.id}`, patch).then((r) => r.data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
-      toast.success('Trigger saved', 'The workflow trigger is updated.')
+      if (onSaveTrigger) {
+        toast.success('Trigger saved to draft', 'The live trigger is unchanged until you publish.')
+      } else {
+        toast.success('Trigger saved', 'The workflow trigger is updated.')
+      }
     },
     onError: (err: unknown) => toast.error('Could not save trigger', apiErrorMessage(err)),
   })
@@ -913,6 +929,7 @@ export default function NodeInspector({
   overlayOpen = true,
   onCloseOverlay,
   onAddNodeAfter,
+  onSaveTrigger,
 }: {
   wsId: string
   nodeTypes: NodeTypeEntry[]
@@ -935,6 +952,8 @@ export default function NodeInspector({
       covered by the inspector, so this stays reachable when the
       canvas `+` stub sits under the panel at the right edge. */
   onAddNodeAfter?: (nodeId: string) => void
+  /** Save trigger edits to the canvas draft instead of live. */
+  onSaveTrigger?: (patch: Record<string, unknown>) => Promise<void>
 }) {
   const selectedNodeId = useCanvasStore((s) => s.selectedNodeId)
   const selectedSubSlot = useCanvasStore((s) => s.selectedSubSlot)
@@ -1051,7 +1070,7 @@ export default function NodeInspector({
         <p className="text-xs text-surface-500">
           Select a node on the canvas to edit it. Drag nodes from the palette, connect output dots to input dots.
         </p>
-        <TriggerSettings wsId={wsId} workflow={workflow} />
+        <TriggerSettings wsId={wsId} workflow={workflow} onSaveTrigger={onSaveTrigger} />
       </div>
     )
   }

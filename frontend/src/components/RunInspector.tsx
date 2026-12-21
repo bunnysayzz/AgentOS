@@ -208,7 +208,7 @@ export default function RunInspector({
 
   return (
     <div className="glass-panel p-4 sm:p-5 space-y-4" data-testid="run-inspector">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-medium text-surface-100">Run inspector</h3>
         {trace?.partial && <span className="chip text-amber-400 bg-amber-500/10">Partial</span>}
         {status && (
@@ -285,10 +285,10 @@ export default function RunInspector({
           {pendingApproval?.tool ? (
             <>
               <p className="text-sm text-surface-200">
-                Approval needed: <strong className="font-mono">{pendingApproval.tool}</strong>
+                Approval needed: <strong className="font-mono break-all">{pendingApproval.tool}</strong>
               </p>
               {pendingApproval.reason && (
-                <p className="text-xs text-surface-400">{pendingApproval.reason}</p>
+                <p className="text-xs text-surface-400 break-words">{pendingApproval.reason}</p>
               )}
               <label className="block text-xs text-surface-400" htmlFor="approval-edited-args">
                 Tool arguments (edit before approving if the model got them wrong)
@@ -355,7 +355,7 @@ export default function RunInspector({
       )}
 
       {modelName && (
-        <p className="text-xs text-surface-500">Model <span className="font-mono text-surface-300">{modelName}</span></p>
+        <p className="text-xs text-surface-500 break-words">Model <span className="font-mono text-surface-300 break-all">{modelName}</span></p>
       )}
 
       {liveCalls.length > 0 && (
@@ -365,7 +365,7 @@ export default function RunInspector({
             {liveCalls.map((call) => (
               <li key={call.key} className="rounded-xl border border-surface-700/30 bg-surface-900/40 p-3 text-sm">
                 <span className="flex items-center gap-2 flex-wrap">
-                  <strong className="font-mono text-[13px] text-surface-100">{call.tool}</strong>
+                  <strong className="font-mono text-[13px] text-surface-100 break-all">{call.tool}</strong>
                   <span className={cn(
                     'chip text-[10px] capitalize',
                     call.status === 'completed' && 'text-emerald-400',
@@ -424,7 +424,7 @@ export default function RunInspector({
                   <span className="text-surface-500">{formatDuration(step.duration_ms)}</span>
                 )}
                 {step.kind === 'guardrail' && <span className="chip text-[10px]">Guardrail</span>}
-                {step.error_message ? <span className="text-red-400">{step.error_message}</span> : null}
+                {step.error_message ? <span className="text-red-400 min-w-0 break-words">{step.error_message}</span> : null}
                 {step.context_breakdown && (
                   <span className="block w-full"><ContextBudgetMeter breakdown={step.context_breakdown} /></span>
                 )}

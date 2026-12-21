@@ -168,6 +168,8 @@ export interface CanvasStore {
   undo: () => void
   redo: () => void
   markSaved: () => void
+  /** Merge DAG-level keys (pinData) without touching nodes/edges or dirty. */
+  updateExtraDag: (patch: Record<string, unknown>) => void
   toDag: () => DagDefinition
   reset: () => void
 }
@@ -644,6 +646,8 @@ export const useCanvasStore = create<CanvasStore>()((set, get) => {
       savedKey = snapshotKey(nodes, edges)
       set({ dirty: false })
     },
+
+    updateExtraDag: (patch) => set({ extraDag: { ...get().extraDag, ...patch } }),
 
     toDag: () => ({ ...get().extraDag, ...flowToDag(get().nodes, get().edges) }),
 

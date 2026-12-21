@@ -39,6 +39,7 @@ Tool loading lives here now (lifted out of ``execution_engine`` so there
 is exactly one copy). ``execution_engine`` imports these helpers back.
 """
 
+import asyncio
 import copy
 import json
 import logging
@@ -1177,7 +1178,10 @@ async def run_agent_stream(
                 try:
                     from app.services import knowledge_service
 
-                    found = knowledge_service.search(
+                    # to_thread: with embeddings on, search makes one
+                    # provider call and must not block the event loop.
+                    found = await asyncio.to_thread(
+                        knowledge_service.search,
                         db, str(agent.get("workspace_id") or ""),
                         input_text, limit=5,
                     )

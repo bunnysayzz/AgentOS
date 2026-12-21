@@ -141,6 +141,7 @@ export const keys = {
   connectorApprovals: (wsId: QueryKeyId) => ['connector-approvals', wsId] as const,
   knowledgeDocuments: (wsId: QueryKeyId) => ['knowledge-documents', wsId] as const,
   knowledgeChunks: (wsId: QueryKeyId, docId: QueryKeyId) => ['knowledge-chunks', wsId, docId] as const,
+  knowledgeEmbeddings: (wsId: QueryKeyId) => ['knowledge-embeddings', wsId] as const,
   guideMcpServers: (wsIdOrInstance: string) =>
     ['guide-mcp-servers', wsIdOrInstance] as const,
   publicTools: ['public-tools'] as const,

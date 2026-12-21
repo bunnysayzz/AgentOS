@@ -1,8 +1,16 @@
 """Workspace knowledge: parse preview, chunked ingest, cited search.
 
-Honest scope, stated plainly: retrieval is keyword scoring over
-stored chunks (same family as memory search), not vector embeddings.
-What it does guarantee is the part users were missing: you see the
+Retrieval is keyword scoring over stored chunks by default. A
+workspace may opt in to embeddings (#377, see embedding_service):
+ingest then stores a vector per chunk and search merges cosine
+similarity with the keyword score, so a paraphrased question can
+cite a chunk that shares no words with it. With no embedding
+provider configured, search is the keyword path exactly as before,
+same scores, same response shape. Either way citations are real
+stored chunks, numbered, never fabricated: no hit above the
+similarity floor means an honest empty result.
+
+What it guarantees is the part users were missing: you see the
 exact chunks before anything is stored, every chunk keeps its
 document, position and character offsets, and search returns those
 chunks as numbered citations instead of an uncheckable summary.
@@ -181,14 +189,65 @@ def parse_preview(name: str, content: str) -> dict:
     }
 
 
+def _resolve_embedder(db: AnyDB, workspace_id: str, embedder, resolve: bool):
+    if embedder is not None:
+        return embedder
+    if not resolve:
+        return None
+    from app.services import embedding_service
+
+    return embedding_service.resolve_embedder(db, str(workspace_id))
+
+
+def _embed_texts(embedder, texts: list[str]) -> list[list[float]]:
+    """Embed with shape validation; raises EmbeddingError on any mismatch."""
+    from app.services.embedding_service import EmbeddingError
+
+    vectors = embedder.embed(texts)
+    if len(vectors) != len(texts):
+        raise EmbeddingError(
+            f"Embedder returned {len(vectors)} vectors for {len(texts)} texts."
+        )
+    dims = {len(v) for v in vectors}
+    if len(dims) != 1 or 0 in dims:
+        raise EmbeddingError("Embedder returned inconsistent vector sizes.")
+    return [[float(v) for v in vec] for vec in vectors]
+
+
 def ingest(
-    db: AnyDB, workspace_id: str, name: str, content: str, *, user_id: str | None
+    db: AnyDB,
+    workspace_id: str,
+    name: str,
+    content: str,
+    *,
+    user_id: str | None,
+    embedder=None,
+    resolve_embeddings: bool = True,
 ) -> dict:
-    """Store the document and its chunks. Same parse as the preview."""
+    """Store the document and its chunks. Same parse as the preview.
+
+    When the workspace has an embedding provider configured, each
+    chunk also stores its vector. An embedding failure never loses
+    the document: it is stored keyword-only with a warning saying
+    so, and reindex can fill the vectors in later.
+    """
     content = _validate(name, content)
     chunks, warnings = chunk_text(content)
     if not chunks:
         raise KnowledgeError("No chunks produced; nothing was stored.")
+    resolved = _resolve_embedder(db, workspace_id, embedder, resolve_embeddings)
+    vectors: list[list[float]] | None = None
+    if resolved is not None:
+        from app.services.embedding_service import EmbeddingError
+
+        try:
+            vectors = _embed_texts(resolved, [c["text"] for c in chunks])
+        except EmbeddingError as exc:
+            warnings = [
+                *warnings,
+                f"Embedding failed ({exc}) Stored for keyword search "
+                "only; run reindex once the provider works.",
+            ]
     doc = stamp(
         {
             "workspace_id": str(workspace_id),
@@ -200,23 +259,25 @@ def ingest(
             "created_by": str(user_id) if user_id else None,
         }
     )
+    if resolved is not None:
+        doc["embedding_model"] = resolved.model
+        doc["embedded_chunk_count"] = len(chunks) if vectors else 0
     db.add(KNOWLEDGE_DOCUMENTS, doc)
-    for chunk in chunks:
-        db.add(
-            KNOWLEDGE_CHUNKS,
-            stamp(
-                {
-                    "workspace_id": str(workspace_id),
-                    "document_id": str(doc["id"]),
-                    "document_name": doc["name"],
-                    "index": chunk["index"],
-                    "text": chunk["text"],
-                    "char_start": chunk["char_start"],
-                    "char_end": chunk["char_end"],
-                    "heading": chunk["heading"],
-                }
-            ),
-        )
+    for i, chunk in enumerate(chunks):
+        row = {
+            "workspace_id": str(workspace_id),
+            "document_id": str(doc["id"]),
+            "document_name": doc["name"],
+            "index": chunk["index"],
+            "text": chunk["text"],
+            "char_start": chunk["char_start"],
+            "char_end": chunk["char_end"],
+            "heading": chunk["heading"],
+        }
+        if vectors is not None:
+            row["embedding"] = vectors[i]
+            row["embedding_model"] = resolved.model
+        db.add(KNOWLEDGE_CHUNKS, stamp(row))
     return {**doc, "chunks": chunks[:PREVIEW_CHUNK_LIMIT]}
 
 
@@ -239,7 +300,9 @@ def get_document(db: AnyDB, workspace_id: str, document_id: str) -> dict | None:
     return row
 
 
-def document_chunks(db: AnyDB, workspace_id: str, document_id: str) -> list[dict]:
+def _raw_document_chunks(
+    db: AnyDB, workspace_id: str, document_id: str
+) -> list[dict]:
     rows = [
         r
         for r in db.query(KNOWLEDGE_CHUNKS, "document_id", str(document_id))
@@ -250,15 +313,24 @@ def document_chunks(db: AnyDB, workspace_id: str, document_id: str) -> list[dict
     return rows
 
 
+def document_chunks(db: AnyDB, workspace_id: str, document_id: str) -> list[dict]:
+    rows = _raw_document_chunks(db, workspace_id, document_id)
+    # Vectors stay server-side: they are large, useless to the UI,
+    # and would bloat every chunks response.
+    return [{k: v for k, v in r.items() if k != "embedding"} for r in rows]
+
+
 def delete_document(db: AnyDB, workspace_id: str, document_id: str) -> bool:
     """Delete propagates to chunks at once: a deleted document must
     never keep answering from stale chunks."""
     doc = get_document(db, workspace_id, document_id)
     if doc is None:
         return False
-    for chunk in document_chunks(db, workspace_id, document_id):
+    for chunk in _raw_document_chunks(db, workspace_id, document_id):
         chunk["deleted_at"] = now_iso()
         chunk["text"] = ""
+        chunk.pop("embedding", None)
+        chunk.pop("embedding_model", None)
         db.set(KNOWLEDGE_CHUNKS, str(chunk["id"]), chunk)
     doc["deleted_at"] = now_iso()
     db.set(KNOWLEDGE_DOCUMENTS, str(doc["id"]), doc)
@@ -277,30 +349,65 @@ def _terms(text: str) -> list[str]:
     return [t for t in _WORD.findall((text or "").lower()) if t not in _STOP]
 
 
-def search(
-    db: AnyDB, workspace_id: str, query: str, *, limit: int = 5
-) -> dict:
-    """Keyword retrieval returning numbered citations.
+def _citation(n: int, row: dict, score: float) -> dict:
+    text = str(row.get("text") or "")
+    return {
+        "n": n,
+        "document_id": str(row.get("document_id")),
+        "document_name": row.get("document_name"),
+        "chunk_index": row.get("index"),
+        "heading": row.get("heading"),
+        "char_start": row.get("char_start"),
+        "char_end": row.get("char_end"),
+        "excerpt": text[:600],
+        "score": round(float(score), 4),
+    }
 
-    Score is term frequency in the chunk plus a heading bonus,
-    normalised by chunk length so one huge chunk does not win
-    everything. No hit means an honest empty result, never a
-    fabricated citation.
+
+def search(
+    db: AnyDB,
+    workspace_id: str,
+    query: str,
+    *,
+    limit: int = 5,
+    embedder=None,
+    resolve_embeddings: bool = True,
+) -> dict:
+    """Retrieval returning numbered citations.
+
+    Keyword score is term frequency in the chunk plus a heading
+    bonus, normalised by chunk length so one huge chunk does not
+    win everything. When the workspace has an embedding provider
+    configured and chunks carry vectors for that model, the query
+    is embedded too and cosine similarity merges with the keyword
+    score (half normalised keyword, half similarity), so a chunk
+    can cite on meaning alone. Semantic-only hits must clear the
+    similarity floor in embedding_service. No hit means an honest
+    empty result, never a fabricated citation.
+
+    With no embedder configured this is the keyword path exactly:
+    same scores, same response shape, no extra fields. The
+    ``retrieval``/``match``/``similarity`` fields appear only when
+    an embedder was in play, and an embedding failure falls back
+    to keyword results with ``embedding_error`` saying why.
     """
     query = (query or "").strip()
     if not query:
         raise KnowledgeError("Search needs a query")
     limit = max(1, min(int(limit or 5), 20))
     terms = _terms(query)
-    if not terms:
+    resolved = _resolve_embedder(db, workspace_id, embedder, resolve_embeddings)
+    if not terms and resolved is None:
         return {"query": query, "citations": [], "sufficient": False}
     rows = [
         r
         for r in db.query(KNOWLEDGE_CHUNKS, "workspace_id", str(workspace_id))
         if not r.get("deleted_at") and r.get("text")
     ]
-    scored = []
+    keyword: dict[str, float] = {}
     for row in rows:
+        if not terms:
+            break
         text = str(row.get("text") or "")
         lowered = text.lower()
         hits = sum(lowered.count(term) for term in terms)
@@ -308,29 +415,136 @@ def search(
             continue
         heading = str(row.get("heading") or "").lower()
         bonus = sum(2 for term in terms if term in heading)
-        score = (hits + bonus) / max(1.0, len(text) / 400.0)
-        scored.append((score, row))
-    scored.sort(key=lambda pair: pair[0], reverse=True)
-    citations = []
-    for i, (score, row) in enumerate(scored[:limit], start=1):
-        text = str(row.get("text") or "")
-        citations.append(
-            {
-                "n": i,
-                "document_id": str(row.get("document_id")),
-                "document_name": row.get("document_name"),
-                "chunk_index": row.get("index"),
-                "heading": row.get("heading"),
-                "char_start": row.get("char_start"),
-                "char_end": row.get("char_end"),
-                "excerpt": text[:600],
-                "score": round(float(score), 4),
-            }
+        keyword[str(row["id"])] = (hits + bonus) / max(1.0, len(text) / 400.0)
+
+    if resolved is None:
+        scored = sorted(
+            ((keyword[str(r["id"])], r) for r in rows if str(r["id"]) in keyword),
+            key=lambda pair: pair[0],
+            reverse=True,
         )
-    return {
+        citations = [
+            _citation(i, row, score)
+            for i, (score, row) in enumerate(scored[:limit], start=1)
+        ]
+        return {"query": query, "citations": citations, "sufficient": bool(citations)}
+
+    from app.services.embedding_service import MIN_SIMILARITY, EmbeddingError, cosine
+
+    embedded_rows = [
+        r
+        for r in rows
+        if r.get("embedding") and r.get("embedding_model") == resolved.model
+    ]
+    similarity: dict[str, float] = {}
+    embedding_error = None
+    if embedded_rows:
+        try:
+            query_vector = _embed_texts(resolved, [query])[0]
+        except EmbeddingError as exc:
+            embedding_error = str(exc)
+        else:
+            for row in embedded_rows:
+                sim = cosine(query_vector, [float(v) for v in row["embedding"]])
+                if sim >= MIN_SIMILARITY:
+                    similarity[str(row["id"])] = sim
+
+    max_keyword = max(keyword.values(), default=0.0)
+    merged = []
+    for row in rows:
+        row_id = str(row["id"])
+        kw = keyword.get(row_id)
+        sim = similarity.get(row_id)
+        if kw is None and sim is None:
+            continue
+        score = 0.5 * (kw / max_keyword if kw and max_keyword else 0.0) + 0.5 * (
+            sim or 0.0
+        )
+        merged.append((score, kw or 0.0, sim, row))
+    merged.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    citations = []
+    for i, (score, kw, sim, row) in enumerate(merged[:limit], start=1):
+        cite = _citation(i, row, score)
+        cite["match"] = (
+            "hybrid" if kw and sim is not None else "semantic" if sim is not None else "keyword"
+        )
+        cite["similarity"] = round(float(sim), 4) if sim is not None else None
+        citations.append(cite)
+    if similarity and keyword:
+        retrieval = "hybrid"
+    elif similarity:
+        retrieval = "semantic"
+    else:
+        retrieval = "keyword"
+    result = {
         "query": query,
         "citations": citations,
         "sufficient": bool(citations),
+        "retrieval": retrieval,
+        "embedding_model": resolved.model,
+    }
+    if embedding_error:
+        result["embedding_error"] = embedding_error
+    return result
+
+
+def reindex(
+    db: AnyDB, workspace_id: str, *, embedder=None, resolve_embeddings: bool = True
+) -> dict:
+    """Embed chunks that have no vector for the current model.
+
+    Covers documents ingested before embeddings were configured,
+    after a model change, or after an ingest-time provider failure.
+    Already-embedded chunks are skipped, so a repeat run is free.
+    """
+    resolved = _resolve_embedder(db, workspace_id, embedder, resolve_embeddings)
+    if resolved is None:
+        raise KnowledgeError(
+            "No embedding provider is configured for this workspace. "
+            "Pick a provider and embedding model first; search stays "
+            "keyword-only until then."
+        )
+    from app.services.embedding_service import EmbeddingError
+
+    rows = [
+        r
+        for r in db.query(KNOWLEDGE_CHUNKS, "workspace_id", str(workspace_id))
+        if not r.get("deleted_at") and r.get("text")
+    ]
+    stale = [
+        r
+        for r in rows
+        if not r.get("embedding") or r.get("embedding_model") != resolved.model
+    ]
+    if stale:
+        try:
+            vectors = _embed_texts(resolved, [str(r["text"]) for r in stale])
+        except EmbeddingError as exc:
+            raise KnowledgeError(str(exc), status_code=502) from None
+        for row, vector in zip(stale, vectors):
+            row["embedding"] = vector
+            row["embedding_model"] = resolved.model
+            db.set(KNOWLEDGE_CHUNKS, str(row["id"]), row)
+    # Keep each document's embedded count honest after the fill-in.
+    by_doc: dict[str, list[dict]] = {}
+    for row in rows:
+        by_doc.setdefault(str(row.get("document_id")), []).append(row)
+    for doc_id, doc_rows in by_doc.items():
+        doc = get_document(db, workspace_id, doc_id)
+        if doc is None:
+            continue
+        doc["embedding_model"] = resolved.model
+        doc["embedded_chunk_count"] = sum(
+            1
+            for r in doc_rows
+            if r.get("embedding") and r.get("embedding_model") == resolved.model
+        )
+        db.set(KNOWLEDGE_DOCUMENTS, doc_id, doc)
+    return {
+        "model": resolved.model,
+        "embedded": len(stale),
+        "skipped": len(rows) - len(stale),
+        "total_chunks": len(rows),
     }
 
 

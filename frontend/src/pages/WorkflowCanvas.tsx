@@ -22,7 +22,7 @@ import {
 import { useCanvasStore } from '@/stores/canvas'
 import { useConfirmStore } from '@/stores/confirmStore'
 import { useUIStore } from '@/stores/uiStore'
-import { apiErrorMessage, isApiError, type WorkflowExecution } from '@/types/api'
+import { apiErrorMessage, type WorkflowExecution } from '@/types/api'
 import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
 import { getApiBaseUrl } from '@/utils/runtimeEnv'
@@ -192,6 +192,129 @@ function TriggerDetails({ wsId, workflow }: { wsId: string; workflow: WF }) {
   )
 }
 
+interface DagDiffNode { id: string; name: string; type?: string; position_only?: boolean }
+interface CanvasDraftChange {
+  field: string
+  before: unknown
+  after: unknown
+  line_diff?: string[]
+  dag_diff?: {
+    nodes_added: DagDiffNode[]
+    nodes_removed: DagDiffNode[]
+    nodes_changed: DagDiffNode[]
+    edges_added: string[]
+    edges_removed: string[]
+    settings_changed: boolean
+  }
+}
+interface CanvasDraftReview {
+  has_draft: boolean
+  draft: { fields: Record<string, unknown>; updated_at?: string } | null
+  live: Record<string, unknown>
+  changes: CanvasDraftChange[]
+  live_version: number
+  stale_base: boolean
+}
+
+function draftChangeLines(change: CanvasDraftChange): string[] {
+  if (change.dag_diff) {
+    const d = change.dag_diff
+    const lines: string[] = []
+    for (const n of d.nodes_added) lines.push(`+ Node added: ${n.name} (${n.type || 'node'})`)
+    for (const n of d.nodes_removed) lines.push(`- Node removed: ${n.name} (${n.type || 'node'})`)
+    for (const n of d.nodes_changed) {
+      lines.push(n.position_only ? `~ Node moved: ${n.name}` : `~ Node changed: ${n.name} (${n.type || 'node'})`)
+    }
+    for (const e of d.edges_added) lines.push(`+ Edge added: ${e}`)
+    for (const e of d.edges_removed) lines.push(`- Edge removed: ${e}`)
+    if (d.settings_changed) lines.push('~ DAG settings changed (pins / state keys)')
+    return lines.length ? lines : ['Canvas layout changed']
+  }
+  const fmt = (v: unknown) =>
+    v === null || v === undefined || v === '' ? '(empty)' : typeof v === 'string' ? v : JSON.stringify(v)
+  return [`${fmt(change.before)} -> ${fmt(change.after)}`]
+}
+
+/** Diff-before-publish panel: what publish will change, from the
+    server review of the stored draft against live. */
+function CanvasDraftPanel({
+  review,
+  onPublish,
+  onDiscard,
+  onClose,
+  publishing,
+  discarding,
+}: {
+  review: CanvasDraftReview
+  onPublish: () => void
+  onDiscard: () => void
+  onClose: () => void
+  publishing: boolean
+  discarding: boolean
+}) {
+  return (
+    <div
+      className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-3 space-y-3"
+      data-testid="canvas-draft-diff"
+      role="region"
+      aria-label="Review draft changes before publishing"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-sm font-medium">Review before publishing</h3>
+        <span className="text-xs text-surface-500">
+          Live is v{review.live_version}. Runs and triggers keep using live until you publish.
+        </span>
+        <button type="button" onClick={onClose} className="btn-secondary h-9 px-3 text-[13px] ml-auto">
+          Keep editing
+        </button>
+      </div>
+      {review.stale_base && (
+        <p className="text-xs text-amber-400">
+          The live version changed after this draft was started. This diff is against current live; check it before publishing.
+        </p>
+      )}
+      {review.changes.length === 0 ? (
+        <p className="text-sm text-surface-400">Draft matches live. Nothing would change.</p>
+      ) : (
+        <div className="space-y-2">
+          {review.changes.map((change) => (
+            <div key={change.field} className="rounded-lg bg-surface-800/50 p-3">
+              <p className="text-xs font-medium text-surface-300 capitalize">
+                {change.field === 'dag_definition' ? 'Canvas (nodes and edges)' : change.field.replace(/_/g, ' ')}
+              </p>
+              <ul className="mt-1 space-y-0.5 text-xs font-mono text-surface-300">
+                {draftChangeLines(change).map((line) => (
+                  <li key={line} className="break-words">{line}</li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={onPublish}
+          disabled={publishing || review.changes.length === 0}
+          className="btn-primary h-9 px-3 text-[13px] disabled:opacity-50"
+          data-testid="canvas-draft-publish"
+        >
+          {publishing ? 'Publishing…' : 'Publish draft'}
+        </button>
+        <button
+          type="button"
+          onClick={onDiscard}
+          disabled={discarding}
+          className="btn-secondary h-9 px-3 text-[13px] text-red-400 disabled:opacity-50"
+          data-testid="canvas-draft-discard"
+        >
+          {discarding ? 'Discarding…' : 'Discard draft'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export default function WorkflowCanvas({ wsId, workflow }: { wsId: string; workflow: WF }) {
   return (
     <ReactFlowProvider>
@@ -257,28 +380,25 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const [autosaveNoteDismissedFor, setAutosaveNoteDismissedFor] = useState<string | null>(null)
   const saveRef = useRef<() => void>(() => {})
   // Bumps whenever a save settles with dirty edits left behind, so
-  // the autosave effect below re-arms its timer for them. A 409 from
-  // a genuine external change never bumps it: the user was told to
-  // reload and reapply, and an automatic retry would overwrite the
-  // newer version they were just warned about.
+  // the autosave effect below re-arms its timer for them.
   const [saveRetryTick, setSaveRetryTick] = useState(0)
-  // Latest workflow version this tab knows about: every save sends
-  // it as expected_version, and every successful PATCH (save or pin)
-  // moves it to the version the server returned, so a save is never
-  // based on a version this tab already overwrote.
-  const versionRef = useRef(workflow.version ?? 1)
-  useEffect(() => {
-    if (workflow.version != null && workflow.version > versionRef.current) {
-      versionRef.current = workflow.version
-    }
-  }, [workflow.version])
+  // Canvas draft (#376): edits autosave to the server draft, never
+  // to live. Publish (after the diff) is the only path onto live;
+  // discard reloads the live DAG. Non-DAG draft fields (trigger,
+  // name from the detail page) ride along via merge saves.
+  const draftPath = `/workspaces/${wsId}/workflows/${workflow.id}/draft`
+  const draftQueryKey = useMemo(
+    () => keys.domainInWorkspace('draft-review', draftPath),
+    [draftPath],
+  )
+  const [draftFields, setDraftFields] = useState<Record<string, unknown>>({})
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const pendingDraftFieldsRef = useRef<Record<string, unknown>>({})
   // A save in flight right now (synchronous ref, not React state).
   // The autosave timer can re-arm while a save is in flight, and
   // saveMutation.isPending only flips after a re-render, so two
   // save() calls before that re-render would both pass the state
-  // guard and send the same expected_version twice. The second PATCH
-  // then 409s against the version the first one just created, which
-  // reads as "Canvas changed elsewhere" although nobody else saved.
+  // guard and PUT the draft twice.
   const saveInFlightRef = useRef(false)
 
   // ── C7 run mode: a watched test run, polled every 2s until terminal.
@@ -335,6 +455,8 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const undo = useCanvasStore((s) => s.undo)
   const redo = useCanvasStore((s) => s.redo)
   const markSaved = useCanvasStore((s) => s.markSaved)
+  const updateExtraDag = useCanvasStore((s) => s.updateExtraDag)
+  const extraDag = useCanvasStore((s) => s.extraDag)
   const toDag = useCanvasStore((s) => s.toDag)
 
   // V-P1-6: fit the viewport to the graph after a template apply,
@@ -370,109 +492,186 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     enabled: !!workflow.id && !!wsId,
   })
 
-  // Load the DAG once the registry is in (positions are computed for
-  // nodes that have none). Reloads only when the workflow changes.
+  // The server draft, if any. Guests/viewers cannot read it (Member+
+  // endpoint): guests skip the query, viewers get an error and fall
+  // back to the live DAG read-only.
+  const draftQuery = useQuery({
+    queryKey: draftQueryKey,
+    queryFn: () => api.get<CanvasDraftReview>(draftPath).then((r) => r.data),
+    enabled: !isGuest && !!wsId && !!workflow.id,
+  })
+  const draftReview =
+    draftQuery.data && !Array.isArray(draftQuery.data) ? draftQuery.data : undefined
+  const hasDraft = !!draftReview?.has_draft
+
+  const saveDraftFields = useCallback(
+    async (fields: Record<string, unknown>) => {
+      const review = await api
+        .put<CanvasDraftReview>(draftPath, { fields, merge: true })
+        .then((r) => r.data)
+      qc.setQueryData(draftQueryKey, review)
+      return review
+    },
+    [draftPath, draftQueryKey, qc],
+  )
+
+  // Load the DAG once the registry and the draft check are in
+  // (positions are computed for nodes that have none). An existing
+  // draft DAG loads instead of live, so reopening the canvas resumes
+  // the unpublished work; live stays what runs. Reloads only when
+  // the workflow changes.
   const loadedForRef = useRef<string | null>(null)
   useEffect(() => {
     if (!registry || loadedForRef.current === workflow.id) return
+    if (!isGuest && !draftQuery.isFetched) return
     loadedForRef.current = workflow.id
-    loadDag((workflow.dag_definition as DagDefinition) || { nodes: [], edges: [] }, registry, workflow.trigger_type)
+    const fields = draftReview?.has_draft ? draftReview.draft?.fields || {} : {}
+    const { dag_definition: draftDag, ...rest } = fields
+    setDraftFields(rest)
+    pendingDraftFieldsRef.current = {}
+    loadDag(
+      (draftDag as DagDefinition) ||
+        (workflow.dag_definition as DagDefinition) || { nodes: [], edges: [] },
+      registry,
+      (fields.trigger_type as string) || workflow.trigger_type,
+    )
     // Fit the freshly loaded graph once it renders: the mount-time
     // fitView ran on an empty canvas (no nodes yet), so without this
     // the viewport stays at the default zoom showing only the first
     // couple of nodes.
     fitOnNextNodesRef.current = true
-  }, [registry, workflow.id, workflow.dag_definition, workflow.trigger_type, loadDag])
+  }, [registry, workflow.id, workflow.dag_definition, workflow.trigger_type, loadDag, isGuest, draftQuery.isFetched, draftReview])
   useEffect(() => {
     if (registry) setNodeTypes(registry)
   }, [registry, setNodeTypes])
 
   const saveMutation = useMutation({
     mutationFn: (dag: DagDefinition) =>
-      api
-        .patch(`/workspaces/${wsId}/workflows/${workflow.id}`, {
-          dag_definition: dag,
-          expected_version: versionRef.current,
-        })
-        .then((r) => r.data),
-    onSuccess: (data, dag) => {
-      if (typeof data?.version === 'number') versionRef.current = data.version
+      saveDraftFields({ ...pendingDraftFieldsRef.current, dag_definition: dag }),
+    onSuccess: (_review, dag) => {
       // A save only vouches for the DAG it sent: edits made while it
       // was in flight stay dirty, and the autosave below sends them
-      // next (with the fresh version). Marking the current nodes saved
-      // unconditionally would silently drop those edits.
+      // next. Marking the current nodes saved unconditionally would
+      // silently drop those edits.
       if (sameDag(toDag(), dag)) markSaved()
       saveInFlightRef.current = false
       if (useCanvasStore.getState().dirty) setSaveRetryTick((t) => t + 1)
-      qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
-      toast.success('Canvas saved', 'The workflow DAG is updated.')
     },
-    onError: async (err: unknown, dag: DagDefinition) => {
-      if (isApiError(err) && err.response?.status === 409) {
-        // A 409 can be this tab's own save: the layout save can be
-        // sent twice (autosave re-armed while one was in flight, or a
-        // second tab), and the first one lands first. Reconcile
-        // instead of crying conflict: if the server already holds
-        // exactly the DAG this save sent, adopt its version and carry
-        // on. Only a different DAG means someone else changed it.
-        // Either way the version is adopted, so the next save is
-        // based on the current version instead of 409ing again.
-        try {
-          const current = await api
-            .get<WF>(`/workspaces/${wsId}/workflows/${workflow.id}`)
-            .then((r) => r.data)
-          if (typeof current?.version === 'number') versionRef.current = current.version
-          if (current && sameDag(current.dag_definition, dag)) {
-            if (sameDag(toDag(), dag)) markSaved()
-            saveInFlightRef.current = false
-            if (useCanvasStore.getState().dirty) setSaveRetryTick((t) => t + 1)
-            qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
-            return
-          }
-        } catch {
-          // The reconcile read failed: fall through to the conflict
-          // notice below, the canvas keeps the unsaved edits.
-        }
-        saveInFlightRef.current = false
-        qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
-        toast.error(
-          'Canvas changed elsewhere',
-          'Someone saved a newer version of this workflow. Reload the page, then reapply your changes.',
-        )
-        return
-      }
+    onError: (err: unknown) => {
       saveInFlightRef.current = false
       if (useCanvasStore.getState().dirty) setSaveRetryTick((t) => t + 1)
-      toast.error('Could not save canvas', apiErrorMessage(err))
+      toast.error('Could not save draft', apiErrorMessage(err))
     },
   })
 
-  // Template apply (C8): a template built for another trigger switches
-  // this workflow's trigger first, so the template's trigger refs
-  // resolve; the DAG itself replaces the canvas (one undo away).
+  // Template apply (C8): a template built for another trigger puts
+  // that trigger in the draft too, so the template's trigger refs
+  // resolve on publish; live trigger and DAG stay untouched. The DAG
+  // itself replaces the canvas (one undo away) and saves as draft.
   const applyTemplateMutation = useMutation({
-    mutationFn: async (template: CanvasTemplate) => {
-      const mismatch =
-        template.triggerType !== (workflow.trigger_type || 'manual').toLowerCase()
+    mutationFn: async (template: CanvasTemplate) => template,
+    onSuccess: async (template) => {
+      const effectiveTrigger =
+        (draftFields.trigger_type as string) || workflow.trigger_type || 'manual'
+      const mismatch = template.triggerType !== effectiveTrigger.toLowerCase()
       if (mismatch) {
-        await api.patch(`/workspaces/${wsId}/workflows/${workflow.id}`, {
+        const triggerFields = {
           trigger_type: template.triggerType,
           ...(template.triggerConfig ? { trigger_config: template.triggerConfig } : {}),
-        })
+        }
+        pendingDraftFieldsRef.current = { ...pendingDraftFieldsRef.current, ...triggerFields }
+        setDraftFields((prev) => ({ ...prev, ...triggerFields }))
       }
-      return template
-    },
-    onSuccess: (template) => {
       applyTemplate(template.dag, template.triggerType)
       // V-P1-6: a freshly applied template can land off-screen with
       // the old viewport. Fit to the new graph once it renders.
       fitOnNextNodesRef.current = true
-      qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
       setTemplatePickerOpen(false)
-      toast.success('Template applied', `"${template.name}" is on the canvas. Bind your agents, then save.`)
+      const dag = toDag()
+      try {
+        await saveDraftFields({ ...pendingDraftFieldsRef.current, dag_definition: dag })
+        if (sameDag(toDag(), dag)) markSaved()
+        toast.success('Template applied to draft', `"${template.name}" is on the canvas. Bind your agents, then review and publish.`)
+      } catch (err) {
+        toast.error('Template is on the canvas but the draft save failed', apiErrorMessage(err))
+      }
     },
     onError: (err: unknown) => toast.error('Could not apply template', apiErrorMessage(err)),
   })
+
+  // Trigger edits from the inspector save to the draft (merge), so
+  // the live trigger keeps firing as before until publish.
+  const saveTriggerDraft = useCallback(
+    async (patch: Record<string, unknown>) => {
+      pendingDraftFieldsRef.current = { ...pendingDraftFieldsRef.current, ...patch }
+      setDraftFields((prev) => ({ ...prev, ...patch }))
+      await saveDraftFields(patch)
+    },
+    [saveDraftFields],
+  )
+
+  const publishDraft = useMutation({
+    mutationFn: () => api.post(`${draftPath}/publish`).then((r) => r.data),
+    onSuccess: () => {
+      setReviewOpen(false)
+      setDraftFields({})
+      pendingDraftFieldsRef.current = {}
+      markSaved()
+      qc.invalidateQueries({ queryKey: draftQueryKey })
+      qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
+      toast.success('Draft published', 'The live workflow now uses the canvas you reviewed.')
+    },
+    onError: (err: unknown) => toast.error('Could not publish draft', apiErrorMessage(err)),
+  })
+
+  const discardDraft = useMutation({
+    mutationFn: () => api.delete(draftPath).then((r) => r.data),
+    onSuccess: () => {
+      setReviewOpen(false)
+      setDraftFields({})
+      pendingDraftFieldsRef.current = {}
+      if (registry) {
+        loadDag(
+          (workflow.dag_definition as DagDefinition) || { nodes: [], edges: [] },
+          registry,
+          workflow.trigger_type,
+        )
+        fitOnNextNodesRef.current = true
+      }
+      qc.invalidateQueries({ queryKey: draftQueryKey })
+      toast.success('Draft discarded', 'Live was never touched; the canvas shows the live workflow again.')
+    },
+    onError: (err: unknown) => toast.error('Could not discard draft', apiErrorMessage(err)),
+  })
+
+  const confirmDiscardDraft = useCallback(() => {
+    useConfirmStore.getState().show({
+      title: 'Discard draft?',
+      message: 'The unpublished canvas changes are deleted. The live workflow stays exactly as it is.',
+      variant: 'warning',
+      confirmText: 'Discard draft',
+      cancelText: 'Keep draft',
+      onConfirm: () => discardDraft.mutate(),
+    })
+  }, [discardDraft])
+
+  // Review first, publish second: flush any unsaved edits into the
+  // draft, refetch the server diff, then show it. Publish only
+  // happens from inside that panel.
+  const openReview = useCallback(async () => {
+    try {
+      if (useCanvasStore.getState().dirty) {
+        const dag = toDag()
+        await saveDraftFields({ ...pendingDraftFieldsRef.current, dag_definition: dag })
+        if (sameDag(toDag(), dag)) markSaved()
+      }
+      await draftQuery.refetch()
+      setReviewOpen(true)
+    } catch (err) {
+      toast.error('Could not load the draft diff', apiErrorMessage(err))
+    }
+  }, [toDag, saveDraftFields, markSaved, draftQuery])
+
 
   const save = useCallback(() => {
     if (readOnly) return
@@ -486,7 +685,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     saveRef.current = save
   }, [save])
 
-  // Autosave 2 seconds after the last change, only while the DAG is
+  // Draft autosave 2 seconds after the last change, only while the DAG is
   // client-side valid. A disconnected node is a warning, not an error,
   // so it no longer pauses autosave: valid edits save on schedule, and
   // a hard error shows the dismissible notice below instead of the
@@ -497,8 +696,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     return () => clearTimeout(t)
     // saveRetryTick re-arms the timer when a save settles with dirty
     // edits left behind (edits made while it was in flight, or a save
-    // that bailed on the single-flight guard). A 409 from a genuine
-    // external change never bumps it.
+    // that bailed on the single-flight guard).
   }, [dirty, validationErrors, nodes, edges, saveRetryTick])
 
   // Leaving with unsaved changes warns instead of silently discarding
@@ -780,13 +978,13 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     ? (activeExecution?.nodes ?? []).find((n) => n.status === 'failed')
     : undefined
   const pinnedUsed = useMemo(() => {
-    const pinData = (workflow.dag_definition as { pinData?: Record<string, unknown> } | undefined)?.pinData
+    const pinData = extraDag.pinData as Record<string, unknown> | undefined
     if (!pinData || !activeExecution) return []
     const completed = new Set(
       (activeExecution.nodes ?? []).filter((n) => n.status === 'completed').map((n) => n.node_id),
     )
     return Object.keys(pinData).filter((id) => completed.has(id))
-  }, [workflow.dag_definition, activeExecution])
+  }, [extraDag, activeExecution])
 
   // When the watched run reaches a terminal status, refresh the
   // executions list so the Executions tab agrees with the canvas.
@@ -845,21 +1043,18 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     onError: (err: unknown) => toast.error('Approval failed', apiErrorMessage(err)),
   })
 
+  // Pins live in the DAG, so they save into the draft like every
+  // other canvas edit; publishing carries them onto live.
   const patchPinData = useMutation({
-    mutationFn: (pinData: Record<string, unknown>) => {
-      const dag = toDag()
-      return api
-        .patch(`/workspaces/${wsId}/workflows/${workflow.id}`, {
-          dag_definition: { ...dag, pinData },
-          expected_version: versionRef.current,
-        })
-        .then((r) => r.data)
+    mutationFn: (pinData: Record<string, unknown>) =>
+      saveDraftFields({
+        ...pendingDraftFieldsRef.current,
+        dag_definition: { ...toDag(), pinData },
+      }),
+    onSuccess: (_review, pinData) => {
+      updateExtraDag({ pinData })
     },
-    onSuccess: (data) => {
-      if (typeof data?.version === 'number') versionRef.current = data.version
-      qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
-    },
-    onError: (err: unknown) => toast.error('Could not save pin', apiErrorMessage(err)),
+    onError: (err: unknown) => toast.error('Could not save pin to draft', apiErrorMessage(err)),
   })
 
   const pinNode = useCallback(
@@ -917,7 +1112,11 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         <span className={cn('text-xs', dirty && !readOnly ? 'text-amber-400' : 'text-surface-500')}>
           {readOnly
             ? isGuest ? 'Read-only demo. Sign in to edit this workflow.' : 'Read-only. Your role cannot edit this workflow.'
-            : dirty ? '● Unsaved changes' : 'Saved'}
+            : dirty
+              ? '● Unsaved draft changes'
+              : hasDraft
+                ? 'Draft saved, not published'
+                : 'Saved'}
         </span>
         {/* V-P2-12: the first error is the thing the user needs to read,
             so it wraps to two lines instead of truncating behind a
@@ -1014,6 +1213,30 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           >
             Tidy Up
           </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => void openReview()}
+              disabled={(!hasDraft && !dirty) || validationErrors.length > 0}
+              className="btn-primary h-9 px-3 text-[13px] disabled:opacity-50"
+              title="See the diff against live, then publish"
+              data-testid="canvas-review-publish"
+            >
+              Review &amp; publish
+            </button>
+          )}
+          {!readOnly && hasDraft && (
+            <button
+              type="button"
+              onClick={confirmDiscardDraft}
+              disabled={discardDraft.isPending}
+              className="btn-secondary h-9 px-3 text-[13px] text-red-400 disabled:opacity-50"
+              title="Delete the unpublished draft; live stays untouched"
+              data-testid="canvas-discard-draft"
+            >
+              Discard draft
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setTestDrawerOpen(true)}
@@ -1026,6 +1249,32 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           </button>
         </div>
       </div>
+
+      {!readOnly && (hasDraft || dirty) && !reviewOpen && (
+        <div
+          className="flex items-center gap-2 flex-wrap rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300"
+          data-testid="canvas-draft-banner"
+          role="status"
+        >
+          <span>
+            Unpublished draft: canvas edits save to the draft. Runs, triggers and
+            Run / Test keep using the live version until you review the diff and publish.
+          </span>
+          {draftReview?.stale_base && (
+            <span>Live changed since this draft started; the review diff is against current live.</span>
+          )}
+        </div>
+      )}
+      {reviewOpen && draftReview && (
+        <CanvasDraftPanel
+          review={draftReview}
+          onPublish={() => publishDraft.mutate()}
+          onDiscard={confirmDiscardDraft}
+          onClose={() => setReviewOpen(false)}
+          publishing={publishDraft.isPending}
+          discarding={discardDraft.isPending}
+        />
+      )}
 
       {/* Autosave is paused by a hard error: say so, with the error and
           a dismiss button, instead of leaving "Unsaved changes" sitting
@@ -1311,19 +1560,20 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             id: workflow.id,
             name: workflow.name,
             status: workflow.status,
-            trigger_type: workflow.trigger_type,
-            trigger_config: workflow.trigger_config,
-            schedule_cron: workflow.schedule_cron,
-            schedule_timezone: workflow.schedule_timezone,
+            trigger_type: (draftFields.trigger_type as string) || workflow.trigger_type,
+            trigger_config:
+              (draftFields.trigger_config as WF['trigger_config']) || workflow.trigger_config,
+            schedule_cron: (draftFields.schedule_cron as string) || workflow.schedule_cron,
+            schedule_timezone:
+              (draftFields.schedule_timezone as string) || workflow.schedule_timezone,
             version: workflow.version,
           }}
+          onSaveTrigger={readOnly ? undefined : saveTriggerDraft}
           runExecution={inspectorExecution}
           onRerunNode={(nodeId, inputOverride) => rerunNode.mutate({ nodeId, inputOverride })}
           rerunningNodeId={rerunningNodeId}
           pinnedOutputs={
-            ((workflow.dag_definition as { pinData?: Record<string, unknown> } | undefined)?.pinData as
-              | Record<string, unknown>
-              | undefined) || {}
+            (extraDag.pinData as Record<string, unknown> | undefined) || {}
           }
           onPinNode={pinNode}
           onUnpinNode={unpinNode}
@@ -1331,8 +1581,8 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         </ErrorBoundary>
       </div>
       <p className="text-[11px] text-surface-500">
-        The canvas edits the stored DAG; the engine runs the same DAG. Autosave runs 2s after the last change and
-        saves valid edits; a disconnected node only warns, it never blocks saving. Delete removes the selected node,
+        Canvas edits autosave to a draft 2s after the last change; the engine keeps running the live DAG until you
+        review the diff and publish. A disconnected node only warns, it never blocks saving. Delete removes the selected node,
         Ctrl+D duplicates it, Ctrl+C / Ctrl+V copy and paste it, arrow keys nudge it (Shift for 1px).
       </p>
       {templatePickerOpen && (

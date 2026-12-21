@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { BrainIcon, FileTextIcon, LayersIcon, SearchIcon, Trash2Icon } from '@/components/Icons'
@@ -38,6 +38,17 @@ interface Doc {
   chunk_count: number
   created_at?: string
   warnings?: string[]
+  embedding_model?: string | null
+  embedded_chunk_count?: number
+}
+
+interface EmbeddingStatus {
+  configured: boolean
+  provider?: string | null
+  model?: string | null
+  available_providers: string[]
+  embedded_chunks: number
+  total_chunks: number
 }
 
 interface Citation {
@@ -48,6 +59,8 @@ interface Citation {
   heading?: string | null
   excerpt: string
   score: number
+  match?: 'keyword' | 'semantic' | 'hybrid'
+  similarity?: number | null
 }
 
 export default function Knowledge() {
@@ -61,7 +74,7 @@ export default function Knowledge() {
 
 function KnowledgeContent({ wsId }: { wsId: string }) {
   const isGuest = useIsGuest()
-  const { canWrite } = useWorkspaceRole(wsId)
+  const { canWrite, canAdmin } = useWorkspaceRole(wsId)
   const [docSearch, setDocSearch] = useState('')
   const qc = useQueryClient()
   const [name, setName] = useState('')
@@ -70,12 +83,26 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
   const [query, setQuery] = useState('')
   const [citations, setCitations] = useState<Citation[] | null>(null)
   const [openDoc, setOpenDoc] = useState<string | null>(null)
+  const [embedProvider, setEmbedProvider] = useState('')
+  const [embedModel, setEmbedModel] = useState('')
 
   const { data, isLoading } = useQuery({
     queryKey: keys.knowledgeDocuments(wsId),
     queryFn: () =>
       api.get<{ documents: Doc[] }>(`/workspaces/${wsId}/knowledge/documents`).then((r) => r.data),
   })
+  const { data: embeddingStatus } = useQuery({
+    queryKey: keys.knowledgeEmbeddings(wsId),
+    queryFn: () =>
+      api
+        .get<EmbeddingStatus>(`/workspaces/${wsId}/knowledge/embeddings/status`)
+        .then((r) => r.data),
+    enabled: !isGuest,
+  })
+  useEffect(() => {
+    if (embeddingStatus?.provider) setEmbedProvider(embeddingStatus.provider)
+    if (embeddingStatus?.model) setEmbedModel(embeddingStatus.model)
+  }, [embeddingStatus?.provider, embeddingStatus?.model])
   const documents: Doc[] = data?.documents || []
   const filteredDocuments = documents.filter((d) => d.name.toLowerCase().includes(docSearch.trim().toLowerCase()))
 
@@ -121,6 +148,41 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
       toast.success('Document deleted', 'Its chunks stop answering at once.')
     },
     onError: (err: unknown) => toast.error('Could not delete', apiErrorMessage(err)),
+  })
+
+  const saveEmbeddingConfig = useMutation({
+    mutationFn: (body: { provider?: string; model?: string }) =>
+      api
+        .put<EmbeddingStatus>(`/workspaces/${wsId}/knowledge/embeddings/config`, body)
+        .then((r) => r.data),
+    onSuccess: (data) => {
+      qc.invalidateQueries({ queryKey: keys.knowledgeEmbeddings(wsId) })
+      toast.success(
+        data.configured ? 'Semantic search on' : 'Semantic search off',
+        data.configured
+          ? 'New documents embed on add. Reindex fills in older chunks.'
+          : 'Search is keyword-only again.',
+      )
+    },
+    onError: (err: unknown) => toast.error('Could not save', apiErrorMessage(err)),
+  })
+
+  const reindex = useMutation({
+    mutationFn: () =>
+      api
+        .post<{ embedded: number; skipped: number; total_chunks: number }>(
+          `/workspaces/${wsId}/knowledge/embeddings/reindex`,
+        )
+        .then((r) => r.data),
+    onSuccess: (data) => {
+      qc.invalidateQueries({ queryKey: keys.knowledgeEmbeddings(wsId) })
+      qc.invalidateQueries({ queryKey: keys.knowledgeDocuments(wsId) })
+      toast.success(
+        'Reindex done',
+        `${data.embedded} chunk${data.embedded === 1 ? '' : 's'} embedded, ${data.skipped} already current.`,
+      )
+    },
+    onError: (err: unknown) => toast.error('Reindex failed', apiErrorMessage(err)),
   })
 
   const search = useMutation({
@@ -220,7 +282,7 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
               {preview.chunks_truncated ? ' (showing the first 50)' : ''}
             </p>
             {preview.warnings.map((w) => (
-              <p key={w} className="text-sm text-amber-400">{w}</p>
+              <p key={w} className="text-sm text-amber-400 break-words">{w}</p>
             ))}
             <div className="space-y-2 max-h-80 overflow-y-auto">
               {preview.chunks.map((chunk) => (
@@ -230,7 +292,7 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
                     {chunk.heading ? ` · ${chunk.heading}` : ''} · chars{' '}
                     {chunk.char_start}–{chunk.char_end}
                   </p>
-                  <p className="text-sm text-surface-300 whitespace-pre-wrap mt-1">{chunk.text}</p>
+                  <p className="text-sm text-surface-300 whitespace-pre-wrap break-words mt-1">{chunk.text}</p>
                 </div>
               ))}
             </div>
@@ -243,8 +305,12 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
           <SearchIcon size={16} /> Test search
         </h3>
         <p className="text-sm text-surface-400">
-          The same keyword retrieval agents use. Results are the exact chunks
-          an answer would cite, numbered the same way.
+          The same retrieval agents use
+          {embeddingStatus?.configured
+            ? ' (keyword plus semantic similarity)'
+            : ' (keyword only)'}
+          . Results are the exact chunks an answer would cite, numbered the
+          same way.
         </p>
         <div className="flex gap-2">
           <input
@@ -253,7 +319,7 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && query.trim()) search.mutate() }}
-            className="input-field flex-1"
+            className="input-field flex-1 min-w-0"
             data-testid="knowledge-search-input"
           />
           <button
@@ -274,14 +340,122 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
         )}
         {citations?.map((cite) => (
           <div key={cite.n} className="rounded-xl bg-surface-800/50 p-3" data-testid="knowledge-citation">
-            <p className="text-xs text-surface-400">
+            <p className="text-xs text-surface-400 break-words">
               [{cite.n}] {cite.document_name}
               {cite.heading ? ` / ${cite.heading}` : ''} · chunk {cite.chunk_index}
+              {cite.match && (
+                <span className="chip text-[11px] ml-2" data-testid="knowledge-citation-match">
+                  {cite.match}
+                  {cite.similarity != null
+                    ? ` · ${Math.round(cite.similarity * 100)}% similar`
+                    : ''}
+                </span>
+              )}
             </p>
-            <p className="text-sm text-surface-300 whitespace-pre-wrap mt-1">{cite.excerpt}</p>
+            <p className="text-sm text-surface-300 whitespace-pre-wrap break-words mt-1">{cite.excerpt}</p>
           </div>
         ))}
       </div>
+
+      {!isGuest && (
+        <div className="glass-panel p-5 space-y-3" data-testid="knowledge-embeddings">
+          <h3 className="font-medium flex items-center gap-2">
+            <BrainIcon size={16} /> Semantic search
+          </h3>
+          <p className="text-sm text-surface-400">
+            Optional. Keyword search only finds chunks that share words with
+            the question. With embeddings on, a paraphrased question can cite
+            the right chunk by meaning. It reuses a provider key you already
+            configured (OpenAI-compatible /embeddings, e.g.
+            text-embedding-3-small or mistral-embed) and spends that
+            provider's quota on ingest and search.
+          </p>
+          {embeddingStatus && (
+            <p className="text-sm text-surface-300" data-testid="knowledge-embedding-status">
+              {embeddingStatus.configured
+                ? `On: ${embeddingStatus.provider} / ${embeddingStatus.model} · ${embeddingStatus.embedded_chunks} of ${embeddingStatus.total_chunks} chunks embedded`
+                : `Off: keyword search only · ${embeddingStatus.total_chunks} chunks stored`}
+            </p>
+          )}
+          {embeddingStatus && (embeddingStatus.available_providers || []).length === 0 ? (
+            <p className="text-sm text-surface-400">
+              No provider key is configured yet.{' '}
+              <Link to="/providers" className="text-primary-400 hover:underline">
+                Add one on the Providers page
+              </Link>{' '}
+              first, then pick it here.
+            </p>
+          ) : canAdmin ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                className="input-field w-auto"
+                value={embedProvider}
+                onChange={(e) => setEmbedProvider(e.target.value)}
+                data-testid="knowledge-embedding-provider"
+                aria-label="Embedding provider"
+              >
+                <option value="">Pick a provider</option>
+                {(embeddingStatus?.available_providers || []).map((provider) => (
+                  <option key={provider} value={provider}>
+                    {provider}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                className="input-field w-auto flex-1 min-w-[180px]"
+                placeholder="Embedding model, e.g. text-embedding-3-small"
+                value={embedModel}
+                onChange={(e) => setEmbedModel(e.target.value)}
+                data-testid="knowledge-embedding-model"
+              />
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={
+                  !embedProvider || !embedModel.trim() || saveEmbeddingConfig.isPending
+                }
+                onClick={() =>
+                  saveEmbeddingConfig.mutate({
+                    provider: embedProvider,
+                    model: embedModel.trim(),
+                  })
+                }
+                data-testid="knowledge-embedding-save"
+              >
+                Turn on
+              </button>
+              {embeddingStatus?.configured && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={saveEmbeddingConfig.isPending}
+                  onClick={() => saveEmbeddingConfig.mutate({})}
+                  data-testid="knowledge-embedding-clear"
+                >
+                  Turn off
+                </button>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-surface-500">
+              A workspace admin can turn this on.
+            </p>
+          )}
+          {embeddingStatus?.configured && canWrite && (
+            <button
+              type="button"
+              className="btn-secondary text-sm"
+              disabled={reindex.isPending}
+              onClick={() => reindex.mutate()}
+              data-testid="knowledge-embedding-reindex"
+              title="Embed chunks added before semantic search was on, or after a model change"
+            >
+              {reindex.isPending ? 'Embedding…' : 'Embed missing chunks'}
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="glass-panel p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -301,8 +475,13 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
             {filteredDocuments.map((doc) => (
               <div key={doc.id} className="rounded-xl bg-surface-800/50 p-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium text-sm">{doc.name}</span>
+                  <span className="font-medium text-sm min-w-0 break-words">{doc.name}</span>
                   <span className="chip text-[11px]">{doc.chunk_count} chunk{doc.chunk_count === 1 ? '' : 's'}</span>
+                  {doc.embedding_model && (
+                    <span className="chip text-[11px]">
+                      {doc.embedded_chunk_count ?? 0}/{doc.chunk_count} embedded
+                    </span>
+                  )}
                   <span className="text-[11px] text-surface-500">{doc.char_count} chars</span>
                   <span className="flex-1" />
                   <button
@@ -328,7 +507,7 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
                   </button>}
                 </div>
                 {(doc.warnings || []).map((w) => (
-                  <p key={w} className="text-xs text-amber-400 mt-1">{w}</p>
+                  <p key={w} className="text-xs text-amber-400 mt-1 break-words">{w}</p>
                 ))}
                 {openDoc === doc.id && (
                   <div className="space-y-2 mt-3 max-h-80 overflow-y-auto">
@@ -338,7 +517,7 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
                           Chunk {chunk.index}
                           {chunk.heading ? ` · ${chunk.heading}` : ''}
                         </p>
-                        <p className="text-sm text-surface-300 whitespace-pre-wrap mt-1">{chunk.text}</p>
+                        <p className="text-sm text-surface-300 whitespace-pre-wrap break-words mt-1">{chunk.text}</p>
                       </div>
                     ))}
                   </div>
