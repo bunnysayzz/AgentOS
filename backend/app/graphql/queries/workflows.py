@@ -93,7 +93,7 @@ async def resolve_workflow_executions(
     )
     return build_connection(
         WorkflowExecutionConnection,
-        [WorkflowExecution.from_row(row) for row in rows],
+        [WorkflowExecution.from_row(row, redact_content=ctx.is_guest) for row in rows],
         total,
         info,
         before=before,
@@ -120,4 +120,4 @@ async def resolve_workflow_execution(
     row = await workflow_service.get_execution(ctx.db, str(execution_id))
     if row is None or str(row.get("workflow_id") or "") != str(workflow["id"]):
         raise _not_found("Workflow execution not found")
-    return WorkflowExecution.from_row(row)
+    return WorkflowExecution.from_row(row, redact_content=ctx.is_guest)

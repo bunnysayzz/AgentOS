@@ -5,6 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Telemetry from './Telemetry'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 
+import { useAuthStore } from '@/stores/authStore'
+
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
 }))
@@ -48,6 +50,7 @@ function renderTelemetry() {
 
 describe('Telemetry - stats tab loading', () => {
   beforeEach(() => {
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never })
     useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1' })
     queryClient.clear()
     vi.clearAllMocks()
@@ -85,6 +88,7 @@ describe('Telemetry - stats tab loading', () => {
 
 describe('Telemetry - costs moved to Budget', () => {
   beforeEach(() => {
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never })
     useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1' })
     queryClient.clear()
     vi.clearAllMocks()
@@ -123,6 +127,7 @@ describe('Telemetry - costs moved to Budget', () => {
 
 describe('Telemetry - per-run deep link', () => {
   beforeEach(() => {
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never })
     useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1' })
     queryClient.clear()
     vi.clearAllMocks()

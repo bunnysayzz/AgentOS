@@ -298,6 +298,49 @@ class FirestoreDB:
         ref = ref.where(filter=FieldFilter("created_at", ">=", since_iso))
         return ref.count().get()
 
+    def query_filters(
+        self,
+        coll: str,
+        filters: list,
+        limit: int | None = None,
+    ) -> list[dict]:
+        """Documents matching every (field, op, value) filter.
+
+        Pushes all filters down to Firestore first (composite indexes
+        for the multi-filter shapes live in firestore.indexes.json), so
+        a due-list or status query reads only matching documents
+        instead of the whole collection. Only if the pushdown fails
+        (missing index, client without support) does it fall back to
+        the first equality filter + in-memory filtering, the same
+        pattern as query_since: correctness never depends on the index
+        existing, quota does.
+        """
+        from google.cloud.firestore_v1.base_query import FieldFilter
+
+        try:
+            ref = self.client.collection(coll)
+            for field, op, value in filters:
+                ref = ref.where(filter=FieldFilter(field, op, value))
+            if limit is not None:
+                ref = ref.limit(limit)
+            pushed: list[dict] = []
+            for snap in ref.stream():
+                data = dict(snap.to_dict() or {})
+                data["id"] = snap.id
+                pushed.append(AttrDict(data))
+            return pushed
+        except Exception:
+            pass  # Composite index missing or client unsupported.
+        eq = next(((f, v) for f, op, v in filters if op == "=="), (None, None))
+        rows = _apply_filters(self.query(coll, eq[0], eq[1]), filters)
+        return rows[:limit] if limit is not None else rows
+
+    def query_range(
+        self, coll: str, field: str, op: str, value: Any, limit: int | None = None
+    ) -> list[dict]:
+        """Documents where ``field <op> value`` (one range filter)."""
+        return self.query_filters(coll, [(field, op, value)], limit=limit)
+
     def get_first(self, coll: str, field: str | None = None, value: Any = None) -> dict | None:
         """Return the first matching document (or None)."""
         rows = self.query(coll, field, value)
@@ -382,6 +425,44 @@ def _matches(doc: dict, field: str | None, value: Any) -> bool:
     if isinstance(value, bool) or isinstance(actual, bool):
         return isinstance(actual, bool) and isinstance(value, bool) and actual == value
     return actual == value
+
+
+_RANGE_OPS = ("==", "!=", "<", "<=", ">", ">=")
+
+
+def _filter_match(doc: dict, field: str, op: str, value: Any) -> bool:
+    """One comparison filter, mirroring store semantics in Python.
+
+    Range comparisons never match a missing/None field (Firestore and
+    Mongo behave the same), and ISO timestamps compare as strings,
+    which is the order every stored timestamp already sorts in.
+    """
+    if op == "==":
+        return _matches(doc, field, value)
+    actual = doc.get(field)
+    if op == "!=":
+        return not _matches(doc, field, value)
+    if actual is None or value is None:
+        return False
+    try:
+        if op == "<":
+            return actual < value
+        if op == "<=":
+            return actual <= value
+        if op == ">":
+            return actual > value
+        if op == ">=":
+            return actual >= value
+    except TypeError:
+        return False
+    raise ValueError(f"unsupported filter operator: {op!r}")
+
+
+def _apply_filters(rows: list[dict], filters: list) -> list[dict]:
+    return [
+        r for r in rows
+        if all(_filter_match(r, f, op, v) for f, op, v in filters)
+    ]
 
 
 class SQLiteDB:
@@ -552,6 +633,28 @@ class SQLiteDB:
         rows = self.query(coll, field, value)
         rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
         return rows[:limit]
+
+    def query_filters(
+        self,
+        coll: str,
+        filters: list,
+        limit: int | None = None,
+    ) -> list[dict]:
+        """Documents matching every (field, op, value) filter.
+
+        Same contract as FirestoreDB.query_filters. The local store
+        filters in Python over the collection: there is no per-read
+        quota to save here, and behaviour stays identical across
+        backends.
+        """
+        rows = _apply_filters(self._fetch_all(coll), filters)
+        return rows[:limit] if limit is not None else rows
+
+    def query_range(
+        self, coll: str, field: str, op: str, value: Any, limit: int | None = None
+    ) -> list[dict]:
+        """Documents where ``field <op> value`` (one range filter)."""
+        return self.query_filters(coll, [(field, op, value)], limit=limit)
 
     def get_first(self, coll: str, field: str | None = None, value: Any = None) -> dict | None:
         """Return the first matching document (or None)."""
@@ -902,6 +1005,28 @@ class SQLAlchemyDB:
         rows.sort(key=lambda r: r.get("created_at") or "", reverse=True)
         return rows[:limit]
 
+    def query_filters(
+        self,
+        coll: str,
+        filters: list,
+        limit: int | None = None,
+    ) -> list[dict]:
+        """Documents matching every (field, op, value) filter.
+
+        Same contract as FirestoreDB.query_filters. The local store
+        filters in Python over the collection: there is no per-read
+        quota to save here, and behaviour stays identical across
+        backends.
+        """
+        rows = _apply_filters(self._fetch_all(coll), filters)
+        return rows[:limit] if limit is not None else rows
+
+    def query_range(
+        self, coll: str, field: str, op: str, value: Any, limit: int | None = None
+    ) -> list[dict]:
+        """Documents where ``field <op> value`` (one range filter)."""
+        return self.query_filters(coll, [(field, op, value)], limit=limit)
+
     def get_first(self, coll: str, field: str | None = None, value: Any = None) -> dict | None:
         """Return the first matching document (or None)."""
         rows = self.query(coll, field, value)
@@ -1132,6 +1257,35 @@ class MongoDB:
             .limit(limit)
         )
         return [self._to_doc(r) for r in cursor]
+
+    def query_filters(
+        self,
+        coll: str,
+        filters: list,
+        limit: int | None = None,
+    ) -> list[dict]:
+        """Documents matching every (field, op, value) filter, pushed
+        down to Mongo as one find() predicate."""
+        ops = {"==": None, "!=": "$ne", "<": "$lt", "<=": "$lte", ">": "$gt", ">=": "$gte"}
+        filt: dict = {}
+        for field, op, value in filters:
+            mongo_op = ops[op]
+            if mongo_op is None:
+                filt[field] = value
+            elif isinstance(filt.get(field), dict):
+                filt[field][mongo_op] = value
+            else:
+                filt[field] = {mongo_op: value}
+        cursor = self._coll(coll).find(filt)
+        if limit is not None:
+            cursor = cursor.limit(limit)
+        return [self._to_doc(r) for r in cursor]
+
+    def query_range(
+        self, coll: str, field: str, op: str, value: Any, limit: int | None = None
+    ) -> list[dict]:
+        """Documents where ``field <op> value`` (one range filter)."""
+        return self.query_filters(coll, [(field, op, value)], limit=limit)
 
     def get_first(self, coll: str, field: str | None = None, value: Any = None) -> dict | None:
         """Return the first matching document (or None)."""

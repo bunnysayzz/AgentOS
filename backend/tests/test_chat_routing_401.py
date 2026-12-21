@@ -184,7 +184,7 @@ class _Fake404StreamCtx:
 
 
 class _Fake404Client:
-    def __init__(self, timeout=120):
+    def __init__(self, timeout=120, **kwargs):
         pass
 
     async def __aenter__(self):
@@ -193,7 +193,7 @@ class _Fake404Client:
     async def __aexit__(self, *args):
         return False
 
-    def stream(self, method, url, headers=None, json=None):  # noqa: A002 (mirrors httpx signature)
+    def stream(self, method, url, headers=None, json=None, **kwargs):  # noqa: A002 (mirrors httpx signature)
         body = json_lib.dumps(
             {"error": {"message": "The model `llama-3.3-70b-versatile` does not exist or you do not have access to it."}}
         )

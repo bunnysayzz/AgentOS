@@ -18,7 +18,7 @@ class Settings(BaseSettings):
 
     # Project
     PROJECT_NAME: str = "AgentOS Studio"
-    VERSION: str = "0.1.0"
+    VERSION: str = "0.4.41"
     API_V1_PREFIX: str = "/api/v1"
     DEBUG: bool = False
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
@@ -103,6 +103,23 @@ class Settings(BaseSettings):
     # unset env vars; false means env vars are authoritative and Admin-UI
     # edits are NOT saved (PATCH answers 400 saying so).
     AGENTOS_ENABLE_PERSISTENT_CONFIG: bool = True
+
+    # Update check (Settings > About): an admin-only notice when a
+    # newer GitHub release exists. It never auto-updates and sends no
+    # telemetry or user data, just one unauthenticated GET of the
+    # public latest-release record, cached for 6 hours. Set
+    # AGENTOS_UPDATE_CHECK_ENABLED=false to turn it off, or
+    # AGENTOS_OFFLINE_MODE=true on an air-gapped install to stop the
+    # outbound call entirely. See docs/UPDATING.md.
+    AGENTOS_UPDATE_CHECK_ENABLED: bool = True
+    AGENTOS_OFFLINE_MODE: bool = False
+
+    # Schema gate escape hatch: data stamped with a newer
+    # schema_version than this code supports refuses to serve (the
+    # rollback guard, see app/core/schema_gate.py). Set true only
+    # after verifying this code can read the newer schema; the stamp
+    # is never lowered.
+    AGENTOS_ALLOW_NEWER_SCHEMA: bool = False
     # Lock-out recovery (Open WebUI RESET_CONFIG_ON_START): true wipes the
     # stored deployment settings once at startup, then the operator must
     # unset it. One-shot by design.
@@ -128,6 +145,15 @@ class Settings(BaseSettings):
     AGENTOS_DEMO_BUDGET_DAILY_USD: float | None = None
     AGENTOS_GUEST_CHAT_PER_MINUTE: int | None = None
     AGENTOS_GUEST_CHAT_PER_HOUR: int | None = None
+
+    # Logs management (docs/LOGS.md). Env sinks win over Settings sinks.
+    AGENTOS_LOG_SINKS: str = ""
+    AGENTOS_LOG_LEVEL: str = "debug"
+    AGENTOS_LOG_CAPTURE: str = "redacted"
+    AGENTOS_LOG_RETENTION_DAYS: int = 30
+    AGENTOS_LOG_QUEUE_SIZE: int = 1000
+    AGENTOS_LOG_SPOOL_PATH: str = "data/log-spool"
+    AGENTOS_LOG_LOCAL_MAX_EVENTS: int = 50000
 
     # Outbound email (SMTP) for the send-email builtin and the Deliver
     # node email channel. Off unless SMTP_HOST is set; nothing sends
@@ -355,10 +381,27 @@ class Settings(BaseSettings):
     RATE_LIMIT_CHAT_PER_MIN: int = 60
     RATE_LIMIT_DEFAULT_PER_MIN: int = 300
     RATE_LIMIT_GRAPHQL_PER_MIN: int = 300
+    # Trusted proxies that append to X-Forwarded-For. 1 = the Heroku
+    # router (rightmost entry is the client it saw; anything left of it
+    # is client-supplied and ignored). Behind a CDN plus Heroku use 2.
+    # Directly exposed with no proxy use 0: the header is ignored and
+    # the socket peer is the client. See app/core/rate_limit.py.
+    TRUSTED_PROXY_HOPS: int = 1
 
     # Workflow scheduler (cron triggers, runs in-process while the service is up)
     SCHEDULER_ENABLED: bool = True
     SCHEDULER_INTERVAL_SECONDS: int = 60
+
+    # Durable run queue (app.services.run_queue): background runs are
+    # persisted as queue jobs with a lease + heartbeat before they start,
+    # so a deploy or restart requeues them instead of losing them. The
+    # concurrency cap bounds simultaneous background runs in this
+    # process (0 = unlimited); the lease is how long a claimed job may
+    # go without a heartbeat before another worker may reclaim it.
+    RUN_QUEUE_ENABLED: bool = True
+    RUN_QUEUE_MAX_CONCURRENT: int = 4
+    RUN_QUEUE_LEASE_SECONDS: int = 120
+    RUN_QUEUE_MAX_ATTEMPTS: int = 3
 
     # Hard cap (seconds) on each startup warmup (model-registry seed, Firebase
     # cert cache, orphan reaper). Warmups run in background worker threads and

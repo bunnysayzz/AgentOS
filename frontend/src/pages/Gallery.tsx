@@ -17,6 +17,7 @@ import { toast } from '@/stores/toastStore'
 import DemoChat from '@/components/DemoChat'
 import { type DemoAgent } from '@/services/demo'
 import { keys } from '@/api/keys'
+import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 
 interface GalleryAgent {
   id: string
@@ -33,6 +34,7 @@ interface GalleryAgent {
   tool_count?: number
   clone_count?: number
   tags?: string[]
+  clone_warnings?: string[]
   featured?: boolean
   published_at?: string | null
   created_at?: string
@@ -42,6 +44,7 @@ export default function Gallery() {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
+  const selectedWsId = useWorkspaceId()
   const [detail, setDetail] = useState<GalleryAgent | null>(null)
   const [cloneError, setCloneError] = useState('')
   const [chatAgent, setChatAgent] = useState<DemoAgent | null>(null)
@@ -54,11 +57,24 @@ export default function Gallery() {
   })
 
   const { mutate: clone, isPending: cloning } = useMutation({
-    mutationFn: (id: string) => api.post<GalleryAgent>(`/gallery/${id}/clone`).then((r) => r.data),
+    mutationFn: (id: string) =>
+      api
+        .post<GalleryAgent>(
+          `/gallery/${id}/clone`,
+          selectedWsId ? { workspace_id: selectedWsId } : undefined,
+        )
+        .then((r) => r.data),
     onSuccess: (agent) => {
       qc.invalidateQueries({ queryKey: keys.agents() })
       qc.invalidateQueries({ queryKey: keys.dashboardStats() })
-      toast.success('Agent cloned', `"${agent.name}" was added to your workspace as a draft.`)
+      qc.invalidateQueries({ queryKey: keys.gallery })
+      const warnings = agent.clone_warnings ?? []
+      toast.success(
+        'Agent cloned',
+        warnings.length > 0
+          ? `"${agent.name}" was added as a draft. Heads up: ${warnings.join(' ')}`
+          : `"${agent.name}" was added to your workspace as a draft.`,
+      )
       // Land inside the freshly cloned agent, ready to run or edit.
       navigate(`/agents/${agent.id}`)
     },
@@ -310,35 +326,35 @@ export default function Gallery() {
                 <button
                   onClick={() => clone(detail.id)}
                   disabled={cloning}
-                  className="btn-primary flex-1 flex items-center justify-center gap-2"
+                  className="btn-primary flex items-center justify-center gap-2"
                 >
                   {cloning ? (
                     <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                   ) : (
                     <RocketIcon size={15} />
                   )}
-                  Clone into my workspace
+                  Clone
                 </button>
               ) : (
                 <>
                   <button
                     onClick={() => setChatAgent({ id: detail.id, name: detail.name, description: detail.description ?? null, model_provider: detail.model_provider, model_name: detail.model_name })}
-                    className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold text-white transition-all"
-                    style={{ background: 'linear-gradient(120deg, #059669, #34d399)' }}
+                    className="btn-primary text-white"
+                    style={{ background: '#059669', color: '#ffffff' }}
                   >
                     <BotIcon size={15} />
-                    Chat with this agent
+                    Chat
                   </button>
                   <button
                     onClick={() => handleUse(detail)}
-                    className="btn-primary flex-1 flex items-center justify-center gap-2"
+                    className="btn-primary flex items-center justify-center gap-2"
                   >
                     <LogInIcon size={15} />
-                    Sign in to clone this agent
+                    Sign in to clone
                   </button>
                 </>
               )}
-              <button onClick={() => setDetail(null)} className="flex-1 px-4 py-2.5 rounded-xl text-sm font-medium bg-surface-700/30 border border-surface-600/20 text-surface-300 hover:bg-surface-700/50 transition-all">
+              <button onClick={() => setDetail(null)} className="btn-secondary">
                 Cancel
               </button>
             </>

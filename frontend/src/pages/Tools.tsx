@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { GlobeIcon, PlusIcon, SearchIcon, Trash2Icon, WrenchIcon, ChevronRightIcon, ArrowLeftIcon, CodeIcon, CpuIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { fetchMcpTools, fetchPublicTools, fetchTools } from '@/services/graphql'
@@ -18,13 +18,14 @@ import { confirm } from '@/stores/confirmStore'
 import { toast } from '@/stores/toastStore'
 import ToolForm, { type ToolFormPayload, type ToolRow } from '@/components/ToolForm'
 import { keys } from '@/api/keys'
+import { deletedWithUndo } from '@/utils/trash'
 
 interface Tool {
   id: string; name: string; slug: string; description?: string; tool_type: string; source?: string | null
   schema_definition?: Record<string, unknown> | null
   parameters?: Record<string, unknown> | null
   auth_type?: string
-  auth_config?: Record<string, unknown> | null
+  has_auth_config?: boolean
   is_active?: boolean
   config?: Record<string, unknown>; created_at: string
 }
@@ -154,16 +155,21 @@ function ToolsContent({ wsId }: { wsId: string }) {
     runTest(args)
   }
 
+  // All three lists load in parallel on open, not gated by the active
+  // tab: the tab-gated version made the first switch to Public (and
+  // back) sit on a skeleton for a full round trip. Tab switches now
+  // render from cache. keepPreviousData covers the show-disabled
+  // toggle the same way.
   const { data: workspaceTools, isLoading: wsLoading, isError: wsError, error: wsQueryError, refetch: refetchWorkspace } = useQuery({
     queryKey: keys.tools(wsId, showDisabled),
     queryFn: () => fetchTools({ workspaceId: wsId, includeInactive: showDisabled ? true : null }),
-    enabled: !!wsId && tab === 'workspace',
+    enabled: !!wsId,
+    placeholderData: keepPreviousData,
   })
 
   const { data: publicTools, isLoading: pubLoading, isError: pubError, error: pubQueryError, refetch: refetchPublic } = useQuery({
     queryKey: keys.publicTools,
     queryFn: () => fetchPublicTools(),
-    enabled: tab === 'public',
   })
 
   // ── MCP tools: tools from the workspace's enabled MCP servers.
@@ -172,7 +178,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
   const { data: mcpToolsData } = useQuery({
     queryKey: keys.mcpTools(wsId),
     queryFn: () => fetchMcpTools({ workspaceId: wsId }),
-    enabled: !!wsId && tab === 'workspace',
+    enabled: !!wsId,
   })
   const mcpTools: McpTool[] = tab === 'workspace'
     ? (Array.isArray(mcpToolsData) ? mcpToolsData : [])
@@ -201,7 +207,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
           return list.some((t) => t.id === row.id) ? list : [...list, row]
         })
       }
-      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); qc.invalidateQueries({ queryKey: keys.connectors(wsId) }); qc.invalidateQueries({ queryKey: keys.agents(wsId) })
       setShowCreate(false)
       if (created?.id) setDetailId(created.id)
       toast.success('Tool created', 'It is ready to test below, then bind it to an agent.')
@@ -212,7 +218,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
   const { mutate: update, isPending: updating } = useMutation({
     mutationFn: ({ id, d }: { id: string; d: ToolFormPayload }) => api.patch(`/tools/${id}`, d).then((r) => r.data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); qc.invalidateQueries({ queryKey: keys.connectors(wsId) }); qc.invalidateQueries({ queryKey: keys.agents(wsId) })
       setEditing(null)
       toast.success('Tool updated', 'Agents bound to it pick up the new version on their next run.')
     },
@@ -236,7 +242,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
       toast.error('Could not change tool', e instanceof Error ? e.message : 'Unknown error')
     },
     onSettled: () => {
-      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); qc.invalidateQueries({ queryKey: keys.connectors(wsId) }); qc.invalidateQueries({ queryKey: keys.agents(wsId) })
     },
     onSuccess: (_data, vars) => {
       toast.success(vars.active ? 'Tool enabled' : 'Tool disabled', vars.active ? 'Agents can use it again.' : 'Agents can no longer use it. Turn on "Show disabled" to bring it back.')
@@ -244,7 +250,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
   })
 
   const { mutate: removeTool } = useMutation({
-    mutationFn: (toolId: string) => api.delete(`/workspaces/${wsId}/tools/${toolId}`),
+    mutationFn: (toolId: string) => api.delete(`/tools/${toolId}`),
     // Optimistic delete: the row leaves the list at once, comes back
     // if the delete fails.
     onMutate: async (toolId) => {
@@ -259,9 +265,23 @@ function ToolsContent({ wsId }: { wsId: string }) {
       if (context?.previous) qc.setQueryData(keys.tools(wsId, showDisabled), context.previous)
     },
     onSettled: () => {
-      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      qc.invalidateQueries({ queryKey: keys.tools(wsId) }); qc.invalidateQueries({ queryKey: keys.dashboardStats() }); qc.invalidateQueries({ queryKey: keys.connectors(wsId) }); qc.invalidateQueries({ queryKey: keys.agents(wsId) })
     },
-    onSuccess: () => { toast.success('Tool deleted', 'The tool has been removed.') },
+    onSuccess: (_data, toolId) => {
+      if (tab === 'workspace') {
+        deletedWithUndo({
+          workspaceId: wsId, type: 'tool', id: toolId,
+          title: 'Tool moved to trash',
+          message: 'Restore it from Trash any time. Agent bindings were removed, so bind it again after a restore.',
+          onRestored: () => {
+            qc.invalidateQueries({ queryKey: keys.tools(wsId) })
+            qc.invalidateQueries({ queryKey: keys.trash(wsId) })
+          },
+        })
+      } else {
+        toast.success('Tool deleted', 'The tool has been removed.')
+      }
+    },
   })
 
   const allTools: Tool[] = tab === 'workspace'
@@ -489,7 +509,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
                 )}
                 {canAdmin && (
                 <button
-                  onClick={(e) => { e.stopPropagation(); confirm.danger('Delete Tool?', `Delete "${tool.name}"? This cannot be undone.`, async () => removeTool(tool.id)) }}
+                  onClick={(e) => { e.stopPropagation(); confirm.danger('Delete Tool?', `Delete "${tool.name}"? Workspace tools move to Trash and can be restored there. Agent bindings are removed either way.`, async () => removeTool(tool.id)) }}
                   className="p-1.5 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
                   title="Delete tool"
                 >

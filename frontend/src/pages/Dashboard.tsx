@@ -5,7 +5,7 @@ import { motion } from 'framer-motion'
 import {
   ActivityIcon, ArchiveIcon, ArrowRightIcon, BotIcon,
   CheckIcon, CheckCircleIcon, CpuIcon, FileTextIcon, GlobeIcon, KeyIcon, LogInIcon, LogoIcon,
-  RocketIcon, SparklesIcon, UsersIcon, WorkflowIcon, WrenchIcon, DollarSignIcon,
+  LayersIcon, MessageSquareIcon, PlayIcon, RocketIcon, SparklesIcon, UsersIcon, WorkflowIcon, WrenchIcon, DollarSignIcon, XIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
 import {
@@ -24,11 +24,12 @@ import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { isLocalMode } from '@/utils/localMode'
 import { useIsGuest } from '@/utils/guest'
 import { raceTransports } from '@/utils/raceTransports'
-import { fetchDemoWorkspace, type DemoAgent } from '@/services/demo'
+import { fetchDemoWorkspace, fetchSetupStatus, type DemoAgent } from '@/services/demo'
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 import { pickDefaultWorkspace } from '@/utils/defaultWorkspace'
 import DemoChat from '@/components/DemoChat'
 import MyInvites from '@/components/MyInvites'
+import UpdateBanner from '@/components/UpdateBanner'
 import { cn } from '@/utils/cn'
 import { apiErrorDetail, apiErrorStatus, describeFailure, errorMessage, isQuotaFailure, QUOTA_MESSAGE, type FailureDetail } from '../utils/apiError'
 import { ListErrorCard } from '@/components/StaleBadge'
@@ -195,11 +196,21 @@ function dashboardFailures(statsError: unknown, demoError: unknown): FailureDeta
 
 const QUICK_ACTIONS = [
   { label: 'New Workspace', icon: UsersIcon, color: 'text-primary-400', path: '/workspaces?new=1', hideForGuest: true },
-  { label: 'New Agent', icon: BotIcon, color: 'text-emerald-400', path: '/agents?new=1' },
-  { label: 'New Workflow', icon: WorkflowIcon, color: 'text-primary-400', path: '/workflows?new=1' },
-  { label: 'New Prompt', icon: FileTextIcon, color: 'text-amber-400', path: '/prompts?new=1' },
-  { label: 'Add Provider', icon: GlobeIcon, color: 'text-sky-400', path: '/providers?new=1' },
-  { label: 'New Tool', icon: WrenchIcon, color: 'text-rose-400', path: '/tools?new=1' },
+  { label: 'New Agent', icon: BotIcon, color: 'text-emerald-400', path: '/agents?new=1', hideForGuest: true },
+  { label: 'New Workflow', icon: WorkflowIcon, color: 'text-primary-400', path: '/workflows?new=1', hideForGuest: true },
+  { label: 'New Prompt', icon: FileTextIcon, color: 'text-amber-400', path: '/prompts?new=1', hideForGuest: true },
+  { label: 'Add Provider', icon: GlobeIcon, color: 'text-sky-400', path: '/providers?new=1', hideForGuest: true },
+  { label: 'New Tool', icon: WrenchIcon, color: 'text-rose-400', path: '/tools?new=1', hideForGuest: true },
+]
+// Guests cannot create, so their quick actions explore the demo instead
+// of opening create flows that silently did nothing or bounced to login.
+const GUEST_QUICK_ACTIONS = [
+  { label: 'Try Gallery', icon: BotIcon, color: 'text-emerald-400', path: '/gallery' },
+  { label: 'View Workflows', icon: WorkflowIcon, color: 'text-primary-400', path: '/workflows' },
+  { label: 'Read Knowledge', icon: LayersIcon, color: 'text-amber-400', path: '/knowledge' },
+  { label: 'Browse Prompts', icon: MessageSquareIcon, color: 'text-sky-400', path: '/prompts' },
+  { label: 'Open Playground', icon: PlayIcon, color: 'text-rose-400', path: '/playground' },
+  { label: 'Sign In', icon: LogInIcon, color: 'text-primary-400', path: '/login?next=/dashboard&reason=Creating+needs+an+account' },
 ]
 
 // One stable skeleton while stats load - the dashboard never flashes a
@@ -239,7 +250,7 @@ function DashboardStaticSections({ isGuest }: { isGuest: boolean }) {
           <span className="h-px flex-1 bg-white/[0.06]" />
         </div>
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-          {QUICK_ACTIONS.filter((action) => !(isGuest && action.hideForGuest)).map((action) => (
+          {(isGuest ? GUEST_QUICK_ACTIONS : QUICK_ACTIONS).map((action) => (
             <Link
               key={action.label}
               to={action.path}
@@ -291,6 +302,32 @@ export default function Dashboard() {
     if (showWelcome) useAuthStore.getState().acknowledgeWelcome()
   }, [showWelcome])
 
+  // Getting-started checklist dismissal, persisted per user so it
+  // survives reloads and never comes back for that account. It is
+  // also written automatically once the core steps are done (see the
+  // effect below), so finishing setup in one workspace does not
+  // resurrect the checklist in a later empty workspace.
+  const [checklistDismissedFor, setChecklistDismissedFor] = useState<string | null>(null)
+  useEffect(() => {
+    if (!user?.id) return
+    try {
+      if (window.localStorage.getItem(`agentos-onboarding-dismissed:${user.id}`) === '1') {
+        setChecklistDismissedFor(user.id)
+      }
+    } catch {
+      // Storage unavailable (private mode): the checklist just shows.
+    }
+  }, [user?.id])
+  const dismissChecklist = () => {
+    if (!user?.id) return
+    try {
+      window.localStorage.setItem(`agentos-onboarding-dismissed:${user.id}`, '1')
+    } catch {
+      // Still hide it for this session below.
+    }
+    setChecklistDismissedFor(user.id)
+  }
+
   // One-click demo workspace for first-run users.
   const { mutate: seedDemo, isPending: seeding } = useMutation({
     mutationFn: () => api.post('/demo/seed').then((r) => r.data),
@@ -330,6 +367,18 @@ export default function Dashboard() {
   // for the error card: for a guest the stats failure is usually the
   // demo workspace being down, so the card shows that root cause.
   const { data: demoWorkspace, error: demoError } = useDemoWorkspace()
+
+  // Registration state from the shared setup-status cache: when public
+  // registration is closed (invite-only), "Sign up / Create an account"
+  // CTAs would send guests to a closed door. Show sign-in instead.
+  // Only an explicit false counts; unknown keeps the old CTAs.
+  const { data: setupStatus } = useQuery({
+    queryKey: keys.setupStatus,
+    queryFn: fetchSetupStatus,
+    staleTime: 10 * 60_000,
+    retry: false,
+  })
+  const registrationClosed = setupStatus?.registration_open === false
 
   const openDemoWorkspace = async () => {
     if (isGuest) {
@@ -406,11 +455,12 @@ export default function Dashboard() {
           (err as { fallbackError?: unknown }).fallbackError ?? err,
         )
       }
-      const workspaces: { id: string; name: string; created_at?: string }[] = (
+      const workspaces: { id: string; name: string; created_at?: string; role?: string | null }[] = (
         d.workspaces ?? []
       ).map((w) => ({
         id: w.id,
         name: w.name,
+        role: (w as { role?: string | null }).role ?? null,
         created_at: w.createdAt ?? undefined,
       }))
       const rawWs = d.workspace ?? null
@@ -581,6 +631,42 @@ export default function Dashboard() {
     enabled: !!listWsId,
   })
 
+  // Connector connections for the getting-started checklist: same
+  // cache key the Connectors page reads, so connecting one there
+  // ticks the step here with no extra fetch. Only fetched while the
+  // checklist can still show (signed in, not a guest, core steps not
+  // all done in the stats payload), so established users never pay
+  // for it.
+  const coreDoneInStats =
+    !!stats &&
+    stats.configuredProviders > 0 &&
+    (stats.ws?.agentCount ?? 0) > 0 &&
+    (stats.ws?.runCount ?? 0) > 0
+  const { data: connectorsData } = useQuery({
+    queryKey: keys.connectors(listWsId),
+    queryFn: () => api.get(`/workspaces/${listWsId}/connectors`).then((r) => r.data),
+    enabled: isAuthenticated && !isGuest && !!listWsId && !coreDoneInStats,
+  })
+  const connectorList: { connections?: unknown[] }[] = Array.isArray(connectorsData)
+    ? connectorsData
+    : Array.isArray(connectorsData?.connectors)
+      ? connectorsData.connectors
+      : []
+  const hasConnector = connectorList.some((c) => (c.connections?.length ?? 0) > 0)
+
+  // Once the core steps are done, persist the dismissal: the
+  // checklist disappears for good for this account, including in a
+  // brand-new empty workspace later.
+  useEffect(() => {
+    if (!coreDoneInStats || !user?.id) return
+    try {
+      window.localStorage.setItem(`agentos-onboarding-dismissed:${user.id}`, '1')
+    } catch {
+      // Nothing to persist to; the done gate below still hides it.
+    }
+    setChecklistDismissedFor(user.id)
+  }, [coreDoneInStats, user?.id])
+
   // The resource counts in the workspace block below already come from
   // the same backend function the standalone workspaceStats query
   // reads, so a second query for them was pure duplicate work: an
@@ -666,42 +752,58 @@ export default function Dashboard() {
   const workspaceTotal = stats.workspaceCount + (isGuest && stats.demoWorkspace ? 1 : 0)
 
   // ─── Onboarding state ─────────────────────────────────────────────
-  const isNewUser = isAuthenticated && !isLoading && stats.workspaceCount === 0
-  // Guests never see the landing hero or the checklist: they get the demo
-  // workspace stats below instead (the third state - empty hero with
-  // nothing to do - is removed).
-  const showGettingStarted = (!isAuthenticated || isNewUser) && !isGuest
-  const established = isAuthenticated && !isNewUser
-  // No workspace yet (guest or brand-new user): the compact empty state
-  // below is the onboarding entry point, not a marketing hero.
+  // Gated on actual setup progress, never on workspaceCount: every
+  // signed-in user gets a Personal workspace auto-created, so the old
+  // workspaceCount === 0 gate meant a fresh account looked established
+  // and landed on an empty dashboard with no next step. The checklist
+  // now shows until a provider is configured, an agent exists and a
+  // first run has happened (runCount is all-time, not windowed), or
+  // the user dismisses it. Guests never see it: they get the demo
+  // workspace stats below instead.
+  const providerDone = stats.configuredProviders > 0
+  const agentDone = agentCount > 0
+  const runDone = (wsStats?.runCount ?? 0) > 0
+  const onboardingDone = providerDone && agentDone && runDone
+  const checklistDismissed = !!user?.id && checklistDismissedFor === user.id
+  const showGettingStarted =
+    !isGuest && !isLoading && !checklistDismissed && (!isAuthenticated || !onboardingDone)
+  // The data dashboard shows once there is a workspace and any real
+  // progress; a fresh Personal workspace with nothing done yet gets
+  // the checklist and quick actions, not a wall of zeros. Dismissing
+  // the checklist also brings the data view back.
+  const anyProgress = providerDone || agentDone || runDone
+  const established =
+    isAuthenticated && stats.workspaceCount > 0 && (anyProgress || checklistDismissed)
 
   const checklistSteps = [
     {
-      key: 'workspace', label: 'Create a workspace',
-      desc: 'Your isolated home for agents, workflows & data',
-      icon: UsersIcon, color: 'text-primary-400', path: '/workspaces?new=1',
-      done: stats.workspaceCount > 0,
-    },
-    {
-      key: 'provider', label: 'Connect an AI provider',
-      desc: 'Add OpenAI, Anthropic or Gemini keys',
+      key: 'provider', label: 'Add an AI provider',
+      desc: 'Bring your own OpenAI, Anthropic, Gemini or other key',
       icon: GlobeIcon, color: 'text-sky-400', path: '/providers?new=1',
-      done: stats.configuredProviders > 0,
+      done: providerDone, optional: false,
     },
     {
-      key: 'agent', label: 'Build your first agent',
-      desc: 'Give it a system prompt, tools & memory',
+      key: 'agent', label: 'Create your first agent',
+      desc: 'Start from a template in one click, or write your own prompt',
       icon: BotIcon, color: 'text-emerald-400', path: '/agents?new=1',
-      done: agentCount > 0,
+      done: agentDone, optional: false,
     },
     {
-      key: 'workflow', label: 'Run your first workflow',
-      desc: 'Chain steps & approvals into automations',
-      icon: WorkflowIcon, color: 'text-primary-400', path: '/workflows?new=1',
-      done: workflowCount > 0,
+      key: 'run', label: 'Run it in the Playground',
+      desc: 'Send a first message and watch the reply, tokens and cost',
+      icon: RocketIcon, color: 'text-primary-400', path: '/playground',
+      done: runDone, optional: false,
+    },
+    {
+      key: 'connect', label: 'Connect a tool or connector',
+      desc: 'Optional: give your agent GitHub, Slack, HTTP and more',
+      icon: WrenchIcon, color: 'text-rose-400', path: '/connectors',
+      done: hasConnector, optional: true,
     },
   ]
-  const stepsDone = checklistSteps.filter((s) => s.done).length
+  const coreSteps = checklistSteps.filter((s) => !s.optional)
+  const stepsDone = coreSteps.filter((s) => s.done).length
+  const nextStepKey = coreSteps.find((s) => !s.done)?.key
 
   // ─── Stat cards (established users with data) ─────────────────────
   const resourceCards = [
@@ -774,11 +876,15 @@ export default function Dashboard() {
     },
     {
       label: 'Configured Providers', icon: GlobeIcon, color: 'text-emerald-400',
-      value: stats.configuredProviders, sub: `${stats.modelCount} models available`, path: '/providers',
+      value: stats.configuredProviders,
+      sub: stats.configuredProviders > 0
+        ? `${stats.modelCount} model${stats.modelCount === 1 ? '' : 's'} available`
+        : 'No usable provider key on this deployment',
+      path: isGuest ? '/login?next=/providers&reason=Provider+keys+need+an+account' : '/providers',
     },
     {
       label: 'Total Spend', icon: DollarSignIcon, color: 'text-rose-400',
-      value: usageCost > 0 ? `$${usageCost.toFixed(6)}` : '$0', sub: `${DASHBOARD_WINDOW_DAYS}-day total · ${usageScope}`, path: '/budget',
+      value: usageCost > 0 ? `$${usageCost.toFixed(6)}` : '$0', sub: `${DASHBOARD_WINDOW_DAYS}-day total · ${usageScope}`, path: isGuest ? '/login?next=/budget&reason=Budget+settings+need+an+account' : '/budget',
     },
   ]
 
@@ -786,6 +892,7 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-8">
+      <UpdateBanner />
       {/* ── One-time welcome - only right after a fresh login ─────── */}
       {isAuthenticated && showWelcome && (
         <motion.div
@@ -892,10 +999,12 @@ export default function Dashboard() {
                   <LogInIcon size={16} />
                   Sign in to save your work
                 </Link>
-                <Link to="/register" className="btn-secondary inline-flex items-center gap-2">
-                  <RocketIcon size={16} />
-                  Create an account
-                </Link>
+                {!registrationClosed && (
+                  <Link to="/register" className="btn-secondary inline-flex items-center gap-2">
+                    <RocketIcon size={16} />
+                    Create an account
+                  </Link>
+                )}
               </motion.div>
             </div>
             <motion.div className="hidden lg:block glass-panel p-5 w-72 flex-shrink-0" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.4, duration: 0.5 }}>
@@ -960,10 +1069,12 @@ export default function Dashboard() {
                     <LogInIcon size={16} />
                     Sign in to save your work
                   </Link>
-                  <Link to="/register" className="btn-secondary inline-flex items-center gap-2">
-                    <RocketIcon size={16} />
-                    Create an account
-                  </Link>
+                  {!registrationClosed && (
+                    <Link to="/register" className="btn-secondary inline-flex items-center gap-2">
+                      <RocketIcon size={16} />
+                      Create an account
+                    </Link>
+                  )}
                 </>
               )}
             </div>
@@ -979,7 +1090,9 @@ export default function Dashboard() {
               <p className="microlabel mb-1.5">demo workspace · {todayLong}</p>
               <h1 className="text-2xl font-bold tracking-tight text-surface-100">Try the demo workspace</h1>
               <p className="text-surface-400 text-sm mt-0.5">
-                Real agents, workflows and prompts - read-only, resets hourly. Sign up to save your own work.
+                {registrationClosed
+                  ? 'Real agents, workflows and prompts - read-only, resets hourly. Accounts are invite-only on this instance.'
+                  : 'Real agents, workflows and prompts - read-only, resets hourly. Sign up to save your own work.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -995,10 +1108,17 @@ export default function Dashboard() {
                 )}
                 {seeding ? 'Loading…' : 'Open demo workspace'}
               </button>
-              <Link to="/register" className="btn-secondary inline-flex items-center gap-2">
-                <LogInIcon size={16} />
-                Sign up to save your work
-              </Link>
+              {registrationClosed ? (
+                <Link to="/login" className="btn-secondary inline-flex items-center gap-2">
+                  <LogInIcon size={16} />
+                  Sign in to save your work
+                </Link>
+              ) : (
+                <Link to="/register" className="btn-secondary inline-flex items-center gap-2">
+                  <LogInIcon size={16} />
+                  Sign up to save your work
+                </Link>
+              )}
             </div>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
@@ -1098,9 +1218,19 @@ export default function Dashboard() {
             <h2 className="microlabel">Getting Started</h2>
             <div className="ml-auto flex items-center gap-2">
               {isAuthenticated || isLocalMode() ? (
-                <span className="chip">{stepsDone}/{checklistSteps.length} complete</span>
+                <span className="chip">{stepsDone}/{coreSteps.length} complete</span>
               ) : (
                 <span className="text-[11px] text-surface-500">Sign in to unlock creation</span>
+              )}
+              {isAuthenticated && (
+                <button
+                  onClick={dismissChecklist}
+                  className="flex items-center gap-1 text-xs text-surface-500 hover:text-surface-200 px-2 py-1.5 rounded-lg hover:bg-surface-800 transition-all duration-200"
+                  aria-label="Dismiss getting started checklist"
+                >
+                  <XIcon size={13} />
+                  Dismiss
+                </button>
               )}
               {isAuthenticated && (
                 <button
@@ -1124,7 +1254,10 @@ export default function Dashboard() {
               <Link
                 key={step.key}
                 to={step.path}
-                className="group flex items-start gap-3 p-5 rounded-2xl bg-surface-800/50 border border-surface-700/30 hover:border-primary-500/30 hover:bg-surface-800 transition-all duration-200"
+                className={cn(
+                  'group flex items-start gap-3 p-5 rounded-2xl bg-surface-800/50 border hover:border-primary-500/30 hover:bg-surface-800 transition-all duration-200',
+                  step.key === nextStepKey ? 'border-primary-500/40' : 'border-surface-700/30',
+                )}
               >
                 <div
                   className={cn(
@@ -1135,7 +1268,12 @@ export default function Dashboard() {
                   {step.done ? <CheckIcon size={18} className="text-emerald-400" /> : <step.icon size={18} className={step.color} />}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-surface-100 group-hover:text-primary-300 transition-colors duration-200">{step.label}</p>
+                  <p className="text-sm font-medium text-surface-100 group-hover:text-primary-300 transition-colors duration-200">
+                    {step.label}
+                    {step.key === nextStepKey && (
+                      <span className="chip text-[10px] ml-2 text-primary-400 bg-primary-500/10">Next</span>
+                    )}
+                  </p>
                   <p className="text-xs text-surface-500 mt-0.5">{step.desc}</p>
                 </div>
                 <ArrowRightIcon size={15} className="text-surface-600 group-hover:text-primary-400 group-hover:translate-x-0.5 transition-all duration-200 mt-1" />

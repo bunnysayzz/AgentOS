@@ -31,7 +31,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.firebase import verify_firebase_token
 from app.core.rows import UserRow
-from app.services import auth_service, object_storage
+from app.services import auth_service, object_storage, update_check
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
@@ -281,6 +281,36 @@ async def run_setup(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="id_token is for a different email than admin_email.",
             )
+        # Admin claim needs a verified email, checked before anything
+        # is saved: an unverified token for the admin address proves
+        # nothing about who owns it.
+        if not auth_service.claim_verified(claims.get("email_verified")):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "Verify the admin email address first, then run setup "
+                    "again. Admin access needs a verified email."
+                ),
+            )
+        existing = auth_service.get_user_by_email(db, admin_email)
+        bound_uid = str((existing or {}).get("firebase_uid") or "")
+        if bound_uid and bound_uid != str(claims.get("uid") or ""):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "This email is already linked to a different Firebase "
+                    "account. Sign in with the original account."
+                ),
+            )
+        for row in db.query(auth_service.USERS, "firebase_uid", claims.get("uid")):
+            if (row.get("email") or "").strip().lower() != admin_email:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=(
+                        "This Firebase account is already linked to a "
+                        "different email address. Sign in with that email."
+                    ),
+                )
 
     # Same rule for a local admin password: validate it BEFORE saving
     # anything, so a bad password cannot complete setup with no admin.
@@ -335,8 +365,14 @@ async def run_setup(
         claimed = True
     if body.admin_password:
         try:
+            # Setup-token gated, so this claim is operator-proved:
+            # verified and superuser, unlike a plain local signup.
             auth_service.create_local_user(
-                db, admin_email, body.admin_password, full_name=body.admin_name
+                db,
+                admin_email,
+                body.admin_password,
+                full_name=body.admin_name,
+                operator_claimed=True,
             )
         except auth_service.UserAlreadyExistsError:
             # The admin account already exists (headless bootstrap, or a
@@ -351,8 +387,10 @@ async def run_setup(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="admin_password does not match the existing admin account.",
                 )
-            if not user.get("is_superuser"):
+            # Setup token plus the account password is the claim proof.
+            if not user.get("is_superuser") or not user.get("is_verified"):
                 user["is_superuser"] = True
+                user["is_verified"] = True
                 auth_service._preserve_password_hash(db, user)
                 db.set(auth_service.USERS, user["id"], dict(user))
         claimed = True
@@ -481,6 +519,24 @@ async def reset_user_twofa(
     return {"message": "Two-factor authentication has been cleared for this user."}
 
 
+
+@router.get("/update-check")
+async def get_update_check(
+    refresh: bool = False,
+    current_user: UserRow = Depends(require_superuser),
+):
+    """Superuser: is a newer AgentOS release available?
+
+    Admin-only on purpose: on a shared hosted instance a workspace
+    owner is not the operator, and upgrade notices are operator
+    business. The check only notifies, it never updates anything.
+    Offline or opted out (AGENTOS_UPDATE_CHECK_ENABLED=false /
+    AGENTOS_OFFLINE_MODE=true) still answers 200 with the current
+    version and check_failed / enabled flags. See docs/UPDATING.md.
+    """
+    return await update_check.check_for_update(refresh=refresh)
+
+
 # ─── Object storage (any S3-compatible bucket) ────────────────────────
 
 _STORAGE_FIELD_MAP = {
@@ -579,3 +635,141 @@ async def export_settings(
         },
         "secrets": "redacted (deployment settings never hold secrets; keys live in env only)",
     }
+
+
+# ─── Backup and restore ──────────────────────────────────────────────
+
+
+class BackupRestoreRequest(BaseModel):
+    backup: dict
+    mode: str = Field("merge", pattern="^(merge|replace)$")
+    # Restore writes over live data, so it needs a typed confirm,
+    # never a bare click. Replace mode deletes current rows first.
+    confirm: str = Field(..., max_length=32)
+    force_key_mismatch: bool = False
+
+
+@router.get("/backup/status")
+async def backup_status(
+    db=Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
+):
+    """Superuser: key fingerprint, last backup, recovery guidance."""
+    from app.services import backup_service
+
+    return backup_service.backup_status(db)
+
+
+@router.post("/backup")
+async def create_backup(
+    db=Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
+):
+    """Superuser: download one checksummed backup file.
+
+    Secrets stay encrypted inside it. Store the file and the
+    ENCRYPTION_KEY in different places: together they are the whole
+    instance, apart neither one leaks the other. See docs/BACKUP.md.
+    """
+    from fastapi.responses import JSONResponse
+
+    from app.services import audit_service, backup_service
+
+    backup = backup_service.create_backup(db, created_by=str(current_user.get("id")))
+    audit_service.record_security_event(
+        db, "backup.created",
+        user_id=str(current_user.get("id")),
+        resource_type="backup",
+        details={"total_rows": backup["manifest"]["total_rows"]},
+    )
+    _audit(
+        db, "backup.created",
+        str(current_user.get("email") or current_user.get("id")),
+        {"total_rows": backup["manifest"]["total_rows"]},
+    )
+    stamp = backup["manifest"]["created_at"][:10]
+    return JSONResponse(
+        content=backup,
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="agentos-backup-{stamp}.json"'
+            )
+        },
+    )
+
+
+@router.post("/backup/verify")
+async def verify_backup(
+    body: dict,
+    db=Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
+):
+    """Superuser: verify a backup file without writing anything."""
+    from app.services import audit_service, backup_service
+
+    report = backup_service.verify_backup(body.get("backup") or body)
+    audit_service.record_security_event(
+        db, "backup.verified",
+        user_id=str(current_user.get("id")),
+        resource_type="backup",
+        details={
+            "ok": report["ok"],
+            "key_matches_this_install": report["key_matches_this_install"],
+            "total_rows": report["total_rows"],
+        },
+    )
+    return report
+
+
+@router.post("/backup/restore")
+async def restore_backup(
+    body: BackupRestoreRequest,
+    db=Depends(get_db),
+    current_user: UserRow = Depends(require_superuser),
+):
+    """Superuser: restore a verified backup (typed RESTORE confirm).
+
+    Merge upserts by id, replace deletes current rows in the
+    backed-up collections first. Sessions and one-time codes are
+    never restored. A backup made under a different
+    ENCRYPTION_KEY is refused unless forced.
+    """
+    from app.services import audit_service, backup_service
+
+    if body.confirm != "RESTORE":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Type RESTORE to confirm the restore.",
+        )
+    try:
+        result = backup_service.restore_backup(
+            db, body.backup, mode=body.mode,
+            force_key_mismatch=body.force_key_mismatch,
+        )
+    except backup_service.BackupError as e:
+        audit_service.record_security_event(
+            db, "backup.restore_refused",
+            user_id=str(current_user.get("id")),
+            resource_type="backup",
+            details={"mode": body.mode, "reason": str(e)[:300]},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
+        ) from None
+    audit_service.record_security_event(
+        db, "backup.restored",
+        user_id=str(current_user.get("id")),
+        resource_type="backup",
+        details={
+            "mode": body.mode,
+            "total_rows": result["total_rows"],
+            "deleted_rows": result["deleted_rows"],
+            "key_matches_this_install": result["key_matches_this_install"],
+        },
+    )
+    _audit(
+        db, "backup.restored",
+        str(current_user.get("email") or current_user.get("id")),
+        {"mode": body.mode, "total_rows": result["total_rows"]},
+    )
+    return result

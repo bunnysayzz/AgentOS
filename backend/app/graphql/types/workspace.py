@@ -49,6 +49,7 @@ class Workspace:
     member_count: int
     role: str | None
     is_demo: bool
+    is_personal: bool
     created_at: datetime
     updated_at: datetime | None
 
@@ -64,6 +65,8 @@ class Workspace:
             member_count=int(row.get("member_count") or 0),
             role=_role_as_str(row.get("role")) if role is None else role,
             is_demo=bool(row.get("is_demo", False)),
+            is_personal=bool(row.get("is_personal", False))
+            or row.get("name") == "Personal",
             created_at=parse_datetime(row.get("created_at"))
             or datetime.now(timezone.utc),
             updated_at=parse_datetime(row.get("updated_at")),

@@ -164,7 +164,7 @@ class Agent:
         rows = await ctx.loaders.runs_by_agent_id.load(str(self.id))
         return build_connection(
             RunConnection,
-            [Run.from_row(row) for row in rows],
+            [Run.from_row(row, redact_content=ctx.is_guest) for row in rows],
             len(rows),
             info,
             before=before,

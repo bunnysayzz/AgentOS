@@ -29,6 +29,8 @@ function renderChat() {
 describe('DemoChat', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    document.body.style.overflow = ''
+    document.body.style.overscrollBehavior = ''
   })
 
   it('sends a message and renders the capped demo reply', async () => {
@@ -50,7 +52,7 @@ describe('DemoChat', () => {
 
   it('shows the honest state when no demo key is configured (503)', async () => {
     const err: any = new Error('Demo chat is not configured')
-    err.response = { status: 503, data: { detail: 'Demo chat is not configured: no demo provider key is set.' } }
+    err.response = { status: 503, data: { detail: 'Demo chat is unavailable: a provider is named for this demo, but it is not configured with a usable provider key on this deployment.' } }
     ;(demoChat as any).mockRejectedValue(err)
     const user = userEvent.setup()
     renderChat()
@@ -58,13 +60,14 @@ describe('DemoChat', () => {
     const input = screen.getByPlaceholderText('Message Support Hero…')
     await user.type(input, 'hello{enter}')
 
-    expect(await screen.findByText(/no demo provider key is set/i)).toBeInTheDocument()
+    expect(await screen.findByText(/not configured with a usable provider key/i)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login')
   })
 
-  it('shows the caps up front (5/min, 20/hour on the shared demo)', () => {
+  it('shows the shared limit up front without hardcoding deployment caps', () => {
     renderChat()
-    expect(screen.getByText(/5 messages\/min, 20\/hour on the shared demo/i)).toBeInTheDocument()
+    expect(screen.getByText(/shared rate limit applies/i)).toBeInTheDocument()
+    expect(screen.queryByText(/5 messages\/min/i)).not.toBeInTheDocument()
   })
 
   it('shows a friendly message when the cap is hit (429), not the raw error', async () => {
@@ -77,8 +80,7 @@ describe('DemoChat', () => {
     const input = screen.getByPlaceholderText('Message Support Hero…')
     await user.type(input, 'hello{enter}')
 
-    expect(await screen.findByText(/Demo limit reached: 5 messages a minute, 20 an hour on the shared demo/i)).toBeInTheDocument()
-    expect(screen.queryByText(/Demo chat limit reached/)).not.toBeInTheDocument()
+    expect(await screen.findByText(/Demo chat limit reached: 5 messages a minute/i)).toBeInTheDocument()
   })
 
   it('shows remaining messages after a reply', async () => {
@@ -94,5 +96,21 @@ describe('DemoChat', () => {
     await user.type(input, 'hello{enter}')
 
     expect(await screen.findByText(/4 left this minute/i)).toBeInTheDocument()
+  })
+
+  it('locks body scroll and contains overscroll while open', () => {
+    document.body.style.overflow = 'auto'
+    const { unmount } = renderChat()
+    expect(document.body.style.overflow).toBe('hidden')
+    expect(document.body.style.overscrollBehavior).toBe('none')
+    const panel = screen.getByTestId('demo-chat-panel')
+    expect(panel.className).toContain('overscroll-contain')
+    expect(panel.className).toContain('100dvh')
+    const messages = screen.getByTestId('demo-chat-messages')
+    expect(messages.className).toContain('overscroll-contain')
+    expect(messages.className).toContain('touch-pan-y')
+    unmount()
+    expect(document.body.style.overflow).toBe('auto')
+    expect(document.body.style.overscrollBehavior).toBe('')
   })
 })

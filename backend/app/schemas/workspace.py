@@ -45,6 +45,8 @@ class WorkspaceResponse(WorkspaceBase):
     # the "Read-only demo" chip and treat a signed-in viewer without a
     # membership as a read-only guest, not a member.
     is_demo: bool = False
+    # True for the owner's Personal workspace, the signed-in default.
+    is_personal: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -66,9 +68,10 @@ class WorkspaceStatsResponse(BaseModel):
     secret_count: int = 0
     member_count: int = 0
     # Read-cache provenance (see app.services.read_cache): True when
-    # this payload is the last good one served because a fresh fetch
-    # failed (e.g. Firestore quota), with the ISO timestamp of the
-    # fetch that produced it. Fresh payloads carry stale=False.
+    # this payload was served from cache (inside the TTL, or as the
+    # last good one after a fresh fetch failed), with the ISO
+    # timestamp of the fetch that produced it. Only a payload this
+    # request just computed carries stale=False.
     stale: bool = False
     cached_at: str | None = None
 
@@ -81,13 +84,20 @@ class WorkspaceMemberResponse(BaseModel):
     username: str = ""
     email: str = ""
     created_at: datetime
+    # Last sign-in of the member account, so an admin can spot a
+    # stale seat before removing it. None when never recorded.
+    last_active_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 
 
 class WorkspaceMemberAdd(BaseModel):
+    model_config = {"extra": "forbid"}
+
     user_id: UUID
     role: MembershipRole = MembershipRole.MEMBER
+    # Required only when granting admin (owner-only, purpose-bound).
+    reauth_token: str | None = Field(None, max_length=4096)
 
     @field_validator("role", mode="before")
     @classmethod
@@ -96,7 +106,10 @@ class WorkspaceMemberAdd(BaseModel):
 
 
 class WorkspaceMemberUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+
     role: MembershipRole
+    reauth_token: str | None = Field(None, max_length=4096)
 
     @field_validator("role", mode="before")
     @classmethod

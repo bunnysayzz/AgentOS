@@ -33,6 +33,7 @@ class MemoryEntry:
     content: str
     memory_type: str
     importance_score: float | None
+    pinned: bool
     metadata: JSON | None
     created_at: datetime
 
@@ -51,6 +52,7 @@ class MemoryEntry:
             content=str(row.get("content") or ""),
             memory_type=str(row.get("memory_type") or "conversation"),
             importance_score=row.get("importance_score"),
+            pinned=bool(row.get("pinned")),
             metadata=row.get("entry_metadata")
             if row.get("entry_metadata") is not None
             else row.get("metadata"),

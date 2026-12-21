@@ -13,6 +13,21 @@ import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
 
+interface StrippedSecret {
+  path: string
+  field: string
+}
+
+interface IaCReference {
+  kind: string
+  name: string
+  ref: string
+}
+
+interface BrokenRef extends IaCReference {
+  reason: string
+}
+
 interface IaCManifest {
   agentos_version: string
   exported_at: string
@@ -29,6 +44,8 @@ interface IaCManifest {
     prompts: number
     tools: number
   }
+  secrets_stripped?: StrippedSecret[]
+  references?: IaCReference[]
 }
 
 interface ImportResult {
@@ -38,6 +55,43 @@ interface ImportResult {
   imported?: { agents: number; workflows: number; prompts: number; tools: number }
   errors?: string[]
   error?: string
+  broken_refs?: BrokenRef[]
+  secrets_stripped?: StrippedSecret[]
+  warnings?: string[]
+}
+
+function StrippedSecrets({ items }: { items: StrippedSecret[] }) {
+  return (
+    <div className="space-y-1" data-testid="iac-secrets-stripped">
+      <p className="text-xs font-medium text-amber-300">
+        {items.length} secret{items.length === 1 ? '' : 's'} stripped
+      </p>
+      <p className="text-[11px] text-surface-500">
+        Secret values never travel in a manifest. Set them again in the target workspace after import.
+      </p>
+      {items.map((item, i) => (
+        <p key={`${item.path}-${item.field}-${i}`} className="text-xs text-surface-400 font-mono break-all">
+          {item.path} · {item.field}
+        </p>
+      ))}
+    </div>
+  )
+}
+
+function BrokenRefs({ items }: { items: BrokenRef[] }) {
+  return (
+    <div className="space-y-1" data-testid="iac-broken-refs">
+      <p className="text-xs font-medium text-red-300">
+        {items.length} broken reference{items.length === 1 ? '' : 's'}
+      </p>
+      {items.map((item, i) => (
+        <p key={`${item.kind}-${item.name}-${item.ref}-${i}`} className="text-xs text-surface-400 break-words">
+          <span className="font-mono">{item.kind} {item.name}</span> points at{' '}
+          <span className="font-mono">{item.ref}</span>: {item.reason}
+        </p>
+      ))}
+    </div>
+  )
 }
 
 type ImportTab = 'json' | 'yaml'
@@ -102,7 +156,7 @@ function IaCContent({ wsId }: { wsId: string }) {
 
   const { mutate: importYaml, isPending: importingYaml } = useMutation({
     mutationFn: (body: string) =>
-      api.post(`/workspaces/${wsId}/iac/import/yaml`, body, { headers: { 'Content-Type': 'text/plain' } }).then((r) => r.data),
+      api.post(`/workspaces/${wsId}/iac/import/yaml?dry_run=${dryRun}`, body, { headers: { 'Content-Type': 'text/plain' } }).then((r) => r.data),
     onSuccess: (data: ImportResult) => {
       setImportResult(data)
       if (data.dry_run) {
@@ -231,6 +285,21 @@ function IaCContent({ wsId }: { wsId: string }) {
             <p className="text-[11px] text-surface-600">
               IaC version {exportJson.agentos_version} · exported {fmtDate(exportJson.exported_at)}
             </p>
+            {(exportJson.secrets_stripped?.length ?? 0) > 0 && (
+              <StrippedSecrets items={exportJson.secrets_stripped!} />
+            )}
+            {(exportJson.references?.length ?? 0) > 0 && (
+              <div className="space-y-1" data-testid="iac-references">
+                <p className="text-xs font-medium text-surface-300">
+                  {exportJson.references!.length} reference{exportJson.references!.length === 1 ? '' : 's'} to check on import
+                </p>
+                {exportJson.references!.map((item, i) => (
+                  <p key={`${item.kind}-${item.name}-${item.ref}-${i}`} className="text-xs text-surface-400 font-mono break-all">
+                    {item.kind} {item.name} → {item.ref}
+                  </p>
+                ))}
+              </div>
+            )}
             <pre className="p-4 rounded-xl bg-surface-900/50 border border-surface-700/30 text-xs text-surface-300 overflow-x-auto font-mono max-h-[360px] overflow-y-auto">
               {JSON.stringify(exportJson, null, 2)}
             </pre>
@@ -338,6 +407,36 @@ function IaCContent({ wsId }: { wsId: string }) {
                   </div>
                 ))}
               </div>
+            )}
+
+            {(importResult.broken_refs?.length ?? 0) > 0 && (
+              <BrokenRefs items={importResult.broken_refs!} />
+            )}
+
+            {(importResult.secrets_stripped?.length ?? 0) > 0 && (
+              <StrippedSecrets items={importResult.secrets_stripped!} />
+            )}
+
+            {(importResult.warnings?.length ?? 0) > 0 && (
+              <div className="space-y-1" data-testid="iac-warnings">
+                {importResult.warnings!.map((w, i) => (
+                  <p key={i} className="text-xs text-amber-300 flex items-start gap-1.5">
+                    <AlertTriangleIcon size={12} className="flex-shrink-0 mt-0.5" />
+                    {w}
+                  </p>
+                ))}
+              </div>
+            )}
+
+            {importResult.success && !importResult.dry_run && (
+              <p className="text-xs text-surface-400" data-testid="iac-unpublished-note">
+                Imported items land unpublished. Review each one, set any stripped secrets, then publish when ready.
+              </p>
+            )}
+            {importResult.success && importResult.dry_run && (
+              <p className="text-xs text-surface-400" data-testid="iac-unpublished-note">
+                A real import lands items unpublished, so nothing goes live until you review and publish it.
+              </p>
             )}
 
             {importResult.errors && importResult.errors.length > 0 && (

@@ -4,6 +4,8 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import CustomMcpServers from './CustomMcpServers'
 
+import { useAuthStore } from '@/stores/authStore'
+
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }))
@@ -42,6 +44,7 @@ const SERVER = {
 
 describe('CustomMcpServers', () => {
   beforeEach(() => {
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never })
     vi.clearAllMocks()
   })
 
@@ -169,5 +172,14 @@ describe('CustomMcpServers', () => {
         }),
       )
     })
+  })
+
+  it('instance servers are read-only in a workspace list', async () => {
+    renderServers('ws1', [{ ...SERVER, id: 'srv-inst', workspace_id: null, name: 'Instance Search' }])
+    expect(await screen.findByText('Instance Search')).toBeInTheDocument()
+    expect(screen.getByText('Instance')).toBeInTheDocument()
+    expect(screen.getByText(/Managed by the instance admin/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Test' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Disable' })).not.toBeInTheDocument()
   })
 })

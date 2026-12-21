@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArchiveIcon, ArrowLeftIcon, ChevronRightIcon, CodeIcon, DownloadIcon, FileIcon, ImageIcon, PlusIcon } from '@/components/Icons'
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { ArchiveIcon, ArrowLeftIcon, ChevronRightIcon, CodeIcon, DownloadIcon, FileIcon, ImageIcon, PlusIcon, SearchIcon } from '@/components/Icons'
 import Markdown from 'react-markdown'
 import api from '@/services/api'
 import { useIsGuest } from '@/utils/guest'
@@ -70,11 +70,17 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
   const [detailId, setDetailId] = useState<string | null>(null)
   const [form, setForm] = useState({ name: '', content_type: 'application/octet-stream', metadata: '', content: '' })
   const [filterType, setFilterType] = useState('')
+  const [search, setSearch] = useState('')
 
   const { data: artifacts, isLoading } = useQuery({
-    queryKey: keys.artifacts(wsId, filterType),
-    queryFn: () => api.get(`/workspaces/${wsId}/artifacts/`, { params: { content_type: filterType || undefined } }).then((r) => r.data),
+    queryKey: keys.artifacts(wsId),
+    // The API filters by exact content type, so a prefix like text/
+    // returned nothing. Fetch the list and filter by prefix here.
+    queryFn: () => api.get(`/workspaces/${wsId}/artifacts/`).then((r) => r.data),
     enabled: !!wsId,
+    // Filter change keeps the previous list on screen while the new
+    // one loads, instead of dropping back to skeletons.
+    placeholderData: keepPreviousData,
   })
 
   const { mutate: create, isPending: creating } = useMutation({
@@ -116,11 +122,16 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
     onSuccess: () => { qc.invalidateQueries({ queryKey: keys.artifacts(wsId) }) },
   })
 
-  const list: Artifact[] = Array.isArray(artifacts) ? artifacts : []
+  const allArtifacts: Artifact[] = Array.isArray(artifacts) ? artifacts : []
+  const list = allArtifacts.filter((a) => {
+    if (filterType && !a.content_type.startsWith(filterType)) return false
+    const term = search.trim().toLowerCase()
+    return !term || `${a.name} ${a.content_type}`.toLowerCase().includes(term)
+  })
 
 
   if (detailId) {
-    const a = list.find((x) => x.id === detailId)
+    const a = allArtifacts.find((x) => x.id === detailId)
     if (!a) return <div className="space-y-4"><button onClick={() => setDetailId(null)} className="text-primary-400">&larr; Back</button><p>Not found</p></div>
     const content = artifactContent(a)
     const isJson = a.content_type.includes('json') || (content !== null && (() => { try { JSON.parse(content); return true } catch { return false } })())
@@ -181,12 +192,16 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
         actions={isGuest ? (<Link to="/login?next=/artifacts&reason=Creating+artifacts+needs+an+account" className="btn-primary flex items-center gap-2" title="Creating artifacts needs an account"><PlusIcon size={16} />New Artifact</Link>) : canWrite ? (<button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><PlusIcon size={16} />New Artifact</button>) : undefined}
       />
 
-      <div className="flex gap-2 items-center">
-        {['', 'image/', 'application/json', 'text/'].map((ct) => (
-          <button key={ct} onClick={() => setFilterType(ct)} className={cn('chip cursor-pointer hover:bg-surface-700 transition-colors', filterType === ct && 'bg-primary-500/20 text-primary-400 border-primary-500/30')}>
-            {ct || 'All'}
+      <div className="flex flex-wrap gap-2 items-center">
+        {([['', 'All'], ['image/', 'Images'], ['application/json', 'JSON'], ['text/', 'Text']] as const).map(([ct, label]) => (
+          <button key={ct || 'all'} onClick={() => setFilterType(ct)} className={cn('chip cursor-pointer hover:bg-surface-700 transition-colors', filterType === ct && 'bg-primary-500/20 text-primary-400 border-primary-500/30')}>
+            {label}
           </button>
         ))}
+        <div className="relative flex-1 min-w-[180px] max-w-sm">
+          <SearchIcon size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-surface-500" />
+          <input type="text" placeholder="Search artifacts..." value={search} onChange={(e) => setSearch(e.target.value)} className="input-field pl-9 py-1.5 text-sm" aria-label="Search artifacts" />
+        </div>
       </div>
 
       {isLoading ? (
@@ -194,9 +209,9 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
       ) : list.length === 0 ? (
         <EmptyState
           icon={<ArchiveIcon size={24} />}
-          title="No artifacts yet"
-          description="Register your first artifact to track files produced by agents"
-          action={canWrite ? <button onClick={() => setShowCreate(true)} className="btn-primary">New Artifact</button> : undefined}
+          title={allArtifacts.length === 0 ? 'No artifacts yet' : 'No matching artifacts'}
+          description={allArtifacts.length === 0 ? 'Register your first artifact to track files produced by agents' : 'Nothing matches that filter or search.'}
+          action={allArtifacts.length > 0 ? <button onClick={() => { setFilterType(''); setSearch('') }} className="btn-primary">Clear filter</button> : isGuest ? <Link to="/login?next=/artifacts&reason=Creating+artifacts+needs+an+account" className="btn-primary">Sign in to create</Link> : canWrite ? <button onClick={() => setShowCreate(true)} className="btn-primary">New Artifact</button> : undefined}
         />
       ) : (
         <div className="grid gap-3">{list.map((a) => (
@@ -208,9 +223,9 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
             <div className="flex items-center gap-1 flex-shrink-0">
               <button
                 onClick={(e) => { e.stopPropagation(); downloadArtifact(a, wsId) }}
-                disabled={artifactContent(a) === null}
+                disabled={artifactContent(a) === null && !a.has_stored_bytes}
                 className="p-1.5 rounded-lg text-surface-500 hover:text-primary-400 hover:bg-primary-500/10 transition-all disabled:opacity-30"
-                title={artifactContent(a) === null ? 'No stored content to download' : 'Download content'}
+                title={artifactContent(a) === null && !a.has_stored_bytes ? 'No stored content to download' : 'Download content'}
               >
                 <DownloadIcon size={14} />
               </button>
@@ -225,8 +240,8 @@ function ArtifactsContent({ wsId }: { wsId: string }) {
           onClose={() => setShowCreate(false)}
           footer={
             <>
-              <button onClick={() => setShowCreate(false)} className="btn-secondary flex-1">Cancel</button>
-              <button onClick={() => create(form)} disabled={!form.name.trim() || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
+              <button onClick={() => setShowCreate(false)} className="btn-secondary">Cancel</button>
+              <button onClick={() => create(form)} disabled={!form.name.trim() || creating} className="btn-primary flex items-center justify-center gap-2">
                 {creating ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><PlusIcon size={16} />Create</>}
               </button>
             </>

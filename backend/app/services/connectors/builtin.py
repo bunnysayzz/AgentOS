@@ -47,7 +47,7 @@ async def _http_test(ctx: ConnectorContext) -> str:
     except SSRFBlockedError as exc:
         raise ConnectorError(str(exc), status_code=400) from None
     headers = _http_auth_headers(ctx)
-    response = await http_request(ctx, "GET", url, service="HTTP", headers=headers)
+    response = await http_request(ctx, "GET", url, service="HTTP", headers=headers, pinned=True)
     return f"GET {urlparse(url).netloc} answered HTTP {response.status_code}"
 
 
@@ -74,6 +74,27 @@ async def _http_request_action(ctx: ConnectorContext, params: dict) -> dict:
             "request needs a 'url' param (or a base_url on the connection)",
             status_code=400,
         )
+    if ctx.cred("api_key"):
+        # A stored credential only ever goes to the configured
+        # base_url origin. A model/caller URL on another origin
+        # with the key attached is credential exfiltration.
+        base_url = (ctx.cred("base_url") or "").strip()
+        if not base_url:
+            raise ConnectorError(
+                "This connection has an API key but no base URL. Set a "
+                "base URL so the key is bound to that origin, or remove "
+                "the key for arbitrary URLs.",
+                status_code=400,
+            )
+        if urlparse(raw_url).netloc.lower() != urlparse(base_url).netloc.lower() or (
+            urlparse(raw_url).scheme.lower() != urlparse(base_url).scheme.lower()
+        ):
+            raise ConnectorError(
+                "Refusing to send the stored API key to a different "
+                "origin than the connection base URL.",
+                status_code=400,
+            )
+
     try:
         url = check_url_allowed(raw_url, allow_private=False)
     except SSRFBlockedError as exc:
@@ -105,6 +126,7 @@ async def _http_request_action(ctx: ConnectorContext, params: dict) -> dict:
             params=query if hop == 0 else None,
             json_body=json_body if method not in ("GET", "HEAD") else None,
             data=data if method not in ("GET", "HEAD") else None,
+            pinned=True,
         )
         location = response.headers.get("location")
         if response.status_code not in (301, 302, 303, 307, 308) or not location:

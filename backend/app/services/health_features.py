@@ -76,23 +76,56 @@ async def _provider_health(db) -> dict:
                     "detail": "stored key decrypts to an empty value",
                 }
             )
-        else:
+        elif row.get("last_error"):
+            entries.append(
+                {
+                    "provider": provider,
+                    "status": "degraded",
+                    "detail": "key decrypts but the provider did not answer at the last test",
+                    "last_tested_at": row.get("last_tested_at"),
+                }
+            )
+        elif row.get("last_tested_at"):
             entries.append(
                 {
                     "provider": provider,
                     "status": "ok",
-                    "detail": "key present and decrypts",
+                    "detail": "key decrypts and the provider answered at the last test",
+                    "last_tested_at": row.get("last_tested_at"),
+                }
+            )
+        else:
+            # A decrypting key is not proof the provider answers. Say
+            # unverified instead of ok: a dead or exhausted key used
+            # to read healthy here while chat 503d.
+            entries.append(
+                {
+                    "provider": provider,
+                    "status": "unverified",
+                    "detail": "key present and decrypts, provider not tested yet",
                 }
             )
     if not entries:
         status = "none"
-    elif any(e["status"] == "broken" for e in entries):
+    elif any(e["status"] in ("broken", "degraded") for e in entries):
         status = "degraded"
     elif any(e["status"] == "ok" for e in entries):
         status = "ok"
+    elif any(e["status"] == "unverified" for e in entries):
+        status = "unverified"
     else:
         status = "degraded"
-    return {"status": status, "configured": entries}
+    from app.core import deployment
+
+    default_slug = deployment.resolve_default_provider(db)
+    configured_slugs = {e["provider"] for e in entries}
+    default = {
+        "provider": default_slug,
+        "configured": bool(default_slug and default_slug in configured_slugs),
+    }
+    if default_slug and not default["configured"] and status == "ok":
+        status = "degraded"
+    return {"status": status, "configured": entries, "default": default}
 
 
 async def _demo_health(db) -> dict:
