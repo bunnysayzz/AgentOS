@@ -24,9 +24,31 @@ import type { DehydratedState } from '@tanstack/react-query'
 export const QUERY_STALE_TIME_MS = 60_000
 export const QUERY_GC_TIME_MS = 30 * 60_000
 export const QUERY_RETRY_COUNT = 2
-export const PERSISTED_CACHE_KEY = 'agentos-query-cache-v1'
-export const PERSISTED_CACHE_VERSION = 1
-export const PERSISTED_CACHE_MAX_AGE_MS = 24 * 60 * 60_000
+
+// Retry only failures a retry can fix. A plain retry count replayed
+// timed-out and 4xx list queries up to three times on top of the 30s
+// request timeout, so a page skeleton could sit for roughly 90
+// seconds before the error card: that is the stuck-on-loading feel.
+// Timeouts and client errors settle at once into the error state
+// with its Retry button; transient 5xx and network blips still get
+// the two retries.
+export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
+  if (failureCount >= QUERY_RETRY_COUNT) return false
+  const e = error as {
+    code?: string
+    name?: string
+    response?: { status?: number }
+    status?: number
+  } | null
+  if (e?.code === 'ECONNABORTED' || e?.code === 'ETIMEDOUT') return false
+  if (e?.name === 'AbortError' || e?.name === 'TimeoutError') return false
+  const status = e?.response?.status ?? e?.status
+  if (typeof status === 'number' && status >= 400 && status < 500) return false
+  return true
+}
+export const PERSISTED_CACHE_KEY = 'agentos-query-cache-v2'
+export const PERSISTED_CACHE_VERSION = 2
+export const PERSISTED_CACHE_MAX_AGE_MS = 60 * 60_000
 export const PERSISTED_CACHE_MAX_BYTES = 512 * 1024
 
 // First key segment of queries that must never be written to
@@ -41,13 +63,22 @@ export const PERSISTED_CACHE_MAX_BYTES = 512 * 1024
 //   canvas save/reload e2e caught it (1 node instead of 3 after
 //   autosave). The list still caches in memory (gcTime), it just
 //   never survives a reload.
-const NON_PERSISTABLE_PREFIXES = ['api-keys', 'secrets', 'workflows'] as const
+// Allowlist, not denylist: only these list/count prefixes may be
+// written to localStorage. Anything new is memory-only until it is
+// deliberately added here, so a future sensitive query cannot leak
+// into persisted storage by default.
+const PERSISTABLE_PREFIXES = [
+  'workspaces', 'workspace', 'workspace-stats', 'demo-workspace',
+  'agents', 'agent-templates', 'teams', 'orchestrators',
+  'dashboard-stats', 'gallery', 'setup-status', 'provider-configs',
+  'tools', 'prompts', 'artifacts', 'budget', 'mcp-servers',
+] as const
 
 export function isPersistableQueryKey(queryKey: readonly unknown[]): boolean {
   const first = queryKey[0]
   return (
     typeof first === 'string' &&
-    !(NON_PERSISTABLE_PREFIXES as readonly string[]).includes(first)
+    (PERSISTABLE_PREFIXES as readonly string[]).includes(first)
   )
 }
 
@@ -173,10 +204,12 @@ export function createQueryClient(): QueryClient {
       queries: {
         staleTime: QUERY_STALE_TIME_MS,
         gcTime: QUERY_GC_TIME_MS,
-        // Two retries with React Query's default exponential backoff:
-        // a single backend blip does not surface as an error state.
-        retry: QUERY_RETRY_COUNT,
-        refetchOnWindowFocus: false,
+        // Two retries for transient failures only (see
+        // shouldRetryQuery): a backend blip does not surface as an
+        // error state, a timeout or 4xx does not replay behind a
+        // skeleton either.
+        retry: shouldRetryQuery,
+        refetchOnWindowFocus: true,
         refetchOnReconnect: true,
       },
     },

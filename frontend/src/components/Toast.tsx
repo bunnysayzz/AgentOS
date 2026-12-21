@@ -59,11 +59,21 @@ function ToastItem({ toast: t, onRemove }: { toast: Toast; onRemove: (id: string
       </motion.div>
       <div className="flex-1 min-w-0">
         <p className="text-sm font-semibold">{t.title}</p>
-        {t.message && <p className="text-xs mt-0.5 opacity-80">{t.message}</p>}
+        {t.message && <p className="text-xs mt-0.5">{t.message}</p>}
+        {t.action && (
+          <button
+            type="button"
+            onClick={() => { void t.action?.onClick(); onRemove(t.id) }}
+            className="mt-2 px-3 py-1 rounded-full text-xs font-semibold border border-current hover:bg-surface-800 transition-colors"
+          >
+            {t.action.label}
+          </button>
+        )}
       </div>
       <motion.button
         onClick={() => onRemove(t.id)}
-        className="flex-shrink-0 p-0.5 rounded-md hover:bg-white/10 transition-colors"
+        aria-label="Dismiss notification"
+        className="flex-shrink-0 p-1.5 min-w-8 min-h-8 rounded-md hover:bg-surface-800 transition-colors"
         whileHover={{ scale: 1.1 }}
         whileTap={{ scale: 0.9 }}
       >
@@ -81,7 +91,7 @@ export default function ToastContainer() {
   if (toasts.length === 0) return null
 
   return (
-    <div className="fixed top-4 right-4 z-[100] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] sm:w-full pointer-events-none">
+    <div role="status" aria-live="polite" className="fixed top-4 right-4 z-[100] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] sm:w-full pointer-events-none">
       <AnimatePresence mode="popLayout">
         {toasts.map((t) => (
           <div key={t.id} className="pointer-events-auto">

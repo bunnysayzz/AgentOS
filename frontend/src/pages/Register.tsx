@@ -9,6 +9,7 @@ import { fetchSetupStatus } from '@/services/demo'
 import { passwordMinLength, instanceEyebrow, instanceName } from '@/utils/setupFlags'
 import { loginWithGoogle, signupWithFirebaseEmail, checkGoogleRedirect, firebaseUserToStoreUser, getCurrentFirebaseUser, hasGoogleRedirectFlag, type FirebaseUser } from '@/services/firebase'
 import { getApiBaseUrl } from '@/utils/runtimeEnv'
+import { safeRedirectPath } from '@/utils/safeRedirect'
 
 const API_BASE = getApiBaseUrl()
 
@@ -28,10 +29,11 @@ export default function Register() {
   // Where a guest was headed when the login-only guard redirected them to
   // /login (which then linked here). Internal paths only.
   const rawRedirect = searchParams.get('redirect')
-  const safeRedirect =
-    rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')
-      ? rawRedirect
-      : null
+  const safeRedirect = safeRedirectPath(rawRedirect)
+  // Arriving from a workspace invite link: the invite is the way in
+  // while public registration is closed, so the closed banner would
+  // be wrong and confusing here.
+  const inviteRedirect = safeRedirect?.startsWith('/invite/') ?? false
 
   // Registration closed on this instance? The backend enforces it too
   // (401 on new users); this banner tells the user before they fill the
@@ -268,8 +270,13 @@ export default function Register() {
   }
 
   return (
-    <AuthLayout eyebrow={instanceEyebrow(setupStatus)} title={'Create Account'} subtitle={`Join ${instanceName(setupStatus)}`}>
-          {registrationClosed && (
+    <AuthLayout eyebrow={instanceEyebrow(setupStatus)} title={registrationClosed && !inviteRedirect ? 'Registration closed' : 'Create account'} subtitle={registrationClosed && !inviteRedirect ? 'Accounts are invite-only on this instance' : `Join ${instanceName(setupStatus)}`}>
+          {registrationClosed && inviteRedirect && (
+            <div className="px-4 py-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-sm">
+              You have a workspace invite. Register with the email address the invite was sent to, then accept it.
+            </div>
+          )}
+          {registrationClosed && !inviteRedirect && (
             <div className="px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-sm">
               Registration is closed on this instance. Ask the operator for an invite, or{' '}
               <Link to="/login" className="font-medium underline">sign in</Link> if you already have an account.
@@ -282,19 +289,19 @@ export default function Register() {
           )}
 
           {/* Google signup - hidden on Firebase-less installs. */}
-          {firebaseOn && (
+          {firebaseOn && !(registrationClosed && !inviteRedirect) && (
           <button
             type="button"
             onClick={handleGoogleLogin}
             disabled={loading}
-            className="w-full flex items-center justify-center gap-3 py-2.5 px-4 rounded-xl bg-surface-900/80 hover:bg-surface-800/80 border border-surface-700/50 text-surface-100 font-medium text-sm transition-all shadow-sm hover:shadow-md hover:border-surface-600 disabled:opacity-50"
+            className="btn-secondary w-full"
           >
             <GoogleIcon size={18} />
             <span>Sign up with Google</span>
           </button>
           )}
 
-          {firebaseOn && (
+          {firebaseOn && !(registrationClosed && !inviteRedirect) && (
           <div className="flex items-center my-4">
             <div className="flex-grow border-t border-surface-800"></div>
             <span className="px-3 text-xs text-surface-500 uppercase tracking-wider">or register with email</span>
@@ -302,7 +309,7 @@ export default function Register() {
           </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          {!(registrationClosed && !inviteRedirect) && (<form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label className="block text-sm font-medium text-surface-300 mb-1.5">Full name</label>
               <div className="relative">
@@ -347,7 +354,7 @@ export default function Register() {
               )}
               {loading ? 'Creating account...' : 'Create account'}
             </button>
-          </form>
+          </form>)}
 
           <p className="text-center text-sm text-surface-400">
             Already have an account?{' '}
@@ -359,12 +366,12 @@ export default function Register() {
             </Link>
           </p>
 
-          <p className="text-center text-xs text-surface-600 pt-3 border-t border-surface-800/60">
+          {!(registrationClosed && !inviteRedirect) && (<p className="text-center text-xs text-surface-600 pt-3 border-t border-surface-800/60">
             By creating an account, you agree to our{' '}
             <Link to="/terms" className="text-surface-500 hover:text-surface-300 transition-colors">Terms</Link>
             {' '}and{' '}
             <Link to="/privacy" className="text-surface-500 hover:text-surface-300 transition-colors">Privacy Policy</Link>
-          </p>
+          </p>)}
     </AuthLayout>
   )
 }

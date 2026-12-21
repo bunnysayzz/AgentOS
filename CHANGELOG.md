@@ -2,9 +2,675 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.41 - 2026-12-20
+
+- Broad-test bug round: demo chat modal locks body scroll and
+  contains overscroll (ChatInterface too, mobile dvh and touch),
+  so scrolling chat no longer scrolls the page behind it. GraphQL
+  apiKeys is nullable, so a guest mixing it with dashboardStats
+  gets partial data instead of a null payload. A successful demo
+  chat stamps provider health, so it no longer reads degraded or
+  unverified right after answering. Logs export needs sign-in
+  (guest gets 401, export buttons hidden for guests). Run log
+  events carry provider, model and trace_id, and the demo chat
+  response carries run_id. README demo line now says chat runs
+  server-side on AgentRouter, with website and demo links.
+  Dashboard cache hits report stale with cached_at, and a
+  finished run invalidates the cache so counts sync after a run.
+
+## v0.4.40 - 2026-12-19
+
+- Daily QA fixes: the public demo workspace now seeds in a bounded
+  boot warmup when demo mode is on, so /health/features no longer
+  reports demo "missing" after a restart until the first guest hit.
+  Guest dashboard CTAs respect closed registration: invite-only
+  instances show sign-in instead of sign-up / create-account links.
+
+## v0.4.39 - 2026-12-19
+
+- Logs management: canonical schema v1 events with secret redaction
+  and capture levels (guest forced metadata), local capped store,
+  Logs page with polling tail, filters, counters and export. Owner
+  sink wizard in Settings with real HTTP adapters for stdout, file,
+  webhook, OTLP, S3, Loki, ClickHouse, OpenSearch, GCP Cloud Logging
+  and BigQuery, Azure Log Analytics and ADX, AWS CloudWatch and S3
+  Athena archive. Bounded queues, DB outbox, retry, circuit breaker,
+  dead letters with replay, sampling that never touches audit, error,
+  approval or budget events, daily byte caps and GB per day estimate,
+  env headless config winning over Settings. Audit stays in the DB
+  and is never sampled, a copy rides the pipeline.
+
+## v0.4.38 - 2026-12-18
+
+- Approval integrity: every parked approval carries its own id and a
+  fingerprint of the tool definition, approval policy and exact
+  args it was granted against. On resume the fingerprint is
+  re-checked; if the tool or policy changed while the run waited,
+  including a read-only tool becoming a write tool, the write does
+  not run on the old approval. The run parks again for a fresh
+  decision and the trace records why. Decisions can name the
+  approval id they are for, a mismatch executes nothing, and one
+  approval can be claimed by exactly one decision, so concurrent
+  runs and duplicate clicks cannot cross or double-execute.
+  Connector write approvals bind the connection the same way:
+  credential rotation or disconnect while parked blocks the run.
+
+## v0.4.37 - 2026-12-18
+
+- Batch 6: tool diet loads hot tools plus a discover_tools search
+  when an agent has many large schemas, pre-run cost forecast shows
+  p50 and p90 from completed live runs, correction learning turns
+  approval edits and rejections into reviewable lessons that only
+  enter prompts after approval, and shadow mode compares a new
+  version on real inputs with write tools dry-run and a daily cap.
+- Provider base URLs are pinned at send time: a custom endpoint is
+  resolved once, every answer checked, and the connection goes to
+  the checked IP with Host and TLS SNI preserved.
+- Health is honest: a decrypting key whose provider did not answer
+  reads degraded, an untested key reads unverified, and a named
+  default provider with no key is visible and routes to the first
+  configured provider. Legacy demo tool drift is retired, and a
+  forbidden GraphQL field no longer nulls the whole payload.
+
+## v0.4.36 - 2026-12-17
+
+- Demo chat unavailable state is honest about which failure it is. A
+  configured provider that does not answer now says so, instead of a
+  generic failure or a wrong no-key message, and the chat box offers
+  a session key either way.
+
+## v0.4.35 - 2026-12-17
+
+- Guest pass fixes. A provider with no usable key no longer counts as
+  configured on the dashboard, and demo chat says plainly that the named
+  provider is unavailable instead of implying a key is ready. Knowledge
+  is back in the guest sidebar with search and read-only demo state,
+  connectors and MCP show friendly read-only gates instead of raw auth
+  errors, prompt detail no longer offers guest write actions, dashboard
+  quick actions explore the demo instead of silently opening create
+  flows, and the canvas is read-only for guests with nodes landing in
+  the visible pane instead of under the palette.
+- Icons are distinct across the sidebar, canvas palette and cards,
+  connector cards and MCP. Tab pills and page headers stop overflowing
+  on narrow screens, page titles follow the route, invites and help
+  give guests a sign-in path, artifacts filter and search work by type
+  prefix with plain labels, execution lists merge both sources without
+  dropping runs, telemetry labels its window and guest limits, cached
+  data expires sooner and refetches on focus, and small grammar and
+  404 copy fixes land with it.
+
+## v0.4.34 - 2026-12-17
+
+- Demo workspace is complete now. Guests and signed-in demo copies get
+  two agent teams, two orchestrators (sequential and parallel), three
+  more multi node workflows (Code Review Pipeline, Content Pipeline,
+  Incident Escalation, agent nodes only), three knowledge documents
+  with cited search, more memory and example artifacts, and one
+  disabled example MCP server that is clearly not connected.
+  Connectors stay disconnected: the catalog is guest readable and no
+  fake credentials are seeded. Already seeded demo workspaces are
+  backfilled by name on startup and on ensure, so the live demo gains
+  the new presets without waiting for a reset, and the demo summary
+  counts teams, orchestrators, knowledge, MCP servers and connector
+  connections. Guests can read knowledge and MCP servers on the
+  public demo only; every write stays member or admin gated.
+- Workflow canvas reads properly at narrow widths. The node palette
+  keeps its labels and search instead of collapsing to tiny icons,
+  the inspector is a solid panel that only overlays the canvas while
+  open below 1400px, Save trigger and the canvas toolbar are normal
+  36px buttons instead of a full width pill, the minimap is smaller
+  with rounded styled nodes, nodes are wider with a readable default
+  fit, and canvas pages get the full content column so the sidebar
+  edge is never clipped.
+
+## v0.4.33 - 2026-12-17
+
+- Guest gallery no longer comes up empty on first hit. The demo
+  workspace seeds lazily and its published agents are the guest
+  gallery, so a guest landing straight on /gallery (or racing the
+  app shell after a restart wiped the ephemeral demo database) got
+  an empty list. REST and GraphQL gallery lists now ensure the demo
+  seed before listing, for guests only. Signed-in users still never
+  see demo agents.
+
+## v0.4.32 - 2026-12-17
+
+- Guest visual QA fixes: tab bars are compact and content-sized
+  instead of full-width pills (Telemetry Calls and the single MCP
+  tab included), the collapsed sidebar keeps a search button, and
+  the nav scrolls clear of the footer so Memory is not clipped.
+  Page swaps no longer linger on the old page and document titles
+  cover Knowledge, Connectors and Keys & Secrets. Closed
+  registration now says so in the heading and hides the form
+  instead of inviting a signup that cannot succeed. Guests no
+  longer see the Publish tab or Unpublish action on an agent.
+  Execution Graphs drops the duplicate workspace picker, its load
+  button no longer looks enabled when empty, skeletons respect
+  reduced motion, and singular counts read correctly.
+
+## v0.4.31 - 2026-12-17
+
+- Preset refresh republishes the gallery snapshot. The gallery
+  serves a frozen snapshot, not the live agent row, so refreshed
+  preset agents now write a new snapshot version and the detailed
+  prompt actually shows in the gallery.
+
+## v0.4.30 - 2026-12-17
+
+- Preset refresh now reaches the live gallery: published preset
+  agents still carrying a short old prompt, and seeded demo copies,
+  get the detailed templates on startup. Long user edited prompts
+  are never overwritten.
+
+## v0.4.29 - 2026-12-17
+
+- Security: guests no longer read other demo visitors' run content.
+  The public demo workspace is shared, and demo chat runs land in the
+  trace store, so run lists, run detail, streams, executions, traces,
+  telemetry and audit logs (REST and GraphQL) now null input, output,
+  error, tool payloads and session ids for guest callers. Guests keep
+  status, agent name, tokens, cost and duration for the showcase.
+  Signed-in members see their runs exactly as before.
+
+## v0.4.28 - 2026-12-17
+
+- Preset prompts are proper templates now. Demo agents, gallery
+  templates, public and demo saved prompts, and demo workflow nodes
+  each carry role, goal, workflow, hard rules, output format, a
+  worked example and edge cases instead of one or two lines. Seeding
+  refreshes already seeded public prompts and the public demo
+  workspace on startup, so live gallery content updates on deploy;
+  user workspaces are untouched.
+
+## v0.4.27 - 2026-12-17
+
+- Buttons use one size scale everywhere: 36px default, 28px
+  small, fixed height and no label wrapping. Modal footers wrap
+  right-aligned instead of stretching actions into tall pills,
+  and the gallery detail modal uses short labels (Chat, Sign in
+  to clone, Cancel) in the shared button styles.
+
+## v0.4.26 - 2026-12-17
+
+- Security: first local signup no longer becomes superuser on a
+  public demo or after setup already completed. On an ephemeral
+  database every restart empties the user table, so the old
+  first-user rule would have handed admin to the first visitor
+  after each restart despite closed registration. Fresh installs
+  still bootstrap their first admin as before.
+
+## v0.4.25 - 2026-12-16
+
+- Portable export and import, hardened. Exports strip secret-shaped
+  fields and key-shaped strings and name what was held back,
+  references travel by slug instead of source-instance ids, and
+  import dry run and real import both return a broken-reference
+  report. Imported agents land unpublished, workflows land as
+  drafts, tool auth is reported as a reconnect step, never exported.
+- Pass^k reliability score. Eval runs can repeat every case k times
+  (1 to 8) with fresh context per trial; the summary reports pass^1,
+  pass^k and per-case consistency with trial counts.
+- Eval publish gate. Publishing an agent draft checks saved eval
+  runs for that agent: a pass-rate drop over 10 points blocks
+  publish, override needs a typed reason and lands in the audit
+  log. No evals means no gate, shown plainly in the review.
+- Cost per accepted outcome. Completed runs can be marked accepted
+  or rejected; the Budget page shows total spend including failed
+  runs divided by accepted runs, per workspace and per agent.
+- Budget envelope with graceful landing. Per agent opt-in: at a set
+  share of the run cap, remaining turns switch to a fallback model;
+  at the cap the run returns a partial result with a next action
+  instead of failing and discarding the work.
+- Context budget meter. Every model step records estimated context
+  tokens by category (system, tool schemas, history, tool results,
+  retrieval and memory) next to provider-reported prompt tokens.
+
+## v0.4.24 - 2026-12-16
+
+- Demo assets re-recorded in HD: 1920x1080 video with a visible cursor,
+  click ripple and zoom on the exact click, a 960px README GIF, and
+  fresh screenshots for dashboard, canvas click-to-map, playground
+  trace, connectors, knowledge citations, members, settings About and
+  budget attribution. Capture runs in CI against a seeded local-mode
+  backend with a local mock LLM (`.github/demo-capture/`), so assets
+  can be re-recorded any release.
+
+## v0.4.23 - 2026-12-16
+
+- Click-to-map on the workflow canvas. Every text field in the node
+  inspector has a Map a field picker: trigger and form fields, the
+  workflow input, and upstream node outputs (with scalar fields
+  from the last run or a pinned output) insert the exact
+  {{node.field}} token on click, with a preview resolved from
+  last-run values. No hand-typed template syntax needed, and the
+  raw token stays editable.
+- Draft and publish review for agents, workflows and prompts.
+  Edits save as a draft that live runs never see, the review shows
+  a server-computed field diff with line diffs for long text, and
+  publish applies the draft through the normal update path so all
+  validation still runs. Prompt drafts publish as the next prompt
+  version. Discard drops the draft, live untouched. Viewers cannot
+  draft or publish.
+- Knowledge page with cited retrieval. Parse preview runs the real
+  parser and chunker and stores nothing, so the chunks you see are
+  the chunks that get stored, with headings, character offsets and
+  warnings. Test search returns numbered citations, and an agent
+  with Use workspace knowledge on gets those sources injected as
+  [1], [2] with the citations stored on the run. No match says the
+  sources are insufficient instead of guessing. Retrieval is
+  keyword scoring today, stated plainly, not vector embeddings.
+  Deleting a document deletes its chunks at once.
+- Connectors over GraphQL. The external GraphQL API now lists
+  connectors with connection status and actions (no credential
+  material anywhere in the payload) and invokeConnectorAction runs
+  read actions immediately for Member+ with a write-scoped key.
+  Write actions never run from the key that asked: they park as a
+  pending approval binding the exact params, a member approves or
+  rejects on the Connectors page, four-eyes applies, and requests
+  expire after 24 hours. Poll connectorApproval for the outcome.
+  Internal REST and the frontend are unchanged.
+
+## v0.4.22 - 2026-12-16
+
+- Injection policy outside the model. Tool output is labelled
+  untrusted in the trace, and once a run has consumed it the run is
+  tainted: a destructive or egress tool (write tools, HTTP tools,
+  connector and MCP tools, web search) then needs human approval
+  even when the agent exempted it or set approval mode to none.
+  Opt out per agent with `config.guardrails.injection_policy: "off"`.
+- Atomic budget reservations. Reserving a call now writes a held
+  reservation row under a per-workspace lock, and held rows count
+  against monthly, daily, per-agent, per-user and run caps until
+  the call settles into the ledger. Parallel runs can no longer
+  race the same cap. Held rows expire after 10 minutes so a crashed
+  process cannot wedge a workspace. The Budget page shows how much
+  running calls have reserved.
+- Approval edit-args UI. The Playground run inspector shows the
+  exact pending tool and arguments, editable as JSON, with an
+  Edit args and approve action. Invalid JSON is caught in the
+  browser; the server still validates edited args against the tool
+  schema before anything runs.
+- Fork from step. Runs checkpoint after every step, and the trace
+  offers Fork from here on forkable steps: a new run continues from
+  that exact context, optionally with an edited instruction, and
+  the original run stays untouched. Runs from before per-step
+  checkpoints get a clear error naming the forkable steps.
+- Cost attribution. The ledger stamps the tools each model call
+  invoked, and the Budget page now breaks spend down by tool
+  (split evenly across tools a call invoked), by run outcome and
+  by trigger source, plus cost per completed run. Same numbers on
+  REST and GraphQL.
+- Empty Memory and Evaluations pages teach the first step: what
+  memory is for, how to save or create a session, how suites,
+  cases and runs fit together, and the Make test from run shortcut.
+
+## v0.4.21 - 2026-12-16
+
+- Contrast pass. Muted text tokens now meet WCAG AA in both themes
+  (the dark muted step was 2.6:1 across 528 small-text uses), light
+  mode status colours use darker steps, icon buttons are bigger and
+  the unnamed ones got labels, toasts announce politely and the
+  confirm dialog is a proper alertdialog with Escape to cancel.
+- Trash. Deleted agents, workflows, prompts and tools land in a
+  workspace Trash page (admin only) with restore and permanent
+  delete behind a confirm. Delete toasts carry an Undo button.
+  Nothing auto-deletes: items stay until restored, permanently
+  deleted, or the workspace or account goes away. Restored agents
+  and workflows come back as drafts.
+- Help page in the sidebar footer: instance version, support routes
+  and a bug report form that previews exactly what gets filed
+  (version, page path, browser, workspace role, no secrets) and
+  opens a prefilled GitHub issue or copies the text.
+- Privacy page tells the truth: bcrypt hashes for local accounts,
+  Firebase hashing where Firebase is used, Heroku and Firestore on
+  the hosted instance, self-host database choices, trash and log
+  retention, export redaction, and the real contact route. There is
+  no support email and the page no longer implies one exists.
+
+## v0.4.20 - 2026-12-16
+
+- Reauth codes and tokens are single-use now. The purpose-bound
+  reauth token is consumed by the action it authorizes instead of
+  being replayable for its whole 5 minutes, TOTP codes cannot be
+  replayed inside their validity window, backup codes stay one-time,
+  and 5 wrong TOTP or backup guesses lock code verification for 15
+  minutes. Email codes, the export download token and the deletion
+  cancel token were already single-use, purpose-bound, hashed and
+  expiring; tests now pin all of it.
+- Firebase reauth checks the bound subject, not just the email. A
+  fresh token for the same address from a different Firebase account,
+  or with an unverified email, no longer reauthenticates the account.
+  Sign-in already bound the provider subject immutably and required
+  a verified email; this closes the same hole on the reauth path.
+- Dependabot security bumps merged: react-router 7.18.7,
+  websocket-driver 0.8.3, cross-spawn 7.1.2, follow-redirects 1.16.3,
+  re2js 2.11.0, undici 8.14.1, axios 1.22.0, vitest 4.1.11.
+
+## v0.4.19 - 2026-12-16
+
+- Security audit round 2. Stored provider keys never go to a
+  caller-supplied URL, email is no longer profile-editable, and
+  API keys are session-only for 2FA, profile, invites, workspace
+  creation and provider probes. Backup code regeneration needs a
+  current code. GraphQL tool execution follows the same approval
+  gate as REST and MCP, and tool deletion needs admin.
+- Tool auth config never serializes any more, only whether one is
+  saved. MCP readOnlyHint claims never exempt a tool from
+  approval, slack-notify uses its configured webhook only, and
+  the HTTP connector key is bound to the configured origin.
+  A/B tests, evaluations, webhook debugger and IaC import check
+  resource workspace and role. GraphQL limits cap aliases and
+  expensive fields and memoise fragment costing. Deletion-due
+  accounts are refused on GraphQL and optional-user paths too.
+  Account export redaction is broader.
+- API keys default to read-only with expiry capped at a year.
+  Legacy keys with no stored scopes are capped at read+write,
+  never admin; rotate them into explicitly scoped keys. SSO now
+  trades a one-time code over POST instead of putting session
+  tokens in the URL. Docs are DEBUG-only, HSTS works behind the
+  proxy, persisted query cache is an allowlist, secret refs are
+  refused in agent system prompts, artifacts use UUID storage
+  keys with safe content types, and schedules recheck creator
+  membership, with a 50 enabled cap and 5 minute minimum
+  interval.
+
+## v0.4.18 - 2026-12-16
+
+- Member role and invite security hardened. Only the owner can grant
+  admin, by role change, direct add or invite, and only after fresh
+  reauthentication for that purpose. Admins invite and manage viewers
+  and members only: they cannot promote anyone to admin, touch a peer
+  admin or the owner, or resend/revoke an admin invite. Invites are
+  capped (50 pending per workspace, 20 sends per inviter per day),
+  personal and demo workspaces take no invites or added members,
+  inviting an existing member is refused, spent invite links stay dead, invite list and access log are admin-only,
+  and blocked escalation attempts are audit logged. Role strings are
+  normalised and extra fields rejected on member and invite writes,
+  REST and GraphQL alike. Demoted or removed members lose admin
+  surfaces immediately, including through API keys; API keys cannot
+  grant admin or transfer ownership at all.
+- Ownership transfer is multi-step, never one click. The owner
+  reviews their sessions and API keys, chooses whether keys are
+  revoked on completion, types the workspace name and new owner
+  email exactly, and reauthenticates. The new owner must accept
+  within 7 days (or decline), then a 24 hour cooling period runs
+  during which the current owner can cancel. Ownership moves only
+  after accept plus cooling, completing on next workspace access;
+  until then the current owner stays owner and the new owner has no
+  owner powers. One pending transfer per workspace, attempts are
+  rate limited, personal workspaces cannot be transferred, and every
+  step is audit logged.
+
+## v0.4.17 - 2026-12-16
+
+- Runs survive a deploy now. Every background run (agent, team,
+  orchestrator, workflow, webhook, schedule, rerun) writes a job row
+  to a durable run queue before it starts, with a lease, heartbeat,
+  and attempt cap. After a restart, queued jobs and expired leases
+  are picked back up: agent runs resume from checkpointed messages,
+  workflows resume from their snapshot, and a run that was waiting
+  on an approval is parked back at awaiting approval, never
+  auto-approved. Jobs that keep failing dead-letter with the reason
+  on the run instead of sitting in running forever. Honest limit:
+  at-least-once, so a tool call in flight at the kill can run again;
+  completed checkpointed steps do not repeat. Still one web process,
+  no separate worker. Config: RUN_QUEUE_ENABLED,
+  RUN_QUEUE_MAX_CONCURRENT, RUN_QUEUE_LEASE_SECONDS,
+  RUN_QUEUE_MAX_ATTEMPTS.
+- The scheduler stops reading whole collections every minute.
+  Workflow ticks, run schedules, budget period rows, dashboard live
+  counts, and the retention prune now use targeted queries
+  (query_filters and query_range on all four backends). Firestore
+  pushes the filters down; the composite indexes are in
+  firestore.indexes.json and need deploying for the full quota
+  saving, with a safe fallback until they exist.
+- Schema version gate: the stored schema version is stamped on boot,
+  an older stamp migrates in order, and a newer stamp refuses to
+  serve (503, /ready not ready, /health stays up) instead of running
+  old code on new data. AGENTOS_ALLOW_NEWER_SCHEMA=true is the
+  documented escape hatch. See docs/UPDATING.md.
+- Release image and lockfile: tagging vX.Y.Z publishes
+  ghcr.io/bunnysayzz/agentos with semver and sha tags plus a digest
+  and sha256 checksum artifact. backend/requirements.lock pins 121
+  packages; both Dockerfiles and CI install the lock, and CI fails
+  if a direct dependency is not pinned in it. The first GHCR package
+  starts private and has to be made public once by the owner.
+- Self-host docs tell the truth now: Firebase is optional where it
+  was wrongly listed as required, render.yaml no longer carries a
+  hardcoded deployment URL or Firebase project id, and
+  docker-compose.prod.yml keeps SQLite and artifact data in the
+  agentos_data named volume so it survives restarts and upgrades.
+
+## v0.4.16 - 2026-12-16
+
+- Backup and restore are real now. Admin page Backup section (and
+  `python scripts/backup.py`) downloads one checksummed file with the
+  whole instance, verifies a file without writing, and restores with
+  a typed RESTORE confirm in merge or replace mode. Sessions and
+  one-time codes never come back from a restore. Secrets stay
+  encrypted in the file: the manifest carries an ENCRYPTION_KEY
+  fingerprint, a mismatched key is refused unless forced, and
+  docs/BACKUP.md covers key escrow and restore drills.
+- SSRF guard hardened everywhere a user URL is fetched: webhook
+  subscriptions and deliveries, the webhook debugger, workflow
+  deliver nodes, Slack notify, HTTP tools, the HTTP connector and
+  custom MCP servers now resolve DNS at registration and pin the
+  connection to the checked IP at send time (Host and TLS SNI keep
+  the typed name), so DNS rebinding cannot swap in a private
+  address. Mapped IPv6, NAT64, 6to4, Teredo, obfuscated numeric
+  hosts, embedded credentials, internal suffixes and single-label
+  names are refused. An MCP SSE stream that points its POST
+  endpoint at another origin is refused instead of followed with
+  auth headers attached. Redirects are not followed silently.
+- Nobody approves their own action when a second approver exists.
+  The run starter cannot approve the parked tool call, workflow
+  executions follow the same rule, and a member confirming their
+  own connector write is not approval: direct connector writes are
+  admin/owner work, members go through an agent run another member
+  approves. A one-person workspace keeps working: the sole member
+  may self-approve and the audit log flags it solo_fallback.
+- Audit log covers the security story now: login success and
+  failure (local, Firebase, SSO, 2FA), signup, logout, API key
+  create/revoke, member add/remove/leave, role changes, invites,
+  ownership transfer, approval decisions and blocked
+  self-approvals, backup create/verify/restore, and admin account
+  deletion, next to the existing export/delete and tool-call
+  events. Secret-looking detail values are redacted.
+
+## v0.4.15 - 2026-12-16
+
+- Update notices: Settings has an About tab with the current version,
+  the latest release, and manual upgrade steps for Docker Compose,
+  Heroku, and source installs, with a back-up-first warning
+  (database plus ENCRYPTION_KEY). Admins get a small dismissible
+  banner on the dashboard and in About when a newer release exists,
+  urgent red for security releases. The check is admin-only, cached
+  6 hours, sends no telemetry or user data, fails quietly offline,
+  and can be turned off with AGENTOS_UPDATE_CHECK_ENABLED=false or
+  AGENTOS_OFFLINE_MODE=true. AgentOS never auto-updates. See
+  docs/UPDATING.md.
+
+## v0.4.14 - 2026-12-16
+
+- Account pre-claim hole closed. An unverified email can no longer
+  create an account, link a Firebase or SSO identity, accept an
+  invite, or claim admin. The provider subject binds to the account
+  and a different subject for the same email is refused instead of
+  overwriting the old one. SSO sign-in with no email_verified claim
+  counts as unverified. Local password signups start unverified and
+  never become admin by email match alone; the first account and the
+  setup-token admin claim still work, and a local invitee verifies
+  with the invite link. Existing verified users sign in as before.
+- Rate limits cannot be dodged with a spoofed X-Forwarded-For header.
+  Only the address the trusted proxy appended counts (rightmost entry
+  on Heroku, TRUSTED_PROXY_HOPS to configure), across auth, demo
+  chat caps, public forms and GraphQL. Rotating fake addresses no
+  longer mints a fresh bucket.
+
+## v0.4.13 - 2026-12-16
+
+- Fresh accounts get a real first step. The dashboard getting-started
+  checklist was gated on having no workspace, but Personal is
+  auto-created, so it never showed and new users landed on an empty
+  dashboard. It now gates on actual progress: add a provider, create
+  an agent (template in one click), run it in the Playground, with an
+  optional connect-a-connector step. Each step links straight to the
+  page that does it, the next step is marked, and the checklist is
+  dismissible per user and disappears for good once setup is done.
+  Guests still get the demo only. Memory and Evaluations empty states
+  now say what to do next. Repo security is on: Dependabot alerts and
+  security updates, private vulnerability reporting, CodeQL default
+  setup, and branch protection on main. SECURITY.md now points at the
+  enabled private reporting channel.
+
+## v0.4.12 - 2026-12-16
+
+- Workspace members are manageable now: visible Remove with a confirm
+  naming the member, role change, Make owner (transfer), Leave
+  workspace, last active per member, and an access log. Admins manage
+  members and viewers only; only the owner touches an admin; nobody
+  removes or demotes themselves. Removal cuts access right away,
+  session and API keys included, and cancels pending invites to that
+  email. Pending invites get Resend (fresh link, old one dead) and
+  Revoke. Sidebar Teams is Agent Teams now, and a Members entry sits under
+  Invites in the sidebar opening the same member controls for the
+  selected workspace.
+
+## v0.4.11 - 2026-12-16
+
+- Account deletion and data export are locked down. Being signed in is
+  no longer enough: both need fresh reauthentication (password,
+  authenticator code, emailed code, or a fresh Firebase sign-in).
+  Deletion is multi-step with typed DELETE plus email, then only
+  schedules a 7-day grace period: other sessions are revoked and API
+  keys disabled immediately, and it can be cancelled until the grace
+  period ends. Export uses a single-use 5-minute download token and
+  secret values are redacted, never exported. The old one-call delete
+  and export endpoints (REST and GraphQL) are disabled, API keys
+  cannot use these routes, and every step is audit logged and rate
+  limited.
+
+## v0.4.10 - 2026-12-16
+
+- Settings API Keys redesigned: keys list first with one Create key
+  button, name plus scopes (read and write by default, admin opt-in)
+  plus expiration (90 days by default) on create, full key shown once
+  with copy, rows show masked prefix, scopes, created, last used and
+  expiry, revoked keys separated. MCP connect moved below the keys
+  with an in-place explanation, copyable server URL and copy-ready
+  client configs. The duplicate create link that pointed back at the
+  same tab and the raw /mcp landing link are gone.
+
+## v0.4.9 - 2026-12-16
+
+- Loader proper use: the logo loader is logo only now, no bar and no
+  text under it, and it shows only on first boot and session restore.
+  In-app navigation keeps the sidebar and paints content or a
+  content-shaped skeleton in the first frame, no fade-in from blank.
+- Opening a functionality no longer waits cold: every sidebar page
+  warms its chunk one at a time on idle, and hovering or focusing a
+  sidebar entry also prefetches that page's main list data, so the
+  click lands on content instead of a skeleton.
+- Stuck skeletons bounded: timed-out and 4xx list queries no longer
+  replay behind a skeleton for up to ~90 seconds, they settle into
+  the error card with Retry. Tools loads its workspace, public, and
+  MCP lists in parallel instead of per tab, filter and toggle changes
+  keep the previous list on screen, and Evaluations gets real
+  loading and error states instead of a false empty list.
+
+## v0.4.8 - 2026-12-16
+
+- Loading mark replaced with the approved logo recreation: robot head
+  floats, eyes blink, the five platform tiles light in sequence,
+  indeterminate bar, no fake percent and no artificial delay. Used only
+  where real loading happens (route chunks, session restore); small
+  inline spinners are unchanged. Dark mode lifts the platform edges,
+  reduced motion shows the static mark.
+
+## v0.4.7 - 2026-12-16
+
+- Logo loading animation traced from the AgentOS logo itself:
+  liquid fill rising and waving inside the outline, light sweep and platform-tile variants, logo stays
+  still with no spin or zoom, pure CSS, reduced-motion safe.
+  Route loading uses the liquid variant.
+
+## v0.4.6 - 2026-12-15
+
+- 100-gaps batch 2: typed team handoffs (task, context, constraints,
+  expected output, artifacts) stored on the trace and shown as what
+  the next agent saw, tool-use verification flags final answers that
+  claim tool work that never ran, Make test from run saves a real run
+  as a regression case with its tool trajectory and evals fail on a
+  wrong path even with a right answer, Replay run re-runs a finished
+  run with replay lineage on the trace, memory inbox (agent-proposed
+  facts wait pending, approve or reject, provenance shown), pinned
+  memory survives compression and session clear, memory entries are
+  editable in place.
+
+## v0.4.5 - 2026-12-15
+
+- 100-gaps batch 1: connection health truth for connectors,
+  providers and MCP (healthy, stale, error, not tested, last checked,
+  last error, never fake connected), budget reservation caps the
+  actual provider call and counts tool schemas, tool-call turn cap
+  and cycle detection, approvals show redacted args, reason and
+  expiry and record approver audit, write tools are idempotent and
+  never auto-retry, webhook dedupe claims before start and separates
+  test from production, scheduler heartbeat and missed-run alert,
+  gallery clone remaps connector tools to the target connection and
+  shows the setup checklist on the agent page, Teams header guides
+  to create an agent first when the workspace has none.
+
+## v0.4.4 - 2026-12-15
+
+- Workspace sync round 2: workflow nodes cannot reference another
+  workspace, viewers cannot run, draft agents cannot run anywhere,
+  invites and role changes cannot grant or demote owner, ownership
+  transfer, workspace delete cleans credentials and secrets,
+  Personal cannot be deleted or duplicated, gallery demo is
+  guest-only and clones land in the selected workspace, removing
+  the last MCP tool stays off, run totals include child spend,
+  preflight counts write tools and loop iterations, Teams guides
+  to create an agent first.
+
+## v0.4.3 - 2026-12-15
+
+- Sync fixes: Playground no longer poisons the Teams and
+  Orchestrators cache, canvas team and orchestrator pickers list
+  again, tool delete, memory consolidate and telemetry create hit
+  the right backend contract, and an invited Personal workspace
+  never becomes the signed-in default.
+
+## v0.4.2 - 2026-12-15
+
+- Signed-in users always get a Personal workspace and land on it,
+  even when the account only had a seeded or team workspace before.
+  Other workspaces stay switchable, the demo stays guest-only.
+- Removed the old seed script that created a named workspace for one
+  specific account.
+
 ## Unreleased
 
 - PRism config is now live on main (.prism.yml, merged in PR #44).
+
+## v0.4.1 - 2026-12-14
+
+- Connectors page works for guests again: the catalog read is
+  guest-readable on the public demo workspace (sign-in link instead
+  of a connect button), matching the other demo lists. Connecting,
+  testing and running actions still need an account.
+- Version reporting fixed: /health, /ready, the API root and the
+  package versions now report the release version instead of
+  sitting at 0.1.0.
+- Connectors tab title and the "1 tool" label on agent cards.
+
+## v0.4.0 - 2026-12-13
+
+- Connectors: SDK plus HTTP, GitHub, Slack, Telegram, Discord,
+  Notion, Google (Gmail, Calendar, Drive, Sheets) and read-only
+  Postgres. Connected actions become agent tools; write actions
+  stop for approval. Credentials are encrypted at rest and never
+  returned to the frontend.
 
 ## v0.1.0 - 2026-12-01
 

@@ -31,7 +31,7 @@ class Tool:
     parameters: JSON | None
     retry_config: JSON | None
     auth_type: str
-    auth_config: JSON | None
+    has_auth_config: bool
     is_public: bool
     tags: list[str] | None
     source: str | None
@@ -56,7 +56,7 @@ class Tool:
             parameters=row.get("parameters"),
             retry_config=row.get("retry_config"),
             auth_type=str(row.get("auth_type") or "none"),
-            auth_config=row.get("auth_config"),
+            has_auth_config=bool(row.get("auth_config") or row.get("encrypted_auth_config")),
             is_public=bool(row.get("is_public", False)),
             tags=row.get("tags"),
             source=row.get("source"),
@@ -125,7 +125,7 @@ class ToolExecution:
     created_at: datetime
 
     @staticmethod
-    def from_row(row: dict) -> "ToolExecution":
+    def from_row(row: dict, redact_content: bool = False) -> "ToolExecution":
         return ToolExecution(
             id=strawberry.ID(str(row.get("id") or "")),
             tool_id=strawberry.ID(str(row.get("tool_id") or "")),
@@ -133,9 +133,9 @@ class ToolExecution:
             if row.get("execution_id")
             else None,
             status=str(row.get("status") or ""),
-            input_params=row.get("input_params"),
-            output_data=row.get("output_data"),
-            error_message=row.get("error_message"),
+            input_params=None if redact_content else row.get("input_params"),
+            output_data=None if redact_content else row.get("output_data"),
+            error_message=None if redact_content else row.get("error_message"),
             duration_ms=row.get("duration_ms"),
             started_at=parse_datetime(row.get("started_at")),
             completed_at=parse_datetime(row.get("completed_at")),

@@ -24,7 +24,16 @@ export interface EvalResult {
   score: number
   judge_reasoning?: string | null
   passed: boolean
+  trial_index?: number
   created_at: string
+}
+
+export interface EvalPerCase {
+  test_case_id: string
+  trials: number
+  passed_trials: number
+  pass_hat_k: number | null
+  avg_score: number
 }
 
 export interface EvalRun {
@@ -44,7 +53,12 @@ export interface EvalRun {
     max_score: number
     total_cost_usd?: number
     total_tokens?: number
+    repeat_k?: number
+    pass_hat_k?: number | null
+    pass_at_1?: number | null
+    per_case?: EvalPerCase[]
   } | null
+  repeat_k?: number
   created_at: string
   completed_at?: string | null
 }

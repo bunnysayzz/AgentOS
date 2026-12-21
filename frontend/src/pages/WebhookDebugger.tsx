@@ -108,7 +108,7 @@ function WebhookDebuggerContent({ wsId }: { wsId: string }) {
         actions={
           <button
             onClick={() => setShowTestPanel(!showTestPanel)}
-            className={cn('flex items-center gap-2 px-4 py-2 rounded-xl font-medium transition-all', showTestPanel ? 'bg-emerald-500 text-white' : 'btn-primary')}
+            className={showTestPanel ? 'btn-secondary' : 'btn-primary'}
           >
             <SendIcon size={16} />
             {showTestPanel ? 'Close Tester' : 'Test Webhook'}

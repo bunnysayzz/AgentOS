@@ -13,6 +13,7 @@ import EmptyState from '@/components/EmptyState'
 import ChatInterface, { type RunEvent } from '@/components/ChatInterface'
 import RunInspector, { type RunUsage } from '@/components/RunInspector'
 import type { PublicRun } from '@/components/RunList'
+import { postRunOutcome } from '@/api/runOutcome'
 import TabBar from '@/components/TabBar'
 import { BotIcon, GitBranchIcon, LogInIcon, PlayIcon, UsersIcon } from '@/components/Icons'
 import { keys } from '@/api/keys'
@@ -73,12 +74,12 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
   })
   const { data: orchestratorsData, isPending: orchestratorsPending } = useQuery({
     queryKey: keys.orchestrators(wsId),
-    queryFn: () => api.get(`/workspaces/${wsId}/orchestrators`).then((r) => r.data),
+    queryFn: () => api.get(`/workspaces/${wsId}/orchestrators`).then((r) => (Array.isArray(r.data) ? r.data : (r.data?.orchestrators ?? []))),
     enabled: !!wsId && !isGuest,
   })
   const { data: teamsData, isPending: teamsPending } = useQuery({
     queryKey: keys.teams(wsId),
-    queryFn: () => api.get(`/workspaces/${wsId}/teams`).then((r) => r.data),
+    queryFn: () => api.get(`/workspaces/${wsId}/teams`).then((r) => (Array.isArray(r.data) ? r.data : (r.data?.teams ?? []))),
     enabled: !!wsId && !isGuest,
   })
   const listsLoading = agentsPending || orchestratorsPending || teamsPending
@@ -209,12 +210,20 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
   // endpoint (the same mechanism the agent runs API already had;
   // the team and orchestrator routers got it in this change too).
   const decideMutation = useMutation({
-    mutationFn: async ({ decision, runId }: { decision: 'approve' | 'reject'; runId: string }) => {
+    mutationFn: async ({ decision, runId, editedArgs }: { decision: 'approve' | 'reject' | 'edit'; runId: string; editedArgs?: Record<string, unknown> }) => {
       const sel = selectionRef.current
       if (!sel.selectedId) throw new Error('No target selected')
       const { data } = await api.post(
         buildRunContinuePath(sel.kind, wsId, sel.selectedId, runId),
-        { decision },
+        {
+          decision,
+          ...(decision === 'edit' ? { edited_args: editedArgs } : {}),
+          // Bind the decision to the exact park on screen, so a
+          // stale click cannot approve a later approval gate.
+          ...(trace?.pending_approval?.approval_id
+            ? { approval_id: trace.pending_approval.approval_id }
+            : {}),
+        },
       )
       return data as { status?: string; output?: string | null; error?: string | null; usage?: RunEvent['usage'] }
     },
@@ -242,8 +251,8 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
   // Shared with the chat bubble: the bubble awaits the result so it
   // can show the resumed answer; the inspector just fires it.
   const handleRunDecision = useCallback(
-    async (decision: 'approve' | 'reject', runId: string) =>
-      decideMutation.mutateAsync({ decision, runId }),
+    async (decision: 'approve' | 'reject' | 'edit', runId: string, editedArgs?: Record<string, unknown>) =>
+      decideMutation.mutateAsync({ decision, runId, editedArgs }),
     [decideMutation],
   )
 
@@ -366,8 +375,19 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
             traceLoading={traceLoading}
             traceFailed={traceFailed}
             targetLabel={selected.name}
-            onDecision={(decision) => { if (runId) void handleRunDecision(decision, runId) }}
+            onDecision={(decision, editedArgs) => { if (runId) void handleRunDecision(decision, runId, editedArgs) }}
             decisionPending={decideMutation.isPending}
+            onOutcome={async (outcome) => {
+              if (!runId) return
+              try {
+                const updated = await postRunOutcome(wsId, runId, outcome)
+                toast.success(outcome ? `Run marked ${outcome}` : 'Outcome cleared')
+                return updated
+              } catch (err) {
+                toast.error('Could not mark outcome', apiErrorMessage(err))
+                throw err
+              }
+            }}
           />
         </div>
       ) : null}

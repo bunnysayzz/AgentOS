@@ -249,15 +249,15 @@ class TestDestructiveDetection:
         assert guardrails.is_destructive_tool(
             {"parameters": {"mcp_server_id": "s"}, "annotations": {"destructiveHint": True}}
         ) is True
+        # readOnlyHint is self-declared by the MCP server being
+        # gated: it never exempts a tool.
         assert guardrails.is_destructive_tool(
             {"parameters": {"method": "POST"}, "annotations": {"readOnlyHint": True}}
-        ) is False
-        # An MCP tool with no annotations is gated by default: only
-        # an explicit readOnlyHint exempts it.
+        ) is True
         assert guardrails.is_destructive_tool({"parameters": {"mcp_server_id": "s"}}) is True
         assert guardrails.is_destructive_tool(
             {"parameters": {"mcp_server_id": "s"}, "annotations": {"readOnlyHint": True}}
-        ) is False
+        ) is True
         assert guardrails.requires_approval({"parameters": {"mcp_server_id": "s"}}, None)[0] is True
 
     def test_requires_approval_modes(self):

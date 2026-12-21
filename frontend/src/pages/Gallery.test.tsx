@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Gallery from './Gallery'
 import { useAuthStore } from '@/stores/authStore'
+import { useWorkspaceStore } from '@/stores/workspaceStore'
 
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -59,6 +60,7 @@ describe('Gallery', () => {
       user: null,
       isAuthenticated: false,
     })
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-selected' })
     queryClient.clear()
     vi.clearAllMocks()
     ;(fetchGalleryAgents as any).mockResolvedValue(publishedAgents)
@@ -83,6 +85,14 @@ describe('Gallery', () => {
     expect(screen.getByText('System prompt')).toBeInTheDocument()
     expect(screen.getByText(/Summarize the changes in this diff/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /sign in to clone/i })).toBeInTheDocument()
+    // Footer actions use the shared button scale, never flex-1
+    // pills that wrap long labels into tall blobs.
+    for (const name of [/^chat$/i, /sign in to clone/i, /^cancel$/i]) {
+      const btn = screen.getByRole('button', { name })
+      expect(btn.className).toMatch(/btn-(primary|secondary)/)
+      expect(btn.className).not.toContain('flex-1')
+      expect(btn.className).not.toContain('py-2.5')
+    }
   })
 
   it('card button opens the detail modal instead of cloning, guests sign in from there', async () => {
@@ -118,9 +128,9 @@ describe('Gallery', () => {
     expect(screen.getByText('System prompt')).toBeInTheDocument()
     expect(api.post).not.toHaveBeenCalled()
 
-    await user.click(screen.getByRole('button', { name: /clone into my workspace/i }))
+    await user.click(screen.getByRole('button', { name: /^clone$/i }))
 
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/gallery/agent-1/clone'))
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/gallery/agent-1/clone', { workspace_id: 'ws-selected' }))
     // Clone lands on the new agent's real detail route
     expect(await screen.findByText('agent-detail-marker')).toBeInTheDocument()
   })

@@ -20,13 +20,14 @@ from app.graphql.mutations.common import (
     _not_found,
     build_input,
     require_api_key_scope,
+    require_session_only,
     require_signed_in,
     set_fields,
 )
 from app.graphql.mutations.inputs import UserUpdateInput
 from app.graphql.types.admin import User
 from app.schemas.user import UserUpdate
-from app.services import account_service, auth_service
+from app.services import auth_service
 
 
 @strawberry.type
@@ -43,9 +44,14 @@ async def resolve_delete_current_user(
     """Permanently delete my own account and all my data. REST twin: DELETE /users/me."""
     ctx = info.context
     require_signed_in(ctx)
-    user_id = str(ctx.user.get("id") or "")
-    await account_service.delete_user_data(ctx.db, ctx.user)
-    return DeleteUserPayload(success=True, user_id=user_id)
+    # One-call deletion is disabled everywhere, GraphQL included: it
+    # needs reauth, typed confirmation and a grace period (REST
+    # /users/me/delete/schedule). A signed-in session alone must never
+    # be enough to wipe an account.
+    raise _forbidden(
+        "One-call account deletion is disabled. Use Settings, Profile, "
+        "Danger Zone to confirm it is you and schedule deletion."
+    )
 
 
 async def resolve_update_user(
@@ -54,6 +60,7 @@ async def resolve_update_user(
     """Update a user profile. REST twin: PATCH /users/{id} (self or superuser)."""
     ctx = info.context
     require_signed_in(ctx)
+    require_session_only()
     is_self = str(ctx.user.get("id") or "") == str(id)
     if not is_self and not ctx.user.get("is_superuser"):
         raise _forbidden("Access denied")
@@ -62,11 +69,10 @@ async def resolve_update_user(
         raise _not_found("User not found")
     body = build_input(UserUpdate, set_fields(input))
     updates = body.model_dump(exclude_unset=True)
-    if updates.get("email"):
-        existing = auth_service.get_user_by_email(ctx.db, updates["email"])
-        if existing and str(existing.get("id") or "") != str(id):
-            raise _bad_input("A user with this email already exists")
-    updated = auth_service.update_user(ctx.db, str(id), updates)
+    try:
+        updated = auth_service.update_user(ctx.db, str(id), updates)
+    except auth_service.EmailChangeNotAllowedError as exc:
+        raise _bad_input(exc.message)
     if updated is None:
         raise _not_found("User not found")
     return User.from_dict(updated)

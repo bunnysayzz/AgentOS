@@ -153,7 +153,7 @@ def http_calls(monkeypatch):
         async def __aexit__(self, *a):
             return False
 
-        async def request(self, method, url, json=None, headers=None, params=None):
+        async def request(self, method, url, json=None, headers=None, params=None, extensions=None):
             calls.append({"method": method, "url": url, "json": json, "params": params})
             return FakeResp()
 
@@ -248,7 +248,7 @@ class TestToolApprovalGate:
         gets = [c for c in http_calls if c["method"] == "GET"]
         assert len(posts) == 1
         assert posts[0]["json"] == {"msg": "hello"}
-        assert posts[0]["url"] == "https://example.test/api/submit/hello"
+        assert posts[0]["url"] == "https://93.184.216.34/api/submit/hello"
         assert len(gets) == 1
         results = (execution.get("output_data") or {}).get("results") or {}
         assert results["submit"]["status_code"] == 200

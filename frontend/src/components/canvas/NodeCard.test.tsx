@@ -261,11 +261,11 @@ describe('NodeCard', () => {
       node('h1', 'tool', 'Healthy tool', { tool_id: 't1' }),
     ])
     expect(classTokens(screen.getByTestId('canvas-node-d1'))).toContain('border-dashed')
-    expect(classTokens(screen.getByTestId('canvas-node-u1'))).toContain('opacity-60')
+    expect(classTokens(screen.getByTestId('canvas-node-u1'))).toContain('opacity-80')
     expect(classTokens(screen.getByTestId('canvas-node-s1'))).toContain('border-l-amber-400')
     const healthy = classTokens(screen.getByTestId('canvas-node-h1'))
     expect(healthy).not.toContain('border-dashed')
-    expect(healthy).not.toContain('opacity-60')
+    expect(healthy).not.toContain('opacity-80')
     expect(healthy).not.toContain('border-l-amber-400')
   })
 

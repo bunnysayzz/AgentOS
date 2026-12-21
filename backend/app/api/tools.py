@@ -185,7 +185,7 @@ async def _check_tool_access(db, tool, current_user) -> dict:
 async def list_tools(
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     include_inactive: bool = Query(False),
     db: AnyDB = Depends(get_db),
 ):
@@ -335,7 +335,7 @@ async def create_tool(
 ):
     """Create a new tool in a workspace (Admin+)."""
     try:
-        tool = await tool_service.create_tool(db, tool_in, workspace_id=workspace.id)
+        tool = await tool_service.create_tool(db, tool_in, workspace_id=workspace.id, server_managed=False)
         return ToolResponse.model_validate(tool)
     except tool_service.ToolError as e:
         # Invalid schema is a 400, a taken slug a 409; both used to
@@ -349,7 +349,7 @@ async def create_tool(
 @router.get("/tools/public", response_model=list[ToolResponse])
 async def list_public_tools(
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
 ):
     """List all public/builtin tools."""
@@ -412,7 +412,7 @@ async def update_tool(
 ):
     """Update a tool."""
     try:
-        tool = await tool_service.update_tool(db, tool, tool_in)
+        tool = await tool_service.update_tool(db, tool, tool_in, server_managed=False)
     except tool_service.ToolError as e:
         # An invalid schema on update is a 400, not a 500.
         raise HTTPException(status_code=e.status_code, detail=e.message)
@@ -436,12 +436,22 @@ async def delete_tool(
 @router.get("/tools/{tool_id}/executions", response_model=list[ToolExecutionResponse])
 async def list_tool_executions(
     tool: dict = Depends(get_tool_for_read),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
 ):
     """List executions for a tool."""
     executions, total = await tool_service.list_tool_executions(
         db, tool.id, page=page, page_size=page_size
     )
-    return [ToolExecutionResponse.model_validate(e) for e in executions]
+    from app.api.deps import is_guest_user
+    from app.services import run_store
+
+    guest = is_guest_user(current_user)
+    return [
+        ToolExecutionResponse.model_validate(
+            run_store.redact_run_content({**e}) if guest else e
+        )
+        for e in executions
+    ]

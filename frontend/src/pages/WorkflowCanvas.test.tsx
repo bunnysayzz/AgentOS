@@ -5,6 +5,7 @@ import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import WorkflowCanvas, { afterLayoutSettles } from './WorkflowCanvas'
 import ConfirmDialog from '@/components/ConfirmDialog'
 import { useCanvasStore } from '@/stores/canvas'
+import { useAuthStore } from '@/stores/authStore'
 import { useToastStore } from '@/stores/toastStore'
 import api, { getWorkflowNodeTypes } from '@/services/api'
 import type { NodeTypeEntry } from '@/types/canvas'
@@ -88,6 +89,12 @@ function workflowWithDag(dag: WF['dag_definition'], triggerType = 'manual'): WF 
 }
 
 beforeEach(() => {
+  // Canvas editing tests run as a signed-in owner. Guests get the
+  // read-only demo canvas, covered by the guest label test below.
+  useAuthStore.setState({
+    isAuthenticated: true,
+    user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never,
+  })
   useCanvasStore.getState().reset()
   useToastStore.getState().clearToasts()
   apiPatch.mockClear()
@@ -120,6 +127,27 @@ describe('canvas visual fixes (V)', () => {
     const banner = await screen.findByTestId('canvas-pick-node-banner')
     expect(banner).toHaveTextContent('Pick a node from the palette')
     expect(banner.closest('.react-flow')).toBeNull()
+  })
+
+  it('palette labels stay readable, minimap is small, save trigger is 36px', async () => {
+    await renderCanvas(workflowWithDag({ nodes: [], edges: [] }))
+    const container = document.body
+    // No icon rail: the label is rendered and never hidden by a
+    // narrow-width class, and the button is a full 44px row.
+    const paletteButton = screen.getByTestId('palette-node-agent')
+    expect(paletteButton).toHaveTextContent('Agent')
+    expect(paletteButton.className).toContain('min-h-11')
+    expect(paletteButton.innerHTML).not.toContain('1400px')
+    expect(paletteButton.innerHTML).not.toContain('truncate')
+    // Minimap carries the clean small styling hook.
+    const minimap = container.querySelector('.react-flow__minimap')
+    expect(minimap?.className).toContain('canvas-minimap')
+    // Save trigger is a normal 36px button, not a full width pill.
+    const save = screen.getByTestId('trigger-save')
+    expect(save.className).toContain('h-9')
+    expect(save.className).not.toContain('w-full')
+    // Inspector panel is solid, not translucent pale.
+    expect(container.innerHTML).not.toContain('bg-surface-900/50')
   })
 
   // V-P2-8 has no unit test on purpose: the minimap renders no nodes

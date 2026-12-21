@@ -294,14 +294,14 @@ export default function Workspaces() {
             <>
               <button
                 onClick={closeCreate}
-                className="btn-secondary flex-1"
+                className="btn-secondary"
               >
                 Cancel
               </button>
               <button
                 onClick={() => { setCreateError(null); createWorkspace(form) }}
                 disabled={!form.name.trim() || creating}
-                className="btn-primary flex-1 flex items-center justify-center gap-2"
+                className="btn-primary flex items-center justify-center gap-2"
               >
                 {creating ? (
                   <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />

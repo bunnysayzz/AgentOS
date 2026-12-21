@@ -1,0 +1,91 @@
+# Backup, restore and key recovery
+
+One backup file holds the whole instance: users, workspaces,
+agents, workflows, runs, secrets, connectors, everything the app
+owns, with a SHA-256 checksum per collection and a manifest over
+them. A truncated or edited file fails verification before a
+restore writes anything.
+
+Sessions, SSO states, scheduler claims, idempotency keys and
+account-security one-time codes are never backed up and never
+restored. A restore must not hand back access that was already
+revoked or spent.
+
+## Make a backup
+
+In the app: Admin page, Backup section, Download backup
+(superuser only).
+
+From the shell, with the same env the server runs with:
+
+```bash
+cd backend
+python scripts/backup.py create --out agentos-backup.json
+python scripts/backup.py status
+```
+
+Schedule that command daily and copy the file off the server.
+Three copies, two kinds of storage, one offsite is the usual
+rule. A backup that only lives on the machine it protects is not
+a backup.
+
+On Firestore free tier there is no point-in-time recovery, so
+this file is the recovery path. Take one before every upgrade.
+
+## The encryption key is half the backup
+
+Secrets and provider keys stay encrypted inside the backup. The
+manifest stores a short fingerprint of the `ENCRYPTION_KEY` that
+made it, never the key itself.
+
+- Store `ENCRYPTION_KEY` (and `SECRET_KEY`) in a password manager,
+  separate from the backup file. Together they are the whole
+  instance. Apart, neither leaks the other.
+- Restore checks the fingerprint first. A backup made under a
+  different key is refused, because restored secrets would be
+  undecryptable. Set the original key and restore again, or force
+  it and re-enter every provider key and secret afterwards.
+- If the key is lost, nobody can decrypt the stored secrets, us
+  included. The rest of the data still restores; the secrets must
+  be entered again. There is no recovery backdoor by design.
+- Never rotate `ENCRYPTION_KEY` by just changing the env var.
+  Every stored secret becomes unreadable at once. Back up first,
+  and treat a key change as a migration, not a settings tweak.
+
+## Verify and restore
+
+```bash
+python scripts/backup.py verify --in agentos-backup.json
+python scripts/backup.py restore --in agentos-backup.json --mode merge
+python scripts/backup.py restore --in agentos-backup.json --mode replace
+```
+
+The Admin page does the same three things. Restore needs the
+typed confirm `RESTORE`.
+
+- `merge` upserts rows by id. Current rows the backup does not
+  know about stay.
+- `replace` deletes current rows in the backed-up collections
+  first, then writes the backup. This is the disaster path: the
+  instance becomes the backup.
+- Artifact bytes in object storage are not in this file. Back up
+  the bucket or the local artifact directory with your normal
+  file backup, next to this file.
+
+Practise a restore into a scratch install once, before you need
+it. A backup you have never restored is a hope, not a backup.
+
+## Approval rule that pairs with this
+
+Nobody approves their own parked action when the workspace has
+another eligible member: the run starter cannot approve the tool
+call, a member confirming their own connector write is not
+approval, and workflow executions follow the same rule. A
+one-person workspace is the documented exception: the sole member
+may approve their own action, and the audit log records it with
+`solo_fallback: true` so it never looks like a second-person
+approval. Add a second member and the exception stops applying.
+
+Login, API key, member, role, invite, export, delete, approval
+and backup events all land in the audit log (Telemetry page),
+with secret-looking values redacted.

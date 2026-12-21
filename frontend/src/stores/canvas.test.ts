@@ -113,7 +113,7 @@ describe('dagToFlow / flowToDag', () => {
     // React Flow only fits nodes it has measured, and measurement lands
     // a frame after mount. Without these seeds a fit on fresh nodes
     // drops every unmeasured node from its bounds.
-    expect(nodes.find((n) => n.id === 'trigger')!.measured).toEqual({ width: 180, height: NODE_HEIGHT })
+    expect(nodes.find((n) => n.id === 'trigger')!.measured).toEqual({ width: 240, height: NODE_HEIGHT })
     for (const id of ['classify', 'respond', 'summarize']) {
       expect(nodes.find((n) => n.id === id)!.measured).toEqual({ width: NODE_WIDTH, height: AGENT_ROW_PITCH })
     }

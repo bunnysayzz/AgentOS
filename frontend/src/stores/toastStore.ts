@@ -13,6 +13,8 @@ export interface Toast {
   title: string
   message?: string
   duration?: number
+  /** One inline action, for example Undo after a delete. */
+  action?: { label: string; onClick: () => void | Promise<void> }
 }
 
 interface ToastState {

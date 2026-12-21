@@ -9,6 +9,7 @@ from app.api.deps import get_current_active_user
 from app.api.workspaces import require_workspace_access
 from app.core.database import get_db
 from app.core.db import AnyDB
+from app.core.enums import MembershipRole
 from app.core.rows import UserRow
 from app.services import iac_service
 
@@ -62,7 +63,7 @@ async def import_iac(
     current_user: UserRow = Depends(get_current_active_user),
 ):
     """Import an IaC manifest into a workspace."""
-    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="admin", minimum_role=MembershipRole.ADMIN)
     return iac_service.import_iac_to_workspace(
         db, workspace["id"],
         manifest=import_in.manifest,
@@ -73,16 +74,17 @@ async def import_iac(
 @router.post("/import/yaml")
 async def import_iac_yaml(
     workspace_id: str,
+    dry_run: bool = False,
     body: str = Body(..., media_type="text/plain", description="Raw YAML IaC manifest"),
     db: AnyDB = Depends(get_db),
     current_user: UserRow = Depends(get_current_active_user),
 ):
     """Import a YAML IaC manifest into a workspace."""
-    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="admin", minimum_role=MembershipRole.ADMIN)
     try:
         manifest = yaml.safe_load(body)
     except yaml.YAMLError as e:
         raise HTTPException(status_code=400, detail=f"Invalid YAML: {str(e)}")
     if not isinstance(manifest, dict):
         raise HTTPException(status_code=400, detail="Invalid YAML: expected a mapping at the root")
-    return iac_service.import_iac_to_workspace(db, workspace["id"], manifest=manifest)
+    return iac_service.import_iac_to_workspace(db, workspace["id"], manifest=manifest, dry_run=dry_run)

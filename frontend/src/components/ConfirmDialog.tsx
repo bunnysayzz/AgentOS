@@ -7,12 +7,12 @@ const variantStyles = {
   danger: {
     icon: 'text-red-400',
     border: 'border-red-500/30',
-    button: 'bg-red-600 hover:bg-red-500 text-white',
+    button: 'btn-danger',
   },
   warning: {
     icon: 'text-amber-400',
     border: 'border-amber-500/30',
-    button: 'bg-amber-600 hover:bg-amber-500 text-white',
+    button: 'btn-danger bg-amber-600 hover:bg-amber-500',
   },
   info: {
     icon: 'text-blue-400',
@@ -44,6 +44,18 @@ export default function ConfirmDialog() {
     }
   }, [options, close])
 
+  useEffect(() => {
+    if (!isOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        options?.onCancel?.()
+        close()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [isOpen, options, close])
+
   const handleCancel = useCallback(() => {
     options?.onCancel?.()
     close()
@@ -67,6 +79,9 @@ export default function ConfirmDialog() {
       {/* Dialog */}
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
         <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label={options.title}
           className={cn(
             'w-full max-w-md solid-panel p-6 transition-all duration-200',
             animating ? 'scale-100 opacity-100' : 'scale-95 opacity-0',
@@ -88,7 +103,8 @@ export default function ConfirmDialog() {
             </div>
             <button
               onClick={handleCancel}
-              className="flex-shrink-0 p-1.5 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-colors"
+              aria-label="Close dialog"
+              className="flex-shrink-0 p-2 min-w-9 min-h-9 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-colors"
             >
               <XIcon size={16} />
             </button>
@@ -105,7 +121,7 @@ export default function ConfirmDialog() {
             <button
               onClick={handleConfirm}
               disabled={loading}
-              className={cn('px-4 py-2 rounded-full font-medium text-sm transition-all duration-200', styles.button)}
+              className={styles.button}
             >
               {loading ? (
                 <span className="flex items-center gap-2">

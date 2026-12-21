@@ -87,7 +87,7 @@ async def resolve_agent_runs(
     )
     return build_connection(
         RunConnection,
-        [Run.from_row(row) for row in rows],
+        [Run.from_row(row, redact_content=ctx.is_guest) for row in rows],
         total,
         info,
         before=before,
@@ -114,7 +114,7 @@ async def resolve_agent_run(
     run = await run_store.get_run(ctx.db, str(run_id))
     if run is None or str(run.get("agent_id") or "") != str(agent["id"]):
         raise _not_found()
-    return Run.from_row(run)
+    return Run.from_row(run, redact_content=ctx.is_guest)
 
 
 async def resolve_orchestrator_runs(
@@ -146,7 +146,7 @@ async def resolve_orchestrator_runs(
     )
     return build_connection(
         RunConnection,
-        [Run.from_row(row) for row in rows],
+        [Run.from_row(row, redact_content=ctx.is_guest) for row in rows],
         total,
         info,
         before=before,
@@ -177,7 +177,7 @@ async def resolve_orchestrator_run(
         or run.get("parent_run_id")
     ):
         raise _not_found("Orchestrator run not found")
-    return Run.from_row(run)
+    return Run.from_row(run, redact_content=ctx.is_guest)
 
 
 async def resolve_team_runs(
@@ -209,7 +209,7 @@ async def resolve_team_runs(
     )
     return build_connection(
         RunConnection,
-        [Run.from_row(row) for row in rows],
+        [Run.from_row(row, redact_content=ctx.is_guest) for row in rows],
         total,
         info,
         before=before,
@@ -239,7 +239,7 @@ async def resolve_team_run(
         or run.get("parent_run_id")
     ):
         raise _not_found("Team run not found")
-    return Run.from_row(run)
+    return Run.from_row(run, redact_content=ctx.is_guest)
 
 
 async def resolve_execution_trace(
@@ -267,7 +267,7 @@ async def resolve_execution_trace(
             await require_workspace(ctx, str(trace_ws), "read")
         except GraphQLError:
             raise _not_found("Execution not found")
-    return ExecutionTrace.from_dict(trace)
+    return ExecutionTrace.from_dict(trace, redact_content=ctx.is_guest)
 
 
 async def resolve_runs(
@@ -301,7 +301,7 @@ async def resolve_runs(
     )
     return build_connection(
         RunConnection,
-        [Run.from_row(row) for row in rows],
+        [Run.from_row(row, redact_content=ctx.is_guest) for row in rows],
         total,
         info,
         before=before,
@@ -326,4 +326,4 @@ async def resolve_run(
     run = await run_store.get_run(ctx.db, str(id))
     if run is None or str(run.get("workspace_id") or "") != str(workspace["id"]):
         raise _not_found()
-    return Run.from_row(run)
+    return Run.from_row(run, redact_content=ctx.is_guest)

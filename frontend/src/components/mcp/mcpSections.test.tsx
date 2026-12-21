@@ -5,6 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import ModelCatalog from './ModelCatalog'
 import McpCalls from './McpCalls'
 
+import { useAuthStore } from '@/stores/authStore'
+
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
 }))
@@ -25,6 +27,7 @@ function renderWithClient(ui: React.ReactNode) {
 
 describe('ModelCatalog', () => {
   beforeEach(() => {
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never })
     queryClient.clear()
     vi.clearAllMocks()
     ;(api.get as any).mockImplementation((url: string) => {
@@ -53,6 +56,7 @@ describe('ModelCatalog', () => {
 
 describe('McpCalls', () => {
   beforeEach(() => {
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A', isSuperuser: true } as never })
     queryClient.clear()
     vi.clearAllMocks()
     ;(api.get as any).mockImplementation((url: string) => {

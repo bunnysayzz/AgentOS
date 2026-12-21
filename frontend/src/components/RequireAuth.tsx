@@ -1,6 +1,7 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuthStore } from '@/stores/authStore'
 import { useHasHydrated } from './ProtectedRoute'
+import { LogoLoader } from './LogoLoader'
 
 /**
  * Login-only route guard for account/security pages (Settings, API Keys,
@@ -43,10 +44,7 @@ export default function RequireAuth() {
     // stays safe on its own too.)
     return (
       <div className="min-h-screen flex items-center justify-center bg-surface-950">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-8 h-8 border-2 border-primary-500 border-t-transparent rounded-full animate-spin" />
-          <p className="text-surface-400 text-sm">Loading...</p>
-        </div>
+        <LogoLoader size={180} />
       </div>
     )
   }

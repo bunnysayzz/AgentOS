@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  CheckCircleIcon, CheckIcon, LinkIcon, PlayIcon, PlusIcon, SearchIcon, Trash2Icon, XCircleIcon,
+  CheckCircleIcon, CheckIcon, CodeIcon, DatabaseIcon, GlobeIcon, LinkIcon, MailIcon, MessageSquareIcon, PlayIcon, PlusIcon, SearchIcon, ServerIcon, Trash2Icon, XCircleIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
 import { keys } from '@/api/keys'
@@ -42,7 +42,11 @@ interface ConnectorConnection {
   id: string
   name?: string
   status?: string
+  health?: string
+  last_tested_at?: string | null
+  last_error?: string | null
   created_at?: string
+  tool_count?: number
 }
 
 interface Connector {
@@ -129,6 +133,94 @@ function fieldsFromSchema(schema: Record<string, unknown> | null | undefined): P
   })
 }
 
+
+interface ConnectorApproval {
+  id: string
+  connector_id?: string | null
+  action_name: string
+  params?: Record<string, unknown>
+  status: string
+  requested_by?: string | null
+  expires_at?: string | null
+}
+
+/**
+ * Pending connector writes requested over GraphQL. A write never
+ * runs from the API key that asked: a member reviews the exact
+ * params here and approves or rejects. Four-eyes is enforced by
+ * the server; the error toast says so when it blocks you.
+ */
+function ApprovalsPanel({ wsId }: { wsId: string }) {
+  const qc = useQueryClient()
+  const { data } = useQuery({
+    queryKey: keys.connectorApprovals(wsId),
+    queryFn: () =>
+      api
+        .get<{ approvals: ConnectorApproval[] }>(
+          `/workspaces/${wsId}/connectors/approvals`,
+          { params: { status_filter: 'pending' } },
+        )
+        .then((r) => r.data),
+    refetchInterval: 15000,
+  })
+  const approvals = data?.approvals || []
+  const decide = useMutation({
+    mutationFn: ({ id, approve }: { id: string; approve: boolean }) =>
+      api
+        .post(`/workspaces/${wsId}/connectors/approvals/${id}/${approve ? 'approve' : 'reject'}`)
+        .then((r) => r.data),
+    onSuccess: (_data, { approve }) => {
+      qc.invalidateQueries({ queryKey: keys.connectorApprovals(wsId) })
+      toast.success(
+        approve ? 'Write approved and run' : 'Write rejected',
+        approve ? 'The exact approved params ran once.' : 'Nothing ran.',
+      )
+    },
+    onError: (err: unknown) =>
+      toast.error('Could not decide', apiErrorDetail(err)),
+  })
+  if (!approvals.length) return null
+  return (
+    <div className="glass-panel p-5 space-y-3" data-testid="connector-approvals">
+      <h3 className="font-medium">Write approvals waiting</h3>
+      <p className="text-sm text-surface-400">
+        These connector writes were requested over the API and parked. Review
+        the exact params before approving. Requests expire after 24 hours.
+      </p>
+      {approvals.map((approval) => (
+        <div key={approval.id} className="rounded-xl bg-surface-800/50 p-3 space-y-2">
+          <p className="text-sm font-medium">
+            {approval.connector_id || 'connector'} · {approval.action_name}
+          </p>
+          <pre className="text-xs font-mono whitespace-pre-wrap text-surface-300">
+            {JSON.stringify(approval.params || {}, null, 2)}
+          </pre>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="btn-primary text-sm py-1.5 px-3"
+              disabled={decide.isPending}
+              onClick={() => decide.mutate({ id: approval.id, approve: true })}
+              data-testid={`approve-write-${approval.id}`}
+            >
+              Approve and run
+            </button>
+            <button
+              type="button"
+              className="btn-secondary text-sm py-1.5 px-3 text-red-400"
+              disabled={decide.isPending}
+              onClick={() => decide.mutate({ id: approval.id, approve: false })}
+              data-testid={`reject-write-${approval.id}`}
+            >
+              Reject
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export default function Connectors() {
   const wsId = useWorkspaceId()
   return (
@@ -136,6 +228,17 @@ export default function Connectors() {
       {(wsId) => <ConnectorsContent wsId={wsId} />}
     </RequireWorkspace>
   )
+}
+
+function connectorIcon(connector: Connector) {
+  const key = `${connector.id} ${connector.category || ''}`.toLowerCase()
+  if (key.includes('github') || key.includes('code') || key.includes('developer')) return CodeIcon
+  if (key.includes('slack') || key.includes('discord') || key.includes('telegram') || key.includes('chat')) return MessageSquareIcon
+  if (key.includes('gmail') || key.includes('mail') || key.includes('email')) return MailIcon
+  if (key.includes('postgres') || key.includes('database') || key.includes('data')) return DatabaseIcon
+  if (key.includes('http') || key.includes('web')) return GlobeIcon
+  if (key.includes('notion') || key.includes('docs')) return ServerIcon
+  return LinkIcon
 }
 
 function ConnectorsContent({ wsId }: { wsId: string }) {
@@ -163,6 +266,11 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: keys.connectors(wsId),
     queryFn: () => api.get(`/workspaces/${wsId}/connectors`).then((r) => r.data),
+    // A stale demo workspace id can 404 the first fetch before the shell
+    // heals the selection. Always refetch on mount so that error does
+    // not stick as a permanent load failure.
+    refetchOnMount: 'always',
+    staleTime: 0,
   })
   const connectors: Connector[] = useMemo(() => {
     const list = Array.isArray(data) ? data : data?.connectors
@@ -187,7 +295,14 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
     return haystack.includes(term)
   })
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: keys.connectors(wsId) })
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: keys.connectors(wsId) })
+    // Connector actions are tools: connect/disconnect changes the
+    // tools list, agent bindings and dashboard counts too.
+    qc.invalidateQueries({ queryKey: keys.tools(wsId) })
+    qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+    qc.invalidateQueries({ queryKey: keys.dashboardStats(wsId) })
+  }
 
   const closeConnect = () => {
     setConnectTarget(null)
@@ -293,10 +408,10 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
   }
 
   const { mutate: runAction, isPending: running } = useMutation({
-    mutationFn: (payload: { connectionId: string; actionName: string; params: Record<string, unknown> }) =>
+    mutationFn: (payload: { connectionId: string; actionName: string; params: Record<string, unknown>; approved?: boolean }) =>
       api.post(
         `/workspaces/${wsId}/connectors/connections/${encodeURIComponent(payload.connectionId)}/actions/${encodeURIComponent(payload.actionName)}`,
-        { params: payload.params },
+        { params: payload.params, approved: payload.approved === true },
       ).then((r) => r.data as { ok?: boolean; result?: unknown; detail?: string }),
     onSuccess: (result) => {
       if (result?.ok === false) {
@@ -346,7 +461,27 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
       }
     }
     setTryResult(null)
-    runAction({ connectionId: tryTarget.connection.id, actionName: tryAction.name, params })
+    const payload = {
+      connectionId: tryTarget.connection.id,
+      actionName: tryAction.name,
+      params,
+    }
+    if (tryAction.write) {
+      // Write actions change things outside AgentOS. Running one
+      // directly is admin/owner work: confirming your own request
+      // is not approval, so members get the backend refusal with
+      // the agent-run path named instead of a fake approval.
+      confirm.warning(
+        'Run write action?',
+        `"${tryAction.name}" can change things in ${tryTarget.connector.name}. ` +
+          'Workspace admins and owners run writes directly. Members run them ' +
+          'through an agent, where another member approves. Run it with the values you entered?',
+        async () => runAction({ ...payload, approved: true }),
+        'Yes, run it',
+      )
+      return
+    }
+    runAction(payload)
   }
 
   return (
@@ -367,6 +502,15 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
         right from its card. Read actions only look. Write actions can change things, and they
         are marked.
       </p>
+
+      {isGuest && (
+        <p className="text-sm text-surface-400 rounded-xl border border-surface-700/30 bg-surface-800/40 px-4 py-3">
+          Read-only demo catalog. Nothing is connected here, and no credentials are seeded.{' '}
+          <Link to="/login?next=/connectors&reason=Connecting+apps+needs+an+account" className="text-primary-400 hover:underline">Sign in</Link>{' '}
+          to connect your own apps.
+        </p>
+      )}
+      {!isGuest && <ApprovalsPanel wsId={wsId} />}
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[200px] max-w-sm">
@@ -431,7 +575,7 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
                 <div className="flex items-start justify-between gap-3 mb-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500/20 to-primary-500/15 border border-primary-500/15 flex items-center justify-center flex-shrink-0">
-                      <LinkIcon size={18} className="text-primary-400" />
+                      {(() => { const Icon = connectorIcon(connector); return <Icon size={18} className="text-primary-400" /> })()}
                     </div>
                     <div className="min-w-0">
                       <p className="font-medium text-sm text-surface-100 truncate">{connector.name}</p>
@@ -489,19 +633,30 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
                             <p className="text-sm font-medium text-surface-100 truncate">
                               {connection.name || connector.name}
                             </p>
-                            {connection.status && (
-                              <span className={cn(
-                                'px-2 py-0.5 rounded-full text-[10px] font-medium capitalize border',
-                                /connected|active|ok/i.test(connection.status)
-                                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                            <span className={cn(
+                              'px-2 py-0.5 rounded-full text-[10px] font-medium capitalize border',
+                              connection.health === 'healthy'
+                                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                                : connection.health === 'error'
+                                  ? 'bg-red-500/10 text-red-400 border-red-500/20'
                                   : 'bg-amber-500/10 text-amber-400 border-amber-500/20',
-                              )}>
-                                {connection.status}
-                              </span>
-                            )}
+                            )}>
+                              {connection.health === 'healthy' ? 'Healthy'
+                                : connection.health === 'error' ? 'Needs reconnect'
+                                : connection.health === 'stale' ? 'Stale, test again'
+                                : 'Not tested yet'}
+                            </span>
                           </div>
                           {formatDate(connection.created_at) && (
                             <p className="text-xs text-surface-500 mt-0.5">Connected {formatDate(connection.created_at)}</p>
+                          )}
+                          <p className="text-xs text-surface-500 mt-0.5">
+                            {connection.last_tested_at
+                              ? `Last checked ${formatDate(connection.last_tested_at)}`
+                              : 'Never checked. Test the connection to verify it works.'}
+                          </p>
+                          {connection.last_error && (
+                            <p className="text-xs text-red-400 mt-1">{connection.last_error}</p>
                           )}
                           {test && (
                             <p
@@ -642,7 +797,7 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
               <button type="button" onClick={closeConnect} className="btn-secondary" disabled={connecting}>
                 Cancel
               </button>
-              <button type="submit" className="btn-primary flex-1" disabled={connecting}>
+              <button type="submit" className="btn-primary" disabled={connecting}>
                 {connecting ? 'Connecting...' : 'Connect'}
               </button>
             </div>
@@ -768,7 +923,7 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
               <button type="button" onClick={closeTry} className="btn-secondary" disabled={running}>
                 Close
               </button>
-              <button type="submit" className="btn-primary flex-1 flex items-center justify-center gap-2" disabled={running || !tryAction}>
+              <button type="submit" className="btn-primary flex items-center justify-center gap-2" disabled={running || !tryAction}>
                 <PlayIcon size={13} />
                 {running ? 'Running...' : 'Run action'}
               </button>

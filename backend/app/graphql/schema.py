@@ -176,6 +176,7 @@ from app.graphql.mutations import (
     resolve_update_admin_settings,
     resolve_update_agent,
     resolve_update_artifact,
+    resolve_invoke_connector_action,
     resolve_update_budget,
     resolve_update_mcp_server,
     resolve_update_member_role,
@@ -311,6 +312,8 @@ from app.graphql.queries import (
     resolve_artifacts,
     resolve_audit_logs,
     resolve_budget,
+    resolve_connector_approval,
+    resolve_connectors,
     resolve_cost_breakdown,
     resolve_cost_summary,
     resolve_dashboard_stats,
@@ -424,6 +427,11 @@ from app.graphql.types.catalog import (
     GalleryAgent,
     GalleryAgentConnection,
 )
+from app.graphql.types.connector import (
+    Connector,
+    ConnectorActionResult,
+    ConnectorApproval,
+)
 from app.graphql.types.dashboard import DashboardStats, WorkspaceStats
 from app.graphql.types.memory import (
     MemoryEntry,
@@ -526,8 +534,13 @@ class Query:
         after: str | None = None,
         last: int | None = None,
         before: str | None = None,
-    ) -> WorkspaceConnection:
-        """Own workspaces only. REST twin: GET /api/v1/workspaces."""
+    ) -> WorkspaceConnection | None:
+        """Own workspaces only. REST twin: GET /api/v1/workspaces.
+
+        Nullable on purpose: a guest mixing this forbidden field with
+        an allowed one (dashboardStats) must get partial data, not a
+        null payload for the whole query.
+        """
         return await resolve_workspaces(
             info, first=first, after=after, last=last, before=before
         )
@@ -1473,6 +1486,27 @@ class Query:
         """Cost split by agent and user. REST twin: GET .../budget/costs/breakdown."""
         return await resolve_cost_breakdown(info, str(workspace_id), period=period)
 
+    # ─── Connectors ─────────────────────────────────────
+
+    @strawberry.field
+    async def connectors(
+        self, info: Info[GraphQLContext, None], workspace_id: strawberry.ID
+    ) -> list[Connector]:
+        """Connector catalog + connection status. REST twin: GET .../connectors."""
+        return await resolve_connectors(info, str(workspace_id))
+
+    @strawberry.field
+    async def connector_approval(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        approval_id: strawberry.ID,
+    ) -> ConnectorApproval:
+        """Poll a connector write approval created by invokeConnectorAction."""
+        return await resolve_connector_approval(
+            info, str(workspace_id), str(approval_id)
+        )
+
     # ─── PR 6: evaluations ────────────────────────────────
 
     @strawberry.field
@@ -1654,8 +1688,14 @@ class Query:
         after: str | None = None,
         last: int | None = None,
         before: str | None = None,
-    ) -> ApiKeyConnection:
-        """The caller's API keys, metadata only. REST twin: GET /api-keys."""
+    ) -> ApiKeyConnection | None:
+        """The caller's API keys, metadata only. REST twin: GET /api-keys.
+
+        Nullable on purpose, same as workspaces: a guest mixing this
+        forbidden field with an allowed one (dashboardStats) must get
+        partial data with apiKeys null and an UNAUTHENTICATED error,
+        not a null payload for the whole query.
+        """
         return await resolve_api_keys(
             info, first=first, after=after, last=last, before=before
         )
@@ -2333,10 +2373,11 @@ class Mutation:
         workspace_id: strawberry.ID,
         user_id: strawberry.ID,
         role: str,
+        reauth_token: str | None = None,
     ) -> MemberRole:
         """Update a member's role. REST twin: PATCH .../team/members/{uid}/role (Admin+)."""
         return await resolve_update_member_role(
-            info, str(workspace_id), str(user_id), role
+            info, str(workspace_id), str(user_id), role, reauth_token
         )
 
     # ─── PR 8: providers ──────────────────────────────────
@@ -2616,6 +2657,22 @@ class Mutation:
     ) -> Budget:
         """Update budget settings. REST twin: PATCH .../budget (Admin+)."""
         return await resolve_update_budget(info, str(workspace_id), input)
+
+    # ─── Connectors ─────────────────────────────────────
+
+    @strawberry.field
+    async def invoke_connector_action(
+        self,
+        info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID,
+        connection_id: strawberry.ID,
+        action_name: str,
+        params: JSON | None = None,
+    ) -> ConnectorActionResult:
+        """Run a read action now; park a write action for approval."""
+        return await resolve_invoke_connector_action(
+            info, str(workspace_id), str(connection_id), action_name, params
+        )
 
     # ─── PR 8: evaluations ────────────────────────────────
 

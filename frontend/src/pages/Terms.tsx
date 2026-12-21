@@ -56,7 +56,7 @@ const SECTIONS = [
   },
   {
     title: '14. Contact',
-    body: 'Questions about these Terms may be sent to the support email listed on the Service. We aim to respond within a reasonable time.',
+    body: 'There is no support email for this project. Questions about these Terms go to GitHub issues at github.com/bunnysayzz/AgentOS/issues, or to whoever operates the instance you use if you do not use the hosted one.',
   },
 ]
 

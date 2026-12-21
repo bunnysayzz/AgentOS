@@ -26,6 +26,7 @@ SESSIONS = "sessions"
 SSO_STATES = "sso_states"
 TEAM_INVITES = "team_invites"
 ACTIVITY_LOG = "activity_log"
+ACCOUNT_SECURITY = "account_security"
 
 # ─── Agents, tools, prompts ────────────────────────────────────────
 AGENTS = "agents"
@@ -38,20 +39,29 @@ ARTIFACTS = "artifacts"
 MEMORY = "memory_entries"
 CUSTOM_MCP_SERVERS = "custom_mcp_servers"
 CONNECTOR_CONNECTIONS = "connector_connections"
+CONNECTOR_APPROVALS = "connector_approvals"
+KNOWLEDGE_DOCUMENTS = "knowledge_documents"
+KNOWLEDGE_CHUNKS = "knowledge_chunks"
 PROVIDER_CONFIGS = "provider_configs"
 WORKSPACE_PROVIDER_CONFIGS = "workspace_provider_configs"
 MODEL_REGISTRY = "model_registry"
 MCP_MARKETPLACE_COLLECTION = "mcp_marketplace"
 GALLERY_SNAPSHOTS = "gallery_snapshots"
+CORRECTION_LESSONS = "correction_lessons"
 ORDERS = "orders"
 
 # ─── Runs, costs, telemetry ────────────────────────────────────────
 RUNS = "agent_runs"
 RUN_STEPS = "agent_run_steps"
 LLM_CALLS = "llm_calls"
+BUDGET_RESERVATIONS = "budget_reservations"
 EVENTS = "telemetry_events"
 AUDIT = "audit_logs"
 ADMIN_AUDIT = "admin_audit"
+LOG_EVENTS = "log_events"
+LOG_SINKS = "log_sinks"
+LOG_OUTBOX = "log_outbox"
+LOG_DEAD_LETTERS = "log_dead_letters"
 
 # ─── Teams, orchestrators, workflows ───────────────────────────────
 AGENT_TEAMS = "agent_teams"
@@ -61,6 +71,7 @@ WORKFLOW_EXECUTIONS = "workflow_executions"
 WORKFLOW_STATIC = "workflow_static"
 NODES = "execution_graph_nodes"
 RUN_SCHEDULES = "run_schedules"
+RUN_QUEUE = "run_queue"
 
 # ─── Evals and A/B tests ───────────────────────────────────────────
 EVAL_SUITES = "eval_suites"
@@ -79,6 +90,7 @@ WEBHOOK_LOGS = "webhook_logs"
 # ─── Deployment and scheduler state ────────────────────────────────
 DEPLOYMENT_SETTINGS = "deployment_settings"
 SCHEDULER_CLAIMS = "scheduler_claims"
+IDEMPOTENCY_KEYS = "idempotency_keys"
 SYSTEM_STATE = "system_state"
 
 #: Closed set of collection names the app owns. A name outside this set
@@ -93,6 +105,7 @@ ALL_COLLECTIONS = frozenset(
         SSO_STATES,
         TEAM_INVITES,
         ACTIVITY_LOG,
+        ACCOUNT_SECURITY,
         AGENTS,
         TOOLS,
         TOOL_EXECUTIONS,
@@ -103,18 +116,27 @@ ALL_COLLECTIONS = frozenset(
         MEMORY,
         CUSTOM_MCP_SERVERS,
         CONNECTOR_CONNECTIONS,
+        CONNECTOR_APPROVALS,
+        KNOWLEDGE_DOCUMENTS,
+        KNOWLEDGE_CHUNKS,
         PROVIDER_CONFIGS,
         WORKSPACE_PROVIDER_CONFIGS,
         MODEL_REGISTRY,
         MCP_MARKETPLACE_COLLECTION,
         GALLERY_SNAPSHOTS,
+        CORRECTION_LESSONS,
         ORDERS,
         RUNS,
         RUN_STEPS,
         LLM_CALLS,
+        BUDGET_RESERVATIONS,
         EVENTS,
         AUDIT,
         ADMIN_AUDIT,
+        LOG_EVENTS,
+        LOG_SINKS,
+        LOG_OUTBOX,
+        LOG_DEAD_LETTERS,
         AGENT_TEAMS,
         ORCHESTRATORS,
         WORKFLOWS,
@@ -122,6 +144,7 @@ ALL_COLLECTIONS = frozenset(
         WORKFLOW_STATIC,
         NODES,
         RUN_SCHEDULES,
+        RUN_QUEUE,
         EVAL_SUITES,
         EVAL_RUNS,
         EVAL_RESULTS,
@@ -134,6 +157,7 @@ ALL_COLLECTIONS = frozenset(
         WEBHOOK_LOGS,
         DEPLOYMENT_SETTINGS,
         SCHEDULER_CLAIMS,
+        IDEMPOTENCY_KEYS,
         SYSTEM_STATE,
     }
 )

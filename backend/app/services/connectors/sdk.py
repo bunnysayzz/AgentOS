@@ -318,6 +318,7 @@ async def http_request(
     data: dict | None = None,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     follow_redirects: bool = False,
+    pinned: bool = False,
 ) -> httpx.Response:
     """One HTTP call with timeout + transport error mapping.
 
@@ -328,10 +329,23 @@ async def http_request(
     clean_params = {
         k: v for k, v in (params or {}).items() if v is not None and v != ""
     } or None
+    extensions = None
+    if pinned:
+        # User-supplied URL: connect to the exact IP the SSRF guard
+        # checked, Host/SNI keep the typed hostname.
+        from app.services.ssrf_guard import pinned_target
+
+        target = pinned_target(url, allow_private=False)
+        url = target.url
+        headers = {**(headers or {}), **target.headers}
+        extensions = target.extensions or None
     try:
         async with _async_client_factory(
             timeout=timeout, follow_redirects=follow_redirects
         ) as client:
+            request_kwargs = {}
+            if extensions:
+                request_kwargs["extensions"] = extensions
             response = await client.request(
                 method,
                 url,
@@ -339,6 +353,7 @@ async def http_request(
                 params=clean_params,
                 json=json_body,
                 data=data,
+                **request_kwargs,
             )
     except httpx.TimeoutException:
         raise ConnectorError(
