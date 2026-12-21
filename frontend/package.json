@@ -59,7 +59,7 @@
     "postcss": "^8.5.28",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.5.4",
-    "vite": "^8.2.2",
+    "vite": "^8.4.4",
     "vitest": "^4.1.11"
   }
 }
