@@ -55,7 +55,7 @@ pyotp>=2.9.0
 segno>=1.5.0
 
 ### IaC YAML export/import (imported by app/api/iac.py and demo seeder)
-PyYAML>=6.0.4
+PyYAML>=6.0.5
 
 ### Dev
 pytest>=8.0.0
