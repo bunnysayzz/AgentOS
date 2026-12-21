@@ -210,32 +210,36 @@ def get_local_user(db: AnyDB | None = None) -> UserRow:
 
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
-    api_key: str | None = Depends(api_key_scheme),
     db: AnyDB = Depends(get_db),
 ) -> UserRow:
-    """Get the currently authenticated user from a Bearer token or API key.
+    """Get the signed-in user for an internal REST request.
 
-    In local mode this returns the synthetic local user without touching
-    Firebase (or requiring any credential header). Otherwise a Bearer
-    token is tried as a local JWT first, then as a Firebase ID token.
+    REST is the frontend's own same-origin transport, not an external
+    API: only a session Bearer token (local JWT or Firebase ID token)
+    authenticates here. API keys are external credentials and work on
+    GraphQL and MCP only, never on REST. In local mode this returns
+    the synthetic local user without requiring any credential header.
     """
+    current_api_key.set(None)
     if settings.is_local_mode:
         return get_local_user(db)
 
     if credentials:
+        if credentials.credentials.startswith("agos_"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "API keys do not work on the internal REST API. "
+                    "Use GraphQL (/graphql) or MCP (/mcp) with your API key."
+                ),
+            )
         user = _get_user_from_token(credentials.credentials, db)
-    elif api_key:
-        user = _get_user_from_api_key(api_key, db)
-    else:
-        user = None
-
-    if user is not None:
         await enforce_deletion_due(db, user)
         return user
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Not authenticated. Provide a Bearer token or X-API-Key header.",
+        detail="Not authenticated. Sign in to continue.",
         headers={"WWW-Authenticate": "Bearer"},
     )
 
@@ -424,8 +428,30 @@ async def get_optional_user(
 
 async def get_current_user_or_guest(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
-    api_key: str | None = Depends(api_key_scheme),
     db: AnyDB = Depends(get_db),
+) -> UserRow:
+    """Internal REST form: session token or guest, never an API key."""
+    return await _resolve_user_or_guest(credentials, None, db)
+
+
+async def get_external_user_or_guest(
+    credentials: HTTPAuthorizationCredentials | None,
+    api_key: str | None,
+    db: AnyDB,
+) -> UserRow:
+    """External form for GraphQL: session token, API key, or guest.
+
+    This is the only user-or-guest resolver that accepts an ``agos_``
+    key, from the X-API-Key header. REST routes must use
+    ``get_current_user_or_guest`` instead.
+    """
+    return await _resolve_user_or_guest(credentials, api_key, db)
+
+
+async def _resolve_user_or_guest(
+    credentials: HTTPAuthorizationCredentials | None,
+    api_key: str | None,
+    db: AnyDB,
 ) -> UserRow:
     """Get the current user, or the synthetic guest when unauthenticated.
 
@@ -438,6 +464,17 @@ async def get_current_user_or_guest(
     (AGENTOS_GUEST_ENABLED=false / config file / Admin UI), unauthenticated
     requests get a 401 here instead of a guest role.
     """
+    current_api_key.set(None)
+    if credentials and credentials.credentials.startswith("agos_"):
+        # Only the external (GraphQL) resolver converts a Bearer key;
+        # reaching here means REST, where keys never authenticate.
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "API keys do not work on the internal REST API. "
+                "Use GraphQL (/graphql) or MCP (/mcp) with your API key."
+            ),
+        )
     if settings.is_local_mode:
         return get_local_user(db)
 

@@ -218,7 +218,10 @@ jobs:
       - name: Create frontend env for E2E
         run: |
           cat > frontend/.env <<'EOF'
-          VITE_API_URL=http://127.0.0.1:8000/api/v1
+          # No VITE_API_URL: REST is internal same-origin only, so the
+          # SPA uses the same-origin /api/v1 default and Vite proxies
+          # it to the backend. Pointing it at :8000 directly is
+          # cross-origin and the backend refuses it 403.
           # Local mode: no Firebase Auth, the backend serves a synthetic
           # local user. Guest/auth-only specs skip by design in this mode.
           VITE_LOCAL_MODE=1

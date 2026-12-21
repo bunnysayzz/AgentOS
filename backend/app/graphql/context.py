@@ -1,9 +1,12 @@
 """GraphQL request context and workspace access checks (PR 2).
 
 The context is built by a FastAPI dependency, so it runs the exact
-same verifier as REST. It calls ``get_current_user_or_guest``, never
-``get_current_user``: that distinction is load-bearing, ``get_current_user``
-raises 401 for guests, which would break the public demo over GraphQL.
+same session verifier as REST, plus the API-key verifier REST refuses:
+GraphQL is an external surface, so ``agos_`` keys authenticate here
+(and on MCP) while REST stays session-only. It calls
+``get_external_user_or_guest``, never ``get_current_user``: that
+distinction is load-bearing, ``get_current_user`` raises 401 for
+guests, which would break the public demo over GraphQL.
 The guest user is a real context user with ``is_guest=True`` and no
 workspace memberships.
 
@@ -25,7 +28,7 @@ from strawberry.fastapi import BaseContext
 from app.api.deps import (
     api_key_scheme,
     bearer_scheme,
-    get_current_user_or_guest,
+    get_external_user_or_guest,
     get_guest_user,
     is_guest_user,
 )
@@ -40,7 +43,7 @@ from app.graphql.loaders import Loaders
 class GraphQLContext(BaseContext):
     """Per-request GraphQL context.
 
-    ``user`` comes from ``get_current_user_or_guest`` and is never
+    ``user`` comes from ``get_external_user_or_guest`` and is never
     None: unauthenticated callers get the synthetic guest user.
     ``loaders`` is built fresh for every request.
     """
@@ -113,12 +116,13 @@ async def get_graphql_context(
     """Build the GraphQL context for one request.
 
     Passed as ``context_getter`` to the router in ``main.py``. Runs
-    the same verifier as REST. When guest mode is off, an
+    the same session verifier as REST, and also accepts API keys,
+    which REST refuses. When guest mode is off, an
     unauthenticated request raises the same 401 REST raises, before
     any resolver runs, with one exception: an operation made only
     of pre-auth fields (sign-in, sign-up, 2FA challenge, refresh,
     setup, demo chat) resolves as the guest user, because those
-    REST entry points are public even with guest mode off and the
+    entry points are public even with guest mode off and the
     login page must be able to reach them. Each such resolver
     enforces its own rules from there.
     """
@@ -142,7 +146,7 @@ async def get_graphql_context(
                 detail="API keys cannot do this. Sign in instead.",
             )
     try:
-        user = await get_current_user_or_guest(
+        user = await get_external_user_or_guest(
             credentials=credentials, api_key=api_key, db=db
         )
     except HTTPException:

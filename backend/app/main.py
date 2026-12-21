@@ -762,7 +762,10 @@ if _QuotaExc is not None:  # pragma: no branch - always true with firestore inst
         return JSONResponse(status_code=429, content={"detail": QUOTA_EXHAUSTED_MESSAGE})
 
 
-# CORS middleware
+# CORS middleware. This governs browser access to the external
+# GraphQL/MCP surfaces only: the REST gate below refuses cross-origin
+# /api/v1 requests outright, whatever CORS_ORIGINS contains, and it
+# runs outside this middleware so a REST preflight is refused too.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
@@ -905,15 +908,136 @@ def _is_session_only_path(method: str, path: str) -> bool:
     return False
 
 
+# ─── REST is internal only ────────────────────────────────────────────
+# Owner rule: REST (/api/v1) is not an exposed API. It is the
+# frontend's own same-origin transport: signed-in session or guest
+# demo, from this deployment's own origin, nothing else. External
+# invocation is GraphQL (/graphql) and MCP (/mcp) with an API key.
+# This gate enforces that on every REST route at once:
+#
+# - An API key on REST (X-API-Key header, or an agos_ Bearer token)
+#   is refused 403, valid or not. Keys work on GraphQL/MCP only.
+# - A cross-origin browser request (Origin or Referer on another
+#   host, or Sec-Fetch-Site cross-site/same-site) is refused 403.
+#   CORS_ORIGINS no longer opens REST to other origins; it only
+#   governs browser access to the external GraphQL/MCP surfaces.
+#
+# Legitimately external triggers stay reachable, and they are
+# webhooks/triggers, not the REST API: POST /api/v1/webhooks/{token}
+# (the per-target token is the secret) and the public workflow form
+# (GET/POST /api/v1/workflows/{id}/form[/submit], rate-limited).
+# The SSO login/callback redirects arrive cross-site from the IdP by
+# design, so they skip the origin check (never the API-key check);
+# their state/code checks still run in the route. Health/readiness
+# live outside /api/v1 and stay public. Guest demo and gallery
+# routes are same-origin frontend traffic and keep working as such.
+
+
+def _host_of_origin(value: str) -> str:
+    """Lowercased host[:port] of an Origin/Referer value, or ""."""
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(value.strip())
+    except ValueError:
+        return ""
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return ""
+    return parts.netloc.lower()
+
+
+def _own_hosts(request: Request) -> set[str]:
+    """Hosts that count as this deployment's own origin.
+
+    The Host header (what the browser actually addressed, proxy
+    included) plus the canonical AGENTOS_PUBLIC_URL host when set.
+    Scheme is not compared: behind a proxy the app may see http
+    while the browser origin is https, and a browser cannot forge
+    an Origin host, so host equality is the check that matters.
+    """
+    hosts = set()
+    host = (request.headers.get("host") or "").strip().lower()
+    if host:
+        hosts.add(host)
+    public_host = _host_of_origin(settings.public_url)
+    if public_host:
+        hosts.add(public_host)
+    return hosts
+
+
+def _is_external_trigger(method: str, rest: str) -> bool:
+    """Webhook/form trigger paths that external systems may call."""
+    import re as _re
+
+    if method == "OPTIONS":
+        # CORS preflight for a browser-based sender of the same paths.
+        return bool(
+            _re.fullmatch(r"/webhooks/[^/]+", rest)
+            or _re.fullmatch(r"/workflows/[^/]+/form(/submit)?", rest)
+        )
+    if method == "POST" and _re.fullmatch(r"/webhooks/[^/]+", rest):
+        return True
+    if method == "GET" and _re.fullmatch(r"/workflows/[^/]+/form", rest):
+        return True
+    if method == "POST" and _re.fullmatch(r"/workflows/[^/]+/form/submit", rest):
+        return True
+    return False
+
+
 @app.middleware("http")
-async def session_only_api_key_gate(request: Request, call_next):
-    if request.headers.get("x-api-key") and _is_session_only_path(
-        request.method, request.url.path
-    ):
+async def rest_internal_only_gate(request: Request, call_next):
+    path = request.url.path
+    prefix = settings.API_V1_PREFIX
+    if path in ("/demo/chat", "/demo/workspace"):
+        rest = "/demo/chat" if path == "/demo/chat" else "/demo/workspace"
+    elif path == prefix or path.startswith(prefix + "/"):
+        rest = path[len(prefix):] or "/"
+    else:
+        return await call_next(request)
+
+    if _is_external_trigger(request.method, rest):
+        return await call_next(request)
+
+    auth = request.headers.get("authorization") or ""
+    bearer = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    if request.headers.get("x-api-key") or bearer.startswith("agos_"):
         return JSONResponse(
             status_code=403,
-            content={"detail": "API keys cannot do this. Sign in instead."},
+            content={
+                "detail": (
+                    "API keys do not work on the internal REST API. "
+                    "Use GraphQL (/graphql) or MCP (/mcp) with your API key."
+                )
+            },
         )
+
+    # SSO redirects arrive from the identity provider cross-site.
+    if not (
+        request.method == "GET" and rest in ("/auth/sso/login", "/auth/sso/callback")
+    ):
+        own = _own_hosts(request)
+        cross_origin = False
+        origin = request.headers.get("origin")
+        if origin and _host_of_origin(origin) not in own:
+            cross_origin = True
+        referer = request.headers.get("referer")
+        if referer and _host_of_origin(referer) not in own:
+            cross_origin = True
+        fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+        if fetch_site in ("cross-site", "same-site"):
+            cross_origin = True
+        if cross_origin:
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "detail": (
+                        "The REST API is internal to this app and only "
+                        "answers same-origin requests. External clients "
+                        "use GraphQL (/graphql) or MCP (/mcp) with an "
+                        "API key."
+                    )
+                },
+            )
     return await call_next(request)
 
 

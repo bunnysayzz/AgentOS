@@ -69,7 +69,7 @@ export default function McpServerSection({ createdKey = null }: { createdKey?: s
           <p className="text-xs text-surface-500 mt-2">
             Transport: Streamable HTTP · Auth: Bearer <code className="font-mono">agos_</code> API key
             (or the <code className="font-mono">MCP_ACCESS_TOKEN</code> shared secret on the server).
-            The same key also works for the GraphQL and REST APIs.
+            The same key also works for the GraphQL API. REST is internal to this app and does not accept API keys.
           </p>
         </div>
 

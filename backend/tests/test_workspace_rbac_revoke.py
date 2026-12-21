@@ -160,7 +160,11 @@ class TestRemovalRevokesAccess:
         ).json()["full_key"]
         url = f"/api/v1/workspaces/{test_workspace['id']}"
         assert (await client.get(url, headers=second_user["auth_headers"])).status_code == 200
-        assert (await client.get(url, headers={"X-API-Key": key})).status_code == 200
+        # The key reaches the workspace over GraphQL (never REST).
+        ws_q = {"query": f'{{ workspace(id: "{test_workspace["id"]}") {{ id }} }}'}
+        body = (await client.post(
+            "/graphql", json=ws_q, headers={"X-API-Key": key})).json()
+        assert "errors" not in body, body
 
         resp = await client.delete(
             f"{url}/members/{second_user['id']}", headers=auth_headers
@@ -169,7 +173,9 @@ class TestRemovalRevokesAccess:
 
         # Same session, same key: both stop reaching this workspace.
         assert (await client.get(url, headers=second_user["auth_headers"])).status_code == 403
-        assert (await client.get(url, headers={"X-API-Key": key})).status_code == 403
+        body = (await client.post(
+            "/graphql", json=ws_q, headers={"X-API-Key": key})).json()
+        assert body.get("errors"), body
         # Their own account and Personal workspace are untouched.
         assert (
             await client.get("/api/v1/workspaces/", headers=second_user["auth_headers"])

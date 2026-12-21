@@ -158,8 +158,8 @@ describe('ApiKeys connect guide', () => {
     queryClient.clear()
     vi.clearAllMocks()
     ;(api.get as any).mockImplementation((url: string) => {
-      // Live data the guide renders from: tools off the MCP server,
-      // models for the curl example, servers for the configured list.
+      // Live data the guide renders from: tools off the MCP server
+      // and servers for the configured list.
       if (url === '/mcp/tools') {
         return Promise.resolve({
           data: [
@@ -172,14 +172,6 @@ describe('ApiKeys connect guide', () => {
             { name: 'memory_search', description: 'Search workspace memory' },
             { name: 'memory_store', description: 'Store a memory entry in a workspace' },
           ],
-        })
-      }
-      if (url === '/mcp/models') {
-        return Promise.resolve({
-          data: {
-            models: [{ id: 'openai/gpt-4o', provider: 'openai', model_name: 'gpt-4o', is_active: true }],
-            total: 1,
-          },
         })
       }
       if (url === '/mcp/servers') {
@@ -221,7 +213,9 @@ describe('ApiKeys connect guide', () => {
     await waitFor(() => expect(screen.getByText('list_workspaces')).toBeInTheDocument())
     fireEvent.click(screen.getByRole('tab', { name: 'curl' }))
     expect(screen.getAllByText(/X-API-Key/).length).toBeGreaterThan(0)
-    expect(screen.getAllByText(/\/api\/v1\/mcp\/chat\/completions/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/\/graphql/).length).toBeGreaterThan(0)
+    // REST is internal only: the guide never shows a REST snippet.
+    expect(screen.queryByText(/\/api\/v1\//)).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('tab', { name: 'Python' }))
     expect(screen.getByText(/streamable_http_client/)).toBeInTheDocument()

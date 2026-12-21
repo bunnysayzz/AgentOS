@@ -14,14 +14,13 @@ import { keys } from '@/api/keys'
  * config per client with a copy button on every snippet, the live app
  * URL filled in, and the just-created key used when one is on screen
  * (otherwise a YOUR_API_KEY placeholder). Only real transports are
- * documented: the /mcp server plus the /api/v1/mcp/chat/completions
- * REST call.
+ * documented: the /mcp server plus a GraphQL call. REST is internal
+ * same-origin frontend transport and never accepts an API key, so
+ * no REST snippet belongs in this guide.
  *
  * Everything on this page is live data, nothing is hardcoded:
  * - the tool list comes from GET /mcp/tools (read off the MCP server
  *   object, so adding a tool changes this guide with no code change),
- * - the model in the curl example is the first active model from
- *   GET /mcp/models,
  * - the configured MCP servers come from the workspace / instance
  *   server lists.
  * The client tabs (Claude Desktop, Cursor, ...) are the only fixed
@@ -31,13 +30,6 @@ import { keys } from '@/api/keys'
 interface McpTool {
   name: string
   description: string
-}
-
-interface McpModel {
-  id: string
-  provider: string
-  model_name: string
-  is_active: boolean
 }
 
 interface CustomMcpServer {
@@ -115,17 +107,6 @@ export default function ApiKeyGuide({ createdKey }: { createdKey: string | null 
   })
   const toolList: McpTool[] = Array.isArray(tools) ? tools : []
 
-  // Live model list - the curl example uses the first active model.
-  // No model configured anywhere yet means the snippet says so with a
-  // YOUR_MODEL placeholder instead of inventing a model name.
-  const { data: modelsData } = useQuery({
-    queryKey: keys.mcpModels(),
-    queryFn: () => api.get<{ models: McpModel[] }>('/mcp/models').then((r) => r.data),
-    retry: false,
-    staleTime: 60_000,
-  })
-  const exampleModel = (modelsData?.models ?? []).find((m) => m.is_active)?.model_name ?? 'YOUR_MODEL'
-
   // Configured MCP servers, live: the selected workspace's servers
   // (which already include instance-level ones), or the instance list
   // when no workspace is selected. A 403 (not a superuser, no
@@ -179,10 +160,10 @@ export default function ApiKeyGuide({ createdKey }: { createdKey: string | null 
       ),
       code: `claude mcp add-json agentos '{"type":"http","url":"${mcpUrl}","headers":{"Authorization":"Bearer ${key}"}}'`,
       inspector: `npx @modelcontextprotocol/inspector`,
-      curl: `curl -X POST ${origin}/api/v1/mcp/chat/completions \\
+      curl: `curl -X POST ${origin}/graphql \\
   -H "X-API-Key: ${key}" \\
   -H "Content-Type: application/json" \\
-  -d '{"model": "${exampleModel}", "messages": [{"role": "user", "content": "Hello"}]}'`,
+  -d '{"query": "{ viewer { id email } workspaces { totalCount } }"}'`,
       python: `import asyncio
 
 import httpx
@@ -207,7 +188,7 @@ async def main():
 asyncio.run(main())`,
       prompt: `Connect to my AgentOS MCP server at ${mcpUrl} using the API key ${key} as a Bearer token. List my workspaces, then list the agents in my first workspace.`,
     }
-  }, [origin, key, exampleModel, exampleTool])
+  }, [origin, key, exampleTool])
 
   return (
     <div className="glass-panel p-5 space-y-5">
@@ -277,7 +258,7 @@ asyncio.run(main())`,
         {tab === 'curl' && (
           <Snippet
             title="Raw API call"
-            hint={`Chat completions over the REST API. Same key, sent as the X-API-Key header.${exampleModel === 'YOUR_MODEL' ? ' No model is configured yet, so the example uses a YOUR_MODEL placeholder - configure a provider first.' : ''}`}
+            hint="GraphQL is the external API. Same key, sent as the X-API-Key header. Swap the query for runAgent, runTeam or invokeMcpTool to invoke your agents."
             text={snippets.curl}
           />
         )}

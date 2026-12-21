@@ -284,21 +284,32 @@ class TestDemotionScopesDown:
         await _add(client, auth_headers, test_workspace["id"],
                    second_user["id"], "admin", monkeypatch)
         key = (await client.post(
-            "/api/v1/api-keys/", json={"name": "admin key"},
+            "/api/v1/api-keys/",
+            json={"name": "admin key", "scopes": ["read", "write", "admin"]},
             headers=second_user["auth_headers"])).json()["full_key"]
-        invites_url = f"/api/v1/workspaces/{test_workspace['id']}/team/invites"
-        assert (await client.get(
-            invites_url, headers={"X-API-Key": key})).status_code == 200
+        # Keys authenticate on GraphQL only; REST refuses them outright.
+        invites_q = (
+            f'{{ invites(workspaceId: "{test_workspace["id"]}") '
+            "{ totalCount } }"
+        )
+        body = (await client.post(
+            "/graphql", json={"query": invites_q},
+            headers={"X-API-Key": key})).json()
+        assert "errors" not in body, body
         resp = await client.patch(
             f"/api/v1/workspaces/{test_workspace['id']}/members/{second_user['id']}",
             json={"role": "member"}, headers=auth_headers)
         assert resp.status_code == 200, resp.text
         # Same key, same session: admin surfaces close, read stays.
-        assert (await client.get(
-            invites_url, headers={"X-API-Key": key})).status_code == 403
-        assert (await client.get(
-            f"/api/v1/workspaces/{test_workspace['id']}",
-            headers={"X-API-Key": key})).status_code == 200
+        body = (await client.post(
+            "/graphql", json={"query": invites_q},
+            headers={"X-API-Key": key})).json()
+        assert body.get("errors"), body
+        body = (await client.post(
+            "/graphql",
+            json={"query": f'{{ workspace(id: "{test_workspace["id"]}") {{ id }} }}'},
+            headers={"X-API-Key": key})).json()
+        assert "errors" not in body, body
 
 
 async def _start_transfer(client, headers, ws, target, monkeypatch, **over):
@@ -390,10 +401,13 @@ class TestTransfer:
                              test_workspace["id"])
         assert roles[second_user["id"]] == "owner"
         assert list(roles.values()).count("owner") == 1
-        # Old owner keys revoked as chosen at initiation.
-        assert (await client.get(
-            f"/api/v1/workspaces/{test_workspace['id']}",
-            headers={"X-API-Key": key})).status_code in (401, 403)
+        # Old owner keys revoked as chosen at initiation: the key no
+        # longer reaches the workspace over GraphQL either.
+        body = (await client.post(
+            "/graphql",
+            json={"query": f'{{ workspace(id: "{test_workspace["id"]}") {{ id }} }}'},
+            headers={"X-API-Key": key})).json()
+        assert body.get("errors"), body
         actions = await _activity(
             client, second_user["auth_headers"], test_workspace["id"])
         for action in ("ownership_transfer_initiated",

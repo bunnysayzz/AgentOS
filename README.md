@@ -75,7 +75,7 @@ on the exact click, and the same capture pipeline lives in
 | Secrets | Encrypted credential storage, workspace and environment scoped |
 | MCP server | A real MCP server at `/mcp` (Streamable HTTP) with 8 tools: list_workspaces, list_agents, run_agent, list_tools, execute_tool, chat, memory_search, memory_store. Connect Claude Desktop, Cursor, Claude Code, or MCP Inspector with an API key from Settings |
 | MCP gateway | Custom MCP servers with Verify Connection, curated marketplace, SSRF guardrail |
-| GraphQL | The external invocation API at `/graphql`: outside clients and AIs run agents, orchestrators, teams and MCP tools with an API key, same auth and workspace checks as REST. Details: [docs/GRAPHQL.md](docs/GRAPHQL.md) |
+| GraphQL | The external invocation API at `/graphql`: outside clients and AIs run agents, orchestrators, teams and MCP tools with an API key. REST is internal only (below). Details: [docs/GRAPHQL.md](docs/GRAPHQL.md) |
 | Execution traces | Node-level tracing for agent, team, and workflow runs, with tokens and cost on every run |
 | Telemetry | Event logging, audit trails, cost and duration dashboards |
 | Logs | Canonical log events with redaction, local tail and search, owner-configured sinks for OTLP, Loki, ClickHouse, OpenSearch, GCP, Azure, AWS, S3 and webhooks. Audit is never sampled. Details: [docs/LOGS.md](docs/LOGS.md) |
@@ -140,8 +140,9 @@ npm run dev                   # -> http://localhost:5173
 ```
 
 `VITE_API_URL` is optional in dev: the Vite server proxies `/api` and
-`/graphql` to the backend on port 8000. Set it only for a split-origin
-deploy. The two auth modes are compared in
+`/graphql` to the backend on port 8000, so the frontend always talks
+to REST same-origin. There is no split-origin frontend deploy: REST
+refuses cross-origin requests (see API and MCP below). The two auth modes are compared in
 [docs/README.md](docs/README.md#auth-modes).
 
 Shortcuts: `make dev-backend`, `make dev-frontend`, `make dev` (both),
@@ -159,7 +160,7 @@ a single URL.
 | `/` | The app (React frontend) |
 | `/gallery` | Public community agent gallery |
 | `/admin` | Backend admin console (interactive API docs) |
-| `/api/v1/*` | The backend API |
+| `/api/v1/*` | Internal REST for the frontend only, same-origin session or guest. Not an external API |
 | `/graphql` | The GraphQL API |
 | `/health` | Health check (`/ready` is the readiness probe) |
 | `/mcp` | The MCP server (Streamable HTTP) |
@@ -202,7 +203,8 @@ Full steps, env vars, and cost notes:
                 |  React frontend  |  pages, one store per domain,
                 |  Vite + TS       |  TanStack Query, live data only
                 +--------+---------+
-                         |  REST /api/v1, GraphQL /graphql, Streamable HTTP /mcp
+                         |  internal REST /api/v1 (frontend, same-origin),
+                         |  GraphQL /graphql + MCP /mcp (external, API key)
                 +--------v---------+
                 |  FastAPI backend |  routers (thin) -> services (logic)
                 |                  |  -> run store, trace store, tool
@@ -229,23 +231,22 @@ external API, scheduled runs, workflow agent nodes, and team member runs.
 
 ## API and MCP
 
-**REST** (base `/api/v1`, interactive docs at `/admin`):
+**REST is internal only.** `/api/v1/*` is the frontend's own
+same-origin transport: signed-in session or guest demo, from this
+deployment's own origin. It is not an exposed API. An API key sent
+to REST is refused 403, and so is any cross-origin browser request,
+whatever `CORS_ORIGINS` contains. Do not build clients against it.
+The only external ingress under `/api/v1` is triggers, not API
+calls: `POST /api/v1/webhooks/{token}` (the per-target token is the
+secret) and the public workflow form
+(`/api/v1/workflows/{id}/form[/submit]`). `/health` and `/ready`
+stay public for orchestrators.
 
-- `POST /agents/{id}/runs`: run an agent. `mode` sync, stream, or
-  background (202 plus run id, optional `webhook_url` for the result)
-- `GET /agents/{id}/runs/{run_id}`: trace read-back for a run
-- `POST /teams/{id}/runs`: same contract for a supervisor team, child
-  runs expanded in the trace
-- `POST /workspaces/{id}/schedules`: one-time or cron schedules for
-  agents and teams
-- `GET /workspaces/{id}/memory/sessions`: session list for the Memory page
-- `GET /mcp/tools`, `GET /mcp/models`: live tool list and model registry
-  for the API key guide
-
-**GraphQL** (`POST /graphql`, same origin): the external invocation
-surface. Outside clients and AIs like Claude invoke AgentOS here with
-an API key, same auth and workspace checks as REST. Internal
-frontend-backend traffic stays on REST.
+**GraphQL** (`POST /graphql`): the external invocation surface.
+Outside clients and AIs like Claude invoke AgentOS here with an API
+key from Settings > API Keys, with the same workspace and scope
+checks the app enforces internally. Run agents, orchestrators and
+teams, call MCP tools, read runs, traces, tokens and cost here.
 
 ```bash
 curl -s http://localhost:8000/graphql \
@@ -310,7 +311,7 @@ API Keys page fills it in from the app you are looking at). Tools:
 | `STORAGE_BACKEND` | | `sqlite` (default in local mode), `firestore` (shared mode), `postgres`, `mysql`, `sql`, or `mongo` |
 | `SECRET_KEY` | Yes | JWT signing secret (`python -c "import secrets; print(secrets.token_urlsafe(32))"`). Generated automatically in local mode |
 | `ENCRYPTION_KEY` | Yes | Secret-encryption key (32+ bytes). Generated automatically in local mode |
-| `CORS_ORIGINS` | | JSON list of allowed frontend origins |
+| `CORS_ORIGINS` | | JSON list of browser origins allowed on the external GraphQL/MCP surfaces. Never opens REST: `/api/v1` is same-origin only |
 | `FIREBASE_PROJECT_ID` | | Firebase project |
 | `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY` | | Firebase service account (production Firestore access) |
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | | Full service-account JSON; preferred over the individual fields above |
@@ -321,7 +322,7 @@ API Keys page fills it in from the app you are looking at). Tools:
 
 | Variable | Required | Description |
 |---|---|---|
-| `VITE_API_URL` | | Backend base URL. Optional: the SPA reads it from the backend's `/config.js` at runtime first, then the build-time value, then the same-origin default `/api/v1` (`http://localhost:8000/api/v1` in dev) |
+| `VITE_API_URL` | | Backend base URL. Optional: the SPA reads it from the backend's `/config.js` at runtime first, then the build-time value, then the same-origin default `/api/v1`. Must stay same-origin: REST refuses cross-origin requests |
 | `VITE_LOCAL_MODE` | | `1` enables local mode in the frontend: no sign-in, local user |
 | `VITE_FIREBASE_API_KEY` | | Firebase web API key, only for Google Sign-In |
 | `VITE_FIREBASE_AUTH_DOMAIN` | | e.g. `your-project.firebaseapp.com` |
@@ -571,7 +572,7 @@ synthesis of the member results.
 - [x] One Settings page with tabs, one reusable tab bar, live API key guide
 - [x] SSO (generic OIDC) and TOTP 2FA
 - [x] Pluggable databases and any S3-compatible storage
-- [x] GraphQL external invocation API: run agents, orchestrators, teams and MCP tools with an API key, same auth and workspace checks as REST
+- [x] GraphQL external invocation API: run agents, orchestrators, teams and MCP tools with an API key. REST is internal same-origin only, API keys and cross-origin requests refused
 
 ## Contributing
 

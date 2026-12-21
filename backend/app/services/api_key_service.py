@@ -204,6 +204,10 @@ def verify_api_key(
     if not full_key or not full_key.startswith("agos_"):
         return None
 
+    # Storage hash for a 192-bit random token (secrets.token_hex(24)
+    # in generate_api_key), not a password: a fast SHA-256 lookup
+    # hash is the right tool here, same as GitHub token storage.
+    # There is no low-entropy secret to stretch.
     key_hash = hashlib.sha256(full_key.encode()).hexdigest()
     now = datetime.now(timezone.utc)
     for row in db.query(API_KEYS, "key_hash", key_hash):
