@@ -349,8 +349,10 @@ class TestMcpToolsInRegistry:
             calls = []
             monkeypatch.setattr(execution_engine, "run_tool", _fake_run_tool(calls))
             got = await mcp_server.execute_tool(ws_id, synthetic, {"q": "cats"})
-            assert got == {"ok": True, "marker": "ran"}, got
-            assert calls == [synthetic]
+            # MCP tools are destructive by default; readOnlyHint
+            # from the server itself never exempts them.
+            assert got["ok"] is False and "destructive" in got["error"], got
+            assert calls == []
             listed = await mcp_server.list_tools(ws_id)
             assert any(t["id"] == synthetic for t in listed)
         finally:
@@ -370,8 +372,8 @@ class TestMcpToolsInRegistry:
             json={"args": {"q": "cats"}},
             headers=auth_headers,
         )
-        assert rest.status_code == 200, rest.text
-        assert calls == [synthetic]
+        assert rest.status_code == 403, rest.text
+        assert calls == []
 
         resp = await client.post(
             "/graphql",
@@ -380,5 +382,5 @@ class TestMcpToolsInRegistry:
         )
         assert resp.status_code == 200, resp.text
         body = resp.json()
-        assert not body.get("errors"), body
-        assert body["data"]["executeTool"]["ok"] is True
+        assert body.get("errors"), body
+        assert calls == []

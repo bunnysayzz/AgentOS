@@ -88,7 +88,7 @@ async def list_schedules(
     target_type: str | None = Query(None, pattern="^(agent|team|orchestrator)$"),
     target_id: str | None = Query(None),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
 ):
     """List schedules in the workspace, soonest next run first."""

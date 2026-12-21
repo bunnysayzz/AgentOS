@@ -5,6 +5,9 @@ export interface ProviderConfig {
   key_hint: string | null
   is_configured: boolean
   base_url: string | null
+  health?: string
+  last_tested_at?: string | null
+  last_error?: string | null
   created_at: string
 }
 

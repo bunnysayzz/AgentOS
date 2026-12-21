@@ -33,7 +33,12 @@ export const keys = {
   workspaceStats: (id: QueryKeyId) => ['workspace-stats', id] as const,
   workspaceMembers: (id: QueryKeyId) => ['workspace-members', id] as const,
   workspaceInvites: (id: QueryKeyId) => ['workspace-invites', id] as const,
+  workspaceActivity: (id: QueryKeyId) => ['workspace-activity', id] as const,
+  workspaceTransfer: (id: QueryKeyId) => ['workspace-transfer', id] as const,
+  workspaceTransferReview: (id: QueryKeyId) => ['workspace-transfer-review', id] as const,
+  securityStatus: ['security-status'] as const,
   workspaceRole: (wsId: QueryKeyId) => ['workspace-role', wsId] as const,
+  trash: (wsId: QueryKeyId) => ['trash', wsId] as const,
   workspaceProviders: (wsId: QueryKeyId) => ['workspace-providers', wsId] as const,
   demoWorkspace: ['demo-workspace'] as const,
 
@@ -43,6 +48,10 @@ export const keys = {
   agentRuns: (wsId: QueryKeyId, agentId: QueryKeyId) => ['agent-runs', wsId, agentId] as const,
   agentExecutions: (agentId: QueryKeyId) => ['agent-executions', agentId] as const,
   agentTemplates: ['agent-templates'] as const,
+  costForecast: (wsId: QueryKeyId, agentId: QueryKeyId) => ['cost-forecast', wsId, agentId] as const,
+  toolDiet: (wsId: QueryKeyId, agentId: QueryKeyId) => ['tool-diet', wsId, agentId] as const,
+  lessons: (wsId: QueryKeyId, agentId: QueryKeyId) => ['lessons', wsId, agentId] as const,
+  shadow: (wsId: QueryKeyId, agentId: QueryKeyId) => ['shadow', wsId, agentId] as const,
 
   // ─── Workflows ───────────────────────────────────────────────────
   workflows: (wsId: QueryKeyId) => ['workflows', wsId] as const,
@@ -92,6 +101,8 @@ export const keys = {
     ['execution-graph', wsId, execId] as const,
   recentExecutions: (wsId: QueryKeyId) => ['recent-executions', wsId] as const,
   auditLogs: (wsId: QueryKeyId) => ['audit-logs', wsId] as const,
+  logStats: ['logs', 'stats'] as const,
+  logSinks: ['logs', 'sinks'] as const,
 
   // ─── Dashboard / profile / account ───────────────────────────────
   dashboardStats: (wsId?: QueryKeyId) =>
@@ -108,6 +119,8 @@ export const keys = {
   deploymentSettings: ['deployment-settings'] as const,
   storageSettings: ['storage-settings'] as const,
   providerConfigs: ['provider-configs'] as const,
+  updateCheck: ['update-check'] as const,
+  instanceVersion: ['instance-version'] as const,
 
   // ─── Budget / MCP / gallery / evals / IaC ────────────────────────
   secrets: (wsId: QueryKeyId) => ['secrets', wsId] as const,
@@ -125,6 +138,9 @@ export const keys = {
   mcpMarketplace: ['mcp-marketplace'] as const,
   customMcpServers: (wsId: QueryKeyId) => ['custom-mcp-servers', wsId] as const,
   connectors: (wsId: QueryKeyId) => ['connectors', wsId] as const,
+  connectorApprovals: (wsId: QueryKeyId) => ['connector-approvals', wsId] as const,
+  knowledgeDocuments: (wsId: QueryKeyId) => ['knowledge-documents', wsId] as const,
+  knowledgeChunks: (wsId: QueryKeyId, docId: QueryKeyId) => ['knowledge-chunks', wsId, docId] as const,
   guideMcpServers: (wsIdOrInstance: string) =>
     ['guide-mcp-servers', wsIdOrInstance] as const,
   publicTools: ['public-tools'] as const,

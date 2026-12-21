@@ -12,7 +12,7 @@ from app.core.db import AttrDict, FirestoreDB, new_id, now_iso
 from app.services import health_features, provider_service
 
 
-def _store_provider(db_session, provider, encrypted_api_key):
+def _store_provider(db_session, provider, encrypted_api_key, **extra):
     db_session.set(
         PROVIDER_CONFIGS,
         provider,
@@ -25,6 +25,7 @@ def _store_provider(db_session, provider, encrypted_api_key):
                 "default_model": "stub-model",
                 "is_active": True,
                 "created_at": now_iso(),
+                **extra,
             }
         ),
     )
@@ -65,9 +66,15 @@ def test_firebase_db_module_is_gone():
 def test_seed_script_that_imported_it_is_gone():
     # The seed script's only job was calls on firestore_db_service, so it
     # went with the module instead of staying behind as a broken import.
-    assert (
-        importlib.util.find_spec("app.scripts.seed_production_firebase") is None
-    )
+    # seed_architecture went too: it seeded a named workspace for one
+    # specific account, which is how that account ended up without a
+    # Personal workspace. The whole app.scripts package is gone now, so
+    # find_spec raises instead of returning None.
+    for mod in ("app.scripts.seed_production_firebase", "app.scripts.seed_architecture"):
+        try:
+            assert importlib.util.find_spec(mod) is None
+        except ModuleNotFoundError:
+            pass
 
 
 # ─── G27: /health/features ───────────────────────────────────────────────
@@ -112,10 +119,11 @@ async def test_features_reports_good_provider_key(client, db_session):
     resp = await client.get("/health/features")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["providers"]["status"] == "ok"
+    # Decrypting is not proof the provider answers: unverified.
+    assert body["providers"]["status"] == "unverified"
     entry = body["providers"]["configured"][0]
     assert entry["provider"] == "openai"
-    assert entry["status"] == "ok"
+    assert entry["status"] == "unverified"
     # The key itself never appears anywhere in the response.
     assert "sk-test-key" not in resp.text
 
@@ -137,7 +145,8 @@ async def test_features_all_healthy_when_key_demo_and_scheduler_ok(
     from app.main import app
 
     _store_provider(
-        db_session, "openai", provider_service._encrypt_key("sk-test-key")
+        db_session, "openai", provider_service._encrypt_key("sk-test-key"),
+        last_tested_at=now_iso(), last_error=None,
     )
     _store_demo_workspace(db_session)
     old_task = getattr(app.state, "scheduler_task", None)
@@ -239,3 +248,49 @@ async def test_collect_reports_store_errors_not_raising(db_session, monkeypatch)
     assert report["providers"]["status"] == "error"
     assert report["demo"]["status"] == "error"
     assert report["scheduler"]["status"] == "unknown"
+
+
+async def test_health_and_api_root_report_settings_version(client):
+    """Every version surface reads settings.VERSION, so a release
+    bump cannot leave /health or the API root reporting an old
+    version (they sat at 0.1.0 through the v0.4.0 release)."""
+    from app.core.config import settings
+
+    health = await client.get("/health")
+    assert health.status_code == 200, health.text
+    assert health.json()["version"] == settings.VERSION
+
+    ready = await client.get("/ready")
+    assert ready.status_code == 200, ready.text
+    assert ready.json()["version"] == settings.VERSION
+
+    root = await client.get("/api/v1/")
+    assert root.status_code == 200, root.text
+    assert root.json()["version"] == settings.VERSION
+
+
+def test_demo_seed_warmup_respects_demo_enabled(monkeypatch):
+    """Boot warmup seeds the demo only when demo mode is on, so
+    /health/features stops reporting demo "missing" after a restart
+    on an ephemeral demo deploy (it seeded lazily on first guest hit).
+    """
+    from app import main as main_module
+    from app.core import deployment
+    from app.services import demo_service
+
+    calls = []
+
+    async def _fake_ensure(db):
+        calls.append(db)
+        return {"id": "demo-ws-1"}
+
+    monkeypatch.setattr(demo_service, "ensure_demo_workspace", _fake_ensure)
+    monkeypatch.setattr(main_module, "make_db", lambda: "db")
+
+    monkeypatch.setattr(deployment, "is_demo_enabled", lambda db=None: False)
+    main_module._seed_demo_workspace_sync()
+    assert calls == []
+
+    monkeypatch.setattr(deployment, "is_demo_enabled", lambda db=None: True)
+    main_module._seed_demo_workspace_sync()
+    assert calls == ["db"]

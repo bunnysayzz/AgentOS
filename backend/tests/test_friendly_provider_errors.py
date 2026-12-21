@@ -52,7 +52,7 @@ class _FakeClient:
     async def __aexit__(self, *args):
         return False
 
-    async def post(self, url, json=None, headers=None):
+    async def post(self, url, json=None, headers=None, **kwargs):
         self.captured_url = url
         self.captured_headers = headers or {}
         return httpx.Response(
@@ -72,7 +72,7 @@ class _FakeClient:
 
 async def test_call_google_sends_real_key(monkeypatch):
     fake = _FakeClient()
-    monkeypatch.setattr(mcp_service.httpx, "AsyncClient", lambda timeout=60: fake)
+    monkeypatch.setattr(mcp_service.httpx, "AsyncClient", lambda timeout=60, **kwargs: fake)
 
     key = "sk-realsecretkey1234567890"
     result = await mcp_service._call_google(
@@ -100,14 +100,14 @@ async def test_call_openai_compatible_401_is_friendly(monkeypatch):
         async def __aexit__(self, *args):
             return False
 
-        async def post(self, url, headers=None, json=None):
+        async def post(self, url, headers=None, json=None, **kwargs):
             return httpx.Response(
                 401,
                 json={"error": {"message": "Incorrect API key provided: sk-LEAKED"}},
             )
 
     monkeypatch.setattr(
-        mcp_service.httpx, "AsyncClient", lambda timeout=60: _FakeClient401()
+        mcp_service.httpx, "AsyncClient", lambda timeout=60, **kwargs: _FakeClient401()
     )
 
     try:

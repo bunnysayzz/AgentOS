@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAuthStore } from '@/stores/authStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { clearPersistedQueryCache } from '@/query/client'
 
 /**
  * Guest mode and signed-in mode are independent: each loads only its own
@@ -25,6 +26,7 @@ export default function AuthModeReset() {
     prevRef.current = isAuthenticated
     useWorkspaceStore.getState().clearSelectedWorkspace()
     queryClient.clear()
+    clearPersistedQueryCache()
   }, [isAuthenticated, queryClient])
   return null
 }

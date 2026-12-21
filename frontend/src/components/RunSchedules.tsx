@@ -235,7 +235,7 @@ export default function RunSchedules({
             <button
               type="button"
               onClick={() => setShowCreate(false)}
-              className="btn-secondary flex-1"
+              className="btn-secondary"
             >
               Cancel
             </button>
@@ -243,7 +243,7 @@ export default function RunSchedules({
               type="button"
               onClick={() => create()}
               disabled={!canCreate || creating}
-              className="btn-primary flex-1"
+              className="btn-primary"
             >
               {creating ? 'Creating...' : 'Create schedule'}
             </button>

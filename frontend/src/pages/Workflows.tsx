@@ -21,6 +21,7 @@ import { CRON_PRESETS } from '@/components/cronPresets'
 const DEFAULT_FORM = { name: '', description: '', trigger_type: 'manual', schedule_cron: '' }
 import { useIsGuest } from '@/utils/guest'
 import { keys } from '@/api/keys'
+import { deletedWithUndo } from '@/utils/trash'
 
 export default function Workflows() {
   const wsId = useWorkspaceId()
@@ -93,10 +94,18 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
   // never itself. Admin only (the API enforces it).
   const { mutate: deleteWorkflow } = useMutation({
     mutationFn: (id: string) => api.delete(`/workspaces/${wsId}/workflows/${id}`),
-    onSuccess: () => {
+    onSuccess: (_data, id) => {
       qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
       qc.invalidateQueries({ queryKey: keys.dashboardStats() })
-      toast.success('Workflow deleted', 'The workflow was deleted.')
+      deletedWithUndo({
+        workspaceId: wsId, type: 'workflow', id,
+        title: 'Workflow moved to trash',
+        message: 'Restore it from Trash any time. It comes back as a draft.',
+        onRestored: () => {
+          qc.invalidateQueries({ queryKey: keys.workflows(wsId) })
+          qc.invalidateQueries({ queryKey: keys.trash(wsId) })
+        },
+      })
     },
     onError: (err: unknown) => toast.error('Could not delete workflow', apiErrorMessage(err)),
   })
@@ -138,7 +147,7 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
                 {canAdmin && (
                   <button
                     type="button"
-                    onClick={(e) => { e.stopPropagation(); confirm.danger('Delete workflow?', `Delete "${wf.name}"? This cannot be undone.`, async () => deleteWorkflow(wf.id), 'Delete workflow') }}
+                    onClick={(e) => { e.stopPropagation(); confirm.danger('Delete workflow?', `Delete "${wf.name}"? It moves to Trash and can be restored there as a draft.`, async () => deleteWorkflow(wf.id), 'Delete workflow') }}
                     className="p-2 rounded-lg text-surface-500 hover:text-red-400 hover:bg-red-500/10 transition-all"
                     title="Delete workflow"
                     aria-label={`Delete ${wf.name}`}
@@ -158,8 +167,8 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
           onClose={() => setShowCreate(false)}
           footer={
             <>
-              <button onClick={() => setShowCreate(false)} className="btn-secondary flex-1">Cancel</button>
-              <button onClick={() => create(form)} disabled={!form.name.trim() || creating} className="btn-primary flex-1 flex items-center justify-center gap-2">
+              <button onClick={() => setShowCreate(false)} className="btn-secondary">Cancel</button>
+              <button onClick={() => create(form)} disabled={!form.name.trim() || creating} className="btn-primary flex items-center justify-center gap-2">
                 {creating ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><PlusIcon size={16} />Create</>}
               </button>
             </>

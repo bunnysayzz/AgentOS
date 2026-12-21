@@ -285,7 +285,7 @@ class TestToolBinding:
         assert TOKEN not in json.dumps(resp.json())
         for tool in connector_tools:
             assert tool["parameters"]["connector_connection_id"] == connection["id"]
-            assert tool["auth_config"] is None
+            assert "auth_config" not in tool and tool["has_auth_config"] is False
 
         rows = {
             r["parameters"]["connector_action"]: r
@@ -431,10 +431,77 @@ class TestIsolation:
     ):
         if _local_mode():
             pytest.skip("shared mode only")
+        # A guest on a non-demo workspace gets the sign-in hint, same
+        # as the other guest-readable lists (agents, tools).
         resp = await client.get(
             f"/api/v1/workspaces/{test_workspace['id']}/connectors"
         )
+        assert resp.status_code == 403
+        assert "Sign in" in resp.json()["detail"]
+
+    async def test_guest_reads_catalog_on_demo_workspace(self, client):
+        """The Connectors page shows guests the catalog with a
+        sign-in link instead of a connect button, so the catalog
+        read must work on the public demo workspace. It carries no
+        credentials and no connections."""
+        if _local_mode():
+            pytest.skip("shared mode only")
+        demo = await client.get("/api/v1/demo/workspace")
+        assert demo.status_code == 200, demo.text
+        resp = await client.get(
+            f"/api/v1/workspaces/{demo.json()['id']}/connectors"
+        )
+        assert resp.status_code == 200, resp.text
+        connectors = resp.json()["connectors"]
+        assert {c["id"] for c in connectors} == {
+            "http", "github", "slack", "telegram", "discord",
+            "notion", "google", "postgres",
+        }
+        for connector in connectors:
+            assert connector["connected"] is False
+            assert connector["connections"] == []
+        assert TOKEN not in resp.text
+
+    async def test_guest_cannot_connect_test_or_run_on_demo(self, client):
+        """Guest catalog read does not open the write paths."""
+        if _local_mode():
+            pytest.skip("shared mode only")
+        demo = await client.get("/api/v1/demo/workspace")
+        demo_id = demo.json()["id"]
+        resp = await client.post(
+            f"/api/v1/workspaces/{demo_id}/connectors/github/connect",
+            json={"credentials": {"token": TOKEN}},
+        )
         assert resp.status_code == 401
+        resp = await client.post(
+            f"/api/v1/workspaces/{demo_id}/connectors/"
+            "connections/some-id/test"
+        )
+        assert resp.status_code == 401
+        resp = await client.post(
+            f"/api/v1/workspaces/{demo_id}/connectors/"
+            "connections/some-id/actions/list_repos",
+            json={"params": {}},
+        )
+        assert resp.status_code == 401
+        resp = await client.delete(
+            f"/api/v1/workspaces/{demo_id}/connectors/connections/some-id"
+        )
+        assert resp.status_code == 401
+
+    async def test_signed_in_catalog_on_demo_is_404(
+        self, client, auth_headers
+    ):
+        """Demo is guest-only: signed-in callers get 404 on the
+        catalog too, same as agents/stats demo reads."""
+        if _local_mode():
+            pytest.skip("shared mode only")
+        demo = await client.get("/api/v1/demo/workspace")
+        resp = await client.get(
+            f"/api/v1/workspaces/{demo.json()['id']}/connectors",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 404
 
     async def test_unknown_action_and_bad_params(
         self, client, auth_headers, test_workspace
@@ -466,7 +533,7 @@ class TestHttpConnector:
         upstream.add("POST", "93.184.216.34/echo", {"echo": True})
         connection = await connect(
             client, auth_headers, test_workspace, "http",
-            {"api_key": TOKEN, "auth_header": "X-Api-Key"},
+            {"api_key": TOKEN, "auth_header": "X-Api-Key", "base_url": "https://93.184.216.34"},
         )
         outcome = await run_action(
             client, auth_headers, test_workspace, connection["id"], "request",
@@ -509,7 +576,7 @@ class TestHttpConnector:
         upstream.add("GET", "93.184.216.34/redir", {}, status=302,
                      headers={"location": "http://127.0.0.1/admin"})
         connection = await connect(
-            client, auth_headers, test_workspace, "http", {"api_key": TOKEN}
+            client, auth_headers, test_workspace, "http", {"api_key": TOKEN, "base_url": "https://93.184.216.34"}
         )
         outcome = await run_action(
             client, auth_headers, test_workspace, connection["id"], "request",
@@ -524,7 +591,7 @@ class TestHttpConnector:
         upstream.add("GET", "93.184.216.34/fail",
                      {"message": f"bad key {TOKEN}"}, status=401)
         connection = await connect(
-            client, auth_headers, test_workspace, "http", {"api_key": TOKEN}
+            client, auth_headers, test_workspace, "http", {"api_key": TOKEN, "base_url": "https://93.184.216.34"}
         )
         outcome = await run_action(
             client, auth_headers, test_workspace, connection["id"], "request",
@@ -1155,7 +1222,7 @@ class TestHttpBaseUrlAndRedirects:
         upstream.add("GET", "8.8.8.8/target", {"landed": True})
         connection = await connect(
             client, auth_headers, test_workspace, "http",
-            {"api_key": TOKEN},
+            {"api_key": TOKEN, "base_url": "https://93.184.216.34"},
         )
         out = await run_action(
             client, auth_headers, test_workspace, connection["id"],

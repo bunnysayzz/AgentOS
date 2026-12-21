@@ -93,7 +93,17 @@ class _FakeCollectionRef:
                 if op == "==" and data.get(field) != value:
                     ok = False
                     break
-                if op == ">=" and (data.get(field) or "") < value:
+                if op in ("<", "<=", ">", ">="):
+                    actual = data.get(field)
+                    if actual is None or not {
+                        "<": actual < value,
+                        "<=": actual <= value,
+                        ">": actual > value,
+                        ">=": actual >= value,
+                    }[op]:
+                        ok = False
+                        break
+                if op == "!=" and data.get(field) == value:
                     ok = False
                     break
             if ok:

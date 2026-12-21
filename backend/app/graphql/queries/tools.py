@@ -112,7 +112,7 @@ async def resolve_tool_executions(
     )
     return build_connection(
         ToolExecutionConnection,
-        [ToolExecution.from_row(execution) for execution in rows],
+        [ToolExecution.from_row(execution, redact_content=ctx.is_guest) for execution in rows],
         total,
         info,
         before=before,

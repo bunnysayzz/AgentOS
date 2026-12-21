@@ -426,7 +426,7 @@ class TestDashboardParity:
         rest = await _rest_dashboard_stats(client, auth_headers, ws_id)
         gql = await _gql_dashboard_stats(client, auth_headers, ws_id)
         _assert_dashboard_matches(rest, gql)
-        assert gql["workspaceCount"] == 1
+        assert gql["workspaceCount"] == 2
         assert gql["workspace"]["agentCount"] == 2
 
     async def test_dashboard_stats_no_workspace_arg_matches_rest(
@@ -435,7 +435,9 @@ class TestDashboardParity:
         rest = await _rest_dashboard_stats(client, auth_headers, None)
         gql = await _gql_dashboard_stats(client, auth_headers, None)
         _assert_dashboard_matches(rest, gql)
-        assert gql["firstWs"] == test_workspace["id"]
+        # No arg means Personal, the signed-in default, on both surfaces.
+        assert gql["firstWs"] == rest["first_ws"]
+        assert gql["firstWs"] != test_workspace["id"]
 
     async def test_dashboard_stats_stale_workspace_falls_back_like_rest(
         self, client, auth_headers, test_workspace
@@ -446,7 +448,8 @@ class TestDashboardParity:
         rest = await _rest_dashboard_stats(client, auth_headers, phantom)
         gql = await _gql_dashboard_stats(client, auth_headers, phantom)
         _assert_dashboard_matches(rest, gql)
-        assert gql["firstWs"] == test_workspace["id"]
+        assert gql["firstWs"] == rest["first_ws"]
+        assert gql["firstWs"] != test_workspace["id"]
 
     async def test_dashboard_stats_guest_matches_rest(self, client, test_workspace):
         # No demo workspace is seeded in the fake Firestore, so both

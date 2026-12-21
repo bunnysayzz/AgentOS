@@ -6,11 +6,25 @@ without a Firebase project): passwords are bcrypt-hashed and stored on
 the user doc, and the API issues local JWTs. Users are auto-created on
 first authenticated request, and the configured FIRST_SUPERUSER_EMAIL is
 promoted to superuser automatically.
+
+Email ownership rule, same on every path: an account is created,
+linked to a provider, given an invite, or promoted to admin only for a
+verified email. Firebase/SSO must carry a true ``email_verified``
+claim (missing counts as unverified), and the provider subject
+(Firebase uid, OIDC sub+issuer) binds to the account immutably: a
+different subject for the same email is refused, never overwritten.
+Without this, anyone could register an unverified account with
+someone else's email and pre-claim their invite or the admin seat.
+Local password accounts have no mail verification, so a plain local
+signup is unverified: it cannot claim admin by email match or accept
+an invite by id. The first account on an empty install and the
+setup-token admin claim are operator-proved, so those are verified,
+and a local invitee proves the email with the invite link token.
 """
 
 from typing import Any
 
-from app.core.collections import USERS
+from app.core.collections import TEAM_INVITES, USERS
 from app.core.config import settings
 from app.core.db import AnyDB, AttrDict, now_iso
 from app.core.security import hash_password, verify_password
@@ -47,6 +61,24 @@ class UserNotFoundError(AuthError):
         super().__init__("User not found", status_code=404)
 
 
+class EmailNotVerifiedError(AuthError):
+    """The provider did not verify this email, so nothing is claimed."""
+
+    def __init__(self):
+        super().__init__(
+            "Verify your email address first, then sign in again. "
+            "Accounts, invites and admin access need a verified email.",
+            status_code=403,
+        )
+
+
+class ProviderSubjectMismatchError(AuthError):
+    """This email or provider subject is already bound elsewhere."""
+
+    def __init__(self, message: str):
+        super().__init__(message, status_code=403)
+
+
 _FALSY_STRINGS = {"", "none", "null", "nan", "undefined"}
 
 
@@ -72,6 +104,24 @@ def _as_bool(value: Any, default: bool = False) -> bool:
     return bool(value)
 
 
+def _claim_verified(value: Any) -> bool:
+    """True only for an explicit verified claim.
+
+    Missing, null, false, or anything unrecognized is unverified.
+    Some IdPs send the string "true", so that one spelling counts;
+    a truthy accident never does.
+    """
+    if value is True:
+        return True
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes")
+    return False
+
+
+#: Public name for callers that pre-check a claim (admin setup).
+claim_verified = _claim_verified
+
+
 def normalize_user(user: dict) -> dict:
     """Sanitize a Firestore user doc so API schemas can validate it.
 
@@ -90,6 +140,9 @@ def normalize_user(user: dict) -> dict:
     user.pop("totp_secret", None)
     user.pop("totp_pending_secret", None)
     user.pop("totp_backup_codes", None)
+    user.pop("totp_last_counter", None)
+    user.pop("totp_failed_attempts", None)
+    user.pop("totp_locked_until", None)
     user.setdefault("totp_enabled", False)
     user["full_name"] = _clean_str(user.get("full_name"))
     user["avatar_url"] = _clean_str(user.get("avatar_url"))
@@ -149,6 +202,27 @@ def _unique_username(db: AnyDB, base: str) -> str:
     return candidate
 
 
+def has_pending_invite(db: AnyDB, email: str) -> bool:
+    """True when a live workspace invite is addressed to this email.
+
+    An invite is the operator-approved way in while public
+    registration is closed, so a pending, unexpired invite bypasses
+    the closed-registration gate for that exact email. Expired,
+    accepted or declined invites do not.
+    """
+    email = (email or "").strip().lower()
+    if not email:
+        return False
+    for row in db.query(TEAM_INVITES, "email", email):
+        if row.get("status") != "pending":
+            continue
+        expires_at = row.get("expires_at")
+        if expires_at and str(expires_at) <= now_iso():
+            continue
+        return True
+    return False
+
+
 class RegistrationClosedError(ValueError):
     """Raised when a brand-new user signs in while registration is closed.
 
@@ -169,16 +243,23 @@ def get_or_create_user_from_firebase(db: AnyDB, fb: dict) -> dict:
     superuser on first sign-in - Firebase owns the account, so the setup
     can only nominate, and the promotion lands when that email signs in.
     """
-    email = fb.get("email") or f"{fb.get('uid', 'user')}@agentos.studio"
-    full_name = fb.get("name") or fb.get("email", "").split("@")[0]
+    email = (fb.get("email") or "").strip().lower()
+    if not email or "@" not in email:
+        raise AuthError(
+            "Your sign-in did not include an email address, so no account "
+            "can be created.",
+            status_code=403,
+        )
+    full_name = fb.get("name") or email.split("@")[0]
     return _get_or_create_external_user(
         db,
         email=email,
         full_name=full_name,
         avatar_url=fb.get("picture"),
-        is_verified=bool(fb.get("email_verified")),
+        is_verified=_claim_verified(fb.get("email_verified")),
         provider_field="firebase_uid",
         provider_value=fb.get("uid"),
+        provider_label="Firebase",
     )
 
 
@@ -193,16 +274,18 @@ def get_or_create_user_from_sso(db: AnyDB, sso: dict) -> dict:
     duplicated. Same registration rule as Firebase: registration must
     be open, or the email is the nominated admin.
     """
-    email = sso.get("email") or ""
+    email = (sso.get("email") or "").strip().lower()
     full_name = sso.get("name") or email.split("@")[0]
     return _get_or_create_external_user(
         db,
         email=email,
         full_name=full_name,
         avatar_url=sso.get("picture"),
-        is_verified=bool(sso.get("email_verified", True)),
+        # Missing email_verified means unverified, never assumed true.
+        is_verified=_claim_verified(sso.get("email_verified")),
         provider_field="oidc_sub",
         provider_value=sso.get("sub"),
+        provider_label="SSO",
         extra_fields={"oidc_issuer": sso.get("issuer")},
     )
 
@@ -216,26 +299,97 @@ def _get_or_create_external_user(
     is_verified: bool,
     provider_field: str,
     provider_value: Any,
+    provider_label: str,
     extra_fields: dict | None = None,
 ) -> dict:
     """Shared Firebase/SSO login: find by email or create, refresh profile.
 
-    First-admin promotion: besides ``FIRST_SUPERUSER_EMAIL``, the email
-    nominated as admin by first-run setup (/setup) is promoted to
-    superuser on first sign-in - the external provider owns the
-    account, so the setup can only nominate, and the promotion lands
-    when that email signs in.
+    The email must be verified by the provider before anything is
+    created, linked, or promoted: an unverified claim proves nothing
+    about who owns the address, so it cannot pre-claim an account, an
+    invite, or the admin seat. The provider subject binds immutably:
+    once stored, a different subject for the same email (or the same
+    subject arriving with a different email) is refused, never
+    overwritten. First-admin promotion (``FIRST_SUPERUSER_EMAIL`` or
+    the setup-nominated admin) lands only on this verified path.
     """
     from app.core import deployment
+
+    email = (email or "").strip().lower()
+    subject = str(provider_value or "").strip()
+    if not subject:
+        raise AuthError(
+            f"Your {provider_label} sign-in did not include a stable "
+            "account id, so no account can be created.",
+            status_code=403,
+        )
+    if not is_verified:
+        raise EmailNotVerifiedError()
 
     admin_email = deployment.get_admin_email(db)
     is_superuser = bool(
         settings.FIRST_SUPERUSER_EMAIL
-        and email.lower() == settings.FIRST_SUPERUSER_EMAIL.lower()
-    ) or bool(admin_email and email.lower() == admin_email.lower())
+        and email == settings.FIRST_SUPERUSER_EMAIL.lower()
+    ) or bool(admin_email and email == admin_email.lower())
+
+    # The subject is the identity. If it is already bound to an account
+    # under a different email, this is an email change or a mix-up at
+    # the provider: refuse instead of minting a second account or
+    # moving the binding. OIDC subjects are only unique per issuer.
+    issuer = (extra_fields or {}).get("oidc_issuer")
+    for row in db.query(USERS, provider_field, subject):
+        if row.get("deleted_at"):
+            continue
+        if provider_field == "oidc_sub" and issuer and row.get("oidc_issuer"):
+            if str(row.get("oidc_issuer")) != str(issuer):
+                continue
+        if (row.get("email") or "").strip().lower() != email:
+            raise ProviderSubjectMismatchError(
+                f"This {provider_label} account is already linked to a "
+                "different email address. Sign in with that email, or ask "
+                "the operator to relink the account."
+            )
 
     user = get_user_by_email(db, email)
     if user is not None:
+        bound = str(user.get(provider_field) or "").strip()
+        if bound and bound != subject:
+            raise ProviderSubjectMismatchError(
+                f"This email is already linked to a different "
+                f"{provider_label} account. Sign in with the original "
+                "account, or ask the operator to relink it."
+            )
+        if (
+            provider_field == "oidc_sub"
+            and bound
+            and issuer
+            and user.get("oidc_issuer")
+            and str(user.get("oidc_issuer")) != str(issuer)
+        ):
+            raise ProviderSubjectMismatchError(
+                "This email is already linked to a different SSO "
+                "provider. Sign in with the original provider, or ask "
+                "the operator to relink it."
+            )
+        if not bound and not user.get("is_verified"):
+            # Linking a verified identity onto an unverified account
+            # that already holds credentials (a local password or
+            # another provider) would hand the verified owner an
+            # account someone else may still hold keys to, and hand
+            # that someone a verified account. Refuse; the operator
+            # deletes the pre-claimed row and the owner signs in fresh.
+            raw = db.get(USERS, user["id"]) or {}
+            other_credential = bool(
+                raw.get("password_hash")
+                or raw.get("firebase_uid")
+                or raw.get("oidc_sub")
+            )
+            if other_credential:
+                raise ProviderSubjectMismatchError(
+                    "An unverified account already exists for this email "
+                    "and cannot be linked automatically. Ask the operator "
+                    "to remove it, then sign in again."
+                )
         # Refresh profile details and login bookkeeping. Google sign-in
         # supplies name/picture in the token claims - always adopt them when
         # the stored value is missing/placeholder ("None"), and keep a
@@ -250,13 +404,12 @@ def _get_or_create_external_user(
             updates["avatar_url"] = avatar_url
         if full_name and not user.get("full_name"):
             updates["full_name"] = full_name
-        # Reflect the token's real verification state: Google accounts are
-        # always verified; email signups aren't until they click the link.
-        updates["is_verified"] = bool(is_verified)
-        # FIRST_SUPERUSER_EMAIL promotion is idempotent - re-apply on every
-        # login so legacy accounts created before this rule get promoted.
+        # The claim is verified (checked above), so the account is too.
+        updates["is_verified"] = True
+        # Admin promotion is idempotent on the verified path - re-apply
+        # on every login so legacy accounts get promoted once verified.
         updates["is_superuser"] = is_superuser or bool(user.get("is_superuser"))
-        updates[provider_field] = provider_value
+        updates[provider_field] = subject
         if extra_fields:
             updates.update(extra_fields)
         user.update(updates)
@@ -267,18 +420,18 @@ def _get_or_create_external_user(
     # New account: registration must be open on this deployment. The
     # default is closed; the operator opens it from first-run setup or
     # the Admin UI. Checked only on creation, so closing registration
-    # never locks out an existing user. The email nominated as admin by
-    # first-run setup is always allowed in: closing registration must
-    # never lock out the admin themselves.
+    # never locks out an existing user. The verified admin email and a
+    # pending invite for this verified email are always allowed in.
     if (
         not deployment.is_registration_open(db)
-        and email.lower() != (admin_email or "").lower()
+        and email != (admin_email or "").lower()
+        and not has_pending_invite(db, email)
     ):
         raise RegistrationClosedError(
             "Registration is closed on this deployment. Ask the operator for an invite."
         )
 
-    username = _unique_username(db, (email or "").split("@")[0] or "user")
+    username = _unique_username(db, email.split("@")[0] or "user")
     user = AttrDict(
         {
             "id": _new_user_id(db),
@@ -288,10 +441,10 @@ def _get_or_create_external_user(
             "avatar_url": _clean_str(avatar_url),
             "is_active": True,
             "is_superuser": is_superuser,
-            "is_verified": bool(is_verified),
+            "is_verified": True,
             "last_login_at": now_iso(),
             "failed_login_attempts": 0,
-            provider_field: provider_value,
+            provider_field: subject,
             **(extra_fields or {}),
         }
     )
@@ -321,7 +474,12 @@ def validate_local_password(db: AnyDB, password: str) -> None:
 
 
 def create_local_user(
-    db: AnyDB, email: str, password: str, full_name: str | None = None
+    db: AnyDB,
+    email: str,
+    password: str,
+    full_name: str | None = None,
+    *,
+    operator_claimed: bool = False,
 ) -> dict:
     """Create a user with a local (bcrypt) password - Firebase-less auth.
 
@@ -329,9 +487,16 @@ def create_local_user(
     first-user-is-admin pattern Open WebUI and Dify use), which is what
     bootstraps a Firebase-less server: there is no admin to invite yet.
     After that, registration follows the same closed-by-default rule as
-    Firebase signups, except the admin email nominated by first-run setup
-    is always allowed in. Local accounts are verified at creation: the
-    user chose the password, so there is no email link to click.
+    Firebase signups, with a pending invite as the way in.
+
+    A local signup proves nothing about email ownership (there is no
+    mail verification on this path), so it starts unverified and an
+    email match alone never grants admin: signing up with the
+    nominated admin address must not claim the admin seat. Only the
+    first account and ``operator_claimed`` (the setup-token admin
+    claim in /admin/setup) are verified and superuser. An unverified
+    local account verifies later by accepting its invite link token
+    or linking a verified Firebase/SSO identity.
     """
     from app.core import deployment
 
@@ -343,24 +508,31 @@ def create_local_user(
     validate_local_password(db, password)
 
     is_first_user = db.count(USERS) == 0
-    admin_email = deployment.get_admin_email(db)
-    if not is_first_user:
+    # First-account bootstrap is only for a fresh install that still
+    # needs its operator. It must never fire on a public demo or after
+    # setup already completed (headless AGENTOS_ADMIN_EMAIL bootstrap):
+    # on an ephemeral database every restart empties the user table, so
+    # an unconditional first-user rule would hand superuser to the
+    # first visitor after each restart despite closed registration.
+    bootstrap_allowed = bool(
+        is_first_user
+        and not operator_claimed
+        and not settings.is_demo_mode
+        and not deployment.is_setup_completed(db)
+    )
+    if not bootstrap_allowed and not operator_claimed:
         if (
             not deployment.is_registration_open(db)
-            and email != (admin_email or "").lower()
+            and not has_pending_invite(db, email)
         ):
             raise RegistrationClosedError(
                 "Registration is closed on this deployment. Ask the operator for an invite."
             )
 
-    is_superuser = bool(
-        is_first_user
-        or (
-            settings.FIRST_SUPERUSER_EMAIL
-            and email == settings.FIRST_SUPERUSER_EMAIL.lower()
-        )
-        or (admin_email and email == admin_email.lower())
-    )
+    # Admin only where ownership is proved: first-account bootstrap or
+    # the operator's setup-token claim. Never by email match alone.
+    is_superuser = bool(bootstrap_allowed or operator_claimed)
+    is_verified = bool(bootstrap_allowed or operator_claimed)
     username = _unique_username(db, email.split("@")[0] or "user")
     user = AttrDict(
         {
@@ -371,7 +543,7 @@ def create_local_user(
             "avatar_url": None,
             "is_active": True,
             "is_superuser": is_superuser,
-            "is_verified": True,
+            "is_verified": is_verified,
             "last_login_at": now_iso(),
             "failed_login_attempts": 0,
             "firebase_uid": None,
@@ -379,7 +551,7 @@ def create_local_user(
         }
     )
     db.add(USERS, user)
-    if is_first_user:
+    if bootstrap_allowed:
         # Bootstrap complete: a Firebase-less install now has its admin,
         # so first-run setup is done even if the wizard never ran.
         try:
@@ -427,6 +599,11 @@ def _preserve_password_hash(db: AnyDB, user: dict) -> None:
             user["totp_pending_secret"] = raw["totp_pending_secret"]
         if raw.get("totp_backup_codes") is not None:
             user["totp_backup_codes"] = raw["totp_backup_codes"]
+        # Replay/lockout state must survive a normalized-user write
+        # back too, or the next login would reset both.
+        for field in ("totp_last_counter", "totp_failed_attempts", "totp_locked_until"):
+            if raw.get(field) is not None:
+                user[field] = raw[field]
 
 
 def _new_user_id(db: AnyDB) -> str:
@@ -439,11 +616,39 @@ def _new_user_id(db: AnyDB) -> str:
             return candidate
 
 
+class EmailChangeNotAllowedError(AuthError):
+    """Profile updates cannot change the account email."""
+
+    def __init__(self):
+        super().__init__(
+            "Email cannot be changed from profile settings. "
+            "Sign in with the new email through your identity provider, "
+            "or ask an admin.",
+            status_code=400,
+        )
+
+
 def update_user(db: AnyDB, user_id: str, updates: dict) -> dict | None:
-    """Apply partial updates to a user document."""
+    """Apply partial profile updates to a user document.
+
+    Only display fields are writable here. Email is identity, not
+    profile: an unverified email change would let an account claim
+    invites and admin seats addressed to someone else, so a
+    different email is refused and the same email is a no-op.
+    Privilege flags are never writable through this path.
+    """
     user = get_user_by_id(db, user_id)
     if user is None:
         return None
+    updates = dict(updates or {})
+    if "email" in updates:
+        new_email = str(updates.pop("email") or "").strip().lower()
+        if new_email and new_email != str(user.get("email") or "").strip().lower():
+            raise EmailChangeNotAllowedError()
+    updates = {
+        k: v for k, v in updates.items()
+        if k in ("full_name", "avatar_url", "username")
+    }
     # Never let an empty string or the literal "None" overwrite a real value.
     for field in ("full_name", "avatar_url", "username"):
         if field in updates:

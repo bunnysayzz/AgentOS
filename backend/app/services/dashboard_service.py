@@ -39,6 +39,17 @@ async def _run_concurrent(*coros: Coroutine):
     )
 
 
+def _provider_ready(config: dict) -> bool:
+    """Active and carrying a usable key. A named provider with no key
+    is not configured in any sense a user can act on."""
+    if not config.get("is_active") or not config.get("encrypted_api_key"):
+        return False
+    try:
+        return bool(provider_service.get_api_key_for_provider(config))
+    except Exception:
+        return False
+
+
 async def get_dashboard_stats(
     db: AnyDB,
     user: dict | None,
@@ -125,7 +136,10 @@ async def _compute_dashboard_stats(
             mcp_service.get_available_models(db),
             _workspace_stats(db, ws_id, days),
         )
-        demo_providers = sum(1 for c in provider_configs if c.get("is_active"))
+        # A provider row can be active with no key (the public demo seeds
+        # one that way). Counting it said a provider was ready while chat
+        # answered no key, so only active rows with a usable key count.
+        demo_providers = sum(1 for c in provider_configs if _provider_ready(c))
         return {
             "workspaces": [{"id": ws_id, "name": demo.get("name"), "role": "guest"}],
             "workspace_count": 1,
@@ -144,8 +158,11 @@ async def _compute_dashboard_stats(
         }
 
     # ─── Global stats ────────────────────────────────────────────────────
-    workspaces, _total = await workspace_service.list_user_workspaces(db, user)
-    workspace_count = len(workspaces)
+    # Full list, not the default 50-row page: workspace_count must
+    # match the switcher, and usage must cover every workspace.
+    workspaces, workspace_count = await workspace_service.list_user_workspaces(
+        db, user, page_size=1000
+    )
 
     # LLM call usage over the window (date-bounded scan - never the full
     # collection). Scoped to the user's own workspaces: the old code read
@@ -209,7 +226,7 @@ async def _compute_dashboard_stats(
 
     model_count = len(models)
     key_count = len(keys)
-    configured_providers = sum(1 for c in provider_configs if c.get("is_active"))
+    configured_providers = sum(1 for c in provider_configs if _provider_ready(c))
 
     # The public demo workspace is not a membership, so workspace_count
     # (and the workspaces list above) only counts the user's own. The
@@ -222,6 +239,7 @@ async def _compute_dashboard_stats(
                 "id": w["id"],
                 "name": w["name"],
                 "role": w.get("role"),
+                "is_personal": bool(w.get("is_personal")),
                 # The frontend's pickDefaultWorkspace applies the same
                 # oldest-own-workspace rule as the backend fallback, so
                 # it needs the timestamp the rule sorts on.
@@ -252,8 +270,23 @@ async def _count_live(db: AnyDB, coll: str, ws_id: str) -> int:
     tally after the list page had already dropped it. Count the live
     rows here, so the aggregate and the list can never disagree.
     """
-    rows = await asyncio.to_thread(db.query, coll, "workspace_id", str(ws_id))
-    return sum(1 for r in rows if not r.get("deleted_at"))
+    # Server-side count minus the soft-deleted rows: the aggregate
+    # reads no documents, and the deleted-row query is targeted
+    # (workspace_id + deleted_at composite index), so a dashboard
+    # load no longer downloads every agent/workflow/secret/artifact
+    # row in the workspace just to count the live ones. When the
+    # composite index is missing the db layer falls back to the
+    # workspace query and this stays correct, just less cheap.
+    total, deleted_rows = await asyncio.gather(
+        asyncio.to_thread(db.count, coll, "workspace_id", str(ws_id)),
+        asyncio.to_thread(
+            db.query_filters,
+            coll,
+            [("workspace_id", "==", str(ws_id)), ("deleted_at", ">=", "0")],
+        ),
+    )
+    deleted = sum(1 for r in deleted_rows if r.get("deleted_at"))
+    return max(total - deleted, 0)
 
 
 async def get_workspace_resource_counts(db: AnyDB, ws_id: str) -> dict:
@@ -303,7 +336,7 @@ async def _compute_workspace_resource_counts(db: AnyDB, ws_id: str) -> dict:
             asyncio.to_thread(asyncio.run, tool_service.count_workspace_tools(db, str(ws_id))),
             asyncio.to_thread(asyncio.run, _count_live(db, agent_service.AGENTS, str(ws_id))),
             asyncio.to_thread(asyncio.run, _count_live(db, workflow_service.WORKFLOWS, str(ws_id))),
-            asyncio.to_thread(asyncio.run, _count_live(db, prompt_service.PROMPTS, str(ws_id))),
+            asyncio.to_thread(asyncio.run, prompt_service.count_workspace_prompts(db, str(ws_id))),
             asyncio.to_thread(asyncio.run, _count_live(db, "secrets", str(ws_id))),
             asyncio.to_thread(asyncio.run, _count_live(db, artifact_service.ARTIFACTS, str(ws_id))),
         )
@@ -363,9 +396,30 @@ async def _workspace_stats(
     # Per-run usage from the ledger, one sum per recent run: the run
     # row's cached totals are the same projection, but the Dashboard
     # reads the source, not the copy.
+    async def _run_total_usage(run_row):
+        # Parent row includes child spend, same meaning as
+        # total_usage on the run trace.
+        own = await asyncio.to_thread(
+            run_store.ledger_usage, db, str(run_row["id"])
+        )
+        total_tokens = own["total_tokens"]
+        cost = own["cost_usd"]
+        failed = own["failed_call_count"]
+        for child_id in run_row.get("child_run_ids") or []:
+            child = await asyncio.to_thread(
+                run_store.ledger_usage, db, str(child_id)
+            )
+            total_tokens += child["total_tokens"]
+            cost += child["cost_usd"]
+            failed += child["failed_call_count"]
+        return {
+            "total_tokens": total_tokens,
+            "cost_usd": round(cost, 6),
+            "failed_call_count": failed,
+        }
+
     recent_usage = await asyncio.gather(*[
-        asyncio.to_thread(run_store.ledger_usage, db, str(r["id"]))
-        for r in recent_runs
+        _run_total_usage(r) for r in recent_runs
     ])
 
     return {

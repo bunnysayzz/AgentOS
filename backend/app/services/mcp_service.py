@@ -675,6 +675,7 @@ def _record_call(
     trace_id: str | None = None,
     user_id: str | None = None,
     ab_variant_id: str | None = None,
+    tool_names: list[str] | None = None,
 ) -> dict:
     """Persist an LLM call record to Firestore.
 
@@ -710,6 +711,10 @@ def _record_call(
         "eval_run_id": str(eval_run_id) if eval_run_id else None,
         "trace_id": str(trace_id) if trace_id else None,
         "ab_variant_id": str(ab_variant_id) if ab_variant_id else None,
+        # Tools this model call invoked, for cost attribution by tool.
+        # Empty for a plain answer; the breakdown splits the call cost
+        # evenly across the distinct names.
+        "tool_names": sorted({str(t) for t in (tool_names or []) if t}),
         "duration_ms": duration_ms,
         "is_cached": False,
         "is_error": is_error,
@@ -938,13 +943,18 @@ async def _call_openai_compatible(
 
     url = _pick_stream_url(base_url)
     provider = provider or _provider_from_url(base_url)
-
+    from app.services.ssrf_guard import pin_if_custom
+    import asyncio as _asyncio
+    target = await _asyncio.to_thread(
+        pin_if_custom, url, get_provider_metadata(provider).get("base_url")
+    )
     try:
-        async with httpx.AsyncClient(timeout=60) as client:
+        async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
             r = await client.post(
-                url,
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                target.url,
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", **target.headers},
                 json=body,
+                extensions=target.extensions or None,
             )
     except httpx.HTTPError as exc:
         _raise_connect_error(provider, exc)
@@ -983,16 +993,23 @@ async def _call_anthropic(
     if tools:
         body["tools"] = tools
 
+    from app.services.ssrf_guard import pin_if_custom
+    import asyncio as _asyncio
+    target = await _asyncio.to_thread(
+        pin_if_custom, _anthropic_url(base_url), "https://api.anthropic.com"
+    )
     try:
-        async with httpx.AsyncClient(timeout=60) as client:
+        async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
             r = await client.post(
-                _anthropic_url(base_url),
+                target.url,
                 headers={
                     "x-api-key": api_key,
                     "anthropic-version": "2023-06-01",
                     "Content-Type": "application/json",
+                    **target.headers,
                 },
                 json=body,
+                extensions=target.extensions or None,
             )
     except httpx.HTTPError as exc:
         _raise_connect_error("anthropic", exc)
@@ -1073,9 +1090,18 @@ async def _call_google(
         body["tools"] = [{"functionDeclarations": tools}]
 
     url = _google_url(base_url, model)
+    from app.services.ssrf_guard import pin_if_custom
+    import asyncio as _asyncio
+    target = await _asyncio.to_thread(
+        pin_if_custom, url, "https://generativelanguage.googleapis.com"
+    )
     try:
-        async with httpx.AsyncClient(timeout=60) as client:
-            r = await client.post(url, json=body, headers={"x-goog-api-key": api_key})
+        async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
+            r = await client.post(
+                target.url, json=body,
+                headers={"x-goog-api-key": api_key, **target.headers},
+                extensions=target.extensions or None,
+            )
     except httpx.HTTPError as exc:
         _raise_connect_error("google", exc)
     _check_provider_response(r, "google", model)
@@ -1336,7 +1362,8 @@ async def _enforce_reservation(
     agent_id: str | None = None,
     user_id: str | None = None,
     standalone: bool = False,
-) -> None:
+    tools: list[dict] | None = None,
+) -> str | None:
     """The one budget enforcement point, inside the gateway.
 
     Runs exactly once per model call, before any provider is called.
@@ -1359,10 +1386,12 @@ async def _enforce_reservation(
         for child_id in run.get("child_run_ids") or []:
             run_cost += run_store.ledger_usage(db, str(child_id))["cost_usd"]
     try:
-        guardrails.check_reservation(
+        return guardrails.reserve_budget(
             db, workspace_id, budget or {}, run_cost,
             model, messages, max_tokens,
-            agent_id=agent_id, user_id=user_id,
+            agent_id=agent_id, user_id=user_id, tools=tools,
+            run_id=str(run["id"]),
+            parent_run_id=run.get("parent_run_id"),
         )
     except guardrails.BudgetExceededError as exc:
         if standalone:
@@ -1604,6 +1633,20 @@ async def _resolve_provider_chain(
             default_provider = _default_provider(db)
             if (
                 default_provider is not None
+                and default_provider.value not in configured_slugs
+                and primary_provider.value not in configured_slugs
+                and configured_slugs
+            ):
+                # Named default is not configured (live had openai
+                # named with no OpenAI key): route the default model
+                # to the first configured provider instead of failing
+                # against an unconfigured one.
+                try:
+                    default_provider = LLMProvider(configured_slugs[0])
+                except ValueError:
+                    default_provider = None
+            if (
+                default_provider is not None
                 and default_provider != primary_provider
                 and default_provider.value in configured_slugs
             ):
@@ -1683,10 +1726,15 @@ async def route(
             user_id=user_id, agent_id=agent_id,
             execution_id=execution_id, budget=budget,
         )
-    await _enforce_reservation(
+    if not request.max_tokens:
+        # Reservation assumes a cap; the provider call must send the
+        # same cap or actual spend can blow past the reservation.
+        request.max_tokens = 1024
+    reservation_id = await _enforce_reservation(
         db, run, workspace_id, budget,
         request.model, request.messages, request.max_tokens,
         agent_id=agent_id, user_id=user_id, standalone=standalone,
+        tools=tools,
     )
     # The ledger joins the call to the run: the caller's execution id
     # when one was given, else the gateway run id (same rule the
@@ -1889,7 +1937,17 @@ async def route(
                 trace_id=trace_id,
                 user_id=user_id,
                 ab_variant_id=ab_variant["id"] if ab_variant is not None else None,
+                tool_names=[
+                    str((tc.get("function") or {}).get("name") or "")
+                    for tc in (message.get("tool_calls") or [])
+                    if isinstance(tc, dict)
+                ],
             )
+            # Ledger row landed: real spend counts now, the held
+            # estimate must stop counting.
+            from app.services import guardrails as _guardrails
+
+            _guardrails.settle_reservation(db, reservation_id)
 
             # A/B routing: record which variant served this request, so
             # the results ledger is fed by real traffic, not by hand.
@@ -1996,6 +2054,9 @@ async def route(
         final_status = 429
         final_retry_after = rate_limit_retry_after
     if not simulate_on_failure:
+        from app.services import guardrails as _guardrails
+
+        _guardrails.settle_reservation(db, reservation_id)
         if standalone:
             await _finish_gateway_run(
                 db, run,
@@ -2037,6 +2098,9 @@ async def route(
         user_id=user_id,
         ab_variant_id=ab_variant["id"] if ab_variant is not None else None,
     )
+    from app.services import guardrails as _guardrails
+
+    _guardrails.settle_reservation(db, reservation_id)
 
     if standalone:
         await _finish_gateway_run(
@@ -2221,12 +2285,20 @@ async def _stream_openai_compatible(
     if max_tokens:
         body["max_tokens"] = max_tokens
 
-    async with httpx.AsyncClient(timeout=120) as client:
+    from app.services.ssrf_guard import pin_if_custom
+    import asyncio as _asyncio
+    target = await _asyncio.to_thread(
+        pin_if_custom,
+        _pick_stream_url(base_url),
+        get_provider_metadata(provider).get("base_url") if provider else None,
+    )
+    async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
         async with client.stream(
             "POST",
-            _pick_stream_url(base_url),
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            target.url,
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", **target.headers},
             json=body,
+            extensions=target.extensions or None,
         ) as resp:
             if resp.status_code != 200:
                 raw = (await resp.aread()).decode(errors="replace")
@@ -2295,7 +2367,9 @@ async def stream_chat_completion(
         )
         # The one reservation for this streamed call: _begin only
         # creates the run row now, so the check lives here, once.
-        await _enforce_reservation(
+        if not request.max_tokens:
+            request.max_tokens = 1024
+        reservation_id = await _enforce_reservation(
             db, gateway_run, workspace_id, None,
             request.model, request.messages, request.max_tokens,
             agent_id=agent_id, user_id=user_id, standalone=True,
@@ -2445,6 +2519,9 @@ async def stream_chat_completion(
                 cost_usd=cost_usd, duration_ms=duration_ms,
             )
 
+            from app.services import guardrails as _guardrails
+
+            _guardrails.settle_reservation(db, reservation_id)
             yield {
                 "type": "done",
                 "model": actual_model,
@@ -2515,6 +2592,9 @@ async def stream_chat_completion(
         status="failed",
         error_message=final_error,
     )
+    from app.services import guardrails as _guardrails
+
+    _guardrails.settle_reservation(db, reservation_id)
     yield {"type": "error", "message": final_error}
 
 

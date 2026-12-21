@@ -1,7 +1,7 @@
 # ─── AgentOS Studio - Development Override ──────────────────
 # Start with: docker-compose up --build
 # This override enables hot-reload and exposes dev ports.
-# Data lives in Cloud Firestore - no local Postgres/Redis containers.
+# Storage follows backend/.env (Firestore, SQLite, SQL or Mongo).
 
 version: "3.9"
 

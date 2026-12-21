@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.api.deps import get_current_active_user
+from app.api.deps import get_current_active_user, get_current_user_or_guest, is_guest_user
 from app.api.workspaces import workspace_access
 from app.core.database import get_db
 from app.core.db import AnyDB
@@ -15,7 +15,7 @@ from app.schemas.telemetry import (
     TelemetryEventCreate,
     TelemetryEventResponse,
 )
-from app.services import telemetry_service
+from app.services import run_store, telemetry_service
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}",
@@ -43,6 +43,7 @@ async def create_event(
 @router.get("/events", response_model=list[TelemetryEventResponse])
 async def list_events(
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     event_type: str | None = Query(None),
     severity: EventSeverity | None = Query(None),
     execution_id: UUID | None = Query(None),
@@ -60,7 +61,13 @@ async def list_events(
         limit=limit,
         offset=offset,
     )
-    return [TelemetryEventResponse.model_validate(e) for e in events]
+    guest = is_guest_user(current_user)
+    return [
+        TelemetryEventResponse.model_validate(
+            run_store.redact_run_content({**e}) if guest else e
+        )
+        for e in events
+    ]
 
 
 @router.get("/events/stats")
@@ -78,12 +85,15 @@ async def get_event_stats(
 async def get_event(
     event_id: UUID,
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     db: AnyDB = Depends(get_db),
 ):
     """Get a specific telemetry event."""
     event = await telemetry_service.get_event_by_id(db, event_id)
     if event is None or event.workspace_id != workspace.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
+    if is_guest_user(current_user):
+        event = run_store.redact_run_content({**event})
     return TelemetryEventResponse.model_validate(event)
 
 
@@ -93,6 +103,7 @@ async def get_event(
 @router.get("/audit-logs", response_model=list[AuditLogResponse])
 async def list_audit_logs(
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     action: AuditAction | None = Query(None),
     resource_type: str | None = Query(None),
     limit: int = Query(100, ge=1, le=500),
@@ -108,4 +119,10 @@ async def list_audit_logs(
         limit=limit,
         offset=offset,
     )
-    return [AuditLogResponse.model_validate(l) for l in logs]
+    guest = is_guest_user(current_user)
+    return [
+        AuditLogResponse.model_validate(
+            run_store.redact_run_content({**l}) if guest else l
+        )
+        for l in logs
+    ]

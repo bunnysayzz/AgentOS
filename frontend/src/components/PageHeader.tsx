@@ -25,15 +25,15 @@ export default function PageHeader({ title, subtitle, icon, actions, right, work
           </div>
         )}
         <div className="min-w-0">
-          <h1 className="text-[32px] leading-tight font-extrabold tracking-[-0.02em] text-surface-100 truncate">{title}</h1>
-          {subtitle && <p className="text-surface-500 text-sm mt-0.5">{subtitle}</p>}
+          <h1 className="text-2xl sm:text-[32px] leading-tight font-extrabold tracking-[-0.02em] text-surface-100 break-words">{title}</h1>
+          {subtitle && <p className="text-surface-500 text-sm mt-0.5 break-words">{subtitle}</p>}
         </div>
       </div>
       {/* The actions row must shrink with the container (min-w-0) so its
           children wrap instead of pushing the page sideways: with
           flex-shrink-0 the row kept its natural width and the "New Prompt"
           button ended 18px past the right edge at 360px. */}
-      <div className="flex items-center gap-2 flex-wrap min-w-0">
+      <div className="flex items-center gap-2 flex-wrap min-w-0 w-full sm:w-auto">
         {workspacePicker && <WorkspaceSelector />}
         {actions}
         {right}

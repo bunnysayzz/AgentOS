@@ -56,26 +56,30 @@ class RunStep:
     created_at: datetime | None
 
     @staticmethod
-    def from_row(row: dict) -> "RunStep":
-        """Build a RunStep from a step row, as REST does."""
+    def from_row(row: dict, redact_content: bool = False) -> "RunStep":
+        """Build a RunStep from a step row, as REST does.
+
+        Guests get status, model and usage only: step input, output,
+        tool args and errors are other visitors' content in the demo.
+        """
         return RunStep(
             seq=int(row.get("seq") or 0),
             kind=str(row.get("kind") or "model"),
             name=row.get("name"),
             status=str(row.get("status") or "completed"),
-            user_id=row.get("user_id"),
+            user_id=None if redact_content else row.get("user_id"),
             model=row.get("model"),
             provider=row.get("provider"),
-            input=row.get("input"),
-            output=row.get("output"),
+            input=None if redact_content else row.get("input"),
+            output=None if redact_content else row.get("output"),
             tool_name=row.get("tool_name"),
             tool_version=row.get("tool_version"),
-            tool_args=row.get("tool_args"),
+            tool_args=None if redact_content else row.get("tool_args"),
             duration_ms=row.get("duration_ms"),
             prompt_tokens=int(row.get("prompt_tokens") or 0),
             completion_tokens=int(row.get("completion_tokens") or 0),
             cost_usd=float(row.get("cost_usd") or 0.0),
-            error_message=row.get("error_message"),
+            error_message=None if redact_content else row.get("error_message"),
             attempts=int(row.get("attempts") or 1),
             run_id=strawberry.ID(str(row.get("run_id")))
             if row.get("run_id")
@@ -149,7 +153,11 @@ class ExecutionTrace:
     totals: ExecutionTraceTotals | None
 
     @staticmethod
-    def from_dict(row: dict) -> "ExecutionTrace":
+    def from_dict(row: dict, redact_content: bool = False) -> "ExecutionTrace":
+        if redact_content:
+            from app.services import run_store
+
+            row = run_store.redact_run_content(row)
         return ExecutionTrace(
             execution_id=strawberry.ID(str(row.get("execution_id") or "")),
             kind=str(row.get("kind") or ""),
@@ -158,11 +166,17 @@ class ExecutionTrace:
             else None,
             execution=row.get("execution"),
             graph=row.get("graph"),
-            runs=[Run.from_public(r) for r in (row.get("runs") or [])],
-            steps=[RunStep.from_row(s) for s in (row.get("steps") or [])],
+            runs=[
+                Run.from_public(r, redact_content=redact_content)
+                for r in (row.get("runs") or [])
+            ],
+            steps=[
+                RunStep.from_row(s, redact_content=redact_content)
+                for s in (row.get("steps") or [])
+            ],
             llm_calls=row.get("llm_calls"),
             telemetry_events=[
-                TelemetryEvent.from_row(e)
+                TelemetryEvent.from_row(e, redact_content=redact_content)
                 for e in (row.get("telemetry_events") or [])
             ],
             totals=ExecutionTraceTotals.from_dict(row.get("totals") or {})
@@ -208,20 +222,24 @@ class Run:
             return WorkflowExecutionStatusModel.PENDING
 
     @staticmethod
-    def from_row(row: dict) -> "Run":
-        """Build a Run from a run store row, as REST does."""
+    def from_row(row: dict, redact_content: bool = False) -> "Run":
+        """Build a Run from a run store row, as REST does.
+
+        Guests keep status, agent name, tokens and cost; input,
+        output, error and session id are visitor content in the demo.
+        """
         return Run(
             id=strawberry.ID(str(row.get("id") or "")),
             agent_id=strawberry.ID(str(row.get("agent_id") or "")),
             agent_name=row.get("agent_name"),
             workspace_id=strawberry.ID(str(row.get("workspace_id") or "")),
-            session_id=row.get("session_id"),
+            session_id=None if redact_content else row.get("session_id"),
             status=Run._status(row.get("status")),
             mode=str(row.get("mode") or "sync"),
             trigger_source=str(row.get("trigger_source") or "manual"),
-            input=row.get("input"),
-            output=row.get("output"),
-            error_message=row.get("error_message"),
+            input=None if redact_content else row.get("input"),
+            output=None if redact_content else row.get("output"),
+            error_message=None if redact_content else row.get("error_message"),
             prompt_id=row.get("prompt_id"),
             prompt_version=row.get("prompt_version"),
             system_prompt_version=row.get("system_prompt_version"),
@@ -243,7 +261,7 @@ class Run:
         )
 
     @staticmethod
-    def from_public(pub: dict) -> "Run":
+    def from_public(pub: dict, redact_content: bool = False) -> "Run":
         """Build a Run from a ``public_run`` dict.
 
         The trace service returns public shapes, not raw rows: the
@@ -260,7 +278,7 @@ class Run:
         row["completion_tokens"] = usage.get("completion_tokens")
         row["total_tokens"] = usage.get("total_tokens")
         row["cost_usd"] = usage.get("cost_usd")
-        return Run.from_row(row)
+        return Run.from_row(row, redact_content=redact_content)
 
     @strawberry.field
     async def agent(
@@ -289,7 +307,7 @@ class Run:
         rows = await ctx.loaders.steps_by_run_id.load(str(self.id))
         return build_connection(
             RunStepConnection,
-            [RunStep.from_row(row) for row in rows],
+            [RunStep.from_row(row, redact_content=ctx.is_guest) for row in rows],
             len(rows),
             info,
             before=before,
@@ -316,7 +334,7 @@ class Run:
         rows = await ctx.loaders.run_by_id.load_many(
             [str(child_id) for child_id in self.child_run_ids]
         )
-        runs = [Run.from_row(row) for row in rows if row is not None]
+        runs = [Run.from_row(row, redact_content=ctx.is_guest) for row in rows if row is not None]
         return build_connection(
             RunConnection,
             runs,
@@ -339,7 +357,7 @@ class Run:
         row = await ctx.loaders.run_by_id.load(str(self.parent_run_id))
         if row is None:
             return None
-        return Run.from_row(row)
+        return Run.from_row(row, redact_content=ctx.is_guest)
 
     @strawberry.field
     async def telemetry_events(
@@ -355,7 +373,7 @@ class Run:
         rows = await ctx.loaders.events_by_run_id.load(str(self.id))
         return build_connection(
             TelemetryEventConnection,
-            [TelemetryEvent.from_row(row) for row in rows],
+            [TelemetryEvent.from_row(row, redact_content=ctx.is_guest) for row in rows],
             len(rows),
             info,
             before=before,
@@ -381,7 +399,7 @@ class Run:
         )
         if trace is None:
             return None
-        return ExecutionTrace.from_dict(trace)
+        return ExecutionTrace.from_dict(trace, redact_content=ctx.is_guest)
 
 
 RunConnection = CountedConnection[Run]

@@ -5,8 +5,7 @@ import { useProfile } from '@/api/profile'
 import { useAuthStore } from '@/stores/authStore'
 import { toast } from '@/stores/toastStore'
 import { SkeletonPage } from '@/components/Skeleton'
-import { uploadAvatar, firebaseAuth, resendVerificationEmail, reloadFirebaseUser, firebaseSignOut, deleteAvatar } from '@/services/firebase'
-import { confirm } from '@/stores/confirmStore'
+import { uploadAvatar, firebaseAuth, resendVerificationEmail, reloadFirebaseUser } from '@/services/firebase'
 import { apiErrorMessage } from '@/types/api'
 import { describeFailure } from '@/utils/apiError'
 import ProfileForm from '@/components/profile/ProfileForm'
@@ -177,53 +176,6 @@ export default function ProfileTab() {
     }
   }
 
-  // Danger Zone - export / delete (GDPR)
-  const [exporting, setExporting] = useState(false)
-  const [deleting, setDeleting] = useState(false)
-
-  const handleExportData = async () => {
-    setExporting(true)
-    try {
-      const res = await api.get('/users/me/export', { responseType: 'blob' })
-      const blob = new Blob([res.data], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `agentos-export-${display?.id ?? 'me'}.json`
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-      URL.revokeObjectURL(url)
-      toast.success('Export ready', 'Your data has been downloaded.')
-    } catch (err: unknown) {
-      toast.error('Export failed', apiErrorMessage(err, 'Could not export your data.'))
-    } finally {
-      setExporting(false)
-    }
-  }
-
-  const handleDeleteAccount = () => {
-    confirm.danger(
-      'Delete your account?',
-      'This permanently deletes your profile, the workspaces you own, and everything in them. This cannot be undone.',
-      async () => {
-        setDeleting(true)
-        try {
-          await api.delete('/users/me')
-          // Best-effort cleanup of the avatar file in Firebase Storage.
-          await deleteAvatar()
-          toast.success('Account deleted', 'Your account and data have been permanently removed.')
-          // Sign out of Firebase + clear local state, then land on the login page.
-          await firebaseSignOut(firebaseAuth)
-          window.location.href = '/login'
-        } catch (err: unknown) {
-          setDeleting(false)
-          toast.error('Delete failed', apiErrorMessage(err, 'Could not delete your account.'))
-        }
-      },
-    )
-  }
-
   if (isLoading && !storeUser) return <SkeletonPage />
 
   return (
@@ -249,13 +201,7 @@ export default function ProfileTab() {
         onSubmit={handleProfileSubmit}
       />
 
-      <DangerZone
-        accountId={display?.id}
-        exporting={exporting}
-        deleting={deleting}
-        onExport={() => { void handleExportData() }}
-        onDelete={handleDeleteAccount}
-      />
+      <DangerZone accountId={display?.id} email={display?.email} />
     </div>
   )
 }

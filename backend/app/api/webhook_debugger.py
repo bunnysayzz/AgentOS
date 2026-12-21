@@ -7,6 +7,7 @@ from app.api.deps import get_current_active_user
 from app.api.workspaces import require_workspace_access
 from app.core.database import get_db
 from app.core.db import AnyDB
+from app.core.enums import MembershipRole
 from app.core.rows import UserRow
 from app.services import webhook_debugger
 
@@ -56,7 +57,7 @@ async def test_webhook(
     current_user: UserRow = Depends(get_current_active_user),
 ):
     """Send a test webhook and log the result."""
-    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="admin", minimum_role=MembershipRole.ADMIN)
     return webhook_debugger.test_webhook(
         db, workspace["id"],
         url=test_in.url,
@@ -74,5 +75,8 @@ async def retry_webhook(
     current_user: UserRow = Depends(get_current_active_user),
 ):
     """Retry a webhook from a previous log entry."""
-    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="write")
+    workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="admin", minimum_role=MembershipRole.ADMIN)
+    log = webhook_debugger.get_webhook_log(db, log_id)
+    if not log or str(log.get("workspace_id") or "") != str(workspace["id"]):
+        raise HTTPException(status_code=404, detail="Log not found")
     return webhook_debugger.retry_webhook(db, log_id)

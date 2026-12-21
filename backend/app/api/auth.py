@@ -45,9 +45,10 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.db import AnyDB
 from app.core.firebase import verify_firebase_token
+from app.core.rate_limit import client_ip
 from app.core.rows import UserRow
 from app.schemas.user import UserResponse
-from app.services import auth_service, session_service, two_factor
+from app.services import audit_service, auth_service, session_service, two_factor
 from app.services import sso as sso_service
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -89,9 +90,27 @@ class TwoFactorDisableRequest(BaseModel):
     code: str = Field(..., min_length=6, max_length=10)
 
 
+class TwoFactorRegenerateRequest(BaseModel):
+    code: str = Field("", max_length=10)
+
+
 class TwoFactorChallengeRequest(BaseModel):
     challenge_token: str
     code: str = Field(..., min_length=6, max_length=10)
+
+
+def _audit_auth(db, action, user=None, request=None, method="", details=None):
+    """One login-family audit row: who, how, from where. Never the
+    password, token or code itself."""
+    audit_service.record_security_event(
+        db, action,
+        user_id=str((user or {}).get("id") or "") or None,
+        resource_type="account",
+        resource_id=str((user or {}).get("id") or "") or None,
+        details={"method": method, **(details or {})},
+        ip_address=client_ip(request) if request else None,
+        user_agent=request.headers.get("user-agent") if request else None,
+    )
 
 
 def _require_local_auth() -> None:
@@ -121,7 +140,7 @@ def _local_token_response(
             db,
             str(user["id"]),
             user_agent=request.headers.get("user-agent") if request else None,
-            ip=request.client.host if request and request.client else None,
+            ip=client_ip(request) if request else None,
         )
     except session_service.SessionCapError as e:
         raise HTTPException(
@@ -195,6 +214,8 @@ async def local_signup(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e))
     except auth_service.AuthError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
+    _audit_auth(db, "auth.signup", user, request, "local")
+    _audit_auth(db, "auth.login", user, request, "local")
     return _local_token_response(db, user, request)
 
 
@@ -214,15 +235,22 @@ async def local_signin(
     try:
         user = auth_service.authenticate_local_user(db, body.email, body.password)
     except auth_service.InvalidCredentialsError as e:
+        _audit_auth(
+            db, "auth.login_failed", None, request, "local",
+            {"email": body.email.strip().lower()},
+        )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=e.message)
     except auth_service.AuthError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
     _two_factor_challenge(db, user)
+    _audit_auth(db, "auth.login", user, request, "local")
     return _local_token_response(db, user, request)
 
 
 @router.post("/firebase", response_model=UserResponse)
-async def firebase_login(body: FirebaseAuthRequest, db: AnyDB = Depends(get_db)):
+async def firebase_login(
+    body: FirebaseAuthRequest, request: Request, db: AnyDB = Depends(get_db)
+):
     """Exchange a Firebase ID token for the user profile (auto-register).
 
     When the account has TOTP on (or the instance requires 2FA and the
@@ -233,6 +261,7 @@ async def firebase_login(body: FirebaseAuthRequest, db: AnyDB = Depends(get_db))
     try:
         claims = verify_firebase_token(body.id_token)
     except Exception:
+        _audit_auth(db, "auth.login_failed", None, request, "firebase")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
@@ -241,10 +270,15 @@ async def firebase_login(body: FirebaseAuthRequest, db: AnyDB = Depends(get_db))
         user = auth_service.get_or_create_user_from_firebase(db, claims)
     except auth_service.RegistrationClosedError as e:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
+            status_code=status.HTTP_403_FORBIDDEN,
             detail=str(e),
         )
+    except auth_service.AuthError as e:
+        # Unverified email or a provider subject already bound to a
+        # different account: the token is real, the claim is refused.
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     _two_factor_challenge(db, user)
+    _audit_auth(db, "auth.login", user, request, "firebase")
     return user
 
 
@@ -362,28 +396,86 @@ async def sso_callback(
         return _fail(e.message)
     except auth_service.RegistrationClosedError as e:
         return _fail(str(e))
+    except auth_service.AuthError as e:
+        return _fail(e.message)
     user = result["user"]
     decision = two_factor.login_2fa_decision(db, user)
+    next_path = result.get("next_path") or "/dashboard"
     if decision is not None:
-        challenge = two_factor.create_challenge_token(
-            user["id"], setup_required=decision["setup_required"]
-        )
-        params = {"two_factor": challenge}
-        if decision["setup_required"]:
-            params["setup"] = "1"
+        # The challenge token also stays out of the URL: it rides
+        # in the one-time exchange payload instead.
+        code = sso_service.create_exchange_code(db, {
+            "user_id": str(user["id"]),
+            "next_path": next_path,
+            "two_factor_setup_required": bool(decision["setup_required"]),
+            "two_factor": True,
+        })
         return RedirectResponse(
-            url=f"{login_url}?{urlencode(params)}",
+            url=f"{login_url}?{urlencode({'sso_code': code})}",
             status_code=status.HTTP_302_FOUND,
         )
-    try:
-        tokens = session_service.issue_session(db, str(user["id"]))
-    except session_service.SessionCapError as e:
-        return _fail(str(e))
-    next_path = result.get("next_path") or "/dashboard"
+    _audit_auth(db, "auth.login", user, request, "sso")
+    code = sso_service.create_exchange_code(db, {
+        "user_id": str(user["id"]),
+        "next_path": next_path,
+    })
     return RedirectResponse(
-        url=f"{login_url}?{urlencode({'sso_token': tokens['access_token'], 'sso_refresh': tokens['refresh_token'], 'next': next_path})}",
+        url=f"{login_url}?{urlencode({'sso_code': code})}",
         status_code=status.HTTP_302_FOUND,
     )
+
+
+class SsoExchangeRequest(BaseModel):
+    code: str = Field(..., min_length=1, max_length=256)
+
+
+@router.post("/sso/exchange")
+async def sso_exchange(
+    body: SsoExchangeRequest,
+    request: Request,
+    db: AnyDB = Depends(get_db),
+):
+    """Trade the one-time SSO redirect code for a session (once).
+
+    Session tokens never ride in a URL: the callback redirect
+    carries only this short-lived single-use code.
+    """
+    payload = sso_service.consume_exchange_code(db, body.code)
+    if payload is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="That sign-in link has expired. Sign in again.",
+        )
+    user = auth_service.get_user_by_id(db, str(payload.get("user_id") or ""))
+    if user is None or not user.get("is_active"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="That sign-in link has expired. Sign in again.",
+        )
+    if payload.get("two_factor"):
+        return {
+            "two_factor": True,
+            "setup_required": bool(payload.get("two_factor_setup_required")),
+            "challenge_token": two_factor.create_challenge_token(
+                user["id"],
+                setup_required=bool(payload.get("two_factor_setup_required")),
+            ),
+            "next": payload.get("next_path") or "/dashboard",
+        }
+    try:
+        tokens = session_service.issue_session(
+            db, str(user["id"]),
+            user_agent=request.headers.get("user-agent"),
+            ip=client_ip(request),
+        )
+    except session_service.SessionCapError as e:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(e))
+    return {
+        "access_token": tokens["access_token"],
+        "refresh_token": tokens["refresh_token"],
+        "user": user,
+        "next": payload.get("next_path") or "/dashboard",
+    }
 
 
 # ─── Two-factor authentication (TOTP) ────────────────────────────────
@@ -453,7 +545,7 @@ async def twofa_verify_setup(
                         db,
                         str(user["id"]),
                         user_agent=request.headers.get("user-agent"),
-                        ip=request.client.host if request.client else None,
+                        ip=client_ip(request),
                     )
                 except session_service.SessionCapError as e:
                     raise HTTPException(
@@ -481,12 +573,15 @@ async def twofa_disable(
 
 @router.post("/2fa/backup-codes/regenerate")
 async def twofa_regenerate_backup_codes(
+    body: TwoFactorRegenerateRequest | None = None,
     current_user: UserRow = Depends(get_current_user),
     db: AnyDB = Depends(get_db),
 ):
-    """Replace all backup codes with ten fresh ones (old ones stop working)."""
+    """Replace all backup codes (needs a current code, session only)."""
     try:
-        codes = two_factor.regenerate_backup_codes(db, str(current_user["id"]))
+        codes = two_factor.regenerate_backup_codes(
+            db, str(current_user["id"]), (body.code if body else "")
+        )
     except two_factor.TwoFactorError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
     return {"backup_codes": codes}
@@ -518,10 +613,12 @@ async def twofa_challenge(
             detail="That challenge has expired. Sign in again.",
         )
     if not two_factor.verify_challenge_code(db, user_id, body.code):
+        _audit_auth(db, "auth.login_failed", user, request, "two_factor")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="That code is not right. Check the authenticator and try again.",
         )
+    _audit_auth(db, "auth.login", user, request, "two_factor")
     return _local_token_response(db, user, request)
 
 
@@ -578,6 +675,7 @@ async def logout(
     token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
     if token:
         session_service.revoke_session_for_access_token(db, token)
+    _audit_auth(db, "auth.logout", dict(current_user), request, "session")
     return None
 
 
@@ -591,4 +689,8 @@ async def logout_all(
     The way back in when the session cap blocks a new sign-in.
     """
     revoked = session_service.revoke_all_sessions(db, str(current_user["id"]))
+    _audit_auth(
+        db, "auth.logout_all", dict(current_user), None, "session",
+        {"revoked": revoked},
+    )
     return {"revoked": revoked}

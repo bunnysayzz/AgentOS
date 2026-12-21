@@ -57,7 +57,7 @@ async def setup(client: AsyncClient, auth_headers: dict, db_session: FirestoreDB
     )
     agent["status"] = AgentStatus.ACTIVE.value
     db_session.set(agent_service.AGENTS, agent["id"], agent)
-    return {"ws": ws, "agent": agent}
+    return {"ws": ws, "agent": agent, "user": test_user}
 
 
 def _schedules_url(setup):
@@ -295,7 +295,7 @@ class TestSchedulerTick:
         schedule = await run_schedule_service.create_schedule(
             db_session, setup["ws"]["id"], "agent", setup["agent"]["id"],
             "Tick once.", "once", run_at=run_at.isoformat(),
-            created_by="tester",
+            created_by=setup["user"]["id"],
         )
         # Too early: nothing fires.
         assert await run_schedule_service.fire_due_schedules(db_session, now) == 0
@@ -313,22 +313,22 @@ class TestSchedulerTick:
         assert after["enabled"] is False
         assert after["next_run_at"] is None
 
-    async def test_cron_schedule_fires_once_per_minute(
+    async def test_cron_schedule_fires_once_per_interval(
         self, client, auth_headers, setup, db_session, monkeypatch
     ):
         _install_plain_answer(monkeypatch)
         now = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
         schedule = await run_schedule_service.create_schedule(
             db_session, setup["ws"]["id"], "agent", setup["agent"]["id"],
-            "Every minute.", "cron", cron="* * * * *", timezone_name="UTC",
-            created_by="tester",
+            "Every five.", "cron", cron="*/5 * * * *", timezone_name="UTC",
+            created_by=setup["user"]["id"],
         )
         assert await run_schedule_service.fire_due_schedules(db_session, now) == 1
         # Same minute again: deduped, no double fire.
         assert await run_schedule_service.fire_due_schedules(db_session, now) == 0
-        # Next minute: fires again.
+        # Next interval: fires again.
         assert await run_schedule_service.fire_due_schedules(
-            db_session, now + timedelta(minutes=1)
+            db_session, now + timedelta(minutes=5)
         ) == 1
         after = await run_schedule_service.get_schedule_by_id(db_session, schedule["id"])
         assert after["run_count"] == 2
@@ -344,7 +344,7 @@ class TestSchedulerTick:
         schedule = await run_schedule_service.create_schedule(
             db_session, setup["ws"]["id"], "agent", setup["agent"]["id"],
             "Morning digest.", "cron", cron="0 9 * * *", timezone_name="Asia/Kolkata",
-            created_by="tester",
+            created_by=setup["user"]["id"],
         )
         due = datetime(2026, 12, 5, 3, 30, tzinfo=timezone.utc)
         assert await run_schedule_service.fire_due_schedules(db_session, due) == 1
@@ -359,7 +359,7 @@ class TestSchedulerTick:
         schedule = await run_schedule_service.create_schedule(
             db_session, setup["ws"]["id"], "agent", setup["agent"]["id"],
             "Ghost run.", "once", run_at=(now + timedelta(minutes=1)).isoformat(),
-            created_by="tester",
+            created_by=setup["user"]["id"],
         )
         agent = dict(setup["agent"])
         agent["deleted_at"] = now.isoformat()
@@ -382,7 +382,7 @@ class TestSchedulerTick:
             db_session, setup["ws"]["id"], "agent", setup["agent"]["id"],
             "Tick via scheduler.", "once",
             run_at=(now + timedelta(minutes=1)).isoformat(),
-            created_by="tester",
+            created_by=setup["user"]["id"],
         )
         # scheduler_tick uses real now: the schedule is due in a minute,
         # so nothing fires yet. Move it due by editing run_at directly
@@ -411,7 +411,7 @@ class TestDeletedWorkspace:
             db_session, setup["ws"]["id"], "agent", setup["agent"]["id"],
             "Doomed run.", "once",
             run_at=(now + timedelta(minutes=minutes)).isoformat(),
-            created_by="tester",
+            created_by=setup["user"]["id"],
         ), now
 
     async def test_delete_workspace_retires_its_schedules(
@@ -493,7 +493,7 @@ class TestDeletedWorkspace:
         )
         wf["status"] = WorkflowStatus.ACTIVE.value
         db_session.set(workflow_service.WORKFLOWS, wf["id"], wf)
-        monkeypatch.setattr(sched, "_schedule", lambda db, fn: None)
+        monkeypatch.setattr(sched, "_schedule", lambda db, fn, **kw: None)
         ws["deleted_at"] = datetime.now(timezone.utc).isoformat()
         db_session.set(WORKSPACES, ws["id"], ws)
         assert await sched.scheduler_tick(db_session) == 0
@@ -565,7 +565,7 @@ class TestWorkflowCronTriggerSource:
         wf["status"] = WorkflowStatus.ACTIVE.value
         db_session.set(workflow_service.WORKFLOWS, wf["id"], wf)
 
-        monkeypatch.setattr(sched, "_schedule", lambda db, fn: None)
+        monkeypatch.setattr(sched, "_schedule", lambda db, fn, **kw: None)
 
         assert await sched.scheduler_tick(db_session) == 1
         execs, total = await workflow_service.list_executions(db_session, wf["id"])

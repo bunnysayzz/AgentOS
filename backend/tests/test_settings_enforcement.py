@@ -164,7 +164,7 @@ def test_pruner_cutoff(db_session):
         db_session.add(coll, {"created_at": old, "note": "old"})
         db_session.add(coll, {"created_at": new, "note": "new"})
     counts = telemetry_service.prune_retention(db_session, telemetry_days=90, audit_days=90, now=now)
-    assert counts == {"telemetry_events": 1, "audit_logs": 1, "admin_audit": 1, "scheduler_claims": 0}
+    assert counts == {"telemetry_events": 1, "audit_logs": 1, "admin_audit": 1, "scheduler_claims": 0, "run_queue": 0}
     for coll in (EVENTS, AUDIT, ADMIN_AUDIT):
         rows = db_session.query(coll)
         assert len(rows) == 1, coll

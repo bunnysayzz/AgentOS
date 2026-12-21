@@ -15,6 +15,20 @@ vi.mock('@/services/graphql', () => ({
   fetchStorageSettingsGraphQL: vi.fn(),
 }))
 
+vi.mock('@/services/api', () => ({
+  default: {
+    get: vi.fn(async () => ({
+      data: {
+        encryption_key_fingerprint: 'abc123',
+        last_backup_at: null,
+        last_backup_rows: null,
+        key_recovery: 'keep the key separate',
+      },
+    })),
+    post: vi.fn(async () => ({ data: {} })),
+  },
+}))
+
 import { fetchDeploymentSettings } from '@/services/demo'
 import { fetchStorageSettingsGraphQL } from '@/services/graphql'
 

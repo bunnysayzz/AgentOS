@@ -39,7 +39,7 @@ RUN_STATUSES = ("pending", "running", "completed", "failed", "cancelled", "pause
 # "manual" is the default: the browser UI and curl without a value.
 # "schedule" is set by the scheduler, "api" by an external caller that
 # says so in the request body, "webhook" by a webhook trigger.
-TRIGGER_SOURCES = ("manual", "api", "schedule", "webhook")
+TRIGGER_SOURCES = ("manual", "api", "schedule", "webhook", "replay", "fork")
 
 
 def resolve_agent_name(db: AnyDB, run: dict) -> str | None:
@@ -78,6 +78,42 @@ def normalize_trigger_source(value: str | None) -> str:
     if value in TRIGGER_SOURCES:
         return value
     return "manual"
+
+
+# Run content a guest must never read. The public demo workspace is
+# shared by every visitor, and demo chat runs land in the same trace
+# store as any run, so a guest reading run lists, traces, executions
+# or streams would otherwise read other visitors' messages, model
+# output, errors and tool payloads. Guests keep the showcase fields
+# (status, agent name, tokens, cost, duration); content fields null
+# out. Signed-in members never pass through this.
+_RUN_CONTENT_KEYS = frozenset({
+    "input", "output", "error", "error_message",
+    "input_data", "output_data", "input_params",
+    "tool_args", "tool_calls", "tool_steps", "args", "arguments",
+    "content", "response", "messages", "checkpoint", "step_checkpoints",
+    "pending_approval", "approval_decision", "last_approval",
+    "handoff", "landing", "forked_from", "untrusted_content",
+    "trigger_event", "attributes", "details",
+    "session_id", "user_id", "outcome_by", "ip_address",
+})
+
+
+def redact_run_content(value):
+    """Deep copy with run content fields nulled, for guest readers.
+
+    Walks dicts and lists so nested steps, child runs, graph nodes
+    and telemetry events in a trace are covered by the same rule,
+    not by each endpoint remembering every field.
+    """
+    if isinstance(value, dict):
+        return {
+            key: None if key in _RUN_CONTENT_KEYS else redact_run_content(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [redact_run_content(item) for item in value]
+    return value
 
 # Result summaries are capped so one huge tool result cannot bloat the trace.
 STEP_OUTPUT_MAX_CHARS = 2000
@@ -140,6 +176,8 @@ async def create_run(
         "agent_id": str(agent["id"]),
         "agent_version": agent.get("version") or 1,
         "agent_name": agent.get("name"),
+        "_provider": agent.get("model_provider") or None,
+        "_model": agent.get("model_name") or None,
         # The version of the system prompt that ran: the prompt
         # version for a bound agent, the agent's own version for an
         # unbound one (its system prompt is the agent's own text).
@@ -192,8 +230,33 @@ async def create_run(
         "pending_approval": None,
         "approval_decision": None,
         "checkpoint": None,
+        # Per-step checkpoint snapshots for fork-from-step, keyed by
+        # step seq. Capped in checkpoint_run so a long run cannot
+        # grow the row without bound.
+        "step_checkpoints": {},
+        # Lineage when this run was forked from another run's step.
+        "forked_from": None,
+        # Injection policy taint: set once untrusted tool output
+        # enters the run, never cleared within the run.
+        "untrusted_content": None,
     })
     db.add(RUNS, run)
+    try:
+        from app.services import log_service
+
+        log_service.emit(
+            db, "agent.run.started", component="runs",
+            message=f"Run started for {agent.get('name') or 'agent'}",
+            workspace_id=run.get("workspace_id"), user_id=user_id,
+            agent_id=run.get("agent_id"), run_id=run["id"],
+            trace_id=str(run["id"]),
+            provider=agent.get("model_provider") or None,
+            model=agent.get("model_name") or None,
+            team_id=team_id, orchestrator_id=orchestrator_id,
+            attributes={"trigger_source": run.get("trigger_source"), "mode": mode},
+        )
+    except Exception:  # noqa: BLE001 - logging never blocks a run
+        pass
     return run
 
 
@@ -268,6 +331,15 @@ async def create_gateway_run(
         "pending_approval": None,
         "approval_decision": None,
         "checkpoint": None,
+        # Per-step checkpoint snapshots for fork-from-step, keyed by
+        # step seq. Capped in checkpoint_run so a long run cannot
+        # grow the row without bound.
+        "step_checkpoints": {},
+        # Lineage when this run was forked from another run's step.
+        "forked_from": None,
+        # Injection policy taint: set once untrusted tool output
+        # enters the run, never cleared within the run.
+        "untrusted_content": None,
     }
     if run_id:
         row["id"] = run_id
@@ -293,7 +365,7 @@ EXECUTION_STATUS_FOR_RUN = {
 }
 
 
-def project_execution(run: dict) -> dict:
+def project_execution(run: dict, redact_content: bool = False) -> dict:
     """The legacy execution shape for one run row.
 
     T7 read view: ``agent_executions`` is gone as a collection, so
@@ -320,7 +392,7 @@ def project_execution(run: dict) -> dict:
     input_data = run.get("input_data")
     if input_data is None:
         input_data = {"input": run.get("input")} if run.get("input") is not None else None
-    return AttrDict({
+    payload = {
         "id": str(run["id"]),
         "agent_id": str(run.get("agent_id") or ""),
         "user_id": run.get("user_id"),
@@ -343,7 +415,10 @@ def project_execution(run: dict) -> dict:
         "parent_run_id": run.get("parent_run_id"),
         "child_run_ids": list(run.get("child_run_ids") or []),
         "eval_run_id": run.get("eval_run_id"),
-    })
+    }
+    if redact_content:
+        payload = redact_run_content(payload)
+    return AttrDict(payload)
 
 
 async def get_run(db: AnyDB, run_id: str) -> dict | None:
@@ -479,12 +554,18 @@ def refresh_child_usage(db: AnyDB, run: dict) -> dict:
     """
     child_tokens = 0
     child_cost = 0.0
+    child_prompt = 0
+    child_completion = 0
     for child_id in run.get("child_run_ids") or []:
         usage = ledger_usage(db, str(child_id))
         child_tokens += usage["total_tokens"]
         child_cost += usage["cost_usd"]
+        child_prompt += usage["prompt_tokens"]
+        child_completion += usage["completion_tokens"]
     run["child_tokens"] = child_tokens
     run["child_cost_usd"] = round(child_cost, 6)
+    run["child_prompt_tokens"] = child_prompt
+    run["child_completion_tokens"] = child_completion
     save_run(db, run)
     return run
 
@@ -499,13 +580,43 @@ def checkpoint_run(db: AnyDB, run: dict, messages: list[dict]) -> dict:
     # The checkpointed totals are the ledger projection, same as the
     # row itself, so a resumed run never restarts from a stale sum.
     refresh_run_usage(db, run)
+    scrubbed = copy.deepcopy(messages)
+    for message in scrubbed:
+        if isinstance(message, dict) and message.get("role") == "system":
+            content = message.get("content")
+            if isinstance(content, str):
+                # A checkpoint is stored run state: secret-ref
+                # literals never belong in it.
+                import re as _re
+
+                message["content"] = _re.sub(
+                    r"\{\{secrets\.[A-Za-z0-9_\-]+\}\}",
+                    "[secret reference removed]",
+                    content,
+                )
     run["checkpoint"] = {
-        "messages": copy.deepcopy(messages),
+        "messages": scrubbed,
         "step_count": run.get("step_count") or 0,
         "prompt_tokens": run.get("prompt_tokens") or 0,
         "completion_tokens": run.get("completion_tokens") or 0,
         "cost_usd": run.get("cost_usd") or 0.0,
     }
+    # Fork-from-step snapshot: the same scrubbed messages keyed by
+    # the step they follow. Last 50 steps kept; older forks get a
+    # clear error from the fork endpoint instead of a wrong state.
+    snapshots = dict(run.get("step_checkpoints") or {})
+    # Size guard: snapshots are full message lists, and a run row is
+    # one document. Past roughly 200KB of context the snapshot is
+    # skipped and that step simply is not forkable; the latest
+    # checkpoint above still resumes the run itself.
+    import json as _json
+
+    if len(_json.dumps(scrubbed, default=str)) <= 200_000:
+        snapshots[str(run.get("step_count") or 0)] = scrubbed
+    if len(snapshots) > 50:
+        for key in sorted(snapshots, key=lambda k: int(k))[: len(snapshots) - 50]:
+            snapshots.pop(key, None)
+    run["step_checkpoints"] = snapshots
     _merge_control_flags(db, run)
     db.set(RUNS, run["id"], run)
     return run
@@ -534,6 +645,45 @@ def finish_run(
     # that parks is visible in the trace backend at once, and a run
     # that later resumes and finishes exports a second span carrying
     # its final status, told apart by the status attribute.
+    try:
+        from app.services import log_service
+
+        if not run.get("_provider") or not run.get("_model"):
+            # Gateway and resumed runs can finish without the transient
+            # fields set. The ledger row for this trace names the
+            # provider and model that actually answered.
+            for row in db.query(LLM_CALLS, "trace_id", str(run.get("id"))):
+                if row.get("provider"):
+                    run["_provider"] = row.get("provider")
+                if row.get("model"):
+                    run["_model"] = row.get("model")
+        log_service.emit(
+            db,
+            "agent.run.failed" if status == "failed" else "agent.run.completed",
+            component="runs",
+            severity="error" if status == "failed" else "info",
+            message=f"Run {status}" + (f": {error_message}" if error_message else ""),
+            workspace_id=run.get("workspace_id"), user_id=run.get("user_id"),
+            agent_id=run.get("agent_id"), run_id=run.get("id"),
+            trace_id=str(run.get("id")) if run.get("id") else None,
+            provider=run.get("_provider") or None,
+            model=run.get("_model") or None,
+            team_id=run.get("team_id"), orchestrator_id=run.get("orchestrator_id"),
+            duration_ms=run.get("duration_ms"),
+            attributes={"status": status, "cost_usd": run.get("cost_usd"),
+                        "total_tokens": run.get("total_tokens")},
+        )
+    except Exception:  # noqa: BLE001 - logging never blocks a run
+        pass
+    # Dashboard sync: a finished or parked run changes call, token,
+    # cost and run counts. Drop the read cache so the next dashboard
+    # load recomputes instead of serving pre-run counts.
+    try:
+        from app.services import read_cache
+
+        read_cache.clear_read_cache()
+    except Exception:  # noqa: BLE001 - cache clear never blocks a run
+        pass
     if status in ("completed", "failed", "cancelled", "paused", "awaiting_approval"):
         try:
             from app.services import otel_export
@@ -580,6 +730,11 @@ async def add_step(db: AnyDB, run: dict, step: dict) -> dict:
         "cost_usd": step.get("cost_usd") or 0.0,
         "error_message": step.get("error_message"),
         "attempts": step.get("attempts") or 1,
+        "idempotency_key": step.get("idempotency_key"),
+        "deduped": bool(step.get("deduped")),
+        "handoff": step.get("handoff"),
+        "context_breakdown": step.get("context_breakdown"),
+        "trust": step.get("trust"),
     })
     db.add(RUN_STEPS, row)
     run["step_count"] = seq
@@ -647,7 +802,7 @@ async def list_runs(
     return with_live_agent_names(db, page_rows), total
 
 
-def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict] | None = None, db: AnyDB | None = None) -> dict:
+def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict] | None = None, db: AnyDB | None = None, redact_content: bool = False) -> dict:
     """The trace shape the API returns: run + every step in order.
 
     ``child_runs`` is a list of already-public child runs (supervisor
@@ -659,7 +814,7 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
     in :func:`list_runs` already, so they do not need it here.
     """
     agent_name = resolve_agent_name(db, run) if db is not None else run.get("agent_name")
-    return {
+    payload = {
         "run_id": str(run["id"]),
         "agent_id": str(run.get("agent_id") or ""),
         "agent_name": agent_name,
@@ -682,6 +837,16 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
         "child_tokens": run.get("child_tokens") or 0,
         "child_cost_usd": run.get("child_cost_usd") or 0.0,
         "status": run.get("status"),
+        # Human verdict on the result, the denominator of cost per
+        # accepted outcome. None until someone marks it.
+        "outcome": run.get("outcome"),
+        "outcome_at": run.get("outcome_at"),
+        "outcome_by": run.get("outcome_by"),
+        # Budget envelope landing: partial is completed work that
+        # stopped at the cap, never dressed up as full success.
+        "partial": bool(run.get("partial")),
+        "landing": run.get("landing"),
+        "context_breakdown": run.get("context_breakdown"),
         "mode": run.get("mode"),
         "trigger_source": run.get("trigger_source") or "manual",
         "input": run.get("input"),
@@ -694,12 +859,37 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
             "total_tokens": run.get("total_tokens") or 0,
             "cost_usd": run.get("cost_usd") or 0.0,
         },
+        # One meaning for totals everywhere: own usage plus child
+        # spend. Parent rows and dashboards show total_usage, the
+        # own/child split stays available above for the trace view.
+        "total_usage": {
+            "prompt_tokens": (run.get("prompt_tokens") or 0)
+            + (run.get("child_prompt_tokens") or 0),
+            "completion_tokens": (run.get("completion_tokens") or 0)
+            + (run.get("child_completion_tokens") or 0),
+            "total_tokens": (run.get("total_tokens") or 0)
+            + (run.get("child_tokens") or 0),
+            "cost_usd": round(
+                (run.get("cost_usd") or 0.0)
+                + (run.get("child_cost_usd") or 0.0), 6
+            ),
+        },
         "step_count": run.get("step_count") or 0,
         "started_at": run.get("started_at"),
         "completed_at": run.get("completed_at"),
         "duration_ms": run.get("duration_ms"),
         "pending_approval": run.get("pending_approval"),
+        "handoff": run.get("handoff"),
+        "replay_of": run.get("replay_of"),
+        "forked_from": run.get("forked_from"),
+        "untrusted_content": run.get("untrusted_content"),
+        "forkable_steps": sorted(
+            int(k) for k in (run.get("step_checkpoints") or {}).keys()
+            if str(k).isdigit()
+        ),
+        "tool_verification": run.get("tool_verification"),
         "approval_decision": run.get("approval_decision"),
+        "last_approval": run.get("last_approval"),
         "created_at": run.get("created_at"),
         "steps": [
             {
@@ -722,8 +912,16 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
                 "cost_usd": s.get("cost_usd") or 0.0,
                 "error_message": s.get("error_message"),
                 "attempts": s.get("attempts") or 1,
+                "idempotency_key": s.get("idempotency_key"),
+                "deduped": bool(s.get("deduped")),
+                "handoff": s.get("handoff"),
+                "context_breakdown": s.get("context_breakdown"),
+                "trust": s.get("trust"),
                 "created_at": s.get("created_at"),
             }
             for s in (steps or [])
         ],
     }
+    # Guest readers of the public demo get the showcase fields only:
+    # input, output, error, step payloads and session ids null out.
+    return redact_run_content(payload) if redact_content else payload

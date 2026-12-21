@@ -76,7 +76,7 @@ async def resolve_create_prompt(
     """Create a prompt. REST twin: POST /workspaces/{id}/prompts."""
     ctx = info.context
     require_signed_in(ctx)
-    workspace = await require_workspace(ctx, str(workspace_id), "admin")
+    workspace = await require_workspace(ctx, str(workspace_id), "write")
     prompt_in = build_input(PromptCreate, set_fields(input))
     try:
         row = await prompt_service.create_prompt(
@@ -96,7 +96,7 @@ async def resolve_update_prompt(
     """Update a prompt. REST twin: PATCH /prompts/{id}."""
     ctx = info.context
     require_signed_in(ctx)
-    workspace = await require_workspace(ctx, str(workspace_id), "admin")
+    workspace = await require_workspace(ctx, str(workspace_id), "write")
     row = await _prompt_in_workspace(ctx, workspace, prompt_id)
     prompt_in = build_input(PromptUpdate, set_fields(input))
     row = await prompt_service.update_prompt(ctx.db, row, prompt_in)
@@ -124,7 +124,7 @@ async def resolve_create_prompt_version(
     """Add a version to a prompt. REST twin: POST /prompts/{id}/versions."""
     ctx = info.context
     require_signed_in(ctx)
-    workspace = await require_workspace(ctx, str(workspace_id), "admin")
+    workspace = await require_workspace(ctx, str(workspace_id), "write")
     row = await _prompt_in_workspace(ctx, workspace, prompt_id)
     version_in = build_input(PromptVersionCreate, set_fields(input))
     version = await prompt_service.create_version(ctx.db, row, version_in)
@@ -140,7 +140,7 @@ async def resolve_rollback_prompt_version(
     """Roll back to an older version. REST twin: POST /prompts/{id}/rollback/{v}."""
     ctx = info.context
     require_signed_in(ctx)
-    workspace = await require_workspace(ctx, str(workspace_id), "admin")
+    workspace = await require_workspace(ctx, str(workspace_id), "write")
     row = await _prompt_in_workspace(ctx, workspace, prompt_id)
     try:
         version_row = await prompt_service.rollback_to_version(

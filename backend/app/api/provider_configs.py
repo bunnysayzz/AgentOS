@@ -16,6 +16,7 @@ from app.schemas.mcp import (
     ProviderModelsResponse,
 )
 from app.services import provider_service
+from app.services.health_state import health_state
 
 
 def _require_provider_write(db, current_user) -> None:
@@ -86,6 +87,9 @@ async def list_providers(
             key_hint=provider_service.masked_key_hint(c.get("encrypted_api_key")),
             is_configured=c.get("is_active", False),
             base_url=c.get("base_url"),
+            health=health_state(c.get("last_tested_at"), c.get("last_error")),
+            last_tested_at=c.get("last_tested_at"),
+            last_error=c.get("last_error"),
             created_at=c.get("created_at"),
         )
         for c in configs
@@ -105,6 +109,10 @@ async def fetch_provider_models(
     form uses this to fill the model picker before saving. Without a
     body the stored config is used.
     """
+    # Probing with the stored key is a provider-admin action; a
+    # caller-supplied key+URL pair only spends the caller's own key.
+    if not (body and body.api_key and body.base_url):
+        _require_provider_write(db, current_user)
     try:
         models = await provider_service.fetch_provider_models(
             db,
@@ -137,6 +145,9 @@ async def get_provider(
         key_hint=provider_service.masked_key_hint(config.get("encrypted_api_key")),
         is_configured=config.is_active,
         base_url=config.base_url,
+        health=health_state(config.get("last_tested_at"), config.get("last_error")),
+        last_tested_at=config.get("last_tested_at"),
+        last_error=config.get("last_error"),
         created_at=config.created_at,
     )
 
@@ -165,6 +176,9 @@ async def upsert_provider(
         key_hint=provider_service.masked_key_hint(config.get("encrypted_api_key")),
         is_configured=config.is_active,
         base_url=config.base_url,
+        health=health_state(config.get("last_tested_at"), config.get("last_error")),
+        last_tested_at=config.get("last_tested_at"),
+        last_error=config.get("last_error"),
         created_at=config.created_at,
     )
 
@@ -193,6 +207,7 @@ async def test_provider_connection(
     current_user: UserRow = Depends(get_current_active_user),
 ):
     """Test the connection to a configured provider."""
+    _require_provider_write(db, current_user)
     success, message = await provider_service.test_connection(db, provider)
     return {
         "provider": provider.value,

@@ -44,6 +44,13 @@ async def _publish_active_agent(client, auth_headers, workspace_id, agent_id):
     return resp.json()
 
 
+async def _gallery_rows(client, agent_id):
+    """Guest gallery rows for one agent. The list also carries the
+    seeded demo agents, so filter to the agent under test."""
+    rows = (await client.get("/api/v1/gallery/")).json()
+    return [r for r in rows if r["id"] == agent_id]
+
+
 def _snapshots(db_session, agent_id):
     rows = db_session.query(agent_service.GALLERY_SNAPSHOTS, "agent_id", agent_id)
     rows.sort(key=lambda r: r.get("snapshot_version") or 0)
@@ -98,7 +105,7 @@ async def test_gallery_serves_snapshot_not_live_row(client, auth_headers, test_w
     assert snaps[0]["config"] is None
 
     # List and detail both serve the frozen version.
-    rows = (await client.get("/api/v1/gallery/")).json()
+    rows = await _gallery_rows(client, agent["id"])
     assert len(rows) == 1
     assert rows[0]["name"] == "Gallery Agent"
     assert rows[0]["system_prompt"] == "You are helpful."
@@ -129,7 +136,7 @@ async def test_republish_writes_new_snapshot_version(client, auth_headers, test_
     assert resp.status_code == 200, resp.text
 
     # Gallery still serves v1 until the republish.
-    rows = (await client.get("/api/v1/gallery/")).json()
+    rows = await _gallery_rows(client, agent["id"])
     assert rows[0]["name"] == "Gallery Agent"
 
     resp = await client.post(
@@ -143,7 +150,7 @@ async def test_republish_writes_new_snapshot_version(client, auth_headers, test_
     assert snaps[1]["name"] == "Second Version"
     assert snaps[1]["system_prompt"] == "You are v2."
 
-    rows = (await client.get("/api/v1/gallery/")).json()
+    rows = await _gallery_rows(client, agent["id"])
     assert len(rows) == 1
     assert rows[0]["name"] == "Second Version"
     assert rows[0]["system_prompt"] == "You are v2."
@@ -160,7 +167,7 @@ async def test_unpublish_drops_snapshots(client, auth_headers, test_workspace, d
     )
     assert resp.status_code == 200, resp.text
     assert _snapshots(db_session, agent["id"]) == []
-    assert (await client.get("/api/v1/gallery/")).json() == []
+    assert await _gallery_rows(client, agent["id"]) == []
 
 
 async def test_clone_copies_snapshot_not_live_row(client, auth_headers, second_user, test_workspace, db_session):
@@ -209,7 +216,7 @@ async def test_legacy_publish_without_snapshot_is_backfilled(client, auth_header
     db_session.set(agent_service.AGENTS, live["id"], live)
     assert _snapshots(db_session, agent["id"]) == []
 
-    rows = (await client.get("/api/v1/gallery/")).json()
+    rows = await _gallery_rows(client, agent["id"])
     assert len(rows) == 1
     assert rows[0]["name"] == "Gallery Agent"
 
@@ -223,7 +230,7 @@ async def test_legacy_publish_without_snapshot_is_backfilled(client, auth_header
         headers=auth_headers,
     )
     assert resp.status_code == 200, resp.text
-    rows = (await client.get("/api/v1/gallery/")).json()
+    rows = await _gallery_rows(client, agent["id"])
     assert rows[0]["name"] == "Gallery Agent"
 
 
@@ -249,5 +256,5 @@ async def test_snapshot_config_is_deep_copied(client, auth_headers, test_workspa
 
     snaps = _snapshots(db_session, agent["id"])
     assert snaps[0]["config"] == {"nested": {"flag": True}}
-    rows = (await client.get("/api/v1/gallery/")).json()
+    rows = await _gallery_rows(client, agent["id"])
     assert rows[0]["name"] == "Gallery Agent"

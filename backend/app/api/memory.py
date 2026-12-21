@@ -13,6 +13,7 @@ from app.core.rows import UserRow, WorkspaceRow
 from app.schemas.memory import (
     MemoryEntryCreate,
     MemoryEntryResponse,
+    MemoryEntryUpdate,
     MemorySessionSummary,
 )
 from app.services import memory_service
@@ -177,6 +178,33 @@ async def get_memory_entry(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Memory entry not found")
     await _require_entry_workspace_access(db, current_user, entry)
     return MemoryEntryResponse.model_validate(entry)
+
+
+@router.patch(
+    "/memory/{entry_id}",
+    response_model=MemoryEntryResponse,
+)
+async def update_memory_entry(
+    entry_id: UUID,
+    body: MemoryEntryUpdate,
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
+):
+    """Edit or pin a memory entry (workspace Member+).
+
+    Visible, editable memory: the user corrects a wrong fact or pins
+    a constraint so consolidation can never summarise it away.
+    """
+    entry = await memory_service.get_entry(db, entry_id)
+    if entry is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Memory entry not found")
+    await _require_entry_workspace_access(
+        db, current_user, entry, minimum_role=MembershipRole.MEMBER
+    )
+    updated = await memory_service.update_entry(
+        db, entry, body.model_dump(exclude_unset=True)
+    )
+    return MemoryEntryResponse.model_validate(updated)
 
 
 @router.delete(
