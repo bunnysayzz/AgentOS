@@ -116,8 +116,8 @@ async def delete_workflow(
 
 
 # ─── Draft / publish review ─────────────────────────
-# Canvas saves still edit the live workflow; a draft is the safe
-# path: save changes aside, review the diff, publish when ready.
+# Canvas edits save here as a draft, never straight to live:
+# review the diff, publish when ready, discard to walk away.
 # Executions and triggers only ever read the live fields.
 
 @router.get("/{workflow_id}/draft")
@@ -143,6 +143,7 @@ async def save_workflow_draft(
         draft_service.save_draft(
             db, "workflow", workflow, body.get("fields") or {},
             user_id=str(current_user.id),
+            merge=bool(body.get("merge")),
         )
     except draft_service.DraftError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)

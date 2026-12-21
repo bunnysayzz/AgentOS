@@ -373,7 +373,7 @@ export default function MembersPanel({
                 placeholder="teammate@example.com"
                 value={inviteEmail}
                 onChange={(e) => setInviteEmail(e.target.value)}
-                className="input-field flex-1 min-w-[200px] py-2 text-sm"
+                className="input-field flex-1 min-w-[200px] max-w-full py-2 text-sm"
                 aria-label="Invite email"
               />
               <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} className="input-field w-40 py-2 text-sm" aria-label="Invite role">
@@ -407,14 +407,14 @@ export default function MembersPanel({
             {Array.isArray(invites) && invites.length > 0 && (
               <div className="space-y-2">
                 {invites.map((inv) => (
-                  <div key={inv.id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50">
+                  <div key={inv.id} className="flex flex-wrap items-center justify-between gap-2 py-2 px-3 rounded-xl bg-surface-800/50">
                     <div className="min-w-0">
                       <span className="text-sm font-medium truncate block">{inv.email}</span>
                       <span className="text-xs text-surface-500">{inv.role} · invited {inv.created_at?.slice(0, 10)}{inv.expires_at ? ` · expires ${inv.expires_at.slice(0, 10)}` : ''}</span>
                     </div>
                     <div className="flex items-center gap-2 flex-shrink-0">
                       {inv.role === 'admin' && !isOwner && (
-                        <span className="text-xs text-surface-500">Owner manages admin invites</span>
+                        <span className="text-xs text-surface-500 basis-full sm:basis-auto">Owner manages admin invites</span>
                       )}
                       <button
                         disabled={inv.role === 'admin' && !isOwner}
@@ -493,7 +493,7 @@ export default function MembersPanel({
                     Active sessions: {transferReview?.active_sessions ?? '…'} · API keys: {transferReview?.api_keys?.length ?? '…'}
                   </p>
                   {Array.isArray(transferReview?.api_keys) && transferReview.api_keys.map((k: { id: string; name?: string; key_prefix?: string; scopes?: string; last_used_at?: string }) => (
-                    <p key={k.id} className="text-xs text-surface-500">
+                    <p key={k.id} className="text-xs text-surface-500 break-words">
                       {k.name || 'API key'} · {k.key_prefix} · scopes {k.scopes || 'all'}
                       {k.last_used_at ? ` · last used ${String(k.last_used_at).slice(0, 10)}` : ' · never used'}
                     </p>
@@ -510,11 +510,11 @@ export default function MembersPanel({
               {transferStep === 2 && (
                 <div className="space-y-3">
                   <label className="block">
-                    <span className="text-xs text-surface-500">Type the workspace name: {workspaceName}</span>
+                    <span className="text-xs text-surface-500 break-words">Type the workspace name: {workspaceName}</span>
                     <input className="input-field w-full py-2 text-sm" value={typedName} onChange={(e) => setTypedName(e.target.value)} aria-label="Type workspace name" />
                   </label>
                   <label className="block">
-                    <span className="text-xs text-surface-500">Type the new owner email: {transferTarget.email}</span>
+                    <span className="text-xs text-surface-500 break-words">Type the new owner email: {transferTarget.email}</span>
                     <input className="input-field w-full py-2 text-sm" value={typedEmail} onChange={(e) => setTypedEmail(e.target.value)} aria-label="Type new owner email" />
                   </label>
                   <button
@@ -549,9 +549,9 @@ export default function MembersPanel({
             </h4>
             <ul className="space-y-1.5">
               {activity.slice(0, 10).map((a) => (
-                <li key={a.id} className="text-xs text-surface-400 flex flex-wrap gap-x-2">
+                <li key={a.id} className="text-xs text-surface-400 flex flex-wrap gap-x-2 min-w-0">
                   <span className="text-surface-500">{a.created_at?.slice(0, 10)}</span>
-                  <span>{a.details || a.action}</span>
+                  <span className="min-w-0 break-words">{a.details || a.action}</span>
                 </li>
               ))}
             </ul>

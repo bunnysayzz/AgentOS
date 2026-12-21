@@ -1,8 +1,21 @@
 # Canvas
 
 The canvas is the workflow editor. A workflow is a DAG: nodes run in topological order, left
-to right, and the engine runs the same DAG the canvas edits. There is no separate steps editor
-anymore; the canvas is the only editor.
+to right. There is no separate steps editor anymore; the canvas is the only editor.
+
+## Draft, review, publish
+
+Canvas edits never change the live workflow directly. They autosave (2s after the last
+change) to a server-side draft: nodes, edges, trigger settings, template applies and pinned
+outputs all land there. Runs, triggers and Run / Test keep using the live version, and
+reopening the canvas resumes the draft where you left it.
+
+**Review & publish** shows the diff against live first, node by node and edge by edge, plus
+any other drafted fields. Publishing from that panel applies the draft to live in one step
+(the same validation a direct edit gets runs then; an invalid draft stays put to fix).
+**Discard draft** deletes the draft and puts the live DAG back on the canvas; live was never
+touched. A draft started on the workflow detail page (name, description) and canvas edits
+merge into one draft, so publishing applies both.
 
 ## Node types
 
@@ -52,14 +65,15 @@ The Templates button in the top bar starts a workflow from a built-in template:
 - **Support triage**: a webhook ticket triaged by an agent and routed by topic.
 
 A template is a starting DAG, not a finished workflow: bind your agents, swap the placeholder
-Slack URLs for real ones, and save. Applying a template replaces the canvas (undo brings it
-back) and switches the workflow's trigger when the template needs another one.
+Slack URLs for real ones, then review and publish. Applying a template replaces the canvas
+(undo brings it back) and puts the template's trigger in the draft when it needs another one.
 
 ## Test runs
 
 Run / Test executes the workflow for real with test input. Deliveries are stubbed on test runs:
 Slack, email and webhooks never fire for real unless you confirm delivery for that run. A test
-run may start from a draft workflow; a live run needs it active.
+run may start from a draft workflow; a live run needs it active. Run / Test runs the live
+(published) version, not an unpublished canvas draft: publish first to test new nodes.
 
 A failed run can be debugged from the banner: fix the node, re-run it, and the run replays
 upstream outputs instead of repeating side effects. Pin a node's output in the inspector to

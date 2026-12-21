@@ -164,7 +164,7 @@ export default function ApiKeysTab() {
     >
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-medium text-surface-200">{key.name}</span>
+          <span className="text-sm font-medium text-surface-200 min-w-0 break-words">{key.name}</span>
           {!key.is_active && (
             <span className="chip text-xs !border-red-500/30 !text-red-400 !bg-red-500/10">
               Revoked
@@ -205,7 +205,7 @@ export default function ApiKeysTab() {
     <div className="space-y-6">
       {/* Keys first, like every platform people already know: the list
           is the page, connect instructions come after it. */}
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-surface-200">Your API keys</h3>
           <p className="mt-1 text-sm text-surface-400">
@@ -315,7 +315,7 @@ export default function ApiKeysTab() {
           </div>
           <div className="bg-surface-950 rounded-xl p-4 border border-surface-700/50">
             <div className="flex items-center justify-between mb-2">
-              <span className="text-xs text-surface-500 font-mono">{createdKey.name}</span>
+              <span className="text-xs text-surface-500 font-mono min-w-0 truncate">{createdKey.name}</span>
               <button
                 onClick={() => setShowKey(!showKey)}
                 className="text-surface-500 hover:text-surface-300 transition-colors"
@@ -326,7 +326,7 @@ export default function ApiKeysTab() {
             </div>
             <div className="flex items-center gap-2">
               <code className={cn(
-                'flex-1 text-sm font-mono break-all',
+                'flex-1 min-w-0 text-sm font-mono break-all',
                 showKey ? 'text-surface-200' : 'text-surface-500 select-none',
               )}>
                 {showKey ? createdKey.full_key : '••••••••••••••••••••••••••••••••'}

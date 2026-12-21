@@ -245,6 +245,26 @@ describe('RunInspector approval edit args', () => {
     expect(onDecision).toHaveBeenCalledWith('edit', { to: 'b@example.com', subject: 'fixed' })
   })
 
+  it('long tool names break instead of overflowing the approval card (#378)', () => {
+    const longTool = 'a_very_long_unbroken_tool_name_that_would_overflow_a_phone'
+    render(
+      <MemoryRouter>
+        <RunInspector
+          runId="run-abc-123"
+          status="awaiting_approval"
+          usage={null}
+          liveEvents={[]}
+          trace={{ ...trace, pending_approval: { ...trace.pending_approval, tool: longTool } }}
+          traceLoading={false}
+          targetLabel="an agent"
+          onDecision={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText(longTool).className).toContain('break-all')
+    expect(screen.getByTestId('approval-card').className).toBeTruthy()
+  })
+
   it('rejects invalid JSON locally and does not call the decision', () => {
     const onDecision = vi.fn()
     render(

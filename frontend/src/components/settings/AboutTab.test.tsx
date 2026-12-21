@@ -171,3 +171,20 @@ describe('Update banner', () => {
     expect(screen.queryByText(/Update available/)).not.toBeInTheDocument()
   })
 })
+
+describe('About tab phone width (#378)', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    vi.clearAllMocks()
+    setUser(true)
+  })
+
+  it('long env var names break instead of overflowing when checks are disabled', async () => {
+    ;(fetchUpdateCheck as any).mockResolvedValue({ ...BASE, status: 'disabled', enabled: false })
+    renderWith(<AboutTab />)
+    const code = await screen.findByText('AGENTOS_UPDATE_CHECK_ENABLED=false')
+    expect(code.className).toContain('break-all')
+    const checkAgain = screen.getByRole('button', { name: /Check again/ })
+    expect(checkAgain.parentElement?.className).toContain('flex-wrap')
+  })
+})

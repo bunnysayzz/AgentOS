@@ -102,14 +102,25 @@ def _clean_fields(kind: str, fields: dict) -> dict:
 
 
 def save_draft(
-    db: AnyDB, kind: str, row: dict, fields: dict, *, user_id: str | None
+    db: AnyDB, kind: str, row: dict, fields: dict, *, user_id: str | None,
+    merge: bool = False,
 ) -> dict:
-    """Store (or replace) the draft on the row. Live fields untouched."""
-    clean = _clean_fields(kind, fields)
+    """Store the draft on the row. Live fields untouched.
+
+    With ``merge`` the given fields are layered onto the existing
+    draft instead of replacing it, so the canvas can save just the
+    DAG without wiping a name/trigger draft started elsewhere (and
+    vice versa). The base version stays the version the draft was
+    started from, so a live change mid-draft still reads as stale.
+    """
     existing = row.get("draft") or {}
+    if merge and existing.get("fields"):
+        fields = {**existing["fields"], **fields}
+    clean = _clean_fields(kind, fields)
     row["draft"] = {
         "fields": clean,
-        "base_version": row.get("version") or row.get("current_version") or 1,
+        "base_version": existing.get("base_version")
+        or row.get("version") or row.get("current_version") or 1,
         "updated_by": str(user_id) if user_id else None,
         "updated_at": now_iso(),
         "created_at": existing.get("created_at") or now_iso(),
@@ -132,6 +143,75 @@ def _short(value: object, limit: int = 2000) -> object:
     return value
 
 
+def _dag_diff(before: object, after: object) -> dict:
+    """Node/edge level summary of a DAG change for the review screen.
+
+    Whole-DAG JSON before/after is unreadable on a real canvas, so
+    the review names what was added, removed or edited instead.
+    Position-only moves count as changed (they publish too) but are
+    flagged so a tidy-up does not read like a logic change.
+    """
+    def nodes_of(dag: object) -> dict[str, dict]:
+        if not isinstance(dag, dict):
+            return {}
+        return {
+            str(n.get("id")): n
+            for n in dag.get("nodes") or []
+            if isinstance(n, dict) and n.get("id") is not None
+        }
+
+    def edges_of(dag: object) -> set[str]:
+        if not isinstance(dag, dict):
+            return set()
+        out = set()
+        for e in dag.get("edges") or []:
+            if isinstance(e, dict) and e.get("source") and e.get("target"):
+                label = f"{e['source']} -> {e['target']}"
+                if e.get("sourceHandle"):
+                    label += f" ({e['sourceHandle']})"
+                out.add(label)
+        return out
+
+    def label(node: dict) -> dict:
+        return {
+            "id": str(node.get("id")),
+            "name": node.get("name") or str(node.get("id")),
+            "type": node.get("type"),
+        }
+
+    before_nodes, after_nodes = nodes_of(before), nodes_of(after)
+    changed = []
+    for node_id in sorted(set(before_nodes) & set(after_nodes)):
+        old, new = before_nodes[node_id], after_nodes[node_id]
+        if json.dumps(old, sort_keys=True, default=str) == json.dumps(
+            new, sort_keys=True, default=str
+        ):
+            continue
+        rest_old = {k: v for k, v in old.items() if k != "position"}
+        rest_new = {k: v for k, v in new.items() if k != "position"}
+        entry = label(new)
+        entry["position_only"] = json.dumps(
+            rest_old, sort_keys=True, default=str
+        ) == json.dumps(rest_new, sort_keys=True, default=str)
+        changed.append(entry)
+    before_edges, after_edges = edges_of(before), edges_of(after)
+    extra_before = {
+        k: v for k, v in (before or {}).items() if k not in ("nodes", "edges")
+    } if isinstance(before, dict) else {}
+    extra_after = {
+        k: v for k, v in (after or {}).items() if k not in ("nodes", "edges")
+    } if isinstance(after, dict) else {}
+    return {
+        "nodes_added": [label(after_nodes[i]) for i in sorted(set(after_nodes) - set(before_nodes))],
+        "nodes_removed": [label(before_nodes[i]) for i in sorted(set(before_nodes) - set(after_nodes))],
+        "nodes_changed": changed,
+        "edges_added": sorted(after_edges - before_edges),
+        "edges_removed": sorted(before_edges - after_edges),
+        "settings_changed": json.dumps(extra_before, sort_keys=True, default=str)
+        != json.dumps(extra_after, sort_keys=True, default=str),
+    }
+
+
 def diff_fields(kind: str, live: dict, draft_fields: dict) -> list[dict]:
     """Semantic diff: one entry per changed field.
 
@@ -147,6 +227,24 @@ def diff_fields(kind: str, live: dict, draft_fields: dict) -> list[dict]:
         if json.dumps(before, sort_keys=True, default=str) == json.dumps(
             after, sort_keys=True, default=str
         ):
+            continue
+        if field == "dag_definition":
+            # Summary counts plus the node/edge diff, not the whole
+            # DAG twice: the review screen renders dag_diff.
+            def _counts(dag: object) -> dict:
+                dag = dag if isinstance(dag, dict) else {}
+                return {
+                    "nodes": len(dag.get("nodes") or []),
+                    "edges": len(dag.get("edges") or []),
+                }
+
+            entry = {
+                "field": field,
+                "before": _counts(before),
+                "after": _counts(after),
+                "dag_diff": _dag_diff(before, after),
+            }
+            changes.append(entry)
             continue
         entry = {
             "field": field,

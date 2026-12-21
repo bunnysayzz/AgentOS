@@ -71,6 +71,15 @@ def _decrypt_key(encrypted: str) -> str:
     return _decrypt_key_legacy_xor(encrypted)
 
 
+def decrypt_provider_key(encrypted: str) -> str:
+    """Decrypt a stored provider key for an outbound provider call.
+
+    Internal use only (embedding calls reuse the configured key);
+    the value must never reach an API response or a log line.
+    """
+    return _decrypt_key(encrypted)
+
+
 def _doc_id(provider) -> str:
     return provider.value if hasattr(provider, "value") else str(provider)
 

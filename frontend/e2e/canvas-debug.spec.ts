@@ -136,8 +136,12 @@ test.describe('canvas debug', () => {
     const agentSelect = page.getByTestId('inspector-field-agent_id')
     await expect(agentSelect).toBeVisible()
     await agentSelect.selectOption(goodAgentId)
-    // Autosave fires 2s after the change: wait until the save has
-    // landed (no Save button any more).
+    // The fix autosaves to the draft; publish it (diff first) so the
+    // re-run, which runs live, picks it up.
+    await expect(page.getByText('Draft saved, not published', { exact: true })).toBeVisible({ timeout: 10_000 })
+    await page.getByTestId('canvas-review-publish').click()
+    await expect(page.getByTestId('canvas-draft-diff')).toBeVisible()
+    await page.getByTestId('canvas-draft-publish').click()
     await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 10_000 })
 
     // Re-open the drawer: the debug pin survived, input is the original.
@@ -154,6 +158,11 @@ test.describe('canvas debug', () => {
     await expect(page.getByTestId('inspector-run')).toContainText('completed')
     await page.getByTestId('inspector-pin-node').click()
     await expect(page.getByTestId('inspector-pin-node')).toHaveText('Unpin output')
+    // The pin saves into the draft DAG; publish so the live test run reuses it.
+    await page.getByTestId('canvas-review-publish').click()
+    await expect(page.getByTestId('canvas-draft-diff')).toBeVisible()
+    await page.getByTestId('canvas-draft-publish').click()
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 10_000 })
     await page.getByTestId('canvas-run-test').click()
     await page.getByTestId('test-drawer-run').click()
     await expect(banner).toContainText('Run completed (test)', { timeout: 60_000 })

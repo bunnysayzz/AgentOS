@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import WorkflowCanvas, { afterLayoutSettles } from './WorkflowCanvas'
@@ -16,6 +16,9 @@ vi.mock('@/services/api', () => ({
   default: {
     get: vi.fn().mockResolvedValue({ data: [] }),
     post: vi.fn().mockResolvedValue({ data: {} }),
+    put: vi.fn().mockResolvedValue({
+      data: { has_draft: true, draft: { fields: {} }, live: {}, changes: [], live_version: 1, stale_base: false },
+    }),
     patch: vi.fn().mockResolvedValue({ data: {} }),
     delete: vi.fn().mockResolvedValue({ data: {} }),
   },
@@ -28,6 +31,7 @@ vi.mock('@/services/graphql', () => ({
 }))
 
 const apiPatch = vi.mocked(api.patch)
+const apiPut = vi.mocked(api.put)
 
 const agentEntry: NodeTypeEntry = {
   type: 'agent',
@@ -98,6 +102,9 @@ beforeEach(() => {
   useCanvasStore.getState().reset()
   useToastStore.getState().clearToasts()
   apiPatch.mockClear()
+  apiPut.mockClear()
+  vi.mocked(api.post).mockClear()
+  vi.mocked(api.delete).mockClear()
   vi.mocked(getWorkflowNodeTypes).mockReset()
 })
 
@@ -247,10 +254,12 @@ describe('canvas save with a disconnected node (W-P0-2)', () => {
     act(() => {
       useCanvasStore.getState().updateNode('d', { name: 'D renamed' })
     })
-    await waitFor(() => expect(apiPatch).toHaveBeenCalled(), { timeout: 6000 })
+    await waitFor(() => expect(apiPut).toHaveBeenCalled(), { timeout: 6000 })
     await waitFor(() =>
-      expect(screen.getByText('Saved', { exact: true })).toBeInTheDocument(),
+      expect(screen.getByText('Draft saved, not published', { exact: true })).toBeInTheDocument(),
     )
+    // The live workflow is never PATCHed by a canvas edit.
+    expect(apiPatch).not.toHaveBeenCalled()
     expect(screen.queryByTestId('canvas-save')).not.toBeInTheDocument()
   })
 
@@ -270,14 +279,19 @@ describe('canvas save with a disconnected node (W-P0-2)', () => {
     act(() => {
       useCanvasStore.getState().updateNode('d', { name: 'D renamed' })
     })
-    await waitFor(() => expect(apiPatch).toHaveBeenCalled(), { timeout: 6000 })
-    const body = apiPatch.mock.calls[0][1] as {
-      dag_definition: { nodes: { id: string; name?: string }[] }
+    await waitFor(() => expect(apiPut).toHaveBeenCalled(), { timeout: 6000 })
+    expect(apiPut.mock.calls[0][0]).toBe('/workspaces/ws-1/workflows/wf-1/draft')
+    const body = apiPut.mock.calls[0][1] as {
+      merge: boolean
+      fields: { dag_definition: { nodes: { id: string; name?: string }[] } }
     }
-    expect(body.dag_definition.nodes.map((n) => n.id)).toContain('d')
+    expect(body.merge).toBe(true)
+    expect(body.fields.dag_definition.nodes.map((n) => n.id)).toContain('d')
     await waitFor(() =>
-      expect(screen.getByText('Saved', { exact: true })).toBeInTheDocument(),
+      expect(screen.getByText('Draft saved, not published', { exact: true })).toBeInTheDocument(),
     )
+    // The live workflow is never PATCHed by a canvas edit.
+    expect(apiPatch).not.toHaveBeenCalled()
   })
 
   it('leaving with unsaved changes triggers the guard, and not once saved', async () => {
@@ -302,8 +316,8 @@ describe('canvas save with a disconnected node (W-P0-2)', () => {
     expect(
       window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
     ).toBe(false)
-    // Saving clears the guard again.
-    await waitFor(() => expect(apiPatch).toHaveBeenCalled(), { timeout: 6000 })
+    // Saving the draft clears the guard again.
+    await waitFor(() => expect(apiPut).toHaveBeenCalled(), { timeout: 6000 })
     await waitFor(() => expect(useCanvasStore.getState().dirty).toBe(false))
     expect(
       window.dispatchEvent(new Event('beforeunload', { cancelable: true })),
@@ -368,6 +382,7 @@ describe('canvas save with a disconnected node (W-P0-2)', () => {
     expect(screen.queryByTestId('autosave-paused-notice')).not.toBeInTheDocument()
     // No autosave while the hard error stands.
     await new Promise((r) => setTimeout(r, 2600))
+    expect(apiPut).not.toHaveBeenCalled()
     expect(apiPatch).not.toHaveBeenCalled()
   })
 })
@@ -389,12 +404,6 @@ describe('canvas B5 fixes (uitest-b5)', () => {
   const singleAgentDag = () => ({
     nodes: [{ id: 'a', type: 'agent', name: 'A', config: { agent_id: 'a1' } }],
     edges: [{ source: 'trigger', target: 'a' }],
-  })
-  const conflict409 = () => ({
-    response: {
-      status: 409,
-      data: { detail: 'Workflow was updated by someone else (now version 13, your edit was based on version 12).' },
-    },
   })
 
   it('afterLayoutSettles runs the callback after two frames, and cancel stops it', () => {
@@ -452,113 +461,159 @@ describe('canvas B5 fixes (uitest-b5)', () => {
     expect(screen.getByText('This workflow is empty.')).toBeInTheDocument()
   })
 
-  it('B5-1a: a 409 whose server DAG equals the attempted save is our own save, not a conflict', async () => {
+  it('an edit made while a draft save is in flight is saved next', async () => {
     const dag = singleAgentDag()
     await renderCanvas(wfAtVersion(dag, 12))
     await waitFor(() => expect(screen.getByTestId('canvas-node-a')).toBeInTheDocument())
-    apiPatch.mockRejectedValueOnce(conflict409())
-    vi.mocked(api.get).mockImplementation((url: string) => {
-      if (url === '/workspaces/ws-1/workflows/wf-1') {
-        const attempted = (apiPatch.mock.calls[0]?.[1] as { dag_definition: unknown } | undefined)
-          ?.dag_definition
-        return Promise.resolve({ data: { ...wfAtVersion(dag, 13), dag_definition: attempted } })
-      }
-      return Promise.resolve({ data: [] })
-    })
-    act(() => {
-      useCanvasStore.getState().updateNode('a', { name: 'A renamed' })
-    })
-    await waitFor(() => expect(apiPatch).toHaveBeenCalled(), { timeout: 6000 })
-    expect((apiPatch.mock.calls[0][1] as { expected_version: number }).expected_version).toBe(12)
-    await waitFor(() => expect(screen.getByText('Saved', { exact: true })).toBeInTheDocument(), {
-      timeout: 6000,
-    })
-    expect(
-      useToastStore.getState().toasts.filter((t) => t.title === 'Canvas changed elsewhere'),
-    ).toEqual([])
-    // The reconciled version is adopted: the next save is based on 13.
-    act(() => {
-      useCanvasStore.getState().updateNode('a', { name: 'A renamed again' })
-    })
-    await waitFor(() => expect(apiPatch).toHaveBeenCalledTimes(2), { timeout: 6000 })
-    expect((apiPatch.mock.calls[1][1] as { expected_version: number }).expected_version).toBe(13)
-  }, 15000)
-
-  it('B5-1b: a 409 with a different server DAG is a real conflict, and the next save uses the new version', async () => {
-    const dag = singleAgentDag()
-    await renderCanvas(wfAtVersion(dag, 12))
-    await waitFor(() => expect(screen.getByTestId('canvas-node-a')).toBeInTheDocument())
-    apiPatch.mockRejectedValueOnce(conflict409())
-    vi.mocked(api.get).mockImplementation((url: string) => {
-      if (url === '/workspaces/ws-1/workflows/wf-1') {
-        const attempted = (apiPatch.mock.calls[0]?.[1] as
-          | { dag_definition: { nodes?: unknown[]; edges?: unknown[] } }
-          | undefined)?.dag_definition
-        const serverDag = {
-          ...(attempted ?? {}),
-          nodes: [
-            ...((attempted?.nodes as unknown[]) ?? []),
-            { id: 'x', type: 'agent', name: 'X', position: { x: 900, y: 80 }, config: { agent_id: 'a1' } },
-          ],
-        }
-        return Promise.resolve({ data: { ...wfAtVersion(dag, 13), dag_definition: serverDag } })
-      }
-      return Promise.resolve({ data: [] })
-    })
-    act(() => {
-      useCanvasStore.getState().updateNode('a', { name: 'A renamed' })
-    })
-    await waitFor(() => expect(apiPatch).toHaveBeenCalled(), { timeout: 6000 })
-    await waitFor(
-      () =>
-        expect(
-          useToastStore.getState().toasts.some((t) => t.title === 'Canvas changed elsewhere'),
-        ).toBe(true),
-      { timeout: 6000 },
-    )
-    expect(screen.getByText(/Unsaved changes/)).toBeInTheDocument()
-    // The version is adopted even for a real conflict, so the next
-    // save does not 409 again on the stale version.
-    act(() => {
-      useCanvasStore.getState().updateNode('a', { name: 'A renamed again' })
-    })
-    await waitFor(() => expect(apiPatch).toHaveBeenCalledTimes(2), { timeout: 6000 })
-    expect((apiPatch.mock.calls[1][1] as { expected_version: number }).expected_version).toBe(13)
-  }, 15000)
-
-  it('B5-1c: an edit made while a save is in flight is saved next, with the fresh version', async () => {
-    const dag = singleAgentDag()
-    await renderCanvas(wfAtVersion(dag, 12))
-    await waitFor(() => expect(screen.getByTestId('canvas-node-a')).toBeInTheDocument())
-    let resolvePatch1!: (v: { data: { version: number } }) => void
-    apiPatch.mockImplementationOnce(
+    let resolvePut1!: (v: { data: unknown }) => void
+    apiPut.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          resolvePatch1 = resolve
+          resolvePut1 = resolve as never
         }),
     )
     act(() => {
       useCanvasStore.getState().updateNode('a', { name: 'A one' })
     })
-    await waitFor(() => expect(apiPatch).toHaveBeenCalledTimes(1), { timeout: 6000 })
+    await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(1), { timeout: 6000 })
     // A second edit lands while the first save is still in flight.
     act(() => {
       useCanvasStore.getState().updateNode('a', { name: 'A two' })
     })
     // The re-armed timer fires while the first save is in flight: the
-    // single-flight guard holds, so no duplicate PATCH goes out.
+    // single-flight guard holds, so no duplicate PUT goes out.
     await new Promise((r) => setTimeout(r, 2600))
-    expect(apiPatch).toHaveBeenCalledTimes(1)
+    expect(apiPut).toHaveBeenCalledTimes(1)
     await act(async () => {
-      resolvePatch1({ data: { version: 13 } })
+      resolvePut1({
+        data: { has_draft: true, draft: { fields: {} }, live: {}, changes: [], live_version: 12, stale_base: false },
+      })
     })
     // The first save only vouched for its own DAG, so the canvas is
     // still dirty and the retry tick sends the second edit next.
-    await waitFor(() => expect(apiPatch).toHaveBeenCalledTimes(2), { timeout: 6000 })
-    expect((apiPatch.mock.calls[1][1] as { expected_version: number }).expected_version).toBe(13)
-    const sentDag = (apiPatch.mock.calls[1][1] as { dag_definition: { nodes: { name?: string }[] } })
-      .dag_definition
+    await waitFor(() => expect(apiPut).toHaveBeenCalledTimes(2), { timeout: 6000 })
+    const sentDag = (apiPut.mock.calls[1][1] as { fields: { dag_definition: { nodes: { name?: string }[] } } })
+      .fields.dag_definition
     expect(sentDag.nodes.map((n) => n.name)).toContain('A two')
-    await waitFor(() => expect(screen.getByText('Saved', { exact: true })).toBeInTheDocument())
+    expect(apiPatch).not.toHaveBeenCalled()
+    await waitFor(() =>
+      expect(screen.getByText('Draft saved, not published', { exact: true })).toBeInTheDocument(),
+    )
   }, 15000)
+})
+
+describe('canvas draft (#376)', () => {
+  const liveDag = () => ({
+    nodes: [{ id: 'a', type: 'agent', name: 'Live A', config: { agent_id: 'a1' } }],
+    edges: [{ source: 'trigger', target: 'a' }],
+  })
+  const draftDag = () => ({
+    nodes: [
+      { id: 'a', type: 'agent', name: 'Draft A', config: { agent_id: 'a1' } },
+      { id: 'c', type: 'agent', name: 'Escalate', config: { agent_id: 'a3' } },
+    ],
+    edges: [
+      { source: 'trigger', target: 'a' },
+      { source: 'a', target: 'c' },
+    ],
+  })
+  const reviewWithDraft = () => ({
+    has_draft: true,
+    draft: { fields: { dag_definition: draftDag() }, updated_at: '2026-12-21T00:00:00Z' },
+    live: { dag_definition: liveDag() },
+    changes: [
+      {
+        field: 'dag_definition',
+        before: { nodes: 1, edges: 1 },
+        after: { nodes: 2, edges: 2 },
+        dag_diff: {
+          nodes_added: [{ id: 'c', name: 'Escalate', type: 'agent' }],
+          nodes_removed: [],
+          nodes_changed: [{ id: 'a', name: 'Draft A', type: 'agent', position_only: false }],
+          edges_added: ['a -> c'],
+          edges_removed: [],
+          settings_changed: false,
+        },
+      },
+    ],
+    live_version: 3,
+    stale_base: false,
+  })
+
+  function mockDraftReview(getReview: () => unknown) {
+    vi.mocked(api.get).mockImplementation((url: string) =>
+      Promise.resolve({ data: url.endsWith('/draft') ? getReview() : [] }),
+    )
+  }
+  afterEach(() => {
+    vi.mocked(api.get).mockReset()
+    vi.mocked(api.get).mockResolvedValue({ data: [] })
+  })
+
+  it('reopening the canvas resumes the draft DAG, not live', async () => {
+    mockDraftReview(reviewWithDraft)
+    await renderCanvas(workflowWithDag(liveDag()))
+    await waitFor(() => expect(screen.getByTestId('canvas-node-c')).toBeInTheDocument())
+    expect(useCanvasStore.getState().nodes.find((n) => n.id === 'a')?.data.name).toBe('Draft A')
+    expect(screen.getByTestId('canvas-draft-banner')).toHaveTextContent('Unpublished draft')
+    expect(screen.getByText('Draft saved, not published', { exact: true })).toBeInTheDocument()
+    expect(apiPatch).not.toHaveBeenCalled()
+  })
+
+  it('review shows the node/edge diff, then publish applies the draft', async () => {
+    let published = false
+    mockDraftReview(() =>
+      published
+        ? { has_draft: false, draft: null, live: {}, changes: [], live_version: 4, stale_base: false }
+        : reviewWithDraft(),
+    )
+    vi.mocked(api.post).mockImplementation(() => {
+      published = true
+      return Promise.resolve({ data: { ...workflowWithDag(draftDag()), version: 4 } })
+    })
+    await renderCanvas(workflowWithDag(liveDag()))
+    await waitFor(() => expect(screen.getByTestId('canvas-node-c')).toBeInTheDocument())
+    fireEvent.click(screen.getByTestId('canvas-review-publish'))
+    const panel = await screen.findByTestId('canvas-draft-diff')
+    expect(panel).toHaveTextContent('+ Node added: Escalate (agent)')
+    expect(panel).toHaveTextContent('~ Node changed: Draft A (agent)')
+    expect(panel).toHaveTextContent('+ Edge added: a -> c')
+    expect(panel).toHaveTextContent('Runs and triggers keep using live until you publish')
+    // Nothing published yet: the diff comes first.
+    expect(api.post).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('canvas-draft-publish'))
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/workspaces/ws-1/workflows/wf-1/draft/publish'),
+    )
+    await waitFor(() => expect(screen.queryByTestId('canvas-draft-diff')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByTestId('canvas-draft-banner')).not.toBeInTheDocument())
+    expect(apiPatch).not.toHaveBeenCalled()
+  })
+
+  it('discard deletes the draft and puts the live DAG back', async () => {
+    let discarded = false
+    mockDraftReview(() =>
+      discarded
+        ? { has_draft: false, draft: null, live: {}, changes: [], live_version: 3, stale_base: false }
+        : reviewWithDraft(),
+    )
+    vi.mocked(api.delete).mockImplementation(() => {
+      discarded = true
+      return Promise.resolve({ data: { discarded: true } })
+    })
+    await renderCanvas(workflowWithDag(liveDag()))
+    await waitFor(() => expect(screen.getByTestId('canvas-node-c')).toBeInTheDocument())
+    fireEvent.click(screen.getByTestId('canvas-discard-draft'))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Discard draft?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Discard draft' }))
+    await waitFor(() =>
+      expect(api.delete).toHaveBeenCalledWith('/workspaces/ws-1/workflows/wf-1/draft'),
+    )
+    await waitFor(() =>
+      expect(useCanvasStore.getState().nodes.some((n) => n.id === 'c')).toBe(false),
+    )
+    expect(useCanvasStore.getState().nodes.find((n) => n.id === 'a')?.data.name).toBe('Live A')
+    expect(useCanvasStore.getState().dirty).toBe(false)
+    expect(apiPatch).not.toHaveBeenCalled()
+  })
 })

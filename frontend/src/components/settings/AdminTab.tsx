@@ -345,7 +345,7 @@ function BackupSection() {
               <select
                 value={mode}
                 onChange={(e) => setMode(e.target.value as 'merge' | 'replace')}
-                className="input-field"
+                className="input-field w-full sm:w-auto mt-1 sm:mt-0"
                 aria-label="Restore mode"
               >
                 <option value="merge">Merge (upsert by id)</option>
@@ -357,7 +357,7 @@ function BackupSection() {
               onChange={(e) => setConfirmText(e.target.value)}
               placeholder="Type RESTORE to confirm"
               aria-label="Type RESTORE to confirm"
-              className="input-field flex-1"
+              className="input-field flex-1 min-w-0"
             />
             <button
               onClick={restore}

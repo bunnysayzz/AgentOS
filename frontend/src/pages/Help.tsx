@@ -71,7 +71,7 @@ export default function Help() {
           </div>
           <div>
             <dt className="text-surface-500">Your workspace role</dt>
-            <dd className="text-surface-100 font-medium mt-0.5">{ctx.role}</dd>
+            <dd className="text-surface-100 font-medium mt-0.5 break-words">{ctx.role}</dd>
           </div>
         </dl>
         <p className="text-sm text-surface-400">
@@ -147,7 +147,7 @@ export default function Help() {
         </div>
         <div>
           <p className="text-sm font-medium text-surface-200">Preview, exactly as filed</p>
-          <pre className="mt-2 overflow-x-auto rounded-xl bg-surface-900/80 border border-surface-700/40 px-4 py-3 text-xs text-surface-200 whitespace-pre-wrap">
+          <pre className="mt-2 overflow-x-auto rounded-xl bg-surface-900/80 border border-surface-700/40 px-4 py-3 text-xs text-surface-200 whitespace-pre-wrap break-words">
             {body}
           </pre>
         </div>

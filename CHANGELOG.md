@@ -2,6 +2,29 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.43 - 2026-12-22
+
+- Canvas draft (#376): canvas edits (nodes, edges, trigger settings,
+  template applies, pinned outputs) autosave to a server draft
+  instead of the live workflow. Runs, triggers and Run / Test keep
+  using live. Review & publish shows a node/edge diff against live
+  before publishing; Discard draft restores the live DAG on the
+  canvas with live untouched. Reopening the canvas resumes an
+  existing draft, and canvas saves merge with detail-page draft
+  fields instead of wiping them.
+- Knowledge embeddings (#377): a workspace admin can opt in to
+  semantic search on the Knowledge page, picking a provider that
+  already has a key plus an embedding model (OpenAI-compatible
+  /embeddings). Ingest stores a vector per chunk, search merges
+  cosine similarity with the keyword score, and citations stay
+  numbered real chunks with a keyword/semantic/hybrid badge.
+  No provider configured means keyword search exactly as before;
+  a provider failure falls back to keyword with the error shown,
+  never a fabricated citation. Reindex embeds older chunks.
+  The demo workspace never embeds, so guest search spends no
+  provider quota.
+- Signed-in visual QA (#378): 375px overflow and clipping fixes on API Keys, Members, About, Backup, Knowledge, Trash, Help and approval edit, plus Trash double-submit guard.
+
 ## v0.4.42 - 2026-12-21
 
 - Synced status (#373): the guest dashboard now shows the same usage

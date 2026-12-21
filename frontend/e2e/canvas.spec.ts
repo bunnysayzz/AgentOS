@@ -106,12 +106,13 @@ test.describe('workflow canvas', () => {
     await page.getByTestId('palette-node-condition').click()
     await expect.poll(nodeCount).toBe(before + 2)
 
-    // Autosave only now (no Save button): wait for the Saved state
-    // after the 2s autosave.
-    await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 10_000 })
+    // Edits autosave to the draft (no Save button, live untouched):
+    // wait for the draft-saved state after the 2s autosave.
+    await expect(page.getByText('Draft saved, not published', { exact: true })).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByTestId('canvas-draft-banner')).toBeVisible()
 
-    // Reload: the detail page defaults to the canvas tab (C8), so the
-    // graph must come back with the same nodes.
+    // Reload: the detail page defaults to the canvas tab (C8), and
+    // the unpublished draft resumes with the same nodes.
     await page.reload()
     await expect(page.getByTestId('workflow-canvas')).toBeVisible()
     await expect(page.getByTestId('canvas-node-trigger')).toBeVisible()
