@@ -39,6 +39,7 @@ from app.services import (
     agent_service,
     agent_team_service,
     orchestrator_service,
+    run_queue,
     run_store,
 )
 
@@ -122,13 +123,38 @@ async def resolve_continue_run(
     decision = None
     if body.decision is not None:
         from app.core.db import now_iso
+        from app.services import approval_service, audit_service
 
+        decider_id = str(ctx.user.get("id") or "")
+        allowed, solo_fallback, reason = approval_service.check_decider(
+            ctx.db, str(workspace_id), run.get("user_id"), decider_id
+        )
+        if not allowed:
+            audit_service.record_security_event(
+                ctx.db, "approval.self_approve_blocked",
+                user_id=decider_id, workspace_id=str(workspace_id),
+                resource_type="agent_run", resource_id=str(run.get("id") or ""),
+                details={"decision": body.decision, "surface": "graphql"},
+            )
+            raise _bad_input(reason)
+        audit_service.record_security_event(
+            ctx.db, f"approval.{body.decision}",
+            user_id=decider_id, workspace_id=str(workspace_id),
+            resource_type="agent_run", resource_id=str(run.get("id") or ""),
+            details={
+                "requester_id": str(run.get("user_id") or "") or None,
+                "solo_fallback": solo_fallback,
+                "surface": "graphql",
+            },
+        )
         decision = {
             "decision": body.decision,
             "edited_args": body.edited_args,
+            "approval_id": body.approval_id,
             "note": body.note,
-            "decided_by": str(ctx.user.get("id") or ""),
+            "decided_by": decider_id,
             "decided_at": now_iso(),
+            "solo_fallback": solo_fallback,
         }
     try:
         result = await agent_runtime.continue_run(
@@ -235,13 +261,15 @@ async def resolve_run_agent(
 
     ctx = info.context
     require_signed_in(ctx)
-    # REST agent runs use strict membership plus the write scope,
-    # no minimum role. Mirror that exactly.
-    workspace = await require_workspace(ctx, str(workspace_id), "strict")
+    # Member or above, same as REST: a viewer cannot run.
+    workspace = await require_workspace(ctx, str(workspace_id), "write")
     require_api_key_scope("write")
     agent = await agent_service.get_agent_by_id(ctx.db, str(agent_id))
     if agent is None or str(agent.get("workspace_id") or "") != str(workspace["id"]):
         raise _not_found("Agent not found")
+    status_error = agent_service.agent_status_error(agent)
+    if status_error:
+        raise _bad_input(status_error)
     body = build_input(
         RunCreate,
         {
@@ -267,7 +295,12 @@ async def resolve_run_agent(
         from app.services.execution_engine import schedule
 
         schedule(
-            ctx.db, lambda: _run_background(ctx.db, agent, run, body, caller_id)
+            ctx.db,
+            lambda: _run_background(ctx.db, agent, run, body, caller_id),
+            job=run_queue.descriptor(
+                "agent_run", run["id"], agent.get("workspace_id"),
+                run_queue.run_payload(body, caller_id),
+            ),
         )
         return _invocation_payload(
             {
@@ -362,6 +395,10 @@ async def resolve_run_orchestrator(
             lambda: _run_orchestrator_background(
                 ctx.db, orchestrator, run, body, caller_id
             ),
+            job=run_queue.descriptor(
+                "orchestrator_run", run["id"], orchestrator.get("workspace_id"),
+                run_queue.run_payload(body, caller_id),
+            ),
         )
         return _invocation_payload(
             {
@@ -454,6 +491,10 @@ async def resolve_run_team(
         schedule(
             ctx.db,
             lambda: _run_team_background(ctx.db, team, run, body, caller_id),
+            job=run_queue.descriptor(
+                "team_run", run["id"], team.get("workspace_id"),
+                run_queue.run_payload(body, caller_id),
+            ),
         )
         return _invocation_payload(
             {

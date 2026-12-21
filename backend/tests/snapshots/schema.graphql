@@ -112,6 +112,11 @@ input AbTestVariantUpdateInput {
   isControl: Boolean
 }
 
+type ActiveReservations {
+  count: Int!
+  amountUsd: Float!
+}
+
 type AdminAuditEntry {
   action: String
   actor: String
@@ -192,6 +197,8 @@ type AgentCostEntry {
   calls: Int!
   tokens: Int!
   costUsd: Float!
+  acceptedRuns: Int!
+  costPerAcceptedOutcomeUsd: Float
 }
 
 type AgentCountedConnection {
@@ -420,6 +427,7 @@ type Budget {
   blocked: Boolean!
   perAgent: [PerAgentLimit!]!
   perUser: [PerUserLimit!]!
+  activeReservations: ActiveReservations!
 }
 
 type BudgetAlert {
@@ -480,6 +488,57 @@ type CompleteSetupPayload {
   lockedKeysSkipped: [String!]!
 }
 
+type Connector {
+  id: String!
+  name: String!
+  description: String!
+  category: String!
+  authType: String!
+  connected: Boolean!
+  actions: [ConnectorAction!]!
+  connections: [ConnectorConnection!]!
+}
+
+type ConnectorAction {
+  name: String!
+  description: String!
+  write: Boolean!
+  paramsSchema: JSON
+}
+
+type ConnectorActionResult {
+  ok: Boolean!
+  status: String!
+  result: JSON
+  approvalId: ID
+  detail: String
+}
+
+type ConnectorApproval {
+  id: ID!
+  connectionId: String
+  connectorId: String
+  actionName: String!
+  params: JSON
+  status: String!
+  requestedBy: String
+  decidedBy: String
+  createdAt: String
+  expiresAt: String
+  decidedAt: String
+  result: JSON
+}
+
+type ConnectorConnection {
+  id: ID!
+  name: String!
+  status: String!
+  health: String
+  lastTestedAt: String
+  lastError: String
+  toolCount: Int!
+}
+
 type ConsolidateMemoryPayload {
   success: Boolean!
   deleted: Int!
@@ -491,6 +550,7 @@ input ContinueRunInput {
   decision: String
   editedArgs: JSON
   note: String
+  approvalId: String
 }
 
 type ContinueRunPayload {
@@ -512,8 +572,17 @@ type CostBreakdown {
   startDate: String!
   totalCostUsd: Float!
   totalCalls: Int!
+  completedRuns: Int!
+  costPerCompletedRunUsd: Float
+  acceptedRuns: Int!
+  rejectedRuns: Int!
+  unmarkedCompletedRuns: Int!
+  costPerAcceptedOutcomeUsd: Float
   byAgent: [AgentCostEntry!]!
   byUser: [UserCostEntry!]!
+  byTool: [LabelledCostEntry!]!
+  byOutcome: [LabelledCostEntry!]!
+  byTrigger: [LabelledCostEntry!]!
 }
 
 type CreateApiKeyPayload {
@@ -678,6 +747,7 @@ type DemoChatPayload {
   created: DateTime!
   remainingMinute: Int
   remainingHour: Int
+  runId: String
 }
 
 type DemoChatUsage {
@@ -763,6 +833,7 @@ type EvaluationRun {
   suiteId: ID!
   agentId: String
   modelName: String
+  repeatK: Int!
   status: String!
   results: JSON
   summary: JSON
@@ -954,6 +1025,7 @@ type InviteCountedConnection {
 input InviteCreateInput {
   email: String!
   role: String
+  reauthToken: String
 }
 
 """An edge in a connection."""
@@ -975,6 +1047,14 @@ type InvokeMcpToolPayload {
 The `JSON` scalar type represents JSON values as specified by [ECMA-404](https://ecma-international.org/wp-content/uploads/ECMA-404_2nd_edition_december_2017.pdf).
 """
 scalar JSON @specifiedBy(url: "https://ecma-international.org/wp-content/uploads/ECMA-404_2nd_edition_december_2017.pdf")
+
+type LabelledCostEntry {
+  label: String!
+  name: String!
+  calls: Float!
+  tokens: Int!
+  costUsd: Float!
+}
 
 type LogoutPayload {
   success: Boolean!
@@ -1250,6 +1330,7 @@ type MemoryEntry {
   content: String!
   memoryType: String!
   importanceScore: Float
+  pinned: Boolean!
   metadata: JSON
   createdAt: DateTime!
 }
@@ -1377,7 +1458,7 @@ type Mutation {
   cancelInvite(workspaceId: ID!, inviteId: ID!): CancelInvitePayload!
   acceptInvite(workspaceId: ID!, inviteId: ID!): MemberRole!
   declineInvite(inviteId: ID!): Invite!
-  updateMemberRole(workspaceId: ID!, userId: ID!, role: String!): MemberRole!
+  updateMemberRole(workspaceId: ID!, userId: ID!, role: String!, reauthToken: String = null): MemberRole!
   putProviderConfig(provider: String!, input: ProviderConfigInput!): ProviderConfig!
   deleteProviderConfig(provider: String!): DeleteProviderConfigPayload!
   fetchProviderModels(provider: String!, input: FetchModelsInput = null): ProviderModels!
@@ -1404,6 +1485,7 @@ type Mutation {
   testWebhookDebugger(workspaceId: ID!, input: WebhookTestInput!): WebhookLog!
   retryWebhookLog(workspaceId: ID!, id: ID!): WebhookLog!
   updateBudget(workspaceId: ID!, input: BudgetUpdateInput!): Budget!
+  invokeConnectorAction(workspaceId: ID!, connectionId: ID!, actionName: String!, params: JSON = null): ConnectorActionResult!
   createEvaluationSuite(workspaceId: ID!, input: EvaluationSuiteCreateInput!): EvaluationSuite!
   addEvaluationTestCase(workspaceId: ID!, suiteId: ID!, input: EvaluationTestCaseInput!): EvaluationTestCase!
   createEvaluationRun(workspaceId: ID!, input: EvaluationRunCreateInput!): EvaluationRun!
@@ -1720,7 +1802,7 @@ type ProviderTestResult {
 type Query {
   ping: String!
   viewer: User!
-  workspaces(first: Int = null, after: String = null, last: Int = null, before: String = null): WorkspaceCountedConnection!
+  workspaces(first: Int = null, after: String = null, last: Int = null, before: String = null): WorkspaceCountedConnection
   workspace(id: ID!): Workspace!
   agents(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): AgentCountedConnection!
   agent(workspaceId: ID!, id: ID!): Agent!
@@ -1781,6 +1863,8 @@ type Query {
   budget(workspaceId: ID!): Budget!
   costSummary(workspaceId: ID!, period: String! = "monthly"): PeriodCosts!
   costBreakdown(workspaceId: ID!, period: String! = "monthly"): CostBreakdown!
+  connectors(workspaceId: ID!): [Connector!]!
+  connectorApproval(workspaceId: ID!, approvalId: ID!): ConnectorApproval!
   evaluationSuites(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): EvaluationSuiteCountedConnection!
   evaluationSuite(workspaceId: ID!, id: ID!): EvaluationSuite!
   evaluationRuns(workspaceId: ID!, suiteId: ID = null, first: Int = null, after: String = null, last: Int = null, before: String = null): EvaluationRunCountedConnection!
@@ -1792,7 +1876,7 @@ type Query {
   abTestVariants(workspaceId: ID!, testId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): AbTestVariantCountedConnection!
   secrets(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): SecretCountedConnection!
   secret(workspaceId: ID!, id: ID!): Secret!
-  apiKeys(first: Int = null, after: String = null, last: Int = null, before: String = null): ApiKeyCountedConnection!
+  apiKeys(first: Int = null, after: String = null, last: Int = null, before: String = null): ApiKeyCountedConnection
   invites(workspaceId: ID!, first: Int = null, after: String = null, last: Int = null, before: String = null): InviteCountedConnection!
   myInvites(first: Int = null, after: String = null, last: Int = null, before: String = null): InviteCountedConnection!
   memberRole(workspaceId: ID!, userId: ID!): MemberRole!
@@ -2327,7 +2411,7 @@ type Tool {
   parameters: JSON
   retryConfig: JSON
   authType: String!
-  authConfig: JSON
+  hasAuthConfig: Boolean!
   isPublic: Boolean!
   tags: [String!]
   source: String
@@ -2766,6 +2850,7 @@ type Workspace {
   memberCount: Int!
   role: String
   isDemo: Boolean!
+  isPersonal: Boolean!
   createdAt: DateTime!
   updatedAt: DateTime
   agents(first: Int = null, after: String = null, last: Int = null, before: String = null): AgentCountedConnection!

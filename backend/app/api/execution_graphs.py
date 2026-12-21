@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.api.deps import get_current_user_or_guest
+from app.api.deps import get_current_user_or_guest, is_guest_user
 from app.api.workspaces import workspace_access
 from app.core.database import get_db
 from app.core.db import AnyDB
@@ -44,11 +44,15 @@ async def list_recent_executions(
     out: workflow node runs belong to their workflow execution row,
     and team/orchestrator member runs belong to their parent run.
     """
+    # Fetch wider than one page from each source, then merge and slice.
+    # Page sized fetches dropped runs whenever workflows filled the page,
+    # so this list disagreed with telemetry and the dashboard run count.
+    fetch_size = min(100, page * page_size)
     executions, _ = await workflow_service.list_workspace_executions(
-        db, str(workspace.id), page=page, page_size=page_size
+        db, str(workspace.id), page=1, page_size=fetch_size
     )
     runs, _ = await run_store.list_runs(
-        db, workspace_id=str(workspace.id), parent_only=True, page=page, page_size=page_size
+        db, workspace_id=str(workspace.id), parent_only=True, page=1, page_size=fetch_size
     )
 
     # Team/orchestrator runs carry the supervisor agent name on the
@@ -119,7 +123,15 @@ async def list_recent_executions(
             )
         )
     items.sort(key=lambda i: i.created_at, reverse=True)
-    return items[:page_size]
+    seen: set[str] = set()
+    unique: list[RecentExecutionResponse] = []
+    for item in items:
+        if str(item.id) in seen:
+            continue
+        seen.add(str(item.id))
+        unique.append(item)
+    start = (page - 1) * page_size
+    return unique[start : start + page_size]
 
 
 @router.get("/trace")
@@ -157,6 +169,10 @@ async def get_execution_trace(
         demo = await demo_service.get_demo_workspace(db)
         if demo is None or str(demo["id"]) != str(trace_ws):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
+    if is_guest_user(current_user):
+        # The trace joins runs, steps, graph nodes and telemetry:
+        # guests see status and totals, never visitor content.
+        trace = run_store.redact_run_content(trace)
     return trace
 
 
@@ -164,12 +180,19 @@ async def get_execution_trace(
 async def get_execution_graph(
     execution_id: UUID,
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     db: AnyDB = Depends(get_db),
 ):
     """Get the full execution graph with all nodes and summary stats."""
     nodes, stats = await execution_graph_service.get_execution_graph(db, execution_id)
+    guest = is_guest_user(current_user)
     return ExecutionGraphResponse(
-        nodes=[ExecutionGraphNodeResponse.model_validate(n) for n in nodes],
+        nodes=[
+            ExecutionGraphNodeResponse.model_validate(
+                run_store.redact_run_content({**n}) if guest else n
+            )
+            for n in nodes
+        ],
         total_duration_ms=stats["total_duration_ms"],
         total_cost_usd=stats["total_cost_usd"],
         total_tokens=stats["total_tokens"],
@@ -180,11 +203,18 @@ async def get_execution_graph(
 async def list_execution_nodes(
     execution_id: UUID,
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     db: AnyDB = Depends(get_db),
 ):
     """List all nodes in an execution graph."""
     nodes = await execution_graph_service.list_execution_nodes(db, execution_id)
-    return [ExecutionGraphNodeResponse.model_validate(n) for n in nodes]
+    guest = is_guest_user(current_user)
+    return [
+        ExecutionGraphNodeResponse.model_validate(
+            run_store.redact_run_content({**n}) if guest else n
+        )
+        for n in nodes
+    ]
 
 
 @router.get("/graph/nodes/{node_id}", response_model=ExecutionGraphNodeResponse)
@@ -192,10 +222,13 @@ async def get_execution_node(
     execution_id: UUID,
     node_id: UUID,
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     db: AnyDB = Depends(get_db),
 ):
     """Get a specific execution graph node."""
     node = await execution_graph_service.get_node_by_id(db, node_id)
     if node is None or str(node.execution_id) != str(execution_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not found")
+    if is_guest_user(current_user):
+        node = run_store.redact_run_content({**node})
     return ExecutionGraphNodeResponse.model_validate(node)

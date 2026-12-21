@@ -14,7 +14,9 @@ and your data stays where you put it.
 
 No per-seat pricing. No inference markup. No data leaving your infrastructure.
 
-<img src="docs/assets/demo.gif" width="960" alt="AgentOS Studio demo: dashboard overview, opening an agent, composing a workflow on the canvas, then running it in the Playground with the live trace, tokens and cost">
+**[Try the live demo](https://agentosstudio.eu.cc)** - guest access, no signup. Explore the seeded demo workspace, agents, canvas, connectors and budget pages. Data resets on restart, so do not put secrets or personal data in it. Demo chat runs server-side on the demo deployment's AgentRouter provider, capped per visitor, so guests do not need a key of their own. Website: [agentos-studio.pages.dev](https://agentos-studio.pages.dev). Live demo: [agentosstudio.eu.cc](https://agentosstudio.eu.cc).
+
+<img src="docs/assets/demo.gif" width="960" alt="AgentOS Studio demo: dashboard, opening an agent, click-to-map on the canvas, then a Playground run with live trace, tokens and cost">
 
 ## The problem it solves
 
@@ -37,15 +39,19 @@ shows the tool call, and the memory it wrote is there on the next run.
 
 ## Screenshots
 
-Dashboard and agent chat from the guest demo (no sign-in), Teams and
-Settings from a local run. Fresh screenshots are in progress; the images
-below will be replaced with current ones.
+Recorded from a seeded local run at 1920x1080. The demo above zooms in
+on the exact click, and the same capture pipeline lives in
+`.github/demo-capture/` so the assets can be re-recorded any release.
 
 | Dashboard | Agent chat with trace |
 |---|---|
-| ![Dashboard - workspace overview with agent, workflow, prompt, tool and artifact counts](docs/assets/dashboard.png) | ![Agent chat - a run with its trace, tokens and cost](docs/assets/chat-trace.png) |
-| Teams | Settings |
-| ![Teams - supervisor team with member agents, runs and schedules](docs/assets/teams.png) | ![Settings - Profile, Security, API Keys and Admin tabs on one page](docs/assets/settings.png) |
+| ![Dashboard - onboarding checklist, workspace counts, usage and spend](docs/assets/dashboard.png) | ![Playground - a run with its tool call, trace, tokens and cost](docs/assets/chat-trace.png) |
+| Canvas with click-to-map | Knowledge with citations |
+| ![Canvas - workflow nodes and the inspector field mapper](docs/assets/canvas.png) | ![Knowledge - test search returning numbered citation chunks](docs/assets/knowledge.png) |
+| Connectors | Members and roles |
+| ![Connectors - catalog of apps agents can use, read and write actions marked](docs/assets/connectors.png) | ![Members - roles, pending invite and access log](docs/assets/members.png) |
+| Settings, version and updates | Budget and cost |
+| ![Settings - About tab with current version, latest release and upgrade steps](docs/assets/settings.png) | ![Budget - caps, usage and cost breakdown](docs/assets/budget.png) |
 
 ## What is inside
 
@@ -62,6 +68,8 @@ below will be replaced with current ones.
 | Workflows | DAG workflows on a visual canvas with manual, webhook, form, and schedule triggers |
 | Chat | LLM chat completions through your own providers (OpenAI-compatible) |
 | Memory | Session-based persistent memory with search, consolidation, and importance scoring. Chats write it, agents read it |
+| Knowledge | Documents with parse preview before ingest, chunk-level citations, and cited answers for agents with knowledge on. Keyword retrieval today, stated plainly |
+| Drafts | Agent, workflow and prompt edits save as drafts with a diff review; live runs never see a draft until it is published |
 | Tools | Versioned tool definitions with per-agent binding |
 | Prompts | Version-controlled prompt templates with variables and rollback |
 | Secrets | Encrypted credential storage, workspace and environment scoped |
@@ -70,6 +78,7 @@ below will be replaced with current ones.
 | GraphQL | The external invocation API at `/graphql`: outside clients and AIs run agents, orchestrators, teams and MCP tools with an API key, same auth and workspace checks as REST. Details: [docs/GRAPHQL.md](docs/GRAPHQL.md) |
 | Execution traces | Node-level tracing for agent, team, and workflow runs, with tokens and cost on every run |
 | Telemetry | Event logging, audit trails, cost and duration dashboards |
+| Logs | Canonical log events with redaction, local tail and search, owner-configured sinks for OTLP, Loki, ClickHouse, OpenSearch, GCP, Azure, AWS, S3 and webhooks. Audit is never sampled. Details: [docs/LOGS.md](docs/LOGS.md) |
 | Evaluations | Test-case suites, LLM-judged runs, pass rates, regression detection |
 | A/B testing | Split-test prompt variants, compare scores, latency, and feedback |
 | Infrastructure as code | Export and import agents, workflows, prompts, and tools as YAML manifests |
@@ -158,11 +167,13 @@ a single URL.
 1. Push this repo to GitHub.
 2. In Render: **New + -> Blueprint** (recommended) and select the repo,
    or **New + -> Web Service** and let it pick up the root `Dockerfile`.
-3. Set the env vars: `SECRET_KEY`, `ENCRYPTION_KEY`, Firebase
-   credentials, and the `VITE_FIREBASE_*` web config if you want Google
-   Sign-In.
-4. Deploy. No database migrations: shared mode stores everything in
-   Cloud Firestore (local mode uses SQLite instead).
+3. Set the env vars: `SECRET_KEY`, `ENCRYPTION_KEY`, and your storage
+   config (Firebase credentials for Firestore, or a Postgres/MySQL/
+   Mongo connection string; see docs/STORAGE_BACKENDS.md). Add the
+   `VITE_FIREBASE_*` web config only if you want Google Sign-In.
+4. Deploy. Collections and tables are created on first use, and the
+   schema version gate stamps and migrates stored data on boot
+   (docs/UPDATING.md).
 
 Free-tier note: Render spins down free web services after about 15
 minutes of inactivity; the first request after idle takes 30-50 seconds
@@ -173,13 +184,14 @@ Other hosts, same image:
 - **Render**: Blueprint (`render.yaml`) or Web Service from the root `Dockerfile`
 - **Railway**: deploy from the repo, see `railway.json`
 - **Fly.io**: `flyctl launch` with `fly.toml`
-- **Docker / self-host**: `docker build -t agentos . && docker run -p 8000:8000 --env-file backend/.env agentos`, or `docker compose -f docker-compose.prod.yml up --build -d`
+- **Docker / self-host**: pull the released image `ghcr.io/bunnysayzz/agentos:<version>` (digest artifact on each release workflow run), build it yourself with `docker build -t agentos .`, or use `docker compose -f docker-compose.prod.yml up --build -d`, which keeps SQLite and artifact data in a named volume
 - **Vercel / Netlify**: frontend only and browse-only; the API needs a backend host (see the docs)
 
-Every deploy needs the same env vars: `SECRET_KEY`, `ENCRYPTION_KEY`,
-Firebase credentials, and any LLM provider keys you want. The default
-data store is Cloud Firestore; Postgres, MySQL, MongoDB, and SQLite are
-supported instead, see [docs/STORAGE_BACKENDS.md](docs/STORAGE_BACKENDS.md).
+Every deploy needs `SECRET_KEY`, `ENCRYPTION_KEY`, your storage
+config, and any LLM provider keys you want. Firebase is not
+required: shared mode defaults to Cloud Firestore, but Postgres,
+MySQL, MongoDB, and SQLite run with no Firebase project at all, see
+[docs/STORAGE_BACKENDS.md](docs/STORAGE_BACKENDS.md).
 Full steps, env vars, and cost notes:
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
@@ -318,10 +330,11 @@ API Keys page fills it in from the app you are looking at). Tools:
 | `VITE_FIREBASE_MESSAGING_SENDER_ID` | | Firebase sender ID |
 | `VITE_FIREBASE_APP_ID` | | Firebase web app ID |
 
-Firebase is optional: email/password auth and the full agent engine work
-with zero Firebase config beyond Firestore itself. Google Sign-In
-activates only when the `VITE_FIREBASE_*` vars are present. In local
-mode Firebase is not needed at all.
+Firebase is optional: email/password auth and the full agent engine
+work with zero Firebase config on the SQLite/Postgres/MySQL/Mongo
+backends. Only Firestore storage and Google Sign-In need it, and
+Google Sign-In activates only when the `VITE_FIREBASE_*` vars are
+present.
 
 ## Testing
 
@@ -450,8 +463,10 @@ them go through the same runtime.
   `failed` and zero model spend.
 - **Budget reservation.** Before every model call, the estimated max
   cost of the call is reserved against the run budget (`max_cost_usd`)
-  and the workspace hard limit. A call that would exceed either is
-  blocked before the provider is called.
+  and the workspace hard limit. The reservation is a held row written
+  under a per-workspace lock, so parallel runs count each other's
+  held money and cannot race the same cap. A call that would exceed
+  either is blocked before the provider is called.
 - **Approval pause.** A tool that writes (POST/PUT/PATCH/DELETE, an
   explicit destructive flag, or an MCP `destructiveHint`) pauses the
   run before executing. State is checkpointed and the run status
@@ -462,7 +477,20 @@ them go through the same runtime.
   back to the model as a tool result. A bare continue on an
   approval-parked run is a 400: nothing silently approves a write.
   Calling a destructive tool directly through the MCP server is
-  refused with the same message.
+  refused with the same message. Each park carries an `approval_id`
+  and a fingerprint of the tool definition, approval policy and
+  exact args. Send the `approval_id` with the decision to bind it
+  to that park; a mismatch executes nothing. On resume the
+  fingerprint is re-checked, and if the tool or policy changed
+  while the run waited, including a read-only tool becoming a
+  write tool, the call does not run on the old approval: the run
+  parks again for a fresh decision and the trace says why. One
+  approval can be claimed by exactly one decision, so two runs
+  parked at once and duplicate clicks cannot cross or
+  double-execute. State inside an external system is not visible
+  to the fingerprint; a tool that needs that check should carry
+  the expected record version in its args, which the fingerprint
+  then binds.
 - **SSRF guard.** Every outbound tool URL is checked with the same
   guard provider and MCP URLs use. Private, loopback, and link-local
   targets are blocked in hosted mode.
@@ -474,6 +502,12 @@ them go through the same runtime.
 - **Tool-output rail.** A tool result carrying instruction-like text
   has those lines stripped before it re-enters the reasoning loop. The
   full result stays in the trace.
+- **Injection policy.** Tool output is untrusted content. Once a run
+  has consumed it, the run is tainted and a destructive or egress
+  tool needs human approval even when exempted, so planted
+  instructions in a page or ticket cannot reach an exit on the
+  model's say-so. Opt out with
+  `config.guardrails.injection_policy: "off"`.
 - **Audit trail.** Every tool call is written to the audit log (caller,
   tool, redacted args, status, duration, run id) and every run step
   carries the caller's user id, so the run trace answers who called
@@ -482,7 +516,8 @@ them go through the same runtime.
 Per-agent config lives in `config.guardrails`: `input_rail` (default
 true), `output_schema`, `output_max_retries`, `approval_mode`
 (`destructive` default, `all`, or `none`),
-`approval_required_tools`, `approval_exempt_tools`.
+`approval_required_tools`, `approval_exempt_tools`,
+`injection_policy` (`approval` default, or `off`).
 
 ## Teams (supervisor)
 

@@ -49,7 +49,7 @@ export default function PasswordForm({
           />
           <button
             type="button"
-            onClick={onToggleShowPassword}
+            onClick={onToggleShowPassword} aria-label="Show or hide password"
             className="absolute right-3 top-1/2 -translate-y-1/2 text-surface-500 hover:text-surface-300"
           >
             {showPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}
@@ -72,7 +72,7 @@ export default function PasswordForm({
           />
           <button
             type="button"
-            onClick={onToggleShowNewPassword}
+            onClick={onToggleShowNewPassword} aria-label="Show or hide new password"
             className="absolute right-3 top-1/2 -translate-y-1/2 text-surface-500 hover:text-surface-300"
           >
             {showNewPassword ? <EyeOffIcon size={16} /> : <EyeIcon size={16} />}

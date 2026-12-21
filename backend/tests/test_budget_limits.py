@@ -355,7 +355,7 @@ class TestWebhookAlerts:
             async def __aexit__(self, *a):
                 return False
 
-            async def post(self, url, json=None, content=None, headers=None):
+            async def post(self, url, json=None, content=None, headers=None, extensions=None):
                 # Alert delivery posts a signed JSON body; parse it back
                 # so the assertions below read the payload either way.
                 import json as _json  # the json= parameter shadows the module
@@ -373,7 +373,7 @@ class TestWebhookAlerts:
         first = await client.get(f"/api/v1/workspaces/{ws_id}/budget", headers=auth_headers)
         assert first.status_code == 200
         assert len(calls) == 1
-        assert calls[0][0] == "https://hooks.example.com/alert"
+        assert calls[0][0] == "https://93.184.216.34/alert"
         assert calls[0][1]["event"] == "budget_alert"
         assert calls[0][1]["blocked"] is False
 
@@ -401,7 +401,7 @@ class TestWebhookAlerts:
             async def __aexit__(self, *a):
                 return False
 
-            async def post(self, url, json=None, content=None, headers=None):
+            async def post(self, url, json=None, content=None, headers=None, extensions=None):
                 # Alert delivery posts a signed JSON body; parse it back
                 # so the assertions below read the payload either way.
                 import json as _json  # the json= parameter shadows the module

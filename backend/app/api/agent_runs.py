@@ -29,16 +29,19 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_current_user_or_guest, is_guest_user
 from app.api.workspaces import workspace_access
 from app.core.database import get_db
 from app.core.db import AnyDB
+from app.core.enums import MembershipRole
 from app.core.rows import UserRow, WorkspaceRow
 from app.services import (
     agent_runtime,
     agent_service,
     budget_service,
+    eval_service,
     outbound_webhooks,
+    run_queue,
     run_store,
 )
 
@@ -46,6 +49,14 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/agents/{agent_id}/runs",
+    tags=["Agent Runs"],
+)
+
+# Workspace-scoped run verdicts: team, orchestrator and playground
+# run lists do not carry an agent id, so outcome marking also lives
+# here, scoped by the run row's own workspace.
+workspace_runs_router = APIRouter(
+    prefix="/workspaces/{workspace_id}/runs",
     tags=["Agent Runs"],
 )
 
@@ -92,6 +103,10 @@ class ContinueRun(BaseModel):
     decision: str | None = Field(None, pattern="^(approve|reject|edit)$")
     edited_args: dict | None = None
     note: str | None = Field(None, max_length=1000)
+    # Which park this decision is for. Optional for old clients; when
+    # sent, a mismatch with the run's current pending approval
+    # executes nothing, so a stale click cannot approve a later park.
+    approval_id: str | None = Field(None, max_length=128)
 
 
 async def _get_agent_or_404(db: AnyDB, workspace: dict, agent_id: UUID) -> dict:
@@ -125,6 +140,8 @@ def _envelope(result: dict) -> dict:
         "session_id": result.get("session_id"),
         "status": result.get("status"),
         "output": result.get("output"),
+        "partial": bool(result.get("partial")),
+        "landing": result.get("landing"),
         "error": result.get("error"),
         "tool_calls": result.get("tool_calls") or [],
         "artifact_id": result.get("artifact_id"),
@@ -136,10 +153,22 @@ def _envelope(result: dict) -> dict:
 
 
 async def _post_webhook(url: str, payload: dict) -> None:
-    """POST the run result to the caller's webhook URL. Best-effort."""
+    """POST the run result to the caller's webhook URL. Best-effort.
+
+    The URL is caller-supplied, so it goes through the SSRF guard
+    and the connection is pinned to the checked IP, same as
+    subscription deliveries.
+    """
+    from app.services.ssrf_guard import pinned_target
+
     try:
+        target = pinned_target(url)
         async with httpx.AsyncClient(timeout=10) as client:
-            await client.post(url, json=payload)
+            await client.post(
+                target.url, json=payload,
+                headers=target.headers or None,
+                extensions=target.extensions or None,
+            )
     except Exception as exc:  # noqa: BLE001 - a dead webhook never fails the run
         logger.warning("run webhook POST to %s failed: %s", url, exc)
 
@@ -197,12 +226,15 @@ async def _run_background(
 async def create_run(
     body: RunCreate,
     agent_id: UUID,
-    workspace: WorkspaceRow = Depends(workspace_access()),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     current_user: UserRow = Depends(get_current_user),
     db: AnyDB = Depends(get_db),
 ):
     """Start an agent run: sync, stream, or background."""
     agent = await _get_agent_or_404(db, workspace, agent_id)
+    status_error = agent_service.agent_status_error(agent)
+    if status_error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=status_error)
     user_id = body.user_id or str(current_user.get("id") or "")
 
     if body.mode == "background":
@@ -214,7 +246,7 @@ async def create_run(
         )
         from app.services.execution_engine import schedule
 
-        schedule(db, lambda: _run_background(db, agent, run, body, user_id))
+        schedule(db, lambda: _run_background(db, agent, run, body, user_id), job=run_queue.descriptor("agent_run", run["id"], agent.get("workspace_id"), run_queue.run_payload(body, user_id)))
         return {
             "run_id": str(run["id"]),
             "session_id": run.get("session_id"),
@@ -286,12 +318,13 @@ async def create_run(
 async def list_runs(
     agent_id: UUID,
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     session_id: str | None = Query(None),
     status_filter: str | None = Query(None, alias="status"),
     trigger_source: str | None = Query(None, description="manual, api, schedule, webhook"),
     since: str | None = Query(None, description="ISO date, e.g. 2026-12-01"),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
 ):
     """List runs for an agent, newest first, with filters."""
@@ -309,7 +342,7 @@ async def list_runs(
         trigger_source=trigger_source,
     )
     return {
-        "runs": [run_store.public_run(r) for r in runs],
+        "runs": [run_store.public_run(r, redact_content=is_guest_user(current_user)) for r in runs],
         "total": total,
         "page": page,
         "page_size": page_size,
@@ -324,13 +357,14 @@ async def get_run(
     run_id: UUID,
     agent_id: UUID,
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     db: AnyDB = Depends(get_db),
 ):
     """The full trace for a run: every step in order, tokens, cost, output."""
     agent = await _get_agent_or_404(db, workspace, agent_id)
     run = await _get_run_or_404(db, agent, run_id)
     steps = await run_store.list_steps(db, str(run["id"]))
-    return run_store.public_run(run, steps, db=db)
+    return run_store.public_run(run, steps, db=db, redact_content=is_guest_user(current_user))
 
 
 # ─── Re-attach to a run's stream ────────────────────────────────
@@ -341,6 +375,7 @@ async def stream_run(
     run_id: UUID,
     agent_id: UUID,
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     db: AnyDB = Depends(get_db),
 ):
     """Replay a run's stored steps as SSE, then wait for it to finish.
@@ -352,6 +387,9 @@ async def stream_run(
     """
     agent = await _get_agent_or_404(db, workspace, agent_id)
     run = await _get_run_or_404(db, agent, run_id)
+    # Guests replay status and usage only, never another visitor's
+    # model output, tool payloads or error text.
+    guest = is_guest_user(current_user)
 
     async def _event_source():
         seen = 0
@@ -362,14 +400,14 @@ async def stream_run(
             if not seen:
                 yield "event: RunStarted\ndata: " + json.dumps({
                     "type": "run_started", "run_id": str(run["id"]),
-                    "session_id": fresh.get("session_id"),
+                    "session_id": None if guest else fresh.get("session_id"),
                     "agent_id": str(agent["id"]), "status": fresh.get("status"),
                 }, default=str) + "\n\n"
             for step in steps[seen:]:
                 if step.get("kind") == "model":
                     name, payload = "ModelDelta", {
                         "type": "model_delta", "run_id": str(run["id"]),
-                        "content": step.get("output") or "",
+                        "content": "" if guest else (step.get("output") or ""),
                         "model": step.get("model"),
                         "usage": {
                             "prompt_tokens": step.get("prompt_tokens") or 0,
@@ -383,7 +421,7 @@ async def stream_run(
                         "type": "tool_call_completed", "run_id": str(run["id"]),
                         "tool": step.get("tool_name"), "ok": ok,
                         "attempts": step.get("attempts") or 1,
-                        "output": step.get("output"),
+                        "output": None if guest else step.get("output"),
                     })
                 yield f"event: {name}\ndata: {json.dumps(payload, default=str)}\n\n"
             seen = len(steps)
@@ -396,10 +434,12 @@ async def stream_run(
                     event_type = "run_completed" if status == "completed" else "run_failed"
                 yield f"event: {name}\ndata: " + json.dumps({
                     "type": event_type,
-                    "run_id": str(run["id"]), "session_id": fresh.get("session_id"),
-                    "status": status, "output": fresh.get("output"),
-                    "error": fresh.get("error_message"),
-                    "pending_approval": fresh.get("pending_approval"),
+                    "run_id": str(run["id"]),
+                    "session_id": None if guest else fresh.get("session_id"),
+                    "status": status,
+                    "output": None if guest else fresh.get("output"),
+                    "error": None if guest else fresh.get("error_message"),
+                    "pending_approval": None if guest else fresh.get("pending_approval"),
                     "usage": {
                         "prompt_tokens": fresh.get("prompt_tokens") or 0,
                         "completion_tokens": fresh.get("completion_tokens") or 0,
@@ -415,6 +455,79 @@ async def stream_run(
     return StreamingResponse(_event_source(), media_type="text/event-stream")
 
 
+# ─── Outcome verdict ────────────────────────────────────────────
+
+
+class RunOutcome(BaseModel):
+    outcome: str | None = Field(None, pattern="^(accepted|rejected)$")
+
+
+@router.post("/{run_id}/outcome")
+async def set_run_outcome(
+    run_id: UUID,
+    agent_id: UUID,
+    body: RunOutcome,
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Mark a finished run accepted or rejected, or clear the mark.
+
+    This is the denominator of cost per accepted outcome, so only a
+    completed run can carry a verdict and the mark records who set
+    it and when. Clearing returns the run to unmarked.
+    """
+    from app.core.db import now_iso
+
+    agent = await _get_agent_or_404(db, workspace, agent_id)
+    run = await _get_run_or_404(db, agent, run_id)
+    if body.outcome is not None and run.get("status") != "completed":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only a completed run can be marked accepted or rejected",
+        )
+    run["outcome"] = body.outcome
+    run["outcome_at"] = now_iso() if body.outcome else None
+    run["outcome_by"] = (
+        str(current_user.get("id") or "") if body.outcome else None
+    )
+    run_store.save_run(db, run)
+    return run_store.public_run(run)
+
+
+@workspace_runs_router.post("/{run_id}/outcome")
+async def set_workspace_run_outcome(
+    run_id: UUID,
+    body: RunOutcome,
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Workspace-scoped twin of the agent run outcome endpoint.
+
+    Same rules: completed runs only, verdict records who and when,
+    clearing returns the run to unmarked. A run from another
+    workspace reads as not found.
+    """
+    from app.core.db import now_iso
+
+    run = await run_store.get_run(db, str(run_id))
+    if run is None or str(run.get("workspace_id") or "") != str(workspace.id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found")
+    if body.outcome is not None and run.get("status") != "completed":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only a completed run can be marked accepted or rejected",
+        )
+    run["outcome"] = body.outcome
+    run["outcome_at"] = now_iso() if body.outcome else None
+    run["outcome_by"] = (
+        str(current_user.get("id") or "") if body.outcome else None
+    )
+    run_store.save_run(db, run)
+    return run_store.public_run(run)
+
+
 # ─── Cancel / continue ──────────────────────────────────────────
 
 
@@ -422,7 +535,7 @@ async def stream_run(
 async def cancel_run(
     run_id: UUID,
     agent_id: UUID,
-    workspace: WorkspaceRow = Depends(workspace_access()),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     db: AnyDB = Depends(get_db),
 ):
     """Cancel a run. A pending run is cancelled at once; a running run is
@@ -447,7 +560,7 @@ async def continue_run_endpoint(
     run_id: UUID,
     agent_id: UUID,
     body: ContinueRun | None = None,
-    workspace: WorkspaceRow = Depends(workspace_access()),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
     current_user: UserRow = Depends(get_current_user),
     db: AnyDB = Depends(get_db),
 ):
@@ -469,15 +582,241 @@ async def continue_run_endpoint(
         )
     decision = None
     if body is not None and body.decision is not None:
+        from app.services import approval_service, audit_service
+
+        decider_id = str(current_user.get("id") or "")
+        allowed, solo_fallback, reason = approval_service.check_decider(
+            db, str(workspace.id), run.get("user_id"), decider_id
+        )
+        if not allowed:
+            audit_service.record_security_event(
+                db, "approval.self_approve_blocked",
+                user_id=decider_id, workspace_id=str(workspace.id),
+                resource_type="agent_run", resource_id=str(run.get("id") or ""),
+                details={"decision": body.decision},
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail=reason
+            )
+        audit_service.record_security_event(
+            db, f"approval.{body.decision}",
+            user_id=decider_id, workspace_id=str(workspace.id),
+            resource_type="agent_run", resource_id=str(run.get("id") or ""),
+            details={
+                "requester_id": str(run.get("user_id") or "") or None,
+                "solo_fallback": solo_fallback,
+            },
+        )
         decision = {
             "decision": body.decision,
             "edited_args": body.edited_args,
+            "approval_id": body.approval_id,
             "note": body.note,
-            "decided_by": str(current_user.get("id") or ""),
+            "decided_by": decider_id,
             "decided_at": now_iso(),
+            "solo_fallback": solo_fallback,
         }
     result = await agent_runtime.continue_run(
         db, run, agent, user_id=str(current_user.get("id") or ""),
         decision=decision,
     )
     return _envelope(result)
+
+
+class ReplayRun(BaseModel):
+    mode: str = Field("background", pattern="^(sync|background)$")
+
+
+class MakeTestCase(BaseModel):
+    suite_id: str | None = None
+    # Only set when the run output is confirmed correct. A failed
+    # run becomes a case with trajectory expectations, not fake
+    # ground truth copied from its own bad answer.
+    expected_output: str | None = None
+
+
+@router.post("/{run_id}/replay")
+async def replay_run(
+    run_id: UUID,
+    body: ReplayRun,
+    agent_id: UUID,
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Replay a finished run: same agent, same input, new run row.
+
+    The new row carries replay_of so the trace shows the lineage.
+    Tool side effects run again for real, so replay is Member+ and
+    never automatic. Background by default: a replay can be long.
+    """
+    agent = await _get_agent_or_404(db, workspace, agent_id)
+    original = await _get_run_or_404(db, agent, run_id)
+    if original.get("status") in ("running", "pending"):
+        raise HTTPException(status_code=400, detail="Run is still in progress")
+    status_error = agent_service.agent_status_error(agent)
+    if status_error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=status_error)
+    user_id = str(current_user.get("id") or "")
+    replay_body = RunCreate(
+        input=str(original.get("input") or ""),
+        session_id=original.get("session_id"),
+        mode=body.mode,
+        trigger_source="replay",
+    )
+    if body.mode == "background":
+        run = await run_store.create_run(
+            db, agent, replay_body.input,
+            session_id=replay_body.session_id, user_id=user_id,
+            mode="background", trigger_source="replay",
+        )
+        run["replay_of"] = str(original["id"])
+        run_store.save_run(db, run)
+        from app.services.execution_engine import schedule
+
+        schedule(db, lambda: _run_background(db, agent, run, replay_body, user_id), job=run_queue.descriptor("agent_run", run["id"], agent.get("workspace_id"), run_queue.run_payload(replay_body, user_id)))
+        return {"run_id": str(run["id"]), "replay_of": str(original["id"]), "status": "pending"}
+    result = await agent_runtime.run_agent(
+        db, agent, replay_body.input,
+        session_id=replay_body.session_id, user_id=user_id,
+        trigger_source="replay",
+    )
+    if result.get("run_id"):
+        row = await run_store.get_run(db, str(result["run_id"]))
+        if row is not None:
+            row["replay_of"] = str(original["id"])
+            run_store.save_run(db, row)
+    await _notify_run_finished(db, agent, result)
+    return {**_envelope(result), "replay_of": str(original["id"])}
+
+
+class ForkRun(BaseModel):
+    from_step: int = Field(..., ge=0)
+    # Optional edited instruction appended as a user message at the
+    # fork point: the LangGraph update_state shape, change the past
+    # and take a different branch. Original run stays untouched.
+    instruction: str | None = Field(None, max_length=20000)
+    mode: str = Field("background", pattern="^(sync|background)$")
+
+
+@router.post("/{run_id}/fork")
+async def fork_run(
+    run_id: UUID,
+    body: ForkRun,
+    agent_id: UUID,
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Fork a run from one of its steps: new run, same context up to
+    that step, then the model continues from there.
+
+    The snapshot is the exact message list checkpointed after that
+    step. Runs from before per-step checkpoints only carry the
+    latest checkpoint, so forking them from an older step is a clear
+    400, never a silently wrong state. Tool side effects after the
+    fork point run again for real, so fork is Member+ like replay.
+    """
+    import copy
+
+    agent = await _get_agent_or_404(db, workspace, agent_id)
+    original = await _get_run_or_404(db, agent, run_id)
+    if original.get("status") in ("running", "pending"):
+        raise HTTPException(status_code=400, detail="Run is still in progress")
+    status_error = agent_service.agent_status_error(agent)
+    if status_error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=status_error)
+    snapshots = original.get("step_checkpoints") or {}
+    messages = snapshots.get(str(body.from_step))
+    if messages is None:
+        latest = original.get("checkpoint") or {}
+        if latest.get("messages") and int(latest.get("step_count") or 0) == body.from_step:
+            messages = latest["messages"]
+    if not messages:
+        available = sorted(int(k) for k in snapshots if str(k).isdigit())
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"No checkpoint for step {body.from_step} on this run. "
+                + (f"Forkable steps: {available}. " if available else
+                   "This run predates per-step checkpoints. ")
+                + "Replay the whole run instead."
+            ),
+        )
+    messages = copy.deepcopy(messages)
+    # A snapshot taken at an approval pause ends with an assistant
+    # tool call that never got a result. Providers reject that shape,
+    # so drop the dangling call and let the model decide again.
+    if messages and messages[-1].get("role") == "assistant" and messages[-1].get("tool_calls"):
+        messages = messages[:-1]
+    if body.instruction:
+        messages.append({"role": "user", "content": body.instruction})
+    user_id = str(current_user.get("id") or "")
+    run = await run_store.create_run(
+        db, agent, str(original.get("input") or ""),
+        session_id=original.get("session_id"), user_id=user_id,
+        mode=body.mode, trigger_source="fork",
+    )
+    run["forked_from"] = {
+        "run_id": str(original["id"]),
+        "from_step": body.from_step,
+        "instruction": body.instruction,
+    }
+    run["untrusted_content"] = original.get("untrusted_content")
+    run["checkpoint"] = {
+        "messages": messages,
+        "step_count": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "cost_usd": 0.0,
+    }
+    run["status"] = "paused"
+    run_store.save_run(db, run)
+    if body.mode == "background":
+        from app.services.execution_engine import schedule
+
+        fork_body = RunCreate(
+            input=str(original.get("input") or ""),
+            session_id=original.get("session_id"),
+            mode="background",
+            trigger_source="fork",
+        )
+        schedule(db, lambda: _run_background(db, agent, run, fork_body, user_id), job=run_queue.descriptor("agent_run", run["id"], agent.get("workspace_id"), run_queue.run_payload(fork_body, user_id)))
+        return {
+            "run_id": str(run["id"]),
+            "forked_from": run["forked_from"],
+            "status": "pending",
+        }
+    result = await agent_runtime.continue_run(db, run, agent, user_id=user_id)
+    await _notify_run_finished(db, agent, result)
+    return {**_envelope(result), "forked_from": run["forked_from"]}
+
+
+@router.post("/{run_id}/make-test-case")
+async def make_test_case(
+    run_id: UUID,
+    body: MakeTestCase,
+    agent_id: UUID,
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
+):
+    """Failure-to-test: save this run as a permanent eval case.
+
+    Captures input plus the successful tool trajectory. Lands in the
+    workspace Regression from runs suite unless a suite is named.
+    """
+    agent = await _get_agent_or_404(db, workspace, agent_id)
+    run = await _get_run_or_404(db, agent, run_id)
+    if not run.get("tool_calls"):
+        steps = await run_store.list_steps(db, str(run["id"]))
+        run = {**run, "tool_calls": [
+            {"tool": st.get("tool_name"), "ok": st.get("status") == "completed"}
+            for st in steps if st.get("kind") in ("tool", "handoff") and st.get("tool_name")
+        ]}
+    try:
+        return eval_service.create_case_from_run(
+            db, str(workspace.id), run,
+            suite_id=body.suite_id, expected_output=body.expected_output,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail="Suite not found") from exc

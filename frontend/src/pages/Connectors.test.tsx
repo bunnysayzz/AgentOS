@@ -232,10 +232,12 @@ describe('Connectors page', () => {
     await user.type(screen.getByLabelText(/text/), 'hello team')
     await user.selectOptions(screen.getByLabelText(/urgent/), 'true')
     await user.click(screen.getByRole('button', { name: /Run action/ }))
+    // Write actions confirm first, then send approved=true.
+    await user.click(await screen.findByRole('button', { name: /Yes, run it/ }))
     expect(await screen.findByText(/"ts": "123.45"/)).toBeInTheDocument()
     expect(api.post).toHaveBeenCalledWith(
       '/workspaces/ws1/connectors/connections/conn-1/actions/post_message',
-      { params: { channel: '#general', text: 'hello team', urgent: true } },
+      { params: { channel: '#general', text: 'hello team', urgent: true }, approved: true },
     )
   })
 
@@ -251,7 +253,7 @@ describe('Connectors page', () => {
     expect(await screen.findByText(/"general"/)).toBeInTheDocument()
     expect(api.post).toHaveBeenCalledWith(
       '/workspaces/ws1/connectors/connections/conn-1/actions/list_channels',
-      { params: { limit: 25 } },
+      { params: { limit: 25 }, approved: false },
     )
     // Switching to the write action and running empty names the gap.
     await user.selectOptions(screen.getByLabelText('Action'), 'post_message')

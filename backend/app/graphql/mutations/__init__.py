@@ -40,6 +40,7 @@ from app.graphql.mutations.artifacts import (
     resolve_update_artifact,
 )
 from app.graphql.mutations.budgets import resolve_update_budget
+from app.graphql.mutations.connectors import resolve_invoke_connector_action
 from app.graphql.mutations.demo import (
     resolve_demo_chat,
     resolve_reset_demo,
@@ -292,6 +293,7 @@ __all__ = [
     "resolve_update_admin_settings",
     "resolve_update_agent",
     "resolve_update_artifact",
+    "resolve_invoke_connector_action",
     "resolve_update_budget",
     "resolve_update_mcp_server",
     "resolve_update_member_role",

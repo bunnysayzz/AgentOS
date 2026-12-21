@@ -11,6 +11,7 @@ import { submitTwoFactorChallenge } from '@/services/twoFactor'
 import TwoFactorSetup from '@/components/TwoFactorSetup'
 import { loginWithGoogle, checkGoogleRedirect, loginWithFirebaseEmail, firebaseUserToStoreUser, getCurrentFirebaseUser, hasGoogleRedirectFlag, type FirebaseUser } from '@/services/firebase'
 import { getApiBaseUrl } from '@/utils/runtimeEnv'
+import { safeRedirectPath } from '@/utils/safeRedirect'
 import axios from 'axios'
 
 const API_BASE = getApiBaseUrl()
@@ -126,33 +127,39 @@ export default function Login() {
   const [challengeError, setChallengeError] = useState('')
   const [challengeBusy, setChallengeBusy] = useState(false)
 
-  // Returning from the SSO provider: ?sso_token= (session token),
-  // ?sso_error= (provider refused the login), ?two_factor= (challenge
-  // token, with &setup=1 when enrolment is needed first).
+  // Returning from the SSO provider: ?sso_code= (one-time code,
+  // traded over POST; session tokens never ride in the URL) or
+  // ?sso_error= (provider refused the login).
   useEffect(() => {
-    const ssoToken = searchParams.get('sso_token')
+    const ssoCode = searchParams.get('sso_code')
     const ssoError = searchParams.get('sso_error')
-    const twoFactor = searchParams.get('two_factor')
+    if (ssoCode || ssoError) {
+      // Strip the params from history at once, before any await.
+      window.history.replaceState(null, '', window.location.pathname)
+    }
     if (ssoError) {
       setError(ssoError)
       setGoogleLoading(false)
       return
     }
-    if (twoFactor) {
-      setChallenge({ token: twoFactor, setupRequired: searchParams.get('setup') === '1' })
-      setGoogleLoading(false)
-      return
-    }
-    if (!ssoToken) return
+    if (!ssoCode) return
     setSsoLoading(true)
     axios
-      .get(`${API_BASE}/auth/me`, { headers: { Authorization: `Bearer ${ssoToken}` } })
-      .then(({ data: u }) => {
-        setAuth(ssoToken, searchParams.get('sso_refresh') ?? '', {
+      .post(`${API_BASE}/auth/sso/exchange`, { code: ssoCode })
+      .then(({ data }) => {
+        if (data.two_factor) {
+          setChallenge({
+            token: data.challenge_token,
+            setupRequired: Boolean(data.setup_required),
+          })
+          return
+        }
+        const u = data.user
+        setAuth(data.access_token, data.refresh_token ?? '', {
           id: u.id, email: u.email, username: u.username,
           fullName: u.full_name, avatarUrl: u.avatar_url, isSuperuser: u.is_superuser,
         })
-        navigate(safeRedirect ?? '/dashboard', { replace: true })
+        navigate(safeRedirectPath(data.next) ?? safeRedirect ?? '/dashboard', { replace: true })
       })
       .catch(() => {
         setError('The SSO sign-in did not complete. Please try again.')
@@ -161,8 +168,7 @@ export default function Login() {
         setSsoLoading(false)
         setGoogleLoading(false)
       })
-    // Only on mount: the params are consumed once, then stripped by the
-    // navigate above (or left for the user to retry).
+    // Only on mount: the code is single-use and consumed once.
   }, [])
 
   // Deployment posture: local email/password auth is available on
@@ -190,10 +196,7 @@ export default function Login() {
   // internal paths are accepted. `redirect` is the older param name, kept
   // for back-compat (Gallery links to /login?redirect=/gallery).
   const rawRedirect = searchParams.get('next') ?? searchParams.get('redirect')
-  const safeRedirect =
-    rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')
-      ? rawRedirect
-      : null
+  const safeRedirect = safeRedirectPath(rawRedirect)
   const reason = searchParams.get('reason') ?? ''
 
   // Complete authentication instantly from the Firebase ID token - no waiting
@@ -552,7 +555,7 @@ export default function Login() {
         type="button"
         onClick={handleGoogleLogin}
         disabled={loading || googlePopupBusy}
-        className="w-full flex items-center justify-center gap-3 py-2.5 px-4 rounded-xl bg-surface-900/80 hover:bg-surface-800/80 border border-surface-700/50 text-surface-100 font-medium text-sm transition-all shadow-sm hover:shadow-md hover:border-surface-600 disabled:opacity-50"
+        className="btn-secondary w-full"
       >
         <GoogleIcon size={18} />
         <span>{googlePopupBusy ? 'Waiting for Google…' : 'Sign in with Google'}</span>
@@ -565,7 +568,7 @@ export default function Login() {
         type="button"
         onClick={() => { window.location.href = ssoLoginUrl(safeRedirect) }}
         disabled={loading}
-        className="w-full flex items-center justify-center gap-3 py-2.5 px-4 rounded-xl bg-surface-900/80 hover:bg-surface-800/80 border border-surface-700/50 text-surface-100 font-medium text-sm transition-all shadow-sm hover:shadow-md hover:border-surface-600 disabled:opacity-50"
+        className="btn-secondary w-full"
       >
         <LogInIcon size={18} />
         <span>Sign in with {ssoConfig.display_name}</span>

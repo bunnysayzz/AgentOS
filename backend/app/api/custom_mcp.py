@@ -1,9 +1,12 @@
 """Custom MCP servers API - add any MCP server by URL.
 
 Workspace routes: any member can list and test; Admin+ can add, edit,
-enable/disable and delete. Instance routes (``/mcp/servers``) are
-superuser-only. Auth tokens and header values are never returned: only
-names, test state and the tool list come back.
+enable/disable and delete. Guests may list and read servers on the
+public demo workspace only (it carries one disabled example server),
+and instance-level servers are never included in that guest read.
+Instance routes (``/mcp/servers``) are superuser-only. Auth tokens and
+header values are never returned: only names, test state and the tool
+list come back.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -45,12 +48,17 @@ async def _get_owned_server(
 
 @workspace_router.get("", response_model=list[CustomMCPServerResponse])
 async def list_workspace_mcp_servers(
-    workspace: WorkspaceRow = Depends(workspace_access()),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     db: AnyDB = Depends(get_db),
 ):
-    """List this workspace's custom MCP servers (keys never returned)."""
+    """List this workspace's custom MCP servers (keys never returned).
+
+    Guests read the public demo workspace only, and instance-level
+    servers are operator configuration, so they are left out of the
+    demo read entirely.
+    """
     return await custom_mcp_service.list_custom_mcp_servers(
-        db, str(workspace.id), include_instance=True
+        db, str(workspace.id), include_instance=not bool(workspace.get('is_demo'))
     )
 
 
@@ -91,7 +99,7 @@ async def verify_workspace_mcp_server(
 @workspace_router.get("/{server_id}", response_model=CustomMCPServerResponse)
 async def get_workspace_mcp_server(
     server_id: str,
-    workspace: WorkspaceRow = Depends(workspace_access()),
+    workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     db: AnyDB = Depends(get_db),
 ):
     """Get one workspace MCP server."""

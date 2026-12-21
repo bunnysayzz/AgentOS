@@ -41,11 +41,30 @@ async def _publish_active_agent(client, auth_headers, workspace_id, agent_id):
     return resp.json()
 
 
-async def test_gallery_is_public_and_empty_for_guests(client):
-    """The public gallery endpoint is reachable without auth (guest mode)."""
+async def test_gallery_is_public_and_seeded_for_guests(client):
+    """First guest hit on the gallery lists the demo seed's published
+    agents. The demo workspace seeds lazily; the gallery must ensure
+    it instead of returning an empty list to a guest who lands
+    straight on /gallery (no prior /demo/workspace call)."""
     resp = await client.get("/api/v1/gallery/")
     assert resp.status_code == 200
-    assert resp.json() == []
+    rows = resp.json()
+    demo_rows = [r for r in rows if r["workspace_name"] == "Demo Workspace"]
+    assert len(demo_rows) >= 2
+    assert all(r["author_username"] == "AgentOS" for r in demo_rows)
+
+
+async def test_gallery_graphql_is_seeded_for_guests(client):
+    """GraphQL twin of the above: galleryAgents as a guest, with no
+    prior demo-workspace call, returns the seeded published agents."""
+    resp = await client.post(
+        "/graphql",
+        json={"query": "{ galleryAgents(first: 10) { totalCount } }"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "errors" not in body, body
+    assert body["data"]["galleryAgents"]["totalCount"] >= 2
 
 
 async def test_signed_in_user_never_sees_demo_agents_in_gallery(client, auth_headers):
@@ -86,9 +105,8 @@ async def test_publish_then_browse_as_guest(client, auth_headers, test_workspace
     # Public listing shows it with author + workspace metadata (no auth).
     resp = await client.get("/api/v1/gallery/")
     assert resp.status_code == 200
-    rows = resp.json()
+    rows = [r for r in resp.json() if r["id"] == agent["id"]]
     assert len(rows) == 1
-    assert rows[0]["id"] == agent["id"]
     # Username is derived from the email prefix (test@example.com -> "test").
     assert rows[0]["author_username"] == "test"
     assert rows[0]["workspace_name"] == "Test Workspace"
@@ -111,7 +129,8 @@ async def test_unpublish_removes_from_gallery(client, auth_headers, test_workspa
     assert resp.status_code == 200
     assert resp.json()["published"] is False
 
-    assert (await client.get("/api/v1/gallery/")).json() == []
+    rows = (await client.get("/api/v1/gallery/")).json()
+    assert all(r["id"] != agent["id"] for r in rows)
     resp = await client.get(f"/api/v1/gallery/{agent['id']}")
     assert resp.status_code == 404
 
@@ -141,11 +160,17 @@ async def test_clone_into_second_users_workspace(client, auth_headers, second_us
 async def test_clone_strips_secrets_and_tools(client, auth_headers, second_user, test_workspace):
     """Secrets and tool bindings are workspace-scoped and never copied."""
     agent = await _create_agent(client, auth_headers, test_workspace["id"])
+    tool_resp = await client.post(
+        f"/api/v1/workspaces/{test_workspace['id']}/tools",
+        json={"name": "Secret Tool", "description": "workspace only"},
+        headers=auth_headers,
+    )
+    assert tool_resp.status_code == 201, tool_resp.text
     resp = await client.patch(
         f"/api/v1/workspaces/{test_workspace['id']}/agents/{agent['id']}",
         json={
             "status": "active",
-            "tool_ids": ["tool-1"],
+            "tool_ids": [tool_resp.json()["id"]],
             "config": {"injected_secrets": ["sec-1"], "temperature_override": 0.2},
         },
         headers=auth_headers,

@@ -1,6 +1,7 @@
 #!/bin/bash
 # ─── AgentOS Studio Backend Entrypoint ──────────────────
-# Data lives in Cloud Firestore (no database migrations needed).
+# Storage is pluggable (Firestore, SQLite, Postgres, MySQL, Mongo).
+# The schema version gate runs at boot in the app, not here.
 set -e
 
 echo "→ Starting AgentOS Studio API server..."
@@ -39,4 +40,8 @@ ROOT_PATH_ARGS=()
 if [ -n "${ROOT_PATH:-}" ]; then
   ROOT_PATH_ARGS=(--root-path "$ROOT_PATH")
 fi
-exec uvicorn app.main:app --host "$HOST" --port "${PORT:-8000}" "${ROOT_PATH_ARGS[@]}"
+# --no-proxy-headers: uvicorn must not rewrite the client address from
+# X-Forwarded-For (its default trusts the leftmost, client-supplied
+# entry). The app resolves the client itself from the trusted proxy
+# hop, TRUSTED_PROXY_HOPS in app/core/rate_limit.py.
+exec uvicorn app.main:app --host "$HOST" --port "${PORT:-8000}" --no-proxy-headers "${ROOT_PATH_ARGS[@]}"

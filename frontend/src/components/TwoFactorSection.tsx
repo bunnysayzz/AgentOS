@@ -24,6 +24,8 @@ export default function TwoFactorSection() {
   const [disableCode, setDisableCode] = useState('')
   const [disableError, setDisableError] = useState('')
   const [newCodes, setNewCodes] = useState<string[] | null>(null)
+  const [showRegenerate, setShowRegenerate] = useState(false)
+  const [regenerateCode, setRegenerateCode] = useState('')
 
   const { data: status, isLoading } = useQuery({
     queryKey: keys.twofaStatus,
@@ -45,9 +47,11 @@ export default function TwoFactorSection() {
   })
 
   const regenerate = useMutation({
-    mutationFn: () => regenerateBackupCodes(),
+    mutationFn: (code: string) => regenerateBackupCodes(code),
     onSuccess: (codes) => {
       setNewCodes(codes)
+      setShowRegenerate(false)
+      setRegenerateCode('')
       invalidate()
       toast.success('New backup codes', 'The old backup codes no longer work. Save the new ones.')
     },
@@ -100,7 +104,7 @@ export default function TwoFactorSection() {
         <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
           <button
             type="button"
-            onClick={() => regenerate.mutate()}
+            onClick={() => setShowRegenerate((v) => !v)}
             disabled={regenerate.isPending}
             className="btn-secondary disabled:opacity-50 w-full sm:w-auto"
           >
@@ -128,6 +132,35 @@ export default function TwoFactorSection() {
         <button type="button" onClick={() => setShowSetup(true)} className="btn-primary mt-4 w-full sm:w-auto">
           Set up two-factor auth
         </button>
+      )}
+
+      {showRegenerate && status.enabled && (
+        <form
+          className="mt-4 space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault()
+            regenerate.mutate(regenerateCode.trim())
+          }}
+        >
+          <label htmlFor="twofa-regenerate-code" className="block text-sm font-medium text-surface-300">
+            Type a current code from your authenticator app to make new backup codes
+          </label>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              id="twofa-regenerate-code"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              placeholder="123456"
+              value={regenerateCode}
+              onChange={(e) => setRegenerateCode(e.target.value.trim().slice(0, 10))}
+              className="input-field w-full sm:w-56"
+              required
+            />
+            <button type="submit" disabled={regenerate.isPending || !regenerateCode} className="btn-primary disabled:opacity-50 w-full sm:w-auto">
+              {regenerate.isPending ? 'Making codes...' : 'Make new codes'}
+            </button>
+          </div>
+        </form>
       )}
 
       {showDisable && status.enabled && (

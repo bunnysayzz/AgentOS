@@ -162,7 +162,7 @@ function ABTestingContent({ wsId }: { wsId: string }) {
         actions={
           <button
             onClick={() => setShowCreate(!showCreate)}
-            className={cn('flex items-center gap-2 px-4 py-2 rounded-xl font-medium transition-all', showCreate ? 'bg-surface-800 text-surface-300 border border-surface-700/50' : 'btn-primary')}
+            className={showCreate ? 'btn-secondary' : 'btn-primary'}
           >
             {showCreate ? <XIcon size={16} /> : <PlusIcon size={16} />}
             {showCreate ? 'Cancel' : 'New Test'}

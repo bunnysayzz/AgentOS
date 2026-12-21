@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 
-from app.core.collections import AGENTS, LLM_CALLS, USERS, WORKSPACES
+from app.core.collections import AGENTS, LLM_CALLS, RUNS, USERS, WORKSPACES
 from app.core.db import AnyDB, normalize_iso
 
 # Key on the workspace budget settings that records which alert state was
@@ -207,8 +207,14 @@ def _rows_in_period(db: AnyDB, workspace_id: str, period: str = "monthly") -> li
     """
     start_of_period, _ = _period_start(period)
     start_iso = normalize_iso(start_of_period.isoformat())
+    # Date-bounded targeted query (workspace_id + created_at composite
+    # index): the old shape read the workspace's whole ledger history
+    # on every budget check and filtered the period in Python, so
+    # quota burn grew with account age. The normalize filter stays as
+    # the correctness check for legacy timestamp spellings.
     return [
-        call for call in db.query(LLM_CALLS, "workspace_id", workspace_id)
+        call
+        for call in db.query_since(LLM_CALLS, "workspace_id", workspace_id, start_iso)
         if normalize_iso(call.get("created_at")) >= start_iso
         and call.get("created_at")
         and not call.get("is_error")
@@ -216,50 +222,139 @@ def _rows_in_period(db: AnyDB, workspace_id: str, period: str = "monthly") -> li
 
 
 def get_cost_breakdown(db: AnyDB, workspace_id: str, period: str = "monthly") -> dict:
-    """Cost breakdown by agent and by user, from the same llm_calls ledger.
+    """Cost attribution from the one llm_calls ledger.
 
-    Rows recorded before user ids were stamped carry no ``user_id`` and
-    land under ``"unknown"`` instead of being dropped.
+    By agent and by user, plus by tool, by outcome and by trigger.
+    Tool attribution: the gateway stamps the tool names a model call
+    invoked on its ledger row; that call's cost is split evenly
+    across the distinct tools it called, so the tool rows sum to the
+    spend on tool-calling turns and never double count. Calls with
+    no tool land under "no tool". Outcome and trigger join the
+    ledger row's trace_id to its run row; rows with no run land
+    under "unknown" instead of being dropped. Cost per completed
+    run divides total spend by distinct completed runs in period.
     """
     start_of_period, period_label = _period_start(period)
     by_agent: dict[str, dict] = {}
     by_user: dict[str, dict] = {}
+    by_tool: dict[str, dict] = {}
+    by_outcome: dict[str, dict] = {}
+    by_trigger: dict[str, dict] = {}
     total_cost = 0.0
     total_calls = 0
+    completed_runs: set[str] = set()
+    run_cache: dict[str, dict | None] = {}
+
+    def _run_for(call: dict) -> dict | None:
+        trace_id = call.get("trace_id")
+        if not trace_id:
+            return None
+        key = str(trace_id)
+        if key not in run_cache:
+            run_cache[key] = db.get(RUNS, key)
+        return run_cache[key]
+
+    def _add(bucket: dict, key: str, calls: float, tokens: float, cost: float) -> None:
+        entry = bucket.setdefault(key, {"calls": 0.0, "tokens": 0.0, "cost_usd": 0.0})
+        entry["calls"] += calls
+        entry["tokens"] += tokens
+        entry["cost_usd"] += cost
+
     for call in _rows_in_period(db, workspace_id, period):
         cost = call.get("cost_usd") or 0
         tokens = (call.get("prompt_tokens") or 0) + (call.get("completion_tokens") or 0)
         total_cost += cost
         total_calls += 1
-        for bucket, key in (
-            (by_agent, call.get("agent_id") or "unknown"),
-            (by_user, call.get("user_id") or "unknown"),
-        ):
-            entry = bucket.setdefault(key, {"calls": 0, "tokens": 0, "cost_usd": 0.0})
-            entry["calls"] += 1
-            entry["tokens"] += tokens
-            entry["cost_usd"] += cost
+        _add(by_agent, call.get("agent_id") or "unknown", 1, tokens, cost)
+        _add(by_user, call.get("user_id") or "unknown", 1, tokens, cost)
+        tool_names = sorted({str(t) for t in (call.get("tool_names") or []) if t})
+        if tool_names:
+            share = 1.0 / len(tool_names)
+            for name in tool_names:
+                _add(by_tool, name, share, tokens * share, cost * share)
+        else:
+            _add(by_tool, "no tool", 1, tokens, cost)
+        run = _run_for(call)
+        outcome = (run or {}).get("status") or "unknown"
+        trigger = (run or {}).get("trigger_source") or "unknown"
+        _add(by_outcome, outcome, 1, tokens, cost)
+        _add(by_trigger, trigger, 1, tokens, cost)
+        if run is not None and outcome == "completed":
+            completed_runs.add(str(run.get("id")))
+
     def _sorted(bucket: dict, id_key: str, name_for) -> list[dict]:
         rows = [
             {
                 id_key: key,
                 "name": name_for(db, key),
-                "calls": v["calls"],
-                "tokens": v["tokens"],
+                "calls": round(v["calls"], 2),
+                "tokens": round(v["tokens"]),
                 "cost_usd": round(v["cost_usd"], 6),
             }
             for key, v in bucket.items()
         ]
         rows.sort(key=lambda r: r["cost_usd"], reverse=True)
         return rows
+
+    def _labelled(bucket: dict, id_key: str) -> list[dict]:
+        rows = _sorted(bucket, id_key, lambda _db, key: key)
+        for row in rows:
+            row["label"] = row[id_key]
+        return rows
+
+    # Cost per accepted outcome: total spend in period, failed runs
+    # included, divided by runs a human marked accepted. Completed
+    # alone is not accepted, a confidently wrong agent must not look
+    # cheap. Zero accepted reads as null, never a fake zero cost.
+    start_iso = normalize_iso(start_of_period.isoformat())
+    accepted_runs = 0
+    rejected_runs = 0
+    unmarked_completed = 0
+    accepted_by_agent: dict[str, int] = {}
+    for run in db.query(RUNS, "workspace_id", str(workspace_id)):
+        if run.get("status") != "completed":
+            continue
+        when = normalize_iso(str(run.get("completed_at") or run.get("created_at") or ""))
+        if when and when < start_iso:
+            continue
+        if run.get("outcome") == "accepted":
+            accepted_runs += 1
+            key = str(run.get("agent_id") or "unknown")
+            accepted_by_agent[key] = accepted_by_agent.get(key, 0) + 1
+        elif run.get("outcome") == "rejected":
+            rejected_runs += 1
+        else:
+            unmarked_completed += 1
+    by_agent_rows = _sorted(by_agent, "agent_id", _agent_display_name)
+    for row in by_agent_rows:
+        accepted = accepted_by_agent.get(str(row["agent_id"]), 0)
+        row["accepted_runs"] = accepted
+        row["cost_per_accepted_outcome_usd"] = (
+            round(row["cost_usd"] / accepted, 6) if accepted else None
+        )
+
     return {
+        "accepted_runs": accepted_runs,
+        "rejected_runs": rejected_runs,
+        "unmarked_completed_runs": unmarked_completed,
+        "cost_per_accepted_outcome_usd": (
+            round(total_cost / accepted_runs, 6) if accepted_runs else None
+        ),
         "period": period,
         "period_label": period_label,
         "start_date": normalize_iso(start_of_period.isoformat()),
+        "workspace_id": str(workspace_id),
         "total_cost_usd": round(total_cost, 6),
         "total_calls": total_calls,
-        "by_agent": _sorted(by_agent, "agent_id", _agent_display_name),
+        "completed_runs": len(completed_runs),
+        "cost_per_completed_run_usd": (
+            round(total_cost / len(completed_runs), 6) if completed_runs else None
+        ),
+        "by_agent": by_agent_rows,
         "by_user": _sorted(by_user, "user_id", _user_display_name),
+        "by_tool": _labelled(by_tool, "tool"),
+        "by_outcome": _labelled(by_outcome, "outcome"),
+        "by_trigger": _labelled(by_trigger, "trigger"),
     }
 
 
@@ -355,6 +450,9 @@ def check_budget(db: AnyDB, workspace_id: str) -> dict:
         if entry["blocked"]:
             alerts.append({"type": "user_budget_exceeded", "user_id": user_id, "limit": limit, "current": spent})
 
+    from app.services import guardrails
+
+    held = guardrails.held_reservations(db, workspace_id)
     return {
         "budget": budget,
         "monthly": monthly,
@@ -363,6 +461,13 @@ def check_budget(db: AnyDB, workspace_id: str) -> dict:
         "blocked": blocked,
         "per_agent": per_agent,
         "per_user": per_user,
+        # Money running calls have reserved but not spent yet. The
+        # Budget page shows it next to spend so a cap that looks
+        # unspent but blocks is explained, not mysterious.
+        "active_reservations": {
+            "count": len(held),
+            "amount_usd": round(sum(float(r.get("amount_usd") or 0.0) for r in held), 6),
+        },
     }
 
 

@@ -140,16 +140,22 @@ async def _load_orchestrator_agents(
     supervisor_id = orchestrator.get("supervisor_agent_id")
     if supervisor_id:
         supervisor = await agent_service.get_agent_by_id(db, str(supervisor_id))
-        if supervisor is None or supervisor.get("deleted_at"):
+        if supervisor is None or supervisor.get("deleted_at") or str(supervisor.get("workspace_id") or "") != str(orchestrator.get("workspace_id") or ""):
             raise OrchestratorRunError("supervisor agent not found or deleted")
+        status_error = agent_service.agent_status_error(supervisor)
+        if status_error:
+            raise OrchestratorRunError(status_error)
     taken: set[str] = set()
     members: list[dict] = []
     for member in sorted(orchestrator.get("members") or [], key=lambda m: m.get("order", 0)):
         agent = await agent_service.get_agent_by_id(db, str(member["agent_id"]))
-        if agent is None or agent.get("deleted_at"):
+        if agent is None or agent.get("deleted_at") or str(agent.get("workspace_id") or "") != str(orchestrator.get("workspace_id") or ""):
             raise OrchestratorRunError(
                 f"member agent '{member.get('agent_name') or member.get('agent_id')}' not found or deleted"
             )
+        status_error = agent_service.agent_status_error(agent)
+        if status_error:
+            raise OrchestratorRunError(status_error)
         members.append({
             **member,
             "agent_name": agent.get("name") or member.get("agent_name"),

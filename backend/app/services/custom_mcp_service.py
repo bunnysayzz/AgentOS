@@ -26,12 +26,13 @@ from app.core.config import settings
 from app.core.db import AnyDB, AttrDict, new_id, now_iso
 from app.schemas.mcp import CustomMCPServerCreate, CustomMCPServerUpdate
 from app.services import secret_service
-from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed
+from app.services.health_state import health_state
+from app.services.ssrf_guard import SSRFBlockedError, check_url_allowed, pinned_target
 
 TRANSPORTS = ("streamable-http", "sse", "stdio")
 AUTH_TYPES = ("none", "bearer", "headers")
 
-_MCP_CLIENT_INFO = {"name": "agentos", "version": "0.1.0"}
+_MCP_CLIENT_INFO = {"name": "agentos", "version": settings.VERSION}
 
 
 class CustomMCPError(Exception):
@@ -142,6 +143,7 @@ def _public_server(row: dict) -> dict:
         "enabled": row.get("enabled", True),
         "tool_count": row.get("tool_count"),
         "tools": row.get("tools"),
+        "health": health_state(row.get("last_tested_at"), row.get("last_error")),
         "last_tested_at": row.get("last_tested_at"),
         "last_error": row.get("last_error"),
         "created_at": row.get("created_at"),
@@ -346,12 +348,57 @@ def _rpc_error(payload: dict) -> str | None:
     return None
 
 
+def _pin(url: str, headers: dict) -> tuple[str, dict, dict | None]:
+    """Send-time SSRF pin for one MCP request.
+
+    Connects to the exact IP the guard checked; Host and TLS SNI
+    keep the typed hostname. Raises CustomMCPError when blocked.
+    """
+    try:
+        target = pinned_target(url)
+    except SSRFBlockedError as e:
+        raise CustomMCPError(str(e)) from None
+    return target.url, {**headers, **target.headers}, target.extensions or None
+
+
+def _resolve_sse_endpoint(base_url: str, endpoint: str) -> str:
+    """Validate the POST endpoint an SSE stream hands back.
+
+    The endpoint comes from the server, and our next request carries
+    the server's auth headers, so it must stay on the same origin
+    the user configured. A stream pointing at another host (or at
+    a private address) is refused instead of followed with
+    credentials attached.
+    """
+    from urllib.parse import urljoin, urlparse
+
+    resolved = urljoin(base_url, (endpoint or "").strip())
+    base = urlparse(base_url)
+    target = urlparse(resolved)
+    if (target.scheme, target.hostname, target.port) != (
+        base.scheme, base.hostname, base.port
+    ):
+        raise CustomMCPError(
+            "SSE stream pointed at a different origin "
+            f"({target.scheme}://{target.netloc}); refusing to send "
+            "auth headers there."
+        )
+    try:
+        check_url_allowed(resolved)
+    except SSRFBlockedError as e:
+        raise CustomMCPError(str(e)) from None
+    return resolved
+
+
 async def _post_jsonrpc(
     client: httpx.AsyncClient, url: str, headers: dict, method: str, params: dict, req_id: int
 ) -> tuple[dict | None, str | None, str | None]:
     """One JSON-RPC call. Returns (result, error, session_id)."""
     body = {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
-    resp = await client.post(url, json=body, headers=headers)
+    send_url, send_headers, extensions = _pin(url, headers)
+    resp = await client.post(
+        send_url, json=body, headers=send_headers, extensions=extensions
+    )
     session_id = resp.headers.get("mcp-session-id") or resp.headers.get("Mcp-Session-Id")
     content_type = (resp.headers.get("content-type") or "").lower()
     if resp.status_code >= 400:
@@ -394,10 +441,12 @@ async def _list_tools_via_http(client: httpx.AsyncClient, url: str, headers: dic
         headers = {**headers, "Mcp-Session-Id": session_id}
     # Best-effort initialized notification; some servers 404 it, ignore that.
     try:
+        send_url, send_headers, extensions = _pin(url, headers)
         await client.post(
-            url,
+            send_url,
             json={"jsonrpc": "2.0", "method": "notifications/initialized"},
-            headers=headers,
+            headers=send_headers,
+            extensions=extensions,
         )
     except Exception:
         pass
@@ -430,10 +479,14 @@ async def _list_tools_via_http(client: httpx.AsyncClient, url: str, headers: dic
 
 async def _list_tools_via_sse(client: httpx.AsyncClient, url: str, headers: dict) -> list[dict]:
     """SSE transport: GET the stream, find the endpoint event, POST there."""
-    sse_headers = {**headers, "Accept": "text/event-stream"}
+    send_url, sse_headers, extensions = _pin(
+        url, {**headers, "Accept": "text/event-stream"}
+    )
     endpoint = None
     try:
-        async with client.stream("GET", url, headers=sse_headers) as resp:
+        async with client.stream(
+            "GET", send_url, headers=sse_headers, extensions=extensions
+        ) as resp:
             if resp.status_code >= 400:
                 raise CustomMCPError(f"HTTP {resp.status_code} opening SSE stream")
             async for line in resp.aiter_lines():
@@ -449,15 +502,7 @@ async def _list_tools_via_sse(client: httpx.AsyncClient, url: str, headers: dict
         raise CustomMCPError(f"Could not open SSE stream: {e}")
     if not endpoint:
         raise CustomMCPError("SSE stream gave no endpoint event")
-    if endpoint.startswith("/"):
-        from urllib.parse import urljoin, urlparse
-
-        base = urlparse(url)
-        endpoint = f"{base.scheme}://{base.netloc}{endpoint}"
-    elif not endpoint.startswith("http"):
-        from urllib.parse import urljoin
-
-        endpoint = urljoin(url, endpoint)
+    endpoint = _resolve_sse_endpoint(url, endpoint)
     return await _list_tools_via_http(client, endpoint, headers)
 
 
@@ -808,10 +853,12 @@ async def call_custom_mcp_tool(
             if session_id:
                 headers = {**headers, "Mcp-Session-Id": session_id}
             try:
+                send_url, send_headers, extensions = _pin(post_url, headers)
                 await client.post(
-                    post_url,
+                    send_url,
                     json={"jsonrpc": "2.0", "method": "notifications/initialized"},
-                    headers=headers,
+                    headers=send_headers,
+                    extensions=extensions,
                 )
             except Exception:
                 pass
@@ -833,9 +880,13 @@ async def call_custom_mcp_tool(
 
 async def _sse_endpoint(client: httpx.AsyncClient, url: str, headers: dict) -> str:
     """Resolve an SSE server's POST endpoint from its event stream."""
-    sse_headers = {**headers, "Accept": "text/event-stream"}
+    send_url, sse_headers, extensions = _pin(
+        url, {**headers, "Accept": "text/event-stream"}
+    )
     endpoint = None
-    async with client.stream("GET", url, headers=sse_headers) as resp:
+    async with client.stream(
+        "GET", send_url, headers=sse_headers, extensions=extensions
+    ) as resp:
         if resp.status_code >= 400:
             raise CustomMCPError(f"HTTP {resp.status_code} opening SSE stream")
         async for line in resp.aiter_lines():
@@ -845,16 +896,7 @@ async def _sse_endpoint(client: httpx.AsyncClient, url: str, headers: dict) -> s
                 break
     if not endpoint:
         raise CustomMCPError("SSE stream gave no endpoint event")
-    if endpoint.startswith("/"):
-        from urllib.parse import urlparse
-
-        base = urlparse(url)
-        return f"{base.scheme}://{base.netloc}{endpoint}"
-    if endpoint.startswith("http"):
-        return endpoint
-    from urllib.parse import urljoin
-
-    return urljoin(url, endpoint)
+    return _resolve_sse_endpoint(url, endpoint)
 
 
 async def _call_stdio_tool(db: AnyDB, server: dict, tool_name: str, args: dict) -> dict:

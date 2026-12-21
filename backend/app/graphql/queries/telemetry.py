@@ -53,7 +53,7 @@ async def resolve_telemetry_events(
     )
     return build_connection(
         TelemetryEventConnection,
-        [TelemetryEvent.from_row(row) for row in rows],
+        [TelemetryEvent.from_row(row, redact_content=ctx.is_guest) for row in rows],
         total,
         info,
         before=before,
@@ -107,7 +107,7 @@ async def resolve_audit_logs(
     )
     return build_connection(
         AuditLogConnection,
-        [AuditLog.from_row(row) for row in rows],
+        [AuditLog.from_row(row, redact_content=ctx.is_guest) for row in rows],
         total,
         info,
         before=before,

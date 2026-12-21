@@ -5,7 +5,7 @@ import {
   SaveIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
-import { fetchBudget, fetchCostBreakdown } from '@/services/graphql'
+import { fetchBudget } from '@/services/graphql'
 import { apiErrorDetail } from '@/types/api'
 import PageHeader from '@/components/PageHeader'
 import EmptyState from '@/components/EmptyState'
@@ -43,8 +43,21 @@ interface BreakdownRow {
 interface CostBreakdown {
   total_cost_usd: number
   total_calls: number
-  by_agent: Array<BreakdownRow & { agent_id: string }>
+  completed_runs?: number
+  cost_per_completed_run_usd?: number | null
+  accepted_runs?: number
+  rejected_runs?: number
+  unmarked_completed_runs?: number
+  cost_per_accepted_outcome_usd?: number | null
+  by_agent: Array<BreakdownRow & {
+    agent_id: string
+    accepted_runs?: number
+    cost_per_accepted_outcome_usd?: number | null
+  }>
   by_user: Array<BreakdownRow & { user_id: string }>
+  by_tool?: Array<BreakdownRow & { label: string }>
+  by_outcome?: Array<BreakdownRow & { label: string }>
+  by_trigger?: Array<BreakdownRow & { label: string }>
 }
 
 interface CapEntry {
@@ -61,6 +74,7 @@ interface BudgetCheck {
   blocked: boolean
   per_agent?: Array<CapEntry & { agent_id: string; name: string }>
   per_user?: Array<CapEntry & { user_id: string; name: string }>
+  active_reservations?: { count: number; amount_usd: number }
 }
 
 // Alert types carry their scope in the name (monthly_*, daily_*,
@@ -144,9 +158,15 @@ function BudgetContent({ wsId }: { wsId: string }) {
   // cards waited on that second round trip. While the budget is
   // still loading the cards show nothing instead of a confident 0
   // that flips once the real value lands.
+  // Breakdown reads the REST twin: the GraphQL costBreakdown type
+  // does not carry the accepted-outcome fields yet, and asking it
+  // for fields it lacks would fail the whole query.
   const { data: breakdown } = useQuery({
     queryKey: keys.budgetBreakdown(wsId, 'monthly'),
-    queryFn: () => fetchCostBreakdown({ workspaceId: wsId, period: 'monthly' }),
+    queryFn: () =>
+      api
+        .get<CostBreakdown>(`/workspaces/${wsId}/budget/costs/breakdown`, { params: { period: 'monthly' } })
+        .then((r) => r.data),
     enabled: !!wsId,
   })
 
@@ -367,6 +387,25 @@ function BudgetContent({ wsId }: { wsId: string }) {
         </div>
       </div>
 
+      {/* Cost per accepted outcome: what one accepted result really
+          costs once failed and rejected spend is counted. */}
+      {costBreakdown && (
+        <div className="card" data-testid="cost-per-accepted-outcome">
+          <p className="text-2xl font-bold">
+            {costBreakdown.cost_per_accepted_outcome_usd != null
+              ? formatSpend(costBreakdown.cost_per_accepted_outcome_usd)
+              : '-'}
+          </p>
+          <p className="text-xs text-surface-500">Cost per accepted outcome (This Month)</p>
+          <p className="text-xs text-surface-500 mt-1">
+            Total spend including failed runs, divided by runs marked accepted.
+            {(costBreakdown.accepted_runs ?? 0) === 0
+              ? ' No runs marked accepted yet, so there is no number to show.'
+              : ` ${costBreakdown.accepted_runs} accepted, ${costBreakdown.rejected_runs ?? 0} rejected, ${costBreakdown.unmarked_completed_runs ?? 0} completed unmarked.`}
+          </p>
+        </div>
+      )}
+
       {/* Monthly Usage Bar */}
       {monthlyLimit && (
         <div className="glass-panel p-5">
@@ -444,7 +483,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
       )}
 
       {/* Cost by Agent and User */}
-      {costBreakdown && (costBreakdown.by_agent.length > 0 || costBreakdown.by_user.length > 0) && (
+      {costBreakdown && ((costBreakdown.by_agent?.length ?? 0) > 0 || (costBreakdown.by_user?.length ?? 0) > 0) && (
         <div className="grid md:grid-cols-2 gap-6">
           <div className="glass-panel p-5">
             <h3 className="font-medium mb-3 flex items-center gap-2">
@@ -452,7 +491,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
               Cost by Agent (This Month)
             </h3>
             <div className="space-y-2">
-              {costBreakdown.by_agent.map((row) => (
+              {(costBreakdown.by_agent ?? []).map((row) => (
                 <div key={row.agent_id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50">
                   <div className="flex items-center gap-3">
                     <span className="text-sm font-medium">{row.name || row.agent_id}</span>
@@ -461,6 +500,12 @@ function BudgetContent({ wsId }: { wsId: string }) {
                   <div className="text-right">
                     <p className="text-sm font-medium">{formatSpend(row.cost_usd)}</p>
                     <p className="text-xs text-surface-500">{row.tokens.toLocaleString()} tokens</p>
+                    <p className="text-xs text-surface-500">
+                      {row.accepted_runs ?? 0} accepted ·{' '}
+                      {row.cost_per_accepted_outcome_usd != null
+                        ? `${formatSpend(row.cost_per_accepted_outcome_usd)} per accepted`
+                        : '- per accepted'}
+                    </p>
                   </div>
                 </div>
               ))}
@@ -472,7 +517,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
               Cost by User (This Month)
             </h3>
             <div className="space-y-2">
-              {costBreakdown.by_user.map((row) => (
+              {(costBreakdown.by_user ?? []).map((row) => (
                 <div key={row.user_id} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50">
                   <div className="flex items-center gap-3">
                     <span className="text-sm font-medium">{row.name || row.user_id}</span>
@@ -487,6 +532,56 @@ function BudgetContent({ wsId }: { wsId: string }) {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Cost attribution: which tools, outcomes and triggers the
+          spend belongs to, from the same ledger. Tool rows split a
+          call evenly across the tools it invoked. */}
+      {costBreakdown && ((costBreakdown.by_tool?.length ?? 0) > 0 || (costBreakdown.by_outcome?.length ?? 0) > 0) && (
+        <div className="space-y-6">
+          {costBreakdown.cost_per_completed_run_usd != null && (
+            <p className="text-sm text-surface-400" data-testid="cost-per-completed-run">
+              {formatSpend(costBreakdown.cost_per_completed_run_usd)} per completed run
+              {' '}({costBreakdown.completed_runs ?? 0} completed this month)
+            </p>
+          )}
+          <div className="grid md:grid-cols-3 gap-6">
+            {([
+              ['Cost by Tool (This Month)', costBreakdown.by_tool ?? []],
+              ['Cost by Outcome (This Month)', costBreakdown.by_outcome ?? []],
+              ['Cost by Trigger (This Month)', costBreakdown.by_trigger ?? []],
+            ] as const).map(([title, rows]) => (
+              <div key={title} className="glass-panel p-5">
+                <h3 className="font-medium mb-3 flex items-center gap-2">
+                  <DollarSignIcon size={16} className="text-emerald-400" />
+                  {title}
+                </h3>
+                <div className="space-y-2">
+                  {rows.map((row) => (
+                    <div key={row.label} className="flex items-center justify-between py-2 px-3 rounded-xl bg-surface-800/50">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="text-sm font-medium truncate">{row.name || row.label}</span>
+                        <span className="chip text-[10px]">{row.calls} calls</span>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-sm font-medium">{formatSpend(row.cost_usd)}</p>
+                        <p className="text-xs text-surface-500">{row.tokens.toLocaleString()} tokens</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {(budget?.active_reservations?.count ?? 0) > 0 && (
+        <p className="text-sm text-surface-400" data-testid="active-reservations">
+          {budget!.active_reservations!.count} running call(s) have reserved{' '}
+          {formatSpend(budget!.active_reservations!.amount_usd)} against the cap.
+          Reserved money counts until the call finishes, so parallel runs cannot race past the limit.
+        </p>
       )}
 
       {/* Per-agent and per-user caps: monthly limits that bind one
@@ -552,11 +647,11 @@ function BudgetContent({ wsId }: { wsId: string }) {
           onClose={() => setEditing(false)}
           footer={
             <>
-              <button onClick={() => setEditing(false)} className="btn-secondary flex-1">Cancel</button>
+              <button onClick={() => setEditing(false)} className="btn-secondary">Cancel</button>
               <button
                 onClick={() => updateBudget(form)}
                 disabled={isPending}
-                className="btn-primary flex-1 flex items-center justify-center gap-2"
+                className="btn-primary flex items-center justify-center gap-2"
               >
                 {isPending ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <><SaveIcon size={16} />Save Budget</>}
               </button>

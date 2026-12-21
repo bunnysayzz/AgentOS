@@ -96,6 +96,14 @@ async def list_workspace_prompts(
             for r in db.query(PROMPTS, "workspace_id", str(workspace_id))
             if not r.get("deleted_at")
         ]
+        # Public prompts merge in like public tools: usable and
+        # bindable from any workspace, owned by their home workspace.
+        seen = {str(r["id"]) for r in rows}
+        rows += [
+            r
+            for r in db.query(PROMPTS, "is_public", True)
+            if not r.get("deleted_at") and str(r["id"]) not in seen
+        ]
     else:
         rows = [
             r for r in db.query(PROMPTS, "is_public", True) if not r.get("deleted_at")
@@ -104,6 +112,18 @@ async def list_workspace_prompts(
     total = len(rows)
     start = (page - 1) * page_size
     return rows[start : start + page_size], total
+
+
+async def count_workspace_prompts(db: AnyDB, workspace_id: str) -> int:
+    """Count prompts available to a workspace (own + public).
+
+    Same predicate as list_workspace_prompts, so the dashboard count
+    and the Prompts page list agree.
+    """
+    _rows, total = await list_workspace_prompts(
+        db, workspace_id, page=1, page_size=100000
+    )
+    return total
 
 
 async def update_prompt(db: AnyDB, prompt: dict, prompt_in: PromptUpdate) -> dict:

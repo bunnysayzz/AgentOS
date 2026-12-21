@@ -59,16 +59,16 @@ class TelemetryEvent:
             return EventSeverityModel.INFO
 
     @staticmethod
-    def from_row(row: dict) -> "TelemetryEvent":
+    def from_row(row: dict, redact_content: bool = False) -> "TelemetryEvent":
         """Build a TelemetryEvent from a service row, as REST does."""
         return TelemetryEvent(
             id=strawberry.ID(str(row.get("id") or "")),
             event_name=str(row.get("event_name") or ""),
             event_type=str(row.get("event_type") or ""),
             severity=TelemetryEvent._severity(row.get("severity")),
-            attributes=row.get("attributes"),
+            attributes=None if redact_content else row.get("attributes"),
             duration_ms=row.get("duration_ms"),
-            error_message=row.get("error_message"),
+            error_message=None if redact_content else row.get("error_message"),
             cost_usd=row.get("cost_usd"),
             trace_id=row.get("trace_id"),
             created_at=parse_datetime(row.get("created_at"))
@@ -99,7 +99,7 @@ class TelemetryEvent:
             return None
         from app.graphql.types.run import Run
 
-        return Run.from_row(row)
+        return Run.from_row(row, redact_content=ctx.is_guest)
 
 
 TelemetryEventConnection = CountedConnection[TelemetryEvent]
@@ -127,19 +127,21 @@ class AuditLog:
             return AuditActionModel.READ
 
     @staticmethod
-    def from_row(row: dict) -> "AuditLog":
+    def from_row(row: dict, redact_content: bool = False) -> "AuditLog":
         """Build an AuditLog from a service row, as REST does."""
         return AuditLog(
             id=strawberry.ID(str(row.get("id") or "")),
             workspace_id=strawberry.ID(str(row.get("workspace_id")))
             if row.get("workspace_id")
             else None,
-            user_id=str(row.get("user_id")) if row.get("user_id") else None,
+            user_id=None if redact_content else (
+                str(row.get("user_id")) if row.get("user_id") else None
+            ),
             action=AuditLog._action(row.get("action")),
             resource_type=str(row.get("resource_type") or ""),
             resource_id=row.get("resource_id"),
-            details=row.get("details"),
-            ip_address=row.get("ip_address"),
+            details=None if redact_content else row.get("details"),
+            ip_address=None if redact_content else row.get("ip_address"),
             created_at=parse_datetime(row.get("created_at"))
             or datetime.now(timezone.utc),
         )

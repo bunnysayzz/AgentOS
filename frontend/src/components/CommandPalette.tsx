@@ -46,6 +46,7 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
       { label: 'Dashboard', path: '/dashboard', icon: DashboardIcon },
       { label: 'Workspaces', path: '/workspaces', icon: UsersIcon, keywords: 'project team org' },
       { label: 'My invites', path: '/invites', icon: UserPlusIcon, keywords: 'invite team join accept' },
+      { label: 'Members', path: '/members', icon: UsersIcon, keywords: 'members roles remove revoke access rbac people' },
       { label: 'Gallery', path: '/gallery', icon: GlobeIcon, keywords: 'public agents templates' },
     ],
   },
@@ -53,7 +54,7 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
     group: 'Build',
     items: [
       { label: 'Agents', path: '/agents', icon: BotIcon, keywords: 'ai assistant bot' },
-      { label: 'Teams', path: '/teams', icon: UsersIcon, keywords: 'team multi-agent group coordinate' },
+      { label: 'Agent Teams', path: '/teams', icon: UsersIcon, keywords: 'team multi-agent group coordinate' },
       { label: 'Orchestrators', path: '/orchestrators', icon: GitBranchIcon, keywords: 'orchestrator multi-agent strategy supervisor' },
       { label: 'Workflows', path: '/workflows', icon: WorkflowIcon, keywords: 'automation dag pipeline' },
       { label: 'Prompts', path: '/prompts', icon: FileTextIcon, keywords: 'template prompt registry' },

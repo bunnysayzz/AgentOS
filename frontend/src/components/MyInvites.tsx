@@ -8,6 +8,7 @@ import { apiErrorStatus } from '@/utils/apiError'
 import { toast } from '@/stores/toastStore'
 import { CheckIcon, MailIcon, UsersIcon, XIcon } from '@/components/Icons'
 import { keys } from '@/api/keys'
+import { useIsGuest } from '@/utils/guest'
 
 export interface MyInvite {
   id: string
@@ -32,12 +33,14 @@ interface MyInvitesProps {
 }
 
 export default function MyInvites({ emptyText, panel }: MyInvitesProps) {
+  const isGuest = useIsGuest()
   const qc = useQueryClient()
   // Workspace of the invite just accepted, for the onward link below.
   const [joinedWorkspace, setJoinedWorkspace] = useState<{ id: string; name: string } | null>(null)
   const { data, isLoading, error } = useQuery({
     queryKey: keys.myInvites,
     queryFn: () => fetchMyInvites(),
+    enabled: !isGuest,
     retry: false,
   })
 
@@ -92,7 +95,11 @@ export default function MyInvites({ emptyText, panel }: MyInvitesProps) {
   ) : null
 
   // Guests and signed-out users have no invites to list.
-  if (error && apiErrorStatus(error) === 401) return null
+  if (isGuest) return null
+  if (error && (apiErrorStatus(error) === 401 || apiErrorStatus(error) === 403)) return null
+  if (error && emptyText) {
+    return <p className="text-sm text-surface-500">Could not load invites right now. Refresh the page to try again.</p>
+  }
   if (isLoading) return null
   if (invites.length === 0) {
     if (joinedBanner) return <div className="space-y-2">{joinedBanner}</div>

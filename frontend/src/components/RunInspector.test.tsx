@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import RunInspector from './RunInspector'
 
@@ -205,5 +205,101 @@ describe('RunInspector header usage', () => {
     )
 
     expect(screen.getByTestId('run-usage')).toHaveTextContent('15 tokens')
+  })
+})
+
+describe('RunInspector approval edit args', () => {
+  const trace = {
+    run_id: 'run-abc-123',
+    status: 'awaiting_approval',
+    steps: [],
+    pending_approval: {
+      tool: 'send-email',
+      args: { to: 'a@example.com', subject: 'hi' },
+      reason: 'injection policy: untrusted tool output seen',
+    },
+  }
+
+  it('shows exact pending args and sends edited args on edit approve', () => {
+    const onDecision = vi.fn()
+    render(
+      <MemoryRouter>
+        <RunInspector
+          runId="run-abc-123"
+          status="awaiting_approval"
+          usage={null}
+          liveEvents={[]}
+          trace={trace}
+          traceLoading={false}
+          targetLabel="an agent"
+          onDecision={onDecision}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText(/Approval needed/)).toBeInTheDocument()
+    expect(screen.getByText(/injection policy/)).toBeInTheDocument()
+    const box = screen.getByTestId('approval-edited-args') as HTMLTextAreaElement
+    expect(JSON.parse(box.value)).toEqual({ to: 'a@example.com', subject: 'hi' })
+    fireEvent.change(box, { target: { value: '{"to":"b@example.com","subject":"fixed"}' } })
+    fireEvent.click(screen.getByTestId('run-inspector-edit-approve'))
+    expect(onDecision).toHaveBeenCalledWith('edit', { to: 'b@example.com', subject: 'fixed' })
+  })
+
+  it('rejects invalid JSON locally and does not call the decision', () => {
+    const onDecision = vi.fn()
+    render(
+      <MemoryRouter>
+        <RunInspector
+          runId="run-abc-123"
+          status="awaiting_approval"
+          usage={null}
+          liveEvents={[]}
+          trace={trace}
+          traceLoading={false}
+          targetLabel="an agent"
+          onDecision={onDecision}
+        />
+      </MemoryRouter>,
+    )
+    fireEvent.change(screen.getByTestId('approval-edited-args'), { target: { value: 'not json' } })
+    fireEvent.click(screen.getByTestId('run-inspector-edit-approve'))
+    expect(screen.getByRole('alert')).toHaveTextContent('valid JSON')
+    expect(onDecision).not.toHaveBeenCalled()
+  })
+})
+
+describe('RunInspector partial, outcome and context meter', () => {
+  it('shows landing, context estimate and marks the outcome', async () => {
+    const onOutcome = vi.fn().mockResolvedValue({ run_id: 'run-abc-123', status: 'completed', outcome: 'rejected' })
+    render(
+      <MemoryRouter>
+        <RunInspector
+          runId="run-abc-123"
+          status="completed"
+          usage={null}
+          liveEvents={[]}
+          trace={{
+            run_id: 'run-abc-123',
+            status: 'completed',
+            partial: true,
+            landing: { reason: 'Cap reached.', degraded_model: 'small-model', next_action: 'Rerun with a higher cap.' },
+            steps: [{
+              seq: 1, kind: 'model', name: 'turn', status: 'completed',
+              context_breakdown: { system: 10, history: 90, total_estimated: 100, prompt_tokens_reported: 98 },
+            }],
+          }}
+          traceLoading={false}
+          targetLabel="an agent"
+          onOutcome={onOutcome}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('Partial')).toBeInTheDocument()
+    expect(screen.getByTestId('run-landing')).toHaveTextContent('Cap reached.')
+    expect(screen.getByTestId('run-landing')).toHaveTextContent('Rerun with a higher cap.')
+    expect(screen.getByTestId('context-budget-meter')).toHaveTextContent('Estimated 100 context tokens')
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+    await waitFor(() => expect(onOutcome).toHaveBeenCalledWith('rejected'))
+    await waitFor(() => expect(screen.getByText(/Marked rejected/)).toBeInTheDocument())
   })
 })

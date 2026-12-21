@@ -133,6 +133,9 @@ class ProviderConfigResponse(BaseModel):
     key_hint: str | None = None
     is_configured: bool
     base_url: str | None
+    health: str = "unknown"
+    last_tested_at: datetime | str | None = None
+    last_error: str | None = None
     created_at: datetime
 
 
@@ -235,6 +238,7 @@ class CustomMCPServerResponse(BaseModel):
     enabled: bool = True
     tool_count: int | None = None
     tools: list[dict] | None = None
+    health: str = "unknown"
     last_tested_at: str | None = None
     last_error: str | None = None
     created_at: str | None = None

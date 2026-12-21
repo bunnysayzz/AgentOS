@@ -2,9 +2,9 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_current_user_or_guest, is_guest_user
 from app.api.workspaces import require_workspace_access, workspace_access
 from app.core.database import get_db
 from app.core.db import AnyDB
@@ -19,7 +19,7 @@ from app.schemas.agent import (
     AgentTemplate,
     AgentUpdate,
 )
-from app.services import agent_service, agent_templates
+from app.services import agent_service, agent_templates, draft_service, run_queue, run_store
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/agents", tags=["Agents"])
 
@@ -58,7 +58,7 @@ async def get_agent_or_404(
 async def list_agents(
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
 ):
     """List all agents in a workspace."""
@@ -194,6 +194,73 @@ async def unpublish_agent(
     return AgentResponse.model_validate(agent)
 
 
+
+# ─── Draft / publish review ─────────────────────────
+# A draft never touches live fields: runs keep using the published
+# agent until the draft is reviewed and published. Distinct from
+# the gallery publish above.
+
+@router.get("/{agent_id}/draft")
+async def get_agent_draft(
+    agent: dict = Depends(get_agent_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
+):
+    """Draft + semantic diff against the live agent (Member+)."""
+    return await draft_service.review(db, "agent", agent)
+
+
+@router.put("/{agent_id}/draft")
+async def save_agent_draft(
+    body: dict = Body(...),
+    agent: dict = Depends(get_agent_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Save draft fields without changing the live agent (Member+)."""
+    try:
+        draft_service.save_draft(
+            db, "agent", agent, body.get("fields") or {},
+            user_id=str(current_user.id),
+        )
+    except draft_service.DraftError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    return await draft_service.review(db, "agent", agent)
+
+
+@router.post("/{agent_id}/draft/publish")
+async def publish_agent_draft(
+    body: dict | None = Body(None),
+    agent: dict = Depends(get_agent_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Publish the reviewed draft onto the live agent (Member+)."""
+    try:
+        updated = await draft_service.publish(
+            db, "agent", agent, user_id=str(current_user.id),
+            override_reason=(body or {}).get("override_reason"),
+        )
+    except draft_service.DraftError as e:
+        detail = (
+            {"message": e.message, "gate": e.gate} if e.gate else e.message
+        )
+        raise HTTPException(status_code=e.status_code, detail=detail)
+    return AgentResponse.model_validate(updated)
+
+
+@router.delete("/{agent_id}/draft")
+async def discard_agent_draft(
+    agent: dict = Depends(get_agent_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
+):
+    """Discard the draft; the live agent is untouched (Member+)."""
+    return {"discarded": draft_service.discard_draft(db, "agent", agent)}
+
+
 # ─── Agent Execution ────────────────────────────────
 
 
@@ -229,15 +296,16 @@ async def execute_agent(
         except agent_service.InvalidTransitionError as e:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
         from app.services.execution_engine import run_agent_execution, schedule
-        schedule(db, lambda: run_agent_execution(db, str(execution["id"])))
+        schedule(db, lambda: run_agent_execution(db, str(execution["id"])), job=run_queue.descriptor("agent_execution", execution["id"], workspace.id))
     return AgentExecutionResponse.model_validate(execution)
 
 
 @router.get("/{agent_id}/executions", response_model=list[AgentExecutionResponse])
 async def list_executions(
     agent: dict = Depends(get_agent_or_404),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     status_filter: ExecutionStatus | None = Query(None),
     db: AnyDB = Depends(get_db),
 ):
@@ -245,19 +313,28 @@ async def list_executions(
     executions, total = await agent_service.list_agent_executions(
         db, agent.id, page=page, page_size=page_size, status_filter=status_filter
     )
-    return [AgentExecutionResponse.model_validate(e) for e in executions]
+    guest = is_guest_user(current_user)
+    return [
+        AgentExecutionResponse.model_validate(
+            run_store.redact_run_content({**e}) if guest else e
+        )
+        for e in executions
+    ]
 
 
 @router.get("/{agent_id}/executions/{execution_id}", response_model=AgentExecutionResponse)
 async def get_execution(
     execution_id: UUID,
     agent: dict = Depends(get_agent_or_404),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     db: AnyDB = Depends(get_db),
 ):
     """Get an execution by ID."""
     execution = await agent_service.get_execution_by_id(db, execution_id)
     if execution is None or execution.agent_id != agent.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
+    if is_guest_user(current_user):
+        execution = run_store.redact_run_content({**execution})
     return AgentExecutionResponse.model_validate(execution)
 
 
@@ -277,7 +354,7 @@ async def start_execution(
         execution = await agent_service.start_execution(db, execution)
         if auto_run:
             from app.services.execution_engine import run_agent_execution, schedule
-            schedule(db, lambda: run_agent_execution(db, str(execution["id"])))
+            schedule(db, lambda: run_agent_execution(db, str(execution["id"])), job=run_queue.descriptor("agent_execution", execution["id"], workspace.id))
         return AgentExecutionResponse.model_validate(execution)
     except agent_service.InvalidTransitionError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
@@ -360,7 +437,7 @@ async def resume_execution(
         execution = await agent_service.resume_execution(db, execution)
         if auto_run:
             from app.services.execution_engine import run_agent_execution, schedule
-            schedule(db, lambda: run_agent_execution(db, str(execution["id"])))
+            schedule(db, lambda: run_agent_execution(db, str(execution["id"])), job=run_queue.descriptor("agent_execution", execution["id"], workspace.id))
         return AgentExecutionResponse.model_validate(execution)
     except agent_service.InvalidTransitionError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)

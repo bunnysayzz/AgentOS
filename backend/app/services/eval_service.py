@@ -2,6 +2,7 @@
 
 import difflib
 import json
+import math
 
 from app.core import deployment
 from app.core.collections import EVAL_RUNS, EVAL_SUITES
@@ -67,6 +68,9 @@ def add_test_case(
     expected_output: str | None = None,
     criteria: str | None = None,
     tags: list[str] | None = None,
+    expected_tools: list[str] | None = None,
+    forbidden_tools: list[str] | None = None,
+    source_run_id: str | None = None,
 ) -> dict:
     """Add a test case to an eval suite."""
     suite = db.get(EVAL_SUITES, suite_id)
@@ -80,6 +84,11 @@ def add_test_case(
         "expected_output": expected_output,
         "criteria": criteria,
         "tags": tags or [],
+        # Trajectory expectations: the path matters, not only the
+        # final answer. Checked deterministically at eval time.
+        "expected_tools": list(expected_tools or []),
+        "forbidden_tools": list(forbidden_tools or []),
+        "source_run_id": source_run_id,
         "created_at": now_iso(),
     }
     
@@ -91,6 +100,79 @@ def add_test_case(
     return test_case
 
 
+def check_trajectory(tc: dict, actual_tools: list[str]) -> dict:
+    """Deterministic trajectory verdict for one eval case.
+
+    Passes when every expected tool ran at least once and no
+    forbidden tool ran. Order is reported, not enforced: parallel
+    calls legitimately reorder, a missing or banned call does not.
+    """
+    expected = [str(t) for t in (tc.get("expected_tools") or [])]
+    forbidden = [str(t) for t in (tc.get("forbidden_tools") or [])]
+    actual = [str(t) for t in (actual_tools or [])]
+    missing = [t for t in expected if t not in actual]
+    banned_hit = [t for t in forbidden if t in actual]
+    return {
+        "expected_tools": expected,
+        "forbidden_tools": forbidden,
+        "actual_tools": actual,
+        "missing_tools": missing,
+        "forbidden_tools_used": banned_hit,
+        "passed": not missing and not banned_hit,
+    }
+
+
+def create_case_from_run(
+    db: AnyDB,
+    workspace_id: str,
+    run: dict,
+    suite_id: str | None = None,
+    expected_output: str | None = None,
+) -> dict:
+    """Failure-to-test: turn a real run into a permanent eval case.
+
+    Captures the exact input, the tools that actually ran as the
+    trajectory expectation, and the output as expected only when the
+    caller confirms it (a failed run's output is not ground truth).
+    Without a suite, cases land in one reused "Regression from runs"
+    suite per workspace so the button never asks for setup first.
+    """
+    from app.services.workspace_service import WorkspaceNotFoundError
+
+    if suite_id:
+        suite = get_eval_suite(db, suite_id)
+        if not suite or str(suite.get("workspace_id")) != str(workspace_id):
+            raise WorkspaceNotFoundError()
+    else:
+        suite = next(
+            (x for x in list_eval_suites(db, workspace_id)
+             if x.get("name") == "Regression from runs"),
+            None,
+        ) or create_eval_suite(
+            db, workspace_id, "Regression from runs",
+            "Cases captured from real runs with Make test. "
+            "Each case replays the input and checks the tool trajectory.",
+        )
+    tools = [
+        str(c.get("tool"))
+        for c in (run.get("tool_calls") or [])
+        if c.get("tool") and c.get("ok")
+    ]
+    case = add_test_case(
+        db, str(suite["id"]),
+        input_text=str(run.get("input") or ""),
+        expected_output=expected_output,
+        criteria=(
+            f"Regression case from run {run.get('id')} "
+            f"(status {run.get('status')})."
+        ),
+        tags=["from-run"],
+        expected_tools=tools,
+        source_run_id=str(run.get("id") or ""),
+    )
+    return {"suite_id": str(suite["id"]), "suite_name": suite.get("name"), "test_case": case}
+
+
 # ─── Eval Runs ───────────────────────────────────────
 
 def create_eval_run(
@@ -99,14 +181,25 @@ def create_eval_run(
     suite_id: str,
     agent_id: str | None = None,
     model_name: str | None = None,
+    repeat_k: int = 1,
 ) -> dict:
-    """Create an evaluation run."""
+    """Create an evaluation run.
+
+    ``repeat_k`` runs every case k times for a pass^k reliability
+    score: one good run proves little, k consistent runs prove more.
+    Clamped to 1..8 so a typo cannot multiply spend without bound.
+    """
+    try:
+        repeat_k = max(1, min(8, int(repeat_k or 1)))
+    except (TypeError, ValueError):
+        repeat_k = 1
     run = {
         "id": new_id(),
         "workspace_id": workspace_id,
         "suite_id": suite_id,
         "agent_id": agent_id,
         "model_name": model_name,
+        "repeat_k": repeat_k,
         "status": "pending",
         "results": [],
         "summary": None,
@@ -176,7 +269,7 @@ def complete_eval_run(db: AnyDB, run_id: str) -> dict:
 
     run["status"] = "completed"
     run["completed_at"] = now_iso()
-    run["summary"] = _build_summary(run.get("results") or [], _eval_spend(db, run_id))
+    run["summary"] = _build_summary(run.get("results") or [], _eval_spend(db, run_id), int(run.get("repeat_k") or 1))
     db.set(EVAL_RUNS, run_id, run)
     return run
 
@@ -205,7 +298,7 @@ def _eval_spend(db: AnyDB, run_id: str) -> dict:
     return {"total_cost_usd": round(total_cost, 6), "total_tokens": total_tokens}
 
 
-def _build_summary(results: list[dict], spend: dict | None = None) -> dict:
+def _build_summary(results: list[dict], spend: dict | None = None, repeat_k: int = 1) -> dict:
     """Aggregate eval results into the run summary shape.
 
     ``spend`` is the run's ledger totals at completion time
@@ -217,6 +310,35 @@ def _build_summary(results: list[dict], spend: dict | None = None) -> dict:
     scores = [r.get("score", 0) for r in results]
     avg_score = sum(scores) / total if total > 0 else 0
     spend = spend or {"total_cost_usd": 0.0, "total_tokens": 0}
+    # pass^k: per case, the chance k independent trials all pass,
+    # estimated as C(c, k) / C(n, k) for c passes in n trials, then
+    # averaged across cases. Cases with fewer trials than k cannot
+    # support the estimate and are left out, named by their trial
+    # count in per_case so a small sample never reads as a claim.
+    by_case: dict[str, list[dict]] = {}
+    for r in results:
+        by_case.setdefault(str(r.get("test_case_id") or ""), []).append(r)
+    per_case = []
+    estimates = []
+    for case_id, rows in by_case.items():
+        n = len(rows)
+        c = sum(1 for r in rows if r.get("passed"))
+        estimate = None
+        if n >= repeat_k:
+            estimate = (
+                math.comb(c, repeat_k) / math.comb(n, repeat_k)
+                if c >= repeat_k else 0.0
+            )
+            estimates.append(estimate)
+        per_case.append({
+            "test_case_id": case_id,
+            "trials": n,
+            "passed_trials": c,
+            "pass_hat_k": round(estimate, 4) if estimate is not None else None,
+            "avg_score": round(
+                sum(float(r.get("score") or 0) for r in rows) / n, 3
+            ) if n else 0,
+        })
     return {
         "total": total,
         "passed": passed,
@@ -227,6 +349,12 @@ def _build_summary(results: list[dict], spend: dict | None = None) -> dict:
         "max_score": max(scores) if scores else 0,
         "total_cost_usd": spend.get("total_cost_usd", 0.0),
         "total_tokens": spend.get("total_tokens", 0),
+        "repeat_k": repeat_k,
+        "pass_at_1": round(passed / total, 4) if total > 0 else None,
+        "pass_hat_k": (
+            round(sum(estimates) / len(estimates), 4) if estimates else None
+        ),
+        "per_case": per_case,
     }
 
 
@@ -280,7 +408,15 @@ async def execute_eval_run(db: AnyDB, run_id: str) -> dict:
         eval_run_row = None
 
     results: list[dict] = []
-    for tc in suite.get("test_cases") or []:
+    repeat_k = max(1, min(8, int(run.get("repeat_k") or 1)))
+    # Trial-major order: every case once, then again, so a budget
+    # stop mid-set still leaves one full pass over the suite.
+    trial_cases = [
+        (trial, tc)
+        for trial in range(repeat_k)
+        for tc in (suite.get("test_cases") or [])
+    ]
+    for trial_index, tc in trial_cases:
         result = {
             "id": new_id(),
             "run_id": run_id,
@@ -292,11 +428,13 @@ async def execute_eval_run(db: AnyDB, run_id: str) -> dict:
             "judge_reasoning": "",
             "agent_run_id": None,
             "judge_run_id": None,
+            "trial_index": trial_index,
             "created_at": now_iso(),
         }
         try:
-            actual, agent_run_id = await _execute_case(db, run, tc)
+            actual, agent_run_id, actual_tools = await _execute_case(db, run, tc)
             result["agent_run_id"] = agent_run_id
+            result["trajectory"] = check_trajectory(tc, actual_tools)
             if _is_all_providers_error(actual):
                 raise RuntimeError("No LLM provider available to run this evaluation")
             result["actual_output"] = actual
@@ -304,6 +442,19 @@ async def execute_eval_run(db: AnyDB, run_id: str) -> dict:
                 result["judge_reasoning"] = "Agent produced no output"
             else:
                 result.update(await _judge_case(db, run, tc, actual))
+            traj = result.get("trajectory") or {}
+            if (tc.get("expected_tools") or tc.get("forbidden_tools")) and not traj.get("passed", True):
+                # Right answer, wrong path is still a failure.
+                result["passed"] = False
+                result["score"] = min(float(result.get("score") or 0.0), 0.49)
+                bits = []
+                if traj.get("missing_tools"):
+                    bits.append("missing tools: " + ", ".join(traj["missing_tools"]))
+                if traj.get("forbidden_tools_used"):
+                    bits.append("forbidden tools used: " + ", ".join(traj["forbidden_tools_used"]))
+                result["judge_reasoning"] = (
+                    (result.get("judge_reasoning") or "") + " Trajectory failed (" + "; ".join(bits) + ")."
+                ).strip()
         except Exception as exc:
             result["judge_reasoning"] = f"Execution failed: {exc}"
             result["score"] = 0.0
@@ -313,7 +464,7 @@ async def execute_eval_run(db: AnyDB, run_id: str) -> dict:
     run["results"] = results
     run["status"] = "completed"
     run["completed_at"] = now_iso()
-    run["summary"] = _build_summary(results, _eval_spend(db, run_id))
+    run["summary"] = _build_summary(results, _eval_spend(db, run_id), int(run.get("repeat_k") or 1))
     db.set(EVAL_RUNS, run_id, run)
     if eval_run_row is not None:
         # Finish the eval run's own row: its children are the case
@@ -352,7 +503,7 @@ async def execute_eval_run(db: AnyDB, run_id: str) -> dict:
     return run
 
 
-async def _execute_case(db: AnyDB, run: dict, tc: dict) -> tuple[str, str | None]:
+async def _execute_case(db: AnyDB, run: dict, tc: dict) -> tuple[str, str | None, list[str]]:
     """Run one test case through the run's agent or model; return (output, run id).
 
     T7 (G16): the case runs on the runs API, not on a legacy execution
@@ -373,10 +524,18 @@ async def _execute_case(db: AnyDB, run: dict, tc: dict) -> tuple[str, str | None
             db, agent, tc.get("input", ""),
             parent_run_id=str(run["id"]),
             eval_run_id=str(run["id"]),
+            # Trials must be independent: no memory written by one
+            # trial may leak into the next, or pass^k is fake.
+            store_memory=False,
         )
         if result.get("status") != "completed":
             raise RuntimeError(result.get("error") or "Agent execution failed")
-        return str(result.get("output") or ""), result.get("run_id")
+        tools = [
+            str(c.get("tool"))
+            for c in (result.get("tool_calls") or [])
+            if c.get("tool") and c.get("ok")
+        ]
+        return str(result.get("output") or ""), result.get("run_id"), tools
 
     response = await mcp_service.route_chat_completion(
         db,
@@ -403,7 +562,7 @@ async def _execute_case(db: AnyDB, run: dict, tc: dict) -> tuple[str, str | None
                 run_store.save_run(db, gateway_run)
         except Exception:
             pass
-    return content, gateway_run_id
+    return content, gateway_run_id, []
 
 
 async def _judge_case(db: AnyDB, run: dict, tc: dict, actual: str) -> dict:
@@ -542,4 +701,78 @@ def detect_regression(
         "previous_pass_rate": previous_rate,
         "threshold": threshold * 100,
         "message": f"Pass rate dropped from {previous_rate}% to {current_rate}%" if regression else "No regression detected",
+    }
+
+
+def eval_gate_for_agent(db: AnyDB, workspace_id: str, agent_id: str) -> dict:
+    """Publish gate verdict from saved eval runs for one agent.
+
+    No completed eval run for the agent means no gate: publish
+    proceeds with a visible no-evals warning, never a fake green.
+    With runs, the latest completed run is compared with the one
+    before it on the same agent: a pass-rate drop over 10 points
+    blocks, a smaller drop or any failed case warns. A single run
+    with failed cases warns but does not block, there is no
+    baseline to call it a regression yet.
+    """
+    runs = [
+        r for r in db.query(EVAL_RUNS, "workspace_id", workspace_id)
+        if str(r.get("agent_id") or "") == str(agent_id)
+        and r.get("status") == "completed"
+    ]
+    runs.sort(key=lambda r: r.get("completed_at") or r.get("created_at") or "", reverse=True)
+    if not runs:
+        return {
+            "status": "no_evals",
+            "reason": "No saved eval runs for this agent yet. "
+                      "Publish is not gated.",
+            "latest_pass_rate": None,
+            "previous_pass_rate": None,
+            "failed_cases": [],
+            "eval_run_id": None,
+        }
+    latest = runs[0]
+    latest_summary = latest.get("summary") or {}
+    latest_rate = latest_summary.get("pass_rate")
+    failed = [
+        str(r.get("input") or r.get("test_case_id") or "case")[:120]
+        for r in (latest.get("results") or [])
+        if not r.get("passed")
+    ]
+    previous_rate = None
+    if len(runs) > 1:
+        previous_rate = (runs[1].get("summary") or {}).get("pass_rate")
+    if (
+        latest_rate is not None and previous_rate is not None
+        and previous_rate - latest_rate > 10
+    ):
+        return {
+            "status": "blocked",
+            "reason": f"Eval pass rate dropped from {previous_rate}% "
+                      f"to {latest_rate}% on the latest run.",
+            "latest_pass_rate": latest_rate,
+            "previous_pass_rate": previous_rate,
+            "failed_cases": failed,
+            "eval_run_id": str(latest["id"]),
+        }
+    if failed or (
+        latest_rate is not None and previous_rate is not None
+        and latest_rate < previous_rate
+    ):
+        return {
+            "status": "warning",
+            "reason": "Latest eval run has failed cases. "
+                      "Review before publishing.",
+            "latest_pass_rate": latest_rate,
+            "previous_pass_rate": previous_rate,
+            "failed_cases": failed,
+            "eval_run_id": str(latest["id"]),
+        }
+    return {
+        "status": "passed",
+        "reason": "Latest eval run passed with no regression.",
+        "latest_pass_rate": latest_rate,
+        "previous_pass_rate": previous_rate,
+        "failed_cases": [],
+        "eval_run_id": str(latest["id"]),
     }
