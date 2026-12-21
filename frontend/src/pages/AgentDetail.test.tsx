@@ -149,8 +149,37 @@ describe('AgentDetail - MCP tools live on the Tools page, not the picker', () =>
         model_name: 'llama-3.3-70b-versatile',
         // No prompt bound: follow latest (null pin).
         prompt_version: null,
-        config: { memory_mode: 'workspace', memory_enabled: true },
+        config: { memory_mode: 'workspace', memory_enabled: true, knowledge_enabled: false },
       }),
+    )
+  })
+
+  it('edit form saves budget envelope fields into agent config', async () => {
+    const user = userEvent.setup()
+    renderDetail()
+    await screen.findByText('Assigned Tools (1)')
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    await user.click(screen.getByTestId('edit-envelope-enabled'))
+    await user.type(screen.getByLabelText('Downgrade at (% of cap)'), '80')
+    await user.type(screen.getByLabelText('Fallback provider'), 'mistral')
+    await user.type(screen.getByLabelText('Fallback model'), 'open-mistral-nemo')
+    await user.click(screen.getByTestId('edit-envelope-partial'))
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith(
+        '/workspaces/ws1/agents/agent-1',
+        expect.objectContaining({
+          config: expect.objectContaining({
+            budget_envelope: {
+              enabled: true,
+              downgrade_at_pct: 80,
+              fallback_model: 'open-mistral-nemo',
+              fallback_provider: 'mistral',
+              partial_at_cap: true,
+            },
+          }),
+        }),
+      ),
     )
   })
 

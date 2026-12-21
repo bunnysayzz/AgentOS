@@ -249,7 +249,7 @@ class TestHttpExecution:
             db_session, tool, params={"word": "hello"}, workspace_id=str(ws["id"])
         )
         assert out["ok"] is True
-        assert out["data"]["echo"] == "https://api.example.com/echo/hello?word=hello"
+        assert out["data"]["echo"] == "https://93.184.216.34/echo/hello?word=hello"
         call = FakeHTTPClient.calls[-1]
         assert call["method"] == "GET"
         assert call["headers"]["X-Tenant"] == "acme"
@@ -490,7 +490,8 @@ class TestHttpToolInAgentRun:
         # The HTTP call really went out with the filled URL. The
         # call-time arg rides in the query string (see the baked-in
         # query-params test above), so the URL carries ?word=hello.
-        assert FakeHTTPClient.calls[-1]["url"] == "https://api.example.com/echo/hello?word=hello"
+        assert FakeHTTPClient.calls[-1]["url"] == "https://93.184.216.34/echo/hello?word=hello"
+        assert FakeHTTPClient.calls[-1]["headers"]["Host"] == "api.example.com"
 
         steps = await run_store.list_steps(db_session, result["run_id"])
         tool_steps = [s for s in steps if s["kind"] == "tool"]

@@ -123,6 +123,11 @@ export type AbTestVariantUpdateInput = {
   name?: InputMaybe<Scalars['String']['input']>;
 };
 
+export type ActiveReservations = {
+  amountUsd: Scalars['Float']['output'];
+  count: Scalars['Int']['output'];
+};
+
 export type AdminAuditEntry = {
   action?: Maybe<Scalars['String']['output']>;
   actor?: Maybe<Scalars['String']['output']>;
@@ -206,8 +211,10 @@ export type AgentRunsArgs = {
 };
 
 export type AgentCostEntry = {
+  acceptedRuns: Scalars['Int']['output'];
   agentId: Scalars['String']['output'];
   calls: Scalars['Int']['output'];
+  costPerAcceptedOutcomeUsd?: Maybe<Scalars['Float']['output']>;
   costUsd: Scalars['Float']['output'];
   name: Scalars['String']['output'];
   tokens: Scalars['Int']['output'];
@@ -422,6 +429,7 @@ export type BackupCodesPayload = {
 };
 
 export type Budget = {
+  activeReservations: ActiveReservations;
   alerts: Array<BudgetAlert>;
   blocked: Scalars['Boolean']['output'];
   budget: BudgetSettings;
@@ -489,6 +497,57 @@ export type CompleteSetupPayload = {
   mode: Scalars['String']['output'];
 };
 
+export type Connector = {
+  actions: Array<ConnectorAction>;
+  authType: Scalars['String']['output'];
+  category: Scalars['String']['output'];
+  connected: Scalars['Boolean']['output'];
+  connections: Array<ConnectorConnection>;
+  description: Scalars['String']['output'];
+  id: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+};
+
+export type ConnectorAction = {
+  description: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  paramsSchema?: Maybe<Scalars['JSON']['output']>;
+  write: Scalars['Boolean']['output'];
+};
+
+export type ConnectorActionResult = {
+  approvalId?: Maybe<Scalars['ID']['output']>;
+  detail?: Maybe<Scalars['String']['output']>;
+  ok: Scalars['Boolean']['output'];
+  result?: Maybe<Scalars['JSON']['output']>;
+  status: Scalars['String']['output'];
+};
+
+export type ConnectorApproval = {
+  actionName: Scalars['String']['output'];
+  connectionId?: Maybe<Scalars['String']['output']>;
+  connectorId?: Maybe<Scalars['String']['output']>;
+  createdAt?: Maybe<Scalars['String']['output']>;
+  decidedAt?: Maybe<Scalars['String']['output']>;
+  decidedBy?: Maybe<Scalars['String']['output']>;
+  expiresAt?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  params?: Maybe<Scalars['JSON']['output']>;
+  requestedBy?: Maybe<Scalars['String']['output']>;
+  result?: Maybe<Scalars['JSON']['output']>;
+  status: Scalars['String']['output'];
+};
+
+export type ConnectorConnection = {
+  health?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  lastError?: Maybe<Scalars['String']['output']>;
+  lastTestedAt?: Maybe<Scalars['String']['output']>;
+  name: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+  toolCount: Scalars['Int']['output'];
+};
+
 export type ConsolidateMemoryPayload = {
   deleted: Scalars['Int']['output'];
   success: Scalars['Boolean']['output'];
@@ -497,6 +556,7 @@ export type ConsolidateMemoryPayload = {
 };
 
 export type ContinueRunInput = {
+  approvalId?: InputMaybe<Scalars['String']['input']>;
   decision?: InputMaybe<Scalars['String']['input']>;
   editedArgs?: InputMaybe<Scalars['JSON']['input']>;
   note?: InputMaybe<Scalars['String']['input']>;
@@ -516,13 +576,22 @@ export type ContinueRunPayload = {
 };
 
 export type CostBreakdown = {
+  acceptedRuns: Scalars['Int']['output'];
   byAgent: Array<AgentCostEntry>;
+  byOutcome: Array<LabelledCostEntry>;
+  byTool: Array<LabelledCostEntry>;
+  byTrigger: Array<LabelledCostEntry>;
   byUser: Array<UserCostEntry>;
+  completedRuns: Scalars['Int']['output'];
+  costPerAcceptedOutcomeUsd?: Maybe<Scalars['Float']['output']>;
+  costPerCompletedRunUsd?: Maybe<Scalars['Float']['output']>;
   period: Scalars['String']['output'];
   periodLabel: Scalars['String']['output'];
+  rejectedRuns: Scalars['Int']['output'];
   startDate: Scalars['String']['output'];
   totalCalls: Scalars['Int']['output'];
   totalCostUsd: Scalars['Float']['output'];
+  unmarkedCompletedRuns: Scalars['Int']['output'];
 };
 
 export type CreateApiKeyPayload = {
@@ -683,6 +752,7 @@ export type DemoChatPayload = {
   provider: Scalars['String']['output'];
   remainingHour?: Maybe<Scalars['Int']['output']>;
   remainingMinute?: Maybe<Scalars['Int']['output']>;
+  runId?: Maybe<Scalars['String']['output']>;
   usage: DemoChatUsage;
 };
 
@@ -769,6 +839,7 @@ export type EvaluationRun = {
   createdAt: Scalars['DateTime']['output'];
   id: Scalars['ID']['output'];
   modelName?: Maybe<Scalars['String']['output']>;
+  repeatK: Scalars['Int']['output'];
   results?: Maybe<Scalars['JSON']['output']>;
   status: Scalars['String']['output'];
   suiteId: Scalars['ID']['output'];
@@ -950,6 +1021,7 @@ export type InviteCountedConnection = {
 
 export type InviteCreateInput = {
   email: Scalars['String']['input'];
+  reauthToken?: InputMaybe<Scalars['String']['input']>;
   role?: InputMaybe<Scalars['String']['input']>;
 };
 
@@ -965,6 +1037,14 @@ export type InvokeMcpToolPayload = {
   data?: Maybe<Scalars['JSON']['output']>;
   error?: Maybe<Scalars['String']['output']>;
   ok: Scalars['Boolean']['output'];
+};
+
+export type LabelledCostEntry = {
+  calls: Scalars['Float']['output'];
+  costUsd: Scalars['Float']['output'];
+  label: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  tokens: Scalars['Int']['output'];
 };
 
 export type LogoutPayload = {
@@ -1230,6 +1310,7 @@ export type MemoryEntry = {
   importanceScore?: Maybe<Scalars['Float']['output']>;
   memoryType: Scalars['String']['output'];
   metadata?: Maybe<Scalars['JSON']['output']>;
+  pinned: Scalars['Boolean']['output'];
   role: Scalars['String']['output'];
   sessionId?: Maybe<Scalars['String']['output']>;
   workspaceId?: Maybe<Scalars['ID']['output']>;
@@ -1387,6 +1468,7 @@ export type Mutation = {
   fetchProviderModels: ProviderModels;
   fetchWorkspaceProviderModels: ProviderModels;
   firebaseSignin: AuthPayload;
+  invokeConnectorAction: ConnectorActionResult;
   invokeMcpTool: InvokeMcpToolPayload;
   localSignin: AuthPayload;
   localSignup: AuthPayload;
@@ -1832,6 +1914,14 @@ export type MutationFirebaseSigninArgs = {
 };
 
 
+export type MutationInvokeConnectorActionArgs = {
+  actionName: Scalars['String']['input'];
+  connectionId: Scalars['ID']['input'];
+  params?: InputMaybe<Scalars['JSON']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type MutationInvokeMcpToolArgs = {
   args?: InputMaybe<Scalars['JSON']['input']>;
   serverId: Scalars['ID']['input'];
@@ -2145,6 +2235,7 @@ export type MutationUpdateMcpServerArgs = {
 
 
 export type MutationUpdateMemberRoleArgs = {
+  reauthToken?: InputMaybe<Scalars['String']['input']>;
   role: Scalars['String']['input'];
   userId: Scalars['ID']['input'];
   workspaceId: Scalars['ID']['input'];
@@ -2475,11 +2566,13 @@ export type Query = {
   agentRun: Run;
   agentRuns: RunCountedConnection;
   agents: AgentCountedConnection;
-  apiKeys: ApiKeyCountedConnection;
+  apiKeys?: Maybe<ApiKeyCountedConnection>;
   artifact: Artifact;
   artifacts: ArtifactCountedConnection;
   auditLogs: AuditLogCountedConnection;
   budget: Budget;
+  connectorApproval: ConnectorApproval;
+  connectors: Array<Connector>;
   costBreakdown: CostBreakdown;
   costSummary: PeriodCosts;
   dashboardStats: DashboardStats;
@@ -2561,7 +2654,7 @@ export type Query = {
   workspace: Workspace;
   workspaceProviderOverrides: WorkspaceProviderOverrideCountedConnection;
   workspaceStats: WorkspaceStats;
-  workspaces: WorkspaceCountedConnection;
+  workspaces?: Maybe<WorkspaceCountedConnection>;
 };
 
 
@@ -2664,6 +2757,17 @@ export type QueryAuditLogsArgs = {
 
 
 export type QueryBudgetArgs = {
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryConnectorApprovalArgs = {
+  approvalId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryConnectorsArgs = {
   workspaceId: Scalars['ID']['input'];
 };
 
@@ -3754,11 +3858,11 @@ export type TelemetryStats = {
 };
 
 export type Tool = {
-  authConfig?: Maybe<Scalars['JSON']['output']>;
   authType: Scalars['String']['output'];
   circuitBreaker?: Maybe<Scalars['JSON']['output']>;
   createdAt: Scalars['DateTime']['output'];
   description?: Maybe<Scalars['String']['output']>;
+  hasAuthConfig: Scalars['Boolean']['output'];
   id: Scalars['ID']['output'];
   isActive: Scalars['Boolean']['output'];
   isPublic: Scalars['Boolean']['output'];
@@ -4188,6 +4292,7 @@ export type Workspace = {
   description?: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
   isDemo: Scalars['Boolean']['output'];
+  isPersonal: Scalars['Boolean']['output'];
   memberCount: Scalars['Int']['output'];
   name: Scalars['String']['output'];
   orchestrators: OrchestratorCountedConnection;

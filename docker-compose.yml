@@ -1,9 +1,11 @@
 version: "3.9"
 
 # ─── AgentOS Studio - Local dev ─────────────────────────────
-# Data lives in Cloud Firestore (Firebase) - no database container needed.
-# The backend verifies Firebase ID tokens and reads/writes Firestore
-# directly. Firebase auth keys come from ./backend/.env.
+# Two-service dev setup. Storage is pluggable: shared mode defaults to
+# Cloud Firestore (Firebase keys in ./backend/.env), local mode and
+# the SQLite/Postgres/MySQL/Mongo backends need no Firebase at all
+# (docs/STORAGE_BACKENDS.md). The agentos_data volume holds the
+# SQLite file and local artifacts across restarts.
 
 services:
   backend:

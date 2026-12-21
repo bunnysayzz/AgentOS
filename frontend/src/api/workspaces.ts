@@ -20,10 +20,9 @@ import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useIsGuest } from '@/utils/guest'
 
-/** One row of GET /workspaces/ (WorkspaceResponse). `is_personal` is
- * not a field the backend returns: the GraphQL twin mapped it to
- * false too, so the mapper does the same and the Workspaces page icon
- * behaves exactly as before. */
+/** One row of GET /workspaces/ (WorkspaceResponse). The backend marks
+ * the owner's Personal workspace with is_personal; it is the signed-in
+ * default. */
 export interface WorkspaceListItem {
   id: string
   name: string
@@ -52,7 +51,7 @@ export async function fetchWorkspaces(): Promise<WorkspaceListItem[]> {
       name: String(r.name ?? ''),
       slug: typeof r.slug === 'string' ? r.slug : '',
       description: (r.description as string | null) ?? null,
-      is_personal: false,
+      is_personal: r.is_personal === true,
       role: (r.role as string | null) ?? null,
       created_at: typeof r.created_at === 'string' ? r.created_at : undefined,
       is_demo: r.is_demo === true,

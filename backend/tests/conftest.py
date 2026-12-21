@@ -95,13 +95,25 @@ def firestore_client() -> FakeFirestoreClient:
 # ─── Fake Firebase token verification ────────────────
 
 
+def fake_firebase_uid(email: str) -> str:
+    """The uid the fake verifier binds to ``firebase.<email>`` tokens.
+
+    Reauth tests must present this uid: Firebase reauth now requires
+    the token subject to match the uid bound to the account.
+    """
+    return hashlib.sha256(f"firebase.{email}".encode()).hexdigest()[:28]
+
+
 def fake_verify_firebase_token(token: str) -> dict:
     """Stand-in for app.core.firebase.verify_firebase_token.
 
     Token format: ``firebase.<email>`` (or ``firebase.<email>:<name>``).
     A token whose name ends with ``~<url>`` carries a picture claim (mirrors
-    the Google ``picture`` claim). Anything else raises ValueError, mirroring
-    an invalid token.
+    the Google ``picture`` claim). A name ending in ``!unverified`` carries
+    ``email_verified=False``; every other token is verified, because the
+    backend now refuses to create or link an account for an unverified
+    email and the suite signs in as established users. Anything else
+    raises ValueError, mirroring an invalid token.
     """
     if not token.startswith("firebase."):
         raise ValueError("Invalid Firebase token")
@@ -113,15 +125,16 @@ def fake_verify_firebase_token(token: str) -> dict:
     picture = None
     if "~" in name:
         name, picture = name.split("~", 1)
+    email_verified = True
+    if name.endswith("!unverified"):
+        name = name[: -len("!unverified")] or email.split("@")[0]
+        email_verified = False
     return {
-        "uid": hashlib.sha256(token.encode()).hexdigest()[:28],
+        "uid": fake_firebase_uid(email),
         "email": email,
         "name": name,
         "picture": picture,
-        # Google accounts (which supply a picture claim) have pre-verified
-        # emails; plain email/password signups start unverified until they
-        # click the verification link.
-        "email_verified": bool(picture),
+        "email_verified": email_verified,
     }
 
 
@@ -148,6 +161,24 @@ def fake_firebase_token_auth(monkeypatch, firestore_client):
     # later test an earlier test's numbers.
     from app.services.read_cache import clear_read_cache
     clear_read_cache()
+
+    # Deterministic DNS for fake hosts: the SSRF guard resolves at
+    # registration and pins at send time, so example/test hosts must
+    # resolve to a public address offline. Real hosts keep real DNS,
+    # and tests that stub _resolve_host themselves still win.
+    from app.services import ssrf_guard as ssrf_module
+
+    real_resolve = ssrf_module._resolve_host
+
+    def fake_resolve(hostname):
+        host = (hostname or "").lower()
+        if host.endswith((".example.com", ".example.org", ".example.net", ".test")) or host in (
+            "example.com", "example.org", "example.net", "hooks.slack.com",
+        ):
+            return ["93.184.216.34"]
+        return real_resolve(hostname)
+
+    monkeypatch.setattr(ssrf_module, "_resolve_host", fake_resolve)
 
     monkeypatch.setattr(deps_module, "verify_firebase_token", fake_verify_firebase_token)
     monkeypatch.setattr(auth_module, "verify_firebase_token", fake_verify_firebase_token)

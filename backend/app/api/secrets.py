@@ -23,7 +23,7 @@ router = APIRouter(
 async def list_secrets(
     workspace: WorkspaceRow = Depends(workspace_access()),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
 ):
     """List secrets in a workspace. Values are NEVER returned."""

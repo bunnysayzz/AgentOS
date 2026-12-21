@@ -41,7 +41,7 @@ export interface RunEvent {
   usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; cost_usd?: number }
   error?: string
   status?: string
-  pending_approval?: { tool?: string; tool_call_id?: string; args?: Record<string, unknown>; reason?: string } | null
+  pending_approval?: { tool?: string; tool_call_id?: string; args?: Record<string, unknown>; args_redacted?: Record<string, unknown>; reason?: string; requested_at?: string; expires_at?: string } | null
 }
 
 /** What a continue decision returns: the resumed run's envelope. */
@@ -54,6 +54,18 @@ export interface RunDecisionResult {
 
 /** Terminal run statuses: the stored run row only ever ends in one of these. */
 const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'cancelled', 'paused', 'awaiting_approval']
+
+function approvalDetail(p?: RunEvent['pending_approval']): string | undefined {
+  if (!p) return undefined
+  const lines: string[] = []
+  if (p.reason) lines.push(`Why: ${p.reason}`)
+  const args = p.args_redacted ?? p.args
+  if (args && Object.keys(args).length > 0) {
+    lines.push(`It will run with:\n${JSON.stringify(args, null, 2)}`)
+  }
+  if (p.expires_at) lines.push(`Approval expires ${new Date(p.expires_at).toLocaleString()}. After that the write will not run.`)
+  return lines.length ? lines.join('\n') : undefined
+}
 
 /** How often the stream-end reconcile re-reads the stored run, and for
  * how long: a long orchestrator or team run outlives the 60s stream
@@ -186,7 +198,7 @@ function CodeBlock({ children }: { children?: React.ReactNode }) {
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre ref={ref} className="overflow-x-auto p-3.5 text-[12.5px] leading-relaxed font-mono text-surface-100">
+      <pre ref={ref} className="overflow-x-auto overscroll-contain touch-pan-x p-3.5 text-[12.5px] leading-relaxed font-mono text-surface-100">
         {children}
       </pre>
     </div>
@@ -198,6 +210,16 @@ function MarkdownView({ content }: { content: string }) {
     <div className="chat-md prose prose-invert prose-sm max-w-none break-words prose-headings:text-surface-100 prose-p:text-surface-200 prose-li:text-surface-200 prose-strong:text-surface-100 prose-em:text-surface-200 prose-code:text-primary-300 prose-code:bg-surface-700/50 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-[0.85em] prose-a:text-primary-400 prose-a:no-underline hover:prose-a:underline prose-li:marker:text-primary-400 prose-th:border-surface-700/60 prose-td:border-surface-700/40 prose-th:text-surface-200 prose-th:bg-surface-800/60 prose-td:text-surface-300 prose-table:text-sm prose-hr:border-surface-700/50 prose-blockquote:border-primary-500/40 prose-blockquote:text-surface-400">
       <Markdown
         components={{
+          a: ({ href, children }: React.ComponentPropsWithoutRef<'a'>) => {
+            const safe = href && /^(https?:|mailto:)/i.test(href) ? href : undefined
+            return safe ? (
+              <a href={safe} target="_blank" rel="noopener noreferrer nofollow">
+                {children}
+              </a>
+            ) : (
+              <span>{children}</span>
+            )
+          },
           pre: ({ children }: { children?: React.ReactNode }) => <CodeBlock>{children}</CodeBlock>,
           table: (props: React.ComponentPropsWithoutRef<'table'>) => (
             <div className="overflow-x-auto my-2 rounded-lg border border-surface-700/30">
@@ -287,7 +309,7 @@ export default function ChatInterface({
   // A run parked at an approval gate: the bubble shows Approve /
   // Reject instead of an error, and the decision resumes the run
   // from its checkpoint through the runs continue endpoint.
-  const [paused, setPaused] = useState<{ runId: string; msgId: string; tool?: string } | null>(null)
+  const [paused, setPaused] = useState<{ runId: string; msgId: string; tool?: string; detail?: string } | null>(null)
   const [deciding, setDeciding] = useState(false)
 
   // The inspector can move the run on (its own Approve/Reject): if
@@ -553,7 +575,7 @@ export default function ChatInterface({
       const decoder = new TextDecoder()
       let buffer = ''
       let streamError: string | null = null
-      let pausedInfo: { runId: string; tool?: string } | null = null
+      let pausedInfo: { runId: string; tool?: string; detail?: string } | null = null
       let emitted = false
       // A terminal event that arrived on the stream: when one did, the
       // inspector already moved on and there is nothing to reconcile.
@@ -645,6 +667,7 @@ export default function ChatInterface({
                   pausedInfo = {
                     runId: payload.run_id ?? '',
                     tool: payload.pending_approval?.tool,
+                    detail: approvalDetail(payload.pending_approval),
                   }
                 }
               } else if (payload.type === 'delta') {
@@ -707,7 +730,7 @@ export default function ChatInterface({
                 error: terminal.error_message ?? undefined, usage: terminal.usage,
               })
             } else if (status === 'paused' || status === 'awaiting_approval') {
-              pausedInfo = { runId, tool: terminal.pending_approval?.tool }
+              pausedInfo = { runId, tool: terminal.pending_approval?.tool, detail: approvalDetail(terminal.pending_approval) }
               onRunEvent?.({
                 type: 'run_paused', run_id: runId,
                 session_id: terminal.session_id ?? undefined, status,
@@ -731,12 +754,12 @@ export default function ChatInterface({
 
       if (pausedInfo?.runId) {
         const tool = pausedInfo.tool
-        setPaused({ runId: pausedInfo.runId, msgId: assistantId, tool })
+        setPaused({ runId: pausedInfo.runId, msgId: assistantId, tool, detail: pausedInfo.detail })
         setMessages((prev) => prev.map((m) => m.id === assistantId ? {
           ...m,
           content: tool
-            ? `Run paused — "${tool}" needs your approval before it runs.`
-            : 'Run paused — waiting for your approval.',
+            ? `Run paused. "${tool}" needs your approval before it runs.${pausedInfo.detail ? `\n\n${pausedInfo.detail}` : ''}`
+            : 'Run paused. Waiting for your approval.',
         } : m))
       }
 
@@ -834,7 +857,7 @@ export default function ChatInterface({
 
   return (
     <div className={cn(
-      'flex flex-col rounded-2xl overflow-hidden',
+      'flex flex-col rounded-2xl overflow-hidden overscroll-contain max-h-[100dvh]',
       'bg-gradient-to-b from-surface-900/90 to-surface-900/70',
       'border border-surface-700/30',
       'shadow-[0_8px_40px_-12px_rgba(0,0,0,0.6),0_0_0_1px_rgba(255,255,255,0.03)]'
@@ -920,7 +943,7 @@ export default function ChatInterface({
         ref={listRef}
         onScroll={handleListScroll}
         data-testid="chat-messages"
-        className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-4 sm:px-5 py-4 space-y-4"
       >
         {messages.map((msg) => (
           <div key={msg.id} className={cn('flex gap-3', msg.role === 'user' ? 'justify-end' : 'justify-start')}>
@@ -1053,7 +1076,7 @@ export default function ChatInterface({
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={chatReady ? placeholder : 'Configure a provider first...'}
-            className="flex-1 min-w-0 bg-surface-800/50 border border-surface-700/30 rounded-xl text-sm px-4 py-3 resize-none min-h-[44px] max-h-[120px] text-surface-100 placeholder:text-surface-500 focus:outline-none focus:border-primary-500/50 focus:ring-1 focus:ring-primary-500/20 transition-all hover:border-surface-600/50"
+            className="flex-1 min-w-0 bg-surface-800/50 border border-surface-700/30 rounded-xl text-sm px-4 py-3 resize-none min-h-[44px] max-h-[120px] overscroll-contain touch-pan-y text-surface-100 placeholder:text-surface-500 focus:outline-none focus:border-primary-500/50 focus:ring-1 focus:ring-primary-500/20 transition-all hover:border-surface-600/50"
             rows={1}
             disabled={!chatReady || isGuest}
           />

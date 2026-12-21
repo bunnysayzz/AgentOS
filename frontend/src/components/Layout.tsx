@@ -1,6 +1,5 @@
 import { Suspense, useEffect } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
-import { motion } from 'framer-motion'
 import { useQuery } from '@tanstack/react-query'
 import Sidebar from './Sidebar'
 import ToastContainer from './Toast'
@@ -111,14 +110,14 @@ export default function Layout() {
       dashboard: 'Dashboard', workspaces: 'Workspaces', agents: 'Agents',
       gallery: 'Gallery', workflows: 'Workflows', tools: 'Tools',
       prompts: 'Prompts', secrets: 'Secrets', artifacts: 'Artifacts',
-      memory: 'Memory', telemetry: 'Telemetry', graphs: 'Execution Graphs',
-      mcp: 'MCP', providers: 'Providers', 'api-keys': 'API Keys',
+      memory: 'Memory', knowledge: 'Knowledge', telemetry: 'Telemetry', graphs: 'Execution Graphs', keys: 'Keys & Secrets',
+      mcp: 'MCP', connectors: 'Connectors', providers: 'Providers', 'api-keys': 'API Keys',
       playground: 'Playground', budget: 'Budget', 'webhook-debugger': 'Webhook Debugger',
       evaluations: 'Evaluations', 'ab-testing': 'A/B Testing', iac: 'Infrastructure',
       profile: 'Profile', login: 'Sign in', register: 'Create account',
       teams: 'Teams', orchestrators: 'Orchestrators', settings: 'Settings',
-      invites: 'Invites', invite: 'Accept invite', setup: 'Setup',
-      privacy: 'Privacy', terms: 'Terms',
+      invites: 'Invites', members: 'Members', invite: 'Accept invite', setup: 'Setup',
+      privacy: 'Privacy', terms: 'Terms', trash: 'Trash', help: 'Help',
       'forgot-password': 'Reset password', 'verify-email': 'Verify email',
     }
     const segments = location.pathname.split('/').filter(Boolean)
@@ -152,14 +151,25 @@ export default function Layout() {
       </button>
 
       <main className={cn(
-        'min-h-screen transition-[margin] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]',
+        'min-h-screen min-w-0 transition-[margin] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]',
         'md:ml-[var(--sidebar-width)]',
         'pt-14 md:pt-0',
       )}>
         {/* Content caps at 1280px and stays centered. Form-style pages
               (Settings, Invites, Privacy, Terms) use max-w-3xl (768px)
               instead, on purpose: long forms stay readable at one width. */}
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8">
+        <div
+          className={cn(
+            'mx-auto px-4 sm:px-6 py-4 sm:py-6',
+            // The workflow canvas is a workspace, not a reading page:
+            // the 1280px cap plus wide padding starved it at narrow
+            // desktop widths and pushed the sidebar edge off screen.
+            // Canvas pages get the full column with tighter padding.
+            isCanvasTab
+              ? 'max-w-[1600px] lg:px-6 lg:py-5'
+              : 'max-w-[1280px] lg:px-8 lg:py-8',
+          )}
+        >
           {/* Page transitions - enter fade only, no exit animation.
               The old AnimatePresence mode="popLayout" popped the leaving
               page out of flow with a frozen position snapshot: any layout
@@ -172,16 +182,12 @@ export default function Layout() {
               shared boundary the transition kept the old page on screen
               until the new chunk arrived, and the URL already said
               /prompts while the main area still showed the dashboard. */}
-          <motion.div
-            key={location.pathname}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.15, ease: 'easeOut' }}
-          >
-            <Suspense key={location.pathname} fallback={<RouteSkeleton pathname={location.pathname} />}>
-              <Outlet />
-            </Suspense>
-          </motion.div>
+          {/* No fade-in from opacity 0: a navigation that starts
+              invisible reads as stuck and delays the click feedback.
+              Content (or its skeleton) paints in the first frame. */}
+          <Suspense key={location.pathname} fallback={<RouteSkeleton pathname={location.pathname} />}>
+            <Outlet />
+          </Suspense>
         </div>
       </main>
 

@@ -137,7 +137,7 @@ export default function InviteAccept() {
                   <button
                     onClick={() => decline()}
                     disabled={accepting || declining}
-                    className="text-sm px-4 py-2 rounded-lg border border-surface-700 text-surface-400 hover:text-red-400 hover:border-red-500/40 transition-colors inline-flex items-center gap-1.5"
+                    className="btn-secondary hover:text-red-400 hover:border-red-500/40"
                   >
                     <XIcon size={14} /> Decline
                   </button>

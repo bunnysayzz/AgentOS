@@ -50,6 +50,25 @@ describe('Privacy page', () => {
     expect(screen.getByRole('link', { name: /terms of service/i })).toBeInTheDocument()
   })
 
+  it('tells the truth about passwords, hosting, trash and contact', () => {
+    render(
+      <MemoryRouter>
+        <Privacy />
+      </MemoryRouter>,
+    )
+    // Local accounts store a bcrypt hash, Firebase stores its own hash.
+    expect(screen.getByText(/bcrypt hash/)).toBeInTheDocument()
+    expect(screen.queryByText(/never see or store your password/i)).not.toBeInTheDocument()
+    // Hosted stack and self-host alternatives are both named.
+    expect(screen.getByText(/Heroku/)).toBeInTheDocument()
+    expect(screen.getByText(/Firestore/)).toBeInTheDocument()
+    expect(screen.getByText(/SQLite, Postgres, MySQL or MongoDB/)).toBeInTheDocument()
+    // Trash retention and the real contact route, no invented email.
+    expect(screen.getByText(/move to Trash and stay there, with no auto-delete/)).toBeInTheDocument()
+    expect(screen.getByText(/no support email/i)).toBeInTheDocument()
+    expect(screen.queryByText(/support email listed/i)).not.toBeInTheDocument()
+  })
+
   it('uses the login card shell with the current date and a back link', () => {
     render(
       <MemoryRouter>

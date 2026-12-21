@@ -46,12 +46,12 @@ export type ToolsQueryVariables = Exact<{
 }>;
 
 
-export type ToolsQuery = { tools: { edges: Array<{ node: { id: string, name: string, slug: string | null, description: string | null, toolType: string, source: string | null, schemaDefinition: unknown, parameters: unknown, authType: string, authConfig: unknown, isActive: boolean, createdAt: string } }> } };
+export type ToolsQuery = { tools: { edges: Array<{ node: { id: string, name: string, slug: string | null, description: string | null, toolType: string, source: string | null, schemaDefinition: unknown, parameters: unknown, authType: string, hasAuthConfig: boolean, isActive: boolean, createdAt: string } }> } };
 
 export type PublicToolsQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type PublicToolsQuery = { publicTools: { edges: Array<{ node: { id: string, name: string, slug: string | null, description: string | null, toolType: string, source: string | null, schemaDefinition: unknown, parameters: unknown, authType: string, authConfig: unknown, isActive: boolean, createdAt: string } }> } };
+export type PublicToolsQuery = { publicTools: { edges: Array<{ node: { id: string, name: string, slug: string | null, description: string | null, toolType: string, source: string | null, schemaDefinition: unknown, parameters: unknown, authType: string, hasAuthConfig: boolean, isActive: boolean, createdAt: string } }> } };
 
 export type McpToolsQueryVariables = Exact<{
   workspaceId: string | number;
@@ -80,7 +80,7 @@ export type MemorySessionQueryVariables = Exact<{
 }>;
 
 
-export type MemorySessionQuery = { memorySession: { entries: { edges: Array<{ node: { id: string, sessionId: string | null, role: string, content: string, memoryType: string, importanceScore: number | null, createdAt: string } }> } } };
+export type MemorySessionQuery = { memorySession: { entries: { edges: Array<{ node: { id: string, sessionId: string | null, role: string, content: string, memoryType: string, importanceScore: number | null, pinned: boolean, createdAt: string } }> } } };
 
 export type MemorySearchQueryVariables = Exact<{
   workspaceId: string | number;
@@ -88,7 +88,7 @@ export type MemorySearchQueryVariables = Exact<{
 }>;
 
 
-export type MemorySearchQuery = { searchMemory: { edges: Array<{ node: { id: string, sessionId: string | null, role: string, content: string, memoryType: string, importanceScore: number | null, createdAt: string } }> } };
+export type MemorySearchQuery = { searchMemory: { edges: Array<{ node: { id: string, sessionId: string | null, role: string, content: string, memoryType: string, importanceScore: number | null, pinned: boolean, createdAt: string } }> } };
 
 export type TelemetryEventsQueryVariables = Exact<{
   workspaceId: string | number;
@@ -124,7 +124,7 @@ export type WorkflowsQuery = { workflows: { edges: Array<{ node: { id: string, n
 export type WorkspacesQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type WorkspacesQuery = { workspaces: { edges: Array<{ node: { id: string, name: string, slug: string, description: string | null, role: string | null, createdAt: string } }> } };
+export type WorkspacesQuery = { workspaces: { edges: Array<{ node: { id: string, name: string, slug: string, description: string | null, role: string | null, createdAt: string } }> } | null };
 
 export type ViewerQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -134,7 +134,7 @@ export type ViewerQuery = { viewer: { id: string, email: string, username: strin
 export type ApiKeysQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type ApiKeysQuery = { apiKeys: { edges: Array<{ node: { id: string, name: string, keyPrefix: string, isActive: boolean, scopes: Array<string>, lastUsedAt: string | null, expiresAt: string | null, createdAt: string } }> } };
+export type ApiKeysQuery = { apiKeys: { edges: Array<{ node: { id: string, name: string, keyPrefix: string, isActive: boolean, scopes: Array<string>, lastUsedAt: string | null, expiresAt: string | null, createdAt: string } }> } | null };
 
 export type StorageSettingsQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -151,7 +151,7 @@ export type BudgetQueryVariables = Exact<{
 }>;
 
 
-export type BudgetQuery = { budget: { blocked: boolean, budget: { monthlyLimitUsd: number | null, dailyLimitUsd: number | null, alertThresholdPct: number, hardLimit: boolean, alertWebhook: string | null }, monthly: { totalCostUsd: number, totalCalls: number, totalTokens: number, byModel: unknown }, daily: { totalCostUsd: number, totalCalls: number, totalTokens: number, byModel: unknown }, alerts: Array<{ type: string, limit: number | null, current: number | null, pct: number | null, agentId: string | null, userId: string | null }>, perAgent: Array<{ agentId: string, name: string, limit: number, spent: number, blocked: boolean }>, perUser: Array<{ userId: string, name: string, limit: number, spent: number, blocked: boolean }> } };
+export type BudgetQuery = { budget: { blocked: boolean, budget: { monthlyLimitUsd: number | null, dailyLimitUsd: number | null, alertThresholdPct: number, hardLimit: boolean, alertWebhook: string | null }, monthly: { totalCostUsd: number, totalCalls: number, totalTokens: number, byModel: unknown }, daily: { totalCostUsd: number, totalCalls: number, totalTokens: number, byModel: unknown }, alerts: Array<{ type: string, limit: number | null, current: number | null, pct: number | null, agentId: string | null, userId: string | null }>, perAgent: Array<{ agentId: string, name: string, limit: number, spent: number, blocked: boolean }>, perUser: Array<{ userId: string, name: string, limit: number, spent: number, blocked: boolean }>, activeReservations: { count: number, amountUsd: number } } };
 
 export type CostSummaryQueryVariables = Exact<{
   workspaceId: string | number;
@@ -167,7 +167,7 @@ export type CostBreakdownQueryVariables = Exact<{
 }>;
 
 
-export type CostBreakdownQuery = { costBreakdown: { totalCostUsd: number, totalCalls: number, byAgent: Array<{ agentId: string, name: string, calls: number, tokens: number, costUsd: number }>, byUser: Array<{ userId: string, name: string, calls: number, tokens: number, costUsd: number }> } };
+export type CostBreakdownQuery = { costBreakdown: { totalCostUsd: number, totalCalls: number, completedRuns: number, costPerCompletedRunUsd: number | null, byAgent: Array<{ agentId: string, name: string, calls: number, tokens: number, costUsd: number }>, byUser: Array<{ userId: string, name: string, calls: number, tokens: number, costUsd: number }>, byTool: Array<{ label: string, name: string, calls: number, tokens: number, costUsd: number }>, byOutcome: Array<{ label: string, name: string, calls: number, tokens: number, costUsd: number }>, byTrigger: Array<{ label: string, name: string, calls: number, tokens: number, costUsd: number }> } };
 
 export type EvalSuitesQueryVariables = Exact<{
   workspaceId: string | number;

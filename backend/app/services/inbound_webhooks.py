@@ -157,9 +157,16 @@ def payload_hash(payload) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def dedupe_key(token: str, payload) -> str:
-    """Dedupe key for a delivery: one token plus one payload hash."""
-    return hashlib.sha256(f"{token}:{payload_hash(payload)}".encode()).hexdigest()
+def dedupe_key(token: str, payload, test: bool = False, delivery_id: str | None = None) -> str:
+    """Dedupe key: token + payload (or provider delivery id) + mode.
+
+    Test and production deliveries never dedupe against each other,
+    and a provider delivery id beats the payload hash so two legit
+    identical payloads with different ids both run.
+    """
+    ident = delivery_id or payload_hash(payload)
+    mode = "test" if test else "prod"
+    return hashlib.sha256(f"{token}:{mode}:{ident}".encode()).hexdigest()
 
 
 def _parse_created_at(entry: dict) -> datetime | None:
@@ -176,6 +183,9 @@ def find_recent_delivery(db: AnyDB, key: str) -> dict | None:
     cutoff = datetime.now(timezone.utc) - timedelta(seconds=REPLAY_TOLERANCE_SECONDS)
     for entry in db.query(WEBHOOK_LOGS, "dedupe_key", key):
         if entry.get("direction") != "inbound":
+            continue
+        # A failed first delivery must not poison a legitimate retry.
+        if int(entry.get("status_code") or 0) >= 400 or not entry.get("response_body"):
             continue
         created = _parse_created_at(entry)
         if created is not None and created >= cutoff:

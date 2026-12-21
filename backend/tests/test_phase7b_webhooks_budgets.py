@@ -74,7 +74,7 @@ def _fake_http_client(calls: list, fail: bool = False, status: int = 200):
         async def __aexit__(self, *a):
             return False
 
-        async def post(self, url, json=None, content=None, headers=None):
+        async def post(self, url, json=None, content=None, headers=None, extensions=None):
             calls.append({"url": url, "json": json, "content": content, "headers": headers or {}})
             if fail:
                 raise ConnectionError("hook is down")

@@ -122,7 +122,8 @@ class TestMembershipManagement:
         )
         resp = await client.patch(
             f"/api/v1/workspaces/{test_workspace['id']}/members/{second_user['id']}",
-            json={"role": "admin"},
+            json={"role": "admin",
+                  "reauth_token": await _admin_grant_token(client, auth_headers)},
             headers=auth_headers,
         )
         assert resp.status_code == 200
@@ -193,3 +194,30 @@ class TestMembershipManagement:
             headers=second_user["auth_headers"],
         )
         assert resp.status_code == 403
+
+
+async def _admin_grant_token(client, headers):
+    """Mint an admin_grant reauth token for the signed-in owner via
+    the real reauth endpoint with a fresh Firebase sign-in."""
+    import time
+
+    from app.core import firebase as firebase_core
+    from tests.conftest import fake_firebase_uid
+
+    me = (await client.get("/api/v1/auth/me", headers=headers)).json()
+    original = firebase_core.verify_firebase_token
+    firebase_core.verify_firebase_token = lambda token: {
+        "uid": fake_firebase_uid(me["email"]), "email": me["email"],
+        "email_verified": True, "auth_time": time.time() - 10,
+    }
+    try:
+        resp = await client.post(
+            "/api/v1/users/me/reauth/verify",
+            json={"purpose": "admin_grant", "method": "firebase",
+                  "firebase_id_token": "fresh"},
+            headers=headers,
+        )
+    finally:
+        firebase_core.verify_firebase_token = original
+    assert resp.status_code == 200, resp.text
+    return resp.json()["reauth_token"]

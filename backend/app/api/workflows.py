@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
-from app.api.deps import get_current_active_user, get_current_user_or_guest
+from app.api.deps import get_current_active_user, get_current_user_or_guest, is_guest_user
 from app.api.workspaces import require_workspace_access, workspace_access
 from app.core.database import get_db
 from app.core.db import AnyDB
@@ -17,7 +17,7 @@ from app.schemas.workflow import (
     WorkflowResponse,
     WorkflowUpdate,
 )
-from app.services import workflow_node_registry, workflow_service
+from app.services import draft_service, run_queue, run_store, workflow_node_registry, workflow_service
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/workflows",
@@ -47,7 +47,7 @@ async def get_workflow_or_404(
 async def list_workflows(
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
 ):
     workflows, total = await workflow_service.list_workspace_workflows(
@@ -114,6 +114,68 @@ async def delete_workflow(
     return None
 
 
+
+# ─── Draft / publish review ─────────────────────────
+# Canvas saves still edit the live workflow; a draft is the safe
+# path: save changes aside, review the diff, publish when ready.
+# Executions and triggers only ever read the live fields.
+
+@router.get("/{workflow_id}/draft")
+async def get_workflow_draft(
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
+):
+    """Draft + semantic diff against the live workflow (Member+)."""
+    return await draft_service.review(db, "workflow", workflow)
+
+
+@router.put("/{workflow_id}/draft")
+async def save_workflow_draft(
+    body: dict = Body(...),
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Save draft fields without changing the live workflow (Member+)."""
+    try:
+        draft_service.save_draft(
+            db, "workflow", workflow, body.get("fields") or {},
+            user_id=str(current_user.id),
+        )
+    except draft_service.DraftError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    return await draft_service.review(db, "workflow", workflow)
+
+
+@router.post("/{workflow_id}/draft/publish")
+async def publish_workflow_draft(
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    current_user: UserRow = Depends(get_current_active_user),
+    db: AnyDB = Depends(get_db),
+):
+    """Publish the reviewed draft onto the live workflow (Member+)."""
+    try:
+        updated = await draft_service.publish(
+            db, "workflow", workflow, user_id=str(current_user.id)
+        )
+    except draft_service.DraftError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    return WorkflowResponse.model_validate(updated)
+
+
+@router.delete("/{workflow_id}/draft")
+async def discard_workflow_draft(
+    workflow: dict = Depends(get_workflow_or_404),
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
+):
+    """Discard the draft; the live workflow is untouched (Member+)."""
+    return {"discarded": draft_service.discard_draft(db, "workflow", workflow)}
+
+
 # ─── Execution ─────────────────────────────────────
 
 
@@ -170,35 +232,44 @@ async def test_preflight(
 @router.get("/{workflow_id}/executions", response_model=list[WorkflowExecutionResponse])
 async def list_executions(
     workflow: dict = Depends(get_workflow_or_404),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    page_size: int = Query(100, ge=1, le=100),
     db: AnyDB = Depends(get_db),
 ):
     executions, total = await workflow_service.list_executions(
         db, workflow.id, page=page, page_size=page_size
     )
-    return [
-        WorkflowExecutionResponse.model_validate({
+    guest = is_guest_user(current_user)
+    items = []
+    for e in executions:
+        payload = {
             **e,
             "child_runs": await workflow_service.list_execution_child_runs(db, str(e["id"])),
-        })
-        for e in executions
-    ]
+        }
+        if guest:
+            payload = run_store.redact_run_content(payload)
+        items.append(WorkflowExecutionResponse.model_validate(payload))
+    return items
 
 
 @router.get("/{workflow_id}/executions/{execution_id}", response_model=WorkflowExecutionResponse)
 async def get_execution(
     execution_id: UUID,
     workflow: dict = Depends(get_workflow_or_404),
+    current_user: UserRow = Depends(get_current_user_or_guest),
     db: AnyDB = Depends(get_db),
 ):
     execution = await workflow_service.get_execution(db, execution_id)
     if execution is None or execution.workflow_id != workflow.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
-    return WorkflowExecutionResponse.model_validate({
+    payload = {
         **execution,
         "child_runs": await workflow_service.list_execution_child_runs(db, str(execution["id"])),
-    })
+    }
+    if is_guest_user(current_user):
+        payload = run_store.redact_run_content(payload)
+    return WorkflowExecutionResponse.model_validate(payload)
 
 
 @router.post("/{workflow_id}/executions/{execution_id}/start", response_model=WorkflowExecutionResponse)
@@ -216,7 +287,7 @@ async def start_execution(
         execution = await workflow_service.start_execution(db, execution)
         if auto_run:
             from app.services.execution_engine import run_workflow_execution, schedule
-            schedule(db, lambda: run_workflow_execution(db, str(execution["id"])))
+            schedule(db, lambda: run_workflow_execution(db, str(execution["id"])), job=run_queue.descriptor("workflow_execution", execution["id"], workspace.id))
         return WorkflowExecutionResponse.model_validate(execution)
     except workflow_service.WorkflowError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
@@ -255,7 +326,7 @@ async def resume_execution(
         if auto_run:
             from app.services.execution_engine import run_workflow_execution, schedule
 
-            schedule(db, lambda: run_workflow_execution(db, str(execution["id"])))
+            schedule(db, lambda: run_workflow_execution(db, str(execution["id"])), job=run_queue.descriptor("workflow_execution", execution["id"], workspace.id))
         return WorkflowExecutionResponse.model_validate(execution)
     except workflow_service.WorkflowError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
@@ -349,6 +420,7 @@ async def approve_execution(
     workflow: dict = Depends(get_workflow_or_404),
     workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.ADMIN)),
     db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
     body: dict | None = Body(default=None),
 ):
     """Approve a workflow execution that's waiting for approval (Admin+).
@@ -360,11 +432,38 @@ async def approve_execution(
     execution = await workflow_service.get_execution(db, execution_id)
     if execution is None or execution.workflow_id != workflow.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found")
+    from app.services import approval_service, audit_service
+
+    decider_id = str(current_user.get("id") or "")
+    allowed, solo_fallback, reason = approval_service.check_decider(
+        db, str(workspace.id), execution.get("triggered_by"), decider_id
+    )
+    if not allowed:
+        audit_service.record_security_event(
+            db, "approval.self_approve_blocked",
+            user_id=decider_id, workspace_id=str(workspace.id),
+            resource_type="workflow_execution",
+            resource_id=str(execution.get("id") or ""),
+            details={"decision": (body or {}).get("decision") or "approve"},
+        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=reason)
+    audit_service.record_security_event(
+        db, f"approval.{(body or {}).get('decision') or 'approve'}",
+        user_id=decider_id, workspace_id=str(workspace.id),
+        resource_type="workflow_execution",
+        resource_id=str(execution.get("id") or ""),
+        details={
+            "requester_id": str(execution.get("triggered_by") or "") or None,
+            "solo_fallback": solo_fallback,
+        },
+    )
     try:
-        execution = await workflow_service.approve_execution(db, execution, decision=body)
+        execution = await workflow_service.approve_execution(
+            db, execution, decision=body, decided_by=decider_id
+        )
         # Resume the DAG from where it parked at the approval gate.
         from app.services.execution_engine import run_workflow_execution, schedule
-        schedule(db, lambda: run_workflow_execution(db, str(execution["id"])))
+        schedule(db, lambda: run_workflow_execution(db, str(execution["id"])), job=run_queue.descriptor("workflow_execution", execution["id"], workspace.id))
         return WorkflowExecutionResponse.model_validate(execution)
     except workflow_service.WorkflowError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)

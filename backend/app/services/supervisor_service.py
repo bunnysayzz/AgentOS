@@ -83,6 +83,24 @@ def _delegate_schema(member: dict) -> dict:
                         "type": "string",
                         "description": "The task for this member, in one or two sentences.",
                     },
+                    "context": {
+                        "type": "string",
+                        "description": "Facts the member needs that are not in the task: ids, names, earlier results. Raw values, not a summary of a summary.",
+                    },
+                    "constraints": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Hard limits for this task, e.g. read-only, budget, format.",
+                    },
+                    "expected_output": {
+                        "type": "string",
+                        "description": "What a finished result looks like, so the member knows when it is done.",
+                    },
+                    "artifacts": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Artifact ids or urls the member should read or produce.",
+                    },
                 },
                 "required": ["task"],
             },
@@ -128,14 +146,20 @@ async def _load_team_agents(db: AnyDB, team: dict) -> tuple[dict, dict[str, dict
     from app.services.agent_team_service import delegate_tool_name
 
     supervisor = await agent_service.get_agent_by_id(db, str(team["supervisor_agent_id"]))
-    if supervisor is None or supervisor.get("deleted_at"):
+    if supervisor is None or supervisor.get("deleted_at") or str(supervisor.get("workspace_id") or "") != str(team.get("workspace_id") or ""):
         raise TeamRunError("supervisor agent not found or deleted")
+    status_error = agent_service.agent_status_error(supervisor)
+    if status_error:
+        raise TeamRunError(status_error)
     taken: set[str] = set()
     members: dict[str, dict] = {}
     for member in team.get("members") or []:
         agent = await agent_service.get_agent_by_id(db, str(member["agent_id"]))
-        if agent is None or agent.get("deleted_at"):
+        if agent is None or agent.get("deleted_at") or str(agent.get("workspace_id") or "") != str(team.get("workspace_id") or ""):
             raise TeamRunError(f"member agent '{member.get('agent_name') or member.get('agent_id')}' not found or deleted")
+        status_error = agent_service.agent_status_error(agent)
+        if status_error:
+            raise TeamRunError(status_error)
         fresh = {
             **member,
             "agent_name": agent.get("name") or member.get("agent_name"),
@@ -166,17 +190,17 @@ def _child_summary(result: dict) -> dict:
     }
 
 
-async def team_run_trace(db: AnyDB, run: dict) -> dict:
+async def team_run_trace(db: AnyDB, run: dict, redact_content: bool = False) -> dict:
     """Parent trace with each child run expanded, steps included."""
-    return await _parent_run_trace(db, run)
+    return await _parent_run_trace(db, run, redact_content=redact_content)
 
 
-async def orchestrator_run_trace(db: AnyDB, run: dict) -> dict:
+async def orchestrator_run_trace(db: AnyDB, run: dict, redact_content: bool = False) -> dict:
     """Parent trace for an orchestrator run, child runs expanded."""
-    return await _parent_run_trace(db, run)
+    return await _parent_run_trace(db, run, redact_content=redact_content)
 
 
-async def _parent_run_trace(db: AnyDB, run: dict) -> dict:
+async def _parent_run_trace(db: AnyDB, run: dict, redact_content: bool = False) -> dict:
     """Parent trace with each child run expanded, steps included."""
     steps = await run_store.list_steps(db, str(run["id"]))
     child_runs = []
@@ -185,8 +209,8 @@ async def _parent_run_trace(db: AnyDB, run: dict) -> dict:
         if child is None:
             continue
         child_steps = await run_store.list_steps(db, str(child["id"]))
-        child_runs.append(run_store.public_run(child, child_steps, db=db))
-    return run_store.public_run(run, steps, child_runs=child_runs, db=db)
+        child_runs.append(run_store.public_run(child, child_steps, db=db, redact_content=redact_content))
+    return run_store.public_run(run, steps, child_runs=child_runs, db=db, redact_content=redact_content)
 
 
 async def run_team(
@@ -201,6 +225,7 @@ async def run_team(
     trigger_source: str | None = None,
     orchestrator_id: str | None = None,
     execution_id: str | None = None,
+    parent_run_id: str | None = None,
 ) -> dict:
     """Run a team to completion and return the team envelope.
 
@@ -247,6 +272,10 @@ async def run_team(
             # the parent run carries the execution id so its telemetry
             # event links to the workflow trace instead of its own run.
             execution_id=execution_id,
+            # Workflow team nodes link the team parent run to the
+            # workflow execution like agent/orchestrator nodes do,
+            # so history and finish totals find it the same way.
+            parent_run_id=parent_run_id,
             trigger_source=trigger_source,
         )
     run["status"] = "running"
@@ -307,11 +336,33 @@ async def run_team(
             state["failed_retries"][fn_name] = state["failed_retries"].get(fn_name, 0) + 1
         state["handoffs"] += 1
         delegated_at = time.monotonic()
-        worker_input = (
-            f"Task from your supervisor ({team.get('name')}): {task}\n\n"
-            f"Original request: {input_text[:TASK_CONTEXT_CHARS]}\n\n"
-            "Reply with only the result of this task."
-        )
+        # Typed handoff: the member sees exactly these fields, and the
+        # same object lands on the trace step, so what the next agent
+        # saw is inspectable instead of a summary of a summary.
+        handoff = {
+            "from_agent": "supervisor",
+            "to_agent": member["agent_name"],
+            "to_agent_id": member["agent_id"],
+            "role": member["role"],
+            "task": task,
+            "context": str((args or {}).get("context") or "").strip() or None,
+            "constraints": [str(c) for c in ((args or {}).get("constraints") or []) if str(c).strip()],
+            "expected_output": str((args or {}).get("expected_output") or "").strip() or None,
+            "artifacts": [str(a) for a in ((args or {}).get("artifacts") or []) if str(a).strip()],
+            "original_request": input_text[:TASK_CONTEXT_CHARS],
+        }
+        parts = [f"Task from your supervisor ({team.get('name')}): {task}"]
+        if handoff["context"]:
+            parts.append(f"Context:\n{handoff['context']}")
+        if handoff["constraints"]:
+            parts.append("Constraints:\n" + "\n".join(f"- {c}" for c in handoff["constraints"]))
+        if handoff["expected_output"]:
+            parts.append(f"Expected output: {handoff['expected_output']}")
+        if handoff["artifacts"]:
+            parts.append("Artifacts:\n" + "\n".join(f"- {a}" for a in handoff["artifacts"]))
+        parts.append(f"Original request: {handoff['original_request']}")
+        parts.append("Reply with only the result of this task.")
+        worker_input = "\n\n".join(parts)
         result = await agent_runtime.run_agent(
             db, member["agent"], worker_input,
             session_id=str(run["session_id"]),
@@ -322,6 +373,7 @@ async def run_team(
         child_row = await run_store.get_run(db, str(child_id)) if child_id else None
         if child_row is not None:
             child_row["parent_run_id"] = str(run["id"])
+            child_row["handoff"] = handoff
             if orchestrator_id:
                 child_row["orchestrator_id"] = orchestrator_id
                 child_row["team_id"] = None
@@ -349,7 +401,8 @@ async def run_team(
             "name": f"delegate to {member['agent_name']}",
             "status": "completed" if ok else "failed",
             "tool_name": fn_name,
-            "tool_args": {"task": task},
+            "tool_args": {k: v for k, v in handoff.items() if k != "original_request"},
+            "handoff": handoff,
             "input": task,
             "output": (
                 (result.get("output") or "")[:WORKER_RESULT_CHARS]

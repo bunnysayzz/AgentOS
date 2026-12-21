@@ -8,7 +8,7 @@ import { pageImporters, preloadIdlePages } from '@/utils/preloadPage'
 import ErrorBoundary from '@/components/ErrorBoundary'
 import ProtectedRoute from '@/components/ProtectedRoute'
 import RequireAuth from '@/components/RequireAuth'
-import { LogoIcon } from '@/components/Icons'
+import { LogoLoader } from '@/components/LogoLoader'
 import { isLocalMode } from '@/utils/localMode'
 import { fetchSetupStatus } from '@/services/demo'
 import { useAuthStore } from '@/stores/authStore'
@@ -54,15 +54,11 @@ function SessionTimeoutWatcher() {
 // setup, …) sit outside Layout, which is the only Suspense boundary in
 // the app - while their chunk downloads they rendered nothing at all, a
 // bare black page on a slow first load (cold dyno). This fallback keeps
-// a logo + spinner + text on screen instead.
+// the logo loader on screen instead, logo only, no bar, no text.
 function RouteLoading() {
   return (
     <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-surface-950">
-      <LogoIcon size={72} />
-      <div className="flex items-center gap-3 text-surface-400">
-        <div className="w-5 h-5 border-2 border-surface-700 border-t-primary-400 rounded-full animate-spin" />
-        <span className="text-sm">Loading…</span>
-      </div>
+      <LogoLoader size={200} />
     </div>
   )
 }
@@ -89,9 +85,11 @@ const Prompts = lazyWithRetry(pageImporters.prompts)
 const Secrets = lazyWithRetry(pageImporters.secrets)
 const Artifacts = lazyWithRetry(pageImporters.artifacts)
 const Memory = lazyWithRetry(pageImporters.memory)
+const Knowledge = lazyWithRetry(pageImporters.knowledge)
 const MCPGateway = lazyWithRetry(pageImporters.mcp)
 const Connectors = lazyWithRetry(pageImporters.connectors)
 const Telemetry = lazyWithRetry(pageImporters.telemetry)
+const Logs = lazyWithRetry(pageImporters.logs)
 const ExecutionGraphs = lazyWithRetry(pageImporters.graphs)
 const Providers = lazyWithRetry(pageImporters.providers)
 const KeysSecrets = lazyWithRetry(pageImporters.keysSecrets)
@@ -107,17 +105,20 @@ const IaC = lazyWithRetry(pageImporters.iac)
 const Setup = lazyWithRetry(pageImporters.setup)
 const InviteAccept = lazyWithRetry(pageImporters.inviteAccept)
 const Invites = lazyWithRetry(pageImporters.invites)
+const Members = lazyWithRetry(pageImporters.members)
 const Orchestrators = lazyWithRetry(pageImporters.orchestrators)
 const Teams = lazyWithRetry(pageImporters.teams)
 const Playground = lazyWithRetry(pageImporters.playground)
 const Settings = lazyWithRetry(pageImporters.settings)
+const Trash = lazyWithRetry(pageImporters.trash)
+const Help = lazyWithRetry(pageImporters.help)
 
-// Route chunks load on demand only. An eager preload used to fetch all
+// Route chunks load on demand. An eager preload used to fetch all
 // 27 page chunks at boot (1.62 MB JS, WorkflowDetail alone 276 KB of
 // React Flow), so first paint waited on code the user might never open.
-// Lazy routes + Suspense already handle the load; navigation preloads
-// nothing up front. If a route ever needs warming, preload that one
-// chunk on hover or idle, never the whole app.
+// Warming happens off the critical path instead: hover and focus
+// preload one chunk plus its list data, and an idle walker warms the
+// sidebar functionalities one at a time after first paint.
 
 // Account & security pages - require a signed-in user in shared mode.
 // Guests are redirected to /login?redirect=<target> and return after auth.
@@ -189,11 +190,47 @@ export function AgentNewRoute() {
   return <Navigate to={`${base}?new=1`} replace />
 }
 
+const ROUTE_TITLES: [RegExp, string][] = [
+  [/^\/(dashboard)?$/, 'Dashboard'],
+  [/^\/gallery/, 'Gallery'],
+  [/^\/agents/, 'Agents'],
+  [/^\/teams/, 'Agent Teams'],
+  [/^\/orchestrators/, 'Orchestrators'],
+  [/^\/workflows/, 'Workflows'],
+  [/^\/prompts/, 'Prompts'],
+  [/^\/tools/, 'Tools'],
+  [/^\/mcp/, 'MCP'],
+  [/^\/connectors/, 'Connectors'],
+  [/^\/memory/, 'Memory'],
+  [/^\/knowledge/, 'Knowledge'],
+  [/^\/artifacts/, 'Artifacts'],
+  [/^\/graphs/, 'Execution Graphs'],
+  [/^\/telemetry/, 'Telemetry'],
+  [/^\/logs/, 'Logs'],
+  [/^\/playground/, 'Playground'],
+  [/^\/invites/, 'Invites'],
+  [/^\/members/, 'Members'],
+  [/^\/workspaces/, 'Workspaces'],
+  [/^\/help/, 'Help'],
+  [/^\/settings/, 'Settings'],
+  [/^\/providers/, 'Providers'],
+  [/^\/budget/, 'Budget'],
+  [/^\/login/, 'Sign in'],
+  [/^\/register/, 'Create account'],
+  [/^\/terms/, 'Terms'],
+  [/^\/privacy/, 'Privacy'],
+]
+
 function App() {
   const location = useLocation()
-  // Warm the pages a new visitor opens first, on idle after first
-  // paint: a sidebar click then finds the chunk cached instead of
-  // fetching it from a cold dyno while the old page sits there.
+  useEffect(() => {
+    const scoped = location.pathname.replace(/^\/workspaces\/[^/]+/, '')
+    const title = ROUTE_TITLES.find(([re]) => re.test(scoped || '/'))?.[1]
+    document.title = title ? `${title} · AgentOS Studio` : 'AgentOS Studio'
+  }, [location.pathname])
+  // Warm every sidebar functionality on idle after first paint, one
+  // chunk at a time: a sidebar click then finds the chunk cached
+  // instead of fetching it from a cold dyno behind a skeleton.
   useEffect(() => {
     preloadIdlePages()
   }, [])
@@ -247,6 +284,8 @@ function App() {
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/invite/:token" element={<InviteAccept />} />
             <Route path="/invites" element={<Invites />} />
+            <Route path="/members" element={<Members />} />
+            <Route path="/workspaces/:workspaceId/members" element={<Members />} />
             <Route path="/workspaces" element={<Workspaces />} />
             <Route path="/workspaces/:workspaceId" element={<WorkspaceDetail />} />
             <Route path="/workspaces/:workspaceId/agents" element={<Agents />} />
@@ -257,7 +296,9 @@ function App() {
             <Route path="/workspaces/:workspaceId/prompts" element={<Prompts />} />
             <Route path="/workspaces/:workspaceId/artifacts" element={<Artifacts />} />
             <Route path="/workspaces/:workspaceId/memory" element={<Memory />} />
+            <Route path="/workspaces/:workspaceId/knowledge" element={<Knowledge />} />
             <Route path="/workspaces/:workspaceId/telemetry" element={<Telemetry />} />
+            <Route path="/workspaces/:workspaceId/logs" element={<Logs />} />
             <Route path="/workspaces/:workspaceId/graphs" element={<ExecutionGraphs />} />
             <Route path="/agents" element={<Agents />} />
             <Route path="/agents/new" element={<AgentNewRoute />} />
@@ -275,11 +316,15 @@ function App() {
             <Route path="/prompts" element={<Prompts />} />
             <Route path="/artifacts" element={<Artifacts />} />
             <Route path="/memory" element={<Memory />} />
+            <Route path="/knowledge" element={<Knowledge />} />
             <Route path="/gallery" element={<Gallery />} />
             <Route path="/mcp" element={<MCPGateway />} />
             <Route path="/connectors" element={<Connectors />} />
             <Route path="/telemetry" element={<Telemetry />} />
+            <Route path="/logs" element={<Logs />} />
             <Route path="/graphs" element={<ExecutionGraphs />} />
+            <Route path="/trash" element={<Trash />} />
+            <Route path="/help" element={<Help />} />
 
             {/* Account & security pages - RequireAuth in shared mode only.
                 In local mode they render ungated: the local user is already
@@ -306,11 +351,13 @@ function App() {
                   Page not found
                 </h1>
                 <p className="text-surface-500 text-base max-w-md mx-auto">
-                  The page you're looking for doesn't exist or was moved. Check the sidebar for a live section.
+                  That page does not exist or was moved. Go to the dashboard, browse the gallery, or check Help.
                 </p>
               </div>
               <div className="flex items-center gap-3">
                 <a href="/" className="btn-primary">Go to dashboard</a>
+                <a href="/gallery" className="btn-secondary">Browse gallery</a>
+                <a href="/help" className="btn-secondary">Help</a>
                 <button onClick={() => window.history.back()} className="btn-secondary">Go back</button>
               </div>
             </div>
