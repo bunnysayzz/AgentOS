@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { GlobeIcon, PlusIcon, SearchIcon, Trash2Icon, WrenchIcon, ChevronRightIcon, ArrowLeftIcon, CodeIcon, CpuIcon } from '@/components/Icons'
+import { GlobeIcon, PlusIcon, SearchIcon, Trash2Icon, WrenchIcon, ChevronRightIcon, ArrowLeftIcon, CpuIcon } from '@/components/Icons'
 import api from '@/services/api'
 import { fetchMcpTools, fetchPublicTools, fetchTools } from '@/services/graphql'
 import { useIsGuest } from '@/utils/guest'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 import { truncateAtWord } from '@/utils/truncate'
 import PageHeader from '@/components/PageHeader'
+import ItemIcon from '@/components/ItemIcon'
 import EmptyState from '@/components/EmptyState'
 import { SkeletonCard } from '@/components/Skeleton'
 import { ListErrorCard, StaleBadge } from '@/components/StaleBadge'
@@ -67,14 +68,20 @@ const TOOL_TABS: TabItem<'workspace' | 'public'>[] = [
   { id: 'public', label: 'Public', icon: GlobeIcon },
 ]
 
-function toolTypeIcon(type: string, size = 18) {
-  switch (type) {
-    case 'webhook': return <GlobeIcon size={size} className="text-sky-400" />
-    case 'http': return <GlobeIcon size={size} className="text-sky-400" />
-    case 'mcp': return <CpuIcon size={size} className="text-primary-400" />
-    case 'builtin': return <CodeIcon size={size} className="text-emerald-400" />
-    default: return <WrenchIcon size={size} className="text-amber-400" />
-  }
+// One icon per tool, by type first (webhook, http, mcp, builtin,
+// function, database...) then category keywords in the name, so two
+// tools of different kinds never share a tile glyph.
+function toolTypeIcon(tool: { name: string; tool_type: string; description?: string }, size = 18) {
+  return (
+    <ItemIcon
+      kind="tool"
+      name={tool.name}
+      category={tool.tool_type}
+      description={tool.description}
+      size={size}
+      className="text-amber-400"
+    />
+  )
 }
 
 export default function Tools() {
@@ -319,7 +326,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
         <div className="flex items-start justify-between">
           <div className="flex items-center gap-4">
             <div className="w-12 h-12 rounded-xl bg-surface-800 border border-surface-700/50 flex items-center justify-center">
-              {toolTypeIcon(tool.tool_type, 24)}
+              {toolTypeIcon(tool, 24)}
             </div>
             <div>
               <h1 className="text-2xl font-bold">{tool.name}</h1>
@@ -481,7 +488,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
             <div key={tool.id} className={`card flex items-center justify-between group cursor-pointer hover:border-surface-600/50 transition-all ${tool.is_active === false ? 'opacity-60' : ''}`} onClick={() => setDetailId(tool.id)}>
               <div className="flex items-center gap-4 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-surface-800 border border-surface-700/50 flex items-center justify-center flex-shrink-0">
-                  {toolTypeIcon(tool.tool_type)}
+                  {toolTypeIcon(tool)}
                 </div>
                 <div className="min-w-0">
                   <p className="font-medium truncate group-hover:text-primary-400 transition-colors">{tool.name}{tool.is_active === false && <span className="text-xs text-amber-400 ml-2">disabled</span>}</p>

@@ -8,6 +8,7 @@ import { raceTransports } from '@/utils/raceTransports'
 import { useIsGuest } from '@/utils/guest'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
 import PageHeader from '@/components/PageHeader'
+import ItemIcon from '@/components/ItemIcon'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
 import { SkeletonCard } from '@/components/Skeleton'
@@ -372,7 +373,7 @@ function PromptsContent({ wsId }: { wsId: string }) {
         <div className="grid gap-3">{filteredList.map((p) => (
           <div key={p.id} onClick={() => setDetailId(p.id)} className="card flex items-center justify-between group cursor-pointer">
             <div className="flex items-center gap-4">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500/20 to-amber-600/20 border border-amber-500/10 flex items-center justify-center"><MessageSquareIcon size={18} className="text-amber-400" /></div>
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500/20 to-amber-600/20 border border-amber-500/10 flex items-center justify-center"><ItemIcon kind="prompt" name={p.name} category={p.slug} description={p.description} size={18} className="text-amber-400" /></div>
               <div className="min-w-0"><p className="font-medium truncate group-hover:text-amber-400 transition-colors">{p.name}</p><p className="text-xs text-surface-500">/{p.slug} · v{p.current_version}</p></div>
             </div>
             <ChevronRightIcon size={16} className="text-surface-500 opacity-0 group-hover:opacity-100 transition-opacity" />

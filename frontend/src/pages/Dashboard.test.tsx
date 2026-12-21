@@ -141,6 +141,42 @@ describe('Dashboard - guest mode', () => {
     expect(screen.getByText(/Accounts are invite-only/i)).toBeInTheDocument()
   }, 15_000)
 
+  it('guest usage cards show the same tokens, cost and runs as the stats payload', async () => {
+    // Regression (#373): guests never saw usage at all, so the dashboard
+    // read 0 while GraphQL, telemetry and logs reported the demo run.
+    mockGraphQLStats({
+      workspaces: [{ id: 'demo-1', name: 'Demo Workspace', role: 'guest' }],
+      workspaceCount: 1, modelCount: 1, callCount: 1, failedCallCount: 1,
+      totalTokens: 829, totalCostUsd: 0.000412, keyCount: 0,
+      configuredProviders: 1, firstWs: 'demo-1',
+      demoWorkspace: { id: 'demo-1', name: 'Demo Workspace' },
+      isGuest: true, isDemo: true, demoAvailable: true,
+      workspace: {
+        agentCount: 3, workflowCount: 2, promptCount: 2, toolCount: 4,
+        teamCount: 0, secretCount: 0, artifactCount: 1,
+        telemetryEvents: 5, telemetryErrors: 1,
+        callCount: 1, failedCallCount: 1, totalTokens: 829,
+        totalCostUsd: 0.000412, runCount: 3,
+        recentRuns: [
+          { runId: 'run-ok', agentId: 'a1', agentName: 'Support Hero', status: 'completed', model: 'm', totalTokens: 829, costUsd: 0.000412, failedCalls: 0, createdAt: '2026-12-20T00:00:00Z' },
+          { runId: 'run-bad', agentId: 'a1', agentName: 'Support Hero', status: 'failed', model: 'm', totalTokens: 0, costUsd: 0, failedCalls: 1, createdAt: '2026-12-20T00:01:00Z' },
+          { runId: 'run-parked', agentId: 'a1', agentName: 'Support Hero', status: 'awaiting_approval', model: 'm', totalTokens: 0, costUsd: 0, failedCalls: 0, createdAt: '2026-12-20T00:02:00Z' },
+        ],
+      },
+    })
+    renderDashboard()
+    expect(await screen.findByText('Usage & Providers')).toBeInTheDocument()
+    expect(screen.getByText('829')).toBeInTheDocument()
+    expect(screen.getByText('Tokens Processed')).toBeInTheDocument()
+    expect(screen.getByText('$0.000412')).toBeInTheDocument()
+    expect(screen.getByText('Runs')).toBeInTheDocument()
+    expect(screen.getAllByText(/in the demo workspace/).length).toBeGreaterThan(0)
+    // Failed and parked runs keep their real status, never completed.
+    expect(screen.getByText('failed')).toBeInTheDocument()
+    expect(screen.getByText('awaiting_approval')).toBeInTheDocument()
+    expect(screen.getAllByText('completed')).toHaveLength(1)
+  }, 15_000)
+
   it('guest quick actions explore the demo instead of creating', async () => {
     renderDashboard()
     const heading = await screen.findByRole('heading', { level: 1 }, { timeout: 10_000 })

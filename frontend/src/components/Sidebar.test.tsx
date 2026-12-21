@@ -161,6 +161,11 @@ describe('Sidebar brand link', () => {
     expect(await screen.findByText('Demo Workspace')).toBeInTheDocument()
     expect(screen.queryByText('New workspace')).not.toBeInTheDocument()
     expect(screen.getByText('View all workspaces')).toBeInTheDocument()
+    // No workspace gear for guests: it opened the management page
+    // (invite, rename save, danger zone) that guests cannot use.
+    expect(screen.queryByRole('button', { name: /workspace members & details/i })).not.toBeInTheDocument()
+    // Sign-in is a normal 36px button, not an oversized pill.
+    expect(screen.getByRole('link', { name: /sign in/i })).toHaveClass('h-9')
   })
 
   it('hides the eight sign-in-only entries for guests', async () => {
@@ -206,12 +211,15 @@ describe('Sidebar brand link', () => {
     renderSidebar()
 
     await screen.findByText('Dashboard')
-    for (const label of ['Evaluations', 'A/B Testing', 'Infrastructure', 'Webhook Debugger', 'Graphs']) {
+    // Evaluations is a normal Test & Ship entry now, visible before the
+    // first agent exists instead of buried under More.
+    expect(screen.getByText('Evaluations')).toBeInTheDocument()
+    for (const label of ['A/B Testing', 'Infrastructure', 'Webhook Debugger', 'Graphs']) {
       expect(screen.queryByText(label)).not.toBeInTheDocument()
     }
     // One More toggle holds them all, collapsed by default.
     await user.click(screen.getByRole('button', { name: /^more$/i }))
-    for (const label of ['Evaluations', 'A/B Testing', 'Infrastructure', 'Webhook Debugger', 'Graphs']) {
+    for (const label of ['A/B Testing', 'Infrastructure', 'Webhook Debugger', 'Graphs']) {
       expect(await screen.findByText(label)).toBeInTheDocument()
     }
   })

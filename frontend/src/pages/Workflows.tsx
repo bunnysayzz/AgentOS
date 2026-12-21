@@ -7,6 +7,7 @@ import { fetchWorkflows } from '@/services/graphql'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import PageHeader from '@/components/PageHeader'
+import ItemIcon from '@/components/ItemIcon'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
 import { SkeletonCard } from '@/components/Skeleton'
@@ -136,7 +137,7 @@ function WorkflowsContent({ wsId }: { wsId: string }) {
             <div key={wf.id} onClick={() => navigate(detailPath(wf.id))} className="card flex items-center justify-between group cursor-pointer hover:border-surface-600/50 transition-all duration-200">
               <div className="flex items-center gap-4">
                 <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500/20 to-primary-600/20 border border-primary-500/10 flex items-center justify-center">
-                  <WorkflowIcon size={18} className="text-primary-400" />
+                  <ItemIcon kind="workflow" name={wf.name} category={wf.trigger_type} description={wf.description} size={18} className="text-primary-400" />
                 </div>
                 <div>
                   <p className="font-medium group-hover:text-primary-400 transition-colors">{wf.name}</p>

@@ -83,7 +83,7 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
       { label: 'Playground', path: '/playground', icon: PlayIcon },
       // Sign-in-only pages: guests would only bounce to login after the
       // click, so the entries stay hidden for them instead.
-      { label: 'Evaluations', path: '/evaluations', icon: BarChart3Icon, signedInOnly: true, advanced: true },
+      { label: 'Evaluations', path: '/evaluations', icon: BarChart3Icon, signedInOnly: true },
       { label: 'A/B Testing', path: '/ab-testing', icon: TrendingUpIcon, signedInOnly: true, advanced: true },
       { label: 'Infrastructure', path: '/iac', icon: ServerIcon, signedInOnly: true, advanced: true },
       { label: 'Webhook Debugger', path: '/webhook-debugger', icon: WebhookIcon, signedInOnly: true, advanced: true },
@@ -224,7 +224,7 @@ function SidebarWorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
           collapsed (no room) - the top-bar selector carries the same
           gear. The demo workspace stays read-only there; its
           management actions already 403. */}
-      {!collapsed && selectedWorkspaceId && (
+      {!collapsed && selectedWorkspaceId && !isGuest && (
         <button
           onClick={() => navigate(`/workspaces/${selectedWorkspaceId}`)}
           className="w-9 h-9 flex-shrink-0 flex items-center justify-center rounded-xl bg-surface-900/60 border border-surface-700/30 hover:border-surface-600/60 text-surface-400 hover:text-surface-200 transition-all duration-200"
@@ -626,7 +626,7 @@ export default function Sidebar() {
               )}
               <Link
                 to="/login"
-                className="btn-primary w-full flex items-center justify-center gap-2"
+                className="btn-primary w-full h-9 px-3 text-[13px] flex items-center justify-center gap-2"
               >
                 <LogInIcon size={16} />
                 {!collapsed && <span>Sign in</span>}

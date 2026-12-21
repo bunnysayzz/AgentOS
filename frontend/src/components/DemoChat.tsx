@@ -15,14 +15,24 @@ import { apiErrorDetail, apiErrorStatus } from '../utils/apiError'
  */
 const BYOK_STORAGE_KEY = 'demo-byok-key'
 
+type ChatMessage = DemoChatMessage & {
+  runId?: string | null
+  totalTokens?: number
+  costUsd?: number
+}
+
 export default function DemoChat({
   agent,
   onClose,
+  onRunComplete,
 }: {
   agent: DemoAgent
   onClose: () => void
+  /** Fired after a completed run so the host page can refetch the
+   * dashboard usage cards from the same ledger this reply came from. */
+  onRunComplete?: () => void
 }) {
-  const [messages, setMessages] = useState<DemoChatMessage[]>([])
+  const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -60,7 +70,17 @@ export default function DemoChat({
         ? await demoChat(agent.id, next.slice(-10), key)
         : await demoChat(agent.id, next.slice(-10))
       const reply = data.choices?.[0]?.message?.content || '(no reply)'
-      setMessages([...next, { role: 'assistant' as const, content: reply }])
+      setMessages([
+        ...next,
+        {
+          role: 'assistant' as const,
+          content: reply,
+          runId: data.run_id ?? null,
+          totalTokens: data.usage?.total_tokens,
+          costUsd: data.cost_usd,
+        },
+      ])
+      onRunComplete?.()
       if (data.remainingMinute != null || data.remainingHour != null) {
         setRemaining({ minute: data.remainingMinute, hour: data.remainingHour })
       }
@@ -139,14 +159,24 @@ export default function DemoChat({
           )}
           {messages.map((m, i) => (
             <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-              <div
-                className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap ${
-                  m.role === 'user'
-                    ? 'bg-primary-500/20 text-surface-100'
-                    : 'bg-surface-800/70 text-surface-200'
-                }`}
-              >
-                {m.content}
+              <div className="max-w-[85%]">
+                <div
+                  className={`rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap ${
+                    m.role === 'user'
+                      ? 'bg-primary-500/20 text-surface-100'
+                      : 'bg-surface-800/70 text-surface-200'
+                  }`}
+                >
+                  {m.content}
+                </div>
+                {m.role === 'assistant' && (m.totalTokens != null || m.costUsd != null || m.runId) && (
+                  <p data-testid="demo-chat-usage" className="text-[11px] text-surface-500 mt-1 tabular-nums">
+                    completed
+                    {m.totalTokens != null && ` · ${m.totalTokens.toLocaleString()} tokens`}
+                    {m.costUsd != null && ` · $${m.costUsd.toFixed(6)}`}
+                    {m.runId && ` · run ${m.runId.slice(0, 8)}`}
+                  </p>
+                )}
               </div>
             </div>
           ))}

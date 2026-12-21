@@ -97,6 +97,64 @@ async def test_guest_dashboard_stats(client: AsyncClient):
     assert data["workspace"]["agent_count"] == 4
 
 
+async def test_guest_dashboard_usage_agrees_with_workspace_block(client: AsyncClient, db_session):
+    """#373: guest headline usage and the workspace block are one source.
+
+    A completed demo run (829 tokens) plus a failed and a parked run:
+    global totals, workspace totals and recent runs must all report the
+    same tokens and cost, and failed or parked runs must never read as
+    completed.
+    """
+    from app.core.collections import LLM_CALLS, RUNS
+    from app.core.db import now_iso
+    from app.services import read_cache
+
+    demo = await _demo_workspace(client)
+    ws_id = demo["id"]
+    stamp = now_iso()
+    for run_id, status in (
+        ("run-ok-373", "completed"),
+        ("run-bad-373", "failed"),
+        ("run-parked-373", "awaiting_approval"),
+    ):
+        db_session.set(RUNS, run_id, {
+            "id": run_id, "workspace_id": ws_id, "agent_id": "a1",
+            "agent_name": "Support Hero", "status": status,
+            "created_at": stamp, "updated_at": stamp,
+        })
+    db_session.add(LLM_CALLS, {
+        "workspace_id": ws_id, "agent_id": "a1", "trace_id": "run-ok-373",
+        "provider": "agentrouter", "model_name": "m",
+        "prompt_tokens": 700, "completion_tokens": 129,
+        "total_tokens": 829, "cost_usd": 0.000412, "is_error": False,
+        "created_at": stamp,
+    })
+    db_session.add(LLM_CALLS, {
+        "workspace_id": ws_id, "agent_id": "a1", "trace_id": "run-bad-373",
+        "provider": "agentrouter", "model_name": "m",
+        "prompt_tokens": 10, "completion_tokens": 0,
+        "total_tokens": 10, "cost_usd": 0.0, "is_error": True,
+        "created_at": stamp,
+    })
+    read_cache.clear_read_cache()
+
+    resp = await client.get("/api/v1/dashboard/stats?days=7")
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    ws = data["workspace"]
+    assert data["total_tokens"] == ws["total_tokens"] == 829
+    assert data["total_cost_usd"] == ws["total_cost_usd"] == 0.000412
+    assert data["call_count"] == ws["call_count"] == 1
+    assert data["failed_call_count"] == ws["failed_call_count"] == 1
+    assert ws["run_count"] >= 3
+    by_id = {r["run_id"]: r for r in ws["recent_runs"]}
+    assert by_id["run-ok-373"]["status"] == "completed"
+    assert by_id["run-ok-373"]["total_tokens"] == 829
+    assert by_id["run-ok-373"]["cost_usd"] == 0.000412
+    assert by_id["run-bad-373"]["status"] == "failed"
+    assert by_id["run-parked-373"]["status"] == "awaiting_approval"
+
+
 async def test_guest_dashboard_stats_contain_no_user_workspace_ids(
     client: AsyncClient, auth_headers: dict
 ):

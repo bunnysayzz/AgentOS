@@ -50,6 +50,29 @@ describe('DemoChat', () => {
     )
   })
 
+  it('shows tokens, cost and run id from the reply and notifies the host', async () => {
+    ;(demoChat as any).mockResolvedValue({
+      choices: [{ message: { content: 'Hello back, guest!' } }],
+      run_id: '12345678-aaaa-bbbb-cccc-dddddddddddd',
+      usage: { prompt_tokens: 700, completion_tokens: 129, total_tokens: 829 },
+      cost_usd: 0.000412,
+    })
+    const onRunComplete = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <DemoChat agent={AGENT} onClose={() => {}} onRunComplete={onRunComplete} />
+      </MemoryRouter>,
+    )
+    await user.type(screen.getByPlaceholderText('Message Support Hero…'), 'hello{enter}')
+    const usage = await screen.findByTestId('demo-chat-usage')
+    expect(usage.textContent).toContain('completed')
+    expect(usage.textContent).toContain('829 tokens')
+    expect(usage.textContent).toContain('$0.000412')
+    expect(usage.textContent).toContain('run 12345678')
+    expect(onRunComplete).toHaveBeenCalledTimes(1)
+  })
+
   it('shows the honest state when no demo key is configured (503)', async () => {
     const err: any = new Error('Demo chat is not configured')
     err.response = { status: 503, data: { detail: 'Demo chat is unavailable: a provider is named for this demo, but it is not configured with a usable provider key on this deployment.' } }

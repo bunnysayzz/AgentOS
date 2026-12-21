@@ -94,7 +94,7 @@ export default function WorkspaceSelector() {
           workspace is selected. The demo workspace stays read-only
           there - its management actions already 403, nothing here
           makes it editable. */}
-      {selectedWorkspaceId && (
+      {selectedWorkspaceId && !isGuest && (
         <button
           onClick={() => navigate(`/workspaces/${selectedWorkspaceId}`)}
           className="w-9 h-9 flex-shrink-0 flex items-center justify-center rounded-xl bg-surface-800 border border-surface-700/50 hover:border-surface-600 text-surface-400 hover:text-surface-200 transition-all duration-200"
