@@ -2,6 +2,20 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## Unreleased
+
+- Synced status (#373): the guest dashboard now shows the same usage
+  cards and recent runs as signed-in users, read from the same
+  workspace ledger block GraphQL, telemetry and logs report, with a
+  Runs card added. Demo chat replies show completed status, tokens,
+  cost and run id, and a finished demo run refetches the dashboard
+  cards. Failed and approval-parked runs keep their real status in
+  recent runs. Guests no longer see the workspace management gear,
+  the sign-in page hides Create account when registration is closed,
+  Evaluations is a normal sidebar entry for signed-in users, list
+  icons vary by item type and category, and sign-in buttons are a
+  normal 36px height.
+
 ## v0.4.41 - 2026-12-20
 
 - Broad-test bug round: demo chat modal locks body scroll and

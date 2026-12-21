@@ -45,7 +45,9 @@ export async function demoChat(
   apiKey?: string,
 ): Promise<{
   choices: { message: { content: string } }[]
-  usage?: Record<string, number>
+  run_id?: string | null
+  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
+  cost_usd?: number
   remainingMinute?: number
   remainingHour?: number
 }> {

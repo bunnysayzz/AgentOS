@@ -10,6 +10,7 @@ import { useAuthStore } from '@/stores/authStore'
 import { loginWithFirebaseEmail, loginWithGoogle, getCurrentFirebaseUser, checkGoogleRedirect, hasGoogleRedirectFlag } from '@/services/firebase'
 import { fetchSsoConfig, ssoLoginUrl } from '@/services/sso'
 import { submitTwoFactorChallenge } from '@/services/twoFactor'
+import { fetchSetupStatus } from '@/services/demo'
 
 vi.mock('@/services/sso', () => ({
   fetchSsoConfig: vi.fn(),
@@ -18,6 +19,10 @@ vi.mock('@/services/sso', () => ({
 
 vi.mock('@/services/twoFactor', () => ({
   submitTwoFactorChallenge: vi.fn(),
+}))
+
+vi.mock('@/services/demo', () => ({
+  fetchSetupStatus: vi.fn(),
 }))
 
 function renderLogin() {
@@ -41,6 +46,10 @@ describe('Login', () => {
     ;(fetchSsoConfig as any).mockResolvedValue({
       enabled: false, configured: false, display_name: 'SSO', issuer_url: '',
     })
+    ;(fetchSetupStatus as any).mockResolvedValue({
+      setup_available: false, registration_open: true,
+      local_auth_available: false, firebase_configured: true,
+    })
   })
 
   it('renders the sign-in form', async () => {
@@ -63,6 +72,18 @@ describe('Login', () => {
     expect(screen.getByRole('link', { name: 'AgentOS Studio - home' })).toHaveAttribute('href', '/')
     expect(screen.getByRole('link', { name: /forgot password/i })).toHaveAttribute('href', '/forgot-password')
     expect(screen.getByRole('link', { name: /create account/i })).toHaveAttribute('href', '/register')
+  })
+
+  it('hides Create account when registration is closed', async () => {
+    ;(fetchSetupStatus as any).mockResolvedValue({
+      setup_available: false, registration_open: false,
+      local_auth_available: false, firebase_configured: true,
+    })
+    renderLogin()
+    expect(await screen.findByText(/accounts are invite-only/i)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /create account/i })).not.toBeInTheDocument()
+    const signIn = screen.getByRole('button', { name: /sign in$/i })
+    expect(signIn).toHaveClass('h-9')
   })
 
   it('logs in with Firebase email and stores the profile', async () => {

@@ -11,6 +11,7 @@ import api from '@/services/api'
 import { fetchAgents } from '@/services/graphql'
 import { apiErrorMessage, AgentConfig, ModelListResponse } from '@/types/api'
 import PageHeader from '@/components/PageHeader'
+import ItemIcon from '@/components/ItemIcon'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
 import { SkeletonCard } from '@/components/Skeleton'
@@ -420,7 +421,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
               {/* Top row: icon tile + publish toggle */}
               <div className="flex items-start justify-between mb-4">
                 <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500/25 to-primary-700/25 border border-primary-500/15 flex items-center justify-center shadow-lg shadow-primary-500/10">
-                  <BotIcon size={20} className="text-primary-400" />
+                  <ItemIcon kind="agent" name={agent.name} description={agent.description} size={20} className="text-primary-400" />
                 </div>
                 {/* Publish toggle + delete - signed-in owners only; guests never
                     publish to the gallery (login-required, with reason), and
@@ -508,7 +509,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
                       disabled={creatingFromTemplate}
                       className="flex items-start gap-2.5 px-3 py-2.5 rounded-xl bg-surface-800/50 border border-surface-700/30 hover:border-primary-500/40 hover:bg-surface-800 text-left transition-all group disabled:opacity-50"
                     >
-                      <BotIcon size={15} className="text-primary-400 mt-0.5 flex-shrink-0" />
+                      <ItemIcon kind="agent" name={t.name} description={t.description} size={15} className="text-primary-400 mt-0.5 flex-shrink-0" />
                       <span className="min-w-0">
                         <span className="block text-sm font-medium text-surface-200 group-hover:text-primary-300 transition-colors">
                           {t.name}

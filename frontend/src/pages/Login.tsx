@@ -638,7 +638,7 @@ export default function Login() {
         <button
           type="submit"
           disabled={loading || googlePopupBusy}
-          className="btn-primary w-full flex items-center justify-center gap-2"
+          className="btn-primary w-full h-9 px-4 text-sm flex items-center justify-center gap-2"
         >
           {loading ? (
             <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
@@ -649,15 +649,21 @@ export default function Login() {
         </button>
       </form>
 
-      <p className="text-center text-sm text-surface-400">
-        Don&apos;t have an account?{' '}
-        <Link
-          to={`/register${safeRedirect ? `?redirect=${encodeURIComponent(safeRedirect)}` : ''}`}
-          className="text-primary-400 hover:text-primary-300 font-medium transition-colors"
-        >
-          Create account
-        </Link>
-      </p>
+      {setupStatus?.registration_open === false && !safeRedirect?.startsWith('/invite') ? (
+        <p className="text-center text-sm text-surface-400">
+          Accounts are invite-only on this instance.
+        </p>
+      ) : (
+        <p className="text-center text-sm text-surface-400">
+          Don&apos;t have an account?{' '}
+          <Link
+            to={`/register${safeRedirect ? `?redirect=${encodeURIComponent(safeRedirect)}` : ''}`}
+            className="text-primary-400 hover:text-primary-300 font-medium transition-colors"
+          >
+            Create account
+          </Link>
+        </p>
+      )}
 
       {/* First run? The instance is not set up yet - the operator
           finishes /setup before anyone can sign in. */}

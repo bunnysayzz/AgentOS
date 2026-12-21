@@ -28,6 +28,7 @@ import { fetchDemoWorkspace, fetchSetupStatus, type DemoAgent } from '@/services
 import { useDemoWorkspace } from '@/hooks/useDemoWorkspace'
 import { pickDefaultWorkspace } from '@/utils/defaultWorkspace'
 import DemoChat from '@/components/DemoChat'
+import ItemIcon from '@/components/ItemIcon'
 import MyInvites from '@/components/MyInvites'
 import UpdateBanner from '@/components/UpdateBanner'
 import { cn } from '@/utils/cn'
@@ -853,7 +854,7 @@ export default function Dashboard() {
   // when there is no workspace block there is nothing to show, and
   // the cards read 0 instead of a global total that belongs to no
   // page the links open.
-  const usageScope = wsId ? 'in this workspace' : 'across your workspaces'
+  const usageScope = isGuest ? 'in the demo workspace' : wsId ? 'in this workspace' : 'across your workspaces'
   const usageCalls = wsStats?.callCount ?? 0
   // Failed provider attempts are not successful calls (their rows
   // carry estimated tokens for a call that never happened), so they
@@ -864,6 +865,12 @@ export default function Dashboard() {
   const usageTokens = wsStats?.totalTokens ?? 0
   const usageCost = wsStats?.totalCost ?? 0
   const platformCards = [
+    {
+      label: 'Runs', icon: PlayIcon, color: 'text-primary-400',
+      value: wsStats?.runCount ?? 0,
+      sub: `all time · ${usageScope}`,
+      path: '/telemetry',
+    },
     {
       label: 'LLM Calls', icon: ActivityIcon, color: 'text-sky-400',
       value: usageCalls,
@@ -889,6 +896,65 @@ export default function Dashboard() {
   ]
 
   const firstName = user?.fullName ? user.fullName.split(' ')[0] : ''
+
+  // Usage and recent runs render for guests and established users from
+  // the same workspace block, so the numbers a guest sees are the
+  // ledger totals GraphQL, telemetry and logs report for the demo
+  // workspace, not a separate guest copy that can drift to 0. With no
+  // workspace block there is nothing true to show, so both stay hidden.
+  const usageSection = (
+  <section>
+    <div className="flex items-center gap-2 mb-3">
+      <h2 className="microlabel">Usage & Providers</h2>
+      <span className="h-px flex-1 bg-white/[0.06]" />
+      <span className="chip">last {DASHBOARD_WINDOW_DAYS} days · {usageScope}</span>
+    </div>
+    <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+      {platformCards.map((card) => (
+        <Link
+          key={card.label}
+          to={card.path}
+          className="card group block"
+        >
+          <card.icon size={18} className={cn(card.color, 'mb-3')} />
+          <p className="text-2xl font-semibold tracking-tight text-surface-100 tabular-nums">
+            {typeof card.value === 'number' ? card.value.toLocaleString() : card.value}
+          </p>
+          <p className="text-xs text-surface-400 mt-1">{card.label}</p>
+          <p className="text-[11px] text-surface-500 mt-0.5">{card.sub}</p>
+        </Link>
+      ))}
+    </div>
+  </section>
+  )
+  const recentRunsSection = wsStats && wsStats.recentRuns.length > 0 ? (
+    <section className="glass-panel p-5">
+      <div className="flex items-center justify-between mb-4">
+        <h3 className="font-medium text-sm">Recent runs</h3>
+        <Link to="/telemetry" className="text-xs text-primary-400 hover:text-primary-300 transition-colors flex items-center gap-1">
+          View telemetry <ArrowRightIcon size={11} />
+        </Link>
+      </div>
+      <div className="space-y-2">
+        {wsStats.recentRuns.map((run: { run_id: string; agent_name?: string; status?: string; model?: string; total_tokens?: number; cost_usd?: number; failed_calls?: number; created_at?: string }) => (
+          <div key={run.run_id} className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-surface-800/40 border border-surface-700/25 px-4 py-3">
+            <span className="text-sm font-medium text-surface-100">{run.agent_name || 'Agent'}</span>
+            <span className={cn('text-xs font-medium', run.status === 'completed' ? 'text-emerald-400' : run.status === 'failed' ? 'text-red-400' : run.status === 'awaiting_approval' || run.status === 'paused' ? 'text-amber-400' : 'text-surface-400')}>{run.status}</span>
+            {run.model ? <span className="text-xs text-surface-400">{run.model}</span> : null}
+            <span className="text-xs text-surface-400 tabular-nums">{(run.total_tokens ?? 0).toLocaleString()} tokens</span>
+            {(run.failed_calls ?? 0) > 0 && (
+              <span className="text-xs text-red-400 tabular-nums">
+                {(run.failed_calls ?? 0)} failed call{(run.failed_calls ?? 0) === 1 ? '' : 's'}
+              </span>
+            )}
+            <span className="text-xs text-emerald-400 tabular-nums">${(run.cost_usd ?? 0).toFixed(4)}</span>
+            {run.created_at ? <span className="text-xs text-surface-500 ml-auto">{new Date(run.created_at).toLocaleString()}</span> : null}
+          </div>
+        ))}
+      </div>
+    </section>
+  ) : null
+
 
   return (
     <div className="space-y-8">
@@ -1154,7 +1220,7 @@ export default function Dashboard() {
                 {demoWorkspace.published_agents.map((agent) => (
                   <div key={agent.id} className="flex items-center gap-3 p-5 rounded-2xl bg-surface-800/50 border border-surface-700/30">
                     <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center flex-shrink-0">
-                      <BotIcon size={18} className="text-emerald-400" />
+                      <ItemIcon kind="agent" name={agent.name} description={agent.description} size={18} className="text-emerald-400" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium text-surface-100 truncate">{agent.name}</p>
@@ -1168,10 +1234,18 @@ export default function Dashboard() {
               </div>
             </div>
           ) : null}
+          {wsStats ? usageSection : null}
+          {recentRunsSection}
         </div>
       )}
       {chatAgent && (
-        <DemoChat agent={chatAgent} onClose={() => setChatAgent(null)} />
+        <DemoChat
+          agent={chatAgent}
+          onClose={() => setChatAgent(null)}
+          onRunComplete={() => {
+            void queryClient.invalidateQueries({ queryKey: keys.dashboardStats() })
+          }}
+        />
       )}
 
       {/* ── Returning users - compact header, straight to data ────── */}
@@ -1321,30 +1395,7 @@ export default function Dashboard() {
             </div>
           </section>
 
-          {/* Usage metrics - 7-day usage for the selected workspace */}
-          <section>
-            <div className="flex items-center gap-2 mb-3">
-              <h2 className="microlabel">Usage & Providers</h2>
-              <span className="h-px flex-1 bg-white/[0.06]" />
-              <span className="chip">last {DASHBOARD_WINDOW_DAYS} days · {usageScope}</span>
-            </div>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              {platformCards.map((card) => (
-                <Link
-                  key={card.label}
-                  to={card.path}
-                  className="card group block"
-                >
-                  <card.icon size={18} className={cn(card.color, 'mb-3')} />
-                  <p className="text-2xl font-semibold tracking-tight text-surface-100 tabular-nums">
-                    {typeof card.value === 'number' ? card.value.toLocaleString() : card.value}
-                  </p>
-                  <p className="text-xs text-surface-400 mt-1">{card.label}</p>
-                  <p className="text-[11px] text-surface-500 mt-0.5">{card.sub}</p>
-                </Link>
-              ))}
-            </div>
-          </section>
+          {usageSection}
 
           {/* 7-day activity pulse */}
           {wsStats && (wsStats.telemetryEvents > 0 || wsStats.telemetryErrors > 0) && (
@@ -1382,34 +1433,7 @@ export default function Dashboard() {
             </section>
           )}
 
-          {/* Recent runs - every run is visible with model, tokens, cost, time */}
-          {wsStats && wsStats.recentRuns.length > 0 && (
-            <section className="glass-panel p-5">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="font-medium text-sm">Recent runs</h3>
-                <Link to="/telemetry" className="text-xs text-primary-400 hover:text-primary-300 transition-colors flex items-center gap-1">
-                  View telemetry <ArrowRightIcon size={11} />
-                </Link>
-              </div>
-              <div className="space-y-2">
-                {wsStats.recentRuns.map((run: { run_id: string; agent_name?: string; status?: string; model?: string; total_tokens?: number; cost_usd?: number; failed_calls?: number; created_at?: string }) => (
-                  <div key={run.run_id} className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-surface-800/40 border border-surface-700/25 px-4 py-3">
-                    <span className="text-sm font-medium text-surface-100">{run.agent_name || 'Agent'}</span>
-                    <span className="text-xs text-surface-400">{run.status}</span>
-                    {run.model ? <span className="text-xs text-surface-400">{run.model}</span> : null}
-                    <span className="text-xs text-surface-400 tabular-nums">{(run.total_tokens ?? 0).toLocaleString()} tokens</span>
-                    {(run.failed_calls ?? 0) > 0 && (
-                      <span className="text-xs text-red-400 tabular-nums">
-                        {(run.failed_calls ?? 0)} failed call{(run.failed_calls ?? 0) === 1 ? '' : 's'}
-                      </span>
-                    )}
-                    <span className="text-xs text-emerald-400 tabular-nums">${(run.cost_usd ?? 0).toFixed(4)}</span>
-                    {run.created_at ? <span className="text-xs text-surface-500 ml-auto">{new Date(run.created_at).toLocaleString()}</span> : null}
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
+          {recentRunsSection}
         </>
       )}
 

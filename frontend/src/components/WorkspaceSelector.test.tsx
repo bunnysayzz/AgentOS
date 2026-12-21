@@ -179,6 +179,8 @@ describe('WorkspaceSelector', () => {
     await user.click(screen.getByText('Demo Workspace'))
 
     expect(useWorkspaceStore.getState().selectedWorkspaceId).toBe('demo-1')
+    // No management gear for guests.
+    expect(screen.queryByRole('button', { name: /workspace members & details/i })).not.toBeInTheDocument()
     // The name is derived from the list now, not stored: the switcher
     // button shows the demo name.
     expect(screen.getByRole('button', { name: /demo workspace/i })).toBeInTheDocument()
