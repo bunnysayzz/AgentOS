@@ -1,4 +1,3 @@
-import { GraphQLClient, gql } from 'graphql-request'
 import type { EvalResult, TestCase } from '@/components/evaluations/types'
 import type {
   AbTestResultsQuery,
@@ -70,6 +69,21 @@ import { logoutToLogin, refreshSessionToken } from '@/services/api'
 import { isLocalMode } from '@/utils/localMode'
 import { getApiBaseUrl } from '@/utils/runtimeEnv'
 
+// Documents are plain strings. The gql tag only marks them for
+// codegen, which scans this file, so it joins the template as-is.
+// (graphql-request used to provide this tag and the transport; its
+// peer range stops at graphql 16, so the transport below is a small
+// fetch helper and the tag lives here.)
+export function gql(
+  strings: TemplateStringsArray,
+  ...values: unknown[]
+): string {
+  return strings.reduce(
+    (acc, s, i) => acc + s + (values[i] !== undefined ? String(values[i]) : ''),
+    '',
+  )
+}
+
 /**
  * GraphQL client (PR 4). TanStack Query keeps owning caching and
  * invalidation; this module is only the transport plus the typed
@@ -90,11 +104,10 @@ import { getApiBaseUrl } from '@/utils/runtimeEnv'
 // REST prefix off the API base URL, so the same-origin default
 // (/api/v1) resolves to <root>/graphql.
 //
-// graphql-request 7 builds `new URL(url)` for every request, and a
-// relative URL throws "Failed to construct 'URL': Invalid URL" before
-// any request leaves the browser. The same-origin default is relative,
-// so resolve it against the page origin; an absolute VITE_API_URL
-// passes through untouched.
+// The same-origin default is relative, so resolve it against the
+// page origin; an absolute VITE_API_URL passes through untouched.
+// fetch accepts relative URLs, but an absolute one keeps the endpoint
+// identical in tests, workers and the browser.
 export function getGraphQLUrl(): string {
   const base = getApiBaseUrl().replace(/\/$/, '')
   const path = `${base.replace(/\/api\/v1$/, '')}/graphql`
@@ -117,7 +130,7 @@ function authHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
 
-// graphql-request ships no request timeout: a hung /graphql call used to
+// No request timeout by default: a hung /graphql call used to
 // hang the Dashboard on its skeleton forever, with no error and no retry.
 // Abort at 10s, not 30s: the dashboard already falls back to REST on a
 // GraphQL failure, and with react-query retry off the worst case is one
@@ -174,11 +187,35 @@ async function requestGraphQL<T>(
   document: string,
   variables?: Record<string, unknown>,
 ): Promise<T> {
-  const run = () =>
-    new GraphQLClient(getGraphQLUrl(), {
-      headers: authHeaders(),
-      fetch: fetchWithTimeout,
-    }).request<T>(document, variables)
+  const run = async (): Promise<T> => {
+    const response = await fetchWithTimeout(getGraphQLUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ query: document, variables }),
+    })
+    const payload = (await response.json().catch(() => null)) as {
+      data?: T
+      errors?: Array<{ message?: string; extensions?: { code?: string } }>
+    } | null
+    // Partial data with errors is a real GraphQL answer (a nullable
+    // field failed, the rest resolved): return the data, like the
+    // old transport did when data was present. Errors with no data,
+    // or a non-2xx status, throw in the shape callers already parse:
+    // { response: { status, errors } }.
+    if (response.ok && payload && payload.data !== undefined && payload.data !== null) {
+      return payload.data
+    }
+    if (response.ok && payload && !payload.errors?.length) {
+      return payload.data as T
+    }
+    const errors = payload?.errors?.length
+      ? payload.errors
+      : [{ message: `GraphQL request failed with status ${response.status}` }]
+    throw Object.assign(
+      new Error(errors[0]?.message || 'GraphQL request failed'),
+      { response: { status: response.status, errors } },
+    )
+  }
   try {
     const result = await run()
     // A success means the session is alive again (fresh login after

@@ -18,9 +18,23 @@ if (sentryDsn) {
     dsn: sentryDsn,
     environment: import.meta.env.PROD ? 'production' : 'development',
     tracesSampleRate: 0.1,
-    // Never send auth tokens or API keys (axios headers excluded by default
-    // unless explicitly instrumented with sendDefaultPii).
-    sendDefaultPii: false,
+    // Never send auth tokens or API keys. Sentry v11 removed
+    // sendDefaultPii and collects more by default, so pin the old
+    // restrictive baseline explicitly, category by category.
+    dataCollection: {
+      userInfo: false,
+      cookies: false,
+      httpHeaders: {
+        request: { deny: ['forwarded', '-ip', 'remote-', 'via', '-user', 'authorization', 'cookie'] },
+        response: { deny: ['forwarded', '-ip', 'remote-', 'via', '-user', 'set-cookie'] },
+      },
+      httpBodies: [],
+      urlQueryParams: { deny: ['forwarded', '-ip', 'remote-', 'via', '-user', 'token', 'key'] },
+      genAI: { inputs: false, outputs: false },
+      databaseQueryData: false,
+      queues: false,
+      graphQL: { document: false, variables: false },
+    },
   })
 }
 
