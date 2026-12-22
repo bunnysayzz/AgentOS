@@ -61,13 +61,13 @@ on the exact click, and the same capture pipeline lives in
 | ReAct runner | A real run loop with tool calling, callable from the UI and from outside: `POST /agents/{id}/runs` (sync, stream, background), trace read-back by run id |
 | Playground | Test an agent, orchestrator, or team and see the reply with live tool calls, tokens, cost, and trace |
 | Tool sync | One tool registry, resolved fresh at run start. MCP servers refresh on a schedule and on demand, dead servers are isolated and named instead of failing the run, per-tool retry plus circuit breaker, native tool calling on Anthropic and Google |
-| Guardrails | Enforcing, not labels: input rail (injection and PII), pre-call budget reservation, approval pause on write tools, SSRF guard, output validation, tool-output rail, full audit trail |
+| Guardrails | Enforcing, not labels: input rail (injection and PII), pre-call budget reservation, approval pause on write tools, SSRF guard, output validation, tool-output rail, full audit trail. The agent page also runs a lethal trifecta check: which tools give private data, untrusted content and an exit in one agent |
 | Super-agent teams | A supervisor agent delegates to member agents with `delegate_to_<member>` tool calls, never prose. Each delegation is a first-class sub-run linked by `parent_run_id`, with its own tokens and cost |
 | Orchestrators | Multi-agent orchestration with member agents, runs, and schedules, managed from the Orchestrators page |
-| Scheduling | One-time and cron schedules for agents and teams, timezone aware, traced like manual runs with the trigger source shown |
+| Scheduling | One-time and cron schedules for agents and teams, timezone aware with the next five run times listed, overlap policy (skip, queue or parallel) when the previous run is still going, traced like manual runs with the trigger source shown |
 | Workflows | DAG workflows on a visual canvas with manual, webhook, form, and schedule triggers |
 | Chat | LLM chat completions through your own providers (OpenAI-compatible) |
-| Memory | Session-based persistent memory with search, consolidation, and importance scoring. Chats write it, agents read it |
+| Memory | Session-based persistent memory with search, consolidation, and importance scoring. Facts are temporal: superseding a fact keeps the old one as history with its validity window, search returns current facts, as_of asks what was true then. Chats write it, agents read it |
 | Knowledge | Documents with parse preview before ingest, chunk-level citations, and cited answers for agents with knowledge on. Keyword retrieval today, stated plainly |
 | Drafts | Agent, workflow and prompt edits save as drafts with a diff review; live runs never see a draft until it is published |
 | Tools | Versioned tool definitions with per-agent binding |

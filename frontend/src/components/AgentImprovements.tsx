@@ -28,6 +28,16 @@ export function forecastLabel(f: Forecast | undefined): string {
   return `About $${f.p50_cost_usd.toFixed(4)}, up to $${(f.p90_cost_usd ?? 0).toFixed(4)} based on ${f.sample_count} past runs (${f.confidence} confidence)`
 }
 
+export function trifectaLabel(verdict: string | undefined): string {
+  if (verdict === 'trifecta') {
+    return 'All three legs present: private data, untrusted content and an exit. One injected instruction could read private data and send it out.'
+  }
+  if (verdict === 'watch') {
+    return 'Two of three legs present. Adding the third completes the trifecta.'
+  }
+  return 'At most one leg present. No trifecta combination.'
+}
+
 export default function AgentImprovements({ wsId, agentId }: { wsId: string; agentId: string }) {
   const qc = useQueryClient()
   const base = `/workspaces/${wsId}/agents/${agentId}`
@@ -45,6 +55,22 @@ export default function AgentImprovements({ wsId, agentId }: { wsId: string; age
     queryKey: keys.lessons(wsId, agentId),
     queryFn: () => api.get(`${base}/lessons`).then((r) => (r.data.lessons || []) as Lesson[]),
     enabled: Boolean(wsId && agentId),
+  })
+  const trifecta = useQuery({
+    queryKey: keys.trifecta(wsId, agentId),
+    queryFn: () => api.get(`${base}/trifecta`).then((r) => r.data),
+    enabled: Boolean(wsId && agentId),
+  })
+  const checklist = useQuery({
+    queryKey: keys.selfReview(wsId, agentId),
+    queryFn: () => api.get(`${base}/self-review`).then((r) => r.data),
+    enabled: Boolean(wsId && agentId),
+  })
+  const toggleChecklist = useMutation({
+    mutationFn: (disabled: string[]) =>
+      api.put(`${base}/self-review`, { disabled }).then((r) => r.data),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.selfReview(wsId, agentId) }),
+    onError: () => toast.error('Checklist update failed'),
   })
   const shadow = useQuery({
     queryKey: keys.shadow(wsId, agentId),
@@ -102,6 +128,55 @@ export default function AgentImprovements({ wsId, agentId }: { wsId: string; age
             {lesson.status === 'approved' && (
               <button className="btn-secondary shrink-0" onClick={() => decide.mutate({ id: lesson.id, decision: 'revoke' })}>Revoke</button>
             )}
+          </div>
+        ))}
+      </div>
+      <div>
+        <h3 className="font-medium mb-1">Safety check: lethal trifecta</h3>
+        {trifecta.data ? (
+          <>
+            <p className="text-sm text-surface-500">
+              {trifectaLabel(trifecta.data.verdict)}
+            </p>
+            <p className="text-sm text-surface-500">
+              Private data: {trifecta.data.legs.private_data.tools.join(', ') || 'none'}.
+              Untrusted content: {trifecta.data.legs.untrusted_content.tools.join(', ') || 'none'}.
+              Exit or state change: {trifecta.data.legs.egress_or_state_change.tools.join(', ') || 'none'}.
+            </p>
+            <p className="text-sm text-surface-500">{trifecta.data.advice}</p>
+            {(trifecta.data.mitigations || []).map((m: string) => (
+              <p key={m} className="text-sm text-surface-500">Mitigation: {m}</p>
+            ))}
+          </>
+        ) : (
+          <p className="text-sm text-surface-500">Checking this agent's tools...</p>
+        )}
+      </div>
+      <div>
+        <h3 className="font-medium mb-1">Self-review checklist</h3>
+        {(checklist.data?.items || []).length === 0 && (
+          <p className="text-sm text-surface-500">No failed runs yet, so no checklist. Items appear here from this agent's own failures and ride into each run.</p>
+        )}
+        {(checklist.data?.items || []).map((item: { key: string; label: string; failures: number; enabled: boolean }) => (
+          <div key={item.key} className="flex items-start justify-between gap-3 py-1">
+            <p className="text-sm">
+              {item.label}{' '}
+              <span className="text-surface-500">
+                ({item.failures} failed {item.failures === 1 ? 'run' : 'runs'}, {item.enabled ? 'on' : 'off'})
+              </span>
+            </p>
+            <button
+              className="btn-secondary shrink-0"
+              onClick={() => {
+                const items = checklist.data.items as Array<{ key: string; enabled: boolean }>
+                const disabled = items
+                  .filter((i) => (i.key === item.key ? item.enabled : !i.enabled))
+                  .map((i) => i.key)
+                toggleChecklist.mutate(disabled)
+              }}
+            >
+              {item.enabled ? 'Disable' : 'Enable'}
+            </button>
           </div>
         ))}
       </div>

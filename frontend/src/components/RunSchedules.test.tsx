@@ -18,6 +18,8 @@ const schedules = [
     id: 'sched-1', target_type: 'team', target_id: 'team-1',
     input: 'Summarize the inbox.', schedule_type: 'cron', cron: '0 9 * * 1-5',
     timezone: 'UTC', next_run_at: '2026-12-07T09:00:00Z', enabled: true,
+    next_runs: ['2026-12-07T09:00:00Z', '2026-12-08T09:00:00Z'],
+    overlap_policy: 'skip', queued_overlap: false,
     last_run_at: null, last_run_id: null, run_count: 3, last_error: null,
     created_at: '2026-12-05T00:00:00Z',
   },
@@ -60,6 +62,8 @@ describe('RunSchedules', () => {
     expect(await screen.findByText('Summarize the inbox.')).toBeInTheDocument()
     expect(screen.getByText(/Runs: 3/)).toBeInTheDocument()
     expect(screen.getByText(/Every 0 9 \* \* 1-5/)).toBeInTheDocument()
+    expect(screen.getByText(/Overlap: skip/)).toBeInTheDocument()
+    expect(screen.getByText(/Next runs \(UTC\):/)).toBeInTheDocument()
   })
 
   it('creates a cron schedule from the form', async () => {

@@ -199,3 +199,38 @@ async def promote_shadow(
         "model_name": updated.get("model_name"),
         "shadow": svc.shadow_config(updated),
     }
+
+
+@router.get("/trifecta")
+async def trifecta(
+    agent_id: UUID,
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    db: AnyDB = Depends(get_db),
+):
+    agent = await _agent(db, workspace, agent_id)
+    tools = await load_agent_tools(db, agent)
+    return svc.trifecta_report(agent, tools)
+
+
+@router.get("/self-review")
+async def self_review(
+    agent_id: UUID,
+    workspace: WorkspaceRow = Depends(workspace_access()),
+    db: AnyDB = Depends(get_db),
+):
+    agent = await _agent(db, workspace, agent_id)
+    return svc.self_review_checklist(db, str(workspace.id), agent)
+
+
+@router.put("/self-review")
+async def set_self_review(
+    agent_id: UUID,
+    payload: dict = Body(...),
+    workspace: WorkspaceRow = Depends(
+        workspace_access(minimum_role=MembershipRole.MEMBER)
+    ),
+    db: AnyDB = Depends(get_db),
+):
+    agent = await _agent(db, workspace, agent_id)
+    svc.set_self_review(db, agent, payload)
+    return svc.self_review_checklist(db, str(workspace.id), agent)

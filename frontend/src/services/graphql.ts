@@ -764,6 +764,9 @@ export interface ListMemoryEntry {
   memory_type: string
   importance_score?: number
   pinned?: boolean
+  valid_from?: string | null
+  valid_to?: string | null
+  superseded_by?: string | null
   created_at: string
 }
 
@@ -779,6 +782,9 @@ function mapMemoryEntry(
     memory_type: n.memoryType,
     importance_score: n.importanceScore ?? undefined,
     pinned: n.pinned,
+    valid_from: (n as { validFrom?: string | null }).validFrom ?? null,
+    valid_to: (n as { validTo?: string | null }).validTo ?? null,
+    superseded_by: (n as { supersededBy?: string | null }).supersededBy ?? null,
     created_at: n.createdAt,
   }
 }
@@ -843,6 +849,9 @@ export const MEMORY_SESSION_QUERY = gql`
             memoryType
             importanceScore
             pinned
+            validFrom
+            validTo
+            supersededBy
             createdAt
           }
         }
@@ -876,6 +885,9 @@ export const MEMORY_SEARCH_QUERY = gql`
           memoryType
           importanceScore
           pinned
+          validFrom
+          validTo
+          supersededBy
           createdAt
         }
       }

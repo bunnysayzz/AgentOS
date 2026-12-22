@@ -1165,6 +1165,11 @@ async def run_agent_stream(
                 )
                 if lessons:
                     messages.append(ChatMessage(role="system", content=lessons))
+                checklist = _improve2.checklist_context(
+                    db, str(agent.get("workspace_id") or ""), agent,
+                )
+                if checklist:
+                    messages.append(ChatMessage(role="system", content=checklist))
             except Exception:
                 pass
             # Workspace knowledge (opt-in per agent): retrieve cited

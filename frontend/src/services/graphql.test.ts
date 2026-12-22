@@ -479,6 +479,7 @@ describe('PR 9 list fetchers', () => {
       {
         id: 'e1', session_id: 's1', role: 'user', content: 'hi',
         memory_type: 'conversation', importance_score: 0.5,
+        valid_from: null, valid_to: null, superseded_by: null,
         created_at: '2026-01-01T00:00:00Z',
       },
     ])
