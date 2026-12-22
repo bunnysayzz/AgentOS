@@ -52,6 +52,8 @@ export const keys = {
   toolDiet: (wsId: QueryKeyId, agentId: QueryKeyId) => ['tool-diet', wsId, agentId] as const,
   lessons: (wsId: QueryKeyId, agentId: QueryKeyId) => ['lessons', wsId, agentId] as const,
   shadow: (wsId: QueryKeyId, agentId: QueryKeyId) => ['shadow', wsId, agentId] as const,
+  trifecta: (wsId: QueryKeyId, agentId: QueryKeyId) => ['trifecta', wsId, agentId] as const,
+  selfReview: (wsId: QueryKeyId, agentId: QueryKeyId) => ['self-review', wsId, agentId] as const,
 
   // ─── Workflows ───────────────────────────────────────────────────
   workflows: (wsId: QueryKeyId) => ['workflows', wsId] as const,

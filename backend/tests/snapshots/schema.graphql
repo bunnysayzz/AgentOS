@@ -1331,6 +1331,10 @@ type MemoryEntry {
   memoryType: String!
   importanceScore: Float
   pinned: Boolean!
+  validFrom: DateTime
+  validTo: DateTime
+  supersededBy: ID
+  supersedes: ID
   metadata: JSON
   createdAt: DateTime!
 }

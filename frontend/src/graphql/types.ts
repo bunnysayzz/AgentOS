@@ -1313,6 +1313,10 @@ export type MemoryEntry = {
   pinned: Scalars['Boolean']['output'];
   role: Scalars['String']['output'];
   sessionId?: Maybe<Scalars['String']['output']>;
+  supersededBy?: Maybe<Scalars['ID']['output']>;
+  supersedes?: Maybe<Scalars['ID']['output']>;
+  validFrom?: Maybe<Scalars['DateTime']['output']>;
+  validTo?: Maybe<Scalars['DateTime']['output']>;
   workspaceId?: Maybe<Scalars['ID']['output']>;
 };
 

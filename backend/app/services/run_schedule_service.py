@@ -25,7 +25,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.core.collections import MEMBERS, RUN_SCHEDULES, SCHEDULER_CLAIMS, USERS, WORKSPACES
+from app.core.collections import MEMBERS, RUNS, RUN_SCHEDULES, SCHEDULER_CLAIMS, USERS, WORKSPACES
 from app.core.db import AnyDB, now_iso, stamp
 from app.core.scheduler import cron_matches, parse_cron_field, validate_cron
 from app.services import (
@@ -43,6 +43,8 @@ logger = logging.getLogger(__name__)
 
 TARGET_TYPES = ("agent", "team", "orchestrator")
 SCHEDULE_TYPES = ("once", "cron")
+OVERLAP_POLICIES = ("parallel", "skip", "queue")
+_ACTIVE_RUN_STATUSES = ("queued", "running", "pending", "parked", "waiting_approval")
 
 MAX_INPUT_CHARS = 20000
 # A schedule is unattended spend: cap how many a workspace can arm
@@ -153,6 +155,38 @@ def _compute_next_run(schedule: dict, after: datetime | None = None) -> str | No
     return _next_cron_run(cron, schedule.get("timezone") or "UTC", after)
 
 
+def next_runs(schedule: dict, count: int = 5, after: datetime | None = None) -> list[str]:
+    """The next ``count`` fire times, UTC ISO, in the schedule timezone.
+
+    Shown in the UI so DST and timezone surprises are visible before
+    they happen, not after a 3am run. Once schedules list their one
+    time if it is still ahead.
+    """
+    after = after or datetime.now(timezone.utc)
+    out: list[str] = []
+    cursor = after
+    for _ in range(max(1, min(count, 10))):
+        nxt = _compute_next_run(schedule, cursor)
+        if not nxt:
+            break
+        out.append(nxt)
+        cursor = datetime.fromisoformat(nxt.replace("Z", "+00:00"))
+        if schedule.get("schedule_type") == "once":
+            break
+    return out
+
+
+def _active_run(db: AnyDB, schedule: dict) -> dict | None:
+    """The schedule's last run if it is still active, else None."""
+    run_id = schedule.get("last_run_id")
+    if not run_id:
+        return None
+    run = db.get(RUNS, str(run_id))
+    if run and str(run.get("status") or "") in _ACTIVE_RUN_STATUSES:
+        return run
+    return None
+
+
 def _workspace_is_deleted(db: AnyDB, workspace_id: str) -> bool:
     """True when the workspace is gone or soft-deleted.
 
@@ -199,6 +233,9 @@ def public_schedule(schedule: dict) -> dict:
         "cron": schedule.get("cron"),
         "timezone": schedule.get("timezone") or "UTC",
         "next_run_at": schedule.get("next_run_at"),
+        "next_runs": next_runs(schedule) if schedule.get("enabled", True) else [],
+        "overlap_policy": schedule.get("overlap_policy") or "parallel",
+        "queued_overlap": bool(schedule.get("queued_overlap")),
         "enabled": bool(schedule.get("enabled", True)),
         "last_run_at": schedule.get("last_run_at"),
         "last_run_id": schedule.get("last_run_id"),
@@ -221,6 +258,7 @@ async def create_schedule(
     cron: str | None = None,
     timezone_name: str | None = None,
     created_by: str | None = None,
+    overlap_policy: str | None = None,
 ) -> dict:
     """Create a schedule after validating the target and the timing."""
     if target_type not in TARGET_TYPES:
@@ -240,6 +278,8 @@ async def create_schedule(
             f"this workspace already has {MAX_ENABLED_SCHEDULES_PER_WORKSPACE} "
             "enabled schedules. Disable one first."
         )
+    if overlap_policy is not None and overlap_policy not in OVERLAP_POLICIES:
+        raise ScheduleValidationError("overlap_policy must be parallel, skip or queue")
     target = await _load_target(db, str(workspace_id), target_type, target_id)
     tz_name = _timezone_or_error(timezone_name)
     now = datetime.now(timezone.utc)
@@ -260,6 +300,8 @@ async def create_schedule(
         "run_count": 0,
         "last_error": None,
         "created_by": str(created_by) if created_by else None,
+        "overlap_policy": overlap_policy or "parallel",
+        "queued_overlap": False,
     }
     if schedule_type == "once":
         if not run_at:
@@ -345,6 +387,10 @@ async def update_schedule(db: AnyDB, schedule: dict, patch: dict) -> dict:
         schedule["run_at"] = None
     if schedule.get("schedule_type") == "cron" and schedule.get("cron"):
         _check_min_interval(schedule["cron"], schedule.get("timezone") or "UTC")
+    if "overlap_policy" in patch:
+        if patch["overlap_policy"] not in OVERLAP_POLICIES:
+            raise ScheduleValidationError("overlap_policy must be parallel, skip or queue")
+        schedule["overlap_policy"] = patch["overlap_policy"]
     if "enabled" in patch:
         schedule["enabled"] = bool(patch["enabled"])
     schedule["next_run_at"] = _compute_next_run(schedule, now)
@@ -507,6 +553,23 @@ async def fire_due_schedules(db: AnyDB, now: datetime | None = None) -> int:
                 schedule.get("id"), schedule.get("workspace_id"),
             )
             continue
+        # A queued overlap fire starts as soon as the active run is
+        # done, even between cron minutes.
+        if schedule.get("queued_overlap") and _active_run(db, schedule) is None:
+            schedule["queued_overlap"] = False
+            schedule["last_run_at"] = now.isoformat()
+            schedule["run_count"] = (schedule.get("run_count") or 0) + 1
+            schedule["last_error"] = None
+            db.set(RUN_SCHEDULES, schedule["id"], schedule)
+            try:
+                run = await _start_run(db, schedule, "schedule")
+                schedule["last_run_id"] = str(run["id"])
+                schedule["updated_at"] = now_iso()
+                db.set(RUN_SCHEDULES, schedule["id"], schedule)
+                fired += 1
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("queued schedule %s failed: %s", schedule.get("id"), exc)
+            continue
         # Missed-fire dead-man: next_run_at long past and no run since
         # means a tick was skipped. Alert once, do not catch-up spend.
         try:
@@ -563,6 +626,25 @@ async def fire_due_schedules(db: AnyDB, now: datetime | None = None) -> int:
             logger.warning("schedule %s skipped: %s", schedule.get("id"), exc)
             continue
 
+        # Overlap policy: a 10 minute schedule whose run takes 15
+        # minutes must not pile up silently. skip drops this fire,
+        # queue remembers one pending fire and starts it on a later
+        # tick once the active run finishes. parallel is the old
+        # behaviour and stays the default.
+        policy = schedule.get("overlap_policy") or "parallel"
+        if policy in ("skip", "queue") and _active_run(db, schedule) is not None:
+            schedule["last_error"] = (
+                "skipped: previous run still active (overlap policy skip)"
+                if policy == "skip"
+                else "queued: previous run still active (overlap policy queue)"
+            )
+            if policy == "queue":
+                schedule["queued_overlap"] = True
+            if schedule.get("schedule_type") == "cron":
+                schedule["next_run_at"] = _compute_next_run(schedule, now)
+            schedule["updated_at"] = now_iso()
+            db.set(RUN_SCHEDULES, schedule["id"], schedule)
+            continue
         if not _creator_still_authorized(db, schedule):
             schedule["enabled"] = False
             schedule["last_error"] = "schedule creator is no longer a workspace member"

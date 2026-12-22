@@ -44,6 +44,7 @@ class ScheduleCreate(BaseModel):
     run_at: str | None = Field(None, max_length=64)
     cron: str | None = Field(None, max_length=128)
     timezone: str | None = Field(None, max_length=64)
+    overlap_policy: str | None = Field(None, pattern="^(parallel|skip|queue)$")
 
 
 class ScheduleUpdate(BaseModel):
@@ -52,6 +53,7 @@ class ScheduleUpdate(BaseModel):
     run_at: str | None = Field(None, max_length=64)
     cron: str | None = Field(None, max_length=128)
     timezone: str | None = Field(None, max_length=64)
+    overlap_policy: str | None = Field(None, pattern="^(parallel|skip|queue)$")
     enabled: bool | None = None
 
 
@@ -76,6 +78,7 @@ async def create_schedule_endpoint(
             body.input, body.schedule_type,
             run_at=body.run_at, cron=body.cron, timezone_name=body.timezone,
             created_by=str(current_user.get("id") or ""),
+            overlap_policy=body.overlap_policy,
         )
     except ScheduleValidationError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))

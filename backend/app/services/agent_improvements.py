@@ -449,3 +449,208 @@ def promote_shadow(db: AnyDB, agent: dict, rollback: bool = False) -> dict:
     agent["updated_at"] = now_iso()
     db.set(AGENTS, str(agent["id"]), dict(agent))
     return agent
+
+
+# ─── Lethal trifecta checker ───────────────────────────────────────
+# Willison's trifecta / Meta rule of two: one session should not
+# combine private data, untrusted content and an exit or state
+# change. The runtime taint gate already forces approval when a
+# tainted run reaches an egress tool. This checker is the config
+# side: it names which of the agent's tools light each leg, before
+# a run, so the owner can remove a leg instead of trusting the gate.
+
+_PRIVATE_HINTS = (
+    "knowledge", "memory", "secret", "database", "postgres", "sql",
+    "file", "document", "drive", "notion", "crm", "customer",
+)
+_UNTRUSTED_HINTS = (
+    "web-search", "web-extract", "github-search", "browse", "fetch",
+    "scrape", "rss", "inbox", "email-read", "webhook",
+)
+
+
+def _tool_label(tool: dict) -> str:
+    return str(tool.get("slug") or tool.get("name") or tool.get("id") or "tool")
+
+
+def trifecta_report(agent: dict, tools: list[dict]) -> dict:
+    from app.services.guardrails import (
+        guardrail_config,
+        is_destructive_tool,
+        is_egress_tool,
+    )
+
+    legs: dict[str, list[str]] = {
+        "private_data": [],
+        "untrusted_content": [],
+        "egress_or_state_change": [],
+    }
+    for tool in tools or []:
+        label = _tool_label(tool)
+        slug = str(tool.get("slug") or "").lower()
+        params = tool.get("parameters") or {}
+        tool_type = str(tool.get("tool_type") or "").lower()
+        connected = bool(
+            params.get("connector_connection_id") or params.get("mcp_server_id")
+        )
+        if connected or tool_type in ("connector", "mcp") or any(
+            hint in slug for hint in _PRIVATE_HINTS
+        ):
+            legs["private_data"].append(label)
+        method = str(params.get("method") or "GET").upper()
+        if (
+            any(hint in slug for hint in _UNTRUSTED_HINTS)
+            or connected
+            or tool_type in ("connector", "mcp")
+            or (bool(params.get("url") or params.get("endpoint")) and method == "GET")
+        ):
+            legs["untrusted_content"].append(label)
+        if is_egress_tool(tool) or is_destructive_tool(tool):
+            legs["egress_or_state_change"].append(label)
+    for key in legs:
+        legs[key] = sorted(set(legs[key]))
+    lit = [key for key, names in legs.items() if names]
+    cfg = guardrail_config(agent)
+    mitigations = []
+    if cfg.get("injection_policy") != "off":
+        mitigations.append(
+            "injection policy on: a run that consumed untrusted tool "
+            "output needs approval before an egress or write tool"
+        )
+    if cfg.get("approval_mode") == "all":
+        mitigations.append("approval mode all: every tool call needs a human")
+    if len(lit) == 3:
+        verdict = "trifecta"
+        advice = (
+            "All three legs are present in one agent. Remove one leg "
+            "(drop the exit tool, split reading and sending across two "
+            "agents, or keep private data out of this agent), or keep "
+            "human approval on every exit."
+        )
+    elif len(lit) == 2:
+        verdict = "watch"
+        advice = (
+            "Two legs present. Adding the third completes the "
+            "trifecta, so check again before giving this agent a new "
+            "tool type."
+        )
+    else:
+        verdict = "ok"
+        advice = "At most one leg present. No trifecta combination."
+    return {
+        "legs": {
+            key: {"present": bool(names), "tools": names}
+            for key, names in legs.items()
+        },
+        "legs_present": len(lit),
+        "verdict": verdict,
+        "advice": advice,
+        "mitigations": mitigations,
+    }
+
+
+# ─── Self-review checklist from failures ───────────────────────────
+# Enhancement #16: the agent builds a pre-flight checklist from its
+# own failed runs. Deterministic categories, no model call. Items
+# are on by default, the owner can disable one, and enabled items
+# ride into the run as a system note next to correction lessons.
+
+_CHECKLIST_RULES = (
+    ("timeout", ("timeout", "timed out", "deadline"),
+     "Watch the clock: split long work and stop before the run timeout."),
+    ("rate_limit", ("rate limit", "429", "too many requests"),
+     "Expect rate limits: batch calls and back off instead of retrying hot."),
+    ("budget", ("budget", "cost cap", "spend limit"),
+     "Stay inside the budget: prefer fewer, cheaper calls."),
+    ("approval", ("approval", "rejected", "denied"),
+     "Write actions may need approval: state the exact action plainly."),
+    ("schema", ("schema", "validation", "invalid json", "parse"),
+     "Match the output schema exactly and validate before finishing."),
+    ("tool_error", ("tool", "connector", "mcp"),
+     "Check tool arguments against the schema before calling."),
+    ("provider", ("provider", "model", "gateway", "502", "503"),
+     "Provider failures happen: finish with what you have if a call dies."),
+)
+
+
+def _checklist_config(agent: dict) -> dict:
+    raw = ((agent.get("config") or {}).get("self_review") or {})
+    return raw if isinstance(raw, dict) else {}
+
+
+def self_review_checklist(db: AnyDB, workspace_id: str, agent: dict) -> dict:
+    agent_id = str(agent.get("id") or "")
+    failed = [
+        r for r in db.query(RUNS, "workspace_id", str(workspace_id))
+        if str(r.get("agent_id")) == agent_id
+        and r.get("status") == "failed"
+        and not r.get("deleted_at")
+    ][-50:]
+    counts: Counter = Counter()
+    for run in failed:
+        text = " ".join(
+            str(run.get(k) or "")
+            for k in ("error", "error_message", "output", "failure_reason")
+        ).lower()
+        matched = False
+        for key, needles, _label in _CHECKLIST_RULES:
+            if any(n in text for n in needles):
+                counts[key] += 1
+                matched = True
+                break
+        if not matched and text.strip():
+            counts["other"] += 1
+    disabled = set(str(k) for k in _checklist_config(agent).get("disabled") or [])
+    items = []
+    for key, _needles, label in _CHECKLIST_RULES:
+        if counts.get(key):
+            items.append({
+                "key": key, "label": label, "failures": counts[key],
+                "enabled": key not in disabled, "source": "failed_runs",
+            })
+    if counts.get("other"):
+        items.append({
+            "key": "other",
+            "label": "Past runs failed for mixed reasons: verify the result before claiming success.",
+            "failures": counts["other"],
+            "enabled": "other" not in disabled, "source": "failed_runs",
+        })
+    for label in _checklist_config(agent).get("custom") or []:
+        text = str(label).strip()[:300]
+        if text:
+            items.append({
+                "key": "custom:" + text[:40], "label": text,
+                "failures": 0, "enabled": True, "source": "custom",
+            })
+    items.sort(key=lambda i: (-i["failures"], i["key"]))
+    return {"items": items, "failed_runs_scanned": len(failed)}
+
+
+def set_self_review(db: AnyDB, agent: dict, payload: dict) -> dict:
+    config = dict(agent.get("config") or {})
+    current = dict(_checklist_config(agent))
+    if payload.get("disabled") is not None:
+        current["disabled"] = [str(k) for k in payload["disabled"]][:50]
+    if payload.get("custom") is not None:
+        current["custom"] = [
+            str(c).strip()[:300] for c in payload["custom"] if str(c).strip()
+        ][:20]
+    config["self_review"] = current
+    agent["config"] = config
+    agent["updated_at"] = now_iso()
+    db.set(AGENTS, str(agent["id"]), dict(agent))
+    return current
+
+
+def checklist_context(db: AnyDB, workspace_id: str, agent: dict) -> str:
+    report = self_review_checklist(db, workspace_id, agent)
+    enabled = [i for i in report["items"] if i["enabled"]]
+    if not enabled:
+        return ""
+    lines = "\n".join(f"- [ ] {i['label']}" for i in enabled[:8])
+    return (
+        "Self-review checklist learned from this agent's past "
+        "failures. Check each item before finishing. The current "
+        "user instruction overrides a checklist item on conflict.\n"
+        + lines
+    )

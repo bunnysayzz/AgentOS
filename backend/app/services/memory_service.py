@@ -1,7 +1,7 @@
 """Memory Engine service - CRUD, keyword search, session management (Firestore)."""
 
 from app.core.collections import AGENTS, MEMORY
-from app.core.db import AnyDB, normalize_iso, stamp
+from app.core.db import AnyDB, normalize_iso, now_iso, stamp
 from app.schemas.memory import MemoryEntryCreate
 
 # ─── Errors ──────────────────────────────────────────
@@ -43,6 +43,10 @@ async def create_entry(
         "pinned": bool(entry_in.pinned),
         "review_status": "pending" if proposed else "approved",
         "access_count": 0,
+        "valid_from": now_iso(),
+        "valid_to": None,
+        "superseded_by": None,
+        "supersedes": None,
     })
     db.add(MEMORY, entry)
     return entry
@@ -171,6 +175,48 @@ async def list_workspace_sessions(
     return summaries[:limit]
 
 
+async def supersede_entry(db: AnyDB, entry: dict, new_content: str) -> dict:
+    """Replace a fact with a newer one, keeping the old as history.
+
+    The old entry gets valid_to = now and superseded_by pointing at
+    the new entry; the new entry carries supersedes back. Nothing
+    is deleted, so as_of search can still answer what was believed
+    before. Pinned entries refuse: a pinned constraint is changed
+    by unpinning first, never silently superseded.
+    """
+    if entry.get("pinned"):
+        raise MemoryError("unpin this entry before superseding it", 400)
+    if entry.get("valid_to"):
+        raise MemoryError("this entry is already superseded", 400)
+    if not str(new_content or "").strip():
+        raise MemoryError("new content is required", 400)
+    now = now_iso()
+    new_entry = stamp({
+        "workspace_id": entry.get("workspace_id"),
+        "agent_id": entry.get("agent_id"),
+        "session_id": entry.get("session_id"),
+        "role": entry.get("role") or "user",
+        "content": str(new_content).strip(),
+        "memory_type": entry.get("memory_type") or "conversation",
+        "entry_metadata": entry.get("entry_metadata"),
+        "importance_score": entry.get("importance_score"),
+        "pinned": False,
+        "review_status": "approved",
+        "access_count": 0,
+        "valid_from": now,
+        "valid_to": None,
+        "superseded_by": None,
+        "supersedes": str(entry.get("id")),
+    })
+    db.add(MEMORY, new_entry)
+    new_id = new_entry["id"]
+    old = dict(entry)
+    old["valid_to"] = now
+    old["superseded_by"] = str(new_id)
+    db.set(MEMORY, str(entry["id"]), old)
+    return new_entry
+
+
 async def delete_entry(db: AnyDB, entry: dict) -> None:
     db.delete(MEMORY, entry["id"])
 
@@ -201,6 +247,8 @@ async def search_memory(
     agent_id: str | None = None,
     memory_type: str | None = None,
     limit: int = 10,
+    as_of: str | None = None,
+    include_superseded: bool = False,
 ) -> list[dict]:
     """Simple keyword-based memory search (no vector embeddings yet).
 
@@ -224,6 +272,18 @@ async def search_memory(
     if memory_type:
         rows = [r for r in rows if r.get("memory_type") == memory_type]
     rows = [r for r in rows if (r.get("review_status") or "approved") == "approved"]
+    # Temporal filter: current search never returns a superseded
+    # fact. as_of asks what was true then, validity window contains
+    # the instant. Legacy rows without valid_from count as valid
+    # from their created_at.
+    if as_of:
+        rows = [
+            r for r in rows
+            if normalize_iso(r.get("valid_from") or r.get("created_at")) <= normalize_iso(as_of)
+            and (not r.get("valid_to") or normalize_iso(as_of) < normalize_iso(r.get("valid_to")))
+        ]
+    elif not include_superseded:
+        rows = [r for r in rows if not r.get("valid_to")]
 
     # importance desc (None treated as lowest), then created desc.
     # Unrated rows sort last: the tuple leads with "has a score", so

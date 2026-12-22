@@ -2,6 +2,34 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.44 - 2026-12-22
+
+- Dependabot majors (#321, #318): @sentry/react 11 with the old
+  restrictive data collection pinned explicitly (v11 removed
+  sendDefaultPii and collects more by default), and graphql 17.
+  graphql-request 7 cannot resolve next to graphql 17, so the
+  frontend GraphQL transport is now a small fetch helper with the
+  same timeout, auth, refresh retry and error shape. Partial data
+  with errors returns the data, which guest nullable fields need.
+- Lethal trifecta checker: the agent page names which tools light
+  each leg (private data, untrusted content, exit or state change),
+  gives a verdict and lists the mitigations already on. Config
+  side companion to the runtime injection policy.
+- Temporal memory: facts carry valid_from and valid_to. Supersede
+  replaces a fact and keeps the old one as history; search returns
+  current facts only, as_of asks what was true then. Pinned facts
+  refuse supersede until unpinned. Memory page shows the
+  superseded badge and a Supersede action.
+- Self-review checklist: items learned from the agent's own failed
+  runs (timeout, rate limit, budget, approval, schema, tool,
+  provider), shown on the agent page with enable and disable, and
+  enabled items ride into each run next to correction lessons.
+- Schedules: the next five run times are listed in the schedule
+  timezone, and overlap policy is a real choice. Skip drops a fire
+  while the previous run is active, queue remembers one fire and
+  starts it when the active run finishes, parallel keeps the old
+  behaviour. New schedules default to skip in the UI.
+
 ## v0.4.43 - 2026-12-22
 
 - Canvas draft (#376): canvas edits (nodes, edges, trigger settings,

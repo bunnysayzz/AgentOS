@@ -15,7 +15,7 @@ import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
 
-interface Entry { id: string; session_id: string; role: string; content: string; memory_type: string; importance?: number; importance_score?: number; pinned?: boolean; review_status?: string; edited_at?: string | null; agent_id?: string | null; metadata?: { source?: string } | null; created_at: string }
+interface Entry { id: string; session_id: string; role: string; content: string; memory_type: string; importance?: number; importance_score?: number; pinned?: boolean; review_status?: string; valid_from?: string | null; valid_to?: string | null; superseded_by?: string | null; edited_at?: string | null; agent_id?: string | null; metadata?: { source?: string } | null; created_at: string }
 
 interface SessionSummary { session_id: string; entry_count: number; first_created_at: string | null; last_created_at: string | null; agent_ids: string[]; preview: string | null }
 
@@ -49,6 +49,7 @@ function MemoryContent({ wsId }: { wsId: string }) {
   const [newSessionContent, setNewSessionContent] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingText, setEditingText] = useState('')
+  const [supersedingId, setSupersedingId] = useState<string | null>(null)
 
   const { data: entries, isLoading } = useQuery({
     queryKey: keys.sessionMemory(wsId, sessionId),
@@ -185,6 +186,19 @@ function MemoryContent({ wsId }: { wsId: string }) {
         vars.changes.review_status === 'approved' ? 'Agents can recall this entry now.' : vars.changes.review_status === 'rejected' ? 'Search will never return this entry.' : vars.changes.pinned ? 'Pinned entries survive compression and session clear.' : 'Memory entry saved.')
     },
     onError: (err: unknown) => toast.error('Update failed', apiErrorDetail(err)),
+  })
+
+  const { mutate: supersedeEntry } = useMutation({
+    mutationFn: ({ entryId, content }: { entryId: string; content: string }) =>
+      api.post(`/workspaces/${wsId}/memory/${entryId}/supersede`, { content }).then((r) => r.data),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.sessionMemory(wsId, sessionId) })
+      qc.invalidateQueries({ queryKey: keys.memorySearch(wsId, searchTerm) })
+      setEditingId(null)
+      setSupersedingId(null)
+      toast.success('Fact updated', 'The old version stays as history. Search now returns the new one.')
+    },
+    onError: (err: unknown) => toast.error('Supersede failed', apiErrorDetail(err)),
   })
 
   const { mutate: consolidate, isPending: consolidating } = useMutation({
@@ -345,6 +359,7 @@ function MemoryContent({ wsId }: { wsId: string }) {
                   {e.pinned && <span className="chip text-[10px] text-amber-400 bg-amber-500/10">pinned</span>}
                   {e.review_status === 'pending' && <span className="chip text-[10px] text-amber-400 bg-amber-500/10">pending review</span>}
                   {e.review_status === 'rejected' && <span className="chip text-[10px] text-red-400 bg-red-500/10">rejected</span>}
+                  {e.valid_to && <span className="chip text-[10px] text-surface-400 bg-surface-500/10">superseded {new Date(e.valid_to).toLocaleDateString()}</span>}
                 </div>
                 <p className="text-[11px] text-surface-500 mb-1">
                   {e.metadata?.source ? `Source: ${e.metadata.source} · ` : ''}{e.agent_id ? `Agent ${String(e.agent_id).slice(0, 8)} · ` : ''}{new Date(e.created_at).toLocaleString()}{e.edited_at ? ' · edited by you' : ''}
@@ -352,8 +367,8 @@ function MemoryContent({ wsId }: { wsId: string }) {
                 {editingId === e.id ? (
                   <div className="flex gap-2">
                     <input type="text" value={editingText} onChange={(ev) => setEditingText(ev.target.value)} className="input-field flex-1" aria-label="Edit memory entry" />
-                    <button onClick={() => editingText.trim() && updateEntry({ entryId: e.id, changes: { content: editingText.trim() } })} className="btn-primary text-xs">Save</button>
-                    <button onClick={() => setEditingId(null)} className="btn-secondary text-xs">Cancel</button>
+                    <button onClick={() => editingText.trim() && (supersedingId === e.id ? supersedeEntry({ entryId: e.id, content: editingText.trim() }) : updateEntry({ entryId: e.id, changes: { content: editingText.trim() } }))} className="btn-primary text-xs">{supersedingId === e.id ? 'Save as new fact' : 'Save'}</button>
+                    <button onClick={() => { setEditingId(null); setSupersedingId(null) }} className="btn-secondary text-xs">Cancel</button>
                   </div>
                 ) : (
                   <p className="text-sm text-surface-300 whitespace-pre-wrap">{e.content}</p>
@@ -363,7 +378,10 @@ function MemoryContent({ wsId }: { wsId: string }) {
                     <button onClick={() => updateEntry({ entryId: e.id, changes: { pinned: !e.pinned } })} className="btn-secondary text-[11px] px-2 py-1">
                       {e.pinned ? 'Unpin' : 'Pin'}
                     </button>
-                    <button onClick={() => { setEditingId(e.id); setEditingText(e.content) }} className="btn-secondary text-[11px] px-2 py-1">Edit</button>
+                    <button onClick={() => { setEditingId(e.id); setEditingText(e.content); setSupersedingId(null) }} className="btn-secondary text-[11px] px-2 py-1">Edit</button>
+                    {!e.valid_to && !e.pinned && (
+                      <button onClick={() => { setEditingId(e.id); setEditingText(e.content); setSupersedingId(e.id) }} className="btn-secondary text-[11px] px-2 py-1" title="Replace this fact, keep the old one as history">Supersede</button>
+                    )}
                     {e.review_status === 'pending' && (
                       <>
                         <button onClick={() => updateEntry({ entryId: e.id, changes: { review_status: 'approved' } })} className="btn-primary text-[11px] px-2 py-1">Approve</button>

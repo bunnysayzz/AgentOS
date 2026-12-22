@@ -34,6 +34,10 @@ class MemoryEntry:
     memory_type: str
     importance_score: float | None
     pinned: bool
+    valid_from: datetime | None
+    valid_to: datetime | None
+    superseded_by: strawberry.ID | None
+    supersedes: strawberry.ID | None
     metadata: JSON | None
     created_at: datetime
 
@@ -53,6 +57,14 @@ class MemoryEntry:
             memory_type=str(row.get("memory_type") or "conversation"),
             importance_score=row.get("importance_score"),
             pinned=bool(row.get("pinned")),
+            valid_from=parse_datetime(row.get("valid_from")),
+            valid_to=parse_datetime(row.get("valid_to")),
+            superseded_by=strawberry.ID(str(row["superseded_by"]))
+            if row.get("superseded_by")
+            else None,
+            supersedes=strawberry.ID(str(row["supersedes"]))
+            if row.get("supersedes")
+            else None,
             metadata=row.get("entry_metadata")
             if row.get("entry_metadata") is not None
             else row.get("metadata"),

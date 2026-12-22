@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 
 from app.api.deps import get_current_active_user
 from app.api.workspaces import require_workspace_access, workspace_access
@@ -102,14 +102,45 @@ async def search_memory(
     agent_id: UUID | None = Query(None),
     memory_type: str | None = Query(None),
     limit: int = Query(10, ge=1, le=100),
+    as_of: str | None = Query(None),
+    include_superseded: bool = Query(False),
     db: AnyDB = Depends(get_db),
 ):
-    """Search memory entries by keyword."""
+    """Search memory by keyword. Current facts only by default;
+    as_of asks what was true at that instant."""
     entries = await memory_service.search_memory(
         db, q, workspace_id=workspace.id, agent_id=agent_id,
         memory_type=memory_type, limit=limit,
+        as_of=as_of, include_superseded=include_superseded,
     )
     return [MemoryEntryResponse.model_validate(e) for e in entries]
+
+
+@router.post(
+    "/workspaces/{workspace_id}/memory/{entry_id}/supersede",
+    response_model=MemoryEntryResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def supersede_memory_entry(
+    entry_id: UUID,
+    payload: dict = Body(...),
+    workspace: WorkspaceRow = Depends(
+        workspace_access(minimum_role=MembershipRole.MEMBER)
+    ),
+    db: AnyDB = Depends(get_db),
+):
+    """Replace a fact with a newer one. The old entry stays as
+    history with valid_to set; search stops returning it."""
+    entry = await memory_service.get_entry(db, entry_id)
+    if entry is None or str(entry.get("workspace_id") or "") != str(workspace.id):
+        raise HTTPException(status_code=404, detail="Memory entry not found")
+    try:
+        new_entry = await memory_service.supersede_entry(
+            db, entry, str(payload.get("content") or "")
+        )
+    except memory_service.MemoryError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return MemoryEntryResponse.model_validate(new_entry)
 
 
 @router.delete(

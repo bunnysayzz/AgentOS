@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { forecastLabel } from './AgentImprovements'
+import { forecastLabel, trifectaLabel } from './AgentImprovements'
 
 describe('forecastLabel', () => {
   it('shows range and sample count', () => {
@@ -20,5 +20,13 @@ describe('forecastLabel', () => {
         over_budget: false,
       }),
     ).toContain('Price unknown')
+  })
+})
+
+describe('trifectaLabel', () => {
+  it('names the full trifecta plainly', () => {
+    expect(trifectaLabel('trifecta')).toContain('All three legs present')
+    expect(trifectaLabel('watch')).toContain('Two of three')
+    expect(trifectaLabel('ok')).toContain('No trifecta')
   })
 })

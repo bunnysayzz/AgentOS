@@ -18,6 +18,9 @@ export interface RunSchedule {
   cron?: string | null
   timezone: string
   next_run_at?: string | null
+  next_runs?: string[]
+  overlap_policy?: 'parallel' | 'skip' | 'queue'
+  queued_overlap?: boolean
   enabled: boolean
   last_run_at?: string | null
   last_run_id?: string | null
@@ -65,6 +68,7 @@ export default function RunSchedules({
   const [runAt, setRunAt] = useState('')
   const [cron, setCron] = useState('0 9 * * *')
   const [timezone, setTimezone] = useState('UTC')
+  const [overlapPolicy, setOverlapPolicy] = useState<'parallel' | 'skip' | 'queue'>('skip')
 
   const queryKey = keys.runSchedules(wsId, targetType, targetId)
   const { data, isLoading } = useQuery({
@@ -89,6 +93,7 @@ export default function RunSchedules({
         input: input.trim(),
         schedule_type: scheduleType,
         timezone,
+        overlap_policy: overlapPolicy,
       }
       if (scheduleType === 'once') {
         body.run_at = new Date(runAt).toISOString()
@@ -231,6 +236,18 @@ export default function RunSchedules({
               ))}
             </select>
           </div>
+          <div>
+            <label className="block text-sm font-medium mb-1.5">If the previous run is still going</label>
+            <select
+              value={overlapPolicy}
+              onChange={(e) => setOverlapPolicy(e.target.value as 'parallel' | 'skip' | 'queue')}
+              className="input-field w-full"
+            >
+              <option value="skip">Skip this run</option>
+              <option value="queue">Queue one run for when it finishes</option>
+              <option value="parallel">Run anyway, in parallel</option>
+            </select>
+          </div>
           <div className="flex gap-2">
             <button
               type="button"
@@ -272,10 +289,17 @@ export default function RunSchedules({
                       ? `Once at ${formatWhen(s.run_at)}`
                       : `Every ${s.cron} (${s.timezone})`}
                     {' · '}Next: {formatWhen(s.next_run_at)}
+                    {s.overlap_policy && s.overlap_policy !== 'parallel' && ` · Overlap: ${s.overlap_policy}`}
+                    {s.queued_overlap && ' · One run queued'}
                     {' · '}Runs: {s.run_count}
                     {s.last_run_at && ` · Last: ${formatWhen(s.last_run_at)}`}
                     {!s.enabled && ' · Disabled'}
                   </p>
+                  {(s.next_runs || []).length > 1 && (
+                    <p className="text-xs text-[var(--hatch-widget-muted)] mt-1">
+                      Next runs ({s.timezone}): {(s.next_runs || []).map((n) => formatWhen(n)).join(' · ')}
+                    </p>
+                  )}
                   {s.last_error && (
                     <p className="text-xs text-red-600 mt-1">{s.last_error}</p>
                   )}

@@ -53,6 +53,13 @@ class MemoryEntryResponse(BaseModel):
     importance_score: float | None
     pinned: bool = False
     review_status: str = "approved"
+    # Temporal memory: when this fact held true. valid_to set means
+    # a newer fact superseded it; history stays, search defaults to
+    # currently valid facts only.
+    valid_from: datetime | None = None
+    valid_to: datetime | None = None
+    superseded_by: UUID | None = None
+    supersedes: UUID | None = None
     edited_at: datetime | None = None
     metadata: dict | None = Field(None, validation_alias="entry_metadata")
     created_at: datetime
