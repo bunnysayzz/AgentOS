@@ -1,26 +1,36 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '@/stores/authStore'
 
-const { mockRequest, mockClientCtor } = vi.hoisted(() => {
+// The transport is a fetch helper now (graphql-request peer range
+// stops at graphql 16). Tests stub global fetch and keep the old
+// mockRequest shape: resolve with the GraphQL data object, or reject
+// with { response: { status, errors } } for an error answer.
+const { mockRequest, mockFetch } = vi.hoisted(() => {
   const mockRequest = vi.fn()
-  const mockClientCtor = vi.fn(function (
-    this: unknown,
-    _url: string,
-    _config?: unknown,
-  ) {
-    return { request: mockRequest }
+  const mockFetch = vi.fn(async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body || '{}'))
+    try {
+      const data = await mockRequest(body.query, body.variables)
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ data }),
+      } as Response
+    } catch (error) {
+      const res = (error as { response?: { status?: number; errors?: unknown } })
+        .response
+      const status = res?.status ?? 500
+      return {
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => ({ errors: res?.errors ?? [] }),
+      } as Response
+    }
   })
-  return { mockRequest, mockClientCtor }
+  return { mockRequest, mockFetch }
 })
 
-vi.mock('graphql-request', () => ({
-  GraphQLClient: mockClientCtor,
-  gql: (strings: TemplateStringsArray, ...values: unknown[]) =>
-    strings.reduce(
-      (acc, s, i) => acc + s + (values[i] !== undefined ? String(values[i]) : ''),
-      '',
-    ),
-}))
+vi.stubGlobal('fetch', mockFetch)
 
 vi.mock('@/services/api', () => ({
   refreshSessionToken: vi.fn(),
@@ -85,25 +95,21 @@ describe('graphql client', () => {
       isAuthenticated: false,
     })
     vi.clearAllMocks()
-    mockClientCtor.mockImplementation(function (
-      this: unknown,
-      _url: string,
-      _config?: unknown,
-    ) {
-      return { request: mockRequest }
-    })
   })
 
-  it('passes a fetch with a timeout to the client', async () => {
+  it('posts to the graphql endpoint with an abort signal', async () => {
     mockRequest.mockResolvedValue({ dashboardStats: { workspaceCount: 1 } })
 
     await fetchDashboardStats({ workspaceId: null, days: 7 })
 
     // A hung /graphql call used to hang the Dashboard on its skeleton
-    // forever: the client gets a fetch that aborts at 30s, like axios.
-    expect(mockClientCtor).toHaveBeenCalledWith(
+    // forever: the fetch carries a timeout abort signal, like axios.
+    expect(mockFetch).toHaveBeenCalledWith(
       getGraphQLUrlForTest(),
-      expect.objectContaining({ fetch: expect.any(Function) }),
+      expect.objectContaining({
+        method: 'POST',
+        signal: expect.any(AbortSignal),
+      }),
     )
   })
 
@@ -113,10 +119,10 @@ describe('graphql client', () => {
 
     await fetchDashboardStats({ workspaceId: null, days: 7 })
 
-    expect(mockClientCtor).toHaveBeenCalledWith(
+    expect(mockFetch).toHaveBeenCalledWith(
       getGraphQLUrlForTest(),
       expect.objectContaining({
-        headers: { Authorization: 'Bearer tok-123' },
+        headers: expect.objectContaining({ Authorization: 'Bearer tok-123' }),
       }),
     )
     expect(mockRequest).toHaveBeenCalledWith(
@@ -132,9 +138,11 @@ describe('graphql client', () => {
 
     await fetchWorkspaceStats({ workspaceId: 'ws-1' })
 
-    expect(mockClientCtor).toHaveBeenCalledWith(
+    expect(mockFetch).toHaveBeenCalledWith(
       getGraphQLUrlForTest(),
-      expect.objectContaining({ headers: {} }),
+      expect.objectContaining({
+        headers: { 'Content-Type': 'application/json' },
+      }),
     )
   })
 
@@ -170,10 +178,10 @@ describe('graphql client', () => {
     expect(refreshSessionToken).toHaveBeenCalledTimes(1)
     expect(logoutToLogin).not.toHaveBeenCalled()
     // The retry went out with the fresh token
-    expect(mockClientCtor).toHaveBeenLastCalledWith(
+    expect(mockFetch).toHaveBeenLastCalledWith(
       getGraphQLUrlForTest(),
       expect.objectContaining({
-        headers: { Authorization: 'Bearer fresh-tok' },
+        headers: expect.objectContaining({ Authorization: 'Bearer fresh-tok' }),
       }),
     )
   })
@@ -188,6 +196,43 @@ describe('graphql client', () => {
     ).rejects.toBeDefined()
     expect(refreshSessionToken).not.toHaveBeenCalled()
     expect(logoutToLogin).not.toHaveBeenCalled()
+  })
+
+  it('returns partial data when a nullable field errors', async () => {
+    // Guest dashboard: apiKeys is nullable and errors UNAUTHENTICATED
+    // while dashboardStats resolves. The data must survive.
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: { dashboardStats: { workspaceCount: 1 }, apiKeys: null },
+        errors: [
+          { message: 'Unauthenticated', extensions: { code: 'UNAUTHENTICATED' } },
+        ],
+      }),
+    } as Response)
+
+    const result = await fetchDashboardStats({ workspaceId: null, days: 7 })
+    expect(result).toEqual({ workspaceCount: 1 })
+    expect(refreshSessionToken).not.toHaveBeenCalled()
+  })
+
+  it('throws the parsed error shape when there is no data', async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 401,
+      json: async () => ({
+        errors: [
+          { message: 'Unauthenticated', extensions: { code: 'UNAUTHENTICATED' } },
+        ],
+      }),
+    } as Response)
+
+    await expect(
+      fetchDashboardStats({ workspaceId: null, days: 7 }),
+    ).rejects.toMatchObject({
+      response: { status: 401, errors: [{ message: 'Unauthenticated' }] },
+    })
   })
 
   it('logs out to the login page when the refresh fails', async () => {
