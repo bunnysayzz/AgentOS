@@ -2,6 +2,33 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.45 - 2026-12-23
+
+- GitHub link in the app itself: sidebar header and Settings About
+  link to the AgentOS repo for guests and signed-in users, on every
+  self-host.
+- Structured output validator: the agent edit form sets an output
+  JSON schema and retry limit. A broken schema is refused at save
+  time; a final answer that misses the schema is retried with the
+  problems listed, then the run fails and run detail shows the
+  validation result either way.
+- Typed state variables: workflow Overview declares state variables
+  as string, number, boolean, object, array or json. Transform
+  writes are checked against the declared type at run time, numeric
+  and boolean template strings are coerced, and a mismatch fails
+  the node naming the key and type.
+- Answer with receipts: run detail shows the tools used with trace
+  step links, knowledge citations, model, tokens, cost, duration
+  and output validation, all from stored trace data. Anything not
+  recorded says so.
+- Skill from success: a completed Playground run saves as a reusable
+  skill with instructions, model, tools and the example input that
+  worked, secrets stripped. Skills list on the Agents page and turn
+  back into agents in one click.
+- Agent behaviour diff: the Agents page compares two agents across
+  prompt, provider, model, tools, budget envelope, approval mode,
+  output schema, memory and knowledge, with differing fields marked.
+
 ## v0.4.44 - 2026-12-22
 
 - Dependabot majors (#321, #318): @sentry/react 11 with the old

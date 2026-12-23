@@ -17,6 +17,7 @@ import ExecutionGraphView from '@/components/ExecutionGraphView'
 import WorkflowCanvas from '@/pages/WorkflowCanvas'
 import { TriggerSettings } from '@/components/canvas/NodeInspector'
 import DraftReview from '@/components/DraftReview'
+import StateVariables from '@/components/StateVariables'
 import { toast } from '@/stores/toastStore'
 import { deletedWithUndo } from '@/utils/trash'
 import { cn } from '@/utils/cn'
@@ -36,7 +37,7 @@ export interface WF {
   schedule_cron?: string
   schedule_timezone?: string
   version?: number
-  dag_definition?: { nodes?: { id?: string; type?: string; name?: string; config?: unknown }[]; edges?: { source?: string; target?: string }[] }
+  dag_definition?: { nodes?: { id?: string; type?: string; name?: string; config?: unknown }[]; edges?: { source?: string; target?: string }[]; state_keys?: { key: string; type: string }[]; [key: string]: unknown }
   created_at: string
 }
 
@@ -284,6 +285,7 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
               Open canvas
             </button>
           </div>
+          <StateVariables wsId={wsId} workflow={wf} />
           <DraftReview
             title="Draft and publish changes"
             draftPath={`/workspaces/${wsId}/workflows/${wf.id}/draft`}

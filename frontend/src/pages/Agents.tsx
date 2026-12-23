@@ -14,6 +14,7 @@ import PageHeader from '@/components/PageHeader'
 import ItemIcon from '@/components/ItemIcon'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
+import AgentSkills, { AgentCompare } from '@/components/AgentSkills'
 import { SkeletonCard } from '@/components/Skeleton'
 import { ListErrorCard, StaleBadge } from '@/components/StaleBadge'
 import RequireWorkspace from '@/components/RequireWorkspace'
@@ -482,6 +483,8 @@ function AgentsContent({ wsId }: { wsId: string }) {
           ))}
         </div>
       )}
+      <AgentSkills wsId={wsId} isGuest={isGuest} />
+      <AgentCompare agents={list} />
       {showCreate && !isGuest && (
         <CreateModal
           title="Create Agent"

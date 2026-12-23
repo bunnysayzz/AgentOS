@@ -7,6 +7,7 @@ import {
   RefreshCwIcon,
 } from '@/components/Icons'
 import UpdateBanner from '@/components/UpdateBanner'
+import GithubLink from '@/components/GithubLink'
 import { keys } from '@/api/keys'
 import { fetchUpdateCheck, type UpdateCheck } from '@/services/updateCheck'
 
@@ -171,12 +172,13 @@ export default function AboutTab() {
               Version and update status for this instance
             </p>
           </div>
+          <GithubLink label className="ml-auto" />
           {!forbidden && (
             <button
               type="button"
               onClick={checkAgain}
               disabled={isFetching}
-              className="btn-secondary inline-flex items-center gap-2 text-sm disabled:opacity-50 ml-auto"
+              className="btn-secondary inline-flex items-center gap-2 text-sm disabled:opacity-50"
             >
               <RefreshCwIcon size={14} />
               Check again

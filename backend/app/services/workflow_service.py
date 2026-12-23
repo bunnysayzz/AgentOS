@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 WORKFLOW_STATIC_MAX_KEYS = 100
 WORKFLOW_STATIC_MAX_VALUE_BYTES = 4096
 # Types a declared flow-state key (dag_definition.state_keys) may carry.
-STATE_KEY_TYPES = ("string", "number", "boolean", "object", "array")
+STATE_KEY_TYPES = ("string", "number", "boolean", "object", "array", "json")
 
 
 # ─── Errors ──────────────────────────────────────────
@@ -890,6 +890,73 @@ def _validate_state_keys(dag: dict, errors: list[str]) -> None:
                 f"state_keys entry '{key}': type must be one of "
                 f"{', '.join(STATE_KEY_TYPES)}, got '{entry.get('type')}'"
             )
+
+
+def declared_state_types(dag: dict | None) -> dict[str, str]:
+    """Declared flow-state keys mapped to their declared type."""
+    out: dict[str, str] = {}
+    for entry in (dag or {}).get("state_keys") or []:
+        if isinstance(entry, dict) and entry.get("key"):
+            out[str(entry["key"])] = str(entry.get("type") or "").strip().lower()
+    return out
+
+
+def coerce_state_value(key: str, declared: str, value):
+    """Check one flow-state write against its declared type.
+
+    Returns (ok, stored_value, error). Template rendering produces
+    strings, so a numeric or boolean string for a number or boolean
+    key is coerced to the real type instead of rejected; anything
+    else that does not match is a clear error naming the key, the
+    declared type and what arrived. ``json`` means a structured
+    value (object or array); a JSON string that parses to one is
+    stored parsed.
+    """
+    import json as _json
+
+    def bad():
+        got = type(value).__name__ if value is not None else "null"
+        return False, None, (
+            f"state variable '{key}' is declared {declared} but the "
+            f"workflow wrote {got}: {str(value)[:80]!r}"
+        )
+
+    if declared == "string":
+        return (True, value, None) if isinstance(value, str) else bad()
+    if declared == "number":
+        if isinstance(value, bool):
+            return bad()
+        if isinstance(value, (int, float)):
+            return True, value, None
+        if isinstance(value, str):
+            try:
+                number = float(value.strip())
+            except ValueError:
+                return bad()
+            return True, int(number) if number.is_integer() else number, None
+        return bad()
+    if declared == "boolean":
+        if isinstance(value, bool):
+            return True, value, None
+        if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+            return True, value.strip().lower() == "true", None
+        return bad()
+    if declared == "object":
+        return (True, value, None) if isinstance(value, dict) else bad()
+    if declared == "array":
+        return (True, value, None) if isinstance(value, list) else bad()
+    if declared == "json":
+        if isinstance(value, (dict, list)):
+            return True, value, None
+        if isinstance(value, str):
+            try:
+                parsed = _json.loads(value)
+            except ValueError:
+                return bad()
+            if isinstance(parsed, (dict, list)):
+                return True, parsed, None
+        return bad()
+    return True, value, None
 
 
 # ─── Webhook triggers ────────────────────────────

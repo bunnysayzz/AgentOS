@@ -77,7 +77,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   const { canAdmin } = useWorkspaceRole(wsId)
   const [chatAgent, setChatAgent] = useState<DemoAgent | null>(null)
   const [showEdit, setShowEdit] = useState(false)
-  const [editForm, setEditForm] = useState({ name: '', description: '', model_name: '', system_prompt: '', memory_mode: 'off', prompt_version: '', knowledge_enabled: false, envelope_enabled: false, envelope_downgrade_at_pct: '', envelope_fallback_model: '', envelope_fallback_provider: '', envelope_partial_at_cap: false })
+  const [editForm, setEditForm] = useState({ name: '', description: '', model_name: '', system_prompt: '', memory_mode: 'off', prompt_version: '', knowledge_enabled: false, envelope_enabled: false, envelope_downgrade_at_pct: '', envelope_fallback_model: '', envelope_fallback_provider: '', envelope_partial_at_cap: false, output_schema_text: '', output_max_retries: '2', output_schema_error: '' })
   const { id: agentId, workspaceId: paramWsId } = useParams<{ id?: string; workspaceId?: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const tabParam = searchParams.get('tab')
@@ -188,8 +188,26 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   // The memory mode lives here so an agent created with memory off
   // can get it turned on later without starting over.
   const { mutate: updateAgent, isPending: updating } = useMutation({
-    mutationFn: (d: typeof editForm) =>
-      api.patch(`/workspaces/${wsId}/agents/${agentId}`, {
+    mutationFn: (d: typeof editForm) => {
+      let outputSchema: Record<string, unknown> | null = null
+      const schemaText = d.output_schema_text.trim()
+      if (schemaText) {
+        let parsed: unknown
+        try {
+          parsed = JSON.parse(schemaText)
+        } catch {
+          throw new Error('Output schema must be valid JSON.')
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('Output schema must be a JSON object.')
+        }
+        outputSchema = parsed as Record<string, unknown>
+      }
+      const retries = Number(d.output_max_retries)
+      if (!Number.isInteger(retries) || retries < 0 || retries > 5) {
+        throw new Error('Output retries must be a whole number from 0 to 5.')
+      }
+      return api.patch(`/workspaces/${wsId}/agents/${agentId}`, {
         name: d.name,
         description: d.description,
         system_prompt: d.system_prompt,
@@ -201,6 +219,17 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
           memory_mode: d.memory_mode,
           memory_enabled: d.memory_mode !== 'off',
           knowledge_enabled: d.knowledge_enabled,
+          // Only write guardrails once a schema is set, or to clear
+          // an existing one. Untouched agents keep config as is.
+          ...(outputSchema || agent?.config?.guardrails
+            ? {
+                guardrails: {
+                  ...(agent?.config?.guardrails ?? {}),
+                  output_schema: outputSchema,
+                  output_max_retries: retries,
+                },
+              }
+            : {}),
           // Only write the envelope once it is on, or to turn an
           // existing one off. Untouched agents keep their config as is.
           ...(d.envelope_enabled || agent?.config?.budget_envelope
@@ -215,7 +244,8 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
               }
             : {}),
         },
-      }).then((r) => r.data),
+      }).then((r) => r.data)
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: keys.agents(wsId) })
       setShowEdit(false)
@@ -415,6 +445,11 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
           {agent.model_provider && <span className="chip">{agent.model_provider}</span>}
           <span className="chip">{agent.model_name}</span>
           <span className="chip">memory: {memoryMode}</span>
+          {agent.config?.guardrails?.output_schema && (
+            <span className="chip" data-testid="output-schema-chip" title="Final answers must match this JSON schema">
+              output schema on
+            </span>
+          )}
           {agent.prompt_id && <span className="chip" title="Runs the bound prompt version, not the raw system prompt text">Prompt v{agent.prompt_version ?? 'latest'}</span>}
           {!isGuest && (
             <button
@@ -433,6 +468,11 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
                   envelope_fallback_model: agent.config?.budget_envelope?.fallback_model ?? '',
                   envelope_fallback_provider: agent.config?.budget_envelope?.fallback_provider ?? '',
                   envelope_partial_at_cap: agent.config?.budget_envelope?.partial_at_cap === true,
+                  output_schema_text: agent.config?.guardrails?.output_schema
+                    ? JSON.stringify(agent.config.guardrails.output_schema, null, 2)
+                    : '',
+                  output_max_retries: String(agent.config?.guardrails?.output_max_retries ?? 2),
+                  output_schema_error: '',
                 })
                 setShowEdit(true)
               }}
@@ -896,6 +936,41 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
               </span>
             </span>
           </label>
+          <div className="space-y-2 rounded-xl border border-surface-700/40 p-3" data-testid="output-schema-fields">
+            <label htmlFor="edit-output-schema" className="block text-sm font-medium text-surface-300">
+              Output schema (JSON, optional)
+            </label>
+            <textarea
+              id="edit-output-schema"
+              data-testid="edit-output-schema"
+              value={editForm.output_schema_text}
+              onChange={(e) => setEditForm({ ...editForm, output_schema_text: e.target.value })}
+              placeholder={'{"type":"object","required":["answer"],"properties":{"answer":{"type":"string"}}}'}
+              className="input-field min-h-[96px] resize-y font-mono text-xs"
+              spellCheck={false}
+            />
+            <p className="text-[11px] text-surface-500">
+              When set, the final answer must be JSON matching this schema.
+              A miss is sent back to the model with the problems listed, up
+              to the retry limit, then the run fails and says why. Leave
+              empty for free text answers.
+            </p>
+            <div>
+              <label htmlFor="edit-output-retries" className="block text-xs font-medium text-surface-300 mb-1">
+                Retries after a failed check (0 to 5)
+              </label>
+              <input
+                id="edit-output-retries"
+                data-testid="edit-output-retries"
+                type="number"
+                min={0}
+                max={5}
+                value={editForm.output_max_retries}
+                onChange={(e) => setEditForm({ ...editForm, output_max_retries: e.target.value })}
+                className="input-field text-sm w-28"
+              />
+            </div>
+          </div>
           <div className="space-y-3 rounded-xl border border-surface-700/40 p-3" data-testid="budget-envelope-fields">
             <label className="flex items-start gap-2 text-sm text-surface-300">
               <input

@@ -188,10 +188,18 @@ export interface BudgetEnvelope {
   partial_at_cap?: boolean
 }
 
+export interface AgentGuardrails {
+  output_schema?: Record<string, unknown> | null
+  output_max_retries?: number
+  approval_mode?: string
+  [key: string]: unknown
+}
+
 export interface AgentConfig {
   memory_mode?: string
   memory_enabled?: boolean
   knowledge_enabled?: boolean
+  guardrails?: AgentGuardrails
   injected_secrets?: string[]
   budget_envelope?: BudgetEnvelope
   [key: string]: unknown

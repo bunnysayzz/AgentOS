@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom'
 import type { RunEvent } from '@/components/ChatInterface'
 import { ContextBudgetMeter, HandoffView, RunOutcomeButtons, type PublicRun, type PublicRunStep, type RunOutcome } from '@/components/RunList'
 import { cn } from '@/utils/cn'
-import { CopyIcon, CheckIcon } from '@/components/Icons'
+import { CopyIcon, CheckIcon, SparklesIcon } from '@/components/Icons'
+import RunReceipts from '@/components/RunReceipts'
 
 export interface RunUsage {
   prompt_tokens: number
@@ -68,6 +69,7 @@ export default function RunInspector({
   onDecision,
   decisionPending,
   onOutcome,
+  onSaveSkill,
 }: {
   runId: string | null
   status: string | null
@@ -86,10 +88,14 @@ export default function RunInspector({
   decisionPending?: boolean
   /** Mark the completed run accepted/rejected, or clear with null. */
   onOutcome?: (outcome: RunOutcome | null) => Promise<PublicRun | void>
+  /** Save this completed run as a reusable skill. */
+  onSaveSkill?: () => Promise<void>
 }) {
   const [copied, setCopied] = useState(false)
   const [outcomeOverride, setOutcomeOverride] = useState<{ runId: string; outcome: RunOutcome | null } | null>(null)
   const [outcomePending, setOutcomePending] = useState(false)
+  const [skillPending, setSkillPending] = useState(false)
+  const [skillSaved, setSkillSaved] = useState(false)
   const pendingApproval = trace?.pending_approval ?? null
   const [editedArgsText, setEditedArgsText] = useState('')
   const [editedArgsError, setEditedArgsError] = useState('')
@@ -342,6 +348,27 @@ export default function RunInspector({
         </div>
       )}
 
+      {trace?.receipts && <RunReceipts run={trace} />}
+
+      {status === 'completed' && runId && onSaveSkill && (
+        <button
+          type="button"
+          disabled={skillPending || skillSaved}
+          data-testid="save-as-skill"
+          className="btn-secondary inline-flex items-center gap-2 text-xs py-1.5 px-3 disabled:opacity-50"
+          onClick={() => {
+            setSkillPending(true)
+            onSaveSkill()
+              .then(() => setSkillSaved(true))
+              .catch(() => {})
+              .finally(() => setSkillPending(false))
+          }}
+        >
+          <SparklesIcon size={14} />
+          {skillSaved ? 'Saved as skill' : skillPending ? 'Saving skill...' : 'Save as skill'}
+        </button>
+      )}
+
       {displayUsage && (
         <div className="flex items-center gap-4 text-sm flex-wrap" data-testid="run-usage">
           <span>{displayUsage.total_tokens} tokens</span>
@@ -407,7 +434,7 @@ export default function RunInspector({
           <p className="microlabel mb-2">Stored trace</p>
           <ol className="space-y-1">
             {traceSteps.map((step, i) => (
-              <li key={step.seq ?? i} className="text-xs text-surface-300 flex items-start gap-2 flex-wrap">
+              <li key={step.seq ?? i} id={step.seq != null ? `run-step-${step.seq}` : undefined} className="text-xs text-surface-300 flex items-start gap-2 flex-wrap">
                 <span className="font-medium text-surface-200">{step.kind}</span>
                 {step.name ? <span>{step.name}</span> : null}
                 {step.tool_name ? <span className="font-mono">({step.tool_name})</span> : null}

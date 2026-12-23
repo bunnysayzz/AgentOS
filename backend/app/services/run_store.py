@@ -92,7 +92,7 @@ _RUN_CONTENT_KEYS = frozenset({
     "input_data", "output_data", "input_params",
     "tool_args", "tool_calls", "tool_steps", "args", "arguments",
     "content", "response", "messages", "checkpoint", "step_checkpoints",
-    "pending_approval", "approval_decision", "last_approval",
+    "pending_approval", "approval_decision", "last_approval", "citations",
     "handoff", "landing", "forked_from", "untrusted_content",
     "trigger_event", "attributes", "details",
     "session_id", "user_id", "outcome_by", "ip_address",
@@ -802,6 +802,50 @@ async def list_runs(
     return with_live_agent_names(db, page_rows), total
 
 
+def build_receipts(run: dict, steps: list[dict] | None) -> dict:
+    """Answer receipts: what actually produced this run's output.
+
+    Every field comes from stored run data, nothing is invented.
+    A field the run never recorded stays None and the UI shows it
+    as not recorded. Tool entries carry the trace step seq so the
+    UI can anchor back to the stored trace row.
+    """
+    steps = steps or []
+    tools_used = [
+        {
+            "tool": s.get("tool_name") or s.get("name"),
+            "status": s.get("status"),
+            "seq": s.get("seq"),
+            "duration_ms": s.get("duration_ms"),
+        }
+        for s in steps
+        if s.get("kind") == "tool"
+    ]
+    model = None
+    provider = None
+    for step in reversed(steps):
+        if step.get("kind") == "model" and step.get("model"):
+            model = step.get("model")
+            provider = step.get("provider")
+            break
+    if model is None:
+        model = run.get("_model") or run.get("model_name")
+        provider = run.get("_provider") or run.get("model_provider")
+    citations = run.get("citations")
+    return {
+        "tools_used": tools_used,
+        "citations": citations if isinstance(citations, list) else None,
+        "model": model,
+        "provider": provider,
+        "prompt_tokens": run.get("prompt_tokens"),
+        "completion_tokens": run.get("completion_tokens"),
+        "total_tokens": run.get("total_tokens"),
+        "cost_usd": run.get("cost_usd"),
+        "duration_ms": run.get("duration_ms"),
+        "output_validation": run.get("output_validation"),
+    }
+
+
 def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict] | None = None, db: AnyDB | None = None, redact_content: bool = False) -> dict:
     """The trace shape the API returns: run + every step in order.
 
@@ -888,6 +932,9 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
             if str(k).isdigit()
         ),
         "tool_verification": run.get("tool_verification"),
+        "output_validation": run.get("output_validation"),
+        "citations": run.get("citations"),
+        "receipts": build_receipts(run, steps),
         "approval_decision": run.get("approval_decision"),
         "last_approval": run.get("last_approval"),
         "created_at": run.get("created_at"),

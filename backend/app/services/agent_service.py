@@ -252,9 +252,36 @@ def _reject_secret_refs_in_prompt(text) -> None:
         )
 
 
+def _validate_guardrail_config(config) -> None:
+    """Reject a broken output schema at save time, not at run time."""
+    raw = (config or {}).get("guardrails") if isinstance(config, dict) else None
+    if not isinstance(raw, dict):
+        return
+    schema = raw.get("output_schema")
+    if schema is None:
+        return
+    from app.services import guardrails
+
+    problems = guardrails.validate_output_schema_definition(schema)
+    if problems:
+        raise AgentError(
+            "Invalid output schema: " + "; ".join(problems), status_code=400
+        )
+    retries = raw.get("output_max_retries")
+    if retries is not None and (
+        not isinstance(retries, int) or isinstance(retries, bool)
+        or retries < 0 or retries > 5
+    ):
+        raise AgentError(
+            "output_max_retries must be an integer between 0 and 5",
+            status_code=400,
+        )
+
+
 async def create_agent(db: AnyDB, workspace_id: str, agent_in: AgentCreate) -> dict:
     """Create a new agent within a workspace."""
     _reject_secret_refs_in_prompt(agent_in.system_prompt)
+    _validate_guardrail_config(agent_in.config)
     _validate_model_provider(agent_in.model_provider)
     await _validate_prompt_binding(
         db, str(workspace_id), agent_in.prompt_id, agent_in.prompt_version
@@ -336,6 +363,8 @@ async def update_agent(db: AnyDB, agent: dict, agent_in: AgentUpdate) -> dict:
         update_data["status"] = AgentStatus(update_data["status"]).value
     if "system_prompt" in update_data:
         _reject_secret_refs_in_prompt(update_data.get("system_prompt"))
+    if "config" in update_data:
+        _validate_guardrail_config(update_data.get("config"))
     if "model_provider" in update_data and update_data.get("model_provider"):
         _validate_model_provider(update_data["model_provider"])
     if "prompt_id" in update_data or "prompt_version" in update_data:

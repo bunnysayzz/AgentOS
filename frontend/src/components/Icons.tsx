@@ -216,6 +216,12 @@ export const GoogleIcon = ({ className, size = 18 }: IconProps) => (
   </svg>
 )
 
+export const GithubIcon = ({ className, size = 18 }: IconProps) => (
+  <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+    <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55v-2.15c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.72-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.12 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.68 5.38-5.24 1.28.41.72 1.54v2.29c0 .3.2.67.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z" />
+  </svg>
+)
+
 export const CameraIcon = icon('CameraIcon', (
   <>
     <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
@@ -642,6 +648,25 @@ export const AlertCircleIcon = icon('AlertCircleIcon', (
     <circle cx="12" cy="12" r="10" />
     <path d="M12 8v4" />
     <path d="M12 16h.01" />
+  </>
+))
+
+export const ReceiptIcon = icon('ReceiptIcon', (
+  <>
+    <path d="M5 3h14v18l-2.3-1.5L14.4 21l-2.4-1.5L9.6 21l-2.3-1.5L5 21z" />
+    <path d="M8.5 8h7" />
+    <path d="M8.5 12h7" />
+    <path d="M8.5 16h4" />
+  </>
+))
+
+export const ScaleIcon = icon('ScaleIcon', (
+  <>
+    <path d="M12 4v16" />
+    <path d="M6 20h12" />
+    <path d="M12 6H5m7 0h7" />
+    <path d="M5 6l-2.5 6a3.6 3.6 0 0 0 5 0z" />
+    <path d="M19 6l-2.5 6a3.6 3.6 0 0 0 5 0z" />
   </>
 ))
 

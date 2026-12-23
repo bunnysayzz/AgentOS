@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import RunReceipts from '@/components/RunReceipts'
 
 export interface TypedHandoff {
   from_agent?: string
@@ -69,6 +70,21 @@ export interface PublicRun {
   landing?: { reason?: string | null; degraded_model?: string | null; next_action?: string | null } | null
   pending_approval?: { approval_id?: string; tool?: string; args?: Record<string, unknown>; reason?: string; stale_reasons?: string[] } | null
   tool_verification?: { checked?: boolean; tools_called?: string[]; problems?: string[] } | null
+  output_validation?: { checked?: boolean; valid?: boolean; problems?: string[]; retries?: number } | null
+  citations?: { n?: number; document_name?: string | null; heading?: string | null; excerpt?: string }[] | null
+  duration_ms?: number | null
+  receipts?: {
+    tools_used?: { tool?: string | null; status?: string | null; seq?: number | null; duration_ms?: number | null }[]
+    citations?: { n?: number; document_name?: string | null; heading?: string | null; excerpt?: string }[] | null
+    model?: string | null
+    provider?: string | null
+    prompt_tokens?: number | null
+    completion_tokens?: number | null
+    total_tokens?: number | null
+    cost_usd?: number | null
+    duration_ms?: number | null
+    output_validation?: { checked?: boolean; valid?: boolean; problems?: string[]; retries?: number } | null
+  } | null
   created_at?: string
 }
 
@@ -332,6 +348,7 @@ export default function RunList({
                     {onMakeTest && <button type="button" className="btn-secondary text-xs px-2 py-1" onClick={() => onMakeTest(run.run_id)}>Make test from run</button>}
                   </div>
                 )}
+                {full.receipts && <RunReceipts run={full} />}
                 {full.handoff && <HandoffView handoff={full.handoff} />}
                 {full.tool_verification?.checked && (full.tool_verification.problems || []).length > 0 && (
                   <p className="text-xs text-amber-500">{(full.tool_verification.problems || []).join(' ')}</p>
@@ -354,7 +371,7 @@ export default function RunList({
                     <p className="microlabel">Trace</p>
                     <ol className="space-y-1">
                       {full.steps!.map((step, i) => (
-                        <li key={step.seq ?? i} className="text-xs">
+                        <li key={step.seq ?? i} id={step.seq != null ? `run-step-${step.seq}` : undefined} className="text-xs">
                           <span className="font-medium">{step.kind}</span>
                           {step.name ? ` ${step.name}` : ''}
                           {step.tool_name ? ` (${step.tool_name})` : ''}
