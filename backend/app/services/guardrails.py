@@ -755,6 +755,59 @@ def validate_json_schema(instance, schema: dict, path: str = "$") -> list[str]:
     return problems
 
 
+def validate_output_schema_definition(schema) -> list[str]:
+    """Sanity-check an output schema at save time.
+
+    A broken schema saved silently would fail every run later with a
+    confusing message, so the agent save boundary rejects it here:
+    the schema must be an object, every ``type`` must be a known JSON
+    type, ``required`` a list of names, ``properties`` an object of
+    nested schemas, ``items`` a schema, ``enum`` a non-empty list.
+    """
+    problems: list[str] = []
+
+    def walk(node, path):
+        if not isinstance(node, dict):
+            problems.append(f"{path} must be an object")
+            return
+        expected = node.get("type")
+        if expected is not None and expected not in _JSON_TYPES:
+            problems.append(
+                f"{path}.type must be one of {', '.join(sorted(_JSON_TYPES))}, "
+                f"got '{expected}'"
+            )
+        required = node.get("required")
+        if required is not None and (
+            not isinstance(required, list)
+            or not all(isinstance(name, str) and name for name in required)
+        ):
+            problems.append(f"{path}.required must be a list of field names")
+        properties = node.get("properties")
+        if properties is not None:
+            if not isinstance(properties, dict):
+                problems.append(f"{path}.properties must be an object")
+            else:
+                for name, prop in properties.items():
+                    walk(prop, f"{path}.properties.{name}")
+        items = node.get("items")
+        if items is not None:
+            walk(items, f"{path}.items")
+        enum = node.get("enum")
+        if enum is not None and (not isinstance(enum, list) or not enum):
+            problems.append(f"{path}.enum must be a non-empty list")
+        for bound in ("minLength", "maxLength"):
+            if bound in node and not isinstance(node[bound], int):
+                problems.append(f"{path}.{bound} must be an integer")
+        for bound in ("minimum", "maximum"):
+            if bound in node and not isinstance(node[bound], (int, float)):
+                problems.append(f"{path}.{bound} must be a number")
+
+    if schema is None:
+        return problems
+    walk(schema, "output_schema")
+    return problems
+
+
 def validate_output(content: str, agent: dict | None) -> list[str]:
     """Check the final answer against the agent's output schema.
 

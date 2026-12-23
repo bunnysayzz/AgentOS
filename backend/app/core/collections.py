@@ -48,6 +48,7 @@ MODEL_REGISTRY = "model_registry"
 MCP_MARKETPLACE_COLLECTION = "mcp_marketplace"
 GALLERY_SNAPSHOTS = "gallery_snapshots"
 CORRECTION_LESSONS = "correction_lessons"
+AGENT_SKILLS = "agent_skills"
 ORDERS = "orders"
 
 # ─── Runs, costs, telemetry ────────────────────────────────────────
@@ -125,6 +126,7 @@ ALL_COLLECTIONS = frozenset(
         MCP_MARKETPLACE_COLLECTION,
         GALLERY_SNAPSHOTS,
         CORRECTION_LESSONS,
+        AGENT_SKILLS,
         ORDERS,
         RUNS,
         RUN_STEPS,

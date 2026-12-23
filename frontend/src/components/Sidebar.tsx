@@ -17,6 +17,7 @@ import { fetchSetupStatus } from '@/services/demo'
 import { instanceName } from '@/utils/setupFlags'
 import { keys } from '@/api/keys'
 import { preloadPage } from '@/utils/preloadPage'
+import GithubLink from '@/components/GithubLink'
 
 // ─── Navigation, grouped like industry tools (Overview / Build / …) ──
 
@@ -480,10 +481,11 @@ export default function Sidebar() {
       >
         {/* Logo - links home (dashboard for signed-in users, guest
             dashboard for guests; both render on "/"). */}
+        <div className={cn('flex items-center h-16 border-b border-white/[0.05] flex-shrink-0 gap-2', collapsed ? 'justify-center px-1' : 'px-4')}>
         <Link
           to="/"
           aria-label="AgentOS Studio - home"
-          className={cn('flex items-center h-16 border-b border-white/[0.05] flex-shrink-0', collapsed ? 'justify-center' : 'px-5')}
+          className="flex items-center min-w-0 flex-1"
         >
           <div className="flex items-center gap-3 min-w-0">
             <LogoIcon size={42} />
@@ -512,6 +514,8 @@ export default function Sidebar() {
             )}
           </div>
         </Link>
+        {!collapsed && <GithubLink />}
+        </div>
 
         {/* Search / Cmd+K - fixed height (12px top padding + 38px
             trigger) in both states: the trigger unmounts when

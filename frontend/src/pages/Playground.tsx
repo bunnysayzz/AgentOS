@@ -377,6 +377,16 @@ function PlaygroundContent({ wsId }: { wsId: string }) {
             targetLabel={selected.name}
             onDecision={(decision, editedArgs) => { if (runId) void handleRunDecision(decision, runId, editedArgs) }}
             decisionPending={decideMutation.isPending}
+            onSaveSkill={kind === 'agent' && !isGuest ? async () => {
+              if (!runId) return
+              try {
+                const skill = await api.post(`/workspaces/${wsId}/skills/from-run`, { run_id: runId }).then((r) => r.data)
+                toast.success('Skill saved', `"${skill?.name || 'Skill'}" is on the Agents page, ready to reuse.`)
+              } catch (err) {
+                toast.error('Could not save skill', apiErrorMessage(err))
+                throw err
+              }
+            } : undefined}
             onOutcome={async (outcome) => {
               if (!runId) return
               try {

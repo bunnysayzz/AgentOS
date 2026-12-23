@@ -1857,11 +1857,23 @@ async def run_agent_stream(
                 # must match the agent's output schema. A miss retries
                 # the model with the problems spelled out, up to the
                 # retry budget, then fails the run with a clear error.
-                problems = guardrails.validate_output(content, agent)
+                schema_problems = guardrails.validate_output(content, agent)
+                problems = list(schema_problems)
                 if guardrails.guardrail_config(agent).get("tool_verification", True):
                     problems += guardrails.verify_tool_claims(
                         content, list(tools) + list(extra_tools or []), tool_calls_out
                     )
+                # Recorded on the run either way, so run detail shows
+                # whether the final answer passed the schema check
+                # instead of the check staying invisible.
+                run["output_validation"] = {
+                    "checked": bool(
+                        guardrails.guardrail_config(agent).get("output_schema")
+                    ),
+                    "valid": not schema_problems,
+                    "problems": schema_problems,
+                    "retries": output_retries,
+                }
                 if not problems:
                     final_content = content
                     break

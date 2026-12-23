@@ -77,6 +77,9 @@ on the exact click, and the same capture pipeline lives in
 | MCP gateway | Custom MCP servers with Verify Connection, curated marketplace, SSRF guardrail |
 | GraphQL | The external invocation API at `/graphql`: outside clients and AIs run agents, orchestrators, teams and MCP tools with an API key. REST is internal only (below). Details: [docs/GRAPHQL.md](docs/GRAPHQL.md) |
 | Execution traces | Node-level tracing for agent, team, and workflow runs, with tokens and cost on every run |
+| Answer receipts | Run detail shows tools used, knowledge citations, model, tokens, cost, duration and output validation from the stored trace |
+| Skills | Save a completed run as a reusable skill (instructions, model, tools, example input, secrets stripped) and turn it back into an agent |
+| Typed state | Workflow state variables declare a type; writes that do not match fail the node with a clear error |
 | Telemetry | Event logging, audit trails, cost and duration dashboards |
 | Logs | Canonical log events with redaction, local tail and search, owner-configured sinks for OTLP, Loki, ClickHouse, OpenSearch, GCP, Azure, AWS, S3 and webhooks. Audit is never sampled. Details: [docs/LOGS.md](docs/LOGS.md) |
 | Evaluations | Test-case suites, LLM-judged runs, pass rates, regression detection |

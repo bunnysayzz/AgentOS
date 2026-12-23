@@ -1932,17 +1932,20 @@ async def _run_workflow_transform(
         dag = (execution.get("run_definition") or {}).get("dag_definition") or (
             (workflow or {}).get("dag_definition") or {}
         )
-        declared = {
-            str(e.get("key"))
-            for e in (dag.get("state_keys") or [])
-            if isinstance(e, dict) and e.get("key")
-        }
+        declared = workflow_service.declared_state_types(dag)
         if declared:
             state = context.setdefault("state", {})
             if isinstance(state, dict):
                 for key, value in written.items():
                     if key in declared:
-                        state[key] = value
+                        ok, stored, error = workflow_service.coerce_state_value(
+                            key, declared[key], value
+                        )
+                        if not ok:
+                            raise ValueError(error)
+                        state[key] = stored
+                        written[key] = stored
+                        output[key] = stored
         if config.get("write_static") and workflow is not None:
             # A failed write fails the node: the run must not claim the
             # value persisted when it did not. Fields already written
