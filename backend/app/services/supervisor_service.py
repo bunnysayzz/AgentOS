@@ -530,7 +530,7 @@ async def run_team(
         "prompt_tokens": usage["prompt_tokens"] + sum(c["usage"]["prompt_tokens"] for c in child_runs),
         "completion_tokens": usage["completion_tokens"] + sum(c["usage"]["completion_tokens"] for c in child_runs),
         "total_tokens": usage["total_tokens"] + sum(c["usage"]["total_tokens"] for c in child_runs),
-        "cost_usd": round(usage["cost_usd"] + sum(c["usage"]["cost_usd"] for c in child_runs), 6),
+        "cost_usd": round(usage["cost_usd"] + sum(c["usage"]["cost_usd"] for c in child_runs), 8),
     }
     return {
         "team_run_id": str(run["id"]),

@@ -80,6 +80,7 @@ on the exact click, and the same capture pipeline lives in
 | Answer receipts | Run detail shows tools used, knowledge citations, model, tokens, cost, duration and output validation from the stored trace |
 | Skills | Save a completed run as a reusable skill from the Playground or the agent run list (instructions, model, tools, example input, secrets stripped) and turn it back into an agent |
 | Typed state | Workflow state variables declare a type; writes that do not match fail the node with a clear error |
+| Governance | MCP tool pins with re-approval on change and argument policy, policy simulator with promote and rollback, cost reconcile against the provider bill with anomaly flags, A2A agent card and delegated tasks, OTel trace ingest, incident kill switch with evidence pack, per-agent identity with delegation chain. Details: [docs/GOVERNANCE.md](docs/GOVERNANCE.md) |
 | Telemetry | Event logging, audit trails, cost and duration dashboards |
 | Logs | Canonical log events with redaction, local tail and search, owner-configured sinks for OTLP, Loki, ClickHouse, OpenSearch, GCP, Azure, AWS, S3 and webhooks. Audit is never sampled. Details: [docs/LOGS.md](docs/LOGS.md) |
 | Evaluations | Test-case suites, LLM-judged runs, pass rates, regression detection |

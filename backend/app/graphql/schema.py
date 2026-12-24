@@ -52,6 +52,24 @@ from strawberry.types import Info
 
 from app.core.config import settings
 from app.graphql.context import GraphQLContext
+from app.graphql.governance import (
+    resolve_a2a_task,
+    resolve_agent_card,
+    resolve_agent_identity,
+    resolve_delegate_a2a_task,
+    resolve_evidence_pack,
+    resolve_governance,
+    resolve_ingest_external_trace,
+    resolve_kill_target,
+    resolve_promote_policy,
+    resolve_reapprove_mcp_tool,
+    resolve_reconcile_costs,
+    resolve_restore_agent_identity,
+    resolve_restore_target,
+    resolve_revoke_agent_identity,
+    resolve_rollback_policy,
+    resolve_simulate_policy,
+)
 from app.graphql.extensions import (
     AuthenticatedIntrospectionExtension,
     QuotaErrorExtension,
@@ -1966,6 +1984,40 @@ class Query:
         return await resolve_user_lookup(info, email)
 
 
+    # ─── Batch 10 governance (#409 to #414) ───────────────
+
+    @strawberry.field
+    async def governance(
+        self, info: Info[GraphQLContext, None], workspace_id: strawberry.ID
+    ) -> JSON:
+        """Quarantines, changed MCP tools, policy versions, cost truth."""
+        return await resolve_governance(info, str(workspace_id))
+
+    @strawberry.field
+    async def agent_card(
+        self, info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID, agent_id: strawberry.ID,
+    ) -> JSON:
+        """A2A agent card for one agent."""
+        return await resolve_agent_card(info, str(workspace_id), str(agent_id))
+
+    @strawberry.field
+    async def a2a_task(
+        self, info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID, task_id: strawberry.ID,
+    ) -> JSON:
+        """Poll a delegated A2A task."""
+        return await resolve_a2a_task(info, str(workspace_id), str(task_id))
+
+    @strawberry.field
+    async def agent_identity(
+        self, info: Info[GraphQLContext, None],
+        workspace_id: strawberry.ID, agent_id: strawberry.ID,
+    ) -> JSON:
+        """Per-agent identity metadata. Never the token value."""
+        return await resolve_agent_identity(info, str(workspace_id), str(agent_id))
+
+
 @strawberry.type
 class Mutation:
     """PR 7: first mutations. PR 8: every remaining mutation.
@@ -3420,6 +3472,123 @@ class Mutation:
     async def reset_demo(self, info: Info[GraphQLContext, None]) -> DemoSeedPayload:
         """Reset the public demo. REST twin: POST /demo/reset (superuser)."""
         return await resolve_reset_demo(info)
+
+
+    # ─── Batch 10 governance (#409 to #414) ───────────────
+
+    @strawberry.field
+    async def simulate_policy(
+        self, info: Info[GraphQLContext, None], workspace_id: strawberry.ID,
+        candidate: JSON, agent_id: strawberry.ID | None = None,
+        limit: int = 50,
+    ) -> JSON:
+        """Dry-run a candidate policy on past runs. Nothing executes."""
+        return await resolve_simulate_policy(
+            info, str(workspace_id), candidate,
+            str(agent_id) if agent_id else None, limit)
+
+    @strawberry.field
+    async def promote_policy(
+        self, info: Info[GraphQLContext, None], workspace_id: strawberry.ID,
+        policy: JSON, agent_id: strawberry.ID | None = None,
+        note: str | None = None,
+    ) -> JSON:
+        """Apply a policy with a version note (admin)."""
+        return await resolve_promote_policy(
+            info, str(workspace_id), policy,
+            str(agent_id) if agent_id else None, note)
+
+    @strawberry.field
+    async def rollback_policy(
+        self, info: Info[GraphQLContext, None], workspace_id: strawberry.ID
+    ) -> JSON:
+        """Roll back to the previous policy version (admin)."""
+        return await resolve_rollback_policy(info, str(workspace_id))
+
+    @strawberry.field
+    async def kill_target(
+        self, info: Info[GraphQLContext, None], workspace_id: strawberry.ID,
+        kind: str, target_id: str, target_name: str | None = None,
+        reason: str | None = None,
+    ) -> JSON:
+        """Incident kill switch: agent, tool, connector, or api_key."""
+        return await resolve_kill_target(
+            info, str(workspace_id), kind, target_id, target_name, reason)
+
+    @strawberry.field
+    async def restore_target(
+        self, info: Info[GraphQLContext, None], workspace_id: strawberry.ID,
+        quarantine_id: strawberry.ID,
+    ) -> JSON:
+        """Restore a quarantined target (admin)."""
+        return await resolve_restore_target(
+            info, str(workspace_id), str(quarantine_id))
+
+    @strawberry.field
+    async def evidence_pack(
+        self, info: Info[GraphQLContext, None], workspace_id: strawberry.ID,
+        date_from: str | None = None, date_to: str | None = None,
+    ) -> JSON:
+        """Incident evidence pack, secrets redacted, with checksum."""
+        return await resolve_evidence_pack(
+            info, str(workspace_id), date_from, date_to)
+
+    @strawberry.field
+    async def reconcile_costs(
+        self, info: Info[GraphQLContext, None], workspace_id: strawberry.ID,
+        provider: str, provider_total_usd: float | None = None,
+        date: str | None = None, model: str | None = None,
+        threshold_pct: float = 5.0,
+    ) -> JSON:
+        """Reconcile our ledger against the provider total."""
+        return await resolve_reconcile_costs(
+            info, str(workspace_id), provider, provider_total_usd,
+            date, model, threshold_pct)
+
+    @strawberry.field
+    async def delegate_a2a_task(
+        self, info: Info[GraphQLContext, None], workspace_id: strawberry.ID,
+        agent_id: strawberry.ID, message: str,
+    ) -> JSON:
+        """A2A delegated task, same budget and approval gate."""
+        return await resolve_delegate_a2a_task(
+            info, str(workspace_id), str(agent_id), message)
+
+    @strawberry.field
+    async def ingest_external_trace(
+        self, info: Info[GraphQLContext, None], workspace_id: strawberry.ID,
+        payload: JSON,
+    ) -> JSON:
+        """OTel GenAI trace ingest, marked external in the trace view."""
+        return await resolve_ingest_external_trace(
+            info, str(workspace_id), payload)
+
+    @strawberry.field
+    async def revoke_agent_identity(
+        self, info: Info[GraphQLContext, None], workspace_id: strawberry.ID,
+        agent_id: strawberry.ID,
+    ) -> JSON:
+        """Revoke an agent identity; the next call fails."""
+        return await resolve_revoke_agent_identity(
+            info, str(workspace_id), str(agent_id))
+
+    @strawberry.field
+    async def restore_agent_identity(
+        self, info: Info[GraphQLContext, None], workspace_id: strawberry.ID,
+        agent_id: strawberry.ID,
+    ) -> JSON:
+        """Restore a revoked agent identity (admin)."""
+        return await resolve_restore_agent_identity(
+            info, str(workspace_id), str(agent_id))
+
+    @strawberry.field
+    async def reapprove_mcp_tool(
+        self, info: Info[GraphQLContext, None], workspace_id: strawberry.ID,
+        server_id: strawberry.ID, tool_name: str,
+    ) -> JSON:
+        """Re-approve a changed MCP tool pin (admin)."""
+        return await resolve_reapprove_mcp_tool(
+            info, str(workspace_id), str(server_id), tool_name)
 
 def _build_schema() -> strawberry.Schema:
     # Introspection is open to signed-in and API-key callers so an

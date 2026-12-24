@@ -238,6 +238,8 @@ class CustomMCPServerResponse(BaseModel):
     enabled: bool = True
     tool_count: int | None = None
     tools: list[dict] | None = None
+    tool_pins: dict = {}
+    tool_arg_policies: dict = {}
     health: str = "unknown"
     last_tested_at: str | None = None
     last_error: str | None = None
@@ -250,3 +252,4 @@ class CustomMCPServerTestResult(BaseModel):
     success: bool
     message: str
     tools: list[dict] = []
+    changed_tools: list[str] = []

@@ -219,8 +219,8 @@ def cost_forecast(
             "basis": basis,
             "sample_count": len(sample),
             "confidence": "low" if len(sample) < 5 else "medium" if len(sample) < 20 else "high",
-            "p50_cost_usd": round(p50_cost, 6),
-            "p90_cost_usd": round(p90_cost, 6),
+            "p50_cost_usd": round(p50_cost, 8),
+            "p90_cost_usd": round(p90_cost, 8),
             "p50_tokens": int(_percentile(tokens, 50)),
             "p90_tokens": int(_percentile(tokens, 90)),
             "price_known": any(c > 0 for c in costs),
@@ -235,7 +235,7 @@ def cost_forecast(
             p90 = input_tokens / 1000 * price["input"] + 2000 / 1000 * price["output"]
             result = {
                 "basis": basis, "sample_count": 0, "confidence": "low",
-                "p50_cost_usd": round(p50, 6), "p90_cost_usd": round(p90, 6),
+                "p50_cost_usd": round(p50, 8), "p90_cost_usd": round(p90, 8),
                 "p50_tokens": input_tokens + 500, "p90_tokens": input_tokens + 2000,
                 "price_known": True,
             }

@@ -1466,7 +1466,7 @@ async def compute_test_preflight(
             }
             for n in write_nodes
         ],
-        "estimate_usd": round(estimate, 6),
+        "estimate_usd": round(estimate, 8),
         "budget": {
             "monthly_limit_usd": monthly_limit,
             "monthly_spent_usd": monthly_spent,

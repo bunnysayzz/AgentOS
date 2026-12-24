@@ -1562,6 +1562,18 @@ type Mutation {
   demoChat(agentId: ID!, messages: [DemoChatMessageInput!]!): DemoChatPayload!
   seedDemo: DemoSeedPayload!
   resetDemo: DemoSeedPayload!
+  simulatePolicy(workspaceId: ID!, candidate: JSON!, agentId: ID = null, limit: Int! = 50): JSON!
+  promotePolicy(workspaceId: ID!, policy: JSON!, agentId: ID = null, note: String = null): JSON!
+  rollbackPolicy(workspaceId: ID!): JSON!
+  killTarget(workspaceId: ID!, kind: String!, targetId: String!, targetName: String = null, reason: String = null): JSON!
+  restoreTarget(workspaceId: ID!, quarantineId: ID!): JSON!
+  evidencePack(workspaceId: ID!, dateFrom: String = null, dateTo: String = null): JSON!
+  reconcileCosts(workspaceId: ID!, provider: String!, providerTotalUsd: Float = null, date: String = null, model: String = null, thresholdPct: Float! = 5): JSON!
+  delegateA2aTask(workspaceId: ID!, agentId: ID!, message: String!): JSON!
+  ingestExternalTrace(workspaceId: ID!, payload: JSON!): JSON!
+  revokeAgentIdentity(workspaceId: ID!, agentId: ID!): JSON!
+  restoreAgentIdentity(workspaceId: ID!, agentId: ID!): JSON!
+  reapproveMcpTool(workspaceId: ID!, serverId: ID!, toolName: String!): JSON!
 }
 
 type Orchestrator {
@@ -1910,6 +1922,10 @@ type Query {
   users(first: Int = null, after: String = null, last: Int = null, before: String = null): UserCountedConnection!
   user(id: ID!): User!
   userLookup(email: String!): User!
+  governance(workspaceId: ID!): JSON!
+  agentCard(workspaceId: ID!, agentId: ID!): JSON!
+  a2aTask(workspaceId: ID!, taskId: ID!): JSON!
+  agentIdentity(workspaceId: ID!, agentId: ID!): JSON!
 }
 
 type RecentRun {

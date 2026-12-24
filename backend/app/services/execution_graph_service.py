@@ -172,7 +172,7 @@ async def _run_totals(db: AnyDB, execution_id: str) -> tuple[int, float, int]:
         if execution is not None and execution.get("duration_ms"):
             total_duration = execution.get("duration_ms") or 0
 
-    return total_duration, round(total_cost, 6), total_tokens
+    return total_duration, round(total_cost, 8), total_tokens
 
 
 async def get_execution_graph(db: AnyDB, execution_id: str) -> tuple[list[dict], dict]:
@@ -197,7 +197,7 @@ async def get_execution_graph(db: AnyDB, execution_id: str) -> tuple[list[dict],
 
     stats = {
         "total_duration_ms": total_duration,
-        "total_cost_usd": round(total_cost, 6),
+        "total_cost_usd": round(total_cost, 8),
         "total_tokens": total_tokens,
         "node_count": len(nodes),
         "by_status": {},
@@ -420,13 +420,13 @@ async def get_execution_trace(db: AnyDB, execution_id: str) -> dict | None:
         c.get("total_tokens") or 0 for c in llm_calls if not c.get("is_error")
     )
     ledger_cost = round(
-        float(sum(c.get("cost_usd") or 0 for c in llm_calls if not c.get("is_error"))), 6
+        float(sum(c.get("cost_usd") or 0 for c in llm_calls if not c.get("is_error"))), 8
     )
     run_tokens = sum(r.get("total_tokens") or 0 for r in runs)
-    run_cost = round(float(sum(r.get("cost_usd") or 0 for r in runs)), 6)
-    graph_cost = round(graph_stats.get("total_cost_usd") or 0.0, 6)
+    run_cost = round(float(sum(r.get("cost_usd") or 0 for r in runs)), 8)
+    graph_cost = round(graph_stats.get("total_cost_usd") or 0.0, 8)
     graph_tokens = graph_stats.get("total_tokens") or 0
-    event_cost = round(float(sum(e.get("cost_usd") or 0 for e in events)), 6)
+    event_cost = round(float(sum(e.get("cost_usd") or 0 for e in events)), 8)
 
     return {
         "execution_id": str(execution_id),

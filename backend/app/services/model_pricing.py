@@ -54,8 +54,8 @@ from app.core.collections import MODEL_REGISTRY
 # prices as gpt-4o-mini) by longest-prefix match.
 MODEL_PRICING: dict[str, dict[str, float]] = {
     # OpenAI
-    "gpt-4o": {"input": 0.0025, "output": 0.01},
-    "gpt-4o-mini": {"input": 0.00015, "output": 0.0006},
+    "gpt-4o": {"input": 0.0025, "output": 0.01, "cache_read": 0.00125},
+    "gpt-4o-mini": {"input": 0.00015, "output": 0.0006, "cache_read": 0.000075},
     "gpt-4.1": {"input": 0.002, "output": 0.008},
     "gpt-4.1-mini": {"input": 0.0004, "output": 0.0016},
     "gpt-4.1-nano": {"input": 0.0001, "output": 0.0004},
@@ -71,17 +71,17 @@ MODEL_PRICING: dict[str, dict[str, float]] = {
     "claude-3-5-sonnet": {"input": 0.003, "output": 0.015},
     "claude-3-7-sonnet": {"input": 0.003, "output": 0.015},
     "claude-sonnet-4": {"input": 0.003, "output": 0.015},
-    "claude-sonnet-4-5": {"input": 0.003, "output": 0.015},
+    "claude-sonnet-4-5": {"input": 0.003, "output": 0.015, "cache_read": 0.0003, "cache_write": 0.00375},
     "claude-opus-4": {"input": 0.015, "output": 0.075},
     "claude-opus-4-1": {"input": 0.015, "output": 0.075},
-    "claude-haiku-4-5": {"input": 0.001, "output": 0.005},
+    "claude-haiku-4-5": {"input": 0.001, "output": 0.005, "cache_read": 0.0001, "cache_write": 0.00125},
     "claude-3-haiku": {"input": 0.00025, "output": 0.00125},
     "claude-3-opus": {"input": 0.015, "output": 0.075},
     # Google Gemini
     "gemini-1.5-pro": {"input": 0.00125, "output": 0.005},
     "gemini-1.5-flash": {"input": 0.000075, "output": 0.0003},
     "gemini-2.0-flash": {"input": 0.0001, "output": 0.0004},
-    "gemini-2.5-flash": {"input": 0.0003, "output": 0.0025},
+    "gemini-2.5-flash": {"input": 0.0003, "output": 0.0025, "cache_read": 0.000075},
     "gemini-2.5-pro": {"input": 0.00125, "output": 0.01},
     # DeepSeek
     "deepseek-chat": {"input": 0.00014, "output": 0.00028},
@@ -221,6 +221,94 @@ def lookup_pricing(model_name: str) -> dict[str, float] | None:
     return None
 
 
+
+# Bucket rates when the table row has no explicit one (#411). Cache
+# reads are about a tenth of input at Anthropic and Google, half at
+# OpenAI; cache writes about 1.25x input at Anthropic; reasoning
+# tokens bill at the output rate everywhere they are reported. The
+# explicit rows above win; these defaults only fill gaps, and the
+# breakdown says which rate priced each bucket.
+_BUCKET_DEFAULTS = {"cache_read": 0.1, "cache_write": 1.25}
+
+
+def usage_buckets(usage: dict | None) -> dict:
+    """Normalize provider usage into cache/reasoning buckets.
+
+    OpenAI: prompt_tokens_details.cached_tokens (subset of prompt),
+    completion_tokens_details.reasoning_tokens (subset of completion).
+    Anthropic: cache_read_input_tokens / cache_creation_input_tokens
+    (the caller folds them into prompt_tokens). Google:
+    cachedContentTokenCount / thoughtsTokenCount, also passed through
+    as cache_read_tokens / reasoning_tokens by the caller.
+    """
+    usage = usage or {}
+    prompt_details = usage.get("prompt_tokens_details") or {}
+    completion_details = usage.get("completion_tokens_details") or {}
+    def _int(*values):
+        for value in values:
+            if isinstance(value, (int, float)) and value > 0:
+                return int(value)
+        return 0
+    return {
+        "cache_read_tokens": _int(
+            usage.get("cache_read_tokens"), usage.get("cache_read_input_tokens"),
+            usage.get("cachedContentTokenCount"), prompt_details.get("cached_tokens")),
+        "cache_write_tokens": _int(
+            usage.get("cache_write_tokens"), usage.get("cache_creation_input_tokens")),
+        "reasoning_tokens": _int(
+            usage.get("reasoning_tokens"), usage.get("thoughtsTokenCount"),
+            completion_details.get("reasoning_tokens")),
+    }
+
+
+def _bucket_rates(pricing: dict, overrides: dict | None) -> dict:
+    overrides = overrides or {}
+    input_price = float(overrides.get("input_price_per_1k") or pricing.get("input") or 0.0)
+    output_price = float(overrides.get("output_price_per_1k") or pricing.get("output") or 0.0)
+    return {
+        "input": input_price,
+        "output": output_price,
+        "cache_read": float(
+            overrides.get("cache_read_price_per_1k")
+            or pricing.get("cache_read")
+            or input_price * _BUCKET_DEFAULTS["cache_read"]),
+        "cache_write": float(
+            overrides.get("cache_write_price_per_1k")
+            or pricing.get("cache_write")
+            or input_price * _BUCKET_DEFAULTS["cache_write"]),
+        "reasoning": float(
+            overrides.get("reasoning_price_per_1k")
+            or pricing.get("reasoning")
+            or output_price),
+    }
+
+
+def _priced(prompt_tokens, completion_tokens, rates, buckets):
+    """Bucket math: bucket tokens are subsets of the totals, priced
+    at their own rate instead of the plain input/output rate."""
+    cache_read = min(buckets["cache_read_tokens"], prompt_tokens)
+    cache_write = min(buckets["cache_write_tokens"],
+                      max(prompt_tokens - cache_read, 0))
+    reasoning = min(buckets["reasoning_tokens"], completion_tokens)
+    plain_input = max(prompt_tokens - cache_read - cache_write, 0)
+    plain_output = max(completion_tokens - reasoning, 0)
+    parts = {
+        "input_usd": plain_input / 1000 * rates["input"],
+        "cache_read_usd": cache_read / 1000 * rates["cache_read"],
+        "cache_write_usd": cache_write / 1000 * rates["cache_write"],
+        "output_usd": plain_output / 1000 * rates["output"],
+        "reasoning_usd": reasoning / 1000 * rates["reasoning"],
+    }
+    breakdown = {k: round(v, 8) for k, v in parts.items()}
+    breakdown["buckets"] = {
+        "cache_read_tokens": cache_read,
+        "cache_write_tokens": cache_write,
+        "reasoning_tokens": reasoning,
+    }
+    breakdown["rates_per_1k"] = rates
+    return round(sum(parts.values()), 8), breakdown
+
+
 def calculate_cost_detailed(
     model_name: str,
     prompt_tokens: int,
@@ -228,6 +316,7 @@ def calculate_cost_detailed(
     overrides: dict | None = None,
     *,
     db=None,
+    buckets: dict | None = None,
 ) -> dict:
     """Price one call. Returns cost, whether the price is known, and how.
 
@@ -238,40 +327,39 @@ def calculate_cost_detailed(
     False: the caller records that flag on the ledger row instead of
     inventing a price. ``cost_source`` is one of ``registry``,
     ``table`` or ``unknown``.
+
+    Cache read/write and reasoning buckets (#411) price at their own
+    rates and are subsets of the prompt/completion totals. Cost keeps
+    sub-cent precision (8 places) so a real small cost never rounds
+    to 0.00; ``breakdown`` carries each bucket amount and rate.
     """
+    buckets = buckets or {"cache_read_tokens": 0, "cache_write_tokens": 0,
+                          "reasoning_tokens": 0}
     if overrides and (
         overrides.get("input_price_per_1k") is not None
         or overrides.get("output_price_per_1k") is not None
     ):
-        input_price = float(overrides.get("input_price_per_1k") or 0.0)
-        output_price = float(overrides.get("output_price_per_1k") or 0.0)
-        cost = round(
-            (prompt_tokens / 1000) * input_price
-            + (completion_tokens / 1000) * output_price,
-            6,
-        )
+        rates = _bucket_rates({}, overrides)
+        cost, breakdown = _priced(prompt_tokens, completion_tokens, rates, buckets)
         return {
             "cost_usd": cost,
             "pricing_known": True,
             "cost_source": "registry",
-            "input_price_per_1k": input_price,
-            "output_price_per_1k": output_price,
+            "input_price_per_1k": rates["input"],
+            "output_price_per_1k": rates["output"],
+            "breakdown": breakdown,
         }
     registry_row = lookup_registry_price(db, model_name)
     if registry_row is not None:
-        input_price = float(registry_row.get("input_price_per_1k") or 0.0)
-        output_price = float(registry_row.get("output_price_per_1k") or 0.0)
-        cost = round(
-            (prompt_tokens / 1000) * input_price
-            + (completion_tokens / 1000) * output_price,
-            6,
-        )
+        rates = _bucket_rates(lookup_pricing(model_name) or {}, registry_row)
+        cost, breakdown = _priced(prompt_tokens, completion_tokens, rates, buckets)
         return {
             "cost_usd": cost,
             "pricing_known": True,
             "cost_source": "registry",
-            "input_price_per_1k": input_price,
-            "output_price_per_1k": output_price,
+            "input_price_per_1k": rates["input"],
+            "output_price_per_1k": rates["output"],
+            "breakdown": breakdown,
         }
     pricing = lookup_pricing(model_name)
     if pricing is None:
@@ -281,20 +369,18 @@ def calculate_cost_detailed(
             "cost_source": "unknown",
             "input_price_per_1k": None,
             "output_price_per_1k": None,
+            "breakdown": None,
         }
-    cost = round(
-        (prompt_tokens / 1000) * pricing["input"]
-        + (completion_tokens / 1000) * pricing["output"],
-        6,
-    )
+    rates = _bucket_rates(pricing, None)
+    cost, breakdown = _priced(prompt_tokens, completion_tokens, rates, buckets)
     return {
         "cost_usd": cost,
         "pricing_known": True,
         "cost_source": "table",
         "input_price_per_1k": pricing["input"],
         "output_price_per_1k": pricing["output"],
+        "breakdown": breakdown,
     }
-
 
 def calculate_cost(
     model_name: str, prompt_tokens: int, completion_tokens: int, *, db=None
@@ -344,7 +430,7 @@ def provider_cost_from_usage(usage: dict | None) -> float | None:
     for key in ("cost", "total_cost", "cost_usd"):
         value = usage.get(key)
         if isinstance(value, (int, float)) and value >= 0:
-            return round(float(value), 6)
+            return round(float(value), 8)
     return None
 
 
@@ -372,7 +458,9 @@ def price_call(
             "cost_source": "provider",
             "input_price_per_1k": None,
             "output_price_per_1k": None,
+            "breakdown": {"buckets": usage_buckets(usage)},
         }
     return calculate_cost_detailed(
-        model_name, prompt_tokens, completion_tokens, overrides, db=db
+        model_name, prompt_tokens, completion_tokens, overrides, db=db,
+        buckets=usage_buckets(usage),
     )
