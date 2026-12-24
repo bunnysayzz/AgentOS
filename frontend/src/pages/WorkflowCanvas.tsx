@@ -1111,7 +1111,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     // minimap and controls below the fold, which the old fixed
     // h-[calc(100vh-280px)] on the shell itself did.
     <div
-      className="flex flex-col gap-3 h-[calc(100dvh-204px)] min-h-[420px] w-full min-w-0"
+      className="flex flex-col gap-3 h-[calc(100dvh-260px)] min-h-[596px] w-full min-w-0"
       data-testid="workflow-canvas"
     >
       {/* Top bar: trigger badge, dirty state, run/test, tidy up.
