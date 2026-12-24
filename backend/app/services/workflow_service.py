@@ -736,6 +736,12 @@ async def create_workflow(db: AnyDB, workspace_id: str, wf_in: WorkflowCreate) -
         "version": 1,
     })
     db.add(WORKFLOWS, workflow)
+    try:
+        from app.services import read_cache
+
+        read_cache.clear_read_cache()
+    except Exception:
+        pass
     return workflow
 
 
@@ -819,6 +825,12 @@ async def delete_workflow(db: AnyDB, workflow: dict) -> None:
     workflow["deleted_at"] = now_iso()
     workflow["status"] = WorkflowStatus.ARCHIVED.value
     db.set(WORKFLOWS, workflow["id"], workflow)
+    try:
+        from app.services import read_cache
+
+        read_cache.clear_read_cache()
+    except Exception:
+        pass
 
 
 # ─── Workflow static state (canvas C8, plan 6.2) ──────────────

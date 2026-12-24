@@ -102,6 +102,7 @@ class Agent:
     published: bool
     published_at: datetime | None
     warnings: list[str]
+    config_history: JSON | None = None
 
     @staticmethod
     def from_row(row: dict) -> "Agent":

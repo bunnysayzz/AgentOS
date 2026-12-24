@@ -152,6 +152,15 @@ async def _compute_dashboard_stats(
             "configured_providers": demo_providers,
             "first_ws": ws_id,
             "workspace": ws_stats,
+            # Guests get the demo workspace identity here too, so
+            # GraphQL dashboardStats.demoWorkspace and REST agree
+            # instead of one side answering null for the same guest.
+            "demo_workspace": {
+                "id": ws_id,
+                "name": demo.get("name"),
+                "slug": demo.get("slug"),
+                "is_demo": True,
+            },
             "is_guest": True,
             "is_demo": True,
             "demo_available": True,

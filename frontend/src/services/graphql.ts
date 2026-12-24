@@ -580,6 +580,9 @@ export interface ListTool {
   auth_type?: string
   has_auth_config?: boolean
   is_active?: boolean
+  retry_config?: Record<string, unknown> | null
+  tags?: string[] | null
+  design?: import('@/components/FunctionDesign').FunctionDesignReport | null
   created_at: string
 }
 
@@ -599,6 +602,9 @@ export const TOOLS_QUERY = gql`
           authType
           hasAuthConfig
           isActive
+          retryConfig
+          tags
+          design
           createdAt
         }
       }
@@ -621,6 +627,9 @@ function mapTool(
     auth_type: n.authType,
     has_auth_config: Boolean((n as { hasAuthConfig?: boolean }).hasAuthConfig),
     is_active: n.isActive,
+    retry_config: (n.retryConfig as Record<string, unknown> | null) ?? null,
+    tags: n.tags ?? null,
+    design: (n.design as ListTool['design']) ?? null,
     created_at: n.createdAt,
   }
 }
@@ -649,6 +658,9 @@ export const PUBLIC_TOOLS_QUERY = gql`
           authType
           hasAuthConfig
           isActive
+          retryConfig
+          tags
+          design
           createdAt
         }
       }
@@ -671,6 +683,7 @@ export interface ListMcpTool {
   server_id: string
   server_name: string
   schema_definition?: Record<string, unknown> | null
+  design?: import('@/components/FunctionDesign').FunctionDesignReport | null
 }
 
 export const MCP_TOOLS_QUERY = gql`
@@ -686,6 +699,7 @@ export const MCP_TOOLS_QUERY = gql`
           serverId
           serverName
           schemaDefinition
+          design
         }
       }
     }

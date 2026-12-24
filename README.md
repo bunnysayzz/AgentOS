@@ -70,7 +70,7 @@ on the exact click, and the same capture pipeline lives in
 | Memory | Session-based persistent memory with search, consolidation, and importance scoring. Facts are temporal: superseding a fact keeps the old one as history with its validity window, search returns current facts, as_of asks what was true then. Chats write it, agents read it |
 | Knowledge | Documents with parse preview before ingest, chunk-level citations, and cited answers for agents with knowledge on. Keyword retrieval today, stated plainly |
 | Drafts | Agent, workflow and prompt edits save as drafts with a diff review; live runs never see a draft until it is published |
-| Tools | Versioned tool definitions with per-agent binding |
+| Tools | Versioned tool definitions with per-agent binding, a function design report on every tool (score, issues, typed parameters, read/write, approval, idempotency, visible retry policy), live design preview in the tool form, standard error shape with code and hint |
 | Prompts | Version-controlled prompt templates with variables and rollback |
 | Secrets | Encrypted credential storage, workspace and environment scoped |
 | MCP server | A real MCP server at `/mcp` (Streamable HTTP) with 8 tools: list_workspaces, list_agents, run_agent, list_tools, execute_tool, chat, memory_search, memory_store. Connect Claude Desktop, Cursor, Claude Code, or MCP Inspector with an API key from Settings |
@@ -78,7 +78,7 @@ on the exact click, and the same capture pipeline lives in
 | GraphQL | The external invocation API at `/graphql`: outside clients and AIs run agents, orchestrators, teams and MCP tools with an API key. REST is internal only (below). Details: [docs/GRAPHQL.md](docs/GRAPHQL.md) |
 | Execution traces | Node-level tracing for agent, team, and workflow runs, with tokens and cost on every run |
 | Answer receipts | Run detail shows tools used, knowledge citations, model, tokens, cost, duration and output validation from the stored trace |
-| Skills | Save a completed run as a reusable skill (instructions, model, tools, example input, secrets stripped) and turn it back into an agent |
+| Skills | Save a completed run as a reusable skill from the Playground or the agent run list (instructions, model, tools, example input, secrets stripped) and turn it back into an agent |
 | Typed state | Workflow state variables declare a type; writes that do not match fail the node with a clear error |
 | Telemetry | Event logging, audit trails, cost and duration dashboards |
 | Logs | Canonical log events with redaction, local tail and search, owner-configured sinks for OTLP, Loki, ClickHouse, OpenSearch, GCP, Azure, AWS, S3 and webhooks. Audit is never sampled. Details: [docs/LOGS.md](docs/LOGS.md) |

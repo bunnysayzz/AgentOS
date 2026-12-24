@@ -1693,13 +1693,27 @@ async def spa_fallback(full_path: str):
     """Serve the SPA for client-side routes (only when the build exists)."""
     if full_path.startswith(("api/", "docs", "redoc", "openapi.json", "__/")):
         raise HTTPException(status_code=404, detail="Not found")
+    # Dotfiles and file-like paths are never SPA routes: /.env,
+    # /.git/config, /favicon.ico (when missing) and friends answer
+    # an honest 404, not the app shell with a 200.
+    parts = [part for part in full_path.split("/") if part]
+    if any(part.startswith(".") for part in parts):
+        raise HTTPException(status_code=404, detail="Not found")
     if frontend_dist is None:
         raise HTTPException(status_code=404, detail="Frontend build not present")
 
-    # Serve real static files (favicon, manifest, etc.) if they exist
-    candidate = frontend_dist / full_path
-    if full_path and candidate.is_file():
+    # Serve real static files (favicon, manifest, etc.) if they exist,
+    # contained inside the dist directory.
+    dist_root = _os.path.realpath(frontend_dist)
+    candidate = _os.path.realpath(_os.path.join(dist_root, full_path))
+    if (
+        full_path
+        and candidate.startswith(dist_root + _os.sep)
+        and _os.path.isfile(candidate)
+    ):
         return FileResponse(candidate)
+    if parts and "." in parts[-1]:
+        raise HTTPException(status_code=404, detail="Not found")
 
     # Otherwise fall back to index.html for client-side routing
     index_html = frontend_dist / "index.html"

@@ -7,11 +7,11 @@ describe('AuthLayout brand link', () => {
   it('links the logo home', () => {
     render(
       <MemoryRouter>
-        <AuthLayout eyebrow="AgentOS Studio" title="Sign in" subtitle="Welcome back">
+        <AuthLayout eyebrow="AgentOS" title="Sign in" subtitle="Welcome back">
           <p>form</p>
         </AuthLayout>
       </MemoryRouter>,
     )
-    expect(screen.getByRole('link', { name: 'AgentOS Studio - home' })).toHaveAttribute('href', '/')
+    expect(screen.getByRole('link', { name: 'AgentOS - home' })).toHaveAttribute('href', '/')
   })
 })

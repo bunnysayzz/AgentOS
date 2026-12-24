@@ -40,6 +40,17 @@ SNAPSHOT_FIELDS = (
 # (ledger, telemetry, graph nodes, trace) lands on the same row.
 
 
+def _invalidate_counts() -> None:
+    """Dashboard counts changed: drop the read cache so the next
+    load is accurate, not a TTL-old copy."""
+    try:
+        from app.services import read_cache
+
+        read_cache.clear_read_cache()
+    except Exception:
+        pass
+
+
 # ─── Errors ──────────────────────────────────────────
 
 
@@ -309,6 +320,7 @@ async def create_agent(db: AnyDB, workspace_id: str, agent_in: AgentCreate) -> d
         "cloned_from": None,
     })
     db.add(AGENTS, agent)
+    _invalidate_counts()
     return agent
 
 
@@ -399,7 +411,34 @@ async def update_agent(db: AnyDB, agent: dict, agent_in: AgentUpdate) -> dict:
             update_data["config"] = cfg
 
     config_fields = {"system_prompt", "prompt_id", "prompt_version", "model_provider", "model_name", "temperature", "max_tokens", "config", "tool_ids", "save_output_as_artifact"}
-    if config_fields & set(update_data.keys()):
+    changed = [
+        f for f in sorted(config_fields & set(update_data.keys()))
+        if update_data.get(f) != agent.get(f)
+    ]
+    if changed:
+        # Behaviour history: freeze the previous comparable config
+        # before overwriting, so compare can diff version against
+        # version, not only agent against agent. Capped, scrubbed of
+        # secret-looking config values, newest last.
+        from app.services.skill_service import scrub_config
+
+        history = list(agent.get("config_history") or [])
+        history.append({
+            "version": agent.get("version") or 1,
+            "changed_fields": changed,
+            "recorded_at": now_iso(),
+            "snapshot": {
+                "name": agent.get("name"),
+                "system_prompt": agent.get("system_prompt"),
+                "model_provider": agent.get("model_provider"),
+                "model_name": agent.get("model_name"),
+                "temperature": agent.get("temperature"),
+                "max_tokens": agent.get("max_tokens"),
+                "tool_ids": list(agent.get("tool_ids") or []),
+                "config": scrub_config(copy.deepcopy(agent.get("config") or {})),
+            },
+        })
+        agent["config_history"] = history[-20:]
         agent["version"] = (agent.get("version") or 1) + 1
 
     for field, value in update_data.items():
@@ -439,6 +478,7 @@ async def delete_agent(db: AnyDB, agent: dict) -> list[dict]:
     # next run does not fail on a ghost member. Orchestrator lists
     # keep it instead, flagged deleted: the card keeps showing who
     # it was, and a run still fails fast on the ghost.
+    _invalidate_counts()
     _prune_deleted_member(db, agent)
     # Workflow nodes are the one place it is NOT pruned: an agent node
     # only holds the id in its config, so without this the workflow

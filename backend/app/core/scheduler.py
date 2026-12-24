@@ -188,6 +188,12 @@ async def scheduler_tick(db: AnyDB, now: datetime | None = None) -> int:
         await account_security_service.execute_due_deletions(db)
     except Exception:
         pass
+    try:
+        from app.services import backup_service
+
+        backup_service.maybe_run_scheduled_backup(db)
+    except Exception:
+        pass
     now = now or datetime.now(timezone.utc)
     fired = 0
 

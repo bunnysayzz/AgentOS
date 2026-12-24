@@ -73,8 +73,10 @@ async def test_dashboard_stats_cached_within_ttl(db_session):
         db_session, user=user, workspace_id=ws["id"]
     )
     assert second["workspace"]["agent_count"] == 0
-    # Served from cache: old counts, so stale must say so.
-    assert second["stale"] is True
+    # Inside the TTL the cache is the designed answer: not stale,
+    # but honest about coming from cache with its original time.
+    assert second["stale"] is False
+    assert second["from_cache"] is True
     assert second["cached_at"] == first["cached_at"]
 
     read_cache.clear_read_cache()
@@ -294,8 +296,10 @@ async def test_dashboard_endpoint_marks_fresh_and_stale(
     )
     second = await client.get("/api/v1/dashboard/stats", headers=auth_headers)
     assert second.status_code == 200
-    assert second.json()["workspace"]["agent_count"] == 0
-    assert second.json()["stale"] is True
+    # Creating the agent invalidates the counts cache, so the next
+    # load is accurate instead of a TTL-old copy.
+    assert second.json()["stale"] is False
+    assert second.json()["from_cache"] is False
 
 
 async def test_workspace_stats_endpoint_marks_stale_flag(

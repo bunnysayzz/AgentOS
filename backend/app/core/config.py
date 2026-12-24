@@ -17,8 +17,8 @@ class Settings(BaseSettings):
     )
 
     # Project
-    PROJECT_NAME: str = "AgentOS Studio"
-    VERSION: str = "0.4.47"
+    PROJECT_NAME: str = "AgentOS"
+    VERSION: str = "0.4.48"
     API_V1_PREFIX: str = "/api/v1"
     DEBUG: bool = False
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
@@ -360,6 +360,15 @@ class Settings(BaseSettings):
 
     # Encryption
     ENCRYPTION_KEY: str = "change-me-in-production-32bytes-long-key!"
+    # Scheduled backup: 0 disables. When set, the scheduler writes a
+    # checksummed backup JSON into AGENTOS_BACKUP_DIR every interval
+    # and keeps the newest AGENTOS_BACKUP_KEEP files. The directory
+    # must be durable storage the operator controls; on ephemeral
+    # hosts it only survives until the next deploy, which the Admin
+    # backup status says out loud.
+    AGENTOS_BACKUP_INTERVAL_HOURS: float = 0
+    AGENTOS_BACKUP_DIR: str = ""
+    AGENTOS_BACKUP_KEEP: int = 7
 
     # OpenTelemetry trace export (T21, G20): off by default. The toggle
     # is a deployment setting (otel_enabled, env OTEL_ENABLED, see

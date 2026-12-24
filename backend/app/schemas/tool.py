@@ -56,6 +56,10 @@ class ToolResponse(ToolBase):
     # Circuit breaker state for this tool (closed/open/half-open),
     # populated by the workspace tools list; None elsewhere.
     circuit_breaker: dict | None = None
+    # Function design report (score, issues, safety metadata, retry
+    # policy), derived from the stored definition on every read so
+    # REST, GraphQL and the Tools page never disagree.
+    design: dict | None = None
     created_at: datetime
     updated_at: datetime | None
 
@@ -72,6 +76,13 @@ class ToolResponse(ToolBase):
                 )
             data.pop("auth_config", None)
             data.pop("encrypted_auth_config", None)
+            if not data.get("design"):
+                try:
+                    from app.services import function_design
+
+                    data["design"] = function_design.lint_tool_design(data)
+                except Exception:
+                    data["design"] = None
             return data
         return data
 
@@ -94,6 +105,7 @@ class MCPToolSummary(BaseModel):
     server_id: str
     server_name: str
     schema_definition: dict = Field(default_factory=dict)
+    design: dict | None = None
 
 
 class ToolExecuteRequest(BaseModel):

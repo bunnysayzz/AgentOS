@@ -43,6 +43,11 @@ import asyncio
 import copy
 import json
 import logging
+
+try:
+    import re2 as _re2
+except ImportError:  # pragma: no cover - wheel missing on odd platforms
+    _re2 = None
 import re
 import time
 from datetime import datetime, timezone
@@ -64,6 +69,81 @@ from app.services import (
 from app.services.guardrails import BudgetExceededError, InputBlockedError
 
 logger = logging.getLogger(__name__)
+
+
+# ─── Semantic loop detection ────────────────────────────────────────
+# Exact repeats and 3-cycles are caught in the loop below. Semantic
+# loops rephrase instead: search("pricing plans"), search("plan
+# pricing"), search("pricing for plans") make no progress while
+# never repeating a byte. Token-set similarity on the same tool
+# catches that without embeddings or a model call.
+
+_LOOP_STOPWORDS = {
+    "the", "a", "an", "for", "of", "to", "in", "on", "and", "or",
+    "please", "me", "my", "is", "are", "what", "how",
+}
+SEMANTIC_LOOP_SIMILARITY = 0.8
+SEMANTIC_LOOP_REPEATS = 3
+SEMANTIC_LOOP_WINDOW = 12
+
+
+def _call_tokens(args) -> set[str]:
+    # Values only, never keys: every calculator call carries an
+    # "expression" key, and key tokens would make unlike calls look
+    # identical. Numbers count at any length for the same reason.
+    values: list[str] = []
+
+    def walk(value):
+        if isinstance(value, dict):
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                walk(item)
+        elif value is not None:
+            values.append(str(value))
+
+    walk(args)
+    text = " ".join(values).lower()
+    return {
+        t for t in re.findall(r"[a-z0-9]+", text)
+        if t not in _LOOP_STOPWORDS and (len(t) > 1 or t.isdigit())
+    }
+
+
+def semantic_loop_check(history: list[tuple], fn_name: str, args: dict) -> str | None:
+    """Return a stop reason when this call is a near-duplicate loop.
+
+    ``history`` is the run's prior (tool, token-set, exact-key)
+    calls. The new
+    call counts as a repeat when its token set is at least 80%
+    Jaccard-similar to a prior call to the same tool inside the
+    recent window. Three such calls (this one included) stop the
+    run: two similar searches can be legitimate refinement, three
+    near-identical ones are churn. Exact repeats are excluded here;
+    the exact counter owns those with its own message.
+    """
+    tokens = _call_tokens(args)
+    if not tokens:
+        return None
+    exact = json.dumps(args, sort_keys=True, default=str)
+    similar = 1
+    for entry in history[-SEMANTIC_LOOP_WINDOW:]:
+        prior_name, prior_tokens = entry[0], entry[1]
+        prior_exact = entry[2] if len(entry) > 2 else None
+        if prior_name != fn_name or not prior_tokens or prior_exact == exact:
+            continue
+        union = tokens | prior_tokens
+        if union and len(tokens & prior_tokens) / len(union) >= SEMANTIC_LOOP_SIMILARITY:
+            similar += 1
+    if similar >= SEMANTIC_LOOP_REPEATS:
+        return (
+            f"stopped: '{fn_name}' was called {similar} times with "
+            "near-identical arguments and no progress. Change the "
+            "approach or answer with what you have."
+        )
+    return None
+
 
 # ─── Run budgets (defaults; agent config overrides, hard caps win) ──
 
@@ -306,6 +386,113 @@ def tool_use_instruction(tools: list[dict]) -> str | None:
 
 # ─── Tool schema validation ─────────────────────────────────────────
 
+# A tool author pattern is a real regex by design, so it cannot be
+# escaped. Bound it instead: short pattern, no backreferences, no
+# nested quantifiers (the classic catastrophic-backtracking shape),
+# and only ever run it over a capped value.
+_PATTERN_MAX_CHARS = 200
+_PATTERN_VALUE_MAX_CHARS = 2000
+
+
+def _pattern_is_safe(pattern: str) -> bool:
+    """Plain scan, no regex over the author pattern itself.
+
+    Rejects backreferences and a quantified group that itself
+    contains a quantifier, e.g. (a+)+ or (a*)*.
+    """
+    if not 0 < len(pattern) <= _PATTERN_MAX_CHARS or "\\1" in pattern:
+        return False
+    depth = 0
+    group_has_quantifier: list[bool] = []
+    i = 0
+    while i < len(pattern):
+        ch = pattern[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "[":
+            end = pattern.find("]", i + 1)
+            i = len(pattern) if end == -1 else end + 1
+            continue
+        if ch == "(":
+            depth += 1
+            group_has_quantifier.append(False)
+        elif ch == ")":
+            had = group_has_quantifier.pop() if group_has_quantifier else False
+            depth = max(0, depth - 1)
+            nxt = pattern[i + 1] if i + 1 < len(pattern) else ""
+            if had and nxt in "+*{":
+                return False
+        elif ch in "+*" and depth:
+            group_has_quantifier[-1] = True
+        i += 1
+    return True
+
+
+def _schema_prop_problems(name: str, prop: dict) -> list[str]:
+    """Structural checks beyond the type name, at registration time.
+
+    A schema that contradicts itself (minimum above maximum, an
+    uncompilable pattern, an enum of the wrong type) would otherwise
+    fail every call at run time with no hint that the schema is the
+    bug. Only declared keywords are checked, so old schemas keep
+    passing exactly as before.
+    """
+    problems: list[str] = []
+    ptype = prop.get("type")
+    enum = prop.get("enum")
+    if enum is not None:
+        if not isinstance(enum, list) or not enum:
+            problems.append(f"parameter '{name}' enum must be a non-empty list")
+        elif ptype in _JSON_TYPES and not all(
+            isinstance(v, _JSON_TYPES[ptype]) and not (ptype in ("integer", "number") and isinstance(v, bool))
+            for v in enum
+        ):
+            problems.append(f"parameter '{name}' enum values must all be {ptype}")
+    if "default" in prop and prop["default"] is not None and ptype in _JSON_TYPES:
+        value = prop["default"]
+        if not isinstance(value, _JSON_TYPES[ptype]) or (
+            ptype in ("integer", "number") and isinstance(value, bool)
+        ):
+            problems.append(f"parameter '{name}' default must be {ptype}")
+        elif enum and value not in enum:
+            problems.append(f"parameter '{name}' default is not one of its enum values")
+    if ptype in ("integer", "number"):
+        lo, hi = prop.get("minimum"), prop.get("maximum")
+        for key, bound in (("minimum", lo), ("maximum", hi)):
+            if bound is not None and (not isinstance(bound, (int, float)) or isinstance(bound, bool)):
+                problems.append(f"parameter '{name}' {key} must be a number")
+        if isinstance(lo, (int, float)) and isinstance(hi, (int, float)) and lo > hi:
+            problems.append(f"parameter '{name}' minimum is above its maximum")
+    if ptype == "string":
+        for key in ("minLength", "maxLength"):
+            bound = prop.get(key)
+            if bound is not None and (not isinstance(bound, int) or isinstance(bound, bool) or bound < 0):
+                problems.append(f"parameter '{name}' {key} must be a non-negative integer")
+        if isinstance(prop.get("minLength"), int) and isinstance(prop.get("maxLength"), int) \
+                and prop["minLength"] > prop["maxLength"]:
+            problems.append(f"parameter '{name}' minLength is above its maxLength")
+        pattern = prop.get("pattern")
+        if pattern is not None:
+            if not isinstance(pattern, str):
+                problems.append(f"parameter '{name}' pattern must be a string")
+            else:
+                if not _pattern_is_safe(pattern):
+                    problems.append(
+                        f"parameter '{name}' pattern is too complex "
+                        "(keep it under 200 characters, no nested quantifiers)"
+                    )
+                else:
+                    try:
+                        re.compile(pattern)
+                    except re.error:
+                        problems.append(f"parameter '{name}' pattern does not compile")
+    if ptype == "array" and "items" in prop and not isinstance(prop["items"], dict):
+        problems.append(f"parameter '{name}' items must be an object with a type")
+    if ptype == "object" and "properties" in prop and not isinstance(prop["properties"], dict):
+        problems.append(f"parameter '{name}' properties must be an object")
+    return problems
+
 
 def validate_tool_schema(tool: dict) -> list[str]:
     """Check a tool's argument schema. Returns a list of problems (empty = ok).
@@ -335,10 +522,16 @@ def validate_tool_schema(tool: dict) -> list[str]:
     for name, prop in properties.items():
         if not isinstance(prop, dict):
             problems.append(f"parameter '{name}' must be an object with a type")
-        elif prop.get("type") not in (
+            continue
+        if prop.get("type") not in (
             "string", "integer", "number", "boolean", "object", "array", "null",
         ):
             problems.append(f"parameter '{name}' has unknown type {prop.get('type')!r}")
+            continue
+        problems.extend(_schema_prop_problems(name, prop))
+    addl = parameters.get("additionalProperties")
+    if addl is not None and not isinstance(addl, (bool, dict)):
+        problems.append("tool parameters.additionalProperties must be a boolean or an object")
     required = parameters.get("required") or []
     if not isinstance(required, list) or not all(isinstance(r, str) for r in required):
         problems.append("tool parameters.required must be a list of strings")
@@ -394,10 +587,57 @@ def validate_tool_args(tool: dict, args: dict) -> list[str]:
             problems.append(f"argument '{name}' must be a number")
         elif not isinstance(value, want):
             problems.append(f"argument '{name}' must be {expected}")
+        enum = prop.get("enum")
+        if enum and value not in enum:
+            problems.append(f"argument '{name}' must be one of {enum}")
+        if expected in ("integer", "number") and isinstance(value, (int, float)) and not isinstance(value, bool):
+            if isinstance(prop.get("minimum"), (int, float)) and value < prop["minimum"]:
+                problems.append(f"argument '{name}' must be at least {prop['minimum']}")
+            if isinstance(prop.get("maximum"), (int, float)) and value > prop["maximum"]:
+                problems.append(f"argument '{name}' must be at most {prop['maximum']}")
         if expected == "string" and isinstance(value, str):
-            enum = prop.get("enum")
-            if enum and value not in enum:
-                problems.append(f"argument '{name}' must be one of {enum}")
+            if isinstance(prop.get("minLength"), int) and len(value) < prop["minLength"]:
+                problems.append(f"argument '{name}' must be at least {prop['minLength']} characters")
+            if isinstance(prop.get("maxLength"), int) and len(value) > prop["maxLength"]:
+                problems.append(f"argument '{name}' must be at most {prop['maxLength']} characters")
+            pattern = prop.get("pattern")
+            if (
+                isinstance(pattern, str)
+                and _pattern_is_safe(pattern)
+                # Allowlist shape only: anchors, classes, escapes,
+                # groups, alternation and bounded quantifiers. No
+                # lookaround, backreference or lazy tricks reach re.
+                and re.fullmatch(r"[A-Za-z0-9 _\-\^$.*+?()\[\]{}|,:/@#%~=<>!&'\"\\]+", pattern)
+                and len(value) <= _PATTERN_VALUE_MAX_CHARS
+            ):
+                # Author pattern is a regex by design (JSON Schema
+                # pattern), so it runs on RE2: linear time, no
+                # backtracking, whatever pattern and value meet.
+                # _pattern_is_safe already bounded the shape and the
+                # value is capped above. Without the wheel the check
+                # is skipped rather than falling back to re.
+                if _re2 is not None:
+                    try:
+                        if not _re2.search(pattern, value):
+                            problems.append(
+                                f"argument '{name}' must match pattern {pattern}"
+                            )
+                    except Exception:
+                        pass  # broken schema is a registration problem
+        if expected == "array" and isinstance(value, list):
+            items = prop.get("items") or {}
+            item_type = items.get("type") if isinstance(items, dict) else None
+            want_item = _JSON_TYPES.get(item_type or "")
+            if want_item and any(
+                not isinstance(v, want_item) or (item_type in ("integer", "number") and isinstance(v, bool))
+                for v in value
+            ):
+                problems.append(f"argument '{name}' items must all be {item_type}")
+        if expected == "object" and isinstance(value, dict):
+            nested_required = prop.get("required") or []
+            for sub in nested_required:
+                if sub not in value or value[sub] is None:
+                    problems.append(f"argument '{name}.{sub}' is required")
     return problems
 
 
@@ -1262,6 +1502,21 @@ async def run_agent_stream(
                         "stopped: tool calls are cycling with no progress "
                         f"({', '.join(k.split(':')[0] for k in seq[-3:])} repeating)."
                     )
+                if len(seq) >= 4 and seq[-4:-2] == seq[-2:] and seq[-2] != seq[-1]:
+                    raise RunError(
+                        "stopped: tool calls are ping-ponging with no progress "
+                        f"({seq[-2].split(':')[0]} and {seq[-1].split(':')[0]} alternating)."
+                    )
+                semantic_history = repeated.setdefault("__semantic__", [])
+                loop_reason = semantic_loop_check(semantic_history, fn_name, args)
+                semantic_history.append((fn_name, _call_tokens(args), json.dumps(args, sort_keys=True, default=str)))
+                if loop_reason:
+                    run["loop_detector"] = {
+                        "kind": "semantic",
+                        "tool": fn_name,
+                        "reason": loop_reason,
+                    }
+                    raise RunError(loop_reason)
                 if repeated[call_key] > MAX_REPEATED_TOOL_CALLS:
                     raise RunError(
                         f"stopped after {MAX_REPEATED_TOOL_CALLS} identical calls to "

@@ -188,6 +188,7 @@ type Agent {
   published: Boolean!
   publishedAt: DateTime
   warnings: [String!]!
+  configHistory: JSON
   runs(first: Int = null, after: String = null, last: Int = null, before: String = null): RunCountedConnection!
 }
 
@@ -1258,6 +1259,7 @@ type McpTool {
   serverId: String!
   serverName: String!
   schemaDefinition: JSON
+  design: JSON
 }
 
 type McpToolCountedConnection {
@@ -2426,6 +2428,7 @@ type Tool {
   isActive: Boolean!
   version: Int!
   circuitBreaker: JSON
+  design: JSON
   createdAt: DateTime!
   updatedAt: DateTime
 }

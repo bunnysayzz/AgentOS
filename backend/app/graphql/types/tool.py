@@ -17,6 +17,16 @@ from app.graphql.pagination import CountedConnection
 from app.graphql.types.common import parse_datetime
 
 
+def _design(row: dict) -> dict | None:
+    """Function design report, same derivation as REST ToolResponse."""
+    try:
+        from app.services import function_design
+
+        return function_design.lint_tool_design(row)
+    except Exception:
+        return None
+
+
 @strawberry.type
 class Tool:
     """One registered tool."""
@@ -38,6 +48,7 @@ class Tool:
     is_active: bool
     version: int
     circuit_breaker: JSON | None
+    design: JSON | None = None
     created_at: datetime
     updated_at: datetime | None
 
@@ -63,6 +74,7 @@ class Tool:
             is_active=bool(row.get("is_active", True)),
             version=int(row.get("version") or 1),
             circuit_breaker=row.get("circuit_breaker"),
+            design=_design(row),
             created_at=parse_datetime(row.get("created_at"))
             or datetime.now(timezone.utc),
             updated_at=parse_datetime(row.get("updated_at")),
@@ -89,6 +101,7 @@ class McpTool:
     server_id: str
     server_name: str
     schema_definition: JSON | None
+    design: JSON | None = None
 
     @staticmethod
     def from_row(row: dict) -> "McpTool":
@@ -102,6 +115,7 @@ class McpTool:
             server_id=str(row.get("server_id") or ""),
             server_name=str(row.get("server_name") or ""),
             schema_definition=schema.get("parameters") or schema,
+            design=_design(row),
         )
 
 

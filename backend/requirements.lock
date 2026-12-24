@@ -38,6 +38,7 @@ google-api-core==2.46.2
 google-auth==2.63.7
 google-cloud-core==2.9.2
 google-cloud-firestore==2.34.3
+google-re2==1.1.20261208
 googleapis-common-protos==1.76.0
 graphql-core==3.3.2
 grpcio==1.86.1

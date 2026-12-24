@@ -313,6 +313,12 @@ async def create_tool(
         "tags": tool_in.tags,
     })
     db.add(TOOLS, tool)
+    try:
+        from app.services import read_cache
+
+        read_cache.clear_read_cache()
+    except Exception:
+        pass
     return _with_decrypted_auth_config(tool)
 
 

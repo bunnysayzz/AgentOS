@@ -1,6 +1,63 @@
 # Changelog
 
-All notable changes to AgentOS Studio are documented here.
+All notable changes to AgentOS are documented here.
+
+## v0.4.48 - 2026-12-24
+
+- Function design first: every tool carries a design report (score,
+  issues with fixes, typed parameter table) plus safety metadata
+  derived server-side: read or write, approval, egress, idempotency,
+  strict arguments and the visible retry policy. It shows on the
+  Tools page, in the tool form as a live preview while typing
+  (design-check endpoint, nothing stored), and over REST and
+  GraphQL from one derivation. Name, description and schema are
+  linted the way provider guidance reads them: verb plus object,
+  when to use and when not, every parameter described, enums for
+  closed sets, confusable names flagged against workspace peers.
+- Deeper tool validation: contradictory schemas (minimum above
+  maximum, uncompilable pattern, enum of the wrong type, bad
+  default) are refused at save; call arguments are checked against
+  enum, bounds, length, pattern, array item type and nested
+  required fields before execution.
+- Standard tool error shape: failures return error_code, retryable
+  and a hint next to the message, plus attempts made and the retry
+  policy summary, so the model and the UI see why it stopped.
+- Visible retry policy: max retries and backoff are editable in the
+  tool form and shown on the tool page. Transient failures only,
+  exponential backoff with full jitter, Retry-After honoured and
+  capped, writes never auto-retry.
+- Smoothness and accuracy: creating or deleting an agent, tool or
+  workflow drops the dashboard counts cache so counters are right
+  on the next load; a cache hit inside its TTL is labelled
+  from_cache with its original time instead of falsely stale.
+  Scrollbar gutter is reserved so pages do not jump sideways,
+  smooth scrolling and animations respect reduced-motion, nav
+  warming also fires on touch, and nav rows transition colors
+  only.
+- Semantic loop detector: three near-identical calls to the same
+  tool (rephrased arguments, token similarity) stop the run with a
+  clear reason, next to the exact-repeat and cycle checks.
+  Ping-pong between two calls is caught too.
+- Save as skill from the run list: completed runs on the agent page
+  save as workspace skills, same as the Playground path.
+- State panel inside the canvas: typed state variables open from
+  the canvas toolbar, no trip back to Overview.
+- Agent version history: behaviour changes freeze the previous
+  comparable config (capped at 20, secrets scrubbed). The agent
+  page diffs current against any stored version.
+- Scheduled backup: AGENTOS_BACKUP_INTERVAL_HOURS plus
+  AGENTOS_BACKUP_DIR writes checksummed backups from the scheduler
+  and keeps the newest files. Admin backup status shows the
+  schedule and the last scheduled run. Key rotation stays manual:
+  the fingerprint check still guards restores.
+- Broad-test fixes: demo preset backfill version actually advances
+  so the legacy Vector tool retires on live; seeded demo log rows
+  no longer claim a completed run or an old app_version; guest
+  dashboard names the demo workspace on GraphQL and REST alike;
+  a cache hit inside the TTL is from_cache, not stale; dotfiles
+  and missing file paths 404 instead of the SPA shell; product
+  name is AgentOS in instance defaults, health and page titles
+  (the demo domain keeps its name).
 
 ## v0.4.47 - 2026-12-24
 

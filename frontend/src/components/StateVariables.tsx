@@ -22,8 +22,10 @@ export const STATE_VARIABLE_TYPES = [
 export default function StateVariables({
   wsId,
   workflow,
+  compact = false,
 }: {
   wsId: string
+  compact?: boolean
   workflow: {
     id: string
     dag_definition?: {
@@ -74,7 +76,7 @@ export default function StateVariables({
   }
 
   return (
-    <section className="glass-panel p-5 space-y-4" data-testid="state-variables">
+    <section className={compact ? "glass-panel p-4 space-y-3 max-h-[45dvh] overflow-y-auto" : "glass-panel p-5 space-y-4"} data-testid="state-variables">
       <div>
         <h3 className="font-medium text-surface-100 flex items-center gap-2">
           <DatabaseIcon size={16} className="text-primary-400" /> State variables

@@ -5,6 +5,7 @@ import api from '@/services/api'
 import { truncateAtWord } from '@/utils/truncate'
 import CreateModal from '@/components/CreateModal'
 import { keys } from '@/api/keys'
+import FunctionDesignPanel, { type FunctionDesignReport } from '@/components/FunctionDesign'
 
 export type ToolKind = 'http' | 'mcp'
 
@@ -18,6 +19,7 @@ export interface ToolFormPayload {
   parameters: Record<string, unknown>
   auth_type: string
   auth_config: Record<string, unknown> | null
+  retry_config: Record<string, unknown>
 }
 
 /** A stored tool row, as the API returns it, for edit prefill. */
@@ -33,6 +35,7 @@ export interface ToolRow {
   auth_type?: string
   has_auth_config?: boolean
   is_active?: boolean
+  retry_config?: Record<string, unknown> | null
 }
 
 interface SchemaField {
@@ -165,6 +168,13 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
   const [rawJson, setRawJson] = useState(false)
   const [rawSchema, setRawSchema] = useState('')
   const [error, setError] = useState('')
+  const [maxRetries, setMaxRetries] = useState(
+    String((initial?.retry_config as Record<string, unknown> | undefined)?.max_retries ?? 1),
+  )
+  const [backoffSeconds, setBackoffSeconds] = useState(
+    String((initial?.retry_config as Record<string, unknown> | undefined)?.backoff_seconds ?? 1),
+  )
+  const [design, setDesign] = useState<FunctionDesignReport | null>(null)
 
   const { data: servers } = useQuery({
     queryKey: keys.customMcpServers(wsId),
@@ -183,6 +193,31 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
     enabled: kind === 'http',
   })
   const secretOptions = Array.isArray(workspaceSecrets) ? workspaceSecrets : []
+
+  // Live function-design check against the server lint, debounced.
+  // The draft never carries auth values; the endpoint ignores them.
+  useEffect(() => {
+    if (!name.trim()) { setDesign(null); return }
+    const timer = window.setTimeout(() => {
+      Promise.resolve(api.post(`/workspaces/${wsId}/tools/design-check`, {
+        id: initial?.id,
+        name: name.trim(),
+        slug: slugify(name),
+        description: description.trim(),
+        tool_type: kind === 'mcp' ? 'mcp' : 'http',
+        schema_definition: kind === 'mcp' && selectedMcpTool?.inputSchema
+          ? { parameters: selectedMcpTool.inputSchema }
+          : fieldsToSchema(fields),
+        parameters: kind === 'http' ? { method } : { mcp_server_id: serverId },
+        retry_config: {
+          max_retries: Number(maxRetries) || 0,
+          backoff_seconds: Number(backoffSeconds) || 0,
+        },
+      })).then((r) => setDesign(r.data as FunctionDesignReport)).catch(() => setDesign(null))
+    }, 500)
+    return () => window.clearTimeout(timer)
+    // selectedMcpTool is derived from serverId + mcpToolName below.
+  }, [wsId, name, description, kind, method, fields, maxRetries, backoffSeconds, serverId, mcpToolName])
 
   const selectedServer = useMemo(
     () => (servers || []).find((s) => s.id === serverId),
@@ -277,6 +312,11 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
         },
         auth_type: authType,
         auth_config: authConfig,
+        retry_config: {
+          max_retries: Math.max(0, Math.min(5, Number(maxRetries) || 0)),
+          backoff_seconds: Math.max(0, Number(backoffSeconds) || 0),
+          max_backoff_seconds: 30,
+        },
       })
       return
     }
@@ -298,6 +338,11 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
       },
       auth_type: 'none',
       auth_config: null,
+      retry_config: {
+        max_retries: Math.max(0, Math.min(5, Number(maxRetries) || 0)),
+        backoff_seconds: Math.max(0, Number(backoffSeconds) || 0),
+        max_backoff_seconds: 30,
+      },
     })
   }
 
@@ -557,6 +602,42 @@ export default function ToolForm({ wsId, initial, submitting, onSubmit, onClose 
             </>
           )}
         </div>
+
+        {/* Visible retry policy: bounded, transient only, writes
+            never auto-retry whatever is picked here. */}
+        <div>
+          <label className="block text-sm font-medium text-surface-300 mb-1.5">Retry policy</label>
+          <div className="flex flex-wrap gap-2 items-center">
+            <label className="text-xs text-surface-400">
+              Max retries
+              <select
+                aria-label="Max retries"
+                value={maxRetries}
+                onChange={(e) => setMaxRetries(e.target.value)}
+                className="input-field w-[90px] ml-2"
+              >
+                {[0, 1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+            </label>
+            <label className="text-xs text-surface-400">
+              Backoff seconds
+              <input
+                aria-label="Backoff seconds"
+                type="number" min={0} max={30} step={0.5}
+                value={backoffSeconds}
+                onChange={(e) => setBackoffSeconds(e.target.value)}
+                className="input-field w-[90px] ml-2"
+              />
+            </label>
+          </div>
+          <p className="text-xs text-surface-500 mt-1.5">
+            Only transient failures retry (429, 5xx, timeout), with exponential
+            backoff, full jitter and Retry-After honoured, capped at 30s.
+            Write tools never auto-retry: a timeout after commit would double-send.
+          </p>
+        </div>
+
+        {design && <FunctionDesignPanel design={design} title="Function design preview" />}
       </div>
     </CreateModal>
   )

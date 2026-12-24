@@ -28,6 +28,15 @@ export interface ComparableAgent {
   model_name?: string | null
   tool_ids?: string[]
   config?: Record<string, unknown> | null
+  version?: number
+  config_history?: AgentConfigHistoryEntry[]
+}
+
+export interface AgentConfigHistoryEntry {
+  version: number
+  changed_fields: string[]
+  recorded_at?: string
+  snapshot: ComparableAgent
 }
 
 function configText(agent: ComparableAgent, path: string[]): string {
@@ -139,6 +148,81 @@ export function AgentCompare({ agents }: { agents: ComparableAgent[] }) {
                 className={`border-t border-surface-700/30 align-top ${row.changed ? 'bg-amber-500/5' : ''}`}
                 data-changed={row.changed || undefined}
               >
+                <td className="py-2 pr-3 text-surface-400 whitespace-nowrap">
+                  {row.field}
+                  {row.changed && <span className="chip text-[10px] ml-2 text-amber-400">differs</span>}
+                </td>
+                <td className="py-2 pr-3 text-surface-200 break-words max-w-[280px]">{row.left}</td>
+                <td className="py-2 text-surface-200 break-words max-w-[280px]">{row.right}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
+
+/** Behaviour diff against stored version history: pick a previous
+ * version, diff it against the current config field by field. */
+export function AgentHistoryCompare({ agent }: { agent: ComparableAgent }) {
+  const history = agent.config_history ?? []
+  const [version, setVersion] = useState<number | null>(null)
+  if (history.length === 0) {
+    return (
+      <section className="glass-panel p-5 space-y-2" data-testid="agent-history">
+        <h3 className="font-medium">Version history</h3>
+        <p className="text-sm text-surface-500">
+          No previous versions stored yet. The next behaviour change
+          (prompt, model, tools, config) freezes the current version
+          here for comparison.
+        </p>
+      </section>
+    )
+  }
+  const entry = history.find((h) => h.version === version) ?? history[history.length - 1]
+  const rows = agentDiffRows(
+    { ...entry.snapshot, id: agent.id, name: `v${entry.version}` },
+    { ...agent, name: `v${agent.version ?? 'current'}` },
+  )
+  const changed = rows.filter((r) => r.changed).length
+  return (
+    <section className="glass-panel p-5 space-y-3" data-testid="agent-history">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <h3 className="font-medium">Version history</h3>
+        <label className="text-xs text-surface-400">
+          Compare current against
+          <select
+            className="select-field ml-2 w-36"
+            value={entry.version}
+            onChange={(e) => setVersion(Number(e.target.value))}
+            data-testid="history-version"
+          >
+            {history.map((h) => (
+              <option key={h.version} value={h.version}>
+                v{h.version}{h.recorded_at ? ` · ${h.recorded_at.slice(0, 10)}` : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <p className="text-sm text-surface-500">
+        v{entry.version} changed {entry.changed_fields.join(', ') || 'behaviour'}.
+        {' '}{changed} of {rows.length} comparable fields differ from current.
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="text-left text-surface-500">
+              <th className="py-1.5 pr-3 font-medium">Field</th>
+              <th className="py-1.5 pr-3 font-medium">v{entry.version}</th>
+              <th className="py-1.5 font-medium">Current</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.field} className={`border-t border-surface-700/30 align-top ${row.changed ? 'bg-amber-500/5' : ''}`} data-changed={row.changed || undefined}>
                 <td className="py-2 pr-3 text-surface-400 whitespace-nowrap">
                   {row.field}
                   {row.changed && <span className="chip text-[10px] ml-2 text-amber-400">differs</span>}

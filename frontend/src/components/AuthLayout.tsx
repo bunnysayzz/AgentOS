@@ -4,7 +4,7 @@ import { motion } from 'framer-motion'
 import { LogoIcon } from '@/components/Icons'
 
 interface AuthLayoutProps {
-  /** Eyebrow above the title, e.g. "AgentOS Studio | account recovery". */
+  /** Eyebrow above the title, e.g. "AgentOS | account recovery". */
   eyebrow: string
   title: string
   subtitle: string
@@ -37,7 +37,7 @@ export default function AuthLayout({ eyebrow, title, subtitle, children, footer 
         <div className="text-center mb-8">
           <Link
             to="/"
-            aria-label="AgentOS Studio - home"
+            aria-label="AgentOS - home"
             className="inline-flex items-center justify-center mb-5"
           >
             <LogoIcon size={56} />

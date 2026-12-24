@@ -69,7 +69,7 @@ describe('Login', () => {
     expect(screen.queryByText(/just exploring/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/by continuing, you agree/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('heading')).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'AgentOS Studio - home' })).toHaveAttribute('href', '/')
+    expect(screen.getByRole('link', { name: 'AgentOS - home' })).toHaveAttribute('href', '/')
     expect(screen.getByRole('link', { name: /forgot password/i })).toHaveAttribute('href', '/forgot-password')
     expect(screen.getByRole('link', { name: /create account/i })).toHaveAttribute('href', '/register')
   })
@@ -389,7 +389,7 @@ describe('Login', () => {
     document.title = 'Providers · AgentOS Studio'
     renderLogin()
     await screen.findByPlaceholderText('you@example.com')
-    expect(document.title).toBe('Sign in · AgentOS Studio')
+    expect(document.title).toBe('Sign in · AgentOS')
   })
 
   it('renders the form at once on a plain load, without waiting for the redirect check (bug 17)', async () => {

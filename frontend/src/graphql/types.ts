@@ -179,6 +179,7 @@ export type AdminSettingsInput = {
 
 export type Agent = {
   config?: Maybe<Scalars['JSON']['output']>;
+  configHistory?: Maybe<Scalars['JSON']['output']>;
   createdAt: Scalars['DateTime']['output'];
   description?: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
@@ -1236,6 +1237,7 @@ export type McpServerUpdateInput = {
 
 export type McpTool = {
   description: Scalars['String']['output'];
+  design?: Maybe<Scalars['JSON']['output']>;
   id: Scalars['ID']['output'];
   name: Scalars['String']['output'];
   schemaDefinition?: Maybe<Scalars['JSON']['output']>;
@@ -3870,6 +3872,7 @@ export type Tool = {
   circuitBreaker?: Maybe<Scalars['JSON']['output']>;
   createdAt: Scalars['DateTime']['output'];
   description?: Maybe<Scalars['String']['output']>;
+  design?: Maybe<Scalars['JSON']['output']>;
   hasAuthConfig: Scalars['Boolean']['output'];
   id: Scalars['ID']['output'];
   isActive: Scalars['Boolean']['output'];

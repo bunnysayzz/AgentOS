@@ -538,12 +538,38 @@ async def run_tool(
         if result.get("ok") or not _is_transient_tool_error(result):
             break
         if attempts <= max_retries:
-            delay = min(max_backoff, backoff * (2 ** (attempts - 1))) + random.uniform(0, 0.5)
+            # Retry-After wins over the formula: the server just told
+            # us when to come back. Otherwise exponential backoff
+            # with full jitter so clients that failed together do
+            # not retry together. Both capped by max_backoff.
+            retry_after = result.get("retry_after_seconds") or result.get("retry_after")
+            try:
+                retry_after = float(retry_after) if retry_after is not None else None
+            except (TypeError, ValueError):
+                retry_after = None
+            if retry_after is not None and retry_after >= 0:
+                delay = min(max_backoff, retry_after) + random.uniform(0, 0.25)
+            else:
+                ceiling = min(max_backoff, backoff * (2 ** (attempts - 1)))
+                delay = random.uniform(0, ceiling) if ceiling > 0 else 0.0
             await asyncio.sleep(delay)
     if result.get("ok"):
         circuit_breaker.record_success(tool_id)
     else:
         circuit_breaker.record_failure(tool_id)
+    if not result.get("ok"):
+        # Standard error shape for the model and the UI: a stable
+        # code, whether a retry could help, and what to do next.
+        # The visible retry policy rides along so a failure never
+        # hides how many attempts were allowed or why it stopped.
+        from app.services import function_design
+
+        result = function_design.classify_tool_error(result)
+        result = {
+            **result,
+            "attempts_made": attempts,
+            "retry_policy": function_design.retry_policy(tool, effective_max=max_retries)["summary"],
+        }
     if idem_key:
         result = {**result, "idempotency_key": idem_key, "deduped": False}
         row = db.get(IDEMPOTENCY_KEYS, idem_key) or {"id": idem_key}
@@ -737,7 +763,16 @@ async def _run_tool_once(
             output["data"] = response.text[:2000]
 
         if response.status_code >= 400:
-            raise ValueError(f"HTTP {response.status_code}: {output.get('data')}")
+            error = f"HTTP {response.status_code}: {output.get('data')}"
+            tool_exec = await tool_service.fail_tool_execution(db, tool_exec, error)
+            result = {"ok": False, "error": error, "status_code": response.status_code}
+            retry_after = (getattr(response, "headers", None) or {}).get("retry-after")
+            if retry_after:
+                try:
+                    result["retry_after_seconds"] = max(0.0, float(retry_after))
+                except (TypeError, ValueError):
+                    pass  # HTTP-date form: backoff policy still applies
+            return result
 
         tool_exec = await tool_service.complete_tool_execution(db, tool_exec, output_data=output)
         return output

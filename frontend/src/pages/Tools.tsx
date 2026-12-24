@@ -18,6 +18,7 @@ import TabBar, { type TabItem } from '@/components/TabBar'
 import { confirm } from '@/stores/confirmStore'
 import { toast } from '@/stores/toastStore'
 import ToolForm, { type ToolFormPayload, type ToolRow } from '@/components/ToolForm'
+import FunctionDesignPanel, { DesignBadge, type FunctionDesignReport } from '@/components/FunctionDesign'
 import { keys } from '@/api/keys'
 import { deletedWithUndo } from '@/utils/trash'
 
@@ -28,6 +29,9 @@ interface Tool {
   auth_type?: string
   has_auth_config?: boolean
   is_active?: boolean
+  retry_config?: Record<string, unknown> | null
+  tags?: string[] | null
+  design?: FunctionDesignReport | null
   config?: Record<string, unknown>; created_at: string
 }
 
@@ -35,6 +39,7 @@ interface McpTool {
   id: string; name: string; slug: string; description?: string; tool_type: string
   server_id: string; server_name: string
   schema_definition?: Record<string, unknown> | null
+  design?: FunctionDesignReport | null
 }
 
 // MCP rows from GET /workspaces/{id}/mcp-tools, normalized to the
@@ -44,6 +49,7 @@ function mcpToolToRow(m: McpTool): Tool {
     id: m.id, name: m.name, slug: m.slug, description: m.description,
     tool_type: 'mcp', source: m.server_name, is_active: true, created_at: '',
     schema_definition: m.schema_definition ?? null,
+    design: m.design ?? null,
   }
 }
 
@@ -362,6 +368,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
             {isMcpTool && <p className="text-xs text-surface-500 mt-1">Managed on the <Link to="/mcp" className="text-primary-400">MCP page</Link></p>}
           </div>
         </div>
+        <FunctionDesignPanel design={tool.design} />
         {tool.config && (
           <div className="glass-panel p-5">
             <h3 className="font-medium mb-2">Configuration</h3>
@@ -493,6 +500,7 @@ function ToolsContent({ wsId }: { wsId: string }) {
                 <div className="min-w-0">
                   <p className="font-medium truncate group-hover:text-primary-400 transition-colors">{tool.name}{tool.is_active === false && <span className="text-xs text-amber-400 ml-2">disabled</span>}</p>
                   <p className="text-xs text-surface-500 truncate" title={tool.description}>{tool.slug} · {tool.tool_type}{tool.description ? ` · ${truncateAtWord(tool.description, 60)}` : ''}</p>
+                  <span className="mt-1 flex gap-1.5"><DesignBadge design={tool.design} />{tool.design && <span className="chip text-[10px]">{tool.design.metadata.access} · {tool.design.metadata.approval === 'required' ? 'approval' : 'no approval'} · retries {tool.design.metadata.retry.max_retries}</span>}</span>
                 </div>
               </div>
               <div className="flex items-center gap-1 flex-shrink-0">

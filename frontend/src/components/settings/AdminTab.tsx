@@ -223,6 +223,8 @@ function BackupSection() {
     last_backup_at: string | null
     last_backup_rows: number | null
     key_recovery: string
+    scheduled?: { enabled: boolean; interval_hours: number; directory: string | null; keep: number; note: string }
+    last_scheduled_backup_at?: string | null
   } | null>(null)
   const [busy, setBusy] = useState('')
   const [report, setReport] = useState('')
@@ -319,6 +321,14 @@ function BackupSection() {
           {status.last_backup_at
             ? <> · last backup {status.last_backup_at} ({status.last_backup_rows} rows)</>
             : <> · no backup taken yet</>}
+        </p>
+      )}
+      {status?.scheduled && (
+        <p className="text-xs text-surface-500 break-words" data-testid="scheduled-backup">
+          {status.scheduled.enabled
+            ? <>Scheduled backup every {status.scheduled.interval_hours}h to {status.scheduled.directory || 'no directory set'}, keeping {status.scheduled.keep} files.
+              {status.last_scheduled_backup_at ? <> Last scheduled {status.last_scheduled_backup_at}.</> : <> None written yet.</>}</>
+            : <>Scheduled backup is off. {status.scheduled.note}</>}
         </p>
       )}
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">

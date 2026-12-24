@@ -76,7 +76,11 @@ def _schema_doc(schema: dict) -> str:
         f"{name} {(spec or {}).get('description') or ''}"
         for name, spec in props.items()
     )
-    return f"{fn.get('name') or ''} {fn.get('description') or ''} {arg_text}"
+    # Name repeated: a query naming the action should outrank a
+    # description that merely mentions it. Parameter names and
+    # descriptions stay searchable, so "user_id" finds its tool.
+    name = str(fn.get("name") or "").replace("-", " ").replace("_", " ")
+    return f"{name} {name} {name} {fn.get('description') or ''} {arg_text}"
 
 
 def discover_schema(catalog_names: list[str]) -> dict:

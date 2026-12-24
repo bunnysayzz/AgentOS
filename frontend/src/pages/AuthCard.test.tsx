@@ -13,7 +13,7 @@ describe('AuthCard', () => {
       </MemoryRouter>,
     )
     expect(screen.getByText('child-marker')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'AgentOS Studio - home' })).toHaveAttribute('href', '/')
+    expect(screen.getByRole('link', { name: 'AgentOS - home' })).toHaveAttribute('href', '/')
     expect(screen.queryByRole('heading')).not.toBeInTheDocument()
   })
 

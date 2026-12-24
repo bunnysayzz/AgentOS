@@ -27,6 +27,7 @@ import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
 import { getApiBaseUrl } from '@/utils/runtimeEnv'
 import Palette from '@/components/canvas/Palette'
+import StateVariables from '@/components/StateVariables'
 import ErrorBoundary from '@/components/ErrorBoundary'
 import NodeInspector from '@/components/canvas/NodeInspector'
 import TestDrawer from '@/components/canvas/TestDrawer'
@@ -341,6 +342,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false)
+  const [statePanelOpen, setStatePanelOpen] = useState(false)
   // V-P1-10: the canvas follows the app theme (uiStore), not a
   // hardcoded dark mode, so dots, edges, controls, and minimap match
   // the light theme instead of floating dark on white.
@@ -1159,6 +1161,15 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           )}
           <button
             type="button"
+            onClick={() => setStatePanelOpen((v) => !v)}
+            className="btn-secondary h-9 px-3 text-[13px]"
+            aria-expanded={statePanelOpen}
+            data-testid="canvas-state-toggle"
+          >
+            State
+          </button>
+          <button
+            type="button"
             onClick={() => setTemplatePickerOpen(true)}
             disabled={!registry}
             className="btn-secondary h-9 px-3 text-[13px] disabled:opacity-50"
@@ -1394,6 +1405,11 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         </div>
       )}
 
+      {statePanelOpen && (
+        <div data-testid="canvas-state-panel">
+          <StateVariables wsId={wsId} workflow={workflow} compact />
+        </div>
+      )}
       <div className="relative flex flex-1 min-h-0 rounded-xl border border-surface-600 overflow-hidden bg-surface-950">
         {/* The palette stays mounted in run mode, disabled: unmounting
             it widened the canvas pane by its 288px and every node

@@ -150,7 +150,7 @@ async def test_run_log_events_carry_provider_model_trace(db_session):
 # ─── 7: dashboard cache stale truth, sync after run ──────────────
 
 
-async def test_dashboard_cache_hit_is_stale_and_run_finish_syncs(db_session):
+async def test_dashboard_cache_hit_is_labelled_and_run_finish_syncs(db_session):
     user = {"id": "qa7-user"}
     ws = await create_workspace(
         db_session, WorkspaceCreate(name="QA7", slug=None, description=""), user
@@ -165,9 +165,11 @@ async def test_dashboard_cache_hit_is_stale_and_run_finish_syncs(db_session):
     cached = await dashboard_service.get_dashboard_stats(
         db_session, user=user, workspace_id=ws["id"]
     )
-    # Old counts must not claim fresh.
+    # Inside the TTL: cached counts, labelled from_cache with the
+    # original cached_at, not falsely stale.
     assert cached["workspace"]["agent_count"] == 0
-    assert cached["stale"] is True
+    assert cached["stale"] is False
+    assert cached["from_cache"] is True
     assert cached["cached_at"] == first["cached_at"]
 
     # A finished run invalidates: next load recomputes and syncs.

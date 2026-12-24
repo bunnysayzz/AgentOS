@@ -31,7 +31,7 @@ describe('Terms page', () => {
     expect(screen.getByText('Last updated: December 2026')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /back to agentos/i })).toHaveAttribute('href', '/')
     // Logo tile from the shared auth card, linking home
-    expect(screen.getByRole('link', { name: /agentos studio - home/i })).toHaveAttribute('href', '/')
+    expect(screen.getByRole('link', { name: /agentos - home/i })).toHaveAttribute('href', '/')
   })
 })
 
@@ -78,7 +78,7 @@ describe('Privacy page', () => {
     expect(screen.getByText('Last updated: December 2026')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /back to agentos/i })).toHaveAttribute('href', '/')
     // Logo tile from the shared auth card, linking home
-    expect(screen.getByRole('link', { name: /agentos studio - home/i })).toHaveAttribute('href', '/')
+    expect(screen.getByRole('link', { name: /agentos - home/i })).toHaveAttribute('href', '/')
   })
 })
 
