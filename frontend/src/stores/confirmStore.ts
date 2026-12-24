@@ -12,6 +12,9 @@ export interface ConfirmOptions {
   confirmText?: string
   cancelText?: string
   variant?: 'danger' | 'warning' | 'info'
+  /** Irreversible actions: the user must type this exact phrase
+      before the confirm button enables. */
+  confirmPhrase?: string
   onConfirm: () => void | Promise<void>
   /** Runs when the dialog is dismissed without confirming (Cancel, X,
       backdrop). Lets a navigation guard reset its blocker. */

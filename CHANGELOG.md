@@ -2,7 +2,7 @@
 
 All notable changes to AgentOS Studio are documented here.
 
-## v0.4.46 - 2026-12-24
+## v0.4.47 - 2026-12-24
 
 - One-click connectors (#415): the host sets one Google/GitHub/Slack
   OAuth app once (env or Connectors > Host setup, secret encrypted
@@ -12,6 +12,18 @@ All notable changes to AgentOS Studio are documented here.
   expiring tokens refresh or show Needs reconnect. Paste-your-own-key
   stays as fallback; unconfigured cards say Not set up plainly.
   Connector cards are now just brand logo, name, status and Connect.
+
+## v0.4.46 - 2026-12-24
+
+- Panel system: one shared shell (chat, modal, drawer, alert) with a
+  stack manager, focus trap and return, refcounted scroll lock,
+  sticky header and footer, phone bottom sheets, and dirty, loading
+  and destructive guards. Demo chat is now a right-side panel that
+  expands, with a multiline composer, stop, retry, edit-last, copy,
+  per-reply receipts, suggestion chips, a per-agent draft kept in the
+  tab, and jump-to-latest. Create dialogs and confirm dialogs run on
+  the same shell; destructive confirms focus the safe action, ignore
+  backdrop clicks, and can require a typed phrase.
 
 ## v0.4.45 - 2026-12-23
 

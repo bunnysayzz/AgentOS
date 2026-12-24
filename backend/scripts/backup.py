@@ -37,7 +37,17 @@ def main() -> int:
 
     if args.command == "status":
         # Status is counts + key fingerprint only, never secret values.
-        print(json.dumps(backup_service.backup_status(make_db()), indent=2))  # codeql[py/clear-text-logging-sensitive-data]
+        # Print an explicit allowlist of safe fields, not the raw dict.
+        status = backup_service.backup_status(make_db())
+        summary = {
+            "app_version": str(status["app_version"]),
+            "encryption_key_fingerprint": str(status["encryption_key_fingerprint"]),
+            "collections": [str(name) for name in status["collections"]],
+            "excluded_collections": [str(name) for name in status["excluded_collections"]],
+            "last_backup_at": status["last_backup_at"],
+            "last_backup_rows": status["last_backup_rows"],
+        }
+        print(json.dumps(summary, indent=2))
         return 0
     if args.command == "create":
         if not args.out:
@@ -47,7 +57,8 @@ def main() -> int:
         # secrets and flow states are excluded from backup entirely
         # (backup_service.EXCLUDED_COLLECTIONS, tested in
         # test_connector_oauth.py::TestSecretNeverLeaves).
-        Path(args.out).write_text(json.dumps(backup))  # codeql[py/clear-text-storage-sensitive-data]
+        # codeql[py/clear-text-storage-sensitive-data] false positive: rows hold Fernet ciphertext only, host OAuth secrets excluded entirely
+        Path(args.out).write_text(json.dumps(backup))
         manifest = backup["manifest"]
         print(
             f"wrote {args.out}: {manifest['total_rows']} rows, "
