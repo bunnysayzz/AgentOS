@@ -2,6 +2,18 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## Unreleased
+
+- Panel system: one shared shell (chat, modal, drawer, alert) with a
+  stack manager, focus trap and return, refcounted scroll lock,
+  sticky header and footer, phone bottom sheets, and dirty, loading
+  and destructive guards. Demo chat is now a right-side panel that
+  expands, with a multiline composer, stop, retry, edit-last, copy,
+  per-reply receipts, suggestion chips, a per-agent draft kept in the
+  tab, and jump-to-latest. Create dialogs and confirm dialogs run on
+  the same shell; destructive confirms focus the safe action, ignore
+  backdrop clicks, and can require a typed phrase.
+
 ## v0.4.45 - 2026-12-23
 
 - GitHub link in the app itself: sidebar header and Settings About

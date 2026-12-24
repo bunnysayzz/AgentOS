@@ -43,6 +43,7 @@ export async function demoChat(
   agentId: string,
   messages: DemoChatMessage[],
   apiKey?: string,
+  signal?: AbortSignal,
 ): Promise<{
   choices: { message: { content: string } }[]
   run_id?: string | null
@@ -52,7 +53,7 @@ export async function demoChat(
   remainingHour?: number
 }> {
   const headers = apiKey ? { 'X-Demo-Api-Key': apiKey } : undefined
-  const resp = await api.post('/demo/chat', { agent_id: agentId, messages }, { headers })
+  const resp = await api.post('/demo/chat', { agent_id: agentId, messages }, { headers, signal })
   const remainingMinute = Number(resp.headers?.['x-demo-chat-remaining-minute'])
   const remainingHour = Number(resp.headers?.['x-demo-chat-remaining-hour'])
   return {

@@ -1,6 +1,5 @@
-import { useEffect, type ReactNode } from 'react'
-import { XIcon } from '@/components/Icons'
-import { cn } from '@/utils/cn'
+import type { ReactNode } from 'react'
+import Panel from '@/components/Panel'
 
 interface CreateModalProps {
   title: string
@@ -12,51 +11,46 @@ interface CreateModalProps {
   /** Wider panel for forms with pickers / templates. */
   wide?: boolean
   testId?: string
+  /** Unsaved form state: Escape/backdrop/close ask before discarding. */
+  isDirty?: boolean
+  /** Submit in flight: close paths refuse until it settles. */
+  loading?: boolean
 }
 
 /**
- * The app's single modal shell - overlay, Escape-to-close, click-outside
- * to dismiss, panel, title row. Every create/edit dialog renders this
- * instead of its own `fixed inset-0 z-50 …` copy.
+ * Create/edit dialog on the shared Panel shell (modal variant):
+ * sticky header and footer with only the body scrolling, focus trap
+ * with return to the trigger, body scroll lock, bottom sheet on
+ * phone, dirty and loading guards. Callers keep the same props.
  */
-export default function CreateModal({ title, subtitle, onClose, children, footer, wide, testId }: CreateModalProps) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
+export default function CreateModal({
+  title,
+  subtitle,
+  onClose,
+  children,
+  footer,
+  wide,
+  testId,
+  isDirty,
+  loading,
+}: CreateModalProps) {
   return (
-    <div
-      data-testid={testId}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
-      aria-label={title}
+    <Panel
+      variant="modal"
+      size={wide ? 'lg' : 'md'}
+      title={title}
+      subtitle={subtitle}
+      onClose={onClose}
+      testId={testId}
+      isDirty={isDirty}
+      loading={loading}
+      footer={
+        footer ? (
+          <div className="flex flex-wrap items-center justify-end gap-2">{footer}</div>
+        ) : undefined
+      }
     >
-      <div
-        className={cn('w-full solid-panel p-6 max-h-[90vh] overflow-y-auto', wide ? 'max-w-lg' : 'max-w-md')}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-3 mb-4">
-          <div className="min-w-0">
-            <h2 className="text-lg font-semibold">{title}</h2>
-            {subtitle && <p className="text-sm text-surface-500 mt-0.5">{subtitle}</p>}
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-surface-500 hover:text-surface-200 hover:bg-surface-800 transition-all flex-shrink-0"
-            aria-label="Close"
-          >
-            <XIcon size={16} />
-          </button>
-        </div>
-        <div className="space-y-4">{children}</div>
-        {footer && <div className="flex flex-wrap items-center justify-end gap-2 pt-4">{footer}</div>}
-      </div>
-    </div>
+      <div className="space-y-4">{children}</div>
+    </Panel>
   )
 }
