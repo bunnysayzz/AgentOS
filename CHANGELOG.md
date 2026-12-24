@@ -2,6 +2,12 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.49 - 2026-12-24
+
+- Legacy Vector tool retire now also covers the global seed row
+  (slug vector-kb-search, no workspace) that live carried, so live
+  and demo tool counts match. User workspace tools untouched.
+
 ## v0.4.48 - 2026-12-24
 
 - Function design first: every tool carries a design report (score,
