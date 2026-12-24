@@ -18,7 +18,7 @@ export function Skeleton({ className }: SkeletonProps) {
 
 export function SkeletonCard() {
   return (
-    <div className="card p-5 space-y-3">
+    <div className="card p-5 space-y-3 min-w-0 overflow-hidden">
       <Skeleton className="h-4 w-3/4" />
       <Skeleton className="h-3 w-1/2" />
       <Skeleton className="h-3 w-full" />
@@ -32,9 +32,9 @@ export function SkeletonCard() {
 
 export function SkeletonTable({ rows = 5 }: { rows?: number }) {
   return (
-    <div className="space-y-2">
+    <div className="space-y-2 min-w-0 overflow-hidden">
       {/* Header */}
-      <div className="flex gap-4 px-4 py-3">
+      <div className="flex gap-4 px-4 py-3 min-w-0">
         <Skeleton className="h-4 w-1/4" />
         <Skeleton className="h-4 w-1/4" />
         <Skeleton className="h-4 w-1/4" />
@@ -42,7 +42,7 @@ export function SkeletonTable({ rows = 5 }: { rows?: number }) {
       </div>
       {/* Rows */}
       {Array.from({ length: rows }).map((_, i) => (
-        <div key={i} className="flex gap-4 px-4 py-4 border-t border-surface-800/50">
+        <div key={i} className="flex gap-4 px-4 py-4 border-t border-surface-800/50 min-w-0">
           <Skeleton className="h-4 w-1/4" />
           <Skeleton className="h-4 w-1/4" />
           <Skeleton className="h-4 w-1/4" />
@@ -55,7 +55,7 @@ export function SkeletonTable({ rows = 5 }: { rows?: number }) {
 
 export function SkeletonStatCard() {
   return (
-    <div className="card p-5 space-y-3">
+    <div className="card p-5 space-y-3 min-w-0 overflow-hidden">
       <Skeleton className="h-[18px] w-[18px] rounded" />
       <Skeleton className="h-8 w-16" />
       <Skeleton className="h-3 w-20" />
@@ -65,14 +65,14 @@ export function SkeletonStatCard() {
 
 export function SkeletonPage() {
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0 max-w-full overflow-hidden">
       {/* Page header */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3 min-w-0">
         <div className="space-y-2">
-          <Skeleton className="h-8 w-48" />
-          <Skeleton className="h-4 w-72" />
+          <Skeleton className="h-8 w-40 max-w-[60vw]" />
+          <Skeleton className="h-4 w-64 max-w-[75vw]" />
         </div>
-        <Skeleton className="h-9 w-32 rounded-xl" />
+        <Skeleton className="h-9 w-28 max-w-[30vw] shrink-0 rounded-xl" />
       </div>
 
       {/* Stats cards */}
@@ -83,7 +83,7 @@ export function SkeletonPage() {
       </div>
 
       {/* Content area */}
-      <div className="glass-panel p-5">
+      <div className="glass-panel p-5 min-w-0 overflow-hidden">
         <SkeletonTable rows={4} />
       </div>
     </div>
@@ -92,12 +92,12 @@ export function SkeletonPage() {
 
 function SkeletonHeader() {
   return (
-    <div className="flex items-center justify-between">
+    <div className="flex items-center justify-between gap-3 min-w-0">
       <div className="space-y-2">
-        <Skeleton className="h-7 w-48" />
-        <Skeleton className="h-4 w-72" />
+        <Skeleton className="h-7 w-40 max-w-[60vw]" />
+        <Skeleton className="h-4 w-64 max-w-[75vw]" />
       </div>
-      <Skeleton className="h-9 w-32 rounded-xl" />
+      <Skeleton className="h-9 w-28 max-w-[30vw] shrink-0 rounded-xl" />
     </div>
   )
 }
@@ -106,9 +106,9 @@ function SkeletonHeader() {
 // loaded page, then the events-by-type panel.
 export function SkeletonTelemetry() {
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0 max-w-full overflow-hidden">
       <SkeletonHeader />
-      <div className="flex gap-2">
+      <div className="flex gap-2 overflow-hidden">
         {Array.from({ length: 5 }).map((_, i) => (
           <Skeleton key={i} className="h-9 w-24 rounded-full" />
         ))}
@@ -135,7 +135,7 @@ export function SkeletonTelemetry() {
 // then the tall graph canvas.
 export function SkeletonGraphs() {
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0 max-w-full overflow-hidden">
       <SkeletonHeader />
       <div className="glass-panel p-5 space-y-3">
         <Skeleton className="h-4 w-36" />
@@ -151,7 +151,7 @@ export function SkeletonGraphs() {
         <Skeleton className="h-9 flex-1 rounded-xl" />
         <Skeleton className="h-9 w-28 rounded-xl" />
       </div>
-      <div className="glass-panel p-5">
+      <div className="glass-panel p-5 min-w-0 overflow-hidden">
         <Skeleton className="h-96 w-full" />
       </div>
     </div>
@@ -161,7 +161,7 @@ export function SkeletonGraphs() {
 // Orchestrators: a two-column grid of cards.
 export function SkeletonCardGrid({ cards = 2 }: { cards?: number }) {
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0 max-w-full overflow-hidden">
       <SkeletonHeader />
       <div className="grid gap-4 md:grid-cols-2">
         {Array.from({ length: cards }).map((_, i) => (
@@ -175,7 +175,7 @@ export function SkeletonCardGrid({ cards = 2 }: { cards?: number }) {
 // Artifacts: filter chips, then a list of cards.
 export function SkeletonList({ rows = 3 }: { rows?: number }) {
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0 max-w-full overflow-hidden">
       <SkeletonHeader />
       <div className="flex gap-2 items-center">
         {Array.from({ length: 4 }).map((_, i) => (

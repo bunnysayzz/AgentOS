@@ -287,6 +287,20 @@ export const deleteApi = <T>(url: string) =>
 
 /** Node type registry for the canvas palette (GET /workflows/node-types). */
 export const getWorkflowNodeTypes = (wsId: string) =>
-  api.get<NodeTypeEntry[]>(`/workspaces/${wsId}/workflows/node-types`).then((r) => r.data)
+  api.get(`/workspaces/${wsId}/workflows/node-types`).then((r) => {
+    // The palette must never render empty because the payload wore a
+    // wrapper: accept the bare list and the common wrapped shapes,
+    // and drop entries that are not node types at all.
+    const data: unknown = r.data
+    const list = Array.isArray(data)
+      ? data
+      : ((data as { node_types?: unknown; data?: unknown; items?: unknown })?.node_types ??
+        (data as { data?: unknown })?.data ??
+        (data as { items?: unknown })?.items)
+    return (Array.isArray(list) ? list : []).filter(
+      (t): t is NodeTypeEntry =>
+        !!t && typeof t === 'object' && typeof (t as NodeTypeEntry).type === 'string',
+    )
+  })
 
 export default api

@@ -971,7 +971,7 @@ export default function NodeInspector({
         aria-selected={tab === 'inspector'}
         onClick={() => setTab('inspector')}
         className={cn(
-          'flex-1 rounded-md px-2 py-1 text-xs font-medium transition-colors',
+          'inline-flex h-9 flex-1 items-center justify-center rounded-md px-2 text-xs font-medium leading-none transition-colors',
           tab === 'inspector' ? 'bg-surface-700 text-white' : 'text-surface-400 hover:text-surface-200',
         )}
       >
@@ -984,7 +984,7 @@ export default function NodeInspector({
         onClick={() => setTab('help')}
         data-testid="inspector-help-tab"
         className={cn(
-          'flex-1 rounded-md px-2 py-1 text-xs font-medium transition-colors',
+          'inline-flex h-9 flex-1 items-center justify-center rounded-md px-2 text-xs font-medium leading-none transition-colors',
           tab === 'help' ? 'bg-surface-700 text-white' : 'text-surface-400 hover:text-surface-200',
         )}
       >

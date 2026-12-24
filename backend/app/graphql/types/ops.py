@@ -328,6 +328,7 @@ class EvaluationSuite:
     workspace_id: strawberry.ID
     name: str
     description: str | None
+    agent_id: strawberry.ID | None
     test_cases: JSON | None
     created_at: datetime
     updated_at: datetime | None
@@ -338,6 +339,9 @@ class EvaluationSuite:
             id=strawberry.ID(str(row.get("id") or "")),
             workspace_id=strawberry.ID(str(row.get("workspace_id") or "")),
             name=str(row.get("name") or ""),
+            agent_id=(
+                strawberry.ID(str(row["agent_id"])) if row.get("agent_id") else None
+            ),
             description=row.get("description"),
             test_cases=row.get("test_cases"),
             created_at=parse_datetime(row.get("created_at"))

@@ -79,6 +79,7 @@ async def resolve_create_evaluation_suite(
         name=body.name,
         description=body.description,
         test_cases=body.test_cases,
+        agent_id=body.agent_id,
     )
     return EvaluationSuite.from_row(row)
 

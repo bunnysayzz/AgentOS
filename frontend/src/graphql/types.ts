@@ -875,6 +875,7 @@ export type EvaluationRunEdge = {
 };
 
 export type EvaluationSuite = {
+  agentId?: Maybe<Scalars['ID']['output']>;
   createdAt: Scalars['DateTime']['output'];
   description?: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
@@ -893,6 +894,7 @@ export type EvaluationSuiteCountedConnection = {
 };
 
 export type EvaluationSuiteCreateInput = {
+  agentId?: InputMaybe<Scalars['String']['input']>;
   description?: InputMaybe<Scalars['String']['input']>;
   name: Scalars['String']['input'];
   testCases?: InputMaybe<Scalars['JSON']['input']>;

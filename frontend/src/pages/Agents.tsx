@@ -363,7 +363,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
     queryFn: () => api.get('/templates').then((r) => r.data),
     staleTime: 5 * 60_000,
   })
-  const templateList: { id: string; name: string; description?: string }[] = Array.isArray(templates) ? templates : []
+  const templateList: { id: string; name: string; description?: string; tool_slugs?: string[]; knowledge_enabled?: boolean }[] = Array.isArray(templates) ? templates : []
 
   const { mutate: createFromTemplate, isPending: creatingFromTemplate } = useMutation({
     mutationFn: (templateId: string) =>
@@ -375,7 +375,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
       setShowCreate(false)
       const newId = data?.id || data?.agent?.id
       if (newId) navigate(`/agents/${newId}?tab=tools`)
-      toast.success('Agent created', 'Template agent added to your workspace. Add its first tool.')
+      toast.success('Agent created', 'Template agent added with its tools bound, ready to run.')
     },
     onError: (err: unknown) =>
       toast.error('Could not create agent', apiErrorMessage(err, 'Failed to create from template.')),
@@ -476,7 +476,7 @@ function AgentsContent({ wsId }: { wsId: string }) {
                 </span>
                 <span className="chip text-[11px] font-mono">{agent.model_name}</span>
                 {agent.tool_ids?.length ? <span className="chip text-[11px]">{agent.tool_ids.length} {agent.tool_ids.length === 1 ? 'tool' : 'tools'}</span> : null}
-                {agent.prompt_id ? <span className="chip text-[11px]">Prompt v{agent.prompt_version ?? 'latest'}</span> : null}
+                {agent.prompt_id ? <span className="chip text-[11px]">{promptList.find((p) => p.id === agent.prompt_id)?.name ?? 'Prompt'} · {agent.prompt_version != null ? `v${agent.prompt_version}` : 'latest'}</span> : null}
                 {agent.published ? <span className="chip text-[11px] text-primary-300 bg-primary-500/10 border-primary-500/20">published</span> : null}
               </div>
             </div>
@@ -520,6 +520,11 @@ function AgentsContent({ wsId }: { wsId: string }) {
                         <span className="block text-[11px] text-surface-500 leading-snug line-clamp-2 mt-0.5">
                           {t.description || 'Ready-to-use agent template'}
                         </span>
+                        {((t.tool_slugs || []).length > 0 || t.knowledge_enabled) && (
+                          <span className="block text-[11px] text-surface-400 leading-snug mt-1">
+                            Includes: {[...(t.tool_slugs || []), ...(t.knowledge_enabled ? ['knowledge citations'] : [])].join(' · ')}
+                          </span>
+                        )}
                       </span>
                     </button>
                   ))}

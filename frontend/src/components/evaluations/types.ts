@@ -9,6 +9,7 @@ export interface TestCase {
 
 export interface EvalSuite {
   id: string
+  agent_id?: string | null
   name: string
   description?: string | null
   test_cases: TestCase[]

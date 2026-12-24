@@ -13,6 +13,7 @@ import {
   fetchAgents,
   fetchDashboardStats,
   fetchPrompts,
+  fetchTeams,
   fetchTools,
   fetchWorkflows,
   isGraphQLUnauthenticatedError,
@@ -289,6 +290,7 @@ export default function Dashboard() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [chatAgent, setChatAgent] = useState<DemoAgent | null>(null)
+  const [chatInitial, setChatInitial] = useState<string | undefined>(undefined)
   // Single source of truth for the active workspace is the persisted store
   // shared with the Sidebar - never a second local copy.
   const selectedWorkspaceId = useWorkspaceStore((s) => s.selectedWorkspaceId)
@@ -623,6 +625,11 @@ export default function Dashboard() {
     queryFn: () => fetchTools({ workspaceId: listWsId, includeInactive: null }),
     enabled: !!listWsId,
   })
+  const { data: teamsList } = useQuery({
+    queryKey: keys.teams(listWsId),
+    queryFn: () => fetchTeams({ workspaceId: listWsId }),
+    enabled: !!listWsId,
+  })
   const { data: artifactsList } = useQuery({
     queryKey: keys.artifacts(listWsId, ''),
     queryFn: () =>
@@ -742,6 +749,7 @@ export default function Dashboard() {
   const workflowCount = workflowsList ? workflowsList.length : (wsStats?.workflowCount ?? 0)
   const promptCount = promptsList ? promptsList.length : (wsStats?.promptCount ?? 0)
   const toolCount = toolsList ? toolsList.length : (wsStats?.toolCount ?? 0)
+  const teamCount = teamsList ? teamsList.length : (wsStats?.teamCount ?? 0)
   const artifactCount = Array.isArray(artifactsList)
     ? artifactsList.length
     : (wsStats?.artifactCount ?? 0)
@@ -832,6 +840,11 @@ export default function Dashboard() {
       label: 'Tools', desc: 'Functions, MCP & webhooks', icon: WrenchIcon,
       color: 'from-rose-500 to-rose-600', value: toolCount,
       path: '/tools', show: !!wsId,
+    },
+    {
+      label: 'Teams', desc: 'Supervisor-led agent teams', icon: UsersIcon,
+      color: 'from-violet-500 to-violet-600', value: teamCount,
+      path: '/teams', show: !!wsId,
     },
     {
       label: 'Secrets', desc: 'Encrypted credentials', icon: KeyIcon,
@@ -1187,12 +1200,13 @@ export default function Dashboard() {
               )}
             </div>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
             {[
               { label: 'Agents', value: agentCount, icon: BotIcon, color: 'from-emerald-500 to-emerald-600', path: '/agents' },
               { label: 'Workflows', value: workflowCount, icon: WorkflowIcon, color: 'from-primary-500 to-primary-600', path: '/workflows' },
               { label: 'Prompts', value: promptCount, icon: FileTextIcon, color: 'from-amber-500 to-amber-600', path: '/prompts' },
               { label: 'Tools', value: toolCount, icon: WrenchIcon, color: 'from-rose-500 to-rose-600', path: '/tools' },
+              { label: 'Teams', value: teamCount, icon: UsersIcon, color: 'from-violet-500 to-violet-600', path: '/teams' },
               { label: 'Artifacts', value: artifactCount, icon: ArchiveIcon, color: 'from-primary-500 to-primary-600', path: '/artifacts' },
             ].map((card) => (
               <Link
@@ -1216,6 +1230,28 @@ export default function Dashboard() {
                 <h2 className="microlabel">Chat with a demo agent</h2>
                 <span className="h-px flex-1 bg-white/[0.06]" />
               </div>
+              <div className="flex flex-wrap items-center gap-2 mb-4">
+                <button
+                  type="button"
+                  className="btn-primary inline-flex items-center gap-2"
+                  data-testid="guest-ticket-flow"
+                  onClick={() => {
+                    const hero = demoWorkspace.published_agents.find(
+                      (a) => a.name === 'Support Hero',
+                    ) || demoWorkspace.published_agents[0]
+                    setChatInitial(
+                      'Where is my order ORD-1234, and what is your refund policy? Cite the policy source.',
+                    )
+                    setChatAgent(hero)
+                  }}
+                >
+                  <RocketIcon size={15} />
+                  Try the ticket flow
+                </button>
+                <p className="text-xs text-surface-500">
+                  One click: Support Hero looks the order up, cites the refund policy, and shows a receipt with tokens and cost. The full workflow adds approval before Slack Notify.
+                </p>
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {demoWorkspace.published_agents.map((agent) => (
                   <div key={agent.id} className="flex items-center gap-3 p-5 rounded-2xl bg-surface-800/50 border border-surface-700/30">
@@ -1226,7 +1262,7 @@ export default function Dashboard() {
                       <p className="text-sm font-medium text-surface-100 truncate">{agent.name}</p>
                       <p className="text-xs text-surface-500 truncate">{agent.model_provider} · {agent.model_name}</p>
                     </div>
-                    <button onClick={() => setChatAgent(agent)} className="btn-primary px-3 py-1.5 text-xs">
+                    <button onClick={() => { setChatInitial(undefined); setChatAgent(agent) }} className="btn-primary px-3 py-1.5 text-xs">
                       Chat
                     </button>
                   </div>
@@ -1241,7 +1277,8 @@ export default function Dashboard() {
       {chatAgent && (
         <DemoChat
           agent={chatAgent}
-          onClose={() => setChatAgent(null)}
+          initialMessage={chatInitial}
+          onClose={() => { setChatAgent(null); setChatInitial(undefined) }}
           onRunComplete={() => {
             void queryClient.invalidateQueries({ queryKey: keys.dashboardStats() })
           }}

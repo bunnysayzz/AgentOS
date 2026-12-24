@@ -1,8 +1,11 @@
 """Curated agent templates for one-click agent creation.
 
 Templates give new users a proven starting point: a tuned system prompt,
-a sensible default model, and a description that explains what to attach
-(tools, secrets, memory) once the agent exists.
+a sensible default model, and the real builtin tools the job needs,
+bound at creation so a one-click agent in a Personal workspace can
+actually do the work instead of only describing it. ``tool_slugs``
+name public builtin tools (seeded on demand, no credentials);
+``knowledge_enabled`` turns on cited workspace-knowledge retrieval.
 """
 
 from app.core.deployment import DEFAULT_MODEL
@@ -16,6 +19,8 @@ AGENT_TEMPLATES: list[dict] = [
         "system_prompt": TEMPLATE_PROMPTS["support-agent"],
         "model_provider": "openai",
         "model_name": DEFAULT_MODEL,
+        "tool_slugs": ["calculator"],
+        "knowledge_enabled": True,
     },
     {
         "id": "data-analyst",
@@ -24,6 +29,8 @@ AGENT_TEMPLATES: list[dict] = [
         "system_prompt": TEMPLATE_PROMPTS["data-analyst"],
         "model_provider": "openai",
         "model_name": DEFAULT_MODEL,
+        "tool_slugs": ["calculator", "json-formatter"],
+        "knowledge_enabled": False,
     },
     {
         "id": "content-writer",
@@ -32,6 +39,8 @@ AGENT_TEMPLATES: list[dict] = [
         "system_prompt": TEMPLATE_PROMPTS["content-writer"],
         "model_provider": "anthropic",
         "model_name": "claude-3-5-sonnet",
+        "tool_slugs": ["word-counter", "json-formatter"],
+        "knowledge_enabled": False,
     },
     {
         "id": "code-reviewer",
@@ -40,6 +49,8 @@ AGENT_TEMPLATES: list[dict] = [
         "system_prompt": TEMPLATE_PROMPTS["code-reviewer"],
         "model_provider": "anthropic",
         "model_name": "claude-3-5-sonnet",
+        "tool_slugs": ["github-search", "write-code"],
+        "knowledge_enabled": False,
     },
     {
         "id": "research-agent",
@@ -48,6 +59,8 @@ AGENT_TEMPLATES: list[dict] = [
         "system_prompt": TEMPLATE_PROMPTS["research-agent"],
         "model_provider": "google",
         "model_name": "gemini-1.5-pro",
+        "tool_slugs": ["web-search", "web-extract"],
+        "knowledge_enabled": True,
     },
     {
         "id": "translator",
@@ -56,6 +69,8 @@ AGENT_TEMPLATES: list[dict] = [
         "system_prompt": TEMPLATE_PROMPTS["translator"],
         "model_provider": "openai",
         "model_name": "gpt-4o-mini",
+        "tool_slugs": ["word-counter"],
+        "knowledge_enabled": False,
     },
 ]
 

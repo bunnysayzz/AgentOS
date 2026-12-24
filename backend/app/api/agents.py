@@ -100,14 +100,31 @@ async def create_agent_from_template(
     template = agent_templates.get_template(body.template_id)
     if template is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown agent template")
+    # One click means ready to run: seed the public builtin tools if
+    # this install has none yet, then bind the template's real tools.
+    # No credentials are invented; every slug is a builtin executor.
+    from app.services import demo_service, tool_service
+
+    await demo_service.seed_public_content(db)
+    tool_ids = []
+    for slug in template.get("tool_slugs") or []:
+        tool = await tool_service.get_tool_by_slug(db, slug)
+        if tool is not None and not tool.get("deleted_at"):
+            tool_ids.append(str(tool["id"]))
     agent_in = AgentCreate(
         name=template["name"],
         description=template["description"],
         system_prompt=template["system_prompt"],
         model_provider=template["model_provider"],
         model_name=template["model_name"],
-        # Same default as the create form: workspace memory on.
-        config={"memory_mode": "workspace", "memory_enabled": True},
+        tool_ids=tool_ids,
+        # Same default as the create form: workspace memory on, plus
+        # cited knowledge retrieval where the template's job needs it.
+        config={
+            "memory_mode": "workspace",
+            "memory_enabled": True,
+            "knowledge_enabled": bool(template.get("knowledge_enabled")),
+        },
     )
     try:
         agent = await agent_service.create_agent(db, workspace.id, agent_in)

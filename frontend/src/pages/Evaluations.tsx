@@ -32,6 +32,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
   const [showCreateSuite, setShowCreateSuite] = useState(false)
   const [suiteName, setSuiteName] = useState('')
   const [suiteDesc, setSuiteDesc] = useState('')
+  const [suiteAgentId, setSuiteAgentId] = useState('')
   const [selectedSuiteId, setSelectedSuiteId] = useState<string | null>(null)
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
   const [regression, setRegression] = useState<Regression | null>(null)
@@ -61,12 +62,13 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
   const selectedRun = runList.find((r) => r.id === selectedRunId) || null
 
   const { mutateAsync: createSuite, isPending: creatingSuite } = useMutation({
-    mutationFn: (d: { name: string; description?: string }) =>
+    mutationFn: (d: { name: string; description?: string; agent_id?: string }) =>
       api.post<EvalSuite>(`/workspaces/${wsId}/evaluations/suites`, d).then((r) => r.data),
     onSuccess: (suite) => {
       qc.invalidateQueries({ queryKey: keys.evalSuites(wsId) })
       setSuiteName('')
       setSuiteDesc('')
+      setSuiteAgentId('')
       setShowCreateSuite(false)
       setSelectedSuiteId(suite.id)
       setSelectedRunId(null)
@@ -165,7 +167,7 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
           onClose={() => setShowCreateSuite(false)}
           footer={
             <button
-              onClick={() => { createSuite({ name: suiteName, description: suiteDesc || undefined }).catch(() => {}) }}
+              onClick={() => { createSuite({ name: suiteName, description: suiteDesc || undefined, agent_id: suiteAgentId || undefined }).catch(() => {}) }}
               disabled={!suiteName.trim() || creatingSuite}
               className="btn-primary flex items-center gap-2 justify-center"
             >
@@ -191,6 +193,21 @@ function EvaluationsContent({ wsId }: { wsId: string }) {
               placeholder="What does this suite measure?"
               className="input-field"
             />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-surface-300 mb-1.5">Linked agent (optional)</label>
+            <select
+              value={suiteAgentId}
+              onChange={(e) => setSuiteAgentId(e.target.value)}
+              className="select-field"
+              aria-label="Linked agent for new suite"
+            >
+              <option value="">No linked agent</option>
+              {agentList.map((a) => (
+                <option key={a.id} value={a.id}>{a.name}</option>
+              ))}
+            </select>
+            <p className="text-[11px] text-surface-500 mt-1">Runs preselect the linked agent, so the suite tests the agent it was written for.</p>
           </div>
         </CreateModal>
       )}

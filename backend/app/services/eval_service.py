@@ -34,11 +34,18 @@ def create_eval_suite(
     name: str,
     description: str | None = None,
     test_cases: list[dict] | None = None,
+    agent_id: str | None = None,
 ) -> dict:
-    """Create an evaluation suite with test cases."""
+    """Create an evaluation suite, optionally linked to its agent.
+
+    The link is what makes a seeded suite usable in one click: the
+    Evaluations page preselects this agent for a run instead of
+    asking the user to guess which agent the cases were written for.
+    """
     suite = {
         "id": new_id(),
         "workspace_id": workspace_id,
+        "agent_id": str(agent_id) if agent_id else None,
         "name": name,
         "description": description,
         "test_cases": test_cases or [],
@@ -189,6 +196,11 @@ def create_eval_run(
     score: one good run proves little, k consistent runs prove more.
     Clamped to 1..8 so a typo cannot multiply spend without bound.
     """
+    if not agent_id:
+        # A suite linked to an agent runs against that agent by
+        # default, on every transport.
+        suite = get_eval_suite(db, suite_id)
+        agent_id = (suite or {}).get("agent_id")
     try:
         repeat_k = max(1, min(8, int(repeat_k or 1)))
     except (TypeError, ValueError):

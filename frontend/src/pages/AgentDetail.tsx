@@ -452,7 +452,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
               output schema on
             </span>
           )}
-          {agent.prompt_id && <span className="chip" title="Runs the bound prompt version, not the raw system prompt text">Prompt v{agent.prompt_version ?? 'latest'}</span>}
+          {agent.prompt_id && <span className="chip" title="Runs the bound prompt version, not the raw system prompt text">Prompt · {agent.prompt_version != null ? `v${agent.prompt_version}` : 'latest'}</span>}
           {!isGuest && (
             <button
               type="button"

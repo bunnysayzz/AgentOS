@@ -354,10 +354,14 @@ export default function Sidebar() {
     // Segment-boundary prefix match: /agents matches /agents/:id but
     // never /agents-foo.
     const under = (path: string) => path === itemPath || path.startsWith(`${itemPath}/`)
-    if (under(pathname)) return true
     const scoped = pathname.match(/^\/workspaces\/[^/]+(?:\/(.+))?$/)
-    if (!scoped) return false
-    return under(`/${scoped[1] || ''}`)
+    if (scoped) {
+      // One highlight only: /workspaces/:id/agents lights Agents, not
+      // Workspaces too. The workspace root itself lights Workspaces.
+      if (!scoped[1]) return itemPath === '/workspaces'
+      return under(`/${scoped[1]}`)
+    }
+    return under(pathname)
   }
 
   // Nav intent warms both halves of the next page: its chunk now,
@@ -469,7 +473,7 @@ export default function Sidebar() {
         aria-hidden={sidebarHidden || undefined}
         inert={sidebarHidden || undefined}
         className={cn(
-          'fixed left-0 top-0 h-full z-40 flex flex-col',
+          'fixed left-0 top-0 h-full z-40 flex flex-col overflow-x-hidden',
           'app-sidebar border-r border-surface-700/30',
           // Native-app feel: a spring-like curve instead of linear ease
           'transition-[width,transform] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]',
@@ -536,7 +540,7 @@ export default function Sidebar() {
         </div>
 
         {/* Navigation */}
-        <nav ref={navRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain py-3 px-2 pb-6 space-y-4 [scrollbar-gutter:stable]">
+        <nav ref={navRef} className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain py-3 px-2 pb-6 space-y-4 [scrollbar-gutter:stable]">
           {shownSections.map((section) => (
             <div key={section.label}>
               {/* Label stays in the DOM when collapsed, just
@@ -592,9 +596,12 @@ export default function Sidebar() {
                 onClick={() => navigate('/settings')}
                 aria-label="Settings"
                 title="Settings"
+                aria-current={location.pathname.startsWith('/settings') ? 'page' : undefined}
                 className={cn(
                   'w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200 mb-1',
-                  'text-surface-400 hover:text-surface-200 hover:bg-surface-800/50',
+                  location.pathname.startsWith('/settings')
+                    ? 'nav-active'
+                    : 'text-surface-400 hover:text-surface-200 hover:bg-surface-800/50',
                   collapsed && 'justify-center px-2',
                 )}
               >
@@ -643,9 +650,12 @@ export default function Sidebar() {
             onClick={() => navigate('/help', { state: { from: location.pathname } })}
             aria-label="Help and bug report"
             title="Help and bug report"
+            aria-current={location.pathname.startsWith('/help') ? 'page' : undefined}
             className={cn(
               'w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200 mb-1',
-              'text-surface-400 hover:text-surface-200 hover:bg-surface-800/50',
+              location.pathname.startsWith('/help')
+                ? 'nav-active'
+                : 'text-surface-400 hover:text-surface-200 hover:bg-surface-800/50',
               collapsed && 'justify-center px-2',
             )}
           >

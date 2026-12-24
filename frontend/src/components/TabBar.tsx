@@ -100,7 +100,7 @@ export default function TabBar<T extends string>({ tabs, active, onChange, class
             tabIndex={isActive ? 0 : -1}
             onClick={() => onChange(t.id)}
             className={cn(
-              'relative flex-none min-w-max h-8 px-2 sm:px-3 rounded-lg text-[13px] font-medium transition-colors duration-150 whitespace-nowrap',
+              'relative inline-flex h-9 min-w-max flex-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] font-medium leading-none transition-colors duration-150',
               isActive ? 'text-white' : 'text-surface-400 hover:text-surface-200',
             )}
           >
@@ -111,10 +111,16 @@ export default function TabBar<T extends string>({ tabs, active, onChange, class
                 transition={{ type: 'spring', stiffness: 400, damping: 32 }}
               />
             )}
-            <span className="relative z-10 flex items-center justify-center gap-1.5 min-w-0 [&>svg]:shrink-0"><span className="truncate">
-              {Icon && <Icon size={14} />}
-              {t.label}</span>
-            </span>
+            {/* Icon and label are siblings in one inline flex row.
+                Nesting the block-level svg inside the truncating label
+                span stacked a huge icon above the text (Settings
+                screenshot bug); the fixed 16px box can never grow. */}
+            {Icon && (
+              <span aria-hidden="true" className="relative z-10 flex h-4 w-4 flex-none items-center justify-center [&>svg]:block [&>svg]:h-4 [&>svg]:w-4">
+                <Icon size={16} className="h-4 w-4 flex-none" />
+              </span>
+            )}
+            <span className="relative z-10 min-w-0 truncate leading-none">{t.label}</span>
           </button>
         )
       })}

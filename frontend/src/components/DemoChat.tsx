@@ -33,6 +33,7 @@ const BYOK_STORAGE_KEY = 'demo-byok-key'
 const draftKey = (agentId: string) => `demo-chat-draft:${agentId}`
 
 const SUGGESTIONS = [
+  'Where is my order ORD-1234, and what is your refund policy?',
   'What can you help with?',
   'Give me an example task you can do',
   'Summarize what you are set up for',
@@ -52,15 +53,18 @@ export default function DemoChat({
   agent,
   onClose,
   onRunComplete,
+  initialMessage,
 }: {
   agent: DemoAgent
   onClose: () => void
+  /** Prefilled composer text (guest one-click ticket flow). */
+  initialMessage?: string
   /** Fired after a completed run so the host page can refetch the
    * dashboard usage cards from the same ledger this reply came from. */
   onRunComplete?: () => void
 }) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [input, setInput] = useState(() => sessionStorage.getItem(draftKey(agent.id)) || '')
+  const [input, setInput] = useState(() => initialMessage || sessionStorage.getItem(draftKey(agent.id)) || '')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [stopped, setStopped] = useState(false)
@@ -393,6 +397,7 @@ export default function DemoChat({
                       title={m.runId ? `Run ${m.runId}` : undefined}
                     >
                       completed
+                      {(m.totalTokens != null || m.costUsd != null || m.runId) && 'Receipt'}
                       {m.totalTokens != null && ` · ${m.totalTokens.toLocaleString()} tokens`}
                       {m.costUsd != null && ` · $${m.costUsd.toFixed(6)}`}
                       {m.runId && ` · run ${m.runId.slice(0, 8)}`}

@@ -478,11 +478,17 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     return cancel
   }, [nodes, fitViewToGraph])
 
-  const { data: registry } = useQuery({
+  const {
+    data: registry,
+    isLoading: registryLoading,
+    isError: registryError,
+    refetch: refetchRegistry,
+  } = useQuery({
     queryKey: keys.workflowNodeTypes(wsId),
     queryFn: () => getWorkflowNodeTypes(wsId),
     enabled: !!wsId,
     staleTime: 5 * 60_000,
+    retry: 2,
   })
 
   const { data: execs } = useQuery({
@@ -951,6 +957,11 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   // shows while open at every narrow width now; treating it as
   // always open panned selected nodes left under the palette.
   const inspectorOverlayOpen = narrowCanvas && inspectorOpen
+  // Selecting a node opens its inspector at overlay widths: a
+  // selected node with no visible panel reads as a broken canvas.
+  useEffect(() => {
+    if (selectedNodeId) setInspectorOpen(true)
+  }, [selectedNodeId])
   const minimapClearance = testDrawerOpen ? 336 : inspectorOverlayOpen ? 336 : 0
   const minimapStyle = minimapClearance > 0 ? { right: minimapClearance } : undefined
 
@@ -1101,7 +1112,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     // minimap and controls below the fold, which the old fixed
     // h-[calc(100vh-280px)] on the shell itself did.
     <div
-      className="flex flex-col gap-3 h-[calc(100dvh-204px)] min-h-[596px] w-full min-w-0"
+      className="flex flex-col gap-3 h-[calc(100dvh-204px)] min-h-[420px] w-full min-w-0"
       data-testid="workflow-canvas"
     >
       {/* Top bar: trigger badge, dirty state, run/test, tidy up.
@@ -1152,7 +1163,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
             aria-expanded={inspectorOpen}
             data-testid="canvas-inspector-toggle"
           >
-            Inspector
+            {inspectorOpen ? 'Hide inspector' : 'Show inspector'}
           </button>
           {lastRun && lastRun.total_cost_usd != null && (
             <span className="chip text-xs" title="Cost of the last run">
@@ -1420,6 +1431,9 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           disabled={runMode || readOnly}
           overlayOpen={paletteOpen}
           onCloseOverlay={() => setPaletteOpen(false)}
+          loading={registryLoading}
+          error={registryError}
+          onRetry={() => void refetchRegistry()}
         />
         <div
           ref={wrapperRef}
@@ -1596,7 +1610,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           />
         </ErrorBoundary>
       </div>
-      <p className="text-[11px] text-surface-500">
+      <p className="text-[11px] text-surface-500 shrink-0">
         Canvas edits autosave to a draft 2s after the last change; the engine keeps running the live DAG until you
         review the diff and publish. A disconnected node only warns, it never blocks saving. Delete removes the selected node,
         Ctrl+D duplicates it, Ctrl+C / Ctrl+V copy and paste it, arrow keys nudge it (Shift for 1px).

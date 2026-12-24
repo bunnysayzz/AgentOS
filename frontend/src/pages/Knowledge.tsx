@@ -47,6 +47,8 @@ interface EmbeddingStatus {
   provider?: string | null
   model?: string | null
   available_providers: string[]
+  provider_available?: boolean
+  warning?: string | null
   embedded_chunks: number
   total_chunks: number
 }
@@ -374,7 +376,12 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
             <p className="text-sm text-surface-300" data-testid="knowledge-embedding-status">
               {embeddingStatus.configured
                 ? `On: ${embeddingStatus.provider} / ${embeddingStatus.model} · ${embeddingStatus.embedded_chunks} of ${embeddingStatus.total_chunks} chunks embedded`
-                : `Off: keyword search only · ${embeddingStatus.total_chunks} chunks stored`}
+                : `Off (optional): keyword search still works · ${embeddingStatus.total_chunks} chunks stored`}
+            </p>
+          )}
+          {embeddingStatus?.warning && (
+            <p className="text-sm text-amber-400" data-testid="knowledge-embedding-warning">
+              {embeddingStatus.warning}
             </p>
           )}
           {embeddingStatus && (embeddingStatus.available_providers || []).length === 0 ? (
@@ -395,16 +402,33 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
                 aria-label="Embedding provider"
               >
                 <option value="">Pick a provider</option>
-                {(embeddingStatus?.available_providers || []).map((provider) => (
+                {Array.from(
+                  new Set([
+                    ...(embeddingStatus?.available_providers || []),
+                    ...(embeddingStatus?.provider ? [embeddingStatus.provider] : []),
+                    ...(embedProvider ? [embedProvider] : []),
+                  ]),
+                ).map((provider) => (
                   <option key={provider} value={provider}>
                     {provider}
+                    {provider === embeddingStatus?.provider ? ' (current)' : ''}
+                    {embeddingStatus?.provider_available === false &&
+                    provider === embeddingStatus?.provider
+                      ? ' - no key'
+                      : ''}
                   </option>
                 ))}
               </select>
               <input
                 type="text"
                 className="input-field w-auto flex-1 min-w-[180px]"
-                placeholder="Embedding model, e.g. text-embedding-3-small"
+                placeholder={
+                  embedProvider === 'mistral'
+                    ? 'Embedding model, e.g. mistral-embed'
+                    : embedProvider === 'openai'
+                      ? 'Embedding model, e.g. text-embedding-3-small'
+                      : 'Embedding model for this provider'
+                }
                 value={embedModel}
                 onChange={(e) => setEmbedModel(e.target.value)}
                 data-testid="knowledge-embedding-model"
@@ -423,8 +447,13 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
                 }
                 data-testid="knowledge-embedding-save"
               >
-                Turn on
+                {embeddingStatus?.configured ? 'Save' : 'Turn on'}
               </button>
+              {(!embedProvider || !embedModel.trim()) && (
+                <span className="text-xs text-surface-500">
+                  Pick a provider and enter its embedding model to turn this on.
+                </span>
+              )}
               {embeddingStatus?.configured && (
                 <button
                   type="button"

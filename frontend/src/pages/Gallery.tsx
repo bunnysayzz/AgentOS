@@ -18,6 +18,7 @@ import DemoChat from '@/components/DemoChat'
 import { type DemoAgent } from '@/services/demo'
 import { keys } from '@/api/keys'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
+import { useWorkspaceStore } from '@/stores/workspaceStore'
 
 interface GalleryAgent {
   id: string
@@ -81,6 +82,24 @@ export default function Gallery() {
     onError: (err: unknown) => {
       setCloneError(apiErrorMessage(err, 'Failed to clone this agent.'))
     },
+  })
+
+  // Signed-in users never see the guest demo in the gallery, so an
+  // empty gallery used to hide the usecase entirely. One click loads
+  // their own copy: agents with real tools, the ticket workflow,
+  // eval, A/B and budget, in a workspace they own.
+  const setSelectedWorkspace = useWorkspaceStore((s) => s.setSelectedWorkspace)
+  const { mutate: seedUsecase, isPending: seedingUsecase } = useMutation({
+    mutationFn: () => api.post('/demo/seed').then((r) => r.data),
+    onSuccess: (data: { id: string }) => {
+      qc.invalidateQueries({ queryKey: keys.workspaces })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      setSelectedWorkspace(data.id)
+      toast.success('Usecase demo loaded', 'Your own copy is ready: agents, ticket workflow, eval and budget.')
+      navigate(`/workspaces/${data.id}`)
+    },
+    onError: (err: unknown) =>
+      toast.error('Could not load the usecase demo', apiErrorMessage(err)),
   })
 
   const list: GalleryAgent[] = Array.isArray(agents) ? agents : []
@@ -174,13 +193,28 @@ export default function Gallery() {
         <EmptyState
           icon={<BotIcon size={24} />}
           title="No agents published yet"
-          description="The gallery grows from the community. Publish an active agent from the Agents page and it will appear here."
+          description={
+            isAuthenticated
+              ? 'The guest demo is not listed here for signed-in users. Load your own usecase copy in one click: Support Hero, Research Analyst, Brief Writer and Code Reviewer with real tools, the ticket workflow with approval and Slack Notify, a linked eval suite, an A/B test and a budget cap.'
+              : 'The gallery grows from the community. Publish an active agent from the Agents page and it will appear here.'
+          }
           action={
             isAuthenticated ? (
-              <Link to="/agents" className="btn-primary inline-flex items-center gap-2">
-                <RocketIcon size={15} />
-                Publish your first agent
-              </Link>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => seedUsecase()}
+                  disabled={seedingUsecase}
+                  className="btn-primary inline-flex items-center gap-2"
+                  data-testid="gallery-load-usecase"
+                >
+                  <RocketIcon size={15} />
+                  {seedingUsecase ? 'Loading usecase…' : 'Load usecase demo'}
+                </button>
+                <Link to="/agents" className="btn-secondary inline-flex items-center gap-2">
+                  Publish your first agent
+                </Link>
+              </div>
             ) : (
               <Link to="/login?redirect=/gallery" className="btn-primary inline-flex items-center gap-2">
                 <LogInIcon size={15} />
@@ -191,6 +225,35 @@ export default function Gallery() {
         />
       ) : (
         <div>
+          {filteredList.length === 0 && (
+            <EmptyState
+              icon={<SearchIcon size={24} />}
+              title="No agents match that search"
+              description="Try a different search or tag. The usecase demo agents live in your own workspace copy, not in this gallery."
+              action={
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => { setSearch(''); setSelectedTag(null) }}
+                    className="btn-primary inline-flex items-center gap-2"
+                  >
+                    Clear search
+                  </button>
+                  {isAuthenticated && (
+                    <button
+                      type="button"
+                      onClick={() => seedUsecase()}
+                      disabled={seedingUsecase}
+                      className="btn-secondary inline-flex items-center gap-2"
+                      data-testid="gallery-load-usecase-nomatch"
+                    >
+                      {seedingUsecase ? 'Loading usecase…' : 'Load usecase demo'}
+                    </button>
+                  )}
+                </div>
+              }
+            />
+          )}
           {featured.length > 0 && (
             <div className="mb-8">
               <h3 className="text-xs font-semibold text-surface-500 uppercase tracking-wider mb-4 flex items-center gap-2">
