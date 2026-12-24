@@ -20,6 +20,7 @@ separate from the backup file. See docs/BACKUP.md.
 
 import hashlib
 import json
+import os
 
 from app.core.collections import (
     ACCOUNT_SECURITY,
@@ -316,10 +317,24 @@ def maybe_run_scheduled_backup(db: AnyDB, now=None) -> dict:
                 return {"skipped": True, "reason": "not due", "last_at": last_at}
         backup = create_backup(db, created_by="scheduler")
         directory = Path(config["directory"])
-        directory.mkdir(parents=True, exist_ok=True)
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         stamp = now.strftime("%Y%m%dT%H%M%SZ")
         path = directory / f"agentos-backup-{stamp}.json"
-        path.write_text(json.dumps(backup, default=str), encoding="utf-8")
+        # Backup rows carry password hashes and encrypted secrets
+        # (values stay encrypted, fingerprint guards restore), so
+        # the file is owner-only from creation, never world-readable
+        # even briefly.
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(backup, default=str))
+        except BaseException:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
         files = sorted(directory.glob("agentos-backup-*.json"), reverse=True)
         pruned = 0
         for old in files[config["keep"]:]:
