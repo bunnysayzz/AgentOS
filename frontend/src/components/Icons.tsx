@@ -725,6 +725,31 @@ export const EditIcon = icon('EditIcon', (
   </>
 ))
 
+export const MaximizeIcon = icon('MaximizeIcon', (
+  <>
+    <path d="M15 3h6v6" />
+    <path d="M9 21H3v-6" />
+    <path d="M21 3l-7 7" />
+    <path d="M3 21l7-7" />
+  </>
+))
+
+export const MinimizeIcon = icon('MinimizeIcon', (
+  <>
+    <path d="M8 3v5H3" />
+    <path d="M21 8h-5V3" />
+    <path d="M3 16h5v5" />
+    <path d="M16 21v-5h5" />
+  </>
+))
+
+export const ArrowDownIcon = icon('ArrowDownIcon', (
+  <>
+    <path d="M12 5v14" />
+    <path d="m19 12-7 7-7-7" />
+  </>
+))
+
 export const MoreHorizontalIcon = icon('MoreHorizontalIcon', (
   <>
     {dot(5, 12, 1)}

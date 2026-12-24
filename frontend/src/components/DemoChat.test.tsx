@@ -29,6 +29,7 @@ function renderChat() {
 describe('DemoChat', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    sessionStorage.clear()
     document.body.style.overflow = ''
     document.body.style.overscrollBehavior = ''
   })
@@ -47,6 +48,8 @@ describe('DemoChat', () => {
     expect(demoChat).toHaveBeenCalledWith(
       'agent-1',
       expect.arrayContaining([{ role: 'user', content: 'hello' }]),
+      undefined,
+      expect.any(AbortSignal),
     )
   })
 
@@ -135,5 +138,150 @@ describe('DemoChat', () => {
     unmount()
     expect(document.body.style.overflow).toBe('auto')
     expect(document.body.style.overscrollBehavior).toBe('')
+  })
+
+  it('is a right-side chat panel that expands, with focus in the composer', async () => {
+    const user = userEvent.setup()
+    renderChat()
+    const panel = screen.getByTestId('demo-chat-panel')
+    expect(panel.dataset.variant).toBe('chat')
+    expect(panel.className).toContain('sm:w-[420px]')
+    expect(screen.getByPlaceholderText('Message Support Hero…')).toHaveFocus()
+    await user.click(screen.getByRole('button', { name: 'Expand chat panel' }))
+    expect(panel.className).toContain('sm:w-[720px]')
+    expect(panel.dataset.expanded).toBe('true')
+    await user.click(screen.getByRole('button', { name: 'Shrink chat panel' }))
+    expect(panel.className).not.toContain('sm:w-[720px]')
+  })
+
+  it('multiline composer: Shift+Enter adds a line, Enter sends', async () => {
+    ;(demoChat as any).mockResolvedValue({
+      choices: [{ message: { content: 'ok' } }],
+    })
+    const user = userEvent.setup()
+    renderChat()
+    const input = screen.getByPlaceholderText('Message Support Hero…')
+    await user.type(input, 'line one{shift>}{enter}{/shift}line two')
+    expect(input).toHaveValue('line one\nline two')
+    expect(demoChat).not.toHaveBeenCalled()
+    await user.type(input, '{enter}')
+    expect(await screen.findByText('ok')).toBeInTheDocument()
+    expect(demoChat).toHaveBeenCalledWith(
+      'agent-1',
+      [{ role: 'user', content: 'line one\nline two' }],
+      undefined,
+      expect.any(AbortSignal),
+    )
+  })
+
+  it('stop aborts the request, keeps the message, and retry resends it', async () => {
+    ;(demoChat as any).mockImplementation(
+      (_id: string, _msgs: unknown, _key: unknown, signal: AbortSignal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => {
+            const err: any = new Error('canceled')
+            err.code = 'ERR_CANCELED'
+            reject(err)
+          })
+        }),
+    )
+    const user = userEvent.setup()
+    renderChat()
+    await user.type(screen.getByPlaceholderText('Message Support Hero…'), 'hello{enter}')
+    await user.click(await screen.findByRole('button', { name: 'Stop generating' }))
+    expect(await screen.findByText(/Stopped\. Your message is still here\./)).toBeInTheDocument()
+    expect(screen.getByText('hello')).toBeInTheDocument()
+
+    ;(demoChat as any).mockResolvedValue({
+      choices: [{ message: { content: 'second try reply' } }],
+    })
+    await user.click(screen.getByRole('button', { name: /Retry/ }))
+    expect(await screen.findByText('second try reply')).toBeInTheDocument()
+  })
+
+  it('error keeps the typed message and retry succeeds without retyping', async () => {
+    const err: any = new Error('boom')
+    err.response = { status: 500, data: { detail: 'Provider exploded.' } }
+    ;(demoChat as any).mockRejectedValueOnce(err).mockResolvedValue({
+      choices: [{ message: { content: 'recovered' } }],
+    })
+    const user = userEvent.setup()
+    renderChat()
+    await user.type(screen.getByPlaceholderText('Message Support Hero…'), 'hello{enter}')
+    expect(await screen.findByText('Provider exploded.')).toBeInTheDocument()
+    expect(screen.getByText('hello')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Retry/ }))
+    expect(await screen.findByText('recovered')).toBeInTheDocument()
+  })
+
+  it('copies a reply and edits the last user message back into the composer', async () => {
+    ;(demoChat as any).mockResolvedValue({
+      choices: [{ message: { content: 'copy me' } }],
+    })
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    const user = userEvent.setup()
+    // After setup: userEvent installs its own clipboard stub, so the
+    // spy has to replace it afterwards.
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    renderChat()
+    await user.type(screen.getByPlaceholderText('Message Support Hero…'), 'hello{enter}')
+    expect(await screen.findByText('copy me')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Copy reply' }))
+    expect(writeText).toHaveBeenCalledWith('copy me')
+    expect(await screen.findByText('Copied')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Edit last message' }))
+    expect(screen.getByPlaceholderText('Message Support Hero…')).toHaveValue('hello')
+    expect(screen.queryByText('copy me')).not.toBeInTheDocument()
+  })
+
+  it('draft is kept per agent in the tab and restored on reopen', async () => {
+    const user = userEvent.setup()
+    const first = renderChat()
+    await user.type(screen.getByPlaceholderText('Message Support Hero…'), 'half typed')
+    first.unmount()
+    renderChat()
+    expect(screen.getByPlaceholderText('Message Support Hero…')).toHaveValue('half typed')
+  })
+
+  it('suggestion chips send straight away', async () => {
+    ;(demoChat as any).mockResolvedValue({
+      choices: [{ message: { content: 'I help with support.' } }],
+    })
+    const user = userEvent.setup()
+    renderChat()
+    await user.click(screen.getByRole('button', { name: 'What can you help with?' }))
+    expect(await screen.findByText('I help with support.')).toBeInTheDocument()
+    expect(demoChat).toHaveBeenCalledWith(
+      'agent-1',
+      [{ role: 'user', content: 'What can you help with?' }],
+      undefined,
+      expect.any(AbortSignal),
+    )
+  })
+
+  it('jump to latest appears only after scrolling away from the bottom', async () => {
+    ;(demoChat as any).mockResolvedValue({
+      choices: [{ message: { content: 'reply' } }],
+    })
+    const user = userEvent.setup()
+    renderChat()
+    await user.type(screen.getByPlaceholderText('Message Support Hero…'), 'hello{enter}')
+    expect(await screen.findByText('reply')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Jump to latest message' })).not.toBeInTheDocument()
+
+    const list = screen.getByTestId('demo-chat-messages')
+    Object.defineProperties(list, {
+      scrollHeight: { value: 1000, configurable: true },
+      clientHeight: { value: 200, configurable: true },
+      scrollTop: { value: 0, configurable: true, writable: true },
+    })
+    list.dispatchEvent(new Event('scroll', { bubbles: true }))
+    expect(
+      await screen.findByRole('button', { name: 'Jump to latest message' }),
+    ).toBeInTheDocument()
   })
 })

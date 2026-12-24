@@ -1,8 +1,18 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { demoChat, type DemoAgent, type DemoChatMessage } from '@/services/demo'
-import { XIcon, SendIcon, BotIcon } from '@/components/Icons'
-import { apiErrorDetail, apiErrorStatus } from '../utils/apiError'
+import Panel from '@/components/Panel'
+import {
+  ArrowDownIcon,
+  BotIcon,
+  CheckIcon,
+  CopyIcon,
+  EditIcon,
+  RefreshCwIcon,
+  SendIcon,
+  StopIcon,
+} from '@/components/Icons'
+import { apiErrorDetail, apiErrorStatus, isAbortOrTimeoutError } from '../utils/apiError'
 
 /** Guest chat with one published demo agent (P1: capped demo-provider chat).
 
@@ -12,13 +22,30 @@ import { apiErrorDetail, apiErrorStatus } from '../utils/apiError'
  * instead of faking a reply. A guest can also paste their own provider
  * key for the session: it lives in sessionStorage only, is sent as a
  * header with each message, and is never stored on the server.
+ *
+ * Rendered in the shared Panel shell, chat variant: right panel that
+ * expands on desktop, bottom sheet on phone. The composer draft is
+ * kept per agent in sessionStorage so closing and reopening the panel
+ * never eats a half-typed message; the conversation itself is not
+ * saved anywhere.
  */
 const BYOK_STORAGE_KEY = 'demo-byok-key'
+const draftKey = (agentId: string) => `demo-chat-draft:${agentId}`
+
+const SUGGESTIONS = [
+  'What can you help with?',
+  'Give me an example task you can do',
+  'Summarize what you are set up for',
+]
 
 type ChatMessage = DemoChatMessage & {
   runId?: string | null
   totalTokens?: number
   costUsd?: number
+}
+
+function prefersReducedMotion() {
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 }
 
 export default function DemoChat({
@@ -33,45 +60,84 @@ export default function DemoChat({
   onRunComplete?: () => void
 }) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [input, setInput] = useState('')
+  const [input, setInput] = useState(() => sessionStorage.getItem(draftKey(agent.id)) || '')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [stopped, setStopped] = useState(false)
   const [keyMissing, setKeyMissing] = useState(false)
   const [ownKey, setOwnKey] = useState(() => sessionStorage.getItem(BYOK_STORAGE_KEY) || '')
   const [showKeyInput, setShowKeyInput] = useState(false)
   const [remaining, setRemaining] = useState<{ minute?: number; hour?: number } | null>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null)
+  const [pinned, setPinned] = useState(true)
 
-  // Modal scroll lock: scrolling the chat must never scroll the page
-  // behind it (wheel chaining on desktop, touch chaining on mobile).
-  // Lock the body while open and restore the exact prior value on
-  // close, so a page that was already locked stays locked.
+  const controllerRef = useRef<AbortController | null>(null)
+  const stoppedRef = useRef(false)
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const composerRef = useRef<HTMLTextAreaElement | null>(null)
+  const pinnedRef = useRef(true)
+  pinnedRef.current = pinned
+
+  // Draft survives close/reopen within the tab, per agent.
   useEffect(() => {
-    const previousOverflow = document.body.style.overflow
-    const previousOverscroll = document.body.style.overscrollBehavior
-    document.body.style.overflow = 'hidden'
-    document.body.style.overscrollBehavior = 'none'
-    return () => {
-      document.body.style.overflow = previousOverflow
-      document.body.style.overscrollBehavior = previousOverscroll
-    }
-  }, [])
+    if (input) sessionStorage.setItem(draftKey(agent.id), input)
+    else sessionStorage.removeItem(draftKey(agent.id))
+  }, [input, agent.id])
 
-  const send = async () => {
-    const text = input.trim()
-    if (!text || sending) return
-    setInput('')
+  // Composer grows with the text up to a cap, then scrolls inside.
+  useEffect(() => {
+    const el = composerRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`
+  }, [input])
+
+  const scrollToLatest = (smooth: boolean) => {
+    const el = scrollRef.current
+    if (!el) return
+    if (typeof el.scrollTo === 'function') {
+      el.scrollTo({
+        top: el.scrollHeight,
+        behavior: smooth && !prefersReducedMotion() ? 'smooth' : 'auto',
+      })
+    } else {
+      el.scrollTop = el.scrollHeight
+    }
+  }
+
+  // Autoscroll only while the reader is pinned to the bottom. If they
+  // scrolled up to read, a new reply must not yank the view away;
+  // the jump-to-latest pill appears instead.
+  useEffect(() => {
+    if (pinnedRef.current) scrollToLatest(true)
+  }, [messages, sending])
+
+  const onMessagesScroll = () => {
+    const el = scrollRef.current
+    if (!el) return
+    setPinned(el.scrollHeight - el.scrollTop - el.clientHeight < 80)
+  }
+
+  const run = async (history: ChatMessage[], restoreOnFailure?: ChatMessage[]) => {
     setError(null)
-    const next = [...messages, { role: 'user' as const, content: text }]
-    setMessages(next)
+    setStopped(false)
+    setMessages(history)
     setSending(true)
+    stoppedRef.current = false
+    const controller = new AbortController()
+    controllerRef.current = controller
     try {
       const key = ownKey.trim()
-      const data = key
-        ? await demoChat(agent.id, next.slice(-10), key)
-        : await demoChat(agent.id, next.slice(-10))
+      const data = await demoChat(
+        agent.id,
+        history.slice(-10).map(({ role, content }) => ({ role, content })),
+        key || undefined,
+        controller.signal,
+      )
       const reply = data.choices?.[0]?.message?.content || '(no reply)'
       setMessages([
-        ...next,
+        ...history,
         {
           role: 'assistant' as const,
           content: reply,
@@ -85,29 +151,89 @@ export default function DemoChat({
         setRemaining({ minute: data.remainingMinute, hour: data.remainingHour })
       }
     } catch (err: unknown) {
-      const status = apiErrorStatus(err)
-      const detail = apiErrorDetail(err) || 'Demo chat failed. Try again.'
-      if (status === 503) setKeyMissing(true)
-      if (status === 429) {
-        // Friendly cap message, not the raw server error. The cap is a
-        // deployment setting, so no numbers are hardcoded here: the
-        // server message carries the real limit for this deployment.
-        setError(detail || 'Demo limit reached on the shared demo. Wait a bit and try again.')
-      } else if (status === 503) {
-        // Two different 503s: no key configured, or a configured
-        // provider that did not answer. The server detail says which,
-        // so show it instead of guessing no key every time.
-        setError(
-          detail && detail !== 'Demo chat failed. Please try again.'
-            ? detail
-            : 'Demo chat is unavailable: the configured provider did not answer.',
-        )
+      if (stoppedRef.current || (isAbortOrTimeoutError(err) && controller.signal.aborted)) {
+        // The guest pressed stop: keep their message, say so plainly,
+        // offer retry. Not an error state.
+        setStopped(true)
+        setMessages(restoreOnFailure ?? history)
       } else {
-        setError(detail)
+        const status = apiErrorStatus(err)
+        const detail = apiErrorDetail(err) || 'Demo chat failed. Try again.'
+        if (status === 503) setKeyMissing(true)
+        if (status === 429) {
+          // Friendly cap message, not the raw server error. The cap is a
+          // deployment setting, so no numbers are hardcoded here: the
+          // server message carries the real limit for this deployment.
+          setError(detail || 'Demo limit reached on the shared demo. Wait a bit and try again.')
+        } else if (status === 503) {
+          // Two different 503s: no key configured, or a configured
+          // provider that did not answer. The server detail says which,
+          // so show it instead of guessing no key every time.
+          setError(
+            detail && detail !== 'Demo chat failed. Please try again.'
+              ? detail
+              : 'Demo chat is unavailable: the configured provider did not answer.',
+          )
+        } else {
+          setError(detail)
+        }
+        // The typed message stays in the thread, ready to retry.
+        setMessages(restoreOnFailure ?? history)
       }
-      setMessages(next)
     } finally {
       setSending(false)
+      controllerRef.current = null
+      composerRef.current?.focus({ preventScroll: true })
+    }
+  }
+
+  const send = (textOverride?: string) => {
+    const text = (textOverride ?? input).trim()
+    if (!text || sending) return
+    setInput('')
+    setPinned(true)
+    void run([...messages, { role: 'user' as const, content: text }])
+  }
+
+  const stop = () => {
+    stoppedRef.current = true
+    controllerRef.current?.abort()
+  }
+
+  const lastUserIndex = messages.map((m) => m.role).lastIndexOf('user')
+  const lastIsUser = messages.length > 0 && messages[messages.length - 1].role === 'user'
+  const lastIsAssistant =
+    messages.length > 0 && messages[messages.length - 1].role === 'assistant'
+
+  const retry = () => {
+    if (sending || lastUserIndex === -1) return
+    setPinned(true)
+    if (lastIsAssistant) {
+      // Regenerate: resend up to the last user message, keep the old
+      // reply on screen if the new attempt fails or is stopped.
+      void run(messages.slice(0, lastUserIndex + 1), messages)
+    } else {
+      void run(messages)
+    }
+  }
+
+  const editLastUserMessage = () => {
+    if (sending || lastUserIndex === -1) return
+    setInput(messages[lastUserIndex].content)
+    setMessages(messages.slice(0, lastUserIndex))
+    setError(null)
+    setStopped(false)
+    composerRef.current?.focus({ preventScroll: true })
+  }
+
+  const copyMessage = async (index: number, content: string) => {
+    try {
+      await navigator.clipboard.writeText(content)
+      setCopiedIndex(index)
+      window.setTimeout(() => setCopiedIndex((c) => (c === index ? null : c)), 1600)
+    } catch {
+      // Clipboard can be unavailable (permissions, insecure origin);
+      // the text is on screen and selectable either way.
     }
   }
 
@@ -117,51 +243,141 @@ export default function DemoChat({
     else sessionStorage.removeItem(BYOK_STORAGE_KEY)
   }
 
+  const composerDisabled = keyMissing && !ownKey.trim()
+
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overscroll-contain touch-none"
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Demo chat with ${agent.name}`}
-        data-testid="demo-chat-panel"
-        className="w-full max-w-lg solid-panel p-6 flex flex-col max-h-[calc(100dvh-2rem)] overscroll-contain touch-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-3 mb-1">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-primary-500/15 border border-primary-500/10 flex items-center justify-center flex-shrink-0">
-              <BotIcon size={18} className="text-primary-400" />
-            </div>
-            <div className="min-w-0">
-              <h2 className="font-semibold truncate">{agent.name}</h2>
-              <p className="text-xs text-surface-500 truncate">
-                Demo chat · {agent.model_provider}/{agent.model_name} · shared demo limit, no tools
+    <Panel
+      variant="chat"
+      onClose={onClose}
+      expanded={expanded}
+      onToggleExpand={() => setExpanded((v) => !v)}
+      ariaLabel={`Demo chat with ${agent.name}`}
+      closeLabel="Close chat"
+      panelTestId="demo-chat-panel"
+      scrollBody={false}
+      header={
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-primary-500/15 border border-primary-500/10 flex items-center justify-center flex-shrink-0">
+            <BotIcon size={18} className="text-primary-400" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="font-semibold truncate">{agent.name}</h2>
+            <p className="text-xs text-surface-500 truncate">
+              Demo chat · {agent.model_provider}/{agent.model_name} · no tools
+              {remaining?.minute != null && ` · ${remaining.minute} left this minute`}
+              {remaining?.hour != null && ` · ${remaining.hour} left this hour`}
+            </p>
+          </div>
+        </div>
+      }
+      footer={
+        <div>
+          <div className="flex items-end gap-2">
+            <textarea
+              ref={composerRef}
+              data-autofocus
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  send()
+                }
+              }}
+              placeholder={`Message ${agent.name}…`}
+              maxLength={2000}
+              rows={1}
+              disabled={composerDisabled}
+              aria-label={`Message ${agent.name}`}
+              className="input-field flex-1 min-w-0 resize-none overflow-y-auto leading-5"
+            />
+            {sending ? (
+              <button
+                type="button"
+                onClick={stop}
+                className="btn-secondary px-3"
+                aria-label="Stop generating"
+              >
+                <StopIcon size={16} />
+                Stop
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => send()}
+                disabled={!input.trim() || composerDisabled}
+                className="btn-primary px-3"
+                aria-label="Send message"
+              >
+                <SendIcon size={16} />
+              </button>
+            )}
+          </div>
+          {showKeyInput || keyMissing ? (
+            <div className="pt-3">
+              <input
+                type="password"
+                value={ownKey}
+                onChange={(e) => saveOwnKey(e.target.value)}
+                placeholder="Your provider key, for this session only"
+                autoComplete="off"
+                className="input-field"
+              />
+              <p className="text-[11px] text-surface-500 mt-1.5">
+                {ownKey.trim()
+                  ? 'Using your key for this chat. It lives only in this browser tab and is never saved on the server. Clear it to go back to the demo key.'
+                  : 'The demo provider is unavailable right now, so paste your own provider key to chat. It lives only in this browser tab and is never saved on the server.'}
               </p>
             </div>
-          </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg text-surface-500 hover:text-surface-200 hover:bg-surface-800 transition-all flex-shrink-0" aria-label="Close chat">
-            <XIcon size={18} />
-          </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowKeyInput(true)}
+              className="text-[11px] text-surface-500 hover:text-surface-300 mt-2 underline underline-offset-2"
+            >
+              Use your own provider key for this session instead
+            </button>
+          )}
+          <p className="text-xs text-surface-500 mt-2 text-center">
+            Guest demo · shared rate limit applies. The conversation is not saved;
+            your draft stays in this tab only.
+          </p>
         </div>
-
+      }
+    >
+      <div className="relative flex-1 min-h-0 flex flex-col">
         <div
+          ref={scrollRef}
           data-testid="demo-chat-messages"
-          className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y space-y-3 py-4"
+          onScroll={onMessagesScroll}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y space-y-3 px-5 py-4"
         >
           {messages.length === 0 && !error && (
-            <p className="text-sm text-surface-500 text-center py-8">
-              Ask {agent.name} something. This is a read-only demo - the agent
-              cannot change anything, and the conversation is not saved.
-            </p>
+            <div className="py-8">
+              <p className="text-sm text-surface-500 text-center">
+                Ask {agent.name} something. This is a read-only demo - the agent
+                cannot change anything, and the conversation is not saved.
+              </p>
+              <div className="flex flex-wrap justify-center gap-2 mt-4">
+                {SUGGESTIONS.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => send(s)}
+                    disabled={sending || composerDisabled}
+                    className="btn-secondary text-xs"
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
           {messages.map((m, i) => (
             <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               <div className="max-w-[85%]">
                 <div
-                  className={`rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap ${
+                  className={`rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap break-words ${
                     m.role === 'user'
                       ? 'bg-primary-500/20 text-surface-100'
                       : 'bg-surface-800/70 text-surface-200'
@@ -169,24 +385,79 @@ export default function DemoChat({
                 >
                   {m.content}
                 </div>
-                {m.role === 'assistant' && (m.totalTokens != null || m.costUsd != null || m.runId) && (
-                  <p data-testid="demo-chat-usage" className="text-[11px] text-surface-500 mt-1 tabular-nums">
-                    completed
-                    {m.totalTokens != null && ` · ${m.totalTokens.toLocaleString()} tokens`}
-                    {m.costUsd != null && ` · $${m.costUsd.toFixed(6)}`}
-                    {m.runId && ` · run ${m.runId.slice(0, 8)}`}
-                  </p>
+                {m.role === 'assistant' && (
+                  <div className="flex items-center gap-2 mt-1">
+                    <p
+                      data-testid="demo-chat-usage"
+                      className="text-[11px] text-surface-500 tabular-nums"
+                      title={m.runId ? `Run ${m.runId}` : undefined}
+                    >
+                      completed
+                      {m.totalTokens != null && ` · ${m.totalTokens.toLocaleString()} tokens`}
+                      {m.costUsd != null && ` · $${m.costUsd.toFixed(6)}`}
+                      {m.runId && ` · run ${m.runId.slice(0, 8)}`}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => copyMessage(i, m.content)}
+                      className="inline-flex items-center gap-1 text-[11px] text-surface-500 hover:text-surface-300"
+                      aria-label="Copy reply"
+                    >
+                      {copiedIndex === i ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+                      {copiedIndex === i ? 'Copied' : 'Copy'}
+                    </button>
+                    {i === messages.length - 1 && !sending && (
+                      <button
+                        type="button"
+                        onClick={retry}
+                        className="inline-flex items-center gap-1 text-[11px] text-surface-500 hover:text-surface-300"
+                        aria-label="Retry last message"
+                      >
+                        <RefreshCwIcon size={12} />
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                )}
+                {m.role === 'user' && i === lastUserIndex && !sending && (
+                  <div className="flex justify-end mt-1">
+                    <button
+                      type="button"
+                      onClick={editLastUserMessage}
+                      className="inline-flex items-center gap-1 text-[11px] text-surface-500 hover:text-surface-300"
+                      aria-label="Edit last message"
+                    >
+                      <EditIcon size={12} />
+                      Edit
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
           ))}
           {sending && (
-            <div className="flex justify-start">
-              <div className="rounded-2xl px-3.5 py-2.5 bg-surface-800/70 text-sm text-surface-400">Thinking…</div>
+            <div className="flex justify-start" aria-live="polite">
+              <div className="rounded-2xl px-3.5 py-2.5 bg-surface-800/70 text-sm text-surface-400">
+                Thinking…
+              </div>
+            </div>
+          )}
+          {stopped && !sending && (
+            <div className="rounded-xl border border-surface-700/50 bg-surface-800/50 px-3.5 py-2.5 text-sm text-surface-300 flex flex-wrap items-center gap-2">
+              <span className="flex-1 min-w-[10rem]">Stopped. Your message is still here.</span>
+              {lastIsUser && (
+                <button type="button" onClick={retry} className="btn-secondary text-xs">
+                  <RefreshCwIcon size={12} />
+                  Retry
+                </button>
+              )}
             </div>
           )}
           {error && (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-200">
+            <div
+              role="alert"
+              className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-200"
+            >
               {error}
               {keyMissing && (
                 <span className="block mt-1">
@@ -196,53 +467,32 @@ export default function DemoChat({
                   and add your own provider key to chat instead.
                 </span>
               )}
+              {lastIsUser && !sending && (
+                <span className="block mt-2">
+                  <button type="button" onClick={retry} className="btn-secondary text-xs">
+                    <RefreshCwIcon size={12} />
+                    Retry
+                  </button>
+                </span>
+              )}
             </div>
           )}
         </div>
-
-        <div className="flex items-center gap-2 pt-3 border-t border-surface-700/30">
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') send()
+        {!pinned && messages.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setPinned(true)
+              scrollToLatest(true)
             }}
-            placeholder={`Message ${agent.name}…`}
-            maxLength={2000}
-            disabled={sending || (keyMissing && !ownKey.trim())}
-            className="input-field flex-1 min-w-0"
-          />
-          <button onClick={send} disabled={!input.trim() || sending || (keyMissing && !ownKey.trim())} className="btn-primary px-3 py-2" aria-label="Send message">
-            <SendIcon size={16} />
-          </button>
-        </div>
-        {showKeyInput || keyMissing ? (
-          <div className="pt-3">
-            <input
-              type="password"
-              value={ownKey}
-              onChange={(e) => saveOwnKey(e.target.value)}
-              placeholder="Your provider key, for this session only"
-              autoComplete="off"
-              className="input-field"
-            />
-            <p className="text-[11px] text-surface-500 mt-1.5">
-              {ownKey.trim()
-                ? 'Using your key for this chat. It lives only in this browser tab and is never saved on the server. Clear it to go back to the demo key.'
-                : 'The demo provider is unavailable right now, so paste your own provider key to chat. It lives only in this browser tab and is never saved on the server.'}
-            </p>
-          </div>
-        ) : (
-          <button onClick={() => setShowKeyInput(true)} className="text-[11px] text-surface-500 hover:text-surface-300 mt-2 underline underline-offset-2">
-            Use your own provider key for this session instead
+            className="btn-secondary text-xs absolute bottom-3 left-1/2 -translate-x-1/2 shadow-lg"
+            aria-label="Jump to latest message"
+          >
+            <ArrowDownIcon size={12} />
+            Jump to latest
           </button>
         )}
-        <p className="text-xs text-surface-500 mt-2 text-center">
-          Guest demo · shared rate limit applies. Nothing you type is saved.
-          {remaining?.minute != null && ` ${remaining.minute} left this minute.`}
-        </p>
       </div>
-    </div>
+    </Panel>
   )
 }

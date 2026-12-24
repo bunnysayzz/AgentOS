@@ -1,7 +1,8 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useConfirmStore } from '@/stores/confirmStore'
+import Panel from '@/components/Panel'
 import { cn } from '@/utils/cn'
-import { AlertTriangleIcon, XIcon } from '@/components/Icons'
+import { AlertTriangleIcon } from '@/components/Icons'
 
 const variantStyles = {
   danger: {
@@ -21,18 +22,20 @@ const variantStyles = {
   },
 }
 
+/**
+ * Destructive-decision dialog on the shared Panel shell (alert
+ * variant): backdrop clicks never dismiss it, focus lands on the
+ * safe action, Escape cancels, focus traps and returns to the
+ * trigger, and while the action runs every close path is locked.
+ * Irreversible actions can demand a typed phrase first.
+ */
 export default function ConfirmDialog() {
   const { options, isOpen, loading, close } = useConfirmStore()
-  const [animating, setAnimating] = useState(false)
+  const [typed, setTyped] = useState('')
 
   useEffect(() => {
-    if (isOpen) {
-      // Small delay to trigger enter animation
-      requestAnimationFrame(() => setAnimating(true))
-    } else {
-      setAnimating(false)
-    }
-  }, [isOpen])
+    if (isOpen) setTyped('')
+  }, [isOpen, options])
 
   const handleConfirm = useCallback(async () => {
     if (!options) return
@@ -44,97 +47,87 @@ export default function ConfirmDialog() {
     }
   }, [options, close])
 
-  useEffect(() => {
-    if (!isOpen) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        options?.onCancel?.()
-        close()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [isOpen, options, close])
-
   const handleCancel = useCallback(() => {
     options?.onCancel?.()
     close()
   }, [options, close])
 
-  if (!options) return null
+  if (!options || !isOpen) return null
 
   const styles = variantStyles[options.variant || 'danger']
+  const phraseOk = !options.confirmPhrase || typed.trim() === options.confirmPhrase
 
   return (
-    <>
-      {/* Backdrop */}
-      <div
-        className={cn(
-          'fixed inset-0 z-50 bg-black/60 transition-opacity duration-200',
-          animating ? 'opacity-100' : 'opacity-0',
-        )}
-        onClick={handleCancel}
-      />
-
-      {/* Dialog */}
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-        <div
-          role="alertdialog"
-          aria-modal="true"
-          aria-label={options.title}
-          className={cn(
-            'w-full max-w-md solid-panel p-6 transition-all duration-200',
-            animating ? 'scale-100 opacity-100' : 'scale-95 opacity-0',
-          )}
-        >
-          <div className="flex items-start gap-4">
-            <div
-              className={cn(
-                'w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0',
-                'bg-surface-800 border',
-                styles.border,
-              )}
-            >
-              <AlertTriangleIcon size={20} className={styles.icon} />
-            </div>
-            <div className="flex-1 min-w-0">
-              <h3 className="text-lg font-semibold text-surface-100">{options.title}</h3>
-              <p className="mt-1 text-sm text-surface-400">{options.message}</p>
-            </div>
-            <button
-              onClick={handleCancel}
-              aria-label="Close dialog"
-              className="flex-shrink-0 p-2 min-w-9 min-h-9 rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-colors"
-            >
-              <XIcon size={16} />
-            </button>
+    <Panel
+      variant="alert"
+      onClose={handleCancel}
+      loading={loading}
+      ariaLabel={options.title}
+      closeLabel="Close dialog"
+      bodyClassName={options.confirmPhrase ? undefined : 'hidden'}
+      header={
+        <div className="flex items-start gap-4">
+          <div
+            className={cn(
+              'w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0',
+              'bg-surface-800 border',
+              styles.border,
+            )}
+          >
+            <AlertTriangleIcon size={20} className={styles.icon} />
           </div>
-
-          <div className="flex items-center gap-3 mt-6 justify-end">
-            <button
-              onClick={handleCancel}
-              disabled={loading}
-              className="btn-secondary"
-            >
-              {options.cancelText || 'Cancel'}
-            </button>
-            <button
-              onClick={handleConfirm}
-              disabled={loading}
-              className={styles.button}
-            >
-              {loading ? (
-                <span className="flex items-center gap-2">
-                  <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  Processing...
-                </span>
-              ) : (
-                options.confirmText || 'Confirm'
-              )}
-            </button>
+          <div className="flex-1 min-w-0">
+            <h3 className="text-lg font-semibold text-surface-100">{options.title}</h3>
+            <p className="mt-1 text-sm text-surface-400">{options.message}</p>
           </div>
         </div>
-      </div>
-    </>
+      }
+      footer={
+        <div className="flex items-center gap-3 justify-end">
+          <button
+            type="button"
+            data-safe-action
+            onClick={handleCancel}
+            disabled={loading}
+            className="btn-secondary"
+          >
+            {options.cancelText || 'Cancel'}
+          </button>
+          <button
+            type="button"
+            onClick={handleConfirm}
+            disabled={loading || !phraseOk}
+            className={styles.button}
+          >
+            {loading ? (
+              <span className="flex items-center gap-2">
+                <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                Processing...
+              </span>
+            ) : (
+              options.confirmText || 'Confirm'
+            )}
+          </button>
+        </div>
+      }
+    >
+      {options.confirmPhrase && (
+        <label className="block">
+          <span className="text-sm text-surface-400">
+            Type <span className="font-semibold text-surface-200">{options.confirmPhrase}</span>{' '}
+            to confirm. This cannot be undone.
+          </span>
+          <input
+            type="text"
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            disabled={loading}
+            autoComplete="off"
+            aria-label={`Type ${options.confirmPhrase} to confirm`}
+            className="input-field mt-2"
+          />
+        </label>
+      )}
+    </Panel>
   )
 }
