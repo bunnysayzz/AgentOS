@@ -55,6 +55,9 @@ export const keys = {
   shadow: (wsId: QueryKeyId, agentId: QueryKeyId) => ['shadow', wsId, agentId] as const,
   trifecta: (wsId: QueryKeyId, agentId: QueryKeyId) => ['trifecta', wsId, agentId] as const,
   selfReview: (wsId: QueryKeyId, agentId: QueryKeyId) => ['self-review', wsId, agentId] as const,
+  governance: (wsId: QueryKeyId) => ['governance', wsId] as const,
+  agentIdentity: (wsId: QueryKeyId, agentId: QueryKeyId) =>
+    ['agent-identity', wsId, agentId] as const,
 
   // ─── Workflows ───────────────────────────────────────────────────
   workflows: (wsId: QueryKeyId) => ['workflows', wsId] as const,

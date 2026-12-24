@@ -6,6 +6,7 @@ import {
   ShieldCheckIcon, StopIcon,
 } from '@/components/Icons'
 import api from '@/services/api'
+import { keys } from '@/api/keys'
 import { toast } from '@/stores/toastStore'
 import { apiErrorDetail } from '@/types/api'
 
@@ -87,20 +88,20 @@ export default function GovernancePanel({
   const [card, setCard] = useState<unknown>(null)
 
   const overview = useQuery({
-    queryKey: ['governance', wsId],
+    queryKey: keys.governance(wsId),
     queryFn: () => api.get<Overview>(`/workspaces/${wsId}/governance`).then((r) => r.data),
     enabled: !!wsId,
   })
   const identity = useQuery({
-    queryKey: ['agent-identity', wsId, agentId],
+    queryKey: keys.agentIdentity(wsId, agentId),
     queryFn: () =>
       api.get(`/workspaces/${wsId}/governance/agents/${agentId}/identity`).then((r) => r.data),
     enabled: !!wsId && !!agentId,
   })
 
   const refresh = () => {
-    qc.invalidateQueries({ queryKey: ['governance', wsId] })
-    qc.invalidateQueries({ queryKey: ['agent-identity', wsId, agentId] })
+    qc.invalidateQueries({ queryKey: keys.governance(wsId) })
+    qc.invalidateQueries({ queryKey: keys.agentIdentity(wsId, agentId) })
   }
   const fail = (e: unknown) => toast.error(apiErrorDetail(e) || 'Request failed')
 
