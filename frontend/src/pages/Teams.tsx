@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { BotIcon, PlayIcon, PlusIcon } from '@/components/Icons'
+import { BotIcon, EditIcon, PlayIcon, PlusIcon, Trash2Icon } from '@/components/Icons'
 import api from '@/services/api'
 import { fetchTeams } from '@/services/graphql'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
@@ -15,6 +15,7 @@ import { postRunOutcome } from '@/api/runOutcome'
 import { SkeletonCard } from '@/components/Skeleton'
 import { ListErrorCard, StaleBadge } from '@/components/StaleBadge'
 import { toast } from '@/stores/toastStore'
+import { confirm } from '@/stores/confirmStore'
 import { apiErrorMessage } from '@/types/api'
 import { keys } from '@/api/keys'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
@@ -92,6 +93,7 @@ function TeamsContent({ wsId }: { wsId: string }) {
   const isGuest = useIsGuest()
   const { canWrite } = useWorkspaceRole(wsId)
   const [showCreate, setShowCreate] = useState(false)
+  const [editing, setEditing] = useState<Team | null>(null)
   const [form, setForm] = useState(DEFAULT_FORM)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [runInput, setRunInput] = useState('')
@@ -134,6 +136,63 @@ function TeamsContent({ wsId }: { wsId: string }) {
       toast.success('Team created', `"${data.name}" is ready.`)
     },
     onError: (err: unknown) => toast.error('Could not create team', apiErrorMessage(err)),
+  })
+
+  // Edit reuses the create modal prefilled; the backend PATCH and
+  // DELETE have existed all along, the page just never called them.
+  const openEdit = (team: Team) => {
+    setForm({
+      name: team.name,
+      description: team.description ?? '',
+      supervisor_agent_id: team.supervisor_agent_id,
+      member_ids: team.members.map((m) => m.agent_id),
+      member_roles: Object.fromEntries(team.members.map((m) => [m.agent_id, m.role])),
+    })
+    setEditing(team)
+  }
+
+  const closeForm = () => {
+    setShowCreate(false)
+    setEditing(null)
+    setForm(DEFAULT_FORM)
+  }
+
+  const { mutate: update, isPending: updating } = useMutation({
+    mutationFn: () =>
+      api.patch(`/workspaces/${wsId}/teams/${editing?.id}`, {
+        name: form.name,
+        description: form.description,
+        supervisor_agent_id: form.supervisor_agent_id,
+        members: form.member_ids.map((id) => ({
+          agent_id: id,
+          role: form.member_roles[id]?.trim() || 'member',
+        })),
+      }).then((r) => r.data),
+    onSuccess: (data: Team) => {
+      qc.invalidateQueries({ queryKey: keys.teams(wsId) })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      closeForm()
+      setSelectedId(data.id)
+      toast.success('Team updated', `"${data.name}" is saved.`)
+    },
+    onError: (err: unknown) => toast.error('Could not update team', apiErrorMessage(err)),
+  })
+
+  const { mutate: deleteTeam, isPending: deleting } = useMutation({
+    mutationFn: (team: Team) =>
+      api.delete(`/workspaces/${wsId}/teams/${team.id}`).then((r) => r.data),
+    onSuccess: (_data, team) => {
+      qc.invalidateQueries({ queryKey: keys.teams(wsId) })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+      if (selectedId === team.id) {
+        setSelectedId(null)
+        setRunResult(null)
+        setRunInput('')
+      }
+      if (editing?.id === team.id) closeForm()
+      toast.success('Team deleted', `"${team.name}" was deleted. Its agents are untouched.`)
+    },
+    onError: (err: unknown) => toast.error('Could not delete team', apiErrorMessage(err)),
   })
 
   const { mutate: runTeam, isPending: running } = useMutation({
@@ -235,11 +294,14 @@ function TeamsContent({ wsId }: { wsId: string }) {
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="space-y-3">
             {teams.map((team) => (
-              <button
+              <div
                 key={team.id}
+                className={`card w-full text-left ${selectedId === team.id ? 'ring-2 ring-[var(--hatch-widget-accent)]' : ''}`}
+              >
+              <button
                 type="button"
                 onClick={() => { setSelectedId(team.id); setRunResult(null) }}
-                className={`card w-full text-left ${selectedId === team.id ? 'ring-2 ring-[var(--hatch-widget-accent)]' : ''}`}
+                className="w-full text-left"
               >
                 <div className="font-medium">{team.name}</div>
                 {team.description && (
@@ -255,6 +317,31 @@ function TeamsContent({ wsId }: { wsId: string }) {
                   Supervisor routing, max {team.max_handoffs} handoffs per run
                 </p>
               </button>
+              {canWrite && !isGuest && (
+                <div className="mt-3 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openEdit(team)}
+                    className="btn-secondary flex items-center gap-2 text-sm py-1.5 px-3"
+                  >
+                    <EditIcon size={14} /> Edit
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => confirm.danger(
+                      'Delete team?',
+                      `Delete "${team.name}"? The supervisor and member agents stay in the workspace; only the team is removed.`,
+                      async () => deleteTeam(team),
+                      'Delete Team',
+                    )}
+                    className="btn-secondary flex items-center gap-2 text-sm py-1.5 px-3 text-red-400 hover:text-red-300"
+                  >
+                    <Trash2Icon size={14} /> Delete
+                  </button>
+                </div>
+              )}
+              </div>
             ))}
           </div>
 
@@ -360,16 +447,22 @@ function TeamsContent({ wsId }: { wsId: string }) {
         </div>
       )}
 
-      {showCreate && canWrite && !isGuest && (
+      {(showCreate || editing) && canWrite && !isGuest && (
         <CreateModal
-          title="New team"
-          onClose={() => setShowCreate(false)}
+          title={editing ? 'Edit team' : 'New team'}
+          onClose={closeForm}
           footer={
             <>
-              <button onClick={() => setShowCreate(false)} className="btn-secondary">Cancel</button>
-              <button onClick={() => create()} disabled={!canCreate || creating} className="btn-primary flex items-center justify-center gap-2">
-                {creating ? 'Creating...' : <><PlusIcon size={16} />Create team</>}
-              </button>
+              <button onClick={closeForm} className="btn-secondary">Cancel</button>
+              {editing ? (
+                <button onClick={() => update()} disabled={!canCreate || updating} className="btn-primary flex items-center justify-center gap-2">
+                  {updating ? 'Saving...' : 'Save changes'}
+                </button>
+              ) : (
+                <button onClick={() => create()} disabled={!canCreate || creating} className="btn-primary flex items-center justify-center gap-2">
+                  {creating ? 'Creating...' : <><PlusIcon size={16} />Create team</>}
+                </button>
+              )}
             </>
           }
         >

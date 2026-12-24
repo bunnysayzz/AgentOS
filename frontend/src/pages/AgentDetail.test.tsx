@@ -16,6 +16,10 @@ vi.mock('@/services/graphql', () => ({
   fetchOrchestrators: vi.fn(),
 }))
 
+vi.mock('@/components/ChatInterface', () => ({
+  default: () => <div>chat-stub</div>,
+}))
+
 import api from '@/services/api'
 import { fetchOrchestrators } from '@/services/graphql'
 
@@ -281,6 +285,102 @@ describe('AgentDetail - /agents/new is a create entry point, not an agent id', (
       </MemoryRouter>,
     )
     expect(await screen.findByText('agents-list-marker')).toBeInTheDocument()
+    expect(screen.queryByText('Agent not found in this workspace.')).not.toBeInTheDocument()
+  })
+})
+
+
+describe('AgentDetail - activate, pause and the delete race', () => {
+  function mockAgent(status: string, role = 'owner') {
+    // Stateful like the real server: a status PATCH sticks, so the
+    // refetch after the mutation does not resurrect the old status.
+    let current = status
+    ;(api.patch as any).mockImplementation((_url: string, body: { status?: string }) => {
+      if (body?.status) current = body.status
+      return Promise.resolve({ data: {} })
+    })
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1') return Promise.resolve({ data: { role } })
+      if (url === '/workspaces/ws1/agents/')
+        return Promise.resolve({ data: [{ ...agents[0], status: current }] })
+      if (url === '/workspaces/ws1/tools') return Promise.resolve({ data: registeredTools })
+      if (url === '/workspaces/ws1/mcp-tools') return Promise.resolve({ data: mcpTools })
+      return Promise.resolve({ data: [] })
+    })
+  }
+
+  function renderChat() {
+    return render(
+      <MemoryRouter initialEntries={['/workspaces/ws1/agents/agent-1']}>
+        <Routes>
+          <Route
+            path="/workspaces/:workspaceId/agents/:id"
+            element={
+              <QueryClientProvider client={queryClient}>
+                <AgentDetail />
+              </QueryClientProvider>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+  }
+
+  beforeEach(() => {
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws1' })
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'u1', email: 'a@b.c', name: 'A' } as never })
+    queryClient.clear()
+    vi.clearAllMocks()
+    ;(api.patch as any).mockResolvedValue({ data: {} })
+    ;(fetchOrchestrators as any).mockResolvedValue([])
+  })
+
+  it('a draft agent shows Activate plus a chat banner, and activating patches status', async () => {
+    const user = userEvent.setup()
+    mockAgent('draft')
+    renderChat()
+    // Header control and the chat-tab banner both offer the fix.
+    expect(await screen.findByRole('button', { name: 'Activate' })).toBeInTheDocument()
+    expect(screen.getByText(/This agent is draft, so it cannot run yet/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Activate agent' }))
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith('/workspaces/ws1/agents/agent-1', { status: 'active' }),
+    )
+    // Optimistic: banner goes and the header flips to Pause at once.
+    expect(await screen.findByRole('button', { name: 'Pause' })).toBeInTheDocument()
+    expect(screen.queryByText(/cannot run yet/)).not.toBeInTheDocument()
+  })
+
+  it('an active agent shows Pause, and pausing patches status and brings the banner back', async () => {
+    const user = userEvent.setup()
+    mockAgent('active')
+    renderChat()
+    await user.click(await screen.findByRole('button', { name: 'Pause' }))
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith('/workspaces/ws1/agents/agent-1', { status: 'paused' }),
+    )
+    expect(await screen.findByText(/This agent is paused, so it cannot run yet/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Activate' })).toBeInTheDocument()
+  })
+
+  it('a viewer gets the banner but no Activate control', async () => {
+    mockAgent('draft', 'viewer')
+    renderChat()
+    expect(await screen.findByText(/A workspace member needs to activate it/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Activate' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Activate agent' })).not.toBeInTheDocument()
+  })
+
+  it('deleting never flashes Agent not found while the delete is in flight', async () => {
+    const user = userEvent.setup()
+    mockAgent('active')
+    // Delete stays in flight: the optimistic cache removal happens,
+    // the success navigation has not.
+    ;(api.delete as any).mockImplementation(() => new Promise(() => {}))
+    renderDetail()
+    await user.click(await screen.findByRole('button', { name: 'Delete' }))
+    await useConfirmStore.getState().options?.onConfirm()
+    expect(await screen.findByText('Deleting agent...')).toBeInTheDocument()
     expect(screen.queryByText('Agent not found in this workspace.')).not.toBeInTheDocument()
   })
 })

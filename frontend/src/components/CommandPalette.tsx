@@ -11,7 +11,7 @@ import {
   SearchIcon, UsersIcon, BotIcon, WorkflowIcon, BrainIcon, WrenchIcon,
   CpuIcon, FileTextIcon, KeyIcon, ArchiveIcon, GitBranchIcon, ActivityIcon,
   GlobeIcon, DashboardIcon, PlusIcon, ArrowRightIcon, LayersIcon, LinkIcon,
-  BarChart3Icon, TrendingUpIcon, ServerIcon, WalletIcon, WebhookIcon, UserIcon, UserPlusIcon, PlayIcon,
+  BarChart3Icon, TrendingUpIcon, ServerIcon, WalletIcon, WebhookIcon, UserIcon, UserPlusIcon, PlayIcon, ShieldCheckIcon,
 } from '@/components/Icons'
 import type { IconProps } from '@/components/Icons'
 
@@ -39,11 +39,12 @@ interface CmdItem {
 }
 
 // ─── Nav destinations (grouped, industry-style) ─────────────────────
-const NAV: { group: string; items: { label: string; path: string; icon: React.FC<IconProps>; keywords?: string; superuserOnly?: boolean }[] }[] = [
+const NAV: { group: string; items: { label: string; path: string; icon: React.FC<IconProps>; keywords?: string; superuserOnly?: boolean; signedInOnly?: boolean }[] }[] = [
   {
     group: 'Overview',
     items: [
       { label: 'Dashboard', path: '/dashboard', icon: DashboardIcon },
+      { label: 'Approvals', path: '/approvals', icon: ShieldCheckIcon, keywords: 'approvals approve pending inbox decision waiting four eyes', signedInOnly: true },
       { label: 'Workspaces', path: '/workspaces', icon: UsersIcon, keywords: 'project team org' },
       { label: 'My invites', path: '/invites', icon: UserPlusIcon, keywords: 'invite team join accept' },
       { label: 'Members', path: '/members', icon: UsersIcon, keywords: 'members roles remove revoke access rbac people' },
@@ -163,6 +164,7 @@ export default function CommandPalette() {
     for (const group of NAV) {
       for (const item of group.items) {
         if (item.superuserOnly && !isSuperuser) continue
+        if (item.signedInOnly && isGuest) continue
         const haystack = `${item.label} ${item.keywords || ''} ${group.group}`
         if (matches(query, haystack)) {
           navItems.push({
@@ -202,7 +204,7 @@ export default function CommandPalette() {
     ]
 
     return [...navItems, ...wsItems, ...quick]
-  }, [query, wsWithDemo, navigate, setSelectedWorkspace, isSuperuser, selectedWorkspaceId])
+  }, [query, wsWithDemo, navigate, setSelectedWorkspace, isSuperuser, selectedWorkspaceId, isGuest])
 
   // Group for display
   const groups = useMemo(() => {

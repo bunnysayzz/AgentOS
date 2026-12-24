@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import {
@@ -7,11 +7,12 @@ import {
   CheckIcon, CheckCircleIcon, CpuIcon, FileTextIcon, GlobeIcon, KeyIcon, LogInIcon, LogoIcon,
   LayersIcon, MessageSquareIcon, PlayIcon, RocketIcon, SparklesIcon, UsersIcon, WorkflowIcon, WrenchIcon, DollarSignIcon, XIcon,
 } from '@/components/Icons'
-import api from '@/services/api'
+import api, { refreshSessionToken } from '@/services/api'
 import {
   DASHBOARD_WINDOW_DAYS,
   fetchAgents,
   fetchDashboardStats,
+  fetchMcpTools,
   fetchPrompts,
   fetchTeams,
   fetchTools,
@@ -405,6 +406,10 @@ export default function Dashboard() {
   // workspace id still scopes the list queries below, which start
   // once stats arrive.
   const statsWsId = isGuest ? null : selectedWorkspaceId
+  // Auth identity is part of the stats cache key (#423): guest demo
+  // numbers and a signed-in user's numbers must never share a cache
+  // entry, in memory or in the persisted snapshot.
+  const statsAuthScope = isGuest ? 'guest' : user?.id ? `user:${user.id}` : 'signed-in'
 
   // ─── Dashboard stats - ONE GraphQL query, REST fallback ────────
   // dashboardStats carries the same payload as the old REST aggregate
@@ -417,7 +422,7 @@ export default function Dashboard() {
   // not retried over REST: the GraphQL client already refreshed once
   // and logged out, and a second 401 would only loop that flow.
   const globalStatsQuery = useQuery({
-    queryKey: keys.dashboardStats(statsWsId),
+    queryKey: keys.dashboardStats(statsWsId, statsAuthScope),
     queryFn: async () => {
       let d: DashboardStatsQuery['dashboardStats']
       // The two transports race, the REST twin starting once GraphQL
@@ -426,8 +431,8 @@ export default function Dashboard() {
       // failures are not retried over REST: the GraphQL client already
       // refreshed once and logged out, and a second 401 would only loop
       // that flow.
-      try {
-        d = await raceTransports(
+      const loadStats = () =>
+        raceTransports(
           () =>
             fetchDashboardStats({
               workspaceId: statsWsId,
@@ -449,6 +454,21 @@ export default function Dashboard() {
           },
           { isFatalError: isGraphQLUnauthenticatedError },
         )
+      try {
+        d = await loadStats()
+        // #423: an expired token makes the backend answer with guest
+        // demo stats instead of an auth error (deliberate guest
+        // fallback). A signed-in session must never render that
+        // payload as its own: refresh the token once and refetch,
+        // and if it still comes back as guest/demo, fail into the
+        // error card with Retry instead of showing demo counts.
+        if (!isGuest && isAuthenticated && (d.isGuest || d.isDemo)) {
+          const fresh = await refreshSessionToken().catch(() => null)
+          if (fresh) d = await loadStats()
+          if (d.isGuest || d.isDemo) {
+            throw new Error('Session expired: dashboard returned guest demo stats')
+          }
+        }
       } catch (err) {
         if (isGraphQLUnauthenticatedError(err)) throw err
         // Both transports failed: carry both underlying failures so
@@ -508,6 +528,12 @@ export default function Dashboard() {
         keyCount: d.keyCount ?? 0,
         configuredProviders: d.configuredProviders ?? 0,
         firstWs: d.firstWs ?? (workspaces.length > 0 ? workspaces[0].id : null),
+        // Preserved, not dropped (#423): the render guard below needs
+        // them to refuse a guest payload under a signed-in session,
+        // e.g. one hydrated from a persisted snapshot.
+        isGuest: d.isGuest ?? false,
+        isDemo: d.isDemo ?? false,
+        demoAvailable: d.demoAvailable ?? false,
         ws,
       }
     },
@@ -523,7 +549,16 @@ export default function Dashboard() {
     // skeleton, so the toast fired and no card was ever seen.
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
-    placeholderData: keepPreviousData,
+    // Aggregate fallback only within the same workspace and auth
+    // mode (#423): keepPreviousData unguarded showed the previous
+    // workspace's (or the guest demo's) numbers under the new
+    // selection while the refetch ran.
+    placeholderData: (previous, previousQuery) => {
+      const prevKey = previousQuery?.queryKey as readonly unknown[] | undefined
+      return prevKey && prevKey[1] === statsWsId && prevKey[2] === statsAuthScope
+        ? previous
+        : undefined
+    },
     staleTime: 30_000,
   })
 
@@ -625,6 +660,14 @@ export default function Dashboard() {
     queryFn: () => fetchTools({ workspaceId: listWsId, includeInactive: null }),
     enabled: !!listWsId,
   })
+  // MCP tools count toward the Tools card (#423): the Tools page
+  // lists registered plus MCP tools, the card only counted
+  // registered, so the two disagreed. Same key as the Tools page.
+  const { data: mcpToolsList } = useQuery({
+    queryKey: keys.mcpTools(listWsId),
+    queryFn: () => fetchMcpTools({ workspaceId: listWsId }),
+    enabled: !!listWsId,
+  })
   const { data: teamsList } = useQuery({
     queryKey: keys.teams(listWsId),
     queryFn: () => fetchTeams({ workspaceId: listWsId }),
@@ -715,6 +758,18 @@ export default function Dashboard() {
       />
     )
   }
+  // Defense in depth (#423): a guest/demo payload that still reaches
+  // render under a signed-in session (persisted snapshot, placeholder)
+  // is an error, never the user's dashboard.
+  if (stats && !isGuest && isAuthenticated && (stats.isGuest || stats.isDemo)) {
+    return (
+      <ListErrorCard
+        title="Could not load the dashboard"
+        description="Your session may have expired. Try again, or sign in again if it keeps happening."
+        onRetry={retryStatsLoad}
+      />
+    )
+  }
   if (!stats) {
     // A transport that never settles (not even an abort) used to leave
     // this page on its skeleton forever: both transports have 10s caps,
@@ -748,7 +803,9 @@ export default function Dashboard() {
   const agentCount = agentsList ? agentsList.length : (wsStats?.agentCount ?? 0)
   const workflowCount = workflowsList ? workflowsList.length : (wsStats?.workflowCount ?? 0)
   const promptCount = promptsList ? promptsList.length : (wsStats?.promptCount ?? 0)
-  const toolCount = toolsList ? toolsList.length : (wsStats?.toolCount ?? 0)
+  const mcpToolCount = Array.isArray(mcpToolsList) ? mcpToolsList.length : 0
+  const toolCount =
+    (toolsList ? toolsList.length : (wsStats?.toolCount ?? 0)) + mcpToolCount
   const teamCount = teamsList ? teamsList.length : (wsStats?.teamCount ?? 0)
   const artifactCount = Array.isArray(artifactsList)
     ? artifactsList.length

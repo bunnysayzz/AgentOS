@@ -1,5 +1,6 @@
 """Budget & cost alert service - workspace-level spending limits and alerts (Firestore)."""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 from app.core.collections import AGENTS, LLM_CALLS, RUNS, USERS, WORKSPACES
@@ -311,7 +312,12 @@ def get_cost_breakdown(db: AnyDB, workspace_id: str, period: str = "monthly") ->
     rejected_runs = 0
     unmarked_completed = 0
     accepted_by_agent: dict[str, int] = {}
-    for run in db.query(RUNS, "workspace_id", str(workspace_id)):
+    # Date-bounded (#424): the old shape read every run the workspace
+    # ever had and filtered the period in Python, so the breakdown
+    # got slower with account age. query_since pushes workspace_id +
+    # created_at >= period start down; the completed_at check below
+    # stays as the correctness filter.
+    for run in db.query_since(RUNS, "workspace_id", str(workspace_id), start_iso):
         if run.get("status") != "completed":
             continue
         when = normalize_iso(str(run.get("completed_at") or run.get("created_at") or ""))
@@ -392,16 +398,23 @@ def get_user_spend(db: AnyDB, workspace_id: str, user_id: str, period: str = "mo
 def check_budget(db: AnyDB, workspace_id: str) -> dict:
     """Check if workspace is over/at budget. Returns status + details.
 
-    Two ledger scans total, one per period: the monthly rows are
-    scanned once and reused for the monthly totals and for every
-    per-agent and per-user cap, instead of one fresh full scan per
-    cap (the old shape re-read the ledger 2 + 2N times per call).
+    One ledger scan total (#424): the monthly rows are scanned once
+    and reused for the monthly totals, the daily totals (today is
+    inside this month, so daily is a filter of the same rows), and
+    every per-agent and per-user cap. The old shape re-scanned the
+    ledger for the daily period on top of the monthly scan.
     """
     budget = get_budget_settings(db, workspace_id)
     monthly_start, monthly_label = _period_start("monthly")
     monthly_rows = _rows_in_period(db, workspace_id, "monthly")
     monthly = _summarize_rows(monthly_rows, "monthly", monthly_label, monthly_start)
-    daily = get_period_costs(db, workspace_id, "daily")
+    daily_start, daily_label = _period_start("daily")
+    daily_iso = normalize_iso(daily_start.isoformat())
+    daily_rows = [
+        call for call in monthly_rows
+        if normalize_iso(call.get("created_at")) >= daily_iso
+    ]
+    daily = _summarize_rows(daily_rows, "daily", daily_label, daily_start)
     
     alerts = []
     blocked = False
@@ -485,7 +498,10 @@ async def check_budget_and_notify(db: AnyDB, workspace_id: str) -> dict:
     dropping the alert. Deliveries go to budget_alert subscriptions
     (signed) and to the legacy ``alert_webhook`` URL when one is set.
     """
-    result = check_budget(db, workspace_id)
+    # Sync Firestore scans off the event loop (#424): check_budget
+    # blocks on ledger reads, and running it inline stalled every
+    # other request sharing the loop until the client aborted.
+    result = await asyncio.to_thread(check_budget, db, workspace_id)
 
     ws = db.get(WORKSPACES, workspace_id)
     if ws is None:

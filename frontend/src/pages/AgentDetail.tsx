@@ -77,9 +77,10 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const isGuest = useIsGuest()
-  const { canAdmin } = useWorkspaceRole(wsId)
+  const { canAdmin, canWrite } = useWorkspaceRole(wsId)
   const [chatAgent, setChatAgent] = useState<DemoAgent | null>(null)
   const [showEdit, setShowEdit] = useState(false)
+  const [deleteStarted, setDeleteStarted] = useState(false)
   const [editForm, setEditForm] = useState({ name: '', description: '', model_name: '', system_prompt: '', memory_mode: 'off', prompt_version: '', knowledge_enabled: false, envelope_enabled: false, envelope_downgrade_at_pct: '', envelope_fallback_model: '', envelope_fallback_provider: '', envelope_partial_at_cap: false, output_schema_text: '', output_max_retries: '2', output_schema_error: '' })
   const { id: agentId, workspaceId: paramWsId } = useParams<{ id?: string; workspaceId?: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -110,7 +111,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
     enabled: !!wsId,
   })
 
-  const { data: executions } = useQuery({
+  const { data: executions, isLoading: executionsLoading } = useQuery({
     queryKey: keys.agentExecutions(agentId),
     queryFn: () => api.get<AgentExecution[]>(`/workspaces/${wsId}/agents/${agentId}/executions`).then((r) => r.data),
     enabled: !!agentId && !!wsId,
@@ -124,7 +125,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
   })
 
   // ── Runs from the external runs API (manual, schedule, API) ──
-  const { data: agentRunsData } = useQuery({
+  const { data: agentRunsData, isLoading: agentRunsLoading } = useQuery({
     queryKey: keys.agentRuns(wsId, agentId),
     queryFn: () => api.get(`/workspaces/${wsId}/agents/${agentId}/runs`).then((r) => r.data),
     enabled: !!agentId && !!wsId && agentDetailTab === 'executions',
@@ -315,6 +316,41 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
     onSuccess: () => { qc.invalidateQueries({ queryKey: keys.agents(wsId) }); toast.success('Secret removed', 'Secret has been removed from the agent.') },
   })
 
+  // ── Activate / pause ──
+  // Create writes status draft and draft-publish deliberately never
+  // touches status, so without this control a UI-created agent could
+  // never run. PATCH status is the existing endpoint; the cache
+  // updates at once so the chip and the chat banner move with the
+  // click, and rolls back if the server refuses.
+  const { mutate: setAgentStatus, isPending: settingStatus } = useMutation({
+    mutationFn: (status: 'active' | 'paused') =>
+      api.patch(`/workspaces/${wsId}/agents/${agentId}`, { status }).then((r) => r.data),
+    onMutate: async (status) => {
+      await qc.cancelQueries({ queryKey: keys.agents(wsId) })
+      const previous = qc.getQueryData<Agent[]>(keys.agents(wsId))
+      qc.setQueryData<Agent[]>(keys.agents(wsId), (old) =>
+        (old ?? []).map((a) => (a.id === agentId ? { ...a, status } : a)),
+      )
+      return { previous }
+    },
+    onError: (err, _status, ctx) => {
+      if (ctx?.previous) qc.setQueryData(keys.agents(wsId), ctx.previous)
+      toast.error('Could not change agent status', apiErrorMessage(err))
+    },
+    onSuccess: (_data, status) => {
+      toast.success(
+        status === 'active' ? 'Agent activated' : 'Agent paused',
+        status === 'active'
+          ? 'It can run now: chat, execute and schedules will work.'
+          : 'It will not run until you activate it again.',
+      )
+    },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: keys.agents(wsId) })
+      qc.invalidateQueries({ queryKey: keys.dashboardStats() })
+    },
+  })
+
   // ── Delete this agent ──
   // The backend endpoint existed all along; the page just never
   // called it, so the header showed Edit and no Delete. Same
@@ -327,6 +363,11 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
     // the shared agents cache at once, so a back navigation never
     // shows the deleted agent while the refetch is in flight.
     onMutate: async () => {
+      // The optimistic removal below takes this agent out of the
+      // cache while this page is still mounted, which used to flash
+      // "Agent not found" until the success navigation landed. The
+      // flag lets the not-found branch show a deleting state instead.
+      setDeleteStarted(true)
       await qc.cancelQueries({ queryKey: keys.agents(wsId) })
       const previous = qc.getQueryData<Agent[]>(keys.agents(wsId))
       qc.setQueryData<Agent[]>(keys.agents(wsId), (old) =>
@@ -335,6 +376,7 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
       return { previous }
     },
     onError: (err, _vars, ctx) => {
+      setDeleteStarted(false)
       if (ctx?.previous) qc.setQueryData(keys.agents(wsId), ctx.previous)
       toast.error('Could not delete agent', apiErrorMessage(err))
     },
@@ -414,6 +456,11 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
       role: o.supervisor_agent_id === agentId ? 'supervisor' : 'member',
     }))
   if (!agent) {
+    // Mid-delete the agent is already out of the cache but the
+    // navigation has not landed yet: that is not a missing agent.
+    if (deleteStarted || deleting) {
+      return <p className="text-surface-400">Deleting agent...</p>
+    }
     return (
       <div className="space-y-4">
         <button onClick={() => navigate(backPath)} className="inline-flex items-center gap-1.5 text-sm text-surface-400 hover:text-surface-200 transition-colors">
@@ -454,6 +501,18 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
             </span>
           )}
           {agent.prompt_id && <span className="chip" title="Runs the bound prompt version, not the raw system prompt text">Prompt · {agent.prompt_version != null ? `v${agent.prompt_version}` : 'latest'}</span>}
+          {canWrite && !isGuest && (
+            <button
+              type="button"
+              disabled={settingStatus}
+              onClick={() => setAgentStatus(agent.status === 'active' ? 'paused' : 'active')}
+              className="btn-secondary flex items-center gap-2 text-sm py-1.5 px-3"
+            >
+              {agent.status === 'active'
+                ? <><PauseIcon size={14} /> Pause</>
+                : <><PlayIcon size={14} /> Activate</>}
+            </button>
+          )}
           {!isGuest && (
             <button
               type="button"
@@ -541,6 +600,26 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
       {/* Guests chat through the capped demo endpoint, not the MCP
           gateway (which now needs a signed-in account): the demo chat
           modal below. Signed-in users get the full chat interface. */}
+      {agentDetailTab === 'chat' && agent.status !== 'active' && (
+        <div className="glass-panel p-4 border border-amber-500/30 flex flex-wrap items-center justify-between gap-3" role="alert">
+          <p className="text-sm text-surface-300">
+            This agent is {agent.status}, so it cannot run yet.
+            {canWrite && !isGuest
+              ? ' Activate it to chat and execute.'
+              : ' A workspace member needs to activate it before it can run.'}
+          </p>
+          {canWrite && !isGuest && (
+            <button
+              type="button"
+              disabled={settingStatus}
+              onClick={() => setAgentStatus('active')}
+              className="btn-primary flex items-center gap-2 text-sm py-1.5 px-3"
+            >
+              <PlayIcon size={14} /> Activate agent
+            </button>
+          )}
+        </div>
+      )}
       {agentDetailTab === 'chat' && isGuest ? (
         <div className="glass-panel p-6 text-center">
           <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-surface-800 border border-surface-700/50 flex items-center justify-center"><BotIcon size={28} className="text-surface-500" /></div>
@@ -605,10 +684,12 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
               {executeError}
             </div>
           )}
-          {execList.length === 0 ? (
+          {executionsLoading || agentRunsLoading ? (
+            <p className="py-8 text-center text-surface-500 text-sm">Loading executions...</p>
+          ) : execList.length === 0 && agentRuns.length === 0 ? (
             <div className="py-8 text-center">
               <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-surface-800 border border-surface-700/50 flex items-center justify-center"><BotIcon size={28} className="text-surface-500" /></div>
-              <p className="text-surface-500 text-sm">No executions yet. Click "Execute" to start one.</p>
+              <p className="text-surface-500 text-sm">No executions or runs yet. Click "Execute" to start one.</p>
             </div>
           ) : (
             <div className="space-y-2">

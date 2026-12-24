@@ -76,10 +76,18 @@ const PERSISTABLE_PREFIXES = [
 
 export function isPersistableQueryKey(queryKey: readonly unknown[]): boolean {
   const first = queryKey[0]
-  return (
-    typeof first === 'string' &&
-    (PERSISTABLE_PREFIXES as readonly string[]).includes(first)
-  )
+  if (typeof first !== 'string') return false
+  if (!(PERSISTABLE_PREFIXES as readonly string[]).includes(first)) return false
+  // Dashboard stats are auth-scoped (#423): only a key carrying its
+  // scope segment ('guest' or 'user:<id>') may persist, so a guest
+  // demo snapshot can never hydrate under a signed-in session (or
+  // the reverse, or another user's). Unscoped keys from older
+  // builds are dropped on write and on read (parsePersistedPayload).
+  if (first === 'dashboard-stats') {
+    const scope = queryKey[2]
+    return scope === 'guest' || (typeof scope === 'string' && scope.startsWith('user:'))
+  }
+  return true
 }
 
 interface PersistedQueryPayload {
@@ -119,7 +127,13 @@ export function parsePersistedPayload(
     if (typeof savedAt !== 'number' || now - savedAt > PERSISTED_CACHE_MAX_AGE_MS) return null
     if (!state || typeof state !== 'object') return null
     if (!Array.isArray((state as DehydratedState).queries)) return null
-    return state as DehydratedState
+    // Drop anything that is not persistable under today's rules,
+    // notably unscoped dashboard-stats snapshots written before
+    // #423: they carry no auth identity, so they must not hydrate.
+    const queries = (state as DehydratedState).queries.filter((q) =>
+      isPersistableQueryKey(q.queryKey as readonly unknown[]),
+    )
+    return { ...(state as DehydratedState), queries }
   } catch {
     return null
   }

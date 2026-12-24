@@ -71,7 +71,7 @@ describe('Login', () => {
     expect(screen.queryByRole('heading')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'AgentOS - home' })).toHaveAttribute('href', '/')
     expect(screen.getByRole('link', { name: /forgot password/i })).toHaveAttribute('href', '/forgot-password')
-    expect(screen.getByRole('link', { name: /create account/i })).toHaveAttribute('href', '/register')
+    expect(await screen.findByRole('link', { name: /create account/i })).toHaveAttribute('href', '/register')
   })
 
   it('hides Create account when registration is closed', async () => {
@@ -84,6 +84,22 @@ describe('Login', () => {
     expect(screen.queryByRole('link', { name: /create account/i })).not.toBeInTheDocument()
     const signIn = screen.getByRole('button', { name: /sign in$/i })
     expect(signIn).toHaveClass('h-9')
+  })
+
+  it('hides Create account while setup-status is still loading', async () => {
+    ;(fetchSetupStatus as any).mockImplementation(() => new Promise(() => {}))
+    renderLogin()
+    await screen.findByPlaceholderText('you@example.com')
+    expect(screen.queryByRole('link', { name: /create account/i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/accounts are invite-only/i)).not.toBeInTheDocument()
+  })
+
+  it('hides Create account when setup-status fails', async () => {
+    ;(fetchSetupStatus as any).mockRejectedValue(new Error('down'))
+    renderLogin()
+    await screen.findByPlaceholderText('you@example.com')
+    await act(async () => {})
+    expect(screen.queryByRole('link', { name: /create account/i })).not.toBeInTheDocument()
   })
 
   it('logs in with Firebase email and stores the profile', async () => {
@@ -382,14 +398,14 @@ describe('Login', () => {
     }
   })
 
-  it('sets its own document title instead of keeping the previous page title', async () => {
-    // B5: the login page lives outside Layout, which owns the per-route
-    // titles, so after a redirect here the tab kept the previous page's
-    // title ("Providers · AgentOS Studio").
+  it('does not write document.title itself; the shared route-title map owns it', async () => {
+    const { routeTitleLabel } = await import('@/components/Skeleton')
+    expect(routeTitleLabel('/login')).toBe('Sign in')
     document.title = 'Providers · AgentOS Studio'
     renderLogin()
     await screen.findByPlaceholderText('you@example.com')
-    expect(document.title).toBe('Sign in · AgentOS')
+    // Unchanged here: Layout/app shell applies the shared map.
+    expect(document.title).toBe('Providers · AgentOS Studio')
   })
 
   it('renders the form at once on a plain load, without waiting for the redirect check (bug 17)', async () => {

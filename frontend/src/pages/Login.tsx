@@ -76,12 +76,9 @@ const GOOGLE_HANG_GUARD_MS = 120_000
 const GOOGLE_HANG_GUARD_RECHECK_MS = 30_000
 
 export default function Login() {
-  // Public route, outside Layout: Layout owns the per-route titles,
-  // so this page sets its own or the tab keeps the previous page's
-  // title ("Providers · AgentOS Studio") after a redirect here.
-  useEffect(() => {
-    document.title = 'Sign in · AgentOS'
-  }, [])
+  // No document.title write here: the shared route-title map owns
+  // titles (Layout for signed-in routes, the app shell for public
+  // ones like this). A second writer here raced the first.
 
   const navigate = useNavigate()
   const setAuth = useAuthStore((s) => s.setAuth)
@@ -175,14 +172,25 @@ export default function Login() {
   // Firebase-less installs (or first-admin mode); Google sign-in only
   // when a Firebase project is configured. Until the status loads, keep
   // the Firebase behaviour (the previous default).
-  const [setupStatus, setSetupStatus] = useState<import('@/services/demo').SetupStatus | null>(null)
+  // Tri-state: 'loading' until setup-status answers, 'error' when it
+  // never does. Create account only shows once registration is known
+  // open; before that (and on error) an invite-only instance must not
+  // flash a signup link that then 403s.
+  const [setupState, setSetupState] = useState<
+    | { kind: 'loading' }
+    | { kind: 'error' }
+    | { kind: 'ready'; status: import('@/services/demo').SetupStatus }
+  >({ kind: 'loading' })
+  const setupStatus = setupState.kind === 'ready' ? setupState.status : null
   useEffect(() => {
     let cancelled = false
     fetchSetupStatus()
       .then((s) => {
-        if (!cancelled) setSetupStatus(s)
+        if (!cancelled) setSetupState({ kind: 'ready', status: s })
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!cancelled) setSetupState({ kind: 'error' })
+      })
     return () => {
       cancelled = true
     }
@@ -649,7 +657,8 @@ export default function Login() {
         </button>
       </form>
 
-      {setupStatus?.registration_open === false && !safeRedirect?.startsWith('/invite') ? (
+      {setupState.kind !== 'ready' ? null : setupStatus?.registration_open === false &&
+        !safeRedirect?.startsWith('/invite') ? (
         <p className="text-center text-sm text-surface-400">
           Accounts are invite-only on this instance.
         </p>

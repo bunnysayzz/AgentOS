@@ -97,6 +97,17 @@ export default function ApiKeysTab() {
     onSuccess: (res) => {
       setCreatedKey(res.data)
       setShowKey(false)
+      // Put the new key in the list cache right away. Invalidating
+      // alone left the old (often empty) list under the show-once
+      // panel until the refetch landed, so it read "No active keys"
+      // under the key just created. The full key never goes in the
+      // list cache, only the row fields.
+      const row = { ...res.data } as ApiKey & { full_key?: string }
+      delete row.full_key
+      qc.setQueryData<ApiKey[]>(queryKeys.apiKeys, (prev) => {
+        const list = Array.isArray(prev) ? prev : []
+        return [row, ...list.filter((k) => k.id !== row.id)]
+      })
       toast.success('API key created', 'Copy your key now. It won\'t be shown again.')
       qc.invalidateQueries({ queryKey: queryKeys.apiKeys })
       qc.invalidateQueries({ queryKey: queryKeys.dashboardStats() })

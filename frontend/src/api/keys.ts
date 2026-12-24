@@ -111,8 +111,18 @@ export const keys = {
   logSinks: ['logs', 'sinks'] as const,
 
   // ─── Dashboard / profile / account ───────────────────────────────
-  dashboardStats: (wsId?: QueryKeyId) =>
-    (wsId === undefined ? ['dashboard-stats'] as const : ['dashboard-stats', wsId] as const),
+  // Auth scope is part of the key when the caller has one (#423):
+  // guest demo stats and a signed-in user's stats for the same
+  // workspace id are different payloads, and an unscoped key let
+  // one render under the other (in memory and in the persisted
+  // cache). Bare and workspace-only forms stay for prefix
+  // invalidation, which still matches the scoped keys.
+  dashboardStats: (wsId?: QueryKeyId, authScope?: string) =>
+    (wsId === undefined && authScope === undefined
+      ? ['dashboard-stats'] as const
+      : authScope === undefined
+        ? ['dashboard-stats', wsId] as const
+        : ['dashboard-stats', wsId, authScope] as const),
   profile: ['profile'] as const,
   currentUser: ['current-user'] as const,
   apiKeys: ['api-keys'] as const,
@@ -182,6 +192,9 @@ export const keys = {
   // file exists to prevent.
   domain: (domain: string) => [domain] as const,
   domainInWorkspace: (domain: string, wsId: QueryKeyId) => [domain, wsId] as const,
+
+  // ─── Approvals inbox (#426) ──────────────────────────────────────
+  approvalsInbox: (wsId: QueryKeyId) => ['approvals-inbox', wsId] as const,
 } as const
 
 export type QueryKeys = typeof keys

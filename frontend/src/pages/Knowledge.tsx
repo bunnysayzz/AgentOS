@@ -129,14 +129,32 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
   const ingest = useMutation({
     mutationFn: () =>
       api
-        .post(`/workspaces/${wsId}/knowledge/documents`, { name, content })
+        .post<Doc>(`/workspaces/${wsId}/knowledge/documents`, { name, content })
         .then((r) => r.data),
-    onSuccess: () => {
+    onSuccess: (doc) => {
       qc.invalidateQueries({ queryKey: keys.knowledgeDocuments(wsId) })
+      // Ingest changes chunk and embedded counts, so the semantic
+      // panel must refetch too or it keeps showing pre-ingest totals.
+      qc.invalidateQueries({ queryKey: keys.knowledgeEmbeddings(wsId) })
       setPreview(null)
       setName('')
       setContent('')
-      toast.success('Document added', 'Agents with knowledge on can cite it now.')
+      const warnings = doc?.warnings || []
+      const embedded =
+        doc?.embedded_chunk_count != null
+          ? ` ${doc.embedded_chunk_count} of ${doc.chunk_count} chunk${doc.chunk_count === 1 ? '' : 's'} embedded.`
+          : ''
+      if (warnings.length) {
+        toast.warning(
+          'Document added with warnings',
+          `${warnings.join(' ')}${embedded}`,
+        )
+      } else {
+        toast.success(
+          'Document added',
+          `Agents with knowledge on can cite it now.${embedded}`,
+        )
+      }
     },
     onError: (err: unknown) => toast.error('Could not add document', apiErrorMessage(err)),
   })
@@ -146,6 +164,7 @@ function KnowledgeContent({ wsId }: { wsId: string }) {
       api.delete(`/workspaces/${wsId}/knowledge/documents/${id}`).then((r) => r.data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: keys.knowledgeDocuments(wsId) })
+      qc.invalidateQueries({ queryKey: keys.knowledgeEmbeddings(wsId) })
       setOpenDoc(null)
       toast.success('Document deleted', 'Its chunks stop answering at once.')
     },

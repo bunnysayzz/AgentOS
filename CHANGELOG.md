@@ -2,6 +2,23 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.52 - 2026-12-25
+
+- Deep UI fixes (#422 to #429). Agents can be activated and paused
+  from the agent page (chat tab explains a non-active agent), seeded
+  preset agents and template agents arrive active. The signed-in
+  dashboard never renders guest demo counts and the tools card counts
+  registered plus MCP tools. Budget failures show an error with retry
+  instead of fake zeros, and the ledger is scanned once. Knowledge
+  ingest refreshes the semantic panel, surfaces embedding warnings,
+  and document names are searchable. New Approvals inbox aggregates
+  connector approvals, runs awaiting approval, and waiting workflow
+  executions with a sidebar badge. The guest workflow canvas is fully
+  read-only. Teams can be edited and deleted from the Teams page.
+  Polish: delete and executions empty-state races, login Create
+  account flash, one document title system, API key list insert,
+  modal scroll lock, sidebar short-viewport fade.
+
 ## v0.4.51 - 2026-12-24
 
 - Governance batch (#409 to #414). MCP firewall: tool name,

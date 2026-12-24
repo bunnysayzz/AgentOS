@@ -33,7 +33,8 @@ class TestAgentTemplates:
         assert agent["name"] == "Support Agent"
         assert "customer" in (agent["system_prompt"] or "").lower()
         assert agent["model_name"] == "gpt-4o"
-        assert agent["status"] == "draft"
+        # Ready to run copy means active, not stuck in draft.
+        assert agent["status"] == "active"
 
     async def test_create_from_unknown_template_404(self, client, auth_headers, test_workspace):
         resp = await client.post(

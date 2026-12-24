@@ -36,6 +36,10 @@ describe('key factories', () => {
     expect(keys.agents()).toEqual(['agents'])
     expect(keys.dashboardStats()).toEqual(['dashboard-stats'])
     expect(keys.dashboardStats('ws-1')).toEqual(['dashboard-stats', 'ws-1'])
+    // Auth-scoped form (#423): guest and signed-in stats never share
+    // a cache entry.
+    expect(keys.dashboardStats('ws-1', 'guest')).toEqual(['dashboard-stats', 'ws-1', 'guest'])
+    expect(keys.dashboardStats(null, 'user:u1')).toEqual(['dashboard-stats', null, 'user:u1'])
     expect(keys.telemetryEvents('ws-1')).toEqual(['telemetry-events', 'ws-1'])
     expect(keys.telemetryEvents('ws-1', 'error', 'run-1')).toEqual([
       'telemetry-events', 'ws-1', 'error', 'run-1',

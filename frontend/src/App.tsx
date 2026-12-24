@@ -16,6 +16,8 @@ import AuthModeReset from '@/components/AuthModeReset'
 import { firebaseSignOut, firebaseAuth } from '@/services/firebase'
 import { useIsGuest } from '@/utils/guest'
 import { keys } from '@/api/keys'
+import { routeTitleLabel } from '@/components/Skeleton'
+import { instanceName } from '@/utils/setupFlags'
 // Login is eager, not lazy: it is the first page a signed-out visitor
 // hits, and the lazy chunk used to flash the black "Loading…" screen
 // for a couple of seconds on every navigation here.
@@ -112,6 +114,7 @@ const Playground = lazyWithRetry(pageImporters.playground)
 const Settings = lazyWithRetry(pageImporters.settings)
 const Trash = lazyWithRetry(pageImporters.trash)
 const Help = lazyWithRetry(pageImporters.help)
+const Approvals = lazyWithRetry(pageImporters.approvals)
 
 // Route chunks load on demand. An eager preload used to fetch all
 // 27 page chunks at boot (1.62 MB JS, WorkflowDetail alone 276 KB of
@@ -139,6 +142,8 @@ const ACCOUNT_ROUTES: { path: string; element: ReactNode }[] = [
   { path: '/workspaces/:workspaceId/keys', element: <KeysSecrets /> },
   { path: '/providers', element: <Providers /> },
   { path: '/budget', element: <Budget /> },
+  { path: '/approvals', element: <Approvals /> },
+  { path: '/workspaces/:workspaceId/approvals', element: <Approvals /> },
   { path: '/webhook-debugger', element: <WebhookDebugger /> },
   { path: '/evaluations', element: <Evaluations /> },
   { path: '/workspaces/:workspaceId/evaluations', element: <Evaluations /> },
@@ -190,44 +195,24 @@ export function AgentNewRoute() {
   return <Navigate to={`${base}?new=1`} replace />
 }
 
-const ROUTE_TITLES: [RegExp, string][] = [
-  [/^\/(dashboard)?$/, 'Dashboard'],
-  [/^\/gallery/, 'Gallery'],
-  [/^\/agents/, 'Agents'],
-  [/^\/teams/, 'Agent Teams'],
-  [/^\/orchestrators/, 'Orchestrators'],
-  [/^\/workflows/, 'Workflows'],
-  [/^\/prompts/, 'Prompts'],
-  [/^\/tools/, 'Tools'],
-  [/^\/mcp/, 'MCP'],
-  [/^\/connectors/, 'Connectors'],
-  [/^\/memory/, 'Memory'],
-  [/^\/knowledge/, 'Knowledge'],
-  [/^\/artifacts/, 'Artifacts'],
-  [/^\/graphs/, 'Execution Graphs'],
-  [/^\/telemetry/, 'Telemetry'],
-  [/^\/logs/, 'Logs'],
-  [/^\/playground/, 'Playground'],
-  [/^\/invites/, 'Invites'],
-  [/^\/members/, 'Members'],
-  [/^\/workspaces/, 'Workspaces'],
-  [/^\/help/, 'Help'],
-  [/^\/settings/, 'Settings'],
-  [/^\/providers/, 'Providers'],
-  [/^\/budget/, 'Budget'],
-  [/^\/login/, 'Sign in'],
-  [/^\/register/, 'Create account'],
-  [/^\/terms/, 'Terms'],
-  [/^\/privacy/, 'Privacy'],
-]
 
 function App() {
   const location = useLocation()
+  // One title system: the shared route-title map in Skeleton.tsx.
+  // Layout writes titles for in-app routes; App only covers the
+  // public routes that render outside Layout, so the two never fight.
+  const { data: setupStatus } = useQuery({
+    queryKey: keys.setupStatus,
+    queryFn: fetchSetupStatus,
+    staleTime: 10 * 60_000,
+    retry: false,
+  })
+  const brand = instanceName(setupStatus)
   useEffect(() => {
-    const scoped = location.pathname.replace(/^\/workspaces\/[^/]+/, '')
-    const title = ROUTE_TITLES.find(([re]) => re.test(scoped || '/'))?.[1]
-    document.title = title ? `${title} · AgentOS` : 'AgentOS'
-  }, [location.pathname])
+    if (!/^\/(login|register|terms|privacy|setup|forgot-password|verify-email|invite)(\/|$)/.test(location.pathname)) return
+    const label = routeTitleLabel(location.pathname)
+    document.title = label ? `${label} \u00b7 ${brand}` : brand
+  }, [location.pathname, brand])
   // Warm every sidebar functionality on idle after first paint, one
   // chunk at a time: a sidebar click then finds the chunk cached
   // instead of fetching it from a cold dyno behind a skeleton.

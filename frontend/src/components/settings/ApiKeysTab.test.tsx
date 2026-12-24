@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import ApiKeysTab from './ApiKeysTab'
 import { useToastStore } from '@/stores/toastStore'
+import { keys as queryKeys } from '@/api/keys'
 
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
@@ -96,6 +97,34 @@ describe('API key scopes', () => {
     await waitFor(() =>
       expect(screen.getByText(/Scopes granted: Read, Write/)).toBeInTheDocument(),
     )
+  })
+
+  it('shows the just-created key in the list before the refetch lands', async () => {
+    // First load: no keys. The refetch after create hangs, so only
+    // the cache insert can put the new row under the show-once panel.
+    ;(fetchApiKeys as any)
+      .mockResolvedValueOnce([])
+      .mockImplementationOnce(() => new Promise(() => {}))
+    ;(api.post as any).mockResolvedValue({
+      data: {
+        id: '9', name: 'CI key', key_prefix: 'agos_ab12', is_active: true,
+        scopes: 'read,write', last_used_at: null, expires_at: null,
+        created_at: '2026-12-06T00:00:00Z', full_key: 'agos_ab12_secret',
+      },
+    })
+    await openCreateForm()
+    fireEvent.change(screen.getByPlaceholderText('e.g., Production CI'), {
+      target: { value: 'CI key' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    await waitFor(() => expect(screen.getByText('Save your key')).toBeInTheDocument())
+    // Row in the list as well as the show-once panel, no empty text.
+    expect(screen.getAllByText('CI key').length).toBeGreaterThanOrEqual(2)
+    expect(screen.queryByText(/No active keys/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/No API keys yet/)).not.toBeInTheDocument()
+    const cached = queryClient.getQueryData(queryKeys.apiKeys) as Record<string, unknown>[]
+    expect(cached.map((k) => k.id)).toEqual(['9'])
+    expect(cached[0]).not.toHaveProperty('full_key')
   })
 
   it('lists each key with its scopes', async () => {

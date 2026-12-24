@@ -1170,7 +1170,7 @@ async def seed_demo_workspace(
         ),
     )
 
-    await agent_service.create_agent(
+    code_reviewer = await agent_service.create_agent(
         db,
         ws_id,
         AgentCreate(
@@ -1185,11 +1185,14 @@ async def seed_demo_workspace(
         ),
     )
 
-    # Publish the three flagship agents to the public gallery. Only ACTIVE
-    # agents can be published, so activate them first.
-    for agent in (support_agent, research_agent, brief_writer):
+    # All four preset agents arrive active: they are seeded ready to
+    # run, and a draft preset (Code Reviewer used to be one) cannot
+    # run at all. Only the three flagship agents are also published
+    # to the public gallery; publishing needs an active agent first.
+    for agent in (support_agent, research_agent, brief_writer, code_reviewer):
         agent["status"] = AgentStatus.ACTIVE.value
         db.set(AGENTS, agent["id"], agent)
+    for agent in (support_agent, research_agent, brief_writer):
         await agent_service.set_published(db, agent, True)
 
     # ─── 4. Workflow ─────────────────────────────────────────────────
@@ -1436,7 +1439,7 @@ async def seed_demo_workspace(
 # deliberately not seeded as a connection; the catalog is already
 # guest readable and a fake connected row would invent credentials.
 
-DEMO_PRESETS_VERSION = 4
+DEMO_PRESETS_VERSION = 5
 
 # (workflow name, description, [(node id, node name, agent name, depends_on)])
 DEMO_EXTRA_WORKFLOWS: list[tuple[str, str, list[tuple[str, str, str, list[str]]]]] = [
@@ -1916,14 +1919,28 @@ async def _backfill_demo_presets(
         if name in DEMO_KNOWLEDGE_AGENTS and not config.get("knowledge_enabled"):
             config["knowledge_enabled"] = True
             config_changed = True
-        if merged != current or config_changed:
+        # Preset agents seeded before the seed activated all four sit
+        # in draft and cannot run. Flip draft presets to active in
+        # demo-seed workspaces only (this backfill never runs on a
+        # user workspace); a paused or archived preset was set that
+        # way on purpose and stays.
+        status_changed = (
+            name in preset_prompts.DEMO_AGENT_PROMPTS
+            and agent.get("status") == AgentStatus.DRAFT.value
+        )
+        if status_changed:
+            agent["status"] = AgentStatus.ACTIVE.value
+        if merged != current or config_changed or status_changed:
             agent["tool_ids"] = merged
             agent["config"] = config
             agent["updated_at"] = now_iso()
             db.set(AGENTS, agent["id"], dict(agent))
             if agent.get("published") and agent.get("status") == AgentStatus.ACTIVE.value:
                 await agent_service.set_published(db, agent, True)
-            created.append(f"agent-tools:{name}")
+            if merged != current or config_changed:
+                created.append(f"agent-tools:{name}")
+            if status_changed:
+                created.append(f"agent-active:{name}")
 
     # Extra workflows, agent nodes only.
     workflow_names = {r.get("name") for r in _live_rows(db, WORKFLOWS, ws_id)}

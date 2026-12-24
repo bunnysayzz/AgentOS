@@ -86,7 +86,7 @@ export function afterLayoutSettles(cb: () => void): () => void {
 }
 
 /** Per-trigger summary next to the badge: the URL to copy, or the curl. */
-function TriggerDetails({ wsId, workflow }: { wsId: string; workflow: WF }) {
+function TriggerDetails({ wsId, workflow, readOnly = false }: { wsId: string; workflow: WF; readOnly?: boolean }) {
   const [copied, setCopied] = useState<string | null>(null)
   const [webhookPath, setWebhookPath] = useState<string | null>(null)
   const type = (workflow.trigger_type || 'manual').toLowerCase()
@@ -101,10 +101,10 @@ function TriggerDetails({ wsId, workflow }: { wsId: string; workflow: WF }) {
       api
         .get<{ can_manage_webhook?: boolean }>(`/workspaces/${wsId}/workflows/${workflow.id}/webhook-access`)
         .then((r) => r.data),
-    enabled: type === 'webhook',
+    enabled: type === 'webhook' && !readOnly,
     staleTime: 5 * 60_000,
   })
-  const canManageWebhook = webhookAccess ? webhookAccess.can_manage_webhook !== false : true
+  const canManageWebhook = !readOnly && (webhookAccess ? webhookAccess.can_manage_webhook !== false : true)
 
   const getToken = useMutation({
     mutationFn: () =>
@@ -579,6 +579,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   const applyTemplateMutation = useMutation({
     mutationFn: async (template: CanvasTemplate) => template,
     onSuccess: async (template) => {
+      if (readOnly) return
       const effectiveTrigger =
         (draftFields.trigger_type as string) || workflow.trigger_type || 'manual'
       const mismatch = template.triggerType !== effectiveTrigger.toLowerCase()
@@ -817,19 +818,21 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [undo, redo, duplicateNode, copyNode, pasteNode, removeNode, nudgeNode])
+  }, [undo, redo, duplicateNode, copyNode, pasteNode, removeNode, nudgeNode, readOnly])
 
   const onConnect = useCallback(
     (connection: Connection) => {
+      if (readOnly) return
       if (!connection.source || !connection.target) return
       connectNodes(connection.source, connection.target, connection.sourceHandle)
     },
-    [connectNodes],
+    [connectNodes, readOnly],
   )
 
   const onDrop = useCallback(
     (e: React.DragEvent) => {
       e.preventDefault()
+      if (readOnly) return
       const type = e.dataTransfer.getData('application/agentos-node-type')
       if (!type) return
       const hadPending = !!useCanvasStore.getState().pendingConnectionFrom
@@ -839,11 +842,12 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         toast.error('Could not connect', 'The node to connect after is gone. Pick a node on the canvas and try again.')
       }
     },
-    [reactFlow, addNode],
+    [reactFlow, addNode, readOnly],
   )
 
   const pickFromPalette = useCallback(
     (type: string) => {
+      if (readOnly) return
       const state = useCanvasStore.getState()
       const fromId = state.pendingConnectionFrom
       if (fromId) {
@@ -884,15 +888,16 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
       // closes it so the user sees the node land on the canvas.
       setPaletteOpen(false)
     },
-    [reactFlow, addNode, setPendingConnectionFrom],
+    [reactFlow, addNode, setPendingConnectionFrom, readOnly],
   )
 
   // Tidy Up (V-P1-6): re-lay the graph out, then fit the viewport to
   // it, so the graph never ends up off-screen after the rearrangement.
   const tidyUp = useCallback(() => {
+    if (readOnly) return
     applyAutoLayout()
     fitOnNextNodesRef.current = true
-  }, [applyAutoLayout])
+  }, [applyAutoLayout, readOnly])
 
   const execList: WorkflowExecution[] = Array.isArray(execs) ? execs : []
   const lastRun = execList[0]
@@ -918,6 +923,11 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
 
   const displayNodes = useMemo(() => {
     return nodes.map((n) => {
+      // Node cards hide their add/duplicate/delete buttons when the
+      // canvas is read-only; the flag rides in node data.
+      if (readOnly && !(n.data as { readOnly?: boolean }).readOnly) {
+        n = { ...n, data: { ...n.data, readOnly: true } }
+      }
       const boundName = boundRefName(n.data.nodeType, n.data.config || {}, refOptions)
       const rn = runMode ? runNodeById.get(n.id) : undefined
       if (!boundName && !rn) return n
@@ -944,7 +954,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         },
       }
     })
-  }, [nodes, runNodeById, runMode, refOptions])
+  }, [nodes, runNodeById, runMode, refOptions, readOnly])
 
   // Empty canvas = only the trigger node. Used for the fitView cap
   // below and the empty-state hint: one shared check, not two.
@@ -1120,7 +1130,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         <span className="text-[10px] font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-full px-2 py-0.5 uppercase">
           {workflow.trigger_type || 'manual'} trigger
         </span>
-        <TriggerDetails wsId={wsId} workflow={workflow} />
+        <TriggerDetails wsId={wsId} workflow={workflow} readOnly={readOnly} />
         <span className={cn('text-xs', dirty && !readOnly ? 'text-amber-400' : 'text-surface-500')}>
           {readOnly
             ? isGuest ? 'Read-only demo. Sign in to edit this workflow.' : 'Read-only. Your role cannot edit this workflow.'
@@ -1149,7 +1159,8 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           <button
             type="button"
             onClick={() => setPaletteOpen((v) => !v)}
-            className="btn-secondary h-9 px-3 text-[13px] lg:hidden"
+            disabled={readOnly}
+            className="btn-secondary h-9 px-3 text-[13px] lg:hidden disabled:opacity-50"
             aria-expanded={paletteOpen}
             data-testid="canvas-palette-toggle"
           >
@@ -1181,7 +1192,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           <button
             type="button"
             onClick={() => setTemplatePickerOpen(true)}
-            disabled={!registry}
+            disabled={readOnly || !registry}
             className="btn-secondary h-9 px-3 text-[13px] disabled:opacity-50"
             title="Start from a template"
             data-testid="canvas-templates"
@@ -1191,7 +1202,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           <button
             type="button"
             onClick={() => selectedNodeId && copyNode(selectedNodeId)}
-            disabled={!selectedNodeId}
+            disabled={readOnly || !selectedNodeId}
             className="btn-secondary h-9 px-3 text-[13px] disabled:opacity-50"
             title="Copy selected node (Ctrl+C)"
             data-testid="canvas-copy"
@@ -1201,7 +1212,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           <button
             type="button"
             onClick={() => pasteNode()}
-            disabled={!copiedNode}
+            disabled={readOnly || !copiedNode}
             className="btn-secondary h-9 px-3 text-[13px] disabled:opacity-50"
             title="Paste copied node (Ctrl+V)"
             data-testid="canvas-paste"
@@ -1211,7 +1222,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           <button
             type="button"
             onClick={undo}
-            disabled={!canUndo}
+            disabled={readOnly || !canUndo}
             className="btn-secondary h-9 px-3 text-[13px] disabled:opacity-50"
             title="Undo (Ctrl+Z)"
           >
@@ -1220,7 +1231,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           <button
             type="button"
             onClick={redo}
-            disabled={!canRedo}
+            disabled={readOnly || !canRedo}
             className="btn-secondary h-9 px-3 text-[13px] disabled:opacity-50"
             title="Redo (Ctrl+Shift+Z)"
           >
@@ -1229,7 +1240,8 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           <button
             type="button"
             onClick={tidyUp}
-            className="btn-secondary h-9 px-3 text-[13px]"
+            disabled={readOnly}
+            className="btn-secondary h-9 px-3 text-[13px] disabled:opacity-50"
             title="Auto-arrange nodes"
           >
             Tidy Up
@@ -1261,7 +1273,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           <button
             type="button"
             onClick={() => setTestDrawerOpen(true)}
-            disabled={validationErrors.length > 0}
+            disabled={readOnly || validationErrors.length > 0}
             className="btn-secondary flex items-center gap-1.5 h-9 px-3 text-[13px] disabled:opacity-50"
             title={validationErrors.length > 0 ? firstError : 'Run this workflow with test input'}
             data-testid="canvas-run-test"
@@ -1286,7 +1298,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           )}
         </div>
       )}
-      {reviewOpen && draftReview && (
+      {!readOnly && reviewOpen && draftReview && (
         <CanvasDraftPanel
           review={draftReview}
           onPublish={() => publishDraft.mutate()}
@@ -1357,7 +1369,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
               Pinned output reused for: {pinnedUsed.join(', ')}
             </span>
           )}
-          {runAwaitingApproval && (
+          {!readOnly && runAwaitingApproval && (
             <>
               <button
                 type="button"
@@ -1379,7 +1391,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
               </button>
             </>
           )}
-          {runFailed && (
+          {!readOnly && runFailed && (
             <button
               type="button"
               onClick={debugRun}
@@ -1406,7 +1418,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
           canvas pane instead of floating over canvas content at
           top-center, where it covered any node near there. Same text,
           so the canvas e2e spec still finds it. */}
-      {pendingConnectionFrom && (
+      {!readOnly && pendingConnectionFrom && (
         <div
           className="flex items-center justify-center rounded-xl border border-primary-500/40 bg-primary-500/15 px-3 py-2 text-xs text-primary-300"
           data-testid="canvas-pick-node-banner"
@@ -1417,7 +1429,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
 
       {statePanelOpen && (
         <div data-testid="canvas-state-panel">
-          <StateVariables wsId={wsId} workflow={workflow} compact />
+          <StateVariables wsId={wsId} workflow={workflow} compact readOnly={readOnly} />
         </div>
       )}
       <div className="relative flex flex-1 min-h-0 rounded-xl border border-surface-600 overflow-hidden bg-surface-950">
@@ -1517,7 +1529,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
                 <button
                   type="button"
                   onClick={() => setTemplatePickerOpen(true)}
-                  disabled={!registry}
+                  disabled={readOnly || !registry}
                   className="text-primary-400 hover:underline font-medium disabled:opacity-40"
                   data-testid="canvas-empty-templates"
                 >
@@ -1545,6 +1557,7 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
               }}
               onRunStarted={startWatching}
               onClearDebug={() => setDebug(null)}
+              readOnly={readOnly}
             />
           )}
         </div>
@@ -1597,7 +1610,8 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
               (draftFields.schedule_timezone as string) || workflow.schedule_timezone,
             version: workflow.version,
           }}
-          onSaveTrigger={readOnly ? undefined : saveTriggerDraft}
+          onSaveTrigger={saveTriggerDraft}
+          readOnly={readOnly}
           runExecution={inspectorExecution}
           onRerunNode={(nodeId, inputOverride) => rerunNode.mutate({ nodeId, inputOverride })}
           rerunningNodeId={rerunningNodeId}
@@ -1610,11 +1624,11 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
         </ErrorBoundary>
       </div>
       <p className="text-[11px] text-surface-500 shrink-0">
-        Canvas edits autosave to a draft 2s after the last change; the engine keeps running the live DAG until you
-        review the diff and publish. A disconnected node only warns, it never blocks saving. Delete removes the selected node,
-        Ctrl+D duplicates it, Ctrl+C / Ctrl+V copy and paste it, arrow keys nudge it (Shift for 1px).
+        {readOnly
+          ? 'Read-only canvas. Select a node to inspect it; sign in with an editing role to change this workflow.'
+          : 'Canvas edits autosave to a draft 2s after the last change; the engine keeps running the live DAG until you review the diff and publish. A disconnected node only warns, it never blocks saving. Delete removes the selected node, Ctrl+D duplicates it, Ctrl+C / Ctrl+V copy and paste it, arrow keys nudge it (Shift for 1px).'}
       </p>
-      {templatePickerOpen && (
+      {!readOnly && templatePickerOpen && (
         <TemplatePicker
           triggerType={workflow.trigger_type || 'manual'}
           hasNodes={nodes.some((n) => n.id !== 'trigger')}

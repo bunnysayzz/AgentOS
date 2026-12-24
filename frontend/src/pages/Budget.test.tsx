@@ -520,3 +520,39 @@ describe('Budget cost per accepted outcome', () => {
     expect(await screen.findByText(/0 accepted · - per accepted/)).toBeInTheDocument()
   })
 })
+
+describe('Budget error states (#424)', () => {
+  it('budget query failure shows an error card with retry, never fake $0.00 or Not set', async () => {
+    ;(fetchBudget as any)
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValue({
+        budget: { monthly_limit_usd: 25, daily_limit_usd: 5, alert_threshold_pct: 80, hard_limit: true, alert_webhook: null },
+        monthly: EMPTY_COSTS, daily: EMPTY_COSTS, alerts: [], blocked: false,
+        per_agent: [], per_user: [],
+      })
+    mockBreakdown(EMPTY_BREAKDOWN)
+    renderBudget()
+    expect(await screen.findByText('Could not load the budget')).toBeInTheDocument()
+    expect(screen.queryByText('$0.00')).not.toBeInTheDocument()
+    expect(screen.queryByText('Not set')).not.toBeInTheDocument()
+    expect(screen.queryByText('No budget configured')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /Try again/ }))
+    expect(await screen.findByText('Active')).toBeInTheDocument()
+  })
+
+  it('breakdown failure shows its own error card and keeps the budget totals', async () => {
+    mockBudget({
+      monthly_limit_usd: 25, daily_limit_usd: 5,
+      alert_threshold_pct: 80, hard_limit: true, alert_webhook: null,
+    })
+    ;(api.get as any).mockImplementation((url: string) =>
+      url.includes('/budget/costs/breakdown')
+        ? Promise.reject(new Error('timeout'))
+        : Promise.resolve({ data: [] }),
+    )
+    renderBudget()
+    expect(await screen.findByText('Could not load the cost breakdown')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Try again/ })).toBeInTheDocument()
+    expect(await screen.findByText('Active')).toBeInTheDocument()
+  })
+})

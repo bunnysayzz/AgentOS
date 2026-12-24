@@ -6,9 +6,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Teams from './Teams'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useAuthStore } from '@/stores/authStore'
+import { useConfirmStore } from '@/stores/confirmStore'
 
 vi.mock('@/services/api', () => ({
-  default: { get: vi.fn(), post: vi.fn(), delete: vi.fn(), put: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), delete: vi.fn(), put: vi.fn(), patch: vi.fn() },
 }))
 
 vi.mock('@/services/graphql', () => ({
@@ -175,5 +176,68 @@ describe('Teams', () => {
     renderTeams()
     expect(await screen.findByText(/Viewers can look/)).toBeInTheDocument()
     expect(screen.queryByText('New team')).not.toBeInTheDocument()
+  })
+
+  it('edits a team in the create modal prefilled and patches it', async () => {
+    const user = userEvent.setup()
+    ;(api.patch as any).mockResolvedValue({ data: { ...teamList[0], name: 'Renamed Team' } })
+    renderTeams()
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    // Prefilled from the team: name, description, supervisor, members, roles.
+    expect(screen.getByText('Edit team')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('Brief Team')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('research then write')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('Coordinator')).toBeInTheDocument()
+    const checkboxes = screen.getAllByRole('checkbox')
+    expect(checkboxes[0]).toBeChecked()
+    expect(checkboxes[1]).toBeChecked()
+    expect(screen.getByDisplayValue('researcher')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('writer')).toBeInTheDocument()
+    await user.clear(screen.getByDisplayValue('Brief Team'))
+    await user.type(screen.getByPlaceholderText('Brief Team'), 'Renamed Team')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith('/workspaces/ws1/teams/team-1', {
+        name: 'Renamed Team',
+        description: 'research then write',
+        supervisor_agent_id: 'agent-sup',
+        members: [
+          { agent_id: 'agent-res', role: 'researcher' },
+          { agent_id: 'agent-wri', role: 'writer' },
+        ],
+      }),
+    )
+    // Modal closes on success.
+    await waitFor(() => expect(screen.queryByText('Edit team')).not.toBeInTheDocument())
+  })
+
+  it('deletes a team after confirm and clears the selection', async () => {
+    const user = userEvent.setup()
+    ;(api.delete as any).mockResolvedValue({ data: { deleted: true, team_id: 'team-1' } })
+    renderTeams()
+    await user.click(await screen.findByText('Brief Team'))
+    expect(await screen.findByText('Run Brief Team')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    const options = useConfirmStore.getState().options
+    expect(options?.title).toBe('Delete team?')
+    expect(options?.confirmText).toBe('Delete Team')
+    await options?.onConfirm()
+    await waitFor(() =>
+      expect(api.delete).toHaveBeenCalledWith('/workspaces/ws1/teams/team-1'),
+    )
+    // Selection cleared, so the run panel for the deleted team is gone.
+    await waitFor(() => expect(screen.queryByText('Run Brief Team')).not.toBeInTheDocument())
+  })
+
+  it('hides edit and delete from viewers', async () => {
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws1') return Promise.resolve({ data: { role: 'viewer' } })
+      if (url === '/workspaces/ws1/agents/') return Promise.resolve({ data: agentList })
+      return Promise.resolve({ data: [] })
+    })
+    renderTeams()
+    expect(await screen.findByText('Brief Team')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
   })
 })

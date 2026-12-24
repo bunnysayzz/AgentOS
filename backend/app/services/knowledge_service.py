@@ -375,11 +375,14 @@ def search(
 ) -> dict:
     """Retrieval returning numbered citations.
 
-    Keyword score is term frequency in the chunk plus a heading
-    bonus, normalised by chunk length so one huge chunk does not
-    win everything. When the workspace has an embedding provider
-    configured and chunks carry vectors for that model, the query
-    is embedded too and cosine similarity merges with the keyword
+    Keyword score is term frequency in the chunk plus heading and
+    document-name bonuses, normalised by chunk length so one huge
+    chunk does not win everything. The document name counts: a
+    search for "refund" should find refund-policy.md even when the
+    chunk text never repeats the word. When the workspace has an
+    embedding provider configured and chunks carry vectors for
+    that model, the query is embedded too and cosine similarity
+    merges with the keyword
     score (half normalised keyword, half similarity), so a chunk
     can cite on meaning alone. Semantic-only hits must clear the
     similarity floor in embedding_service. No hit means an honest
@@ -411,10 +414,18 @@ def search(
         text = str(row.get("text") or "")
         lowered = text.lower()
         hits = sum(lowered.count(term) for term in terms)
-        if not hits:
-            continue
         heading = str(row.get("heading") or "").lower()
         bonus = sum(2 for term in terms if term in heading)
+        # Document name terms count like a heading: split on every
+        # non-alphanumeric so refund-policy.md yields refund, policy,
+        # md. A name-only match still cites the chunk.
+        name_terms = set(
+            re.findall(r"[a-z0-9]+", str(row.get("document_name") or "").lower())
+        )
+        name_bonus = sum(2 for term in terms if term in name_terms)
+        if not hits and not name_bonus:
+            continue
+        bonus += name_bonus
         keyword[str(row["id"])] = (hits + bonus) / max(1.0, len(text) / 400.0)
 
     if resolved is None:

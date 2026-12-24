@@ -292,4 +292,4 @@ class TestBroadBugs:
         by_ws = {r.get("workspace_id"): r for r in legacy}
         assert by_ws[None].get("deleted_at")
         assert not by_ws["user-ws"].get("deleted_at")
-        assert demo_service.DEMO_PRESETS_VERSION == 4
+        assert demo_service.DEMO_PRESETS_VERSION == 5

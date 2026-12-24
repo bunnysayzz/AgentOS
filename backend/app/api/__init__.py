@@ -49,6 +49,7 @@ from app.api.agent_improvements import router as agent_improvements_router
 from app.api.logs import router as logs_router
 from app.api.skills import router as skills_router
 from app.api.governance import router as governance_router
+from app.api.approvals import router as approvals_router
 
 router = APIRouter()
 
@@ -99,6 +100,7 @@ router.include_router(agent_improvements_router)
 router.include_router(logs_router)
 router.include_router(skills_router)
 router.include_router(governance_router)
+router.include_router(approvals_router)
 
 
 @router.get("/")

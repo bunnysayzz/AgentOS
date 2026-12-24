@@ -198,26 +198,42 @@ export function SkeletonList({ rows = 3 }: { rows?: number }) {
 // The fallback also names the page being loaded: a navigation that
 // only shows grey bars reads as the old page stuck, not as a page on
 // its way in.
-const SKELETON_TITLES: Record<string, string> = {
+/** The one route-title map. Layout uses it for document.title and
+    the skeleton below uses it for its loading label, so the two can
+    never drift apart again (Logs, Admin and the dashboard root used
+    to fall back to a generic title in one of them). Pages do not set
+    their own document.title. */
+export const ROUTE_TITLES: Record<string, string> = {
   dashboard: 'Dashboard', workspaces: 'Workspaces', agents: 'Agents',
   gallery: 'Gallery', workflows: 'Workflows', tools: 'Tools',
   prompts: 'Prompts', secrets: 'Secrets', artifacts: 'Artifacts',
-  memory: 'Memory', knowledge: 'Knowledge', telemetry: 'Telemetry', graphs: 'Execution Graphs', keys: 'Keys & Secrets', connectors: 'Connectors',
+  memory: 'Memory', knowledge: 'Knowledge', telemetry: 'Telemetry',
+  graphs: 'Execution Graphs', logs: 'Logs', approvals: 'Approvals',
+  keys: 'Keys & Secrets', connectors: 'Connectors',
   mcp: 'MCP', providers: 'Providers', 'api-keys': 'API Keys',
   playground: 'Playground', budget: 'Budget', 'webhook-debugger': 'Webhook Debugger',
   evaluations: 'Evaluations', 'ab-testing': 'A/B Testing', iac: 'Infrastructure',
-  profile: 'Profile', teams: 'Teams', orchestrators: 'Orchestrators', settings: 'Settings',
-  invites: 'Invites', members: 'Members', setup: 'Setup',
+  profile: 'Profile', teams: 'Teams', orchestrators: 'Orchestrators',
+  settings: 'Settings', admin: 'Admin',
+  invites: 'Invites', members: 'Members', invite: 'Accept invite', setup: 'Setup',
+  privacy: 'Privacy', terms: 'Terms', trash: 'Trash', help: 'Help',
+  login: 'Sign in', register: 'Create account',
+  'forgot-password': 'Reset password', 'verify-email': 'Verify email',
+}
+
+/** Title label for a pathname, or '' when no segment names a page.
+    The root is the dashboard. The last matching segment wins, so
+    /workspaces/:id/logs is Logs, not Workspaces. */
+export function routeTitleLabel(pathname: string): string {
+  const segments = pathname.split('/').filter(Boolean)
+  if (segments.length === 0) return 'Dashboard'
+  let label = ''
+  for (const seg of segments) if (ROUTE_TITLES[seg]) label = ROUTE_TITLES[seg]
+  return label
 }
 
 function skeletonTitle(pathname: string): string {
-  const segments = pathname.split('/').filter(Boolean)
-  if (segments.length === 0) return 'Dashboard'
-  for (let i = segments.length - 1; i >= 0; i--) {
-    const title = SKELETON_TITLES[segments[i]]
-    if (title) return title
-  }
-  return 'Page'
+  return routeTitleLabel(pathname) || 'Page'
 }
 
 export function RouteSkeleton({ pathname }: { pathname: string }) {

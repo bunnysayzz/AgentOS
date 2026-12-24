@@ -51,6 +51,25 @@ describe('persisted payload', () => {
     client.clear()
   })
 
+  it('drops unscoped dashboard-stats snapshots on read (#423)', () => {
+    const raw = JSON.stringify({
+      version: PERSISTED_CACHE_VERSION,
+      savedAt: Date.now(),
+      state: {
+        queries: [
+          { queryKey: ['dashboard-stats', null], state: { data: { workspaceCount: 99 } } },
+          { queryKey: ['dashboard-stats', null, 'guest'], state: { data: { workspaceCount: 1 } } },
+          { queryKey: ['agents', 'ws-1'], state: { data: [] } },
+        ],
+      },
+    })
+    const state = parsePersistedPayload(raw)
+    expect(state?.queries.map((q) => q.queryKey)).toEqual([
+      ['dashboard-stats', null, 'guest'],
+      ['agents', 'ws-1'],
+    ])
+  })
+
   it('rejects garbage, a wrong version, and a stale snapshot', () => {
     expect(parsePersistedPayload(null)).toBeNull()
     expect(parsePersistedPayload('not json')).toBeNull()
@@ -84,7 +103,12 @@ describe('persisted payload', () => {
     // lock the canvas onto the old graph.
     expect(isPersistableQueryKey(keys.workflows('ws-1'))).toBe(false)
     expect(isPersistableQueryKey(keys.agents('ws-1'))).toBe(true)
-    expect(isPersistableQueryKey(keys.dashboardStats('ws-1'))).toBe(true)
+    // Dashboard stats persist only auth-scoped (#423): an unscoped
+    // key carries no identity, so guest demo numbers could hydrate
+    // under a signed-in session.
+    expect(isPersistableQueryKey(keys.dashboardStats('ws-1'))).toBe(false)
+    expect(isPersistableQueryKey(keys.dashboardStats(null, 'guest'))).toBe(true)
+    expect(isPersistableQueryKey(keys.dashboardStats('ws-1', 'user:u1'))).toBe(true)
   })
 })
 
