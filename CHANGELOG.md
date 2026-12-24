@@ -2,7 +2,7 @@
 
 All notable changes to AgentOS Studio are documented here.
 
-## Unreleased
+## v0.4.46 - 2026-12-24
 
 - Panel system: one shared shell (chat, modal, drawer, alert) with a
   stack manager, focus trap and return, refcounted scroll lock,
