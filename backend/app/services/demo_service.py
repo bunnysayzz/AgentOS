@@ -1486,7 +1486,7 @@ async def seed_demo_workspace(
 # deliberately not seeded as a connection; the catalog is already
 # guest readable and a fake connected row would invent credentials.
 
-DEMO_PRESETS_VERSION = 2
+DEMO_PRESETS_VERSION = 3
 
 # (workflow name, description, [(node id, node name, agent name, depends_on)])
 DEMO_EXTRA_WORKFLOWS: list[tuple[str, str, list[tuple[str, str, str, list[str]]]]] = [
@@ -1661,11 +1661,19 @@ async def _backfill_demo_presets(
     # Knowledge Base Search tool the current seed never creates, so
     # live counted 13 tools against the demo app's 12. Retire that
     # one legacy row in demo workspaces only.
-    for row in _live_rows(db, TOOLS, ws_id):
+    # On live the legacy row is global (workspace_id null, slug
+    # vector-kb-search), so demo rows alone never retire it. Exact
+    # legacy seed only; user workspace tools are never touched.
+    legacy_rows = list(_live_rows(db, TOOLS, ws_id)) + [
+        r for r in db.query(TOOLS)
+        if not r.get("workspace_id") and not r.get("deleted_at")
+    ]
+    for row in legacy_rows:
         slug = str(row.get("slug") or "")
-        if row.get("name") == "Vector Knowledge Base Search" or slug.startswith(
-            "vector-knowledge-base-search"
-        ):
+        if (
+            row.get("name") == "Vector Knowledge Base Search"
+            and slug == "vector-kb-search"
+        ) or slug.startswith("vector-knowledge-base-search"):
             row["deleted_at"] = now_iso()
             row["updated_at"] = now_iso()
             db.set(TOOLS, str(row["id"]), dict(row))

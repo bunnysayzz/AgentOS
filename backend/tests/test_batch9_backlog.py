@@ -272,7 +272,20 @@ class TestBroadBugs:
             "workspace_id": WS, "name": "Vector Knowledge Base Search",
             "slug": "vector-knowledge-base-search", "is_active": True,
         }))
+        # Global legacy seed row, as live carried it.
+        db.add(TOOLS, stamp({
+            "workspace_id": None, "name": "Vector Knowledge Base Search",
+            "slug": "vector-kb-search", "is_active": True,
+        }))
+        # A user workspace tool with the same name stays.
+        db.add(TOOLS, stamp({
+            "workspace_id": "user-ws", "name": "Vector Knowledge Base Search",
+            "slug": "vector-kb-search", "is_active": True,
+        }))
         asyncio.run(demo_service._backfill_demo_presets(db, ws))
         rows = db.query(TOOLS, "workspace_id", WS)
         assert rows[0].get("deleted_at")
-        assert demo_service.DEMO_PRESETS_VERSION == 2
+        by_ws = {r.get("workspace_id"): r for r in db.query(TOOLS)}
+        assert by_ws[None].get("deleted_at")
+        assert not by_ws["user-ws"].get("deleted_at")
+        assert demo_service.DEMO_PRESETS_VERSION == 3
