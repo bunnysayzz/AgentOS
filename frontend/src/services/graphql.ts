@@ -1423,6 +1423,7 @@ export interface BudgetCheckRow {
 }
 
 export interface CostDataRow {
+  start_date?: string
   total_cost_usd: number
   total_calls: number
   total_tokens: number
@@ -1444,12 +1445,14 @@ export const BUDGET_QUERY = gql`
         totalCalls
         totalTokens
         byModel
+        startDate
       }
       daily {
         totalCostUsd
         totalCalls
         totalTokens
         byModel
+        startDate
       }
       alerts {
         type
@@ -1490,6 +1493,7 @@ function mapPeriodCosts(
     total_calls: p.totalCalls,
     total_tokens: p.totalTokens,
     by_model: (p.byModel as CostDataRow['by_model'] | null) ?? {},
+    start_date: p.startDate ?? undefined,
   }
 }
 
@@ -1546,6 +1550,7 @@ export const COST_SUMMARY_QUERY = gql`
       totalCalls
       totalTokens
       byModel
+      startDate
     }
   }
 `

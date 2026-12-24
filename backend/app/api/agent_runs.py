@@ -148,6 +148,7 @@ def _envelope(result: dict) -> dict:
         "tool_calls": result.get("tool_calls") or [],
         "artifact_id": result.get("artifact_id"),
         "usage": result.get("usage") or {},
+        "duration_ms": result.get("duration_ms"),
         "provider": result.get("provider") or "",
         "model": result.get("model") or "",
         "pending_approval": result.get("pending_approval"),
@@ -296,6 +297,7 @@ async def create_run(
                                     "completion_tokens": fresh.get("completion_tokens") or 0,
                                     "total_tokens": fresh.get("total_tokens") or 0,
                                     "cost_usd": fresh.get("cost_usd") or 0.0,
+                                    "duration_ms": fresh.get("duration_ms"),
                                 },
                             })
                     except BaseException:  # noqa: BLE001 - disconnect notify never fails the run
@@ -447,6 +449,7 @@ async def stream_run(
                         "completion_tokens": fresh.get("completion_tokens") or 0,
                         "total_tokens": fresh.get("total_tokens") or 0,
                         "cost_usd": fresh.get("cost_usd") or 0.0,
+                        "duration_ms": fresh.get("duration_ms"),
                     },
                 }, default=str) + "\n\n"
                 return

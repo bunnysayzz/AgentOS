@@ -140,7 +140,17 @@ export const keys = {
 
   // ─── Budget / MCP / gallery / evals / IaC ────────────────────────
   secrets: (wsId: QueryKeyId) => ['secrets', wsId] as const,
-  budget: (wsId: QueryKeyId) => ['budget', wsId] as const,
+  // Auth scope is part of the key when the caller has one (#431),
+  // same rule as dashboardStats (#423): budget spend is per account,
+  // and an unscoped persisted snapshot rendered one session's zeros
+  // under another. Bare form stays for prefix invalidation, which
+  // still matches the scoped keys.
+  budget: (wsId?: QueryKeyId, authScope?: string) =>
+    (wsId === undefined && authScope === undefined
+      ? ['budget'] as const
+      : authScope === undefined
+        ? ['budget', wsId] as const
+        : ['budget', wsId, authScope] as const),
   budgetCosts: (wsId: QueryKeyId, period: 'daily' | 'monthly') =>
     ['budget-costs', wsId, period] as const,
   budgetBreakdown: (wsId: QueryKeyId, period: 'daily' | 'monthly') =>

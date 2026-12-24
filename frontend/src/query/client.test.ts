@@ -59,6 +59,8 @@ describe('persisted payload', () => {
         queries: [
           { queryKey: ['dashboard-stats', null], state: { data: { workspaceCount: 99 } } },
           { queryKey: ['dashboard-stats', null, 'guest'], state: { data: { workspaceCount: 1 } } },
+          { queryKey: ['budget', 'ws-1'], state: { data: { monthly: { total_calls: 0 } } } },
+          { queryKey: ['budget', 'ws-1', 'user:u1'], state: { data: { monthly: { total_calls: 23 } } } },
           { queryKey: ['agents', 'ws-1'], state: { data: [] } },
         ],
       },
@@ -66,6 +68,7 @@ describe('persisted payload', () => {
     const state = parsePersistedPayload(raw)
     expect(state?.queries.map((q) => q.queryKey)).toEqual([
       ['dashboard-stats', null, 'guest'],
+      ['budget', 'ws-1', 'user:u1'],
       ['agents', 'ws-1'],
     ])
   })
@@ -109,6 +112,11 @@ describe('persisted payload', () => {
     expect(isPersistableQueryKey(keys.dashboardStats('ws-1'))).toBe(false)
     expect(isPersistableQueryKey(keys.dashboardStats(null, 'guest'))).toBe(true)
     expect(isPersistableQueryKey(keys.dashboardStats('ws-1', 'user:u1'))).toBe(true)
+    // Budget persists only auth-scoped too (#431).
+    expect(isPersistableQueryKey(keys.budget('ws-1'))).toBe(false)
+    expect(isPersistableQueryKey(keys.budget('ws-1', 'guest'))).toBe(true)
+    expect(isPersistableQueryKey(keys.budget('ws-1', 'user:u1'))).toBe(true)
+    expect(isPersistableQueryKey(keys.budget('ws-1', 'signed-in'))).toBe(false)
   })
 })
 

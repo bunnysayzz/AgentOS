@@ -396,8 +396,8 @@ export default function DemoChat({
                       className="text-[11px] text-surface-500 tabular-nums"
                       title={m.runId ? `Run ${m.runId}` : undefined}
                     >
-                      completed
-                      {(m.totalTokens != null || m.costUsd != null || m.runId) && 'Receipt'}
+                      {'completed'}
+                      {(m.totalTokens != null || m.costUsd != null || m.runId) && ' Receipt'}
                       {m.totalTokens != null && ` · ${m.totalTokens.toLocaleString()} tokens`}
                       {m.costUsd != null && ` · $${m.costUsd.toFixed(6)}`}
                       {m.runId && ` · run ${m.runId.slice(0, 8)}`}

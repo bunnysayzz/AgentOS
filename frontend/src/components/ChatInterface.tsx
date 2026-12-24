@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
-import { useQuery, useMutation } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '@/services/api'
 import { apiErrorMessage, type ModelListResponse } from '@/types/api'
 import { useIsGuest } from '@/utils/guest'
@@ -11,12 +11,60 @@ import Markdown from 'react-markdown'
 import { buildMcpStreamUrl, buildRunCancelPath, buildRunContinuePath, buildRunPath, buildRunStreamUrl, openStream, type RunChatKind } from '@/api/streaming'
 import { keys } from '@/api/keys'
 
+interface RunUsage {
+  prompt_tokens?: number
+  completion_tokens?: number
+  total_tokens?: number
+  cost_usd?: number
+  duration_ms?: number | null
+}
+
 interface Message {
   id: string
   role: 'user' | 'assistant' | 'system'
   content: string
   created_at?: string
   is_error?: boolean
+  /** Receipt (#431): what this reply cost, from the terminal run
+      payload. Stored on the message itself so the line renders with
+      no onRunEvent consumer (AgentDetail passes none). */
+  runId?: string
+  usage?: RunUsage
+  durationMs?: number | null
+}
+
+/** Sub-cent cost, same precision rule as Budget: a real cost never
+ * rounds to $0.00, and $0.02 does not grow fake trailing zeros. */
+function formatReceiptCost(n: number): string {
+  if (!Number.isFinite(n) || n === 0) return '$0.00'
+  const text = n.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')
+  const decimals = text.split('.')[1]?.length ?? 0
+  return '$' + (decimals < 2 ? n.toFixed(2) : text)
+}
+
+function formatReceiptDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)} ms`
+  const seconds = ms / 1000
+  return `${seconds >= 10 ? Math.round(seconds) : seconds.toFixed(1)} s`
+}
+
+/** The receipt line under an assistant bubble, matching DemoChat:
+ * duration, tokens, cost, run id. Null when the run reported none
+ * of them, so plain replies grow no empty line. */
+function receiptText(msg: Message): string | null {
+  const usage = msg.usage
+  const durationMs = msg.durationMs ?? usage?.duration_ms
+  const tokens =
+    usage?.total_tokens ??
+    (usage?.prompt_tokens != null || usage?.completion_tokens != null
+      ? (usage?.prompt_tokens ?? 0) + (usage?.completion_tokens ?? 0)
+      : undefined)
+  const parts: string[] = []
+  if (durationMs != null) parts.push(formatReceiptDuration(durationMs))
+  if (tokens != null) parts.push(`${tokens.toLocaleString()} tokens`)
+  if (usage?.cost_usd != null) parts.push(formatReceiptCost(usage.cost_usd))
+  if (msg.runId) parts.push(`run ${msg.runId.slice(0, 8)}`)
+  return parts.length ? `Receipt · ${parts.join(' · ')}` : null
 }
 
 interface ProviderConfig {
@@ -38,7 +86,8 @@ export interface RunEvent {
   output?: string | null
   content?: string
   model?: string
-  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; cost_usd?: number }
+  usage?: RunUsage
+  duration_ms?: number | null
   error?: string
   status?: string
   pending_approval?: { tool?: string; tool_call_id?: string; args?: Record<string, unknown>; args_redacted?: Record<string, unknown>; reason?: string; requested_at?: string; expires_at?: string } | null
@@ -50,6 +99,7 @@ export interface RunDecisionResult {
   output?: string | null
   error?: string | null
   usage?: RunEvent['usage']
+  duration_ms?: number | null
 }
 
 /** Terminal run statuses: the stored run row only ever ends in one of these. */
@@ -82,6 +132,7 @@ interface StoredRunTerminal {
   error_message?: string | null
   session_id?: string | null
   usage?: RunEvent['usage']
+  duration_ms?: number | null
   pending_approval?: RunEvent['pending_approval']
 }
 
@@ -311,6 +362,19 @@ export default function ChatInterface({
   // from its checkpoint through the runs continue endpoint.
   const [paused, setPaused] = useState<{ runId: string; msgId: string; tool?: string; detail?: string } | null>(null)
   const [deciding, setDeciding] = useState(false)
+  const queryClient = useQueryClient()
+
+  // A finished run moved the ledger (#431): budget, its breakdown
+  // and the dashboard stats all read that ledger, so all three are
+  // stale the moment a run ends. Prefix keys match the auth-scoped
+  // budget and dashboard entries.
+  const invalidateSpend = () => {
+    if (workspaceId) {
+      void queryClient.invalidateQueries({ queryKey: keys.budget(workspaceId) })
+      void queryClient.invalidateQueries({ queryKey: keys.budgetBreakdown(workspaceId, 'monthly') })
+    }
+    void queryClient.invalidateQueries({ queryKey: keys.dashboardStats() })
+  }
 
   // The inspector can move the run on (its own Approve/Reject): if
   // the run is no longer paused out there, drop the bubble's buttons.
@@ -336,17 +400,18 @@ export default function ChatInterface({
         setPaused(null)
       }
       if (result?.output) {
-        setMessages((prev) => [...prev, { id: `resp-${Date.now()}`, role: 'assistant', content: result.output as string, created_at: new Date().toISOString() }])
-        onRunEvent?.({ type: 'run_completed', run_id: runId, status: result.status || 'completed', output: result.output, usage: result.usage })
+        setMessages((prev) => [...prev, { id: `resp-${Date.now()}`, role: 'assistant', content: result.output as string, created_at: new Date().toISOString(), runId, usage: result.usage, durationMs: result.duration_ms ?? result.usage?.duration_ms }])
+        onRunEvent?.({ type: 'run_completed', run_id: runId, status: result.status || 'completed', output: result.output, usage: result.usage, duration_ms: result.duration_ms })
       } else if (result?.error) {
-        setMessages((prev) => [...prev, { id: `err-${Date.now()}`, role: 'assistant', content: `Error: ${result.error}`, is_error: true }])
-        onRunEvent?.({ type: 'run_failed', run_id: runId, status: result.status || 'failed', error: result.error, usage: result.usage })
+        setMessages((prev) => [...prev, { id: `err-${Date.now()}`, role: 'assistant', content: `Error: ${result.error}`, is_error: true, runId, usage: result.usage, durationMs: result.duration_ms ?? result.usage?.duration_ms }])
+        onRunEvent?.({ type: 'run_failed', run_id: runId, status: result.status || 'failed', error: result.error, usage: result.usage, duration_ms: result.duration_ms })
       } else if (result?.status) {
         onRunEvent?.({
           type: result.status === 'completed' ? 'run_completed' : result.status === 'failed' ? 'run_failed' : 'run_paused',
-          run_id: runId, status: result.status, usage: result.usage,
+          run_id: runId, status: result.status, usage: result.usage, duration_ms: result.duration_ms,
         })
       }
+      invalidateSpend()
     } catch (err: unknown) {
       toast.error('Approval failed', apiErrorMessage(err))
     } finally {
@@ -555,13 +620,14 @@ export default function ChatInterface({
               ? 'Run paused — waiting for your approval.'
               : data.output || (data.error ? `Error: ${data.error}` : '(empty response)')
             if (isPaused && data.run_id) setPaused({ runId: data.run_id, msgId: respId })
-            setMessages((prev) => [...prev, { id: respId, role: 'assistant', content: responseContent, created_at: new Date().toISOString() }])
+            setMessages((prev) => [...prev, { id: respId, role: 'assistant', content: responseContent, created_at: new Date().toISOString(), runId: data.run_id ?? undefined, usage: data.usage, durationMs: data.duration_ms ?? data.usage?.duration_ms }])
           } else {
             const fallback = await api.post('/mcp/chat/completions', { ...body, stream: false })
             const data = fallback.data
             const responseContent = data.choices?.[0]?.message?.content || '(empty response)'
-            setMessages((prev) => [...prev, { id: `resp-${Date.now()}`, role: 'assistant', content: responseContent, created_at: new Date().toISOString() }])
+            setMessages((prev) => [...prev, { id: `resp-${Date.now()}`, role: 'assistant', content: responseContent, created_at: new Date().toISOString(), usage: data.usage }])
           }
+          invalidateSpend()
         }
         setMessages((prev) => prev.filter((m) => m.id !== assistantId))
         pendingRef.current = null
@@ -586,6 +652,9 @@ export default function ChatInterface({
       // the bubble ends up short with no recovery unless it is
       // reconciled with this.
       let completedOutput: string | null = null
+      // Receipt from the terminal payload (#431), applied to the
+      // bubble once the stream settles.
+      let terminalReceipt: { runId?: string; usage?: RunUsage; durationMs?: number | null } | null = null
 
       const appendNow = (text: string) => {
         if (!text) return
@@ -647,6 +716,11 @@ export default function ChatInterface({
                 ) {
                   terminalEventSeen = true
                   currentRunIdRef.current = null
+                  terminalReceipt = {
+                    runId: payload.run_id ?? undefined,
+                    usage: payload.usage,
+                    durationMs: payload.duration_ms ?? payload.usage?.duration_ms,
+                  }
                 }
                 if (payload.type === 'run_started' || payload.type === 'run_completed') {
                   if (payload.session_id) sessionIdRef.current = payload.session_id
@@ -709,6 +783,11 @@ export default function ChatInterface({
             () => controller.signal.aborted || currentRunIdRef.current !== runId,
           )
           if (terminal) {
+            terminalReceipt = {
+              runId,
+              usage: terminal.usage,
+              durationMs: terminal.duration_ms ?? terminal.usage?.duration_ms,
+            }
             const status = terminal.status
             if (terminal.session_id) sessionIdRef.current = terminal.session_id
             if (status === 'completed') {
@@ -767,6 +846,12 @@ export default function ChatInterface({
         // Stopped before the first token: drop the empty bubble entirely.
         setMessages((prev) => prev.filter((m) => m.id !== assistantId))
       }
+
+      if (terminalReceipt) {
+        const receipt = terminalReceipt
+        setMessages((prev) => prev.map((m) => m.id === assistantId ? { ...m, runId: receipt.runId ?? m.runId, usage: receipt.usage ?? m.usage, durationMs: receipt.durationMs ?? m.durationMs } : m))
+      }
+      if (isRunChat) invalidateSpend()
 
       if (streamError) {
         setMessages((prev) => prev.map((m) => m.id === assistantId ? { ...m, content: m.content || `Error: ${streamError}`, is_error: !m.content } : m))
@@ -955,8 +1040,9 @@ export default function ChatInterface({
                 {msg.is_error ? <span className="text-red-400 text-xs font-bold">!</span> : <BotIcon size={14} className="text-primary-400" />}
               </div>
             )}
+            <div className="max-w-[85%] sm:max-w-[80%] flex flex-col min-w-0">
             <div className={cn(
-              'max-w-[85%] sm:max-w-[80%] px-4 py-3 rounded-2xl text-sm leading-relaxed break-words group/msg relative',
+              'px-4 py-3 rounded-2xl text-sm leading-relaxed break-words group/msg relative',
               msg.role === 'user'
                 ? 'bg-primary-600/20 border border-primary-500/15 text-surface-100 rounded-br-md whitespace-pre-wrap'
                 : msg.is_error
@@ -1020,6 +1106,16 @@ export default function ChatInterface({
                   {copiedId === msg.id ? <CheckIcon size={13} className="text-emerald-400" /> : <CopyIcon size={13} />}
                 </button>
               )}
+            </div>
+            {msg.role === 'assistant' && pendingId !== msg.id && receiptText(msg) && (
+              <p
+                data-testid="chat-receipt"
+                className="text-[11px] text-surface-500 tabular-nums mt-1 break-words"
+                title={msg.runId ? `Run ${msg.runId}` : undefined}
+              >
+                {receiptText(msg)}
+              </p>
+            )}
             </div>
             {msg.role === 'user' && (
               <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-surface-600 to-surface-700 flex items-center justify-center flex-shrink-0 mt-0.5">

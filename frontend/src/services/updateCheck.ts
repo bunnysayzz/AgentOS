@@ -1,4 +1,5 @@
 import api from '@/services/api'
+import { getApiBaseUrl } from '@/utils/runtimeEnv'
 
 /** Update status from GET /admin/update-check (superuser only).
  * The backend only notifies: it compares this instance's version with
@@ -47,4 +48,17 @@ export function dismissUpdate(latestVersion: string): void {
   } catch {
     /* storage unavailable: the banner just shows again next load */
   }
+}
+
+/** The instance version from the public /health endpoint (#432).
+ * The update check is superuser only, but the version itself is
+ * not a secret: /health already returns it to anyone, so About can
+ * show it to non-admins while update status stays admin only.
+ * /health lives at the origin root, outside the /api/v1 base. */
+export async function fetchInstanceVersion(): Promise<string | null> {
+  const root = getApiBaseUrl().replace(/\/api\/v1\/?$/, '')
+  const { data } = await api.get<{ version?: string }>(`${root}/health`, {
+    baseURL: root ? undefined : '',
+  })
+  return typeof data?.version === 'string' && data.version ? data.version : null
 }

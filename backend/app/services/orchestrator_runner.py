@@ -409,12 +409,14 @@ async def _finish_orchestrator_run(
         "completion_tokens": run.get("completion_tokens") or 0,
         "total_tokens": run.get("total_tokens") or 0,
         "cost_usd": run.get("cost_usd") or 0.0,
+        "duration_ms": run.get("duration_ms"),
     }
     total_usage = {
         "prompt_tokens": usage["prompt_tokens"] + sum(c["usage"]["prompt_tokens"] for c in child_runs),
         "completion_tokens": usage["completion_tokens"] + sum(c["usage"]["completion_tokens"] for c in child_runs),
         "total_tokens": usage["total_tokens"] + sum(c["usage"]["total_tokens"] for c in child_runs),
         "cost_usd": round(usage["cost_usd"] + sum(c["usage"]["cost_usd"] for c in child_runs), 8),
+        "duration_ms": run.get("duration_ms"),
     }
     # A parked member parks the parent with the same status, so the
     # envelope says paused / awaiting_approval instead of failed, and

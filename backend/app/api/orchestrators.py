@@ -322,6 +322,7 @@ async def _orchestrator_run_events(db: AnyDB, run: dict, redact_content: bool = 
                     "completion_tokens": fresh.get("completion_tokens") or 0,
                     "total_tokens": fresh.get("total_tokens") or 0,
                     "cost_usd": fresh.get("cost_usd") or 0.0,
+                    "duration_ms": fresh.get("duration_ms"),
                 },
             }, default=str) + "\n\n"
             return

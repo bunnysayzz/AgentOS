@@ -9,10 +9,10 @@ import type { UpdateCheck } from '@/services/updateCheck'
 
 vi.mock('@/services/updateCheck', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/updateCheck')>()
-  return { ...actual, fetchUpdateCheck: vi.fn() }
+  return { ...actual, fetchUpdateCheck: vi.fn(), fetchInstanceVersion: vi.fn() }
 })
 
-import { fetchUpdateCheck } from '@/services/updateCheck'
+import { fetchInstanceVersion, fetchUpdateCheck } from '@/services/updateCheck'
 
 const BASE: UpdateCheck = {
   current_version: '0.4.15',
@@ -59,6 +59,7 @@ describe('About tab update status', () => {
   beforeEach(() => {
     localStorage.clear()
     vi.clearAllMocks()
+    ;(fetchInstanceVersion as any).mockResolvedValue('0.4.15')
     setUser(true)
   })
 
@@ -124,6 +125,13 @@ describe('About tab update status', () => {
     ;(fetchUpdateCheck as any).mockRejectedValue({ response: { status: 403 } })
     renderWith(<AboutTab />)
     expect(await screen.findByText(/Update checks are admin only/)).toBeInTheDocument()
+    // The version itself is public (#432): /health carries it, so a
+    // non-admin still sees which version this instance runs. Update
+    // status stays admin only, and there is no check-again button.
+    expect(await screen.findByText('Current version')).toBeInTheDocument()
+    expect(screen.getByText('v0.4.15')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /check again/i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/latest release/i)).not.toBeInTheDocument()
   })
 })
 
@@ -176,6 +184,7 @@ describe('About tab phone width (#378)', () => {
   beforeEach(() => {
     localStorage.clear()
     vi.clearAllMocks()
+    ;(fetchInstanceVersion as any).mockResolvedValue('0.4.15')
     setUser(true)
   })
 

@@ -431,3 +431,22 @@ class TestPauseResume:
         result = await agent_runtime.continue_run(db_session, run, agent)
         assert result["status"] == "completed"
         assert result["output"] == "Done, it is 4."
+
+
+def test_run_usage_carries_duration_ms():
+    """#431: the signed-in chat receipt reads duration from the
+    terminal usage block, so _run_usage must carry the stored run's
+    duration_ms (and None when there is no run yet)."""
+    usage = agent_runtime._run_usage(
+        {
+            "prompt_tokens": 700,
+            "completion_tokens": 129,
+            "total_tokens": 829,
+            "cost_usd": 0.000412,
+            "duration_ms": 2400,
+        }
+    )
+    assert usage["duration_ms"] == 2400
+    assert usage["total_tokens"] == 829
+    assert agent_runtime._run_usage(None)["duration_ms"] is None
+    assert agent_runtime._run_usage({})["duration_ms"] is None

@@ -2,6 +2,21 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.53 - 2026-12-25
+
+- Signed-in chat receipt and budget truth (#431, #432). Assistant
+  replies in signed-in chat now carry a receipt line with duration,
+  tokens, sub-cent cost and the run id, on the stream, sync fallback
+  and approval-decision paths, matching the demo chat. Run completion
+  invalidates the budget, cost breakdown and dashboard stats, the
+  budget cache is auth-scoped like dashboard stats so a stale or
+  another account snapshot cannot render, and a stale selected
+  workspace heals to a real own workspace instead of showing phantom
+  zeros. The Budget page names the workspace and the monthly period
+  start. Demo chat receipt spacing is fixed, and Settings About shows
+  the instance version from the public health endpoint to non-admins
+  too, with update status staying admin only.
+
 ## v0.4.52 - 2026-12-25
 
 - Deep UI fixes (#422 to #429). Agents can be activated and paused
