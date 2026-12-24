@@ -10,6 +10,7 @@ import { keys } from '@/api/keys'
 
 vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
+  refreshSessionToken: vi.fn(),
 }))
 
 // The Dashboard reads stats through the GraphQL client, not axios: the
@@ -29,12 +30,14 @@ vi.mock('@/services/graphql', () => ({
   fetchWorkflows: vi.fn(),
   fetchPrompts: vi.fn(),
   fetchTools: vi.fn(),
+  fetchTeams: vi.fn(),
+  fetchMcpTools: vi.fn(),
   isGraphQLUnauthenticatedError: (err: unknown) =>
     (err as { response?: { status?: number } })?.response?.status === 401,
 }))
 
-import api from '@/services/api'
-import { fetchDashboardStats, fetchAgents, fetchWorkflows, fetchPrompts, fetchTools } from '@/services/graphql'
+import api, { refreshSessionToken } from '@/services/api'
+import { fetchDashboardStats, fetchAgents, fetchWorkflows, fetchPrompts, fetchTools, fetchTeams, fetchMcpTools } from '@/services/graphql'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
@@ -60,6 +63,9 @@ function mockEmptyBackend() {
   ;(fetchWorkflows as any).mockResolvedValue(undefined)
   ;(fetchPrompts as any).mockResolvedValue(undefined)
   ;(fetchTools as any).mockResolvedValue(undefined)
+  ;(fetchTeams as any).mockResolvedValue(undefined)
+  ;(fetchMcpTools as any).mockResolvedValue(undefined)
+  ;(refreshSessionToken as any).mockResolvedValue(null)
 }
 
 // Empty dashboard stats, GraphQL-shaped, for the guest and new-user cases.
@@ -850,5 +856,75 @@ describe('Dashboard - stats fallback', () => {
     } finally {
       vi.useRealTimers()
     }
+  }, 15_000)
+})
+
+describe('Dashboard - guest payload guard (#423)', () => {
+  const GUEST_STATS = {
+    ...EMPTY_STATS,
+    workspaceCount: 99,
+    isGuest: true,
+    isDemo: true,
+    demoAvailable: true,
+    demoWorkspace: { id: 'demo-1', name: 'Demo Workspace' },
+    firstWs: 'demo-1',
+  }
+  beforeEach(() => {
+    localStorage.clear()
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true, justSignedIn: false,
+      user: { id: 'u1', email: 'a@b.com', username: 'a', fullName: 'Ada Lovelace' },
+    })
+    useWorkspaceStore.setState({ selectedWorkspaceId: null })
+    queryClient.clear()
+    vi.clearAllMocks()
+    mockEmptyBackend()
+  })
+
+  it('refreshes once and refetches when a signed-in session gets guest demo stats', async () => {
+    ;(fetchDashboardStats as any)
+      .mockResolvedValueOnce(GUEST_STATS)
+      .mockResolvedValue(EMPTY_STATS)
+    ;(refreshSessionToken as any).mockResolvedValue('fresh-token')
+    renderDashboard()
+    expect(await screen.findByText('Getting Started')).toBeInTheDocument()
+    expect(refreshSessionToken).toHaveBeenCalledTimes(1)
+    expect(fetchDashboardStats).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText('99')).not.toBeInTheDocument()
+  }, 15_000)
+
+  it('shows the error card, never demo counts, when the refresh fails', async () => {
+    ;(fetchDashboardStats as any).mockResolvedValue(GUEST_STATS)
+    ;(refreshSessionToken as any).mockResolvedValue(null)
+    renderDashboard()
+    expect(await screen.findByText('Could not load the dashboard')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Try again/ })).toBeInTheDocument()
+    expect(screen.queryByText('99')).not.toBeInTheDocument()
+    expect(screen.queryByText('Getting Started')).not.toBeInTheDocument()
+  }, 15_000)
+
+  it('tools card counts registered plus MCP tools, like the Tools page', async () => {
+    mockGraphQLStats({
+      workspaces: [{ id: 'ws-1', name: 'Prod' }], workspaceCount: 1,
+      modelCount: 1, callCount: 0, totalTokens: 0, totalCostUsd: 0,
+      keyCount: 1, configuredProviders: 1, firstWs: 'ws-1',
+      isGuest: false, isDemo: false, demoAvailable: false,
+      workspace: {
+        agentCount: 1, workflowCount: 0, promptCount: 0, toolCount: 3,
+        teamCount: 0, secretCount: 0, artifactCount: 0,
+        telemetryEvents: 0, telemetryErrors: 0,
+        callCount: 0, failedCallCount: 0, totalTokens: 0,
+        totalCostUsd: 0, runCount: 1, recentRuns: [],
+      },
+    })
+    ;(fetchTools as any).mockResolvedValue([
+      { id: 't-1' }, { id: 't-2' }, { id: 't-3' },
+    ])
+    ;(fetchMcpTools as any).mockResolvedValue([{ id: 'mcp:1' }, { id: 'mcp:2' }])
+    renderDashboard()
+    await waitFor(() => {
+      const toolsCard = screen.getByText('Tools', { exact: true }).closest('a')
+      expect(toolsCard?.textContent).toContain('5')
+    })
   }, 15_000)
 })

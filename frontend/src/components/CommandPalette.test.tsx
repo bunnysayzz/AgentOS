@@ -74,4 +74,23 @@ describe('CommandPalette navigation entries', () => {
       expect(screen.getByTestId('location')).toHaveTextContent('/orchestrators')
     })
   })
+  it('finds Approvals by pending keyword and navigates there (#426)', async () => {
+    const user = userEvent.setup()
+    renderPalette()
+    await user.type(screen.getByPlaceholderText(/search pages/i), 'pending')
+    await user.click(await screen.findByText('Approvals'))
+    await waitFor(() => {
+      expect(screen.getByTestId('location')).toHaveTextContent('/approvals')
+    })
+  })
+
+  it('hides Approvals for guests (#426)', async () => {
+    useAuthStore.setState({
+      accessToken: null, refreshToken: null, isAuthenticated: false,
+      justSignedIn: false, user: null, signedInAt: null,
+    })
+    renderPalette()
+    expect(await screen.findByText('Dashboard')).toBeInTheDocument()
+    expect(screen.queryByText('Approvals')).not.toBeInTheDocument()
+  })
 })

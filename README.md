@@ -57,7 +57,8 @@ on the exact click, and the same capture pipeline lives in
 
 | Area | What it does |
 |---|---|
-| Agents | Configurable models, system prompts, tool bindings, full lifecycle (start, pause, resume, cancel) |
+| Agents | Configurable models, system prompts, tool bindings, full lifecycle (start, pause, resume, cancel). New agents start as draft; Activate on the agent page makes one runnable, Pause stops it. Template agents arrive active |
+| Approvals | One inbox at Approvals in the sidebar (signed-in, Member and up): pending connector writes, agent/team/orchestrator runs awaiting approval, and waiting workflow executions, with a pending count badge. Approve or reject there; the same four-eyes and approval-id rules apply as on the original screens |
 | ReAct runner | A real run loop with tool calling, callable from the UI and from outside: `POST /agents/{id}/runs` (sync, stream, background), trace read-back by run id |
 | Playground | Test an agent, orchestrator, or team and see the reply with live tool calls, tokens, cost, and trace |
 | Tool sync | One tool registry, resolved fresh at run start. MCP servers refresh on a schedule and on demand, dead servers are isolated and named instead of failing the run, per-tool retry plus circuit breaker, native tool calling on Anthropic and Google |

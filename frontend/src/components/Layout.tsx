@@ -6,7 +6,7 @@ import ToastContainer from './Toast'
 import ConfirmDialog from './ConfirmDialog'
 import ErrorBoundary from './ErrorBoundary'
 import CommandPalette from './CommandPalette'
-import { RouteSkeleton } from './Skeleton'
+import { RouteSkeleton, routeTitleLabel } from './Skeleton'
 import { useUIStore } from '@/stores/uiStore'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
 import { useWorkspaces } from '@/api/workspaces'
@@ -105,24 +105,10 @@ export default function Layout() {
   const brand = instanceName(setupStatus)
 
   // Per-route document titles so tabs and history stay meaningful.
+  // The map lives in Skeleton.tsx and is shared with the loading
+  // skeleton label: one system, pages set no title of their own.
   useEffect(() => {
-    const TITLES: Record<string, string> = {
-      dashboard: 'Dashboard', workspaces: 'Workspaces', agents: 'Agents',
-      gallery: 'Gallery', workflows: 'Workflows', tools: 'Tools',
-      prompts: 'Prompts', secrets: 'Secrets', artifacts: 'Artifacts',
-      memory: 'Memory', knowledge: 'Knowledge', telemetry: 'Telemetry', graphs: 'Execution Graphs', keys: 'Keys & Secrets',
-      mcp: 'MCP', connectors: 'Connectors', providers: 'Providers', 'api-keys': 'API Keys',
-      playground: 'Playground', budget: 'Budget', 'webhook-debugger': 'Webhook Debugger',
-      evaluations: 'Evaluations', 'ab-testing': 'A/B Testing', iac: 'Infrastructure',
-      profile: 'Profile', login: 'Sign in', register: 'Create account',
-      teams: 'Teams', orchestrators: 'Orchestrators', settings: 'Settings',
-      invites: 'Invites', members: 'Members', invite: 'Accept invite', setup: 'Setup',
-      privacy: 'Privacy', terms: 'Terms', trash: 'Trash', help: 'Help',
-      'forgot-password': 'Reset password', 'verify-email': 'Verify email',
-    }
-    const segments = location.pathname.split('/').filter(Boolean)
-    let label = ''
-    for (const seg of segments) if (TITLES[seg]) label = TITLES[seg]
+    const label = routeTitleLabel(location.pathname)
     document.title = label ? `${label} · ${brand}` : brand
   }, [location.pathname, brand])
 

@@ -128,6 +128,12 @@ async def create_agent_from_template(
     )
     try:
         agent = await agent_service.create_agent(db, workspace.id, agent_in)
+        # Ready to run means active: plain create stays draft on
+        # purpose, but a one-click template the copy promises is
+        # ready must not land stuck in draft with no way to run it.
+        agent = await agent_service.update_agent(
+            db, agent, AgentUpdate(status=AgentStatus.ACTIVE)
+        )
     except agent_service.AgentError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
     agent["warnings"] = await agent_service.agent_provider_warnings(

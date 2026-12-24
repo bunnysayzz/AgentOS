@@ -538,12 +538,17 @@ export function TriggerSettings({
   wsId,
   workflow,
   onSaveTrigger,
+  readOnly = false,
 }: {
   wsId: string
   workflow: WorkflowSummary
   /** Canvas passes this so trigger edits save to the draft, not live.
       The Overview tab omits it and keeps the direct live save. */
   onSaveTrigger?: (patch: Record<string, unknown>) => Promise<void>
+  /** Guest/viewer. Explicit, because an undefined onSaveTrigger used
+      to mean "save live directly": the canvas passed undefined for a
+      guest and this panel PATCHed the live workflow as them. */
+  readOnly?: boolean
 }) {
   const qc = useQueryClient()
   const [copied, setCopied] = useState<string | null>(null)
@@ -594,10 +599,10 @@ export function TriggerSettings({
       api
         .get<{ can_manage_webhook?: boolean }>(`/workspaces/${wsId}/workflows/${workflow.id}/webhook-access`)
         .then((r) => r.data),
-    enabled: type === 'webhook',
+    enabled: type === 'webhook' && !readOnly,
     staleTime: 5 * 60_000,
   })
-  const canManageWebhook = webhookAccess ? webhookAccess.can_manage_webhook !== false : true
+  const canManageWebhook = !readOnly && (webhookAccess ? webhookAccess.can_manage_webhook !== false : true)
 
   const saveTrigger = useMutation({
     mutationFn: (patch: Record<string, unknown>) =>
@@ -626,6 +631,7 @@ export function TriggerSettings({
   }
 
   const save = () => {
+    if (readOnly) return
     const patch: Record<string, unknown> = { trigger_type: type }
     if (type === 'form') {
       const clean = fields
@@ -671,6 +677,7 @@ export function TriggerSettings({
       <label className="block">
         <span className="text-xs font-medium text-surface-300">Type</span>
         <select
+          disabled={readOnly}
           value={type}
           onChange={(e) => setType(e.target.value)}
           className="input-field w-full mt-1 text-sm"
@@ -702,6 +709,7 @@ export function TriggerSettings({
             <div key={i} className="rounded-lg border border-surface-700/50 bg-surface-800/50 p-2 space-y-2">
               <div className="flex gap-2">
                 <input
+                  disabled={readOnly}
                   type="text"
                   value={f.name}
                   onChange={(e) => setFields(fields.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
@@ -711,6 +719,7 @@ export function TriggerSettings({
                 />
                 <button
                   type="button"
+                  disabled={readOnly}
                   onClick={() => setFields(fields.filter((_, j) => j !== i))}
                   className="text-surface-400 hover:text-red-300 text-sm px-1"
                   aria-label="Remove field"
@@ -720,6 +729,7 @@ export function TriggerSettings({
               </div>
               <div className="flex gap-2 items-center">
                 <select
+                  disabled={readOnly}
                   value={f.type}
                   onChange={(e) => setFields(fields.map((x, j) => (j === i ? { ...x, type: e.target.value } : x)))}
                   className="input-field flex-1 min-w-0 py-1 text-sm"
@@ -733,6 +743,7 @@ export function TriggerSettings({
                 </select>
                 <label className="flex items-center gap-1 text-xs text-surface-300 whitespace-nowrap">
                   <input
+                    disabled={readOnly}
                     type="checkbox"
                     checked={!!f.required}
                     onChange={(e) => setFields(fields.map((x, j) => (j === i ? { ...x, required: e.target.checked } : x)))}
@@ -742,6 +753,7 @@ export function TriggerSettings({
               </div>
               {f.type === 'select' && (
                 <input
+                  disabled={readOnly}
                   type="text"
                   value={(f.options || []).join(', ')}
                   onChange={(e) =>
@@ -756,6 +768,7 @@ export function TriggerSettings({
           ))}
           <button
             type="button"
+            disabled={readOnly}
             onClick={() => setFields([...fields, { name: '', type: 'text', required: false }])}
             className="btn-secondary text-xs py-1 px-2"
           >
@@ -772,6 +785,7 @@ export function TriggerSettings({
               <button
                 key={p.cron}
                 type="button"
+                disabled={readOnly}
                 onClick={() => setCron(p.cron)}
                 className="chip hover:bg-surface-700"
               >
@@ -782,6 +796,7 @@ export function TriggerSettings({
           <label className="block">
             <span className="text-xs font-medium text-surface-300">Custom cron (advanced)</span>
             <input
+              disabled={readOnly}
               type="text"
               value={cron}
               onChange={(e) => setCron(e.target.value)}
@@ -793,6 +808,7 @@ export function TriggerSettings({
           <label className="block">
             <span className="text-xs font-medium text-surface-300">Timezone</span>
             <input
+              disabled={readOnly}
               type="text"
               value={timezone}
               onChange={(e) => setTimezone(e.target.value)}
@@ -837,6 +853,9 @@ export function TriggerSettings({
         </button>
       )}
 
+      {readOnly ? (
+        <p className="text-xs text-surface-500">Read-only. Sign in with an editing role to change the trigger.</p>
+      ) : (
       <button
         type="button"
         onClick={save}
@@ -846,6 +865,7 @@ export function TriggerSettings({
       >
         {saveTrigger.isPending ? 'Saving…' : 'Save trigger'}
       </button>
+      )}
     </div>
   )
 }
@@ -930,6 +950,7 @@ export default function NodeInspector({
   onCloseOverlay,
   onAddNodeAfter,
   onSaveTrigger,
+  readOnly = false,
 }: {
   wsId: string
   nodeTypes: NodeTypeEntry[]
@@ -954,6 +975,10 @@ export default function NodeInspector({
   onAddNodeAfter?: (nodeId: string) => void
   /** Save trigger edits to the canvas draft instead of live. */
   onSaveTrigger?: (patch: Record<string, unknown>) => Promise<void>
+  /** Guest/viewer: fields render disabled, add/re-run/pin hide, and
+      the trigger panel gets the same flag instead of an undefined
+      onSaveTrigger that would save live. */
+  readOnly?: boolean
 }) {
   const selectedNodeId = useCanvasStore((s) => s.selectedNodeId)
   const selectedSubSlot = useCanvasStore((s) => s.selectedSubSlot)
@@ -1068,9 +1093,11 @@ export default function NodeInspector({
           )}
         </div>
         <p className="text-xs text-surface-500">
-          Select a node on the canvas to edit it. Drag nodes from the palette, connect output dots to input dots.
+          {readOnly
+            ? 'Select a node on the canvas to inspect it. This workflow is read-only for you.'
+            : 'Select a node on the canvas to edit it. Drag nodes from the palette, connect output dots to input dots.'}
         </p>
-        <TriggerSettings wsId={wsId} workflow={workflow} onSaveTrigger={onSaveTrigger} />
+        <TriggerSettings wsId={wsId} workflow={workflow} onSaveTrigger={onSaveTrigger} readOnly={readOnly} />
       </div>
     )
   }
@@ -1095,6 +1122,7 @@ export default function NodeInspector({
   const config = node.data.config || {}
 
   const setField = (key: string, value: unknown) => {
+    if (readOnly) return
     // Switch cases are free-form JSON in the field but the card, the
     // client validator and the backend all expect an array. An object
     // here used to crash the card render, so normalize it on the way
@@ -1114,6 +1142,7 @@ export default function NodeInspector({
           {entry?.label || node.data.nodeType}
         </p>
         <input
+          disabled={readOnly}
           type="text"
           value={node.data.name}
           onChange={(e) => updateNode(node.id, { name: e.target.value })}
@@ -1129,7 +1158,7 @@ export default function NodeInspector({
             </p>
           ) : null
         })()}
-        {onAddNodeAfter && (
+        {!readOnly && onAddNodeAfter && (
           <button
             type="button"
             onClick={() => onAddNodeAfter(node.id)}
@@ -1155,6 +1184,7 @@ export default function NodeInspector({
       {Object.keys(props).length === 0 && node.data.nodeType !== 'agent' && (
         <p className="text-xs text-surface-500">This node type has no configurable fields.</p>
       )}
+      <fieldset disabled={readOnly} className="min-w-0 border-0 p-0 m-0 space-y-4">
       {node.data.nodeType === 'agent' ? (
         <AgentNodeFields
           config={config}
@@ -1178,6 +1208,7 @@ export default function NodeInspector({
           />
         ))
       )}
+      </fieldset>
 
       {/* C7: last run for this node, from the finished watched run. */}
       {runExecution &&
@@ -1217,7 +1248,7 @@ export default function NodeInspector({
                     </p>
                   )}
                   <div className="flex flex-wrap gap-2">
-                    {onRerunNode && (
+                    {!readOnly && onRerunNode && (
                       <RerunNodeBox
                         key={node.id}
                         nodeId={node.id}
@@ -1225,7 +1256,7 @@ export default function NodeInspector({
                         onRerunNode={onRerunNode}
                       />
                     )}
-                    {runNode.status === 'completed' && runNode.output_data != null && onPinNode && onUnpinNode && (
+                    {!readOnly && runNode.status === 'completed' && runNode.output_data != null && onPinNode && onUnpinNode && (
                       <button
                         type="button"
                         onClick={() =>

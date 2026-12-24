@@ -56,7 +56,8 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
   // the zoom value re-renders the node, pans do not.
   const zoom = useStore((s) => s.transform[2])
   const showDetail = zoom >= 0.5
-  const d = data as unknown as CanvasNodeData
+  const d = data as unknown as CanvasNodeData & { readOnly?: boolean }
+  const readOnly = d.readOnly === true
   const errors = d.errors || []
   const hasError = errors.length > 0
   // Non-blocking warnings (e.g. disconnected): amber dot, shown only
@@ -281,6 +282,7 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
           node bounds (bottom-right corner), not sticking out past the
           right edge: out there the inspector overlay covers it on a
           chain that reaches the right edge of the canvas. */}
+      {!readOnly && (
       <button
         type="button"
         aria-label={`Add node after ${d.name}`}
@@ -296,7 +298,9 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
       >
         +
       </button>
+      )}
       {/* Hover duplicate (C8); copy/paste is Ctrl+C / Ctrl+V and the toolbar. */}
+      {!readOnly && (
       <button
         type="button"
         aria-label={`Duplicate ${d.name}`}
@@ -313,7 +317,9 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
       >
         <CopyIcon size={11} className="mx-auto" />
       </button>
+      )}
       {/* Hover delete. */}
+      {!readOnly && (
       <button
         type="button"
         aria-label={`Delete ${d.name}`}
@@ -329,6 +335,7 @@ function NodeCardInner({ id, data, selected }: NodeProps) {
       >
         <TrashIcon size={11} className="mx-auto" />
       </button>
+      )}
     </div>
     {/* C3: agent sub-node slots, attached below the node with dashed
         connectors, like n8n. Config slots, not graph nodes: clicking
@@ -458,7 +465,8 @@ export const NodeCard = memo(NodeCardInner)
 
 /** The trigger: a pennant/flag shape with a lightning badge, no input port. */
 export function TriggerNode({ data }: NodeProps) {
-  const d = data as unknown as CanvasNodeData
+  const d = data as unknown as CanvasNodeData & { readOnly?: boolean }
+  const readOnly = d.readOnly === true
   return (
     <div
       className="relative w-[240px] rounded-xl border border-amber-500/50 bg-amber-500/10 shadow-lg px-3 py-2.5"
@@ -483,6 +491,7 @@ export function TriggerNode({ data }: NodeProps) {
         title="Drag from here to connect"
         className="!w-4 !h-4 !bg-amber-400 !border-surface-900 cursor-crosshair hover:!bg-amber-300"
       />
+      {!readOnly && (
       <button
         type="button"
         aria-label="Add node after trigger"
@@ -495,6 +504,7 @@ export function TriggerNode({ data }: NodeProps) {
       >
         +
       </button>
+      )}
     </div>
   )
 }

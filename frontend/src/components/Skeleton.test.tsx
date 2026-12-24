@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react'
 import {
   RouteSkeleton,
   SkeletonPage,
+  routeTitleLabel,
 } from './Skeleton'
 
 describe('RouteSkeleton', () => {
@@ -43,6 +44,20 @@ describe('RouteSkeleton', () => {
   it('names Knowledge, Connectors and Keys routes correctly', () => {
     render(<RouteSkeleton pathname="/knowledge" />)
     expect(screen.getByText('Loading Knowledge…')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['/logs', 'Logs'],
+    ['/workspaces/ws-1/logs', 'Logs'],
+    ['/admin', 'Admin'],
+    ['/approvals', 'Approvals'],
+    ['/trash', 'Trash'],
+    ['/help', 'Help'],
+    ['/', 'Dashboard'],
+  ])('names the %s skeleton from the shared title map', (path, label) => {
+    render(<RouteSkeleton pathname={path} />)
+    expect(screen.getByText(`Loading ${label}…`)).toBeInTheDocument()
+    expect(routeTitleLabel(path)).toBe(label)
   })
 })
 

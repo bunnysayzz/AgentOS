@@ -26,13 +26,21 @@ let nextId = 1
 let scrollLockCount = 0
 let priorOverflow = ''
 let priorOverscroll = ''
+let priorRootOverflow = ''
+let priorRootOverscroll = ''
 
 function acquireScrollLock() {
   if (scrollLockCount === 0) {
     priorOverflow = document.body.style.overflow
     priorOverscroll = document.body.style.overscrollBehavior
+    // The page scroller is documentElement in standards mode, so
+    // locking body alone still let the page behind scroll.
+    priorRootOverflow = document.documentElement.style.overflow
+    priorRootOverscroll = document.documentElement.style.overscrollBehavior
     document.body.style.overflow = 'hidden'
     document.body.style.overscrollBehavior = 'none'
+    document.documentElement.style.overflow = 'hidden'
+    document.documentElement.style.overscrollBehavior = 'none'
   }
   scrollLockCount += 1
 }
@@ -42,6 +50,8 @@ function releaseScrollLock() {
   if (scrollLockCount === 0) {
     document.body.style.overflow = priorOverflow
     document.body.style.overscrollBehavior = priorOverscroll
+    document.documentElement.style.overflow = priorRootOverflow
+    document.documentElement.style.overscrollBehavior = priorRootOverscroll
   }
 }
 

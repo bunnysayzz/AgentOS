@@ -263,3 +263,50 @@ async def test_template_one_click_binds_real_tools(
     agent = db_session.get(AGENTS, research.json()["id"])
     assert {"web-search", "web-extract"} <= _tool_slugs(db_session, agent)
     assert (agent.get("config") or {}).get("knowledge_enabled") is True
+
+
+@pytest.mark.asyncio
+async def test_all_four_preset_agents_seed_active(db_session):
+    db = db_session
+    ws = await demo_service.seed_public_demo_workspace(db)
+    agents = _agents(db, str(ws["id"]))
+    assert set(agents) == {
+        "Support Hero", "Brief Writer", "Research Analyst", "Code Reviewer",
+    }
+    for name, agent in agents.items():
+        assert agent["status"] == "active", name
+
+
+@pytest.mark.asyncio
+async def test_backfill_activates_draft_presets_only(db_session):
+    db = db_session
+    ws = await demo_service.seed_public_demo_workspace(db)
+    ws_id = str(ws["id"])
+    agents = _agents(db, ws_id)
+    # Pre-fix seed state: Code Reviewer stuck in draft. A paused
+    # preset and a draft non-preset agent were set that way on
+    # purpose and must stay.
+    reviewer = agents["Code Reviewer"]
+    reviewer["status"] = "draft"
+    db.set(AGENTS, reviewer["id"], dict(reviewer))
+    brief = agents["Brief Writer"]
+    brief["status"] = "paused"
+    db.set(AGENTS, brief["id"], dict(brief))
+    from app.core.db import stamp
+
+    custom = stamp({
+        "workspace_id": ws_id, "name": "My Own Agent", "status": "draft",
+        "model_provider": "openai", "model_name": "gpt-4o",
+    })
+    db.add(AGENTS, custom)
+    stored = db.get(WORKSPACES, ws_id)
+    stored["demo_presets_version"] = demo_service.DEMO_PRESETS_VERSION - 1
+    db.set(WORKSPACES, ws_id, dict(stored))
+
+    created = await demo_service._backfill_demo_presets(db, stored)
+
+    agents = _agents(db, ws_id)
+    assert agents["Code Reviewer"]["status"] == "active"
+    assert "agent-active:Code Reviewer" in created
+    assert agents["Brief Writer"]["status"] == "paused"
+    assert agents["My Own Agent"]["status"] == "draft"

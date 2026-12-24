@@ -617,3 +617,51 @@ describe('canvas draft (#376)', () => {
     expect(apiPatch).not.toHaveBeenCalled()
   })
 })
+
+describe('guest canvas is read-only (#427)', () => {
+  it('disables or hides every mutating control', async () => {
+    useAuthStore.setState({ isAuthenticated: false, user: null })
+    await renderCanvas(
+      workflowWithDag({
+        nodes: [{ id: 'a', type: 'agent', name: 'A', config: { agent_id: 'a1' } }],
+        edges: [{ source: 'trigger', target: 'a' }],
+        state_keys: [{ key: 'stage', type: 'string' }],
+      }),
+    )
+    await waitFor(() => expect(screen.getByTestId('canvas-node-a')).toBeInTheDocument())
+    expect(screen.getByText(/Read-only demo/)).toBeInTheDocument()
+    // Top bar
+    expect(screen.getByTestId('canvas-templates')).toBeDisabled()
+    expect(screen.getByTestId('canvas-copy')).toBeDisabled()
+    expect(screen.getByTestId('canvas-paste')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Redo' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Tidy Up' })).toBeDisabled()
+    expect(screen.getByTestId('canvas-run-test')).toBeDisabled()
+    expect(screen.queryByTestId('canvas-review-publish')).not.toBeInTheDocument()
+    // Palette (add node)
+    expect(screen.getByTestId('palette-node-agent')).toBeDisabled()
+    // Node card + trigger add/duplicate/delete are gone
+    expect(screen.queryByTestId('add-after-a')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('duplicate-a')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('delete-a')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('add-after-trigger')).not.toBeInTheDocument()
+    // Trigger settings: no save, type locked, nothing PATCHed
+    expect(screen.queryByTestId('trigger-save')).not.toBeInTheDocument()
+    expect(screen.getByTestId('trigger-type-select')).toBeDisabled()
+    // State variables panel
+    fireEvent.click(screen.getByTestId('canvas-state-toggle'))
+    expect(await screen.findByTestId('state-variables')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Add variable/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Save state variables/ })).toBeDisabled()
+    expect(screen.getByLabelText('State variable 1 name')).toBeDisabled()
+    // Inspector for a selected node
+    act(() => {
+      useCanvasStore.getState().selectNode('a')
+    })
+    expect(await screen.findByTestId('inspector-node-name')).toBeDisabled()
+    expect(screen.queryByTestId('inspector-add-after')).not.toBeInTheDocument()
+    expect(apiPatch).not.toHaveBeenCalled()
+    expect(apiPut).not.toHaveBeenCalled()
+  })
+})

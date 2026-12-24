@@ -7,6 +7,7 @@ import {
 import api from '@/services/api'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole'
+import { useIsGuest } from '@/utils/guest'
 import { confirm } from '@/stores/confirmStore'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import PageHeader from '@/components/PageHeader'
@@ -70,7 +71,11 @@ export default function WorkflowDetail() {
 function WorkflowDetailContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
-  const { canAdmin } = useWorkspaceRole(wsId)
+  const { canAdmin, role } = useWorkspaceRole(wsId)
+  const isGuest = useIsGuest()
+  // Guest/viewer: overview and executions render, nothing mutates.
+  // The canvas computes the same flag for its own controls.
+  const readOnly = isGuest || role === 'viewer'
   const { id: workflowId, workspaceId: paramWsId } = useParams<{ id?: string; workspaceId?: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const { data: workflows, isLoading } = useQuery({
@@ -102,7 +107,7 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
   }
   const backPath = paramWsId ? `/workspaces/${paramWsId}/workflows` : '/workflows'
 
-  const { data: execs } = useQuery({
+  const { data: execs, isLoading: execsLoading } = useQuery({
     queryKey: keys.wfExecutions(workflowId),
     queryFn: () => api.get<WorkflowExecution[]>(`/workspaces/${wsId}/workflows/${workflowId}/executions`).then((r) => r.data),
     enabled: !!workflowId && !!wsId,
@@ -277,7 +282,7 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
               <h3 className="font-medium">Trigger</h3>
               <span className="chip text-xs">{wf.trigger_type || 'manual'}</span>
             </div>
-            <TriggerSettings wsId={wsId} workflow={wf} />
+            <TriggerSettings wsId={wsId} workflow={wf} readOnly={readOnly} />
             <p className="text-sm text-surface-500 mt-4">
               Nodes are edited on the Canvas tab.
             </p>
@@ -285,7 +290,8 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
               Open canvas
             </button>
           </div>
-          <StateVariables wsId={wsId} workflow={wf} />
+          <StateVariables wsId={wsId} workflow={wf} readOnly={readOnly} />
+          {!readOnly && (
           <DraftReview
             title="Draft and publish changes"
             draftPath={`/workspaces/${wsId}/workflows/${wf.id}/draft`}
@@ -295,6 +301,7 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
             ]}
             onPublished={() => qc.invalidateQueries({ queryKey: keys.workflows(wsId) })}
           />
+          )}
           {execList.length > 0 && (
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="card"><ActivityIcon size={18} className="text-primary-400 mb-2" /><p className="text-2xl font-bold">{execList.length}</p><p className="text-xs text-surface-500">Total Executions</p></div>
@@ -320,20 +327,31 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
               >
                 <RefreshCwIcon size={14} />
               </button>
-              <button onClick={() => testRun()} disabled={testing} className="btn-primary flex items-center gap-2 text-sm py-1.5 px-3" title="Runs the workflow for real with test input and opens the live graph">
-                <PlayIcon size={14} />{testing ? 'Starting…' : 'Test run'}
-              </button>
-              <button onClick={() => execute()} className="btn-secondary flex items-center gap-2 text-sm py-1.5 px-3">
-                <PlayIcon size={14} />Execute
-              </button>
+              {!readOnly && (
+                <>
+                  <button onClick={() => testRun()} disabled={testing} className="btn-primary flex items-center gap-2 text-sm py-1.5 px-3" title="Runs the workflow for real with test input and opens the live graph">
+                    <PlayIcon size={14} />{testing ? 'Starting…' : 'Test run'}
+                  </button>
+                  <button onClick={() => execute()} className="btn-secondary flex items-center gap-2 text-sm py-1.5 px-3">
+                    <PlayIcon size={14} />Execute
+                  </button>
+                </>
+              )}
             </div>
           </div>
-          {execList.length === 0 ? (
+          {execsLoading ? (
+            <div className="grid gap-3" aria-busy="true">
+              {[1, 2, 3].map((i) => <SkeletonCard key={i} />)}
+            </div>
+          ) : execList.length === 0 &&
+            execList.every((e) => (e.child_runs ?? []).length === 0) ? (
             <EmptyState
               icon={<WorkflowIcon size={24} />}
               title="No executions yet"
-              description="Run a test to smoke-test this workflow end to end - the live graph opens automatically."
-              action={<button onClick={() => testRun()} disabled={testing} className="btn-primary">{testing ? 'Starting…' : 'Test run'}</button>}
+              description={readOnly
+                ? 'No runs yet. Sign in with an editing role to run this workflow.'
+                : 'Run a test to smoke-test this workflow end to end - the live graph opens automatically.'}
+              action={readOnly ? undefined : <button onClick={() => testRun()} disabled={testing} className="btn-primary">{testing ? 'Starting…' : 'Test run'}</button>}
             />
           ) : (
             <div className="space-y-2">
@@ -363,12 +381,12 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
                         >
                           <EyeIcon size={12} />
                         </button>
-                        {ex.status === 'pending' && (
+                        {!readOnly && ex.status === 'pending' && (
                           <button onClick={(e) => { e.stopPropagation(); execMutations.start.mutate(ex.id) }} className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-all" title="Start">
                             <PlayIcon size={12} />
                           </button>
                         )}
-                        {ex.status === 'running' && (
+                        {!readOnly && ex.status === 'running' && (
                           <>
                             <button onClick={(e) => { e.stopPropagation(); execMutations.pause.mutate(ex.id) }} className="p-1.5 rounded-lg bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 transition-all" title="Pause">
                               <PauseIcon />
@@ -378,12 +396,12 @@ function WorkflowDetailContent({ wsId }: { wsId: string }) {
                             </button>
                           </>
                         )}
-                        {ex.status === 'paused' && (
+                        {!readOnly && ex.status === 'paused' && (
                           <button onClick={(e) => { e.stopPropagation(); execMutations.resume.mutate(ex.id) }} className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-all" title="Resume">
                             <PlayIcon size={12} />
                           </button>
                         )}
-                        {ex.status === 'awaiting_approval' && (
+                        {!readOnly && ex.status === 'awaiting_approval' && (
                           <button onClick={(e) => { e.stopPropagation(); execMutations.approve.mutate(ex.id) }} className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 transition-all" title="Approve">
                             <CheckIcon size={12} />
                           </button>

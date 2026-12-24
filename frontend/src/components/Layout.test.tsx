@@ -236,6 +236,12 @@ describe('Layout document titles', () => {
               <Route path="/terms" element={<div>terms</div>} />
               <Route path="/forgot-password" element={<div>forgot</div>} />
               <Route path="/verify-email" element={<div>verify</div>} />
+              <Route path="/" element={<div>dashboard</div>} />
+              <Route path="/dashboard" element={<div>dashboard</div>} />
+              <Route path="/logs" element={<div>logs</div>} />
+              <Route path="/workspaces/:id/logs" element={<div>logs</div>} />
+              <Route path="/admin" element={<div>admin</div>} />
+              <Route path="/approvals" element={<div>approvals</div>} />
             </Route>
           </Routes>
         </QueryClientProvider>
@@ -254,6 +260,12 @@ describe('Layout document titles', () => {
     ['/terms', 'Terms'],
     ['/forgot-password', 'Reset password'],
     ['/verify-email', 'Verify email'],
+    ['/', 'Dashboard'],
+    ['/dashboard', 'Dashboard'],
+    ['/logs', 'Logs'],
+    ['/workspaces/ws-1/logs', 'Logs'],
+    ['/admin', 'Admin'],
+    ['/approvals', 'Approvals'],
   ])('names the %s page in the document title', async (path, label) => {
     asGuest()
     useWorkspaceStore.setState({ selectedWorkspaceId: null })

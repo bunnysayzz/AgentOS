@@ -360,5 +360,27 @@ describe('Sidebar brand link', () => {
     await user.click(retry)
     expect(await screen.findByRole('button', { name: /select workspace/i })).toBeInTheDocument()
   })
-})
+  it('has an Approvals entry with a pending count badge (#426)', async () => {
+    useWorkspaceStore.setState({ selectedWorkspaceId: 'ws-1' })
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url === '/workspaces/ws-1/approvals') {
+        return Promise.resolve({ data: { items: [], counts: { total: 3 }, total: 3 } })
+      }
+      return Promise.resolve({ data: [] })
+    })
+    renderSidebar()
+    const approvals = await screen.findByRole('link', { name: 'Approvals' })
+    expect(approvals).toHaveAttribute('href', '/approvals')
+    expect(await screen.findByTestId('approvals-badge')).toHaveTextContent('3')
+  })
 
+  it('hides Approvals for guests (#426)', async () => {
+    useAuthStore.setState({
+      accessToken: null, refreshToken: null, user: null,
+      isAuthenticated: false, justSignedIn: false, signedInAt: null,
+    })
+    renderSidebar()
+    await screen.findByText('Dashboard')
+    expect(screen.queryByRole('link', { name: 'Approvals' })).not.toBeInTheDocument()
+  })
+})

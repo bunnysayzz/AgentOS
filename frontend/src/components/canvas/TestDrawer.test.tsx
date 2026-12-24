@@ -230,3 +230,22 @@ describe('TestDrawer', () => {
   })
 })
 
+describe('TestDrawer read-only (guest/viewer)', () => {
+  it('disables run and input, keeps close live', async () => {
+    vi.clearAllMocks()
+    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
+      if (url.includes('test-preflight')) return Promise.resolve({ data: preflight() })
+      return Promise.resolve({ data: { fields: [] } })
+    })
+    const onClose = vi.fn()
+    renderDrawer({ readOnly: true, onClose })
+    expect(screen.getByTestId('test-drawer-run')).toBeDisabled()
+    expect(screen.getByTestId('test-drawer-input')).toBeDisabled()
+    expect(screen.getByText(/Read-only\. Sign in/)).toBeInTheDocument()
+    const close = screen.getByRole('button', { name: 'Close test drawer' })
+    expect(close).not.toBeDisabled()
+    fireEvent.click(close)
+    expect(onClose).toHaveBeenCalled()
+    expect(executeCanvasWorkflow).not.toHaveBeenCalled()
+  })
+})

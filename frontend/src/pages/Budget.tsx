@@ -12,6 +12,7 @@ import GovernancePanel from '@/components/GovernancePanel'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
 import RequireWorkspace from '@/components/RequireWorkspace'
+import { ListErrorCard } from '@/components/StaleBadge'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
 import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
@@ -146,7 +147,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
     ? agentsData
     : (agentsData?.agents ?? [])
 
-  const { data: budgetData, isLoading } = useQuery({
+  const { data: budgetData, isLoading, isError: budgetIsError, refetch: refetchBudget } = useQuery({
     queryKey: keys.budget(wsId),
     queryFn: () => fetchBudget({ workspaceId: wsId }),
     enabled: !!wsId,
@@ -161,7 +162,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
   // Breakdown reads the REST twin: the GraphQL costBreakdown type
   // does not carry the accepted-outcome fields yet, and asking it
   // for fields it lacks would fail the whole query.
-  const { data: breakdown } = useQuery({
+  const { data: breakdown, isError: breakdownIsError, refetch: refetchBreakdown } = useQuery({
     queryKey: keys.budgetBreakdown(wsId, 'monthly'),
     queryFn: () =>
       api
@@ -199,9 +200,11 @@ function BudgetContent({ wsId }: { wsId: string }) {
     ? 'BLOCKED'
     : isLoading
       ? '—'
-      : hasBudget
-        ? 'Active'
-        : 'Not set'
+      : budgetIsError && !budget
+        ? 'Error'
+        : hasBudget
+          ? 'Active'
+          : 'Not set'
   const monthlyPct = monthlyLimit && monthly ? (monthly.total_cost_usd / monthlyLimit) * 100 : 0
   const dailyPct = dailyLimit && daily ? (daily.total_cost_usd / dailyLimit) * 100 : 0
   // The cap line states this workspace's own budget, never the demo
@@ -327,10 +330,40 @@ function BudgetContent({ wsId }: { wsId: string }) {
       {/* This workspace's own cap, from its budget: the demo
           workspace's $25/month, $5/day cap used to be hardcoded here,
           so Personal showed the demo's numbers. */}
-      {!isLoading && (
+      {!isLoading && !(budgetIsError && !budget) && (
         <p className="text-xs text-surface-500">
           {capText}
         </p>
+      )}
+
+      {/* #424: a failed budget query used to flip the page to a fake
+          $0.00 / 0 calls / Not set. Error is its own state with a
+          retry; cached data, when there is any, stays but is flagged. */}
+      {budgetIsError && !budget && (
+        <ListErrorCard
+          title="Could not load the budget"
+          description="Spend and limits could not be loaded, so nothing here is shown as zero. Try again in a moment."
+          onRetry={() => { void refetchBudget(); void refetchBreakdown() }}
+        />
+      )}
+      {budgetIsError && budget && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+          <span>Budget refresh failed. Showing the last loaded numbers.</span>
+          <button type="button" className="btn-secondary ml-auto" onClick={() => void refetchBudget()}>Retry</button>
+        </div>
+      )}
+      {breakdownIsError && !costBreakdown && (
+        <ListErrorCard
+          title="Could not load the cost breakdown"
+          description="The per-agent and per-user split could not be loaded. The totals above are unaffected."
+          onRetry={() => void refetchBreakdown()}
+        />
+      )}
+      {breakdownIsError && costBreakdown && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+          <span>Cost breakdown refresh failed. Showing the last loaded split.</span>
+          <button type="button" className="btn-secondary ml-auto" onClick={() => void refetchBreakdown()}>Retry</button>
+        </div>
       )}
 
       {/* Alerts Banner */}
@@ -367,17 +400,17 @@ function BudgetContent({ wsId }: { wsId: string }) {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="card">
           <DollarSignIcon size={18} className="text-emerald-400 mb-2" />
-          <p className="text-2xl font-bold">{isLoading ? '—' : formatSpend(monthly?.total_cost_usd ?? 0)}</p>
+          <p className="text-2xl font-bold">{isLoading || (budgetIsError && !monthly) ? '—' : formatSpend(monthly?.total_cost_usd ?? 0)}</p>
           <p className="text-xs text-surface-500">This Month</p>
         </div>
         <div className="card">
           <DollarSignIcon size={18} className="text-amber-400 mb-2" />
-          <p className="text-2xl font-bold">{isLoading ? '—' : formatSpend(daily?.total_cost_usd ?? 0)}</p>
+          <p className="text-2xl font-bold">{isLoading || (budgetIsError && !daily) ? '—' : formatSpend(daily?.total_cost_usd ?? 0)}</p>
           <p className="text-xs text-surface-500">Today</p>
         </div>
         <div className="card">
           <TrendingUpIcon size={18} className="text-blue-400 mb-2" />
-          <p className="text-2xl font-bold">{isLoading ? '—' : (monthly?.total_calls || 0)}</p>
+          <p className="text-2xl font-bold">{isLoading || (budgetIsError && !monthly) ? '—' : (monthly?.total_calls || 0)}</p>
           <p className="text-xs text-surface-500">Calls This Month</p>
         </div>
         <div className="card">
@@ -846,7 +879,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
       <GovernancePanel wsId={wsId} />
 
       {/* Quick Setup if no budget configured */}
-      {!isLoading && !monthlyLimit && !dailyLimit && !editing && (
+      {!isLoading && !budgetIsError && !monthlyLimit && !dailyLimit && !editing && (
         <EmptyState
           icon={<DollarSignIcon size={24} />}
           title="No budget configured"

@@ -1,5 +1,7 @@
 """Budget & cost alert API endpoints."""
 
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
@@ -74,7 +76,9 @@ async def get_costs(
 ):
     """Get cost breakdown for a workspace by period (monthly/daily/30d)."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
-    return budget_service.get_period_costs(db, workspace["id"], period)
+    return await asyncio.to_thread(
+        budget_service.get_period_costs, db, workspace["id"], period
+    )
 
 
 @router.get("/costs/breakdown")
@@ -86,4 +90,6 @@ async def get_cost_breakdown(
 ):
     """Cost breakdown by agent and by user, from the llm_calls ledger."""
     workspace = await require_workspace_access(db, current_user, workspace_id, required_scope="read")
-    return budget_service.get_cost_breakdown(db, workspace["id"], period)
+    return await asyncio.to_thread(
+        budget_service.get_cost_breakdown, db, workspace["id"], period
+    )

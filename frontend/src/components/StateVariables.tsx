@@ -23,9 +23,13 @@ export default function StateVariables({
   wsId,
   workflow,
   compact = false,
+  readOnly = false,
 }: {
   wsId: string
   compact?: boolean
+  /** Guest/viewer: show the declared variables, offer no edits.
+      Saving PATCHes the workflow, which only 401/403s for them. */
+  readOnly?: boolean
   workflow: {
     id: string
     dag_definition?: {
@@ -60,6 +64,7 @@ export default function StateVariables({
   })
 
   const submit = () => {
+    if (readOnly) return
     const cleaned = rows
       .map((r) => ({ key: r.key.trim(), type: r.type }))
       .filter((r) => r.key)
@@ -92,10 +97,14 @@ export default function StateVariables({
       {rows.length === 0 && (
         <p className="text-sm text-surface-500">No state variables declared yet.</p>
       )}
+      {readOnly && (
+        <p className="text-sm text-surface-500">Read-only. Sign in with an editing role to change state variables.</p>
+      )}
       <ul className="space-y-2">
         {rows.map((row, i) => (
           <li key={i} className="flex flex-wrap items-center gap-2">
             <input
+              disabled={readOnly}
               aria-label={`State variable ${i + 1} name`}
               className="input-field flex-1 min-w-[160px] font-mono text-sm"
               placeholder="stage"
@@ -105,6 +114,7 @@ export default function StateVariables({
               }
             />
             <select
+              disabled={readOnly}
               aria-label={`State variable ${i + 1} type`}
               className="select-field w-36"
               value={row.type}
@@ -118,6 +128,7 @@ export default function StateVariables({
             </select>
             <button
               type="button"
+              disabled={readOnly}
               aria-label={`Remove state variable ${row.key || i + 1}`}
               title="Remove"
               className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-surface-500 hover:bg-red-500/10 hover:text-red-400"
@@ -133,7 +144,8 @@ export default function StateVariables({
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          className="btn-secondary inline-flex items-center gap-2 text-sm"
+          disabled={readOnly}
+          className="btn-secondary inline-flex items-center gap-2 text-sm disabled:opacity-50"
           onClick={() => setRows([...rows, { key: '', type: 'string' }])}
         >
           <PlusIcon size={14} /> Add variable
@@ -141,7 +153,7 @@ export default function StateVariables({
         <button
           type="button"
           className="btn-primary text-sm disabled:opacity-50"
-          disabled={save.isPending}
+          disabled={readOnly || save.isPending}
           onClick={submit}
         >
           {save.isPending ? 'Saving...' : 'Save state variables'}

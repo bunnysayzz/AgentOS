@@ -45,6 +45,7 @@ const NAV_SECTIONS: { label: string; items: { label: string; path: string; icon:
     label: 'Overview',
     items: [
       { label: 'Dashboard', path: '/dashboard', icon: DashboardIcon },
+      { label: 'Approvals', path: '/approvals', icon: ShieldCheckIcon, signedInOnly: true },
       { label: 'Invites', path: '/invites', icon: UserPlusIcon },
       // People and roles for the selected workspace, right under
       // Invites: member management used to be buried at the bottom
@@ -330,6 +331,20 @@ export default function Sidebar() {
     enabled: !!selectedWorkspaceId,
   })
   const hasAgents = Array.isArray(agentsData) && agentsData.length > 0
+  // Approvals badge (#426): same inbox query the Approvals page uses,
+  // so deciding there updates the count here. One cheap fetch a
+  // minute at most, never for guests, and a viewer workspace 403s
+  // quietly into no badge instead of retrying.
+  const { data: approvalsData } = useQuery({
+    queryKey: keys.approvalsInbox(selectedWorkspaceId),
+    queryFn: () =>
+      api.get<{ total: number }>(`/workspaces/${selectedWorkspaceId}/approvals`).then((r) => r.data),
+    enabled: !!selectedWorkspaceId && !isGuest,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+    retry: false,
+  })
+  const approvalsPending = approvalsData?.total || 0
   const [moreOpen, setMoreOpen] = useState(false)
   const shownSections = visibleSections.map((section) => ({
     ...section,
@@ -411,6 +426,18 @@ export default function Sidebar() {
             size={18}
           />
           {!collapsed && <span className="truncate">{item.label}</span>}
+          {item.path === '/approvals' && approvalsPending > 0 && (
+            <span
+              data-testid="approvals-badge"
+              className={cn(
+                'flex items-center justify-center min-w-5 h-5 px-1 rounded-full text-[11px] font-bold flex-shrink-0',
+                'bg-amber-500/15 text-amber-400 border border-amber-500/30',
+                collapsed ? 'absolute -top-1 -right-1' : 'ml-auto',
+              )}
+            >
+              {approvalsPending}
+            </span>
+          )}
         </>
       </NavLink>
     )
@@ -445,12 +472,17 @@ export default function Sidebar() {
   }, [location.pathname])
 
   useEffect(() => {
-    if (mobileSidebarOpen) {
-      document.body.style.overflow = 'hidden'
-    } else {
-      document.body.style.overflow = ''
+    if (!mobileSidebarOpen) return
+    // Save and restore the exact prior values: writing '' on close
+    // used to release an open overlay's scroll lock (useOverlay).
+    const prevBody = document.body.style.overflow
+    const prevRoot = document.documentElement.style.overflow
+    document.body.style.overflow = 'hidden'
+    document.documentElement.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = prevBody
+      document.documentElement.style.overflow = prevRoot
     }
-    return () => { document.body.style.overflow = '' }
   }, [mobileSidebarOpen])
 
   // Below md the closed sidebar is translated off-canvas but stays in
@@ -540,7 +572,7 @@ export default function Sidebar() {
         </div>
 
         {/* Navigation */}
-        <nav ref={navRef} className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain py-3 px-2 pb-6 space-y-4 [scrollbar-gutter:stable]">
+        <nav ref={navRef} className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain py-3 px-2 pb-6 space-y-4 [scrollbar-gutter:stable] [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)]">
           {shownSections.map((section) => (
             <div key={section.label}>
               {/* Label stays in the DOM when collapsed, just
@@ -629,7 +661,7 @@ export default function Sidebar() {
           ) : (
             <div className={cn('space-y-1.5', collapsed && 'flex flex-col items-center')}>
               {!collapsed && (
-                <div className="px-3 py-2.5 rounded-xl bg-primary-500/5 border border-primary-500/15">
+                <div className="px-3 py-2.5 rounded-xl bg-primary-500/5 border border-primary-500/15 max-[700px]:hidden">
                   <p className="text-xs font-semibold text-primary-400">Guest mode</p>
                   <p className="text-[11px] text-surface-500 mt-0.5 leading-snug">
                     Explore freely. Sign in to save your work.

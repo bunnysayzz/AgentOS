@@ -51,9 +51,13 @@ export default function TestDrawer({
   onClose,
   onRunStarted,
   onClearDebug,
+  readOnly = false,
 }: {
   wsId: string
   workflow: WF
+  /** Guest/viewer: running and saving a sample both write, so the
+      drawer body is disabled and the handlers refuse. Close stays. */
+  readOnly?: boolean
   lastInput?: Record<string, unknown> | null
   debug?: { executionId: string; input: Record<string, unknown> } | null
   onClose: () => void
@@ -117,6 +121,7 @@ export default function TestDrawer({
     queryFn: () => api.get<{ email: string }>('/auth/me').then((r) => r.data),
     staleTime: 10 * 60_000,
     retry: false,
+    enabled: !readOnly,
   })
   const emailPrefilled = useRef(false)
   useEffect(() => {
@@ -238,6 +243,7 @@ export default function TestDrawer({
   }
 
   const startRun = () => {
+    if (readOnly) return
     const inputData = parseInput()
     if (inputData === null) return
     setJsonError(null)
@@ -252,6 +258,7 @@ export default function TestDrawer({
   }
 
   const saveCurrentAsSample = () => {
+    if (readOnly) return
     const parsed = parseInput()
     if (parsed === null) return
     saveSample.mutate(parsed)
@@ -276,6 +283,12 @@ export default function TestDrawer({
         </button>
       </div>
 
+      {/* Disabled fieldset: every input and button in the body goes
+          inert for a guest/viewer in one place, close stays live. */}
+      <fieldset disabled={readOnly} className="min-w-0 border-0 p-0 m-0 space-y-4">
+      {readOnly && (
+        <p className="text-xs text-surface-500">Read-only. Sign in with an editing role to run this workflow.</p>
+      )}
       {debug && (
         <div className="rounded-lg border border-violet-500/40 bg-violet-500/10 px-3 py-2 text-xs" data-testid="test-drawer-debug-banner">
           <p className="text-violet-300">
@@ -523,6 +536,7 @@ export default function TestDrawer({
           </p>
         </div>
       )}
+      </fieldset>
     </div>
   )
 }
