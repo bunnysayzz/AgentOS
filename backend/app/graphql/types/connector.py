@@ -35,6 +35,8 @@ class ConnectorConnection:
     last_tested_at: str | None
     last_error: str | None
     tool_count: int
+    auth_method: str
+    account_label: str | None
 
     @staticmethod
     def from_row(row: dict) -> "ConnectorConnection":
@@ -46,6 +48,8 @@ class ConnectorConnection:
             last_tested_at=row.get("last_tested_at"),
             last_error=row.get("last_error"),
             tool_count=int(row.get("tool_count") or 0),
+            auth_method=str(row.get("auth_method") or "byok"),
+            account_label=row.get("account_label"),
         )
 
 
@@ -57,6 +61,8 @@ class Connector:
     category: str
     auth_type: str
     connected: bool
+    oauth_supported: bool
+    oauth_configured: bool
     actions: list[ConnectorAction]
     connections: list[ConnectorConnection]
 
@@ -69,6 +75,8 @@ class Connector:
             category=str(row.get("category") or ""),
             auth_type=str(row.get("auth_type") or ""),
             connected=bool(row.get("connected")),
+            oauth_supported=bool((row.get("oauth") or {}).get("supported")),
+            oauth_configured=bool((row.get("oauth") or {}).get("configured")),
             actions=[
                 ConnectorAction.from_row(a) for a in row.get("actions") or []
             ],

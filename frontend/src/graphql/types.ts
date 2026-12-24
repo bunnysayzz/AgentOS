@@ -506,6 +506,8 @@ export type Connector = {
   description: Scalars['String']['output'];
   id: Scalars['String']['output'];
   name: Scalars['String']['output'];
+  oauthConfigured: Scalars['Boolean']['output'];
+  oauthSupported: Scalars['Boolean']['output'];
 };
 
 export type ConnectorAction = {
@@ -539,6 +541,8 @@ export type ConnectorApproval = {
 };
 
 export type ConnectorConnection = {
+  accountLabel?: Maybe<Scalars['String']['output']>;
+  authMethod: Scalars['String']['output'];
   health?: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
   lastError?: Maybe<Scalars['String']['output']>;
