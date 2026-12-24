@@ -83,7 +83,10 @@ export function isPersistableQueryKey(queryKey: readonly unknown[]): boolean {
   // demo snapshot can never hydrate under a signed-in session (or
   // the reverse, or another user's). Unscoped keys from older
   // builds are dropped on write and on read (parsePersistedPayload).
-  if (first === 'dashboard-stats') {
+  if (first === 'dashboard-stats' || first === 'budget') {
+    // Budget is auth-scoped the same way (#431): an unscoped budget
+    // snapshot carries no identity, so one session's spend (or its
+    // zeros) must never hydrate under another.
     const scope = queryKey[2]
     return scope === 'guest' || (typeof scope === 'string' && scope.startsWith('user:'))
   }

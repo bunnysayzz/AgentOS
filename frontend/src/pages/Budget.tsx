@@ -14,6 +14,9 @@ import CreateModal from '@/components/CreateModal'
 import RequireWorkspace from '@/components/RequireWorkspace'
 import { ListErrorCard } from '@/components/StaleBadge'
 import { useWorkspaceId } from '@/hooks/useWorkspaceId'
+import { useWorkspaceList } from '@/api/workspaces'
+import { useAuthStore } from '@/stores/authStore'
+import { useIsGuest } from '@/utils/guest'
 import { toast } from '@/stores/toastStore'
 import { cn } from '@/utils/cn'
 import { keys } from '@/api/keys'
@@ -29,6 +32,7 @@ interface BudgetSettings {
 }
 
 interface CostData {
+  start_date?: string
   total_cost_usd: number
   total_calls: number
   total_tokens: number
@@ -116,6 +120,13 @@ export default function Budget() {
 
 function BudgetContent({ wsId }: { wsId: string }) {
   const qc = useQueryClient()
+  const user = useAuthStore((s) => s.user)
+  const isGuest = useIsGuest()
+  // Auth-scoped budget cache (#431), same rule as dashboard stats:
+  // one session's spend snapshot never renders under another.
+  const budgetAuthScope = isGuest ? 'guest' : user?.id ? `user:${user.id}` : 'signed-in'
+  const workspaceList = useWorkspaceList()
+  const workspaceName = workspaceList.find((ws) => ws.id === wsId)?.name
   const [editing, setEditing] = useState(false)
   // Prefilled to the demo default: a workspace with no budget yet
   // starts from $25/month, $5/day instead of blank fields.
@@ -148,7 +159,7 @@ function BudgetContent({ wsId }: { wsId: string }) {
     : (agentsData?.agents ?? [])
 
   const { data: budgetData, isLoading, isError: budgetIsError, refetch: refetchBudget } = useQuery({
-    queryKey: keys.budget(wsId),
+    queryKey: keys.budget(wsId, budgetAuthScope),
     queryFn: () => fetchBudget({ workspaceId: wsId }),
     enabled: !!wsId,
   })
@@ -333,6 +344,19 @@ function BudgetContent({ wsId }: { wsId: string }) {
       {!isLoading && !(budgetIsError && !budget) && (
         <p className="text-xs text-surface-500">
           {capText}
+        </p>
+      )}
+
+      {/* Whose numbers these are and since when (#431): a healed or
+          switched selection must never read as another workspace's
+          zeros, so the workspace name and the monthly period start
+          sit with the totals. */}
+      {(workspaceName || monthly?.start_date) && (
+        <p className="text-xs text-surface-500" data-testid="budget-workspace-period">
+          {workspaceName ? `Workspace: ${workspaceName}` : 'Workspace'}
+          {monthly?.start_date
+            ? ` · monthly period from ${new Date(monthly.start_date).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })}`
+            : ''}
         </p>
       )}
 

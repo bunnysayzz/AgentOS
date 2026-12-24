@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Budget from './Budget'
 import { useWorkspaceStore } from '@/stores/workspaceStore'
+import { useAuthStore } from '@/stores/authStore'
 
 vi.mock('@/services/api', () => ({
   default: {
@@ -554,5 +555,36 @@ describe('Budget error states (#424)', () => {
     expect(await screen.findByText('Could not load the cost breakdown')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Try again/ })).toBeInTheDocument()
     expect(await screen.findByText('Active')).toBeInTheDocument()
+  })
+})
+
+describe('Budget workspace and period (#431)', () => {
+  it('names the workspace and the monthly period start with the totals', async () => {
+    useAuthStore.setState({
+      accessToken: 'tok', isAuthenticated: true,
+      user: { id: 'u1', email: 'a@b.com', username: 'a', fullName: 'A' },
+    })
+    mockBudget(
+      {
+        monthly_limit_usd: 25, daily_limit_usd: 5,
+        alert_threshold_pct: 80, hard_limit: true, alert_webhook: null,
+      },
+      false,
+      {},
+      { ...EMPTY_COSTS, total_cost_usd: 0.02, total_calls: 23, start_date: '2026-12-01T00:00:00+00:00' },
+    )
+    ;(api.get as any).mockImplementation((url: string) => {
+      if (url.includes('/budget/costs/breakdown')) return Promise.resolve({ data: EMPTY_BREAKDOWN })
+      if (url === '/workspaces/') {
+        return Promise.resolve({
+          data: [{ id: 'ws-1', name: 'Personal', slug: 'personal', is_personal: true, role: 'owner' }],
+        })
+      }
+      return Promise.resolve({ data: [] })
+    })
+    renderBudget()
+    const line = await screen.findByTestId('budget-workspace-period')
+    expect(line.textContent).toContain('Workspace: Personal')
+    expect(line.textContent).toContain('monthly period from December 1, 2026')
   })
 })

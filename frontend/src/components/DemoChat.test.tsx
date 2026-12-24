@@ -69,10 +69,9 @@ describe('DemoChat', () => {
     )
     await user.type(screen.getByPlaceholderText('Message Support Hero…'), 'hello{enter}')
     const usage = await screen.findByTestId('demo-chat-usage')
-    expect(usage.textContent).toContain('completed')
-    expect(usage.textContent).toContain('829 tokens')
-    expect(usage.textContent).toContain('$0.000412')
-    expect(usage.textContent).toContain('run 12345678')
+    // Exact text (#432): substring asserts let 'completedReceipt'
+    // ship with the missing space.
+    expect(usage.textContent).toBe('completed Receipt · 829 tokens · $0.000412 · run 12345678')
     expect(onRunComplete).toHaveBeenCalledTimes(1)
   })
 

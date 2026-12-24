@@ -1114,12 +1114,13 @@ def _run_usage(run: dict | None) -> dict:
     zeros.
     """
     if run is None:
-        return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "cost_usd": 0.0}
+        return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "cost_usd": 0.0, "duration_ms": None}
     return {
         "prompt_tokens": run.get("prompt_tokens") or 0,
         "completion_tokens": run.get("completion_tokens") or 0,
         "total_tokens": run.get("total_tokens") or 0,
         "cost_usd": run.get("cost_usd") or 0.0,
+        "duration_ms": run.get("duration_ms"),
     }
 
 
@@ -2262,6 +2263,7 @@ async def run_agent_stream(
                 "completion_tokens": run.get("completion_tokens") or 0,
                 "total_tokens": run.get("total_tokens") or 0,
                 "cost_usd": run.get("cost_usd") or 0.0,
+                "duration_ms": run.get("duration_ms"),
             },
         }
         if saved_artifact is not None:
@@ -2437,6 +2439,7 @@ async def run_agent(
             "completion_tokens": run.get("completion_tokens") or 0,
             "total_tokens": run.get("total_tokens") or 0,
             "cost_usd": run.get("cost_usd") or 0.0,
+            "duration_ms": run.get("duration_ms"),
         }
     result = {
         "run_id": run_id,
@@ -2449,6 +2452,7 @@ async def run_agent(
         "tool_calls": final.get("tool_calls") or [],
         "artifact_id": final.get("artifact_id"),
         "usage": usage,
+        "duration_ms": (run or {}).get("duration_ms"),
         "provider": (run or {}).get("_provider") or "",
         "model": (run or {}).get("_model") or "",
         "ab_variant_id": (run or {}).get("ab_variant_id"),
@@ -2531,6 +2535,7 @@ async def continue_run(
                 "completion_tokens": run.get("completion_tokens") or 0,
                 "total_tokens": run.get("total_tokens") or 0,
                 "cost_usd": run.get("cost_usd") or 0.0,
+                "duration_ms": run.get("duration_ms"),
             },
             "events": [],
         }
@@ -2551,6 +2556,7 @@ async def continue_run(
                     "completion_tokens": run.get("completion_tokens") or 0,
                     "total_tokens": run.get("total_tokens") or 0,
                     "cost_usd": run.get("cost_usd") or 0.0,
+                    "duration_ms": run.get("duration_ms"),
                 },
                 "events": [],
             }
@@ -2572,6 +2578,7 @@ async def continue_run(
                     "completion_tokens": run.get("completion_tokens") or 0,
                     "total_tokens": run.get("total_tokens") or 0,
                     "cost_usd": run.get("cost_usd") or 0.0,
+                    "duration_ms": run.get("duration_ms"),
                 },
                 "events": [],
             }
@@ -2598,6 +2605,7 @@ async def continue_run(
                     "completion_tokens": run.get("completion_tokens") or 0,
                     "total_tokens": run.get("total_tokens") or 0,
                     "cost_usd": run.get("cost_usd") or 0.0,
+                    "duration_ms": run.get("duration_ms"),
                 },
                 "events": [],
                 "pending_approval": pending_now,
@@ -2630,6 +2638,7 @@ async def continue_run(
                     "completion_tokens": run.get("completion_tokens") or 0,
                     "total_tokens": run.get("total_tokens") or 0,
                     "cost_usd": run.get("cost_usd") or 0.0,
+                    "duration_ms": run.get("duration_ms"),
                 },
                 "events": [],
                 "pending_approval": pending_now,
@@ -2677,6 +2686,7 @@ async def continue_run(
                 "completion_tokens": run.get("completion_tokens") or 0,
                 "total_tokens": run.get("total_tokens") or 0,
                 "cost_usd": run.get("cost_usd") or 0.0,
+                "duration_ms": run.get("duration_ms"),
             },
             "events": [],
         }

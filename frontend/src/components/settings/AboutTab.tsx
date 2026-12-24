@@ -9,7 +9,7 @@ import {
 import UpdateBanner from '@/components/UpdateBanner'
 import GithubLink from '@/components/GithubLink'
 import { keys } from '@/api/keys'
-import { fetchUpdateCheck, type UpdateCheck } from '@/services/updateCheck'
+import { fetchInstanceVersion, fetchUpdateCheck, type UpdateCheck } from '@/services/updateCheck'
 
 /** Settings, About tab: version, update status, upgrade steps.
  *
@@ -142,6 +142,15 @@ function StatusPanel({ data }: { data: UpdateCheck }) {
 
 export default function AboutTab() {
   const queryClient = useQueryClient()
+  // The version is public (#432): read it from /health so a
+  // non-admin sees which version this instance runs even though
+  // the update check below stays admin only.
+  const { data: healthVersion } = useQuery({
+    queryKey: keys.instanceVersion,
+    queryFn: () => fetchInstanceVersion(),
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
   const { data, isLoading, isError, error, isFetching } = useQuery({
     queryKey: keys.updateCheck,
     queryFn: () => fetchUpdateCheck(),
@@ -186,6 +195,15 @@ export default function AboutTab() {
           )}
         </div>
 
+        {healthVersion && (
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+            <div>
+              <dt className="text-surface-500">Current version</dt>
+              <dd className="text-surface-100 font-medium mt-0.5">v{healthVersion}</dd>
+            </div>
+          </dl>
+        )}
+
         {isLoading ? (
           <p className="text-sm text-surface-400">Checking for updates…</p>
         ) : forbidden ? (
@@ -201,12 +219,14 @@ export default function AboutTab() {
         ) : (
           <>
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-              <div>
-                <dt className="text-surface-500">Current version</dt>
-                <dd className="text-surface-100 font-medium mt-0.5">
-                  v{data.current_version}
-                </dd>
-              </div>
+              {!healthVersion && (
+                <div>
+                  <dt className="text-surface-500">Current version</dt>
+                  <dd className="text-surface-100 font-medium mt-0.5">
+                    v{data.current_version}
+                  </dd>
+                </div>
+              )}
               <div>
                 <dt className="text-surface-500">Latest release</dt>
                 <dd className="text-surface-100 font-medium mt-0.5">

@@ -392,3 +392,69 @@ describe('ChatInterface', () => {
     expect(messages.className).toContain('touch-pan-y')
   })
 })
+
+describe('ChatInterface receipt (#431)', () => {
+  beforeEach(() => {
+    useAuthStore.setState({
+      accessToken: 'tok', refreshToken: '', isAuthenticated: true,
+      user: { id: 'u1', email: 'a@b.com', username: 'a', fullName: 'A' },
+    })
+    vi.clearAllMocks()
+    queryClient.clear()
+  })
+
+  it('streamed run shows a receipt with no onRunEvent and invalidates spend', async () => {
+    const sse = [
+      'event: RunStarted\ndata: {"type":"run_started","run_id":"12345678-aaaa","session_id":"sess-9"}\n\n',
+      'event: ModelDelta\ndata: {"type":"model_delta","content":"Hello back!"}\n\n',
+      'event: RunCompleted\ndata: {"type":"run_completed","run_id":"12345678-aaaa","session_id":"sess-9","status":"completed","output":"Hello back!","usage":{"prompt_tokens":700,"completion_tokens":129,"total_tokens":829,"cost_usd":0.000412,"duration_ms":2400}}\n\n',
+    ].join('')
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(sse))
+        controller.close()
+      },
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, body: stream }))
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <ChatInterface title="Agent Chat" placeholder="Type a message..." workspaceId="ws-1" agentId="agent-1" showProviderSelector={false} />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    await user.type(await screen.findByPlaceholderText('Type a message...'), 'hi{enter}')
+    const receipt = await screen.findByTestId('chat-receipt')
+    expect(receipt.textContent).toBe('Receipt · 2.4 s · 829 tokens · $0.000412 · run 12345678')
+    expect(receipt).toHaveAttribute('title', 'Run 12345678-aaaa')
+    const invalidated = invalidate.mock.calls.map((c) => (c[0] as any)?.queryKey)
+    expect(invalidated).toContainEqual(['budget', 'ws-1'])
+    expect(invalidated).toContainEqual(['budget-breakdown', 'ws-1', 'monthly'])
+    expect(invalidated).toContainEqual(['dashboard-stats'])
+    invalidate.mockRestore()
+    vi.unstubAllGlobals()
+  })
+
+  it('sync fallback run shows a receipt too', async () => {
+    ;(api.post as any).mockResolvedValue({
+      data: {
+        run_id: 'abcdef12-3456', session_id: 'sess-1', status: 'completed',
+        output: 'Ran it!', duration_ms: 850,
+        usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8, cost_usd: 0.02, duration_ms: 850 },
+      },
+    })
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <ChatInterface title="Agent Chat" placeholder="Type a message..." workspaceId="ws-1" agentId="agent-1" showProviderSelector={false} />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    await user.type(await screen.findByPlaceholderText('Type a message...'), 'do it{enter}')
+    const receipt = await screen.findByTestId('chat-receipt')
+    expect(receipt.textContent).toBe('Receipt · 850 ms · 8 tokens · $0.02 · run abcdef12')
+  })
+})
