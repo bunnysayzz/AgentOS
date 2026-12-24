@@ -307,7 +307,7 @@ def _eval_spend(db: AnyDB, run_id: str) -> dict:
     for row in rows:
         total_cost += float(row.get("cost_usd") or 0)
         total_tokens += int(row.get("total_tokens") or 0)
-    return {"total_cost_usd": round(total_cost, 6), "total_tokens": total_tokens}
+    return {"total_cost_usd": round(total_cost, 8), "total_tokens": total_tokens}
 
 
 def _build_summary(results: list[dict], spend: dict | None = None, repeat_k: int = 1) -> dict:

@@ -99,6 +99,12 @@ DEPLOYMENT_SETTINGS = "deployment_settings"
 SCHEDULER_CLAIMS = "scheduler_claims"
 IDEMPOTENCY_KEYS = "idempotency_keys"
 SYSTEM_STATE = "system_state"
+# Batch 10 governance (#409-#414): policy versions from the simulator,
+# incident quarantines, per-agent identities, cost reconciliations.
+POLICY_VERSIONS = "policy_versions"
+QUARANTINES = "quarantines"
+AGENT_IDENTITIES = "agent_identities"
+COST_RECONCILIATIONS = "cost_reconciliations"
 
 #: Closed set of collection names the app owns. A name outside this set
 #: is either a typo or a new collection that belongs in this file.
@@ -169,5 +175,9 @@ ALL_COLLECTIONS = frozenset(
         SCHEDULER_CLAIMS,
         IDEMPOTENCY_KEYS,
         SYSTEM_STATE,
+        POLICY_VERSIONS,
+        QUARANTINES,
+        AGENT_IDENTITIES,
+        COST_RECONCILIATIONS,
     }
 )

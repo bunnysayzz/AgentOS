@@ -283,7 +283,7 @@ def _deduped_event_cost(rows: list[dict]) -> float:
         if str(e.get("execution_id") or "") in covered_executions:
             continue
         total += e.get("cost_usd") or 0
-    return round(total, 6)
+    return round(total, 8)
 
 
 async def get_workspace_stats(db: AnyDB, workspace_id: str, days: int = 7) -> dict:
@@ -343,13 +343,13 @@ async def get_workspace_stats(db: AnyDB, workspace_id: str, days: int = 7) -> di
     # call that never happened, so they stay out of the call count and
     # the token total, same as the cost summaries do.
     llm_rows = [r for r in llm_rows if not r.get("is_error")]
-    llm_cost = round(float(sum(r.get("cost_usd") or 0 for r in llm_rows)), 6)
+    llm_cost = round(float(sum(r.get("cost_usd") or 0 for r in llm_rows)), 8)
     return {
         "period_days": days,
         "total_events": sum(event_counts.values()),
         "errors": error_count,
         "total_cost_usd": llm_cost,
-        "telemetry_event_cost_usd": round(event_cost, 6),
+        "telemetry_event_cost_usd": round(event_cost, 8),
         "avg_duration_ms": round(sum(durations) / len(durations), 2) if durations else 0.0,
         "events_by_type": event_counts,
         "audit_by_action": audit_counts,

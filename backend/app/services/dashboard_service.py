@@ -147,7 +147,7 @@ async def _compute_dashboard_stats(
             "call_count": demo_call_count,
             "failed_call_count": demo_failed_calls,
             "total_tokens": demo_tokens,
-            "total_cost_usd": round(demo_cost, 6),
+            "total_cost_usd": round(demo_cost, 8),
             "key_count": 0,
             "configured_providers": demo_providers,
             "first_ws": ws_id,
@@ -262,7 +262,7 @@ async def _compute_dashboard_stats(
         "call_count": call_count,
         "failed_call_count": failed_call_count,
         "total_tokens": total_tokens,
-        "total_cost_usd": round(total_cost, 6),
+        "total_cost_usd": round(total_cost, 8),
         "key_count": key_count,
         "configured_providers": configured_providers,
         "first_ws": ws_id,
@@ -423,7 +423,7 @@ async def _workspace_stats(
             failed += child["failed_call_count"]
         return {
             "total_tokens": total_tokens,
-            "cost_usd": round(cost, 6),
+            "cost_usd": round(cost, 8),
             "failed_call_count": failed,
         }
 
@@ -441,7 +441,7 @@ async def _workspace_stats(
         "call_count": len(calls),
         "failed_call_count": failed_call_count,
         "total_tokens": sum(r.get("total_tokens") or 0 for r in calls),
-        "total_cost_usd": round(float(sum(r.get("cost_usd") or 0 for r in calls)), 6),
+        "total_cost_usd": round(float(sum(r.get("cost_usd") or 0 for r in calls)), 8),
         "run_count": run_count,
         "recent_runs": [
             {

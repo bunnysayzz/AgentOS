@@ -8,6 +8,7 @@ import api from '@/services/api'
 import { fetchBudget } from '@/services/graphql'
 import { apiErrorDetail } from '@/types/api'
 import PageHeader from '@/components/PageHeader'
+import GovernancePanel from '@/components/GovernancePanel'
 import EmptyState from '@/components/EmptyState'
 import CreateModal from '@/components/CreateModal'
 import RequireWorkspace from '@/components/RequireWorkspace'
@@ -90,11 +91,10 @@ function alertLabel(alert: { type: string }): string {
 
 // One formatter for every dollar figure on this page: the headline
 // cards, the usage bars, the alerts, and the breakdowns must never
-// disagree about the same spend. Below $0.01 the number is noise, so
-// it reads $0.00; past that it shows real precision (up to 6 places,
-// trailing zeros trimmed).
+// disagree about the same spend. Sub-cent precision is kept (#411):
+// a real cost never rounds to $0.00.
 function formatSpend(n: number): string {
-  if (!Number.isFinite(n) || n < 0.01) return '$0.00'
+  if (!Number.isFinite(n) || n === 0) return '$0.00'
   const text = n.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')
   const decimals = text.split('.')[1]?.length ?? 0
   return '$' + (decimals < 2 ? n.toFixed(2) : text)
@@ -842,6 +842,8 @@ function BudgetContent({ wsId }: { wsId: string }) {
               </div>
         </CreateModal>
       )}
+
+      <GovernancePanel wsId={wsId} />
 
       {/* Quick Setup if no budget configured */}
       {!isLoading && !monthlyLimit && !dailyLimit && !editing && (

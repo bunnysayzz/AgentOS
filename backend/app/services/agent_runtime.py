@@ -1295,6 +1295,28 @@ async def run_agent_stream(
                 {"name": t.get("slug") or t.get("id"), "version": t.get("version") or 1}
                 for t in tools_preview
             ]
+        # Incident mode + identity (#413, #414): a killed agent or a
+        # revoked identity fails before any model spend. A fresh
+        # short-lived identity is minted per run, scopes attenuated
+        # from the starter, and the delegation chain lands on the run.
+        from app.services import governance_service as _gov
+
+        _ws = str(agent.get("workspace_id") or "")
+        _killed = _gov.kill_block_reason(db, _ws, "agent", str(agent.get("id") or ""))
+        if _killed:
+            raise RunError(_killed)
+        try:
+            _identity, _identity_token = _gov.issue_agent_identity(
+                db, _ws, agent,
+                starter_scopes=["read", "write"],
+                requested_scopes=(agent.get("config") or {}).get("identity_scopes"),
+                audience="agentos-tools", issued_by=user_id)
+        except _gov.GovernanceError as exc:
+            raise RunError(exc.message)
+        run["agent_identity"] = _identity
+        # Token stays in memory only: never on the run row, in logs,
+        # or in any export. Metadata above is what surfaces show.
+        run["delegation_chain"] = _gov.delegation_chain(user_id, agent, _identity)
         run["status"] = "running"
         run["started_at"] = run.get("started_at") or now_iso()
         run_store.save_run(db, run)
@@ -1591,8 +1613,47 @@ async def run_agent_stream(
                     attempts = 1
                     result_for_model: dict = result
                 else:
-                    problems = validate_tool_args(tool, args)
-                    if problems:
+                    # Governance gates before any approval card (#409,
+                    # #410, #413, #414): killed tool/connector,
+                    # promoted allow/deny lists, MCP arg policy, and
+                    # a revoked agent identity all reject here.
+                    from app.services import governance_service as _gov2
+
+                    _gate = _gov2.tool_policy_block(agent, tool)
+                    _params = tool.get("parameters") or {}
+                    if not _gate:
+                        _gate = _gov2.kill_block_reason(
+                            db, str(agent.get("workspace_id") or ""), "tool",
+                            str(tool.get("id") or ""))
+                    if not _gate and _params.get("connector_connection_id"):
+                        _gate = _gov2.kill_block_reason(
+                            db, str(agent.get("workspace_id") or ""),
+                            "connector", str(_params["connector_connection_id"]))
+                    if not _gate and _params.get("mcp_arg_policy"):
+                        _problems = _gov2.check_arg_policy(
+                            _params["mcp_arg_policy"], args)
+                        if _problems:
+                            _gate = ("MCP argument policy rejected the call: "
+                                     + "; ".join(_problems))
+                    if not _gate and _gov2.agent_identity_revoked(
+                            db, str(agent.get("workspace_id") or ""),
+                            str(agent.get("id") or "")):
+                        _gate = ("agent identity revoked in incident mode; "
+                                 "the next call fails until it is restored")
+                    if _gate:
+                        result = {"ok": False, "error": _gate}
+                        attempts = 1
+                        status = "blocked"
+                        result_for_model = result
+                        run["delegation_chain"] = _gov2.extend_chain(
+                            run.get("delegation_chain") or [], "tool", fn_name)
+                    elif True:
+                        run["delegation_chain"] = _gov2.extend_chain(
+                            run.get("delegation_chain") or [], "tool", fn_name)
+                        problems = validate_tool_args(tool, args)
+                    if _gate:
+                        pass
+                    elif problems:
                         result = {"ok": False, "error": "Invalid tool arguments: " + "; ".join(problems)}
                         attempts = 1
                         result_for_model = result

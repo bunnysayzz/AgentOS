@@ -642,7 +642,7 @@ def reserve_budget(
             "user_id": str(user_id) if user_id else None,
             "run_id": str(run_id) if run_id else None,
             "parent_run_id": str(parent_run_id) if parent_run_id else None,
-            "amount_usd": round(estimate, 6),
+            "amount_usd": round(estimate, 8),
             "model": model,
             "expires_at": _iso(_now() + timedelta(seconds=RESERVATION_TTL_SECONDS)),
         })

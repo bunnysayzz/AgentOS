@@ -1452,6 +1452,7 @@ export type Mutation = {
   createWorkflowWebhookToken: CreateWorkflowWebhookTokenPayload;
   createWorkspace: Workspace;
   declineInvite: Invite;
+  delegateA2aTask: Scalars['JSON']['output'];
   deleteAgent: DeleteAgentPayload;
   deleteApiKey: DeleteApiKeyPayload;
   deleteArtifact: DeleteArtifactPayload;
@@ -1474,34 +1475,44 @@ export type Mutation = {
   demoChat: DemoChatPayload;
   disableMcpServer: McpServer;
   enableMcpServer: McpServer;
+  evidencePack: Scalars['JSON']['output'];
   executeEvaluationRun: EvaluationRun;
   executeTool: ToolExecuteResult;
   executeWorkflow: WorkflowExecution;
   fetchProviderModels: ProviderModels;
   fetchWorkspaceProviderModels: ProviderModels;
   firebaseSignin: AuthPayload;
+  ingestExternalTrace: Scalars['JSON']['output'];
   invokeConnectorAction: ConnectorActionResult;
   invokeMcpTool: InvokeMcpToolPayload;
+  killTarget: Scalars['JSON']['output'];
   localSignin: AuthPayload;
   localSignup: AuthPayload;
   logout: LogoutPayload;
   logoutAll: LogoutPayload;
   pauseAgentExecution: AgentExecution;
   pauseWorkflowExecution: WorkflowExecution;
+  promotePolicy: Scalars['JSON']['output'];
   publishAgent: Agent;
   putProviderConfig: ProviderConfig;
   putWorkspaceProviderOverride: WorkspaceProviderOverride;
+  reapproveMcpTool: Scalars['JSON']['output'];
+  reconcileCosts: Scalars['JSON']['output'];
   recordAbTestResult: AbTestResult;
   recordTelemetryEvent: TelemetryEvent;
   refreshMcpServer: McpServerRefreshResult;
   refreshSession: AuthPayload;
   resetDemo: DemoSeedPayload;
   resetUserTwoFactor: ResetUserTwoFactorPayload;
+  restoreAgentIdentity: Scalars['JSON']['output'];
+  restoreTarget: Scalars['JSON']['output'];
   resumeAgentExecution: AgentExecution;
   resumeWorkflowExecution: WorkflowExecution;
   retryFailedWebhookDeliveries: Array<WebhookDelivery>;
   retryWebhookDelivery: WebhookDelivery;
   retryWebhookLog: WebhookLog;
+  revokeAgentIdentity: Scalars['JSON']['output'];
+  rollbackPolicy: Scalars['JSON']['output'];
   rollbackPromptVersion: PromptVersion;
   rotateWebhookSecret: RotateWebhookSecretPayload;
   runAgent: RunInvocationPayload;
@@ -1511,6 +1522,7 @@ export type Mutation = {
   runTeam: RunInvocationPayload;
   seedDemo: DemoSeedPayload;
   seedMcpModels: SeedMcpModelsPayload;
+  simulatePolicy: Scalars['JSON']['output'];
   startAbTest: AbTest;
   startAgentExecution: AgentExecution;
   startWorkflowExecution: WorkflowExecution;
@@ -1765,6 +1777,13 @@ export type MutationDeclineInviteArgs = {
 };
 
 
+export type MutationDelegateA2aTaskArgs = {
+  agentId: Scalars['ID']['input'];
+  message: Scalars['String']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type MutationDeleteAgentArgs = {
   id: Scalars['ID']['input'];
   workspaceId: Scalars['ID']['input'];
@@ -1885,6 +1904,13 @@ export type MutationEnableMcpServerArgs = {
 };
 
 
+export type MutationEvidencePackArgs = {
+  dateFrom?: InputMaybe<Scalars['String']['input']>;
+  dateTo?: InputMaybe<Scalars['String']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type MutationExecuteEvaluationRunArgs = {
   runId: Scalars['ID']['input'];
   workspaceId: Scalars['ID']['input'];
@@ -1926,6 +1952,12 @@ export type MutationFirebaseSigninArgs = {
 };
 
 
+export type MutationIngestExternalTraceArgs = {
+  payload: Scalars['JSON']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type MutationInvokeConnectorActionArgs = {
   actionName: Scalars['String']['input'];
   connectionId: Scalars['ID']['input'];
@@ -1938,6 +1970,15 @@ export type MutationInvokeMcpToolArgs = {
   args?: InputMaybe<Scalars['JSON']['input']>;
   serverId: Scalars['ID']['input'];
   toolName: Scalars['String']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationKillTargetArgs = {
+  kind: Scalars['String']['input'];
+  reason?: InputMaybe<Scalars['String']['input']>;
+  targetId: Scalars['String']['input'];
+  targetName?: InputMaybe<Scalars['String']['input']>;
   workspaceId: Scalars['ID']['input'];
 };
 
@@ -1967,6 +2008,14 @@ export type MutationPauseWorkflowExecutionArgs = {
 };
 
 
+export type MutationPromotePolicyArgs = {
+  agentId?: InputMaybe<Scalars['ID']['input']>;
+  note?: InputMaybe<Scalars['String']['input']>;
+  policy: Scalars['JSON']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type MutationPublishAgentArgs = {
   id: Scalars['ID']['input'];
   workspaceId: Scalars['ID']['input'];
@@ -1982,6 +2031,23 @@ export type MutationPutProviderConfigArgs = {
 export type MutationPutWorkspaceProviderOverrideArgs = {
   input: ProviderConfigInput;
   provider: Scalars['String']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationReapproveMcpToolArgs = {
+  serverId: Scalars['ID']['input'];
+  toolName: Scalars['String']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationReconcileCostsArgs = {
+  date?: InputMaybe<Scalars['String']['input']>;
+  model?: InputMaybe<Scalars['String']['input']>;
+  provider: Scalars['String']['input'];
+  providerTotalUsd?: InputMaybe<Scalars['Float']['input']>;
+  thresholdPct?: Scalars['Float']['input'];
   workspaceId: Scalars['ID']['input'];
 };
 
@@ -2016,6 +2082,18 @@ export type MutationResetUserTwoFactorArgs = {
 };
 
 
+export type MutationRestoreAgentIdentityArgs = {
+  agentId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationRestoreTargetArgs = {
+  quarantineId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type MutationResumeAgentExecutionArgs = {
   autoRun?: Scalars['Boolean']['input'];
   id: Scalars['ID']['input'];
@@ -2043,6 +2121,17 @@ export type MutationRetryWebhookDeliveryArgs = {
 
 export type MutationRetryWebhookLogArgs = {
   id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationRevokeAgentIdentityArgs = {
+  agentId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationRollbackPolicyArgs = {
   workspaceId: Scalars['ID']['input'];
 };
 
@@ -2118,6 +2207,14 @@ export type MutationRunTeamArgs = {
   triggerSource?: InputMaybe<Scalars['String']['input']>;
   userId?: InputMaybe<Scalars['String']['input']>;
   webhookUrl?: InputMaybe<Scalars['String']['input']>;
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type MutationSimulatePolicyArgs = {
+  agentId?: InputMaybe<Scalars['ID']['input']>;
+  candidate: Scalars['JSON']['input'];
+  limit?: Scalars['Int']['input'];
   workspaceId: Scalars['ID']['input'];
 };
 
@@ -2569,12 +2666,15 @@ export type ProviderTestResult = {
 };
 
 export type Query = {
+  a2aTask: Scalars['JSON']['output'];
   abTest: AbTest;
   abTestResults: AbTestResults;
   abTestVariants: AbTestVariantCountedConnection;
   abTests: AbTestCountedConnection;
   adminSettings: AdminSettings;
   agent: Agent;
+  agentCard: Scalars['JSON']['output'];
+  agentIdentity: Scalars['JSON']['output'];
   agentRun: Run;
   agentRuns: RunCountedConnection;
   agents: AgentCountedConnection;
@@ -2598,6 +2698,7 @@ export type Query = {
   executionTrace: ExecutionTrace;
   galleryAgent: GalleryAgent;
   galleryAgents: GalleryAgentCountedConnection;
+  governance: Scalars['JSON']['output'];
   instanceMcpServers: McpServerCountedConnection;
   invites: InviteCountedConnection;
   mcpCalls: McpCallCountedConnection;
@@ -2670,6 +2771,12 @@ export type Query = {
 };
 
 
+export type QueryA2aTaskArgs = {
+  taskId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
 export type QueryAbTestArgs = {
   id: Scalars['ID']['input'];
   workspaceId: Scalars['ID']['input'];
@@ -2703,6 +2810,18 @@ export type QueryAbTestsArgs = {
 
 export type QueryAgentArgs = {
   id: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryAgentCardArgs = {
+  agentId: Scalars['ID']['input'];
+  workspaceId: Scalars['ID']['input'];
+};
+
+
+export type QueryAgentIdentityArgs = {
+  agentId: Scalars['ID']['input'];
   workspaceId: Scalars['ID']['input'];
 };
 
@@ -2860,6 +2979,11 @@ export type QueryGalleryAgentsArgs = {
   before?: InputMaybe<Scalars['String']['input']>;
   first?: InputMaybe<Scalars['Int']['input']>;
   last?: InputMaybe<Scalars['Int']['input']>;
+};
+
+
+export type QueryGovernanceArgs = {
+  workspaceId: Scalars['ID']['input'];
 };
 
 

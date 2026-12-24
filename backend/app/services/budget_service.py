@@ -178,10 +178,10 @@ def _summarize_rows(rows: list[dict], period: str, period_label: str, start_of_p
         "period": period,
         "period_label": period_label,
         "start_date": start_iso,
-        "total_cost_usd": round(total_cost, 6),
+        "total_cost_usd": round(total_cost, 8),
         "total_calls": total_calls,
         "total_tokens": total_tokens,
-        "by_model": {k: {**v, "cost_usd": round(v["cost_usd"], 6)} for k, v in by_model.items()},
+        "by_model": {k: {**v, "cost_usd": round(v["cost_usd"], 8)} for k, v in by_model.items()},
     }
 
 
@@ -289,7 +289,7 @@ def get_cost_breakdown(db: AnyDB, workspace_id: str, period: str = "monthly") ->
                 "name": name_for(db, key),
                 "calls": round(v["calls"], 2),
                 "tokens": round(v["tokens"]),
-                "cost_usd": round(v["cost_usd"], 6),
+                "cost_usd": round(v["cost_usd"], 8),
             }
             for key, v in bucket.items()
         ]
@@ -330,7 +330,7 @@ def get_cost_breakdown(db: AnyDB, workspace_id: str, period: str = "monthly") ->
         accepted = accepted_by_agent.get(str(row["agent_id"]), 0)
         row["accepted_runs"] = accepted
         row["cost_per_accepted_outcome_usd"] = (
-            round(row["cost_usd"] / accepted, 6) if accepted else None
+            round(row["cost_usd"] / accepted, 8) if accepted else None
         )
 
     return {
@@ -338,17 +338,17 @@ def get_cost_breakdown(db: AnyDB, workspace_id: str, period: str = "monthly") ->
         "rejected_runs": rejected_runs,
         "unmarked_completed_runs": unmarked_completed,
         "cost_per_accepted_outcome_usd": (
-            round(total_cost / accepted_runs, 6) if accepted_runs else None
+            round(total_cost / accepted_runs, 8) if accepted_runs else None
         ),
         "period": period,
         "period_label": period_label,
         "start_date": normalize_iso(start_of_period.isoformat()),
         "workspace_id": str(workspace_id),
-        "total_cost_usd": round(total_cost, 6),
+        "total_cost_usd": round(total_cost, 8),
         "total_calls": total_calls,
         "completed_runs": len(completed_runs),
         "cost_per_completed_run_usd": (
-            round(total_cost / len(completed_runs), 6) if completed_runs else None
+            round(total_cost / len(completed_runs), 8) if completed_runs else None
         ),
         "by_agent": by_agent_rows,
         "by_user": _sorted(by_user, "user_id", _user_display_name),
@@ -371,7 +371,7 @@ def get_agent_spend(db: AnyDB, workspace_id: str, agent_id: str, period: str = "
         (call.get("cost_usd") or 0)
         for call in rows
         if str(call.get("agent_id") or "") == str(agent_id)
-    ), 6)
+    ), 8)
 
 
 def get_user_spend(db: AnyDB, workspace_id: str, user_id: str, period: str = "monthly", rows: list[dict] | None = None) -> float:
@@ -386,7 +386,7 @@ def get_user_spend(db: AnyDB, workspace_id: str, user_id: str, period: str = "mo
         (call.get("cost_usd") or 0)
         for call in rows
         if str(call.get("user_id") or "") == str(user_id)
-    ), 6)
+    ), 8)
 
 
 def check_budget(db: AnyDB, workspace_id: str) -> dict:
@@ -466,7 +466,7 @@ def check_budget(db: AnyDB, workspace_id: str) -> dict:
         # unspent but blocks is explained, not mysterious.
         "active_reservations": {
             "count": len(held),
-            "amount_usd": round(sum(float(r.get("amount_usd") or 0.0) for r in held), 6),
+            "amount_usd": round(sum(float(r.get("amount_usd") or 0.0) for r in held), 8),
         },
     }
 

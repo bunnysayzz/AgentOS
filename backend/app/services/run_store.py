@@ -522,7 +522,7 @@ def ledger_usage(db: AnyDB, run_id: str) -> dict:
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
         "total_tokens": total_tokens,
-        "cost_usd": round(cost_usd, 6),
+        "cost_usd": round(cost_usd, 8),
         "failed_call_count": failed_call_count,
     }
 
@@ -563,7 +563,7 @@ def refresh_child_usage(db: AnyDB, run: dict) -> dict:
         child_prompt += usage["prompt_tokens"]
         child_completion += usage["completion_tokens"]
     run["child_tokens"] = child_tokens
-    run["child_cost_usd"] = round(child_cost, 6)
+    run["child_cost_usd"] = round(child_cost, 8)
     run["child_prompt_tokens"] = child_prompt
     run["child_completion_tokens"] = child_completion
     save_run(db, run)
@@ -638,6 +638,14 @@ def finish_run(
     # Final totals come from the ledger, not from the step sums the
     # row used to carry: a finished run reports its ledger spend.
     refresh_run_usage(db, run)
+    # Cost anomaly (#411): flag a run far above its agent p90 in the
+    # trace. Best effort, never blocks finishing.
+    try:
+        from app.services import governance_service
+
+        run["cost_anomaly"] = governance_service.run_cost_anomaly(db, run)
+    except Exception:  # noqa: BLE001
+        pass
     # T21 (G20): a finished or parked run exports its trace as OTel
     # spans. Best effort only: export never raises, and with the toggle
     # off it is a no-op, so runs behave exactly as before when OTel is
@@ -932,6 +940,13 @@ def public_run(run: dict, steps: list[dict] | None = None, child_runs: list[dict
             if str(k).isdigit()
         ),
         "tool_verification": run.get("tool_verification"),
+        # Batch 10: delegation chain, identity metadata (never the
+        # token), external trace mark, cost anomaly flag.
+        "delegation_chain": run.get("delegation_chain"),
+        "agent_identity": run.get("agent_identity"),
+        "external": bool(run.get("external")),
+        "source": run.get("source"),
+        "cost_anomaly": run.get("cost_anomaly"),
         "output_validation": run.get("output_validation"),
         "citations": run.get("citations"),
         "receipts": build_receipts(run, steps),

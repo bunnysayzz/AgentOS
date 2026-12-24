@@ -2,6 +2,31 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.51 - 2026-12-24
+
+- Governance batch (#409 to #414). MCP firewall: tool name,
+  description and schema are pinned by hash on connect and refresh;
+  a changed tool blocks runs with the diff shown until an admin
+  re-approves, and per-tool argument policy (allowlist, range,
+  regex) rejects before any approval card. Policy simulator:
+  dry-run a candidate budget, approval mode and tool allow/deny
+  policy on past runs with would-block, would-park, would-approve,
+  money saved and flipping runs, then promote with a version note
+  or roll back. Cost truth: cache read, cache write and reasoning
+  buckets price separately, sub-cent precision everywhere, manual
+  reconcile against the provider bill with variance flags and
+  honest unknown, cost anomaly flags over agent p90. Interop: A2A
+  agent card and delegated tasks with an API key under the same
+  budget and approval gate, OTel GenAI trace ingest marked
+  external; AG-UI stream and import by card URL are a later slice.
+  Incident mode: kill switch per agent, tool, connector and API
+  key with parked approvals expiring, quarantine with one-click
+  restore, evidence pack export with secrets redacted and a
+  checksum. Per-agent identity: short-lived signed tokens,
+  attenuated scopes, delegation chain in the trace, one-click
+  revoke. Panel on the Budget page and the agent Publish tab.
+  Details: docs/GOVERNANCE.md.
+
 ## v0.4.50 - 2026-12-24
 
 - Usecase proper: demo agents carry their real tools (Code Reviewer

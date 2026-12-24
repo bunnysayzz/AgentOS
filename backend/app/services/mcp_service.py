@@ -676,6 +676,7 @@ def _record_call(
     user_id: str | None = None,
     ab_variant_id: str | None = None,
     tool_names: list[str] | None = None,
+    cost_breakdown: dict | None = None,
 ) -> dict:
     """Persist an LLM call record to Firestore.
 
@@ -715,6 +716,7 @@ def _record_call(
         # Empty for a plain answer; the breakdown splits the call cost
         # evenly across the distinct names.
         "tool_names": sorted({str(t) for t in (tool_names or []) if t}),
+        "cost_breakdown": cost_breakdown,
         "duration_ms": duration_ms,
         "is_cached": False,
         "is_error": is_error,
@@ -1035,6 +1037,8 @@ async def _call_anthropic(
     if tool_calls and finish == "tool_use":
         finish = "tool_calls"
     usage = data.get("usage") or {}
+    cache_read = int(usage.get("cache_read_input_tokens") or 0)
+    cache_write = int(usage.get("cache_creation_input_tokens") or 0)
     return {
         "id": data.get("id"),
         "choices": [{
@@ -1047,9 +1051,13 @@ async def _call_anthropic(
             "finish_reason": finish,
         }],
         "usage": {
-            "prompt_tokens": usage.get("input_tokens", 0),
+            # Anthropic reports cache buckets beside input_tokens;
+            # fold them in so buckets are subsets of the total.
+            "prompt_tokens": usage.get("input_tokens", 0) + cache_read + cache_write,
             "completion_tokens": usage.get("output_tokens", 0),
-            "total_tokens": usage.get("input_tokens", 0) + usage.get("output_tokens", 0),
+            "total_tokens": usage.get("input_tokens", 0) + cache_read + cache_write + usage.get("output_tokens", 0),
+            "cache_read_tokens": cache_read,
+            "cache_write_tokens": cache_write,
         },
     }
 
@@ -1132,6 +1140,7 @@ async def _call_google(
     elif finish not in ("stop", "tool_calls", "length"):
         finish = "stop"
     usage = data.get("usageMetadata", {})
+    thoughts = int(usage.get("thoughtsTokenCount") or 0)
     return {
         "id": f"gemini-{datetime.now(timezone.utc).timestamp()}",
         "choices": [{
@@ -1145,8 +1154,10 @@ async def _call_google(
         }],
         "usage": {
             "prompt_tokens": usage.get("promptTokenCount", 0),
-            "completion_tokens": usage.get("candidatesTokenCount", 0),
+            "completion_tokens": usage.get("candidatesTokenCount", 0) + thoughts,
             "total_tokens": usage.get("totalTokenCount", 0),
+            "cache_read_tokens": int(usage.get("cachedContentTokenCount") or 0),
+            "reasoning_tokens": thoughts,
         },
     }
 
@@ -1942,6 +1953,7 @@ async def route(
                     for tc in (message.get("tool_calls") or [])
                     if isinstance(tc, dict)
                 ],
+                cost_breakdown=priced.get("breakdown"),
             )
             # Ledger row landed: real spend counts now, the held
             # estimate must stop counting.
@@ -2657,12 +2669,12 @@ async def get_cost_summary(
     total_cost = float(sum(r.get("cost_usd") or 0 for r in rows))
 
     return {
-        "total_cost_usd": round(total_cost, 4),
+        "total_cost_usd": round(total_cost, 8),
         "total_prompt_tokens": total_prompt,
         "total_completion_tokens": total_completion,
         "total_tokens": total_tokens,
         "total_calls": total_calls,
-        "avg_cost_per_call": round(total_cost / total_calls, 6) if total_calls > 0 else 0,
+        "avg_cost_per_call": round(total_cost / total_calls, 8) if total_calls > 0 else 0,
         "period_days": days,
     }
 
@@ -2684,7 +2696,7 @@ async def get_cost_by_provider(
         entry["tokens"] += r.get("total_tokens") or 0
         entry["cost_usd"] += r.get("cost_usd") or 0
     result = [
-        {"provider": k, "calls": v["calls"], "tokens": v["tokens"], "cost_usd": round(v["cost_usd"], 4)}
+        {"provider": k, "calls": v["calls"], "tokens": v["tokens"], "cost_usd": round(v["cost_usd"], 8)}
         for k, v in agg.items()
     ]
     result.sort(key=lambda x: x["cost_usd"], reverse=True)
@@ -2708,7 +2720,7 @@ async def get_cost_by_model(
         entry["tokens"] += r.get("total_tokens") or 0
         entry["cost_usd"] += r.get("cost_usd") or 0
     result = [
-        {"model": k[0], "provider": k[1], "calls": v["calls"], "tokens": v["tokens"], "cost_usd": round(v["cost_usd"], 4)}
+        {"model": k[0], "provider": k[1], "calls": v["calls"], "tokens": v["tokens"], "cost_usd": round(v["cost_usd"], 8)}
         for k, v in agg.items()
     ]
     result.sort(key=lambda x: x["cost_usd"], reverse=True)

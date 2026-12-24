@@ -222,6 +222,15 @@ def verify_api_key(
                     continue
             except Exception:
                 continue
+        # Incident kill switch (#413): a killed key fails next call.
+        try:
+            from app.services import governance_service
+
+            if governance_service.quarantine_for(
+                    db, row.get("workspace_id"), "api_key", str(row["id"])):
+                continue
+        except Exception:
+            pass
         if required_scopes:
             require_key_scopes(row, *required_scopes)
         row["last_used_at"] = now.isoformat()

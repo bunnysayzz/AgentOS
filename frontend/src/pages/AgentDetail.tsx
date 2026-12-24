@@ -22,6 +22,7 @@ import RunSchedules from '@/components/RunSchedules'
 import AgentImprovements from '@/components/AgentImprovements'
 import { AgentHistoryCompare } from '@/components/AgentSkills'
 import RunList, { type PublicRun } from '@/components/RunList'
+import GovernancePanel from '@/components/GovernancePanel'
 import { postRunOutcome } from '@/api/runOutcome'
 import DraftReview from '@/components/DraftReview'
 import { toast } from '@/stores/toastStore'
@@ -823,6 +824,9 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
       )}
 
       {/* ── Publish Tab ── */}
+      {agentDetailTab === 'publish' && !isGuest && (
+        <GovernancePanel wsId={wsId} agentId={agent.id} />
+      )}
       {agentDetailTab === 'publish' && !isGuest && (
         <DraftReview
           title="Draft and publish changes"

@@ -143,6 +143,8 @@ def _public_server(row: dict) -> dict:
         "enabled": row.get("enabled", True),
         "tool_count": row.get("tool_count"),
         "tools": row.get("tools"),
+        "tool_pins": row.get("tool_pins") or {},
+        "tool_arg_policies": row.get("tool_arg_policies") or {},
         "health": health_state(row.get("last_tested_at"), row.get("last_error")),
         "last_tested_at": row.get("last_tested_at"),
         "last_error": row.get("last_error"),
@@ -667,14 +669,20 @@ async def test_custom_mcp_server(db: AnyDB, server: dict) -> dict:
     except Exception as e:
         tools, message, success, error = [], str(e), False, str(e)
     fresh = db.get(CUSTOM_MCP_SERVERS, server_id)
+    changed_tools: list[str] = []
     if fresh is not None:
         fresh["last_tested_at"] = datetime.now(timezone.utc).isoformat()
         fresh["last_error"] = error
         fresh["tool_count"] = len(tools) if success else fresh.get("tool_count")
         fresh["tools"] = tools if success else fresh.get("tools")
+        if success:
+            from app.services import governance_service
+
+            changed_tools = governance_service.apply_tool_pins(db, fresh, tools)
         fresh["updated_at"] = now_iso()
         db.set(CUSTOM_MCP_SERVERS, server_id, fresh)
-    return {"server_id": server_id, "success": success, "message": message, "tools": tools}
+    return {"server_id": server_id, "success": success, "message": message,
+            "tools": tools, "changed_tools": changed_tools}
 
 
 # ─── Refresh (T-24: MCP tool lists go stale) ─────────────────────
@@ -778,6 +786,10 @@ async def refresh_server_tools(
     fresh["tool_count"] = len(tools)
     fresh["last_tested_at"] = datetime.now(timezone.utc).isoformat()
     fresh["last_error"] = None
+    from app.services import governance_service
+
+    pin_changed = governance_service.apply_tool_pins(db, fresh, tools)
+    changed = sorted(set(changed) | set(pin_changed))
     fresh["updated_at"] = now_iso()
     db.set(CUSTOM_MCP_SERVERS, server_id, fresh)
     return {
@@ -827,6 +839,17 @@ async def call_custom_mcp_tool(
     if _row_workspace(server) is not None and workspace_id is not None:
         if str(_row_workspace(server)) != str(workspace_id):
             return {"ok": False, "error": "MCP server belongs to another workspace"}
+    from app.services import governance_service
+
+    blocked = governance_service.mcp_tool_block_reason(
+        db, server, tool_name, args or {})
+    if blocked:
+        return {"ok": False, "error": blocked}
+    killed = governance_service.kill_block_reason(
+        db, workspace_id or _row_workspace(server), "tool",
+        f"mcp:{server_id}:{tool_name}")
+    if killed:
+        return {"ok": False, "error": killed}
     transport = server.get("transport") or "streamable-http"
     try:
         if transport == "stdio":
@@ -1010,6 +1033,17 @@ async def list_enabled_mcp_tools(
             name = tool.get("name")
             if not name:
                 continue
+            pin = (row.get("tool_pins") or {}).get(name) or {}
+            if pin.get("status") == "changed":
+                unavailable.append({
+                    "server_id": str(row["id"]),
+                    "server_name": row.get("name"),
+                    "error": (
+                        f"MCP tool '{name}' changed since approval and "
+                        "is blocked until an admin re-approves it"
+                    ),
+                })
+                continue
             tools.append({
                 "id": f"mcp:{row['id']}:{name}",
                 "slug": name,
@@ -1025,6 +1059,8 @@ async def list_enabled_mcp_tools(
                 "parameters": {
                     "mcp_server_id": row["id"],
                     "mcp_tool_name": name,
+                    "mcp_arg_policy": (row.get("tool_arg_policies") or {}).get(name),
+                    "mcp_pin_hash": pin.get("hash"),
                 },
             })
     return tools, unavailable

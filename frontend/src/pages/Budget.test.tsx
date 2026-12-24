@@ -195,7 +195,7 @@ describe('Budget headline counts (B8)', () => {
 })
 
 describe('Budget spend formatting', () => {
-  it('headline and breakdown agree: sub-cent spend reads $0.00 in both', async () => {
+  it('headline and breakdown agree: sub-cent spend keeps precision in both (#411)', async () => {
     // The audit's case: a $0.000019 run while the headline said $0.0000.
     mockBudget(
       {
@@ -216,10 +216,12 @@ describe('Budget spend formatting', () => {
     )
     renderBudget()
     await waitFor(() => expect(screen.getByText('agentrouter/deepseek/deepseek-v4-flash')).toBeInTheDocument())
-    // This Month, Today, and the by-model row all read $0.00.
-    expect(screen.getAllByText('$0.00')).toHaveLength(3)
-    expect(screen.queryByText('$0.0000')).not.toBeInTheDocument()
-    expect(screen.queryByText('$0.000019')).not.toBeInTheDocument()
+    // A real sub-cent cost never rounds to $0.00 (#411): This Month
+    // reads $0.00002, the by-model row reads $0.000019, and only the
+    // genuinely empty Today card reads $0.00.
+    expect(screen.getAllByText('$0.00002')).toHaveLength(1)
+    expect(screen.getByText('$0.000019')).toBeInTheDocument()
+    expect(screen.getAllByText('$0.00')).toHaveLength(1)
   })
 
   it('past $0.01 the headline shows real precision', async () => {

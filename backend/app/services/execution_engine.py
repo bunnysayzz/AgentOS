@@ -1830,7 +1830,7 @@ async def _workflow_ledger_spend(db: AnyDB, execution: dict) -> tuple[float, int
     _add(db.query(mcp_service.LLM_CALLS, "execution_id", str(execution["id"])))
     for run_id in await _workflow_linked_run_ids(db, execution):
         _add(db.query(mcp_service.LLM_CALLS, "trace_id", run_id))
-    return round(cost, 6), tokens
+    return round(cost, 8), tokens
 
 
 async def _run_workflow_guardrail(
@@ -3513,13 +3513,13 @@ async def _workflow_finish_totals(db: AnyDB, execution: dict) -> dict:
             )
             other_cost += gnode.get("cost_usd") or 0.0
         return {
-            "total_cost_usd": round(child_cost + other_cost, 6),
+            "total_cost_usd": round(child_cost + other_cost, 8),
             "total_tokens": child_tokens + other_tokens,
             "total_duration_ms": stats.get("total_duration_ms") or 0,
         }
     except Exception:
         return {
-            "total_cost_usd": round(child_cost, 6),
+            "total_cost_usd": round(child_cost, 8),
             "total_tokens": child_tokens,
             "total_duration_ms": 0,
         }
