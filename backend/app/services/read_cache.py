@@ -31,9 +31,11 @@ Honest limit, same as the circuit breaker: state lives in this
 process only. On a multi-worker deploy each worker caches on its own.
 The live app runs one Heroku Eco dyno (one process) today, so that is
 the real behavior. The TTL is deliberately short (60s). A payload
-served from cache reports ``stale: True`` with its ``cached_at``:
-only a payload computed by this request reports ``stale: False``,
-so old counts never claim to be fresh. A finished run invalidates
+served from cache inside the TTL reports ``stale: False`` with
+``from_cache: True`` and its ``cached_at``; ``stale: True`` is
+reserved for an expired entry served because the fresh fetch
+failed, so a seconds-old cached payload never claims to be stale
+and an old one never claims to be fresh. A finished run invalidates
 the cache (see ``run_store.finish_run``), so the dashboard syncs
 with the run instead of showing pre-run counts for the rest of
 the TTL.
@@ -141,10 +143,11 @@ def _stale_entry(key: str) -> dict | None:
         return _cache.get(key)
 
 
-def _stamped_copy(entry: dict, *, stale: bool) -> dict:
+def _stamped_copy(entry: dict, *, stale: bool, from_cache: bool = True) -> dict:
     """A caller-owned copy of a cached value, marked fresh or stale."""
     value = copy.deepcopy(entry["value"])
     value["stale"] = stale
+    value["from_cache"] = from_cache
     value["cached_at"] = entry["cached_at_iso"]
     return value
 
@@ -158,7 +161,7 @@ def _store(key: str, value: dict) -> dict:
     }
     with _cache_lock:
         _cache[key] = entry
-    return _stamped_copy(entry, stale=False)
+    return _stamped_copy(entry, stale=False, from_cache=False)
 
 
 async def _fetch_with_resilience(
@@ -245,11 +248,10 @@ async def cached_read(
     """
     fresh = _fresh_entry(key)
     if fresh is not None:
-        # Inside the TTL, but still a copy of an older compute: counts
-        # may already be behind a write this process did not see.
-        # Say so. stale=False is only for a payload this request
-        # just computed.
-        return _stamped_copy(fresh, stale=True)
+        # Inside the TTL: fresh by the cache contract, and honest
+        # about being a copy via from_cache + cached_at. stale=True
+        # only when an expired entry is served after a failed fetch.
+        return _stamped_copy(fresh, stale=False)
 
     loop = asyncio.get_running_loop()
     task = _inflight.get(key)

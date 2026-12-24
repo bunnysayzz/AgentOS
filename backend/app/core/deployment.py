@@ -220,7 +220,7 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "artifact_max_size_mb": 10,
         "telemetry_retention_days": 90,
         "audit_retention_days": 90,
-        "instance_name": "AgentOS Studio",
+        "instance_name": "AgentOS",
         "instance_tagline": "",
         "demo_reset_enabled": True,
         "sso_enabled": False,
@@ -249,7 +249,7 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "artifact_max_size_mb": 10,
         "telemetry_retention_days": 90,
         "audit_retention_days": 90,
-        "instance_name": "AgentOS Studio",
+        "instance_name": "AgentOS",
         "instance_tagline": "",
         "demo_reset_enabled": True,
         "sso_enabled": False,
@@ -278,7 +278,7 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "artifact_max_size_mb": 10,
         "telemetry_retention_days": 90,
         "audit_retention_days": 90,
-        "instance_name": "AgentOS Studio",
+        "instance_name": "AgentOS",
         "instance_tagline": "",
         "demo_reset_enabled": True,
         "sso_enabled": False,
@@ -307,7 +307,7 @@ MODE_DEFAULTS: dict[str, dict[str, Any]] = {
         "artifact_max_size_mb": 10,
         "telemetry_retention_days": 90,
         "audit_retention_days": 90,
-        "instance_name": "AgentOS Studio",
+        "instance_name": "AgentOS",
         "instance_tagline": "",
         "demo_reset_enabled": True,
         "sso_enabled": False,
@@ -525,6 +525,12 @@ def get_effective_settings(db=None) -> dict[str, Any]:
             resolved[key] = {"value": _coerce(key, stored[key]), "source": "saved"}
         else:
             resolved[key] = {"value": defaults[key], "source": "default"}
+    # Product name is AgentOS. The old default instance name was
+    # saved into stored settings on existing installs, so an exact
+    # match is the legacy default, not an operator choice, and
+    # resolves to the current default. Any other saved name stands.
+    if resolved.get("instance_name", {}).get("value") == "AgentOS Studio":
+        resolved["instance_name"] = {"value": "AgentOS", "source": "default"}
     if local:
         for key in ("guest_enabled", "demo_enabled", "registration_open"):
             resolved[key] = {"value": False, "source": "local-mode"}

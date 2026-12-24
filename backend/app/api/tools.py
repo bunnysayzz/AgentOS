@@ -303,6 +303,36 @@ async def execute_tool_endpoint(
     )
 
 
+@router.post("/workspaces/{workspace_id}/tools/design-check")
+async def design_check(
+    body: dict,
+    workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
+    db: AnyDB = Depends(get_db),
+):
+    """Lint an unsaved tool draft: score, issues, safety metadata.
+
+    The tool form calls this as the author types so name,
+    description, schema, approval and retry problems show before
+    save, not after a failed run. Nothing is stored or executed;
+    auth config in the draft is ignored, never echoed.
+    """
+    from app.services import function_design
+
+    draft = {
+        key: body.get(key)
+        for key in (
+            "id", "name", "slug", "description", "tool_type",
+            "schema_definition", "parameters", "retry_config", "tags",
+        )
+    }
+    peers, _total = await tool_service.list_workspace_tools(
+        db, str(workspace.id), page_size=200
+    )
+    report = function_design.lint_tool_design(draft, peers=peers)
+    report["schema_problems"] = agent_runtime.validate_tool_schema(draft)
+    return report
+
+
 @router.post("/workspaces/{workspace_id}/tools/github-search/test-connection")
 async def test_github_search_connection(
     workspace: WorkspaceRow = Depends(workspace_access(minimum_role=MembershipRole.MEMBER)),
@@ -402,6 +432,24 @@ async def require_tool_edit_permission(
 async def get_tool(tool: dict = Depends(get_tool_for_read)):
     """Get a tool by ID."""
     return ToolResponse.model_validate(tool)
+
+
+@router.get("/tools/{tool_id}/design")
+async def get_tool_design(
+    tool: dict = Depends(get_tool_for_read),
+    db: AnyDB = Depends(get_db),
+):
+    """Function design report for one saved tool, peers included so
+    confusable names are flagged against the workspace set."""
+    from app.services import function_design
+
+    peers = []
+    workspace_id = tool.get("workspace_id") if isinstance(tool, dict) else getattr(tool, "workspace_id", None)
+    if workspace_id:
+        peers, _total = await tool_service.list_workspace_tools(
+            db, str(workspace_id), page_size=200
+        )
+    return function_design.lint_tool_design(dict(tool), peers=peers)
 
 
 @router.patch("/tools/{tool_id}", response_model=ToolResponse)

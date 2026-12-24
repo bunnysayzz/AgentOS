@@ -217,6 +217,7 @@ export default function RunList({
   onMakeTest,
   onFork,
   onOutcome,
+  onSaveSkill,
 }: {
   runs: PublicRun[]
   /** Fetch the full trace (steps + child runs) for a run id. */
@@ -228,6 +229,8 @@ export default function RunList({
   /** Mark a completed run accepted/rejected, or clear with null.
       Resolves with the updated run when the API returns one. */
   onOutcome?: (runId: string, outcome: RunOutcome | null) => Promise<PublicRun | void>
+  /** Save a completed run as a reusable workspace skill. */
+  onSaveSkill?: (runId: string) => void
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [traces, setTraces] = useState<Record<string, PublicRun>>({})
@@ -342,10 +345,11 @@ export default function RunList({
                     />
                   </div>
                 )}
-                {(onReplay || onMakeTest) && run.status !== 'running' && run.status !== 'pending' && (
+                {(onReplay || onMakeTest || (onSaveSkill && run.status === 'completed')) && run.status !== 'running' && run.status !== 'pending' && (
                   <div className="flex gap-2 flex-wrap">
                     {onReplay && <button type="button" className="btn-secondary text-xs px-2 py-1" onClick={() => onReplay(run.run_id)}>Replay run</button>}
                     {onMakeTest && <button type="button" className="btn-secondary text-xs px-2 py-1" onClick={() => onMakeTest(run.run_id)}>Make test from run</button>}
+                    {onSaveSkill && run.status === 'completed' && <button type="button" className="btn-secondary text-xs px-2 py-1" onClick={() => onSaveSkill(run.run_id)}>Save as skill</button>}
                   </div>
                 )}
                 {full.receipts && <RunReceipts run={full} />}

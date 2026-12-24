@@ -105,7 +105,7 @@ export default function VerifyEmail() {
   }
 
   return (
-    <AuthLayout eyebrow="AgentOS Studio | one last step" title={verified ? 'Email verified!' : 'Verify your email'} subtitle={verified ? 'Your account is ready. Taking you to your dashboard…' : 'We sent a verification link to your inbox.'}
+    <AuthLayout eyebrow="AgentOS | one last step" title={verified ? 'Email verified!' : 'Verify your email'} subtitle={verified ? 'Your account is ready. Taking you to your dashboard…' : 'We sent a verification link to your inbox.'}
       footer={(
           <div className="flex items-center justify-center gap-1.5 mt-5 text-xs text-surface-500">
             <AlertCircleIcon size={12} />

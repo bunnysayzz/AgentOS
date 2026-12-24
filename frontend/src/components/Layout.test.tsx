@@ -47,7 +47,7 @@ function mockBackend() {
     }
     return Promise.resolve({ data: [] })
   })
-  ;(fetchSetupStatus as any).mockResolvedValue({ instance_name: 'AgentOS Studio', instance_tagline: '' })
+  ;(fetchSetupStatus as any).mockResolvedValue({ instance_name: 'AgentOS', instance_tagline: '' })
   ;(fetchDemoWorkspace as any).mockResolvedValue({
     id: 'demo-new',
     name: 'Demo Workspace',
@@ -260,7 +260,7 @@ describe('Layout document titles', () => {
     renderLayoutAt(path)
 
     await waitFor(() => {
-      expect(document.title).toBe(`${label} · AgentOS Studio`)
+      expect(document.title).toBe(`${label} · AgentOS`)
     })
   })
 })

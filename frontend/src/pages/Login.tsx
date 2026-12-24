@@ -80,7 +80,7 @@ export default function Login() {
   // so this page sets its own or the tab keeps the previous page's
   // title ("Providers · AgentOS Studio") after a redirect here.
   useEffect(() => {
-    document.title = 'Sign in · AgentOS Studio'
+    document.title = 'Sign in · AgentOS'
   }, [])
 
   const navigate = useNavigate()

@@ -55,16 +55,16 @@ describe('Sidebar brand link', () => {
     queryClient.clear()
     vi.clearAllMocks()
     ;(api.get as any).mockResolvedValue({ data: [] })
-    ;(fetchSetupStatus as any).mockResolvedValue({ instance_name: 'AgentOS Studio', instance_tagline: '' })
+    ;(fetchSetupStatus as any).mockResolvedValue({ instance_name: 'AgentOS', instance_tagline: '' })
     // Demo mode off for this test, so no demo workspace merges in.
     ;(fetchDemoWorkspace as any).mockRejectedValue({ response: { status: 403 } })
   })
 
-  it('links the AgentOS Studio brand home and clicking it navigates to /', async () => {
+  it('links the AgentOS brand home and clicking it navigates to /', async () => {
     const user = userEvent.setup()
     renderSidebar()
 
-    const brandLink = await screen.findByRole('link', { name: 'AgentOS Studio - home' })
+    const brandLink = await screen.findByRole('link', { name: 'AgentOS - home' })
     expect(brandLink).toHaveAttribute('href', '/')
     expect(screen.getByTestId('location')).toHaveTextContent('/agents')
 

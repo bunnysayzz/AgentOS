@@ -85,6 +85,9 @@ class AgentResponse(AgentBase):
     warnings: list[str] = []
     # Gallery clone warnings (tools/prompt/secrets not copied).
     clone_warnings: list[str] = []
+    # Previous comparable configs, oldest first, capped at 20.
+    # Written by update_agent when a behaviour field actually changes.
+    config_history: list[dict] = []
 
     model_config = {"from_attributes": True}
 

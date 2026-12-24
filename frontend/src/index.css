@@ -720,12 +720,22 @@ body,
   animation: fade-up 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* Smoothness: reserve the scrollbar gutter so content never jumps
+   sideways when a page grows past one screen, and keep anchor
+   scrolling smooth only for people who did not ask for less motion. */
+html { scrollbar-gutter: stable; }
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
   .grain { animation: none; }
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }

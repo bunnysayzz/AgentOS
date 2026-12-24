@@ -189,13 +189,35 @@ def _seed_demo_log_events(db: AnyDB, workspace_id: str) -> None:
     External sinks are off on the demo by default, nothing is seeded
     into log_sinks."""
     try:
-        if db.query(LOG_EVENTS, "workspace_id", workspace_id):
+        existing = db.query(LOG_EVENTS, "workspace_id", workspace_id)
+        if existing:
+            # Repair rows seeded by older builds: the seed claimed a
+            # completed run the dashboard rightly counted as 0, and
+            # carried the app_version of the day they were seeded.
+            # Seed rows are identified by their exact messages; real
+            # run events are never touched.
+            from app.core.config import settings
+
+            for row in existing:
+                changed = False
+                if row.get("message") == "Demo run completed":
+                    row["event_type"] = "demo.workspace.ready"
+                    row["message"] = "Demo workspace seeded"
+                    changed = True
+                if row.get("message") in (
+                    "Demo workspace ready", "Demo workspace seeded",
+                    "Demo budget check passed",
+                ) and row.get("app_version") != settings.VERSION:
+                    row["app_version"] = settings.VERSION
+                    changed = True
+                if changed:
+                    db.set(LOG_EVENTS, str(row["id"]), dict(row))
             return
         from app.services import log_service
 
         for event_type, component, message in (
             ("app.started", "app", "Demo workspace ready"),
-            ("agent.run.completed", "runs", "Demo run completed"),
+            ("demo.workspace.ready", "runs", "Demo workspace seeded"),
             ("budget.checked", "budget", "Demo budget check passed"),
         ):
             log_service.emit(
@@ -216,7 +238,7 @@ async def ensure_demo_workspace(db: AnyDB) -> dict:
     a no-op once the backfill has run.
     """
     existing = await get_demo_workspace(db)
-    if existing is not None and existing.get("demo_presets_version"):
+    if existing is not None and existing.get("demo_presets_version") == DEMO_PRESETS_VERSION:
         _seed_demo_log_events(db, str(existing["id"]))
         return existing
     async with _get_demo_seed_lock():
@@ -1464,7 +1486,7 @@ async def seed_demo_workspace(
 # deliberately not seeded as a connection; the catalog is already
 # guest readable and a fake connected row would invent credentials.
 
-DEMO_PRESETS_VERSION = 1
+DEMO_PRESETS_VERSION = 2
 
 # (workflow name, description, [(node id, node name, agent name, depends_on)])
 DEMO_EXTRA_WORKFLOWS: list[tuple[str, str, list[tuple[str, str, str, list[str]]]]] = [
@@ -1631,7 +1653,7 @@ async def _backfill_demo_presets(
     deploy comes back. Items whose preset agent was deleted from a
     signed-in copy are skipped, never recreated behind the owner.
     """
-    if not force and ws.get("demo_presets_version"):
+    if not force and ws.get("demo_presets_version") == DEMO_PRESETS_VERSION:
         return []
     ws_id = str(ws["id"])
     created: list[str] = []

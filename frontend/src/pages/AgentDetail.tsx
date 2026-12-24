@@ -20,6 +20,7 @@ import ChatInterface from '@/components/ChatInterface'
 import TabBar, { type TabItem } from '@/components/TabBar'
 import RunSchedules from '@/components/RunSchedules'
 import AgentImprovements from '@/components/AgentImprovements'
+import { AgentHistoryCompare } from '@/components/AgentSkills'
 import RunList, { type PublicRun } from '@/components/RunList'
 import { postRunOutcome } from '@/api/runOutcome'
 import DraftReview from '@/components/DraftReview'
@@ -35,6 +36,7 @@ interface Agent {
   status: string; model_name: string; model_provider?: string;
   tool_ids?: string[]; config?: AgentConfig; created_at: string;
   published?: boolean; published_at?: string | null; clone_warnings?: string[]
+  version?: number; config_history?: import('@/components/AgentSkills').AgentConfigHistoryEntry[]
 }
 
 interface Tool {
@@ -689,6 +691,12 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
                 throw err
               }
             }}
+            onSaveSkill={async (runId) => {
+              try {
+                const r = await api.post(`/workspaces/${wsId}/skills/from-run`, { run_id: runId })
+                toast.success('Skill saved', `${r.data.name || 'Skill'} is in the Agents page skills list. Secrets were not copied.`)
+              } catch (err) { toast.error('Save skill failed', apiErrorDetail(err)) }
+            }}
             onMakeTest={async (runId) => {
               try {
                 const r = await api.post(`/workspaces/${wsId}/agents/${agentId}/runs/${runId}/make-test-case`, {})
@@ -701,6 +709,8 @@ function AgentDetailContent({ wsId }: { wsId: string }) {
         <div className="glass-panel p-5">
           <RunSchedules wsId={wsId} targetType="agent" targetId={agentId || ''} targetName={agent?.name} />
         </div>
+
+        {agent && <AgentHistoryCompare agent={agent} />}
 
         <div className="glass-panel p-5">
           <AgentImprovements wsId={wsId} agentId={agentId || ''} />

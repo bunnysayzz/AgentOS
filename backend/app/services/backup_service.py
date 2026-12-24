@@ -140,7 +140,11 @@ def create_backup(db: AnyDB, created_by: str | None = None) -> dict:
 def backup_status(db: AnyDB) -> dict:
     """What the Admin page shows: key fingerprint, last backup, guidance."""
     last = db.get(SYSTEM_STATE, "last_backup") or {}
+    scheduled_last = db.get(SYSTEM_STATE, "last_scheduled_backup") or {}
     return {
+        "scheduled": scheduled_backup_config(),
+        "last_scheduled_backup_at": scheduled_last.get("created_at"),
+        "last_scheduled_backup_path": scheduled_last.get("path"),
         "encryption_key_fingerprint": key_fingerprint(),
         "app_version": settings.VERSION,
         "collections": list(BACKUP_COLLECTIONS),
@@ -264,3 +268,75 @@ def restore_backup(
         "deleted_rows": deleted,
         "key_matches_this_install": report["key_matches_this_install"],
     }
+
+
+def scheduled_backup_config() -> dict:
+    """Operator schedule from env, as the Admin page shows it."""
+    interval = float(settings.AGENTOS_BACKUP_INTERVAL_HOURS or 0)
+    return {
+        "enabled": interval > 0,
+        "interval_hours": interval,
+        "directory": settings.AGENTOS_BACKUP_DIR or None,
+        "keep": max(1, int(settings.AGENTOS_BACKUP_KEEP or 7)),
+        "note": (
+            "Scheduled backups write to AGENTOS_BACKUP_DIR. That "
+            "directory must be durable storage you control; on an "
+            "ephemeral host the files vanish on deploy."
+            if interval > 0
+            else "Set AGENTOS_BACKUP_INTERVAL_HOURS and "
+            "AGENTOS_BACKUP_DIR to enable scheduled backups."
+        ),
+    }
+
+
+def maybe_run_scheduled_backup(db: AnyDB, now=None) -> dict:
+    """Write a scheduled backup when due. Never raises.
+
+    Due means the interval passed since the last scheduled run
+    recorded in system_state, so restarts and extra scheduler
+    processes do not each write one. The file is the same
+    checksummed backup the manual download produces; old files
+    beyond the keep count are pruned, newest first.
+    """
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path
+
+    config = scheduled_backup_config()
+    if not config["enabled"]:
+        return {"skipped": True, "reason": "disabled"}
+    if not config["directory"]:
+        return {"skipped": True, "reason": "AGENTOS_BACKUP_DIR not set"}
+    now = now or datetime.now(timezone.utc)
+    try:
+        last = db.get(SYSTEM_STATE, "last_scheduled_backup") or {}
+        last_at = last.get("created_at")
+        if last_at:
+            parsed = datetime.fromisoformat(str(last_at).replace("Z", "+00:00"))
+            if now - parsed < timedelta(hours=config["interval_hours"]):
+                return {"skipped": True, "reason": "not due", "last_at": last_at}
+        backup = create_backup(db, created_by="scheduler")
+        directory = Path(config["directory"])
+        directory.mkdir(parents=True, exist_ok=True)
+        stamp = now.strftime("%Y%m%dT%H%M%SZ")
+        path = directory / f"agentos-backup-{stamp}.json"
+        path.write_text(json.dumps(backup, default=str), encoding="utf-8")
+        files = sorted(directory.glob("agentos-backup-*.json"), reverse=True)
+        pruned = 0
+        for old in files[config["keep"]:]:
+            try:
+                old.unlink()
+                pruned += 1
+            except OSError:
+                pass
+        record = {
+            "id": "last_scheduled_backup",
+            "created_at": backup["manifest"]["created_at"],
+            "path": str(path),
+            "total_rows": backup["manifest"]["total_rows"],
+            "sha256": backup["manifest"]["sha256"],
+            "pruned": pruned,
+        }
+        db.set(SYSTEM_STATE, "last_scheduled_backup", record)
+        return {"skipped": False, **record}
+    except Exception as exc:  # noqa: BLE001 - scheduler must not die on backup
+        return {"skipped": True, "reason": f"backup failed: {exc}"}

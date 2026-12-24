@@ -24,7 +24,12 @@ python scripts/backup.py create --out agentos-backup.json
 python scripts/backup.py status
 ```
 
-Schedule that command daily and copy the file off the server.
+Or let the scheduler write them: set
+`AGENTOS_BACKUP_INTERVAL_HOURS=24` and `AGENTOS_BACKUP_DIR` to a
+durable directory (optionally `AGENTOS_BACKUP_KEEP`, default 7).
+The Admin backup section shows the schedule and last scheduled
+run. On an ephemeral host those files vanish on deploy, so copy
+them off the server either way.
 Three copies, two kinds of storage, one offsite is the usual
 rule. A backup that only lives on the machine it protects is not
 a backup.

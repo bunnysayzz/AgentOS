@@ -61,7 +61,7 @@ export default function ForgotPassword() {
   }
 
   return (
-    <AuthLayout eyebrow="AgentOS Studio | account recovery" title={submitted ? 'Check your inbox' : 'Reset your password'} subtitle={submitted ? 'A password reset link is on its way.' : "Enter your email and we'll send you a link to set a new password."}>
+    <AuthLayout eyebrow="AgentOS | account recovery" title={submitted ? 'Check your inbox' : 'Reset your password'} subtitle={submitted ? 'A password reset link is on its way.' : "Enter your email and we'll send you a link to set a new password."}>
           {submitted ? (
             <div className="flex flex-col items-center py-4 space-y-4">
               <div className="w-16 h-16 rounded-full bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">

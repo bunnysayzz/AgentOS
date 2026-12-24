@@ -46,19 +46,19 @@ export type ToolsQueryVariables = Exact<{
 }>;
 
 
-export type ToolsQuery = { tools: { edges: Array<{ node: { id: string, name: string, slug: string | null, description: string | null, toolType: string, source: string | null, schemaDefinition: unknown, parameters: unknown, authType: string, hasAuthConfig: boolean, isActive: boolean, createdAt: string } }> } };
+export type ToolsQuery = { tools: { edges: Array<{ node: { id: string, name: string, slug: string | null, description: string | null, toolType: string, source: string | null, schemaDefinition: unknown, parameters: unknown, authType: string, hasAuthConfig: boolean, isActive: boolean, retryConfig: unknown, tags: Array<string> | null, design: unknown, createdAt: string } }> } };
 
 export type PublicToolsQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type PublicToolsQuery = { publicTools: { edges: Array<{ node: { id: string, name: string, slug: string | null, description: string | null, toolType: string, source: string | null, schemaDefinition: unknown, parameters: unknown, authType: string, hasAuthConfig: boolean, isActive: boolean, createdAt: string } }> } };
+export type PublicToolsQuery = { publicTools: { edges: Array<{ node: { id: string, name: string, slug: string | null, description: string | null, toolType: string, source: string | null, schemaDefinition: unknown, parameters: unknown, authType: string, hasAuthConfig: boolean, isActive: boolean, retryConfig: unknown, tags: Array<string> | null, design: unknown, createdAt: string } }> } };
 
 export type McpToolsQueryVariables = Exact<{
   workspaceId: string | number;
 }>;
 
 
-export type McpToolsQuery = { mcpTools: { edges: Array<{ node: { id: string, name: string, slug: string, description: string, toolType: string, serverId: string, serverName: string, schemaDefinition: unknown } }> } };
+export type McpToolsQuery = { mcpTools: { edges: Array<{ node: { id: string, name: string, slug: string, description: string, toolType: string, serverId: string, serverName: string, schemaDefinition: unknown, design: unknown } }> } };
 
 export type PromptsQueryVariables = Exact<{
   workspaceId: string | number;

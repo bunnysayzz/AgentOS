@@ -226,7 +226,7 @@ function App() {
   useEffect(() => {
     const scoped = location.pathname.replace(/^\/workspaces\/[^/]+/, '')
     const title = ROUTE_TITLES.find(([re]) => re.test(scoped || '/'))?.[1]
-    document.title = title ? `${title} · AgentOS Studio` : 'AgentOS Studio'
+    document.title = title ? `${title} · AgentOS` : 'AgentOS'
   }, [location.pathname])
   // Warm every sidebar functionality on idle after first paint, one
   // chunk at a time: a sidebar click then finds the chunk cached

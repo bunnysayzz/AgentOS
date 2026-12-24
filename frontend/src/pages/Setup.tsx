@@ -247,7 +247,7 @@ export default function Setup() {
       <div className="max-w-2xl mx-auto space-y-6">
         <div className="text-center">
           <LogoIcon size={80} className="mx-auto mb-4" />
-          <p className="microlabel mb-2">AgentOS Studio · first-run setup</p>
+          <p className="microlabel mb-2">AgentOS · first-run setup</p>
           <h1 className="text-[32px] font-extrabold tracking-tight">Set up this instance</h1>
           <p className="text-surface-400 text-sm mt-2">
             Pick how this install should behave. Everything here can be changed later in the Admin UI - nothing is

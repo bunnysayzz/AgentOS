@@ -33,7 +33,7 @@ ALL_19 = {
     "artifact_max_size_mb": 10,
     "telemetry_retention_days": 90,
     "audit_retention_days": 90,
-    "instance_name": "AgentOS Studio",
+    "instance_name": "AgentOS",
     "instance_tagline": "test tagline",
     "demo_reset_enabled": True,
 }
@@ -95,7 +95,7 @@ async def test_public_flags_expose_new_keys(client):
     flags = resp.json()
     assert flags["password_min_length"] == 8
     assert flags["session_timeout_hours"] == 24
-    assert flags["instance_name"] == "AgentOS Studio"
+    assert flags["instance_name"] == "AgentOS"
     assert flags["instance_tagline"] == ""
 
 
@@ -200,6 +200,6 @@ def test_new_key_defaults_by_mode(db_session):
         assert values["artifact_max_size_mb"] == 10, mode
         assert values["telemetry_retention_days"] == 90, mode
         assert values["audit_retention_days"] == 90, mode
-        assert values["instance_name"] == "AgentOS Studio", mode
+        assert values["instance_name"] == "AgentOS", mode
         assert values["instance_tagline"] == "", mode
         assert values["demo_reset_enabled"] is True, mode

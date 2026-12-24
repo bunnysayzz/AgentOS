@@ -379,6 +379,7 @@ export default function Sidebar() {
         to={item.path}
         onMouseEnter={() => warmNavItem(item.path)}
         onFocus={() => warmNavItem(item.path)}
+        onTouchStart={() => warmNavItem(item.path)}
         aria-current={active ? 'page' : undefined}
         aria-label={item.label}
         title={item.label}
@@ -389,7 +390,7 @@ export default function Sidebar() {
           // whole stack drifts up on collapse. Icon-only links also
           // get a name + hover tooltip, so aiming at one icon can
           // never silently land on its neighbour.
-          'group relative flex items-center gap-3 px-3 py-2 h-9 rounded-xl text-[13px] font-medium transition-all duration-200',
+          'group relative flex items-center gap-3 px-3 py-2 h-9 rounded-xl text-[13px] font-medium transition-colors duration-200',
           active
             ? 'nav-active'
             : 'text-surface-400 hover:text-surface-100 hover:bg-surface-800/60 active:scale-[0.98]',
@@ -484,20 +485,20 @@ export default function Sidebar() {
         <div className={cn('flex items-center h-16 border-b border-white/[0.05] flex-shrink-0 gap-2', collapsed ? 'justify-center px-1' : 'px-4')}>
         <Link
           to="/"
-          aria-label="AgentOS Studio - home"
+          aria-label="AgentOS - home"
           className="flex items-center min-w-0 flex-1"
         >
           <div className="flex items-center gap-3 min-w-0">
             <LogoIcon size={42} />
             {!collapsed && (
               <div className="min-w-0 leading-tight">
-                {brand === 'AgentOS Studio' ? (
+                {brand === 'AgentOS' || brand === 'AgentOS Studio' ? (
                   <>
                     <span className="text-sm font-semibold tracking-tight text-surface-100">
                       Agent<span className="text-primary-400">OS</span>
                     </span>
                     <span className="microlabel block mt-0.5">
-                      {tagline || 'studio'}
+                      {tagline || 'control plane'}
                     </span>
                   </>
                 ) : (
@@ -506,7 +507,7 @@ export default function Sidebar() {
                       {brand}
                     </span>
                     <span className="microlabel block mt-0.5 truncate">
-                      {tagline || 'studio'}
+                      {tagline || 'control plane'}
                     </span>
                   </>
                 )}

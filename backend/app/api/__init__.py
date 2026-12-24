@@ -103,7 +103,7 @@ router.include_router(skills_router)
 async def root():
     """API root - returns service information."""
     return {
-        "service": "AgentOS Studio API",
+        "service": "AgentOS API",
         "version": settings.VERSION,
         "docs": "/docs",
     }
