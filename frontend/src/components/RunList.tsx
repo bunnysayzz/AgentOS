@@ -300,7 +300,7 @@ export default function RunList({
                 )}
                 {full.prompt_id && (
                   <span className="chip text-[10px]" title="Prompt version that ran">
-                    Prompt v{full.prompt_version ?? 'latest'}
+                    Prompt · {full.prompt_version != null ? `v${full.prompt_version}` : 'latest'}
                   </span>
                 )}
                 {usage && (

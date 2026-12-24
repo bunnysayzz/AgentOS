@@ -89,9 +89,10 @@ async def test_demo_agent_bound_tools_execute_real_results(
     agents = _demo_agents(db_session, ws_id)
 
     assert len(agents["Support Hero"].get("tool_ids") or []) == 2
-    assert len(agents["Research Analyst"].get("tool_ids") or []) == 1
-    assert agents["Brief Writer"].get("tool_ids") in (None, [])
-    assert agents["Code Reviewer"].get("tool_ids") in (None, [])
+    # Research: knowledge base + Web Search + Web Extract.
+    assert len(agents["Research Analyst"].get("tool_ids") or []) == 3
+    assert len(agents["Brief Writer"].get("tool_ids") or []) == 2
+    assert len(agents["Code Reviewer"].get("tool_ids") or []) == 2
 
     for name in ("Support Hero", "Research Analyst"):
         agent = agents[name]
@@ -99,6 +100,13 @@ async def test_demo_agent_bound_tools_execute_real_results(
         assert tools, f"{name} resolved no tools from its bindings"
         assert len(tools) == len(agent["tool_ids"])
         for tool in tools:
+            if _base_slug(tool) not in (
+                "search-knowledge-base",
+                "get-order-status",
+            ):
+                # Web Search / Web Extract executors are covered in
+                # test_builtin_tools_v2; they need the network.
+                continue
             output, attempts = await run_tool(
                 db_session, tool, params=_realistic_params(tool)
             )
@@ -110,10 +118,14 @@ async def test_demo_agent_bound_tools_execute_real_results(
 
 
 @pytest.mark.asyncio
-async def test_slack_notify_seeded_but_bound_to_nothing(
+async def test_slack_notify_seeded_but_bound_to_no_agent(
     client: AsyncClient, auth_headers: dict, db_session: FirestoreDB
 ):
-    """Slack Notify is seeded for later wiring, but no demo agent or workflow can call it."""
+    """Slack Notify runs only as the Support Triage node after approval.
+
+    No demo agent carries it as a tool, so a chat can never post to
+    Slack; the workflow node sits behind the approval gate.
+    """
     ws_id = await _seed_demo_workspace(client, auth_headers)
     agents = _demo_agents(db_session, ws_id)
     tools = _demo_tools(db_session, ws_id)
@@ -124,9 +136,19 @@ async def test_slack_notify_seeded_but_bound_to_nothing(
         for tid in (agent.get("tool_ids") or [])
     }
     assert str(slack["id"]) not in bound_ids
-    for workflow in db_session.query("workflows", "workspace_id", ws_id):
-        assert str(slack["id"]) not in json.dumps(workflow.get("dag_definition") or {})
-        assert "slack-notify" not in json.dumps(workflow.get("dag_definition") or {})
+    triage = next(
+        w for w in db_session.query("workflows", "workspace_id", ws_id)
+        if w.get("name") == "Support Triage"
+    )
+    dag = triage.get("dag_definition") or {}
+    slack_nodes = [
+        n for n in dag.get("nodes") or []
+        if (n.get("config") or {}).get("tool_id") == str(slack["id"])
+    ]
+    assert len(slack_nodes) == 1
+    assert {
+        (e.get("source"), e.get("target")) for e in dag.get("edges") or []
+    } >= {("approve", slack_nodes[0]["id"])}
 
     # Unconfigured, it fails with a clear configuration error, never
     # with the old "has no executor" stub error.

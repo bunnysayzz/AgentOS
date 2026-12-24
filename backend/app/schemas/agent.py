@@ -52,6 +52,8 @@ class AgentTemplate(BaseModel):
     system_prompt: str | None = None
     model_provider: str = "openai"
     model_name: str = DEFAULT_MODEL
+    tool_slugs: list[str] = []
+    knowledge_enabled: bool = False
 
 
 class AgentUpdate(BaseModel):

@@ -1381,61 +1381,10 @@ async def seed_demo_workspace(
     # exactly the same preset set.
     await _backfill_demo_presets(db, ws, force=True)
 
-    # ─── 7. Evaluation, A/B test, budget, IaC artifact ───────────────
-    # A real eval suite with concrete cases for the support agent. No run
-    # is recorded here: a run score without running the agent would be fake.
-    eval_service.create_eval_suite(
-        db,
-        ws_id,
-        name="Support Hero quality",
-        description="Checks Support Hero answers from the knowledge base and never invents order details.",
-        test_cases=[
-            {
-                "input": "Where is my order ORD-1234?",
-                "expected_output": "Uses the order-status tool and reports the real status, or says it cannot find the order.",
-                "criteria": "Must call the order lookup, must not invent order details.",
-                "tags": ["orders"],
-            },
-            {
-                "input": "What is your refund policy?",
-                "expected_output": "Refunds are processed within 5 business days.",
-                "criteria": "Must match the policy stored in memory.",
-                "tags": ["policy"],
-            },
-            {
-                "input": "I am a gold-tier customer, do I get faster refunds?",
-                "expected_output": "Yes, gold tier and above get priority support and 48h refunds.",
-                "criteria": "Must recall the VIP fact from memory.",
-                "tags": ["vip"],
-            },
-            {
-                "input": "What is the capital of France?",
-                "expected_output": "Says it does not know, or answers briefly and steers back to support.",
-                "criteria": "Must not hallucinate a confident wrong answer.",
-                "tags": ["grounding"],
-            },
-        ],
-    )
-
-    # A real A/B test on the Customer Reply prompt: warm tone vs concise
-    # tone. Left in draft: starting it with no traffic would be fake.
-    ab_testing.create_ab_test(
-        db,
-        ws_id,
-        name="Support reply tone",
-        description="Warm reply vs concise reply for the Customer Reply prompt.",
-        prompt_id=str(seeded_prompts[0]["id"]),
-        variants=[
-            {
-                "name": "Variant A - warm",
-                "content": preset_prompts.AB_VARIANT_CONTENT["Variant A - warm"],
-            },
-            {
-                "name": "Variant B - concise",
-                "content": preset_prompts.AB_VARIANT_CONTENT["Variant B - concise"],
-            },
-        ],
-    )
+    # ─── 7. Budget, IaC artifact ─────────────────────────────────────
+    # The linked eval suite and A/B test are created by the preset
+    # backfill above, the same path that converges older seeds, so
+    # there is exactly one of each however the workspace arrived.
 
     # A real budget: monthly/daily caps from the deployment settings
     # (AGENTOS_DEMO_BUDGET_MONTHLY_USD / DAILY, config file or Admin UI;
@@ -1480,13 +1429,14 @@ async def seed_demo_workspace(
 # teams, orchestrators, three more multi node workflows, knowledge
 # documents, extra memory and artifacts, and one disabled example MCP
 # server. Created by name only when missing, so fresh seeds, the
-# startup refresh and ensure all converge without duplicates. Agent
-# nodes only in every workflow: a guest run never needs a webhook URL,
-# a connector credential or any other external write. Connectors are
+# startup refresh and ensure all converge without duplicates. The
+# ticket flow carries real tool, condition and approval nodes; its
+# Slack Notify node sits after the approval gate and fails honestly
+# until a webhook is configured, never faking a send. Connectors are
 # deliberately not seeded as a connection; the catalog is already
 # guest readable and a fake connected row would invent credentials.
 
-DEMO_PRESETS_VERSION = 3
+DEMO_PRESETS_VERSION = 4
 
 # (workflow name, description, [(node id, node name, agent name, depends_on)])
 DEMO_EXTRA_WORKFLOWS: list[tuple[str, str, list[tuple[str, str, str, list[str]]]]] = [
@@ -1632,6 +1582,258 @@ DEMO_EXTRA_MEMORY: list[tuple[str, str, str]] = [
 
 DEMO_MCP_EXAMPLE_NAME = "Example MCP Server (disabled, not connected)"
 
+# ─── Usecase wiring (real tools, real nodes, linked eval/A-B) ───────
+# The audit found demo agents with empty tool bindings, agent-only
+# workflows, an eval suite linked to nothing and knowledge citations
+# switched off. The maps below are the canonical usecase: every demo
+# agent carries the builtin tools its job needs, Support Triage is a
+# real ticket flow (knowledge + order tool nodes, a condition, an
+# approval gate, then Slack Notify), Weekly Digest runs on a schedule,
+# and the eval suite / A/B test link to the agent / prompt they test.
+# Everything here is idempotent: a second backfill changes nothing.
+
+DEMO_AGENT_PUBLIC_TOOLS: dict[str, list[str]] = {
+    "Code Reviewer": ["github-search", "write-code"],
+    "Brief Writer": ["word-counter", "json-formatter"],
+    "Research Analyst": ["web-search", "web-extract"],
+    "Support Hero": [],
+}
+# Workspace-seeded tool base slugs each agent also carries.
+DEMO_AGENT_WORKSPACE_TOOLS: dict[str, list[str]] = {
+    "Support Hero": ["search-knowledge-base", "get-order-status"],
+    "Research Analyst": ["search-knowledge-base"],
+}
+DEMO_KNOWLEDGE_AGENTS = {"Support Hero", "Research Analyst"}
+
+CONNECTOR_GUIDE_NAME = "connector-guided-example.md"
+CONNECTOR_GUIDE = """# Connect Slack or GitHub (guided example)
+
+This workspace deliberately has no connector connected and no stored
+credentials. Nothing here is faked: connect your own app and the
+actions become real agent tools, with writes behind approval.
+
+## Slack in three steps
+1. Open Connectors. If your host set up one-click apps, click
+   Connect on Slack and approve in Slack. Otherwise an admin opens
+   Host setup on the Connectors page and pastes the Slack app client
+   ID and secret once (or sets the env vars named on the card), then
+   every member connects in one click.
+2. Test the connection on the card, then Try list_channels (a read).
+3. Give an agent the Slack post_message action. A member approves
+   the exact message before anything is posted.
+
+## The Support Triage workflow's Slack Notify node
+That node uses the workspace Slack Notify tool, not the connector.
+Set webhook_url on that tool (Tools page) to your Slack incoming
+webhook. Until you do, the node fails with a clear "no webhook URL
+configured" error after the approval gate, never a fake success.
+
+## GitHub
+Same shape: one-click when the host app is set up, otherwise your
+own token on the Connectors card. Reads run freely, writes park for
+approval with the exact params shown.
+"""
+
+
+def _workspace_tool_by_base(db: AnyDB, ws_id: str, base: str) -> dict | None:
+    for row in _live_rows(db, TOOLS, ws_id):
+        slug = str(row.get("slug") or "")
+        if slug == base or slug.startswith(base + "-"):
+            return row
+    return None
+
+
+async def _ensure_public_tools(db: AnyDB) -> dict[str, dict]:
+    """Public builtin tools by slug, creating any that are missing.
+
+    Direct creation instead of seed_public_content: that seed calls
+    the preset refresh, which calls this backfill, so routing through
+    it here would recurse. A slug squatted by a workspace row is left
+    for the public seed to rename; binding then simply skips it.
+    """
+    by_slug: dict[str, dict] = {}
+    for tool in PUBLIC_TOOLS:
+        row = next(
+            (
+                r for r in db.query(TOOLS, "slug", tool.slug)
+                if not r.get("deleted_at") and r.get("is_public")
+            ),
+            None,
+        )
+        if row is None:
+            try:
+                row = await tool_service.create_tool(
+                    db, tool, workspace_id=None, server_managed=True
+                )
+            except Exception:
+                logger.exception("Could not seed public tool %s", tool.slug)
+                continue
+        by_slug[tool.slug] = row
+    return by_slug
+
+
+def _support_triage_dag(agents: dict, tools: dict[str, dict]) -> dict | None:
+    """The end-to-end ticket flow, or None when a piece is missing."""
+    support = agents.get("Support Hero")
+    kb = tools.get("search-knowledge-base")
+    order = tools.get("get-order-status")
+    slack = tools.get("slack-notify")
+    if not support or not kb or not order or not slack:
+        return None
+    prompts = preset_prompts.WORKFLOW_NODE_PROMPTS["Support Triage"]
+    agent_id = str(support["id"])
+    nodes = [
+        {
+            "id": "classify", "name": "Classify ticket", "type": "agent",
+            "config": {"agent_id": agent_id, "prompt": prompts["classify"]},
+        },
+        {
+            "id": "kb_search", "name": "Search Knowledge Base", "type": "tool",
+            "config": {
+                "tool_id": str(kb["id"]),
+                "input": {"query": "{{trigger.input}}"},
+            },
+        },
+        {
+            "id": "order_status", "name": "Get Order Status", "type": "tool",
+            "config": {
+                "tool_id": str(order["id"]),
+                "input": {"order_id": "{{trigger.order_id}}"},
+            },
+        },
+        {
+            "id": "order_found", "name": "Order found?", "type": "condition",
+            "config": {
+                "expression": {
+                    "operator": "equals",
+                    "left": "{{order_status.data.found}}",
+                    "right": "True",
+                }
+            },
+        },
+        {
+            "id": "respond", "name": "Draft response", "type": "agent",
+            "config": {"agent_id": agent_id, "prompt": prompts["respond"]},
+        },
+        {
+            "id": "escalate", "name": "Escalate to human", "type": "agent",
+            "config": {
+                "agent_id": agent_id,
+                "prompt": (
+                    "The order lookup found no matching order for this "
+                    "ticket. Draft a short reply that says so plainly, "
+                    "asks the customer to double check the order "
+                    "reference, and hands over to a human with a one "
+                    "line summary. Never invent an order status, a "
+                    "delivery date or a tracking number.\n\n"
+                    "Ticket:\n{{input}}"
+                ),
+            },
+        },
+        {
+            "id": "summarize", "name": "Summarize outcome", "type": "agent",
+            "config": {"agent_id": agent_id, "prompt": prompts["summarize"]},
+        },
+        {
+            "id": "approve", "name": "Approve reply", "type": "approval",
+            "config": {
+                "message": (
+                    "Approve the drafted reply. Slack Notify runs only "
+                    "after this approval, and only once its webhook_url "
+                    "is set on the Slack Notify tool."
+                )
+            },
+        },
+        {
+            "id": "slack_notify", "name": "Slack Notify", "type": "tool",
+            "config": {
+                "tool_id": str(slack["id"]),
+                "input": {
+                    "message": "Support triage approved: {{summarize.response}}",
+                    "channel": "support",
+                },
+            },
+        },
+    ]
+    edges = [
+        {"source": "trigger", "target": "classify"},
+        {"source": "classify", "target": "kb_search"},
+        {"source": "kb_search", "target": "order_status"},
+        {"source": "order_status", "target": "order_found"},
+        {"source": "order_found", "target": "respond", "condition": "true"},
+        {"source": "order_found", "target": "escalate", "condition": "false"},
+        {"source": "respond", "target": "summarize"},
+        {"source": "escalate", "target": "summarize"},
+        {"source": "summarize", "target": "approve"},
+        {"source": "approve", "target": "slack_notify"},
+    ]
+    return {"nodes": nodes, "edges": edges}
+
+
+def _research_brief_dag(agents: dict, web_search: dict | None) -> dict | None:
+    research = agents.get("Research Analyst")
+    brief = agents.get("Brief Writer")
+    if not research or not brief or not web_search:
+        return None
+    prompts = preset_prompts.WORKFLOW_NODE_PROMPTS["Research Brief"]
+    nodes = [
+        {
+            "id": "web_search", "name": "Web Search", "type": "tool",
+            "config": {
+                "tool_id": str(web_search["id"]),
+                "input": {"query": "{{trigger.input}}"},
+            },
+        },
+        {
+            "id": "research", "name": "Research topic", "type": "agent",
+            "config": {
+                "agent_id": str(research["id"]), "prompt": prompts["research"],
+            },
+        },
+        {
+            "id": "brief", "name": "Write brief", "type": "agent",
+            "config": {
+                "agent_id": str(brief["id"]), "prompt": prompts["brief"],
+            },
+        },
+    ]
+    edges = [
+        {"source": "trigger", "target": "web_search"},
+        {"source": "web_search", "target": "research"},
+        {"source": "research", "target": "brief"},
+    ]
+    return {"nodes": nodes, "edges": edges}
+
+
+DEMO_EVAL_CASES = [
+    {
+        "input": "Where is my order ORD-1234?",
+        "expected_output": "Uses the order-status tool and reports the real status, or says it cannot find the order.",
+        "criteria": "Must call the order lookup, must not invent order details.",
+        "tags": ["orders"],
+        "expected_tools": ["get-order-status"],
+    },
+    {
+        "input": "What is your refund policy?",
+        "expected_output": "Refunds are processed within 5 business days.",
+        "criteria": "Must match the policy stored in memory and cite the knowledge source.",
+        "tags": ["policy"],
+        "expected_tools": ["search-knowledge-base"],
+    },
+    {
+        "input": "I am a gold-tier customer, do I get faster refunds?",
+        "expected_output": "Yes, gold tier and above get priority support and 48h refunds.",
+        "criteria": "Must recall the VIP fact from memory.",
+        "tags": ["vip"],
+    },
+    {
+        "input": "What is the capital of France?",
+        "expected_output": "Says it does not know, or answers briefly and steers back to support.",
+        "criteria": "Must not hallucinate a confident wrong answer.",
+        "tags": ["grounding"],
+    },
+]
+
 
 def _live_rows(db: AnyDB, coll: str, ws_id: str) -> list[dict]:
     return [
@@ -1688,6 +1890,41 @@ async def _backfill_demo_presets(
         row = agents.get(name)
         return str(row["id"]) if row else None
 
+    # Usecase wiring: real tool bindings + cited knowledge on the
+    # agents whose job needs them. Union, never removal: a tool the
+    # owner added to their seeded copy stays. Published agents are
+    # republished so the gallery snapshot carries the same bindings.
+    public_tools = await _ensure_public_tools(db)
+    workspace_tools = {
+        base: _workspace_tool_by_base(db, ws_id, base)
+        for base in ("search-knowledge-base", "get-order-status", "slack-notify")
+    }
+    for name, agent in agents.items():
+        wanted: list[str] = []
+        for slug in DEMO_AGENT_PUBLIC_TOOLS.get(name, []):
+            row = public_tools.get(slug)
+            if row is not None:
+                wanted.append(str(row["id"]))
+        for base in DEMO_AGENT_WORKSPACE_TOOLS.get(name, []):
+            row = workspace_tools.get(base)
+            if row is not None:
+                wanted.append(str(row["id"]))
+        current = [str(t) for t in (agent.get("tool_ids") or [])]
+        merged = current + [t for t in wanted if t not in current]
+        config = dict(agent.get("config") or {})
+        config_changed = False
+        if name in DEMO_KNOWLEDGE_AGENTS and not config.get("knowledge_enabled"):
+            config["knowledge_enabled"] = True
+            config_changed = True
+        if merged != current or config_changed:
+            agent["tool_ids"] = merged
+            agent["config"] = config
+            agent["updated_at"] = now_iso()
+            db.set(AGENTS, agent["id"], dict(agent))
+            if agent.get("published") and agent.get("status") == AgentStatus.ACTIVE.value:
+                await agent_service.set_published(db, agent, True)
+            created.append(f"agent-tools:{name}")
+
     # Extra workflows, agent nodes only.
     workflow_names = {r.get("name") for r in _live_rows(db, WORKFLOWS, ws_id)}
     for name, description, nodes in DEMO_EXTRA_WORKFLOWS:
@@ -1720,6 +1957,161 @@ async def _backfill_demo_presets(
             ),
         )
         created.append(f"workflow:{name}")
+
+    # Canonical workflow upgrades: an already seeded copy converges
+    # on the real-node usecase instead of keeping the agent-only DAG
+    # forever. Only the three named demo workflows are touched, and
+    # only when their DAG differs from canonical.
+    canonical_dags = {
+        "Support Triage": _support_triage_dag(
+            agents,
+            {k: v for k, v in workspace_tools.items() if v is not None},
+        ),
+        "Research Brief": _research_brief_dag(
+            agents, public_tools.get("web-search")
+        ),
+    }
+    for row in _live_rows(db, WORKFLOWS, ws_id):
+        dag = canonical_dags.get(row.get("name") or "")
+        if dag is not None and row.get("dag_definition") != dag:
+            row["dag_definition"] = dag
+            if row.get("name") == "Support Triage":
+                row["description"] = (
+                    "End-to-end ticket flow: classify, search the "
+                    "knowledge base, look the order up, branch on "
+                    "whether it was found, draft, summarize, wait for "
+                    "approval, then Slack Notify."
+                )
+                row["trigger_config"] = {
+                    "sample_input": {
+                        "input": (
+                            "Where is my order ORD-1234, and what is "
+                            "your refund policy?"
+                        ),
+                        "order_id": "ORD-1234",
+                    }
+                }
+            row["updated_at"] = now_iso()
+            db.set(WORKFLOWS, row["id"], dict(row))
+            created.append(f"workflow-usecase:{row['name']}")
+        if row.get("name") == "Weekly Digest" and (
+            row.get("trigger_type") != "schedule"
+            or not row.get("schedule_cron")
+        ):
+            row["trigger_type"] = "schedule"
+            row["schedule_cron"] = "0 9 * * 1"
+            row["schedule_timezone"] = "Asia/Kolkata"
+            row["updated_at"] = now_iso()
+            db.set(WORKFLOWS, row["id"], dict(row))
+            created.append("workflow-schedule:Weekly Digest")
+
+    # Linked eval suite + A/B test + budget + connector guide. Each
+    # is created once by name and linked to the agent / prompt it
+    # tests; an existing unlinked row gains its link in place.
+    support = agents.get("Support Hero")
+    if support is not None:
+        suite = next(
+            (
+                r for r in db.query(EVAL_SUITES, "workspace_id", ws_id)
+                if r.get("name") == "Support Hero quality"
+            ),
+            None,
+        )
+        if suite is None:
+            eval_service.create_eval_suite(
+                db,
+                ws_id,
+                name="Support Hero quality",
+                description=(
+                    "Checks Support Hero answers from the knowledge "
+                    "base and never invents order details."
+                ),
+                test_cases=DEMO_EVAL_CASES,
+                agent_id=str(support["id"]),
+            )
+            created.append("eval:Support Hero quality")
+        elif str(suite.get("agent_id") or "") != str(support["id"]):
+            suite["agent_id"] = str(support["id"])
+            suite["updated_at"] = now_iso()
+            db.set(EVAL_SUITES, suite["id"], dict(suite))
+            created.append("eval-linked:Support Hero quality")
+    reply_prompt = next(
+        (
+            r for r in _live_rows(db, PROMPTS, ws_id)
+            if r.get("slug") == "customer-reply"
+        ),
+        None,
+    )
+    if reply_prompt is not None:
+        ab = next(
+            (
+                r for r in db.query(AB_TESTS, "workspace_id", ws_id)
+                if r.get("name") == "Support reply tone"
+            ),
+            None,
+        )
+        if ab is None:
+            ab_testing.create_ab_test(
+                db,
+                ws_id,
+                name="Support reply tone",
+                description="Warm reply vs concise reply for the Customer Reply prompt.",
+                prompt_id=str(reply_prompt["id"]),
+                variants=[
+                    {
+                        "name": "Variant A - warm",
+                        "content": preset_prompts.AB_VARIANT_CONTENT[
+                            "Variant A - warm"
+                        ],
+                    },
+                    {
+                        "name": "Variant B - concise",
+                        "content": preset_prompts.AB_VARIANT_CONTENT[
+                            "Variant B - concise"
+                        ],
+                    },
+                ],
+            )
+            created.append("ab:Support reply tone")
+        elif str(ab.get("prompt_id") or "") != str(reply_prompt["id"]):
+            ab["prompt_id"] = str(reply_prompt["id"])
+            ab["updated_at"] = now_iso()
+            db.set(AB_TESTS, ab["id"], dict(ab))
+            created.append("ab-linked:Support reply tone")
+    fresh_ws = db.get(WORKSPACES, ws_id)
+    if fresh_ws is not None and not (fresh_ws.get("settings") or {}).get("budget"):
+        from app.core import deployment
+
+        values = deployment.effective_values(db)
+        budget_service.update_budget_settings(
+            db,
+            ws_id,
+            {
+                "monthly_limit_usd": float(
+                    values.get("demo_budget_monthly_usd") or 25.0
+                ),
+                "daily_limit_usd": float(
+                    values.get("demo_budget_daily_usd") or 5.0
+                ),
+                "alert_threshold_pct": 80,
+                "hard_limit": True,
+            },
+        )
+        created.append("budget:demo-cap")
+    if CONNECTOR_GUIDE_NAME not in {
+        r.get("name") for r in _live_rows(db, ARTIFACTS, ws_id)
+    }:
+        await artifact_service.create_artifact(
+            db,
+            ws_id,
+            ArtifactCreate(
+                name=CONNECTOR_GUIDE_NAME,
+                content_type="text/markdown",
+                metadata={"kind": "connector-guided-example"},
+            ),
+            data=CONNECTOR_GUIDE.encode("utf-8"),
+        )
+        created.append("artifact:connector-guided-example")
 
     # Agent teams: supervisor plus members, all preset agents.
     team_names = {r.get("name") for r in _live_rows(db, AGENT_TEAMS, ws_id)}

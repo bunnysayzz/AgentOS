@@ -20,6 +20,7 @@ class EvalSuiteCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=256)
     description: str | None = None
     test_cases: list[dict] | None = None
+    agent_id: str | None = None
 
 
 class TestCaseCreate(BaseModel):
@@ -74,6 +75,7 @@ async def create_suite(
         name=suite_in.name,
         description=suite_in.description,
         test_cases=suite_in.test_cases,
+        agent_id=suite_in.agent_id,
     )
 
 
@@ -142,16 +144,17 @@ async def create_run(
     suite = eval_service.get_eval_suite(db, run_in.suite_id)
     if not suite or str(suite.get("workspace_id") or "") != str(workspace["id"]):
         raise HTTPException(status_code=404, detail="Suite not found")
-    if run_in.agent_id:
+    agent_id = run_in.agent_id or suite.get("agent_id")
+    if agent_id:
         from app.services import agent_service
 
-        agent = await agent_service.get_agent_by_id(db, run_in.agent_id)
+        agent = await agent_service.get_agent_by_id(db, agent_id)
         if agent is None or str(agent.get("workspace_id") or "") != str(workspace["id"]):
             raise HTTPException(status_code=404, detail="Agent not found")
     return eval_service.create_eval_run(
         db, workspace["id"],
         suite_id=run_in.suite_id,
-        agent_id=run_in.agent_id,
+        agent_id=agent_id,
         model_name=run_in.model_name,
         repeat_k=run_in.repeat_k,
     )

@@ -174,7 +174,7 @@ export type EvalSuitesQueryVariables = Exact<{
 }>;
 
 
-export type EvalSuitesQuery = { evaluationSuites: { edges: Array<{ node: { id: string, name: string, description: string | null, testCases: unknown, createdAt: string, updatedAt: string | null } }> } };
+export type EvalSuitesQuery = { evaluationSuites: { edges: Array<{ node: { id: string, agentId: string | null, name: string, description: string | null, testCases: unknown, createdAt: string, updatedAt: string | null } }> } };
 
 export type EvalRunsQueryVariables = Exact<{
   workspaceId: string | number;

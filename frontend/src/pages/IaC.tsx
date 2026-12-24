@@ -256,7 +256,7 @@ function IaCContent({ wsId }: { wsId: string }) {
             <ServerIcon size={16} className="text-primary-400" />
             Export Workspace
           </h3>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2" role="tablist" aria-label="Manifest format">
             <button onClick={copyExport} disabled={!exportJson} className="btn-secondary text-xs py-1.5 px-3 flex items-center gap-1">
               {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
               {copied ? 'Copied' : 'Copy JSON'}
@@ -323,9 +323,11 @@ function IaCContent({ wsId }: { wsId: string }) {
           {(['json', 'yaml'] as ImportTab[]).map((t) => (
             <button
               key={t}
+              role="tab"
+              aria-selected={tab === t}
               onClick={() => setTab(t)}
               className={cn(
-                'px-3 py-1.5 rounded-xl text-xs font-medium transition-all',
+                'inline-flex h-9 items-center justify-center px-3 rounded-xl text-xs font-medium leading-none transition-all',
                 tab === t ? 'bg-primary-500/15 text-primary-300 border border-primary-500/30' : 'text-surface-500 hover:text-surface-300 border border-transparent',
               )}
             >

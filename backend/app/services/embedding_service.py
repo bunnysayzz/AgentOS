@@ -244,11 +244,32 @@ def embedding_status(db: AnyDB, workspace_id: str) -> dict:
         for r in chunks
         if r.get("embedding") and r.get("embedding_model") == model
     )
+    provider = getattr(embedder, "provider", None) or (setting or {}).get(
+        "provider"
+    )
+    available = available_providers(db, workspace_id)
+    provider_available = bool(provider) and provider in available
+    # The configured provider always appears in the option list, even
+    # when its key was removed: otherwise the Knowledge page select
+    # rendered blank/disabled while the status named a provider, and
+    # the mismatch read as a broken page. provider_available plus
+    # warning say plainly that keyword search is carrying the load.
+    if provider and provider not in available:
+        available = sorted([*available, provider])
+    warning = None
+    if provider and not provider_available:
+        warning = (
+            f"No API key is configured for provider '{provider}', so "
+            "semantic search is off and keyword search is used. Add "
+            "the key on the Providers page or pick another provider."
+        )
     return {
         "configured": embedder is not None,
-        "provider": getattr(embedder, "provider", None) or (setting or {}).get("provider"),
+        "provider": provider,
         "model": model,
-        "available_providers": available_providers(db, workspace_id),
+        "available_providers": available,
+        "provider_available": provider_available,
+        "warning": warning,
         "embedded_chunks": embedded,
         "total_chunks": len(chunks),
     }

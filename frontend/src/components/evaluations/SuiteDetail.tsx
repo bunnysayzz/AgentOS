@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { EyeIcon, PlayIcon, PlusIcon } from '@/components/Icons'
 import { cn } from '@/utils/cn'
 import { EVAL_STATUS_COLOR, type EvalAgent, type EvalRun, type EvalSuite } from '@/components/evaluations/types'
@@ -28,6 +28,12 @@ export default function SuiteDetail({
   const [runAgentId, setRunAgentId] = useState('')
   const [runModel, setRunModel] = useState('')
   const [repeatK, setRepeatK] = useState(1)
+  // A suite linked to an agent preselects it: one click runs the
+  // suite against the agent it was written for.
+  const linkedAgent = agents.find((a) => a.id === suite?.agent_id)
+  useEffect(() => {
+    setRunAgentId(suite?.agent_id ?? '')
+  }, [suite?.id, suite?.agent_id])
 
   return (
     <div className="glass-panel p-5">
@@ -47,6 +53,11 @@ export default function SuiteDetail({
           <div>
             <h3 className="font-medium">{suite.name}</h3>
             {suite.description && <p className="text-xs text-surface-500 mt-0.5">{suite.description}</p>}
+            {linkedAgent && (
+              <span className="chip text-[11px] mt-2" data-testid="eval-linked-agent">
+                Linked agent: {linkedAgent.name}
+              </span>
+            )}
           </div>
 
           {/* Test cases */}
@@ -137,7 +148,7 @@ export default function SuiteDetail({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
               <select value={runAgentId} onChange={(e) => setRunAgentId(e.target.value)} className="select-field text-sm" aria-label="Agent for new run">
-                <option value="">Agent: none</option>
+                <option value="">{linkedAgent ? `Agent: ${linkedAgent.name} (linked)` : 'Agent: none'}</option>
                 {agents.map((a) => (
                   <option key={a.id} value={a.id}>{a.name}</option>
                 ))}

@@ -284,6 +284,15 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
     qc.invalidateQueries({ queryKey: keys.dashboardStats(wsId) })
   }
 
+  const copyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      toast.success(`${label} copied`)
+    } catch {
+      toast.error('Copy failed', 'Select the text and copy it manually.')
+    }
+  }
+
   // One-click: ask the server for the provider authorize URL, then
   // hand the browser straight to the provider. The member grants
   // permission with their own account; the callback lands back here
@@ -565,7 +574,23 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
       )}
       {!isGuest && <ApprovalsPanel wsId={wsId} />}
 
-      {!isGuest && isSuperuser && (
+      <div
+        className="rounded-2xl border border-surface-700/25 bg-surface-800/40 px-4 py-3"
+        data-testid="connector-guided-example"
+      >
+        <p className="text-sm font-medium text-surface-200">Guided example: connect Slack</p>
+        <ol className="mt-2 space-y-1 text-sm text-surface-400 list-decimal list-inside">
+          <li>Host setup below turns on one-click apps once, or an admin connects with their own key. Nothing is connected in the demo and no credentials are seeded.</li>
+          <li>Click Connect on Slack and approve in Slack with your own account.</li>
+          <li>Test the connection, then try a read action like list_channels.</li>
+          <li>Give an agent the post_message action. A member approves the exact message before anything is posted.</li>
+        </ol>
+        <p className="mt-2 text-xs text-surface-500">
+          The Support Triage workflow's Slack Notify node is separate: set webhook_url on that tool, and it runs only after the approval gate.
+        </p>
+      </div>
+
+      {!isGuest && (isSuperuser || canAdmin) && (
         <div className="rounded-2xl border border-surface-700/25 bg-surface-800/40 px-4 py-3">
           <button
             type="button"
@@ -575,7 +600,7 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
             data-testid="host-setup-toggle"
           >
             <span>Host setup · one-click apps</span>
-            <span className="text-xs text-surface-500">{hostOpen ? 'Hide' : 'Set up once, team just clicks Connect'}</span>
+            <span className="text-xs text-surface-500">{hostOpen ? 'Hide' : isSuperuser ? 'Set up once, team just clicks Connect' : 'Env names and redirect URIs'}</span>
           </button>
           {hostOpen && (
             <div className="mt-3 space-y-3">
@@ -597,12 +622,37 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
                     </div>
                     {oauth.redirect_uri && (
                       <p className="text-[11px] font-mono text-surface-500 mt-2 break-all">
-                        Redirect URI: {oauth.redirect_uri}
+                        Redirect URI: {oauth.redirect_uri}{' '}
+                        <button
+                          type="button"
+                          className="font-sans text-primary-400 hover:underline"
+                          onClick={() => void copyText(oauth.redirect_uri || '', 'Redirect URI')}
+                        >
+                          Copy
+                        </button>
+                      </p>
+                    )}
+                    {(oauth.env || []).length > 0 && (
+                      <p className="text-[11px] font-mono text-surface-500 mt-1 break-all">
+                        Env: {(oauth.env || []).join(' + ')}{' '}
+                        <button
+                          type="button"
+                          className="font-sans text-primary-400 hover:underline"
+                          onClick={() => void copyText((oauth.env || []).join('\n'), 'Env names')}
+                        >
+                          Copy env names
+                        </button>
                       </p>
                     )}
                     {oauth.source === 'env' ? (
                       <p className="text-xs text-surface-500 mt-2">
-                        Set in env ({(oauth.env || []).join(' + ')}). Change it there.
+                        Set in env ({(oauth.env || []).join(' + ')}). Env wins over saved settings; change it in your deployment env and restart.
+                      </p>
+                    ) : !isSuperuser ? (
+                      <p className="text-xs text-surface-500 mt-2">
+                        {oauth.configured
+                          ? 'One-click is on for this app.'
+                          : 'Not set up yet. The instance superuser saves the host app here, or sets the env names above in the deployment. Workspace admins can connect with their own key from the card below meanwhile.'}
                       </p>
                     ) : (
                       <div className="flex flex-wrap gap-2 mt-2">
@@ -816,8 +866,8 @@ function ConnectorsContent({ wsId }: { wsId: string }) {
                     <>
                       <p className="text-[11px] text-surface-500">
                         {canAdmin
-                          ? `Admin: set ${(oauth.env || []).join(' + ')} or Host setup above.`
-                          : 'Ask an admin to set up one-click.'}
+                          ? `One-click is not set up. Open Host setup on this page for the env names (${(oauth.env || []).join(' + ')}) and redirect URI, or connect with your own key.`
+                          : 'Ask an admin to set up one-click, or an instance superuser to save the host app.'}
                       </p>
                       {canAdmin && (
                         <button

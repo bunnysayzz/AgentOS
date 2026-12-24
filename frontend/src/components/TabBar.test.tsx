@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import TabBar from './TabBar'
+import { UserIcon } from './Icons'
 
 describe('TabBar', () => {
   it('is content-sized, not full width, even with one tab', () => {
@@ -8,6 +9,37 @@ describe('TabBar', () => {
     const bar = screen.getByRole('tablist', { name: 'MCP sections' })
     expect(bar).toHaveClass('w-fit')
     expect(bar).not.toHaveClass('w-full')
-    expect(screen.getByRole('tab', { name: 'Your servers' })).toHaveClass('h-8')
+    expect(screen.getByRole('tab', { name: 'Your servers' })).toHaveClass('h-9')
+  })
+
+  it('keeps the icon inline beside the label at a fixed 16px, never stacked above it', () => {
+    // Regression: the block svg sat inside the truncating label span,
+    // so Settings tabs rendered a huge icon above the text.
+    render(
+      <TabBar
+        tabs={[
+          { id: 'profile', label: 'Profile', icon: UserIcon },
+          { id: 'security', label: 'Security', icon: UserIcon },
+        ]}
+        active="profile"
+        onChange={vi.fn()}
+        ariaLabel="Settings sections"
+      />,
+    )
+    for (const name of ['Profile', 'Security']) {
+      const tab = screen.getByRole('tab', { name })
+      expect(tab).toHaveClass('h-9', 'inline-flex', 'items-center')
+      const svg = tab.querySelector('svg')
+      expect(svg).not.toBeNull()
+      expect(svg).toHaveAttribute('width', '16')
+      expect(svg).toHaveAttribute('height', '16')
+      expect(svg).toHaveClass('h-4', 'w-4', 'flex-none')
+      // Icon wrapper and label are siblings, icon first: one row.
+      const label = screen.getByText(name)
+      expect(label.parentElement).toBe(tab)
+      expect(svg?.parentElement?.parentElement).toBe(tab)
+      const kids = Array.from(tab.children)
+      expect(kids.indexOf(svg!.parentElement!)).toBeLessThan(kids.indexOf(label))
+    }
   })
 })

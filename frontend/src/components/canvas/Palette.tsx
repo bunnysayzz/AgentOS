@@ -18,6 +18,11 @@ interface PaletteProps {
   overlayOpen?: boolean
   /** Close the overlay below lg. */
   onCloseOverlay?: () => void
+  /** Node-types fetch state: loading and failure must not read as
+      an empty registry (the signed-in empty-palette bug). */
+  loading?: boolean
+  error?: boolean
+  onRetry?: () => void
 }
 
 /**
@@ -26,7 +31,7 @@ interface PaletteProps {
  * C4 types flip to available when their runners land. Click adds the
  * node at the canvas centre; drag it onto the canvas to place it.
  */
-export default function Palette({ nodeTypes, onPick, disabled = false, overlayOpen = true, onCloseOverlay }: PaletteProps) {
+export default function Palette({ nodeTypes, onPick, disabled = false, overlayOpen = true, onCloseOverlay, loading = false, error = false, onRetry }: PaletteProps) {
   const [query, setQuery] = useState('')
   // Typing stays urgent, filtering is deferred: the input never lags
   // behind keystrokes while the list re-filters.
@@ -107,7 +112,26 @@ export default function Palette({ nodeTypes, onPick, disabled = false, overlayOp
         )}
       </div>
       <div className="flex-1 overflow-y-auto p-2 space-y-4">
-        {groups.length === 0 && (
+        {loading && groups.length === 0 && (
+          <div className="px-2 py-3 space-y-2" aria-busy="true" data-testid="palette-loading">
+            <p className="text-sm text-surface-400">Loading node types…</p>
+            <div className="h-9 rounded-lg bg-surface-800 animate-pulse" />
+            <div className="h-9 rounded-lg bg-surface-800 animate-pulse" />
+            <div className="h-9 rounded-lg bg-surface-800 animate-pulse" />
+          </div>
+        )}
+        {error && groups.length === 0 && (
+          <div className="px-2 py-3 space-y-2" data-testid="palette-error">
+            <p className="text-sm text-red-400">Could not load node types.</p>
+            <p className="text-xs text-surface-500">The palette is empty because the request failed, not because there are no nodes.</p>
+            {onRetry && (
+              <button type="button" onClick={onRetry} className="btn-secondary h-9 px-3 text-[13px]">
+                Retry
+              </button>
+            )}
+          </div>
+        )}
+        {!loading && !error && groups.length === 0 && (
           <p className="text-sm text-surface-500 px-2 py-3">
             {q ? 'No nodes match that search.' : 'No node types available yet.'}
           </p>

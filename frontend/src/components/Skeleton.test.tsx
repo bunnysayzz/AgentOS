@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import {
   RouteSkeleton,
+  SkeletonPage,
 } from './Skeleton'
 
 describe('RouteSkeleton', () => {
@@ -42,5 +43,14 @@ describe('RouteSkeleton', () => {
   it('names Knowledge, Connectors and Keys routes correctly', () => {
     render(<RouteSkeleton pathname="/knowledge" />)
     expect(screen.getByText('Loading Knowledge…')).toBeInTheDocument()
+  })
+})
+
+describe('SkeletonPage overflow', () => {
+  it('keeps header bars inside narrow screens', () => {
+    const { container } = render(<SkeletonPage />)
+    expect(container.querySelector('.max-w-\\[60vw\\]')).not.toBeNull()
+    expect(container.querySelector('.max-w-\\[75vw\\]')).not.toBeNull()
+    expect(container.firstElementChild?.className).toContain('overflow-hidden')
   })
 })

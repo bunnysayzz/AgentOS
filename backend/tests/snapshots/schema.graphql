@@ -875,6 +875,7 @@ type EvaluationSuite {
   workspaceId: ID!
   name: String!
   description: String
+  agentId: ID
   testCases: JSON
   createdAt: DateTime!
   updatedAt: DateTime
@@ -893,6 +894,7 @@ input EvaluationSuiteCreateInput {
   name: String!
   description: String
   testCases: JSON
+  agentId: String
 }
 
 """An edge in a connection."""

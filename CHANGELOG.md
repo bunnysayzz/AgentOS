@@ -2,6 +2,33 @@
 
 All notable changes to AgentOS are documented here.
 
+## v0.4.50 - 2026-12-24
+
+- Usecase proper: demo agents carry their real tools (Code Reviewer
+  GitHub Search + Write Code, Brief Writer Word Counter + JSON
+  Formatter, Research Analyst Web Search + Web Extract, Support Hero
+  knowledge + order lookup) with cited knowledge on. Support Triage
+  is a real ticket flow: knowledge and order tool nodes, a condition
+  branch, approval, then Slack Notify, which fails honestly until
+  its webhook is set. Weekly Digest runs on a schedule, Research
+  Brief starts with Web Search, the eval suite links to Support
+  Hero, the A/B test links to the Customer Reply prompt, and older
+  demo workspaces converge idempotently on refresh. Templates bind
+  their tools in one click, Gallery loads your own usecase copy,
+  guests get a one-click ticket flow with a receipt, and Connectors
+  carries a guided Slack example with no fake credentials.
+- Signed-in fixes: Settings and every tab render icon inline with
+  text at 36px instead of a huge icon above the label. Canvas
+  palette shows loading and failure with retry instead of an empty
+  registry, selecting a node opens the inspector, and the footer is
+  no longer cut. Connectors host setup is visible to workspace
+  admins with copyable env names and redirect URIs. Dashboard shows
+  the Teams count, prompt chips read name plus latest or version
+  instead of vlatest, knowledge semantic status names its provider
+  mismatch plainly, skeletons stay inside narrow screens, the
+  sidebar highlights one entry and never overflows sideways, and
+  CmdK reaches Knowledge, Admin and the usecase.
+
 ## v0.4.49 - 2026-12-24
 
 - Legacy Vector tool retire now also covers the global seed row

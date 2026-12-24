@@ -1655,6 +1655,7 @@ export async function fetchCostBreakdown(
 
 export interface ListEvalSuite {
   id: string
+  agent_id?: string | null
   name: string
   description?: string | null
   test_cases: TestCase[]
@@ -1668,6 +1669,7 @@ export const EVAL_SUITES_QUERY = gql`
       edges {
         node {
           id
+          agentId
           name
           description
           testCases
@@ -1688,6 +1690,7 @@ export async function fetchEvalSuites(
     const n = e.node
     return {
       id: n.id,
+      agent_id: n.agentId ?? null,
       name: n.name,
       description: n.description,
       test_cases: (n.testCases as TestCase[] | null) ?? [],

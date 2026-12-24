@@ -420,6 +420,7 @@ class EvaluationSuiteCreateInput:
     name: str
     description: str | None = UNSET
     test_cases: JSON | None = UNSET
+    agent_id: str | None = UNSET
 
 
 @strawberry.input

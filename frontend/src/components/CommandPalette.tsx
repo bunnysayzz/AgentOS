@@ -47,16 +47,16 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
       { label: 'Workspaces', path: '/workspaces', icon: UsersIcon, keywords: 'project team org' },
       { label: 'My invites', path: '/invites', icon: UserPlusIcon, keywords: 'invite team join accept' },
       { label: 'Members', path: '/members', icon: UsersIcon, keywords: 'members roles remove revoke access rbac people' },
-      { label: 'Gallery', path: '/gallery', icon: GlobeIcon, keywords: 'public agents templates' },
+      { label: 'Gallery', path: '/gallery', icon: GlobeIcon, keywords: 'public agents templates usecase demo ticket support hero' },
     ],
   },
   {
     group: 'Build',
     items: [
-      { label: 'Agents', path: '/agents', icon: BotIcon, keywords: 'ai assistant bot' },
+      { label: 'Agents', path: '/agents', icon: BotIcon, keywords: 'ai assistant bot usecase demo support hero code reviewer' },
       { label: 'Agent Teams', path: '/teams', icon: UsersIcon, keywords: 'team multi-agent group coordinate' },
       { label: 'Orchestrators', path: '/orchestrators', icon: GitBranchIcon, keywords: 'orchestrator multi-agent strategy supervisor' },
-      { label: 'Workflows', path: '/workflows', icon: WorkflowIcon, keywords: 'automation dag pipeline' },
+      { label: 'Workflows', path: '/workflows', icon: WorkflowIcon, keywords: 'automation dag pipeline usecase ticket triage approval slack' },
       { label: 'Prompts', path: '/prompts', icon: FileTextIcon, keywords: 'template prompt registry' },
       { label: 'Tools', path: '/tools', icon: WrenchIcon, keywords: 'functions mcp webhook' },
       { label: 'MCP', path: '/mcp', icon: CpuIcon, keywords: 'mcp servers external connect tools agents' },
@@ -67,6 +67,7 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
     group: 'Data',
     items: [
       { label: 'Memory', path: '/memory', icon: BrainIcon, keywords: 'session context recall' },
+      { label: 'Knowledge', path: '/knowledge', icon: BrainIcon, keywords: 'knowledge documents citations semantic search refund policy' },
       { label: 'Artifacts', path: '/artifacts', icon: ArchiveIcon, keywords: 'files assets versions' },
       { label: 'Graphs', path: '/graphs', icon: GitBranchIcon, keywords: 'execution traces nodes' },
       { label: 'Telemetry', path: '/telemetry', icon: ActivityIcon, keywords: 'events audit logs metrics' },
@@ -87,7 +88,7 @@ const NAV: { group: string; items: { label: string; path: string; icon: React.FC
     group: 'Settings',
     items: [
       { label: 'Settings', path: '/settings', icon: UserIcon, keywords: 'account user profile settings' },
-      { label: 'Admin Settings', path: '/settings?tab=admin', icon: ServerIcon, keywords: 'admin instance deployment settings', superuserOnly: true },
+      { label: 'Admin', path: '/admin', icon: ServerIcon, keywords: 'admin instance deployment settings', superuserOnly: true },
       { label: 'Providers', path: '/providers', icon: GlobeIcon, keywords: 'api keys openai anthropic' },
       { label: 'API Keys', path: '/settings?tab=api-keys', icon: KeyIcon, keywords: 'tokens programmatic access' },
       { label: 'Secrets', path: '/secrets', icon: KeyIcon, keywords: 'credentials vault' },
@@ -291,6 +292,8 @@ export default function CommandPalette() {
                       <button
                         key={item.id}
                         data-idx={flatIdx}
+                        role="option"
+                        aria-selected={active === flatIdx}
                         onClick={item.action}
                         onMouseEnter={() => setActive(flatIdx)}
                         className={cn(

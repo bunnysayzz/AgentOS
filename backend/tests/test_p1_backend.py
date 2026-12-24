@@ -378,8 +378,11 @@ async def test_demo_seed_content_and_dag(client, db_session):
     workflows = db_session.query("workflows", "workspace_id", demo["id"])
     triage = next(w for w in workflows if w.get("name") == "Support Triage")
     nodes = triage["dag_definition"]["nodes"]
-    assert all(n.get("type") != "tool" for n in nodes)
-    assert nodes[-1]["type"] == "agent"
+    # Real ticket flow: tool nodes, a condition, approval, then Slack.
+    types = [n.get("type") for n in nodes]
+    assert types.count("tool") == 3
+    assert "condition" in types and "approval" in types
+    assert nodes[-1]["id"] == "slack_notify"
 
 
 # ─── #23 session-only BYOK ─────────────────────────────────

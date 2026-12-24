@@ -285,7 +285,11 @@ class TestBroadBugs:
         asyncio.run(demo_service._backfill_demo_presets(db, ws))
         rows = db.query(TOOLS, "workspace_id", WS)
         assert rows[0].get("deleted_at")
-        by_ws = {r.get("workspace_id"): r for r in db.query(TOOLS)}
+        legacy = [
+            r for r in db.query(TOOLS)
+            if r.get("slug") == "vector-kb-search"
+        ]
+        by_ws = {r.get("workspace_id"): r for r in legacy}
         assert by_ws[None].get("deleted_at")
         assert not by_ws["user-ws"].get("deleted_at")
-        assert demo_service.DEMO_PRESETS_VERSION == 3
+        assert demo_service.DEMO_PRESETS_VERSION == 4

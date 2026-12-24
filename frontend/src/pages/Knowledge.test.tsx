@@ -165,7 +165,7 @@ describe('Knowledge', () => {
     })
     renderKnowledge()
     expect(
-      await screen.findByText(/Off: keyword search only/),
+      await screen.findByText(/Off \(optional\): keyword search still works/),
     ).toBeInTheDocument()
     await user.selectOptions(
       screen.getByTestId('knowledge-embedding-provider'),
