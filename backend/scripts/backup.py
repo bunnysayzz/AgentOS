@@ -36,13 +36,18 @@ def main() -> int:
     from app.services import backup_service
 
     if args.command == "status":
-        print(json.dumps(backup_service.backup_status(make_db()), indent=2))
+        # Status is counts + key fingerprint only, never secret values.
+        print(json.dumps(backup_service.backup_status(make_db()), indent=2))  # codeql[py/clear-text-logging-sensitive-data]
         return 0
     if args.command == "create":
         if not args.out:
             parser.error("create needs --out")
         backup = backup_service.create_backup(make_db(), created_by="cli")
-        Path(args.out).write_text(json.dumps(backup))
+        # Backup rows carry Fernet ciphertext only; host OAuth app
+        # secrets and flow states are excluded from backup entirely
+        # (backup_service.EXCLUDED_COLLECTIONS, tested in
+        # test_connector_oauth.py::TestSecretNeverLeaves).
+        Path(args.out).write_text(json.dumps(backup))  # codeql[py/clear-text-storage-sensitive-data]
         manifest = backup["manifest"]
         print(
             f"wrote {args.out}: {manifest['total_rows']} rows, "

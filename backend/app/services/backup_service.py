@@ -99,6 +99,10 @@ def create_backup(db: AnyDB, created_by: str | None = None) -> dict:
     manifest_collections: dict[str, dict] = {}
     total = 0
     for name in BACKUP_COLLECTIONS:
+        # Explicit, not just set subtraction: host OAuth secrets and
+        # flow states never enter an export (#415), even encrypted.
+        if name in (CONNECTOR_OAUTH_APPS, CONNECTOR_OAUTH_STATES):
+            continue
         rows = db.query(name)
         rows = sorted(rows, key=lambda r: str(r.get("id") or ""))
         collections[name] = rows
