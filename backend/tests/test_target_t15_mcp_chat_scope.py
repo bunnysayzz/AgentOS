@@ -83,9 +83,11 @@ class TestT15ScopedChat:
         summary = costs.json()["summary"]
         assert summary["total_calls"] == 1
         assert summary["total_tokens"] == 15
-        # The dashboard rounds to 4 decimals; the ledger row is the source.
+        # Sub-cent precision (#411): the summary keeps the ledger
+        # row's real cost instead of rounding it to 0.0 at 4 decimals.
         assert calls[0]["cost_usd"] > 0
-        assert summary["total_cost_usd"] == round(calls[0]["cost_usd"], 4)
+        assert summary["total_cost_usd"] == round(calls[0]["cost_usd"], 8)
+        assert summary["total_cost_usd"] > 0
 
         # And in that workspace's telemetry, found by its run id.
         run_id = calls[0]["execution_id"]

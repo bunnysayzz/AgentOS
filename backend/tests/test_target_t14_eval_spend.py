@@ -33,7 +33,7 @@ def _ledger_spend(db, run_id):
     """The llm_calls sums for one eval run id, the source of truth."""
     rows = [c for c in db.query(mcp_service.LLM_CALLS) if c.get("eval_run_id") == run_id]
     return {
-        "total_cost_usd": round(sum(float(c.get("cost_usd") or 0) for c in rows), 6),
+        "total_cost_usd": round(sum(float(c.get("cost_usd") or 0) for c in rows), 8),
         "total_tokens": sum(int(c.get("total_tokens") or 0) for c in rows),
     }
 
