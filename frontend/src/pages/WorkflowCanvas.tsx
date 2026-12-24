@@ -957,11 +957,10 @@ function WorkflowCanvasInner({ wsId, workflow }: { wsId: string; workflow: WF })
   // shows while open at every narrow width now; treating it as
   // always open panned selected nodes left under the palette.
   const inspectorOverlayOpen = narrowCanvas && inspectorOpen
-  // Selecting a node opens its inspector at overlay widths: a
-  // selected node with no visible panel reads as a broken canvas.
-  useEffect(() => {
-    if (selectedNodeId) setInspectorOpen(true)
-  }, [selectedNodeId])
+  // Clicking a node opens its inspector (onNodeClick below). A
+  // selection-change effect also opened it for palette picks, and
+  // the overlay pan then pushed existing nodes under the palette
+  // and minimap, so programmatic selection stays panel-free.
   const minimapClearance = testDrawerOpen ? 336 : inspectorOverlayOpen ? 336 : 0
   const minimapStyle = minimapClearance > 0 ? { right: minimapClearance } : undefined
 
