@@ -9,9 +9,13 @@ handling) is Admin+, testing and running an action is Member+;
 guests never reach those routes.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from urllib.parse import quote
 
-from app.api.deps import get_current_active_user
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import RedirectResponse
+
+from app.api.deps import get_current_active_user, require_superuser
+from app.core.config import settings
 from app.api.workspaces import workspace_access
 from app.core.database import get_db
 from app.core.db import AnyDB
@@ -21,16 +25,28 @@ from app.schemas.connector import (
     ActionRequest,
     ActionResponse,
     ConnectRequest,
+    OAuthAppRequest,
     ConnectionResponse,
     TestResponse,
 )
-from app.services import connector_approval_service, connector_service
+from app.services import connector_approval_service, connector_oauth_service, connector_service
 from app.services.connectors.sdk import ConnectorError
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/connectors",
     tags=["Connectors"],
 )
+
+# Host-level OAuth app + the single provider callback. The callback
+# is top-level because every provider registers exactly one redirect
+# URI; the state row binds it back to workspace + member.
+oauth_router = APIRouter(prefix="/connectors", tags=["Connectors"])
+
+
+def _public_base(request: Request) -> str:
+    if settings.AGENTOS_PUBLIC_URL:
+        return settings.AGENTOS_PUBLIC_URL.rstrip("/")
+    return str(request.base_url).rstrip("/")
 
 
 def _raise(exc: ConnectorError) -> HTTPException:
@@ -40,6 +56,7 @@ def _raise(exc: ConnectorError) -> HTTPException:
 @router.get("")
 @router.get("/")
 async def list_connectors(
+    request: Request,
     workspace: WorkspaceRow = Depends(workspace_access(allow_demo_read=True)),
     db: AnyDB = Depends(get_db),
 ):
@@ -48,7 +65,7 @@ async def list_connectors(
     Guests may read it on the public demo workspace only; a
     signed-in caller gets 404 there, same as the other demo reads.
     """
-    return connector_service.catalog(db, str(workspace.id))
+    return connector_service.catalog(db, str(workspace.id), _public_base(request))
 
 
 @router.post(
@@ -85,15 +102,48 @@ async def connect_connector(
 async def disconnect_connector(
     connection_id: str,
     workspace: WorkspaceRow = Depends(
-        workspace_access(minimum_role=MembershipRole.ADMIN)
+        workspace_access(minimum_role=MembershipRole.MEMBER)
     ),
     db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
 ):
-    """Disconnect (Admin+): removes the action tools and wipes the
-    stored credentials."""
+    """Disconnect: your own one-click connection as Member+, anyone
+    else's (and BYOK) as Admin+. Removes tools, wipes credentials,
+    best-effort revokes the OAuth grant."""
+    from app.services import workspace_service
+
+    membership = await workspace_service.get_workspace_membership(
+        db, str(current_user.id), str(workspace.id)
+    )
+    is_admin = bool(current_user.get("is_superuser")) or (
+        (membership or {}).get("role") in ("admin", "owner")
+    )
     try:
         return await connector_service.disconnect(
-            db, str(workspace.id), connection_id
+            db, str(workspace.id), connection_id,
+            user_id=str(current_user.id), is_admin=is_admin,
+        )
+    except ConnectorError as exc:
+        raise _raise(exc) from None
+
+
+@router.post("/{connector_id}/oauth/start")
+async def start_oauth(
+    connector_id: str,
+    request: Request,
+    workspace: WorkspaceRow = Depends(
+        workspace_access(minimum_role=MembershipRole.MEMBER)
+    ),
+    db: AnyDB = Depends(get_db),
+    current_user: UserRow = Depends(get_current_active_user),
+):
+    """One-click start (Member+): provider authorize URL for the
+    member's own account. 409 plainly when the host app is not set
+    up, naming what an admin sets. No secret in the response."""
+    try:
+        return connector_oauth_service.start_flow(
+            db, str(workspace.id), connector_id,
+            str(current_user.id), _public_base(request),
         )
     except ConnectorError as exc:
         raise _raise(exc) from None
@@ -247,3 +297,97 @@ async def reject_connector_write(
         )
     except ConnectorError as exc:
         raise _raise(exc) from None
+
+
+# ─── Host OAuth apps (superuser) + provider callback ───────────────
+
+@oauth_router.get("/oauth/apps")
+async def list_oauth_apps(
+    request: Request,
+    _admin: UserRow = Depends(require_superuser),
+    db: AnyDB = Depends(get_db),
+):
+    """Host app status per provider. Configured/source/hint only."""
+    return {
+        "apps": [
+            {"connector_id": cid,
+             **connector_oauth_service.public_status(db, cid, _public_base(request))}
+            for cid in connector_oauth_service.PROVIDERS
+        ]
+    }
+
+
+@oauth_router.put("/oauth/apps/{connector_id}")
+async def set_oauth_app(
+    connector_id: str,
+    body: OAuthAppRequest,
+    request: Request,
+    admin: UserRow = Depends(require_superuser),
+    db: AnyDB = Depends(get_db),
+):
+    """Set the host OAuth app once (superuser). Stored encrypted,
+    never returned. Env-configured providers refuse (env wins)."""
+    try:
+        status_out = connector_oauth_service.set_app(
+            db, connector_id, body.client_id, body.client_secret,
+            user_id=str(admin.id),
+        )
+    except ConnectorError as exc:
+        raise _raise(exc) from None
+    return {"connector_id": connector_id, **status_out,
+            "redirect_uri": connector_oauth_service.redirect_uri(_public_base(request))}
+
+
+@oauth_router.delete("/oauth/apps/{connector_id}")
+async def delete_oauth_app(
+    connector_id: str,
+    _admin: UserRow = Depends(require_superuser),
+    db: AnyDB = Depends(get_db),
+):
+    try:
+        status_out = connector_oauth_service.delete_app(db, connector_id)
+    except ConnectorError as exc:
+        raise _raise(exc) from None
+    return {"connector_id": connector_id, **status_out}
+
+
+@oauth_router.get("/oauth/callback")
+async def oauth_callback(
+    request: Request,
+    code: str = "",
+    state: str = "",
+    error: str = "",
+    db: AnyDB = Depends(get_db),
+):
+    """Provider redirect target. State is single-use and bound to
+    workspace + member; the code trades server-side and the browser
+    lands back on Connectors with only a status flag, never a token."""
+    base = _public_base(request)
+    try:
+        state_row = connector_oauth_service.pop_state(db, state)
+        if error:
+            raise ConnectorError(
+                "Connection cancelled at the provider. Nothing was connected.",
+                status_code=400,
+            )
+        exchanged = await connector_oauth_service.exchange_code(db, state_row, code)
+        await connector_service.connect(
+            db,
+            exchanged["workspace_id"],
+            exchanged["connector_id"],
+            exchanged["credentials"],
+            user_id=exchanged["user_id"],
+            auth_method="oauth",
+            account_label=exchanged["account_label"],
+            scopes=exchanged["scopes"],
+            token_expires_at=exchanged["token_expires_at"],
+        )
+    except ConnectorError as exc:
+        return RedirectResponse(
+            f"{base}/connectors?oauth_error={quote(exc.message)}",
+            status_code=302,
+        )
+    return RedirectResponse(
+        f"{base}/connectors?connected={quote(exchanged['connector_id'])}",
+        status_code=302,
+    )

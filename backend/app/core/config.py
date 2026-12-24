@@ -18,7 +18,7 @@ class Settings(BaseSettings):
 
     # Project
     PROJECT_NAME: str = "AgentOS Studio"
-    VERSION: str = "0.4.46"
+    VERSION: str = "0.4.47"
     API_V1_PREFIX: str = "/api/v1"
     DEBUG: bool = False
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
@@ -55,6 +55,20 @@ class Settings(BaseSettings):
     AGENTOS_SSO_CLIENT_SECRET: str = ""
     AGENTOS_SSO_SCOPES: str = ""
     AGENTOS_SSO_DISPLAY_NAME: str = ""
+
+    # One-click connector OAuth apps (#415). The host registers ONE
+    # OAuth app per provider; workspace members then connect with one
+    # click and their own account permission. Env wins over the
+    # Settings-stored app. Secrets are server-only: never returned by
+    # any API/GraphQL/export, never sent to the browser. The redirect
+    # URI to register is <AGENTOS_PUBLIC_URL>/api/v1/connectors/oauth/callback
+    # (or the request origin when AGENTOS_PUBLIC_URL is unset).
+    AGENTOS_CONNECTOR_GOOGLE_CLIENT_ID: str = ""
+    AGENTOS_CONNECTOR_GOOGLE_CLIENT_SECRET: str = ""
+    AGENTOS_CONNECTOR_GITHUB_CLIENT_ID: str = ""
+    AGENTOS_CONNECTOR_GITHUB_CLIENT_SECRET: str = ""
+    AGENTOS_CONNECTOR_SLACK_CLIENT_ID: str = ""
+    AGENTOS_CONNECTOR_SLACK_CLIENT_SECRET: str = ""
 
     # Require two-factor auth for every account at next sign-in.
     # Env wins, else the Admin UI / config file / mode default.

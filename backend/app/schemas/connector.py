@@ -29,6 +29,10 @@ class ConnectionResponse(BaseModel):
     name: str
     status: str
     health: str = "unknown"
+    auth_method: str = "byok"
+    account_label: str | None = None
+    owner_user_id: str | None = None
+    token_expires_at: str | None = None
     last_tested_at: str | None = None
     last_error: str | None = None
     created_at: str
@@ -46,3 +50,10 @@ class ActionResponse(BaseModel):
     # Human-readable failure summary on ok=false (mirrors
     # result.error); None on success.
     detail: str | None = None
+
+
+class OAuthAppRequest(BaseModel):
+    """Host OAuth app from Settings. Secret travels inbound only."""
+
+    client_id: str = Field(..., max_length=512)
+    client_secret: str = Field(..., max_length=1024)

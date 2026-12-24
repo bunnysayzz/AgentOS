@@ -24,6 +24,8 @@ import json
 from app.core.collections import (
     ACCOUNT_SECURITY,
     CONNECTOR_APPROVALS,
+    CONNECTOR_OAUTH_APPS,
+    CONNECTOR_OAUTH_STATES,
     ALL_COLLECTIONS,
     IDEMPOTENCY_KEYS,
     LOG_DEAD_LETTERS,
@@ -56,6 +58,11 @@ EXCLUDED_COLLECTIONS = frozenset({
     # A pending connector write restored from an old backup would
     # run long after the moment it was approved for.
     CONNECTOR_APPROVALS,
+    # Host OAuth app secrets never leave in an export, even encrypted
+    # (#415); the host re-sets the app after a restore (env unaffected).
+    # Flow states are one-time codes, like SSO_STATES.
+    CONNECTOR_OAUTH_APPS,
+    CONNECTOR_OAUTH_STATES,
     # Pending log delivery resurrecting from an old backup would
     # re-send stale events to sinks.
     LOG_OUTBOX,
@@ -92,6 +99,10 @@ def create_backup(db: AnyDB, created_by: str | None = None) -> dict:
     manifest_collections: dict[str, dict] = {}
     total = 0
     for name in BACKUP_COLLECTIONS:
+        # Explicit, not just set subtraction: host OAuth secrets and
+        # flow states never enter an export (#415), even encrypted.
+        if name in (CONNECTOR_OAUTH_APPS, CONNECTOR_OAUTH_STATES):
+            continue
         rows = db.query(name)
         rows = sorted(rows, key=lambda r: str(r.get("id") or ""))
         collections[name] = rows

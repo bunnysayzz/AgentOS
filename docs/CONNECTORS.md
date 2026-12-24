@@ -55,9 +55,38 @@ polls the outcome. The REST twins are
 `GET .../connectors/approvals` and
 `POST .../connectors/approvals/{id}/approve|reject`.
 
-Roles: catalog is workspace-member readable, connect/disconnect is
-Admin+ (same as secrets and tool creation), test and run-action is
+Roles: catalog is workspace-member readable, paste-your-own-key
+connect is Admin+ (same as secrets and tool creation), one-click
+OAuth connect is Member+ (your own account, your own connection),
+disconnect is the connection owner or Admin+, test and run-action is
 Member+. Guests cannot use connectors.
+
+## One-click connectors (Google, GitHub, Slack)
+
+The host sets one OAuth app per provider, once. Either env
+(`AGENTOS_CONNECTOR_GOOGLE_CLIENT_ID` / `_CLIENT_SECRET`, same shape
+for `GITHUB` and `SLACK`; env wins) or Connectors page > Host setup
+(superuser; stored Fernet-encrypted, never returned by any API,
+GraphQL query or export, only a masked client-id hint is shown).
+Register this redirect URI with every provider:
+`<AGENTOS_PUBLIC_URL>/api/v1/connectors/oauth/callback` (the Host
+setup panel shows the exact value for your deployment).
+
+Members then click Connect on the card and grant permission with
+their own Google/GitHub/Slack account. State is random, hashed at
+rest, single-use, bound to workspace + member, 10 minute expiry;
+PKCE (S256) is used where the provider supports it. The member token
+is stored encrypted on their connection; for Google only the refresh
+token is stored and the host app credentials are injected server-side
+per call, never copied onto the connection. Disconnect wipes the
+token and best-effort revokes the grant at the provider. Expiring
+GitHub/Slack tokens refresh before the next call when a refresh
+token was issued; an expired token with no refresh path shows
+"Needs reconnect", never a fake healthy state.
+
+If the host app is not set up, the card says "Not set up" and names
+the env vars for the admin. Paste-your-own-key stays as the fallback
+for every connector.
 
 Connecting does not validate credentials against the provider; use
 Test right after connecting. A failed test marks the connection

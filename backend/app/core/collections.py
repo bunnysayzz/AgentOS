@@ -40,6 +40,12 @@ MEMORY = "memory_entries"
 CUSTOM_MCP_SERVERS = "custom_mcp_servers"
 CONNECTOR_CONNECTIONS = "connector_connections"
 CONNECTOR_APPROVALS = "connector_approvals"
+# Host-level OAuth apps (one-click connectors, #415): the client
+# secret lives only as an encrypted blob in this collection (or in
+# env), never in any API/GraphQL/export payload. State rows are the
+# short-lived, single-use OAuth flow binding (workspace + member).
+CONNECTOR_OAUTH_APPS = "connector_oauth_apps"
+CONNECTOR_OAUTH_STATES = "connector_oauth_states"
 KNOWLEDGE_DOCUMENTS = "knowledge_documents"
 KNOWLEDGE_CHUNKS = "knowledge_chunks"
 PROVIDER_CONFIGS = "provider_configs"
@@ -118,6 +124,8 @@ ALL_COLLECTIONS = frozenset(
         CUSTOM_MCP_SERVERS,
         CONNECTOR_CONNECTIONS,
         CONNECTOR_APPROVALS,
+        CONNECTOR_OAUTH_APPS,
+        CONNECTOR_OAUTH_STATES,
         KNOWLEDGE_DOCUMENTS,
         KNOWLEDGE_CHUNKS,
         PROVIDER_CONFIGS,

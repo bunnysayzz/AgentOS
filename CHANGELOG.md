@@ -2,6 +2,17 @@
 
 All notable changes to AgentOS Studio are documented here.
 
+## v0.4.47 - 2026-12-24
+
+- One-click connectors (#415): the host sets one Google/GitHub/Slack
+  OAuth app once (env or Connectors > Host setup, secret encrypted
+  server-side, never in UI/API/GraphQL/export/logs), workspace
+  members connect in one click with their own account. State is
+  single-use and member-bound, disconnect revokes best-effort,
+  expiring tokens refresh or show Needs reconnect. Paste-your-own-key
+  stays as fallback; unconfigured cards say Not set up plainly.
+  Connector cards are now just brand logo, name, status and Connect.
+
 ## v0.4.46 - 2026-12-24
 
 - Panel system: one shared shell (chat, modal, drawer, alert) with a
